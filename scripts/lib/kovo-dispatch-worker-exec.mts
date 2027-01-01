@@ -69,6 +69,7 @@ import { writeGeneratedBrief } from './log-redact.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { NODE_RUNTIME_MISMATCH_EXIT, resolveWorkerNodeBin } from './node-runtime-pin.mts'
 import { preGateOxfmtShaLine } from './pre-gate-oxfmt-sha.mts'
+import { openSessionTests } from './session-tests-run.mts'
 import { openWorkerInbox } from './worker-inbox.mts'
 import { WORKER_SELF_CHECK_STREAM_ENV, WORKER_STREAM_ENV } from './worker-registry.mjs'
 import { readWorkerResult, RESULT_LOG_UNREADABLE } from './worker-result-relay.mts'
@@ -403,6 +404,14 @@ export async function runWorkerExec(
         announce: l => stderr.write(`${l}\n`),
       })
     : null
+  // The coordinator fetches a request's commit into its Kovo checkout: no other repo's job may ask.
+  const sessionTests =
+    inbox && o.mode === 'implement' && !o.externalRepo
+      ? openSessionTests({
+          ...{ stream: o.stream, node, worktree },
+          announce: l => stderr.write(`${l}\n`),
+        })
+      : null
   const prompt = withAttachedFiles(
     Buffer.from(o.promptB64, 'base64').toString('utf8'),
     o.attach ?? [],
@@ -463,6 +472,7 @@ export async function runWorkerExec(
     ;(deps.registerWorkerExit ?? registerWorkerExit)(handle, res.exitCode, {
       oom: Boolean(res.oom),
     })
+    sessionTests?.close()
     inbox?.settle(res.threadId ?? null) // a codex thread id routes a late steer to `codex queue`
     session.settle() // a pool node stashes the transcript in its stream-keyed store before remote-exec tears $WT down
     process.off('SIGINT', onSignal)

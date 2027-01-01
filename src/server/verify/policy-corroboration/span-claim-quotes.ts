@@ -43,15 +43,16 @@ export function quotableTextsOf(
   probeJson: string,
 ): readonly string[] {
   const texts = [...citedSpans.map(span => span.text), probeJson]
-  const collect = (value: unknown): void => {
+  // Iterative: a recorded body nests as deep as the target made it.
+  const stack: unknown[] = [JSON.parse(probeJson)]
+  while (stack.length > 0) {
+    const value = stack.pop()
     if (typeof value === 'string') texts.push(value)
-    else if (Array.isArray(value)) value.forEach(collect)
-    else if (isRecord(value)) {
-      texts.push(...shownStretchesOf(value))
-      Object.values(value).forEach(collect)
+    else if (value !== null && typeof value === 'object') {
+      if (isRecord(value)) for (const stretch of shownStretchesOf(value)) texts.push(stretch)
+      for (const child of Object.values(value).reverse()) stack.push(child)
     }
   }
-  collect(JSON.parse(probeJson))
   return texts
 }
 

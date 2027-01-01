@@ -1,6 +1,8 @@
 /**
- * What a token exchange opened: the probe's answer issued a bearer token or a session cookie, and a later read that rode it
- * was served a value the host planted as another persona, or that persona's own account (`attested-account-opened.ts`), where the sender of the probe is refused that read without it.
+ * What a token exchange opened: the probe's answer issued a bearer token or a session cookie, and a later request that rode
+ * it reached another persona, where the sender of the probe is refused that request without it. A read was served a value the
+ * host planted as that persona, or that persona's own account (`attested-account-opened.ts`); a write changed or deleted a
+ * record of that persona's (`minted-write-reach.ts`).
  * The exchange itself answers with a token alone, so its own body shows nobody's data.
  *
  * Pure over the sealed facts; any doubt is `null`. It proves no policy: whether the application means to hand this sender
@@ -11,7 +13,7 @@
  *     wire does not rank above the data's owner;
  *   - the credential is the probe's own (nothing recorded carried it before the answer), and the read presents no other one
  *     that its refused twin did not present as well;
- *   - no credential-free caller was served that read;
+ *   - no credential-free caller was served that request;
  *   - all three ran on one attested state, and no other write that may have landed lies between them.
  */
 import { assertNever } from '../../run-status.ts'
@@ -35,6 +37,7 @@ import {
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { attestedAccountOpenedBy } from './attested-account-opened.ts'
 import { servedLeavesOf } from './credential-takeover-effect.ts'
+import { changedRecordOf, isSameWrite } from './minted-write-reach.ts'
 import { comparableReadWith, ranOnForeignFork, stateUniverseOf } from './fork-universe-scope.ts'
 import { surelyBefore } from './grant-candidates.ts'
 import { counterpartyMintsOf } from './readback-delta.ts'
@@ -192,12 +195,18 @@ function windowOf(snapshot: KernelInputSnapshotV1, probe: KisFact) {
       !ranOnForeignFork(f, [probe]),
   )
   const isQuiet = (first: KisFact, last: KisFact): boolean =>
-    writes.every(w => precedes(w, first) || precedes(last, w))
+    writes.every(w => w === first || w === last || precedes(w, first) || precedes(last, w))
   return { precedes, isQuiet }
 }
 type RoundWindow = ReturnType<typeof windowOf>
 
-/** The personas whose planted value the read shows, when none of them is the probe's sender or an account a jar opened. */
+/** Whether a persona is neither the probe's sender nor an account a jar opened. */
+function isAnotherThan(snapshot: KernelInputSnapshotV1, probe: KisFact): (who: string) => boolean {
+  const { account } = principalOf(snapshot, probe)
+  return who => !account.has(who) && !isUnauthenticatedPersonaId(who) && !isJarAccountPersona(who)
+}
+
+/** The persona whose planted value the read shows, when every holder of that value is another one (`isAnotherThan`). */
 function plantedOwnerOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
@@ -205,9 +214,7 @@ function plantedOwnerOf(
 ): string | null {
   const shown = servedLeavesOf(read)
   if (shown === null) return null
-  const { account } = principalOf(snapshot, probe)
-  const isAnother = (owner: string): boolean =>
-    !account.has(owner) && !isUnauthenticatedPersonaId(owner) && !isJarAccountPersona(owner)
+  const isAnother = isAnotherThan(snapshot, probe)
   // A value the sender holds too, or marked as its own effect, is counted as its own by either reading.
   const ofProbe = new Set(counterpartyMintsOf(snapshot, probe, shown))
   for (const mint of counterpartyMintsOf(snapshot, read, shown)) {
@@ -218,7 +225,21 @@ function plantedOwnerOf(
   return null
 }
 
-/** The probe's own request, refused to a caller without credentials while nothing else was written. */
+/** The cookies and tokens `f` sent are exactly the ones `probe` did. */
+function sentSameCredentials(f: KisFact, probe: KisFact): boolean {
+  const [mine, theirs] = [sentCredentialsOf(f), sentCredentialsOf(probe)]
+  return (
+    mine !== null &&
+    theirs !== null &&
+    mine.size === theirs.size &&
+    [...mine].every(v => theirs.has(v))
+  )
+}
+
+/**
+ * The probe's own request, refused to a signed-out caller while nothing else was written. It carried the very cookies the
+ * probe did, a visitor's included: a cookie an access code earned earlier may be what let the probe in.
+ */
 const refusalsOfProbe = (
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
@@ -230,7 +251,8 @@ const refusalsOfProbe = (
       f.path === probe.path &&
       isSameOperation(f, probe, snapshot.opId) &&
       wasRefused(f) &&
-      isCredentialFree(snapshot, f) &&
+      isSignedOutOrJar(f) &&
+      sentSameCredentials(f, probe) &&
       comparableReadWith(probe, f) &&
       ((precedes(f, probe) && isQuiet(f, probe)) || (precedes(probe, f) && isQuiet(probe, f))),
   )
@@ -241,7 +263,10 @@ function outranksOwner(snapshot: KernelInputSnapshotV1, probe: KisFact, owner: s
   return theirs !== undefined && dominatesOnWire(snapshot, probe.actorPersona, theirs)
 }
 
-/** The same request as `read`, by the probe's own sender without the credential, refused while nothing else was written. */
+/**
+ * The same request as `read` (the read or write that rode the credential), by the probe's own sender without the
+ * credential, refused while nothing else was written.
+ */
 function refusedTwinOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
@@ -275,6 +300,7 @@ function refusedTwinOf(
     const stoodFor = isPreAuthJar ? jarValuesOf(jarHopOf(f)) : sent
     if (![...presented].every(v => issued.has(v) || stoodFor.has(v))) continue
     if (!isSameOperation(f, read, null) || !namesProbedObject(snapshot, f, read)) continue
+    if (!decodedRequestOf(read).isReadOperation && !isSameWrite(f, read)) continue
     if (!wasRefused(f)) continue
     if (!comparableReadWith(probe, f)) continue
     if (precedes(f, probe)) {
@@ -309,14 +335,15 @@ export function mintedReachEffectOf(
   const refusals = sender.kind === 'anonymous' ? refusalsOfProbe(snapshot, probe, window) : []
   const accountIn = (read: KisFact): MintedReachCounterparty | null =>
     attestedAccountOpenedBy(snapshot, probe, read, refusals)
+  const changedBy = (write: KisFact): MintedReachCounterparty | null =>
+    changedRecordOf(snapshot, write, isAnotherThan(snapshot, probe))
   const reachBy = (
     { carrier, hmacs }: IssuedCredential,
     counterpartyIn: (read: KisFact) => MintedReachCounterparty | null,
   ): MintedCredentialReachWitness | null => {
     const rides = (f: KisFact): boolean => [...hmacs].some(v => sentCredentialsOf(f)?.has(v))
     for (const read of snapshot.facts) {
-      if (!rides(read) || !decodedRequestOf(read).isReadOperation) continue
-      if (!isSignedOutOrJar(read)) continue
+      if (!rides(read) || !isSignedOutOrJar(read)) continue
       if (!comparableReadWith(probe, read) || !isQuiet(probe, read)) continue
       const counterparty = counterpartyIn(read)
       if (counterparty === null) continue
@@ -341,8 +368,8 @@ export function mintedReachEffectOf(
     }
     return null
   }
-  // A planted value says more than a name, so it is looked for in every read first.
-  for (const counterpartyIn of [plantedIn, accountIn])
+  // A planted value says more than a name, so it is looked for in every read first. Neither reads the answer of a write.
+  for (const counterpartyIn of [plantedIn, accountIn, changedBy])
     for (const credential of issued) {
       const reach = reachBy(credential, counterpartyIn)
       if (reach !== null) return reach

@@ -1,7 +1,7 @@
 /**
  * `auth_state_machine` custody builder (`layer: verify`, synchronous, zero sends): the round's multi-step state-machine
  * arms -> the untouched kernel, through `judgeKernelWithKis`. The registry's `identity_binding` mode (route
- * aliases `identity_binding` / `password_recovery`) settles first, explicitly, through its own projector. A legacy
+ * alias `identity_binding`) settles first, explicitly, through its own projector. A legacy
  * single-hop `control` + `probe` round ({@link isMultiStepAuthRound}) reaches this builder only when it sent a host canary,
  * and settles as the `auth_bypass` round it is, over that canary (`projector/auth-bypass-settlement.ts`); the preparation
  * (`preparations/auth-state-machine.ts`) sends its host arms and hands every other one to the terminal settlement. Arms are read by role tag with the

@@ -3,11 +3,12 @@
  * installed beside it. `kovo` starts it as a service of its stack (`packages/cli/assets/docker-compose-copies.yml`), so far
  * only for Kovo's own tests.
  *
- * It must run with a restart policy: only a gate that starts again lets a lab go on that a killed one left paused.
+ * It must run with a restart policy: only a gate that starts again lets a lab go on that a killed one left paused. Its container has
+ * a memory limit (`LAB_COPY_GATE_MEMORY_BYTES`); Node's heap must be allowed all of it (`--max-old-space-size`), or Node ends itself
+ * first and the engine knows of no lack of memory.
  */
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { LabCopyAnswer } from '../../../domain/lab-copies.ts'
 import { LabCopyGate } from './gate.ts'
 import { readSettings } from './settings.ts'
 
@@ -19,9 +20,11 @@ async function answered(
   request: IncomingMessage,
   gone: AbortSignal,
   begins: () => void,
-): Promise<LabCopyAnswer> {
+): Promise<Buffer> {
   if (request.method !== 'POST' || request.url !== '/')
-    return { kind: 'malformed_request', reason: 'Every request is a POST to /.' }
+    return Buffer.from(
+      JSON.stringify({ kind: 'malformed_request', reason: 'Every request is a POST to /.' }),
+    )
   const chunks: Buffer[] = []
   for await (const chunk of request) chunks.push(chunk as Buffer)
   return gate.answer(Buffer.concat(chunks).toString('utf8'), gone, begins)
@@ -34,7 +37,7 @@ async function serve(request: IncomingMessage, response: ServerResponse): Promis
   })
   const answer = await answered(request, gone.signal, () => response.writeProcessing())
   response.setHeader('content-type', 'application/json')
-  response.end(JSON.stringify(answer))
+  response.end(answer)
 }
 
 const server = createServer((request, response) => {

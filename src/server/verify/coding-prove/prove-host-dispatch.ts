@@ -62,6 +62,11 @@ import {
 import { jarBearerHeaders, NO_JAR_BEARER, readJarBearerAnswer } from './prove-auth-jar-bearer.ts'
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
+import {
+  harmlessJsonText,
+  harmlessRequestOf,
+  harmlessText,
+} from './prove-browser-exec-sibling-pass.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
 import { hopCarriersOf, wirePlanesOf } from './prove-hop-carriers.ts'
 import {
@@ -277,12 +282,10 @@ async function prepareHop(
   recipientOf: (persona: string) => NonceRecipient,
   ride: HopRide = PERSONA_RIDE,
 ): Promise<PreparedExchange> {
-  const rawReq = snapshotRealmInput(
-    scriptReq,
-    'req',
-    NO_REALM_HANDLES,
-    httpMisuse,
-  ) as ProveHttpRequest
+  const rawReq = harmlessRequestOf(
+    state,
+    snapshotRealmInput(scriptReq, 'req', NO_REALM_HANDLES, httpMisuse) as ProveHttpRequest,
+  )
   if (followRedirects && !state.explore) {
     throw new ProveSandboxApiMisuseError(
       "user.fetch: redirect: 'follow' is explore-only; a proof exchange pairs one request with its own response",
@@ -300,7 +303,8 @@ async function prepareHop(
   }
   const method = (rawReq.method ?? 'GET').toUpperCase()
   const headerFields = new Map<string, string>()
-  for (const [k, v] of Object.entries(rawReq.headers ?? {})) headerFields.set(k, String(v))
+  for (const [k, v] of Object.entries(rawReq.headers ?? {}))
+    headerFields.set(k, harmlessText(state, String(v)))
   // An unauthenticated or jar hop rides no vault frame: it carries the target-wide routing selector every persona's frame sends.
   if (ride.kind === 'jar' || !personaInfoOf(core, persona).authenticated)
     for (const [k, v] of anonTargetRoutingHeaders(core.personaMap.values(), headerFields.keys()))
@@ -308,7 +312,7 @@ async function prepareHop(
   const wireBody = proveWireBodyOf(rawReq)
   let rawBody = wireBody ? proveWireBodyTranscript(wireBody) : rawReq.body
   if (rawBody === undefined && rawReq.json !== undefined) {
-    rawBody = JSON.stringify(rawReq.json)
+    rawBody = harmlessJsonText(state, JSON.stringify(rawReq.json))
     const hasContentType = [...headerFields.keys()].some(k => k.toLowerCase() === 'content-type')
     if (!hasContentType) headerFields.set('content-type', 'application/json')
   }

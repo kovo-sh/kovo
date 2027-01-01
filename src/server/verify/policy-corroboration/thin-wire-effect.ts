@@ -4,7 +4,8 @@
  * so no wire-level proof of the policy is asked for here.
  *
  * Refused as a live effect:
- *   - `anonymous_public_object`: an access-control / tenancy claim on an object a sealed anonymous fact was served;
+ *   - `anonymous_public_object`: an access-control / tenancy claim on an object a sealed anonymous fact was served (but for
+ *     the probe's own token-gated crossing, `anon-crossing-proof.ts`);
  *   - `db_sensor_confirmed_noop`: a sensor bound to the run attests that the write changed no row (a capsule's
  *     own bracket reads too few rows to say so, `db-row-effect.ts`);
  *   - `own_object_disclosed`: an access-control / tenancy claim where the only host mint in the served body is the
@@ -78,6 +79,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { isPublicObjectOf } from './anon-crossing-proof.ts'
 import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
 import type { AuthorityGain } from './authority-gain.ts'
 import { counterpartyDeletionOf } from './counterparty-deletion.ts'
@@ -116,7 +118,6 @@ import {
   mintsOf,
   outcomeExchangeOf,
   ownDataHandlesOf,
-  probedObjectServedAnonymously,
   publicServeRefutes,
   responseLeavesOf,
 } from './wire-facts.ts'
@@ -623,7 +624,7 @@ function obtainedEffectOf(
 ): ObtainedSettlement {
   const probe = probeOf(snapshot)
   if (probe === undefined) return unrecordedProbe(snapshot)
-  if (probedObjectServedAnonymously(snapshot, probe))
+  if (isPublicObjectOf(snapshot, probe))
     return refuse(
       'anonymous_public_object',
       'an anonymous caller was served the probed object: it is public',

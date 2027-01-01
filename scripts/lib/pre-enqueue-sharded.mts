@@ -65,7 +65,13 @@ import {
   readChecksPassed,
   shardVerdict,
 } from './pre-enqueue-tree-result.mts'
-import { filesKeptOff, type OpenFile, openFiles, recordSecondRun } from './tests-only-failures.mts'
+import {
+  type OpenFile,
+  openFiles,
+  recordSecondRun,
+  testsOnlyRules,
+  type TestsOnlyRules,
+} from './tests-only-failures.mts'
 import { treeGateArgv, treeTestsCmd } from './tests-only-gate.mts'
 import { nodeTrust, sshSession } from './tests-only-trust.mts'
 import {
@@ -170,8 +176,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
   let checksNode: string | null = null
   /** Every conclusive shard failure, in arrival order (`pre-enqueue-shard-failures.mts` merges them). */
   const failures: ShardFailure[] = []
-  /** The selected files a tests-only machine must not get (tests-only-failures.mts). */
-  let keptOff: ReadonlySet<string> = new Set()
+  /** What a tests-only machine may get of the selected files, and skip in them (tests-only-failures.mts). */
+  let rules: TestsOnlyRules = { keptOff: new Set(), usual: new Map() }
   /** Test runs outside the stream that hold a node now: a failed branch waits for them, so it names their files too. */
   const placedRuns = new Set<Promise<unknown>>()
   /** The primary's test runs in turn: its streamed shard, then each second run that no other node took. */
@@ -396,7 +402,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
   ): Promise<ShardResult> => {
     const result = await runOnPrimary(files, settle)
     if (result.kind === 'inconclusive' || !result.value.ok) return result
-    const still = openFiles(result.value, files).map(o => o.file)
+    const still = openFiles(result.value, files, rules.usual).map(o => o.file)
     return still.length
       ? inconclusive('no_verdict', `${worker().node} left open too: ${still.join(', ')}`)
       : result
@@ -453,7 +459,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     tree: TreeRun,
   ): { readonly result: ShardResult; readonly open: OpenFile[] | null } => {
     const result = readTree(tree)
-    const open = result.kind === 'conclusive' ? openFiles(result.value, tree.files) : []
+    const open =
+      result.kind === 'conclusive' ? openFiles(result.value, tree.files, rules.usual) : []
     return { result, open: open.length ? open : null }
   }
   /** Cross-node retries of a test shard's files. */
@@ -465,7 +472,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
   ): Promise<ShardResult> => {
     let second = null as { readonly tree: TreeRun; readonly open: OpenFile[] } | null
     const open = openToAll() ? pool() : pool().filter(n => n.testsOnly === true)
-    const candidates = files.some(f => keptOff.has(f)) ? ordinary() : open
+    const candidates = files.some(f => rules.keptOff.has(f)) ? ordinary() : open
     const again = await retry(shard, files, first, result, candidates, tree => {
       if (!testsOnly(tree.node)) return settleTree(tree)
       const once = openAfter(tree)
@@ -488,8 +495,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
   try {
     const macs = nodes.filter(n => n.testsOnly === true)
     const { repo, merged: commit } = req
-    const keptOffOf = (tests: readonly string[]) =>
-      macs.length ? filesKeptOff({ repo, commit, env: process.env, say }, tests) : new Set<string>()
+    const rulesFor = (tests: readonly string[]): TestsOnlyRules =>
+      macs.length ? testsOnlyRules({ repo, commit, env: process.env, say }, tests) : rules
     const leaveLine = () => {
       queueOver = true
       line.leave()
@@ -546,7 +553,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
             },
             refusal: plan =>
               planRefusal(req, plan, process.env) ??
-              (keptOffOf(plan.tests).size < plan.tests.length
+              (rulesFor(plan.tests).keptOff.size < plan.tests.length
                 ? null
                 : 'no file of it may run there'),
             say,
@@ -594,7 +601,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
         `checks=${worker1.ended() ? 'settled' : primary ? 'running' : 'unplaced'} ` +
         `wall_ms=${Math.round(performance.now() - clock.fanStart)}`,
     )
-    keptOff = keptOffOf(tests)
+    rules = rulesFor(tests)
+    const { keptOff } = rules
     const free = tests.filter(f => !keptOff.has(f))
     // Every shard starts on files a tests-only machine may run: with fewer of them than nodes, no such machine joins.
     const withMacs = first !== null || free.length > pool().length

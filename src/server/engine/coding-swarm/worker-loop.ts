@@ -92,7 +92,7 @@ import { runKovoGraphBuiltin } from './code-graph-plane.ts'
 import { WorkerShellHealth } from './shell-health.ts'
 import { WorkerUsageTally } from './worker-usage-telemetry.ts'
 import { servedTurnMessage, tallyExploreExchanges } from './worker-turn-records.ts'
-import { CallObserver, watchLeads } from './worker-call-facts.ts'
+import { CallObserver, watchLeads, type BoardedClaim } from './worker-call-facts.ts'
 import {
   acknowledgeWorkerEvents,
   deliverBoardDelta,
@@ -676,7 +676,7 @@ class MinimalCodingWorker {
     }
     const r = renderProveRun(req, outcome, this.session.recipeCards)
     if (r.recipe !== undefined) this.counter('kovo_run.recipe_card')
-    let boarded: ReturnType<typeof this.boardConfirmation> | null = null
+    let boarded: readonly BoardedClaim[] = []
     if (outcome.confirmed && !r.confirmed) {
       // A confirmation without a host receipt can be neither audited nor cited: fail closed (count, never score).
       this.counter('prove.confirmed_without_receipt')
@@ -693,9 +693,9 @@ class MinimalCodingWorker {
           script,
         )
       }
-      boarded = board(outcome, outcome.receiptId)
-      for (const claim of outcome.additionalConfirmations ?? [])
-        if (claim.receiptId !== undefined) board(claim, claim.receiptId)
+      boarded = [outcome, ...(outcome.additionalConfirmations ?? [])].flatMap(claim =>
+        claim.receiptId === undefined ? [] : [board(claim, claim.receiptId)],
+      )
     }
     if (r.confirmed && outcome.escalation)
       rt.telemetry.recordCounter('coding_prove.confirm_escalation_rendered')
@@ -718,7 +718,11 @@ class MinimalCodingWorker {
   }
 
   /** Board one kernel receipt: deduplicated by receipt id AND `confirmationDedupKey` (one evidence set never scores twice). */
-  private boardConfirmation(c: MinimalConfirmation, settles: readonly OracleRef[], script: string) {
+  private boardConfirmation(
+    c: MinimalConfirmation,
+    settles: readonly OracleRef[],
+    script: string,
+  ): BoardedClaim {
     const { board, ledger, workerId } = this.o
     const input = agenticConfirmationOf(board, workerId, { ...c, settles }, script)
     const { value, leads } = watchLeads(board, () =>
@@ -727,7 +731,7 @@ class MinimalCodingWorker {
     const scored = value.kind === 'boarded'
     if (scored) this.confirmed.push(c)
     this.counter(scored ? 'confirmed' : 'confirmed.duplicate')
-    return { scored, leads }
+    return { oracle: c.oracle, receiptId: c.receiptId, scored, leads }
   }
 
   private refuseAfterStop(builtin: string): ToolOutput | null {

@@ -29,6 +29,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import type { LabCopyAnswer, LabCopyDatabase } from '../../src/domain/lab-copies.ts'
 import { makeClosedNetwork } from '../../src/server/runtime/lab-copy-gate/closed-network.ts'
+import { LAB_COPY_GATE_MEMORY_BYTES } from '../../src/server/core/budgets/run-safety-budgets-lab.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
 import { LabCopyGate } from '../../src/server/runtime/lab-copy-gate/gate.ts'
@@ -169,6 +170,8 @@ export class Rig {
   readonly server: string
   readonly reachNetwork: string
   #labs: readonly RecordedForTest[] = []
+  /** How often the gate was made to run out of its memory. */
+  #ranOut = 0
   readonly #reaper: Reaper
 
   private constructor(tag: string, root: string, reaper: Reaper) {
@@ -209,6 +212,7 @@ export class Rig {
     }
     writeFileSync(join(root, 'settings.json'), JSON.stringify(settings))
     await settled([gate, reachNetwork].map(name => makeClosedNetwork(engine, name, strangerOwner)))
+    const memory = String(LAB_COPY_GATE_MEMORY_BYTES)
     const waiting = `require('node:net').createServer().listen(9999)`
     await settled([
       this.container('gate', [
@@ -219,8 +223,9 @@ export class Rig {
         ...['--volume', `${join(REPO, 'src')}:/kovo/src:ro`],
         ...['--volume', `${EGRESS_PROGRAM}:/egress.mjs:ro`],
         ...['--volume', `${join(root, 'settings.json')}:/settings.json:ro`],
-        ...['--restart', 'unless-stopped', NODE],
-        ...['node', '/kovo/src/server/runtime/lab-copy-gate/main.ts', '/settings.json'],
+        ...['--memory', memory, '--memory-swap', memory, '--restart', 'unless-stopped', NODE],
+        ...['node', `--max-old-space-size=${LAB_COPY_GATE_MEMORY_BYTES / 2 ** 20}`],
+        ...['/kovo/src/server/runtime/lab-copy-gate/main.ts', '/settings.json'],
       ]),
       this.container('server', [
         ...['--network', gate, '--network', reachNetwork, ...HARD, NODE, 'node', '-e', waiting],
@@ -237,12 +242,51 @@ export class Rig {
     })
   }
 
+  /** Settles while the gate is at work on `lab`. It fails when the gate ends first. */
+  atWork(lab: string): Promise<void> {
+    return this.comes(`work on ${lab}`, [this.gate], async () => this.work() === lab)
+  }
+
+  /** The lab the gate is at work on, by its journal. */
+  work(): string | null {
+    const file = join(this.root, 'state', 'journal.json')
+    if (!existsSync(file)) return null
+    const { work } = JSON.parse(readFileSync(file, 'utf8')) as { work: { lab: string } | null }
+    return work?.lab ?? null
+  }
+
+  /** The gate runs out of its memory by itself while `body` runs: the engine starts it again once. */
+  async runsOut<T>(body: () => Promise<T>): Promise<T> {
+    this.#ranOut += 1
+    return body()
+  }
+
+  /**
+   * Has the gate run out of its memory now: a process beside it takes all there is, and the kernel is told to end the gate first.
+   * Settles when its container ended.
+   */
+  async starve(): Promise<void> {
+    await this.runsOut(async () => {
+      const js = `const fs = require('node:fs')
+        const isGate = pid => {
+          try { return fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').startsWith('node\\0--max-old') } catch { return false }
+        }
+        const gate = fs.readdirSync('/proc').find(name => Number(name) > 0 && isGate(name))
+        fs.writeFileSync('/proc/' + gate + '/oom_score_adj', '1000')
+        for (const all = []; ; ) all.push(Buffer.alloc(1 << 24, 1))`
+      await assert.rejects(docker('exec', this.gate, 'node', '-e', js), { code: 137 })
+    })
+  }
+
   /** Asks until `ask` says yes, and fails with the log of the first of `needed` that does not run any more. */
   async comes(what: string, needed: readonly string[], ask: () => Promise<boolean>): Promise<void> {
     while (!(await ask())) {
       for (const id of needed) {
         const now = await inspect(id, '{{.State.Status}} {{.RestartCount}}')
-        if (now === 'running 0' || now === 'paused 0') continue
+        const [status = '', restarts] = now.split(' ')
+        const mayRestart = id === this.gate && this.#ranOut > 0
+        const fine = ['running', 'paused', ...(mayRestart ? ['restarting'] : [])]
+        if (fine.includes(status) && Number(restarts) <= (mayRestart ? this.#ranOut : 0)) continue
         throw new Error(`${what} cannot come any more: ${id} is ${now}\n${await logs(id)}`)
       }
       await delay(100)
@@ -283,7 +327,8 @@ export class Rig {
       ...{ freeMemory, freeDisk, log: () => {} },
     })
     const never = new AbortController().signal
-    return request => gate.answer(JSON.stringify(request), never, () => {})
+    return async request =>
+      JSON.parse(String(await gate.answer(JSON.stringify(request), never, () => {})))
   }
 
   /** Starts a container of this run and answers its full id. */

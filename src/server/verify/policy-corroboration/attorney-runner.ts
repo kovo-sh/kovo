@@ -506,7 +506,7 @@ export async function runTier2JudgedPass(
   /** The packet the timeline knows a case by: the one its first reviewer read. */
   const shownAs = (c: BriefedCase): BriefedCase => early.get(c)?.sealed ?? c
   function* planned(): Generator<void, PreparedPass> {
-    const prepared = yield* prepareInSteps(pass, hostDrawOf(pass.random))
+    const prepared = yield* prepareInSteps(pass, hostDrawOf(pass.random), settlementFaulted)
     for (const c of prepared.briefed) {
       const claimed = firstReviews.claim(c)
       if (claimed !== null) early.set(c, claimed)

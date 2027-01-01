@@ -60,6 +60,7 @@ const REFUSALS = Object.keys({
   copy_did_not_start: true,
   too_little_memory: true,
   too_little_disk: true,
+  out_of_memory: true,
   network_not_closed: true,
   engine_error: true,
 } satisfies Record<LabCopyRefusalKind, true>) as [LabCopyRefusalKind, ...LabCopyRefusalKind[]]
@@ -101,6 +102,7 @@ const answer: z.ZodType<LabCopyAnswer> = z.union([
       ...{ kind: z.literal('rows'), databases: z.array(database), everyDatabase: z.boolean() },
     }),
     z.object({ kind: z.literal('removed') }),
+    z.object({ kind: z.literal('not_known') }),
   ]),
   z.object({ kind: z.enum(REFUSALS), reason: z.string() }),
 ])

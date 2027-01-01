@@ -244,6 +244,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('build-stamp staleness: link a shared build/ only from an ancestor stamp'),
   ],
   [
+    'scripts/lib/session-tests-broker.mts#fetchSnapshot',
+    not("request check: the base a session names must be in its own snapshot's history"),
+  ],
+  [
     'scripts/lib/stale-revert-guard.mts#isAncestor',
     not('range check: is a commit inside a reverted range'),
   ],

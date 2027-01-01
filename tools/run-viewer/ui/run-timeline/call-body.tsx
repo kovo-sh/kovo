@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import type { LoopStepPage } from './shown-answers.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
-import { leadsText } from './agent-life.ts'
+import { leadsText, receiptsText } from './agent-life.ts'
 import { Block, Facts, NOTE, Table, Text, type FactRow } from './detail-parts.tsx'
 import {
   atomStatus,
@@ -97,7 +97,15 @@ function factRows(facts: CallDetail, result: LoopStepPage['row']['result']): rea
             ]
           : []),
         ...(result?.kind === 'confirmed'
-          ? [['Finding', `${facts.oracle} (receipt ${result.receiptId})`] as const]
+          ? [
+              [
+                'Finding',
+                receiptsText([
+                  { oracle: facts.oracle, receiptId: result.receiptId },
+                  ...result.alsoConfirmed,
+                ]),
+              ] as const,
+            ]
           : []),
       ]
     case 'shell':

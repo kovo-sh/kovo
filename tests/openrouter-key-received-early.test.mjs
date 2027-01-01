@@ -419,6 +419,64 @@ test('a person without an agent gets the link under the progress once, and setup
   }
 })
 
+test('a sign-in that has saved its key counts when Kovo has to start again before the key step took it up', async t => {
+  const h = watched(t, harness(t))
+  const user = realSignIn(h)
+  const asked = await h.agent('--app-current')
+  assert.equal(asked.data.next.step, 'model_key', asked.stdout)
+  assert.equal(asked.data.signInUrl, link(1))
+  assert.equal(listener(h).sink, 'save')
+  const { kind: _, ...profile } = { ...h.model, source: 'oauth' }
+  publish(h, { kind: 'saved', sink: 'save', profile })
+  // Kovo went down since, and starts again.
+  const { checkHealth } = h.setup
+  h.setup.checkHealth = async () => ({ ok: false, status: 0 })
+  const job = hold(h, 'start')
+  for (const args of [[], ['--found-key', 'no']]) {
+    const starting = await h.agent(...args)
+    assert.equal(starting.envelope.status, 'ok', starting.stdout)
+    assert.equal(starting.data.next.kind, 'running')
+    assert.equal(kind(starting), 'saved')
+    assert.equal(starting.data.signInUrl, undefined)
+    assert.equal(listener(h).kind, 'saved', 'the key step still has to take it up')
+  }
+  h.setup.checkHealth = checkHealth
+  await job.finish()
+  const done = await h.agent()
+  assert.equal(done.data.complete, true, done.stdout)
+  assert.equal(kind(done), 'saved')
+  assert.equal(loadSetupState(h.home, 0).steps.model_key.details.profileId, profile.profileId)
+  assert.equal(user.links(), 1, 'no second sign-in')
+})
+
+for (const [who, env] of [
+  ['a person who leaves the question', {}],
+  ['the window after a restart, which cannot ask,', { KOVO_SETUP_WINDOW: '1' }],
+])
+  test(`${who} about a found key reads it once, with the ways to answer, while Kovo is at work`, async t => {
+    const h = watched(t, harness(t))
+    const user = realSignIn(h)
+    hold(h, 'start')
+    h.setup.ask = async (_question, onLeft) => {
+      onLeft()
+      return ''
+    }
+    const saved = JSON.stringify({ openrouter: { type: 'api', key: KEY } })
+    const readTextFile = path => {
+      if (path.endsWith('auth.json')) return saved
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+    }
+    const out = await h.cli(['setup'], { env, readTextFile })
+    const text = `${out.stdout}${out.stderr}`
+    assert.equal(text.split('Kovo found an OpenRouter key that OpenCode').length, 2, text)
+    assert.match(text, /Setup in progress: .*at work/)
+    for (const answer of ['yes', 'no'])
+      assert.ok(text.includes(`kovo setup --found-key ${answer}`), text)
+    assert.doesNotMatch(text, /TypeError|Cannot read/)
+    assert.equal(user.links(), 0)
+    assert.ok(!kept(h), 'nothing is copied before the answer')
+  })
+
 for (const platform of ['linux', 'win32'])
   test(`a key typed while the sandbox is prepared is kept and saved later (${platform})`, async t => {
     const h = watched(t, harness(t, platform))

@@ -6,11 +6,15 @@
  * the round first saw in the probe's own answer.
  */
 import { hasDuplicateJsonKey } from '../../core/ports/recorded-exchange.ts'
-import { hasMediaType } from '../../core/http/header-read.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { roundAuthJarIdOf, roundJarTokenMintOf } from './prove-auth-jar-transition.ts'
+import {
+  roundAuthJarIdOf,
+  roundJarBearerMintOf,
+  roundJarTokenMintOf,
+} from './prove-auth-jar-transition.ts'
 import { queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
 import { jsonStringSpelling } from './prove-handle-subst.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -86,8 +90,18 @@ const recordedTextOf = (e: RecordedProveExchange): string =>
     ...Object.values(e.responseHeaders),
   ].join('\n')
 
+/**
+ * How the token of an unauthenticated write came to be:
+ *  - `reset_request`: another user, or nobody signed in, asked for it;
+ *  - `first_factor_login`: a `kovo.jar()` was answered with it, and that jar was never let into the account. The jar may
+ *    have sent the target's own password, so a takeover on such a token is the policy review's question, never a Tier 1 proof;
+ *  - `target_session`: the target, or a jar let into the account, was given it. It is the target's to use: no takeover.
+ */
+export type TokenOrigin = 'reset_request' | 'first_factor_login' | 'target_session'
+
 /** The controls that show a token, and no session, let an unauthenticated write through. */
 export interface TokenControls {
+  readonly origin: Exclude<TokenOrigin, 'target_session'>
   readonly withoutToken: RecordedProveExchange
   readonly wrongToken: RecordedProveExchange
   /** The target's account address, read under the same token before the probe: refused. */
@@ -97,6 +111,7 @@ export type TokenGap =
   | 'token_controls_missing'
   | 'token_control_not_refused'
   | 'token_not_shown_to_sender'
+  | 'first_factor_account_read_missing'
   | 'token_account_read_missing'
   | 'token_opens_account'
 
@@ -113,10 +128,44 @@ function onlyDifferenceOf(
 }
 
 /**
+ * The {@link TokenOrigin} of `mint`. A jar may be signed in as anyone, the target included, and no login says by itself
+ * that it stopped at the first factor. So any account read the jar sent must be refused, and a jar that was handed a
+ * credential of its own (a cookie, its bearer) must have sent one since.
+ */
+function tokenOriginOf(
+  state: RoundState,
+  before: readonly RecordedProveExchange[],
+  {
+    mintExchangeId,
+    mintActorPersona,
+  }: { readonly mintExchangeId: string; readonly mintActorPersona: string | null },
+  token: string,
+  target: string,
+  ownerMe: RecordedProveExchange,
+): TokenOrigin | 'unread' {
+  const isTargets =
+    mintActorPersona === target ||
+    before.some(e => e.actorPersona === target && recordedTextOf(e).includes(token))
+  if (isTargets) return 'target_session'
+  const jarId = roundAuthJarIdOf(state, mintExchangeId)
+  if (jarId === null) return 'reset_request'
+  const hops = before.filter(e => roundAuthJarIdOf(state, e.exchangeId) === jarId)
+  const reads = hops.filter(e => sameAddress(e, ownerMe))
+  if (!reads.every(e => wireAuthDenialOf(e).kind === 'denied')) return 'target_session'
+  const lastCredential = hops.findLast(
+    e =>
+      Boolean(headerCI(e.responseHeaders, 'set-cookie')) ||
+      roundJarBearerMintOf(state, e.exchangeId, []) !== null,
+  )
+  return lastCredential === undefined || reads.some(e => e.seq > lastCredential.seq)
+    ? 'first_factor_login'
+    : 'unread'
+}
+
+/**
  * The token of the unauthenticated `probe` and its controls, all sent by nobody signed in, or the first thing they lack.
- * The account read rides the token itself (`kovo.jar({ bearer, from })`), so the host attests which answer minted it. A token
- * minted for the target's own session is the target's to use: no takeover. A jar may be signed in as anyone, the target
- * included, so neither is one a jar was answered with.
+ * The account read rides the token itself (`kovo.jar({ bearer, from })`), so the host attests which answer minted it, and
+ * reads from that what the token stood for ({@link TokenOrigin}).
  */
 export function tokenControlsOf(
   state: RoundState,
@@ -155,15 +204,12 @@ export function tokenControlsOf(
       gap = 'token_account_read_missing'
       continue
     }
-    const { mintExchangeId, mintActorPersona } = last.mint
-    const isTargets =
-      mintActorPersona === target ||
-      onJar.some(e => e.exchangeId === mintExchangeId) ||
-      before.some(e => e.actorPersona === target && recordedTextOf(e).includes(token))
-    if (isTargets) return 'token_not_shown_to_sender'
-    return reads.every(({ e }) => wireAuthDenialOf(e).kind === 'denied')
-      ? { withoutToken, wrongToken, accountRead: last.e }
-      : 'token_opens_account'
+    const origin = tokenOriginOf(state, before, last.mint, token, target, ownerMe)
+    if (origin === 'target_session') return 'token_not_shown_to_sender'
+    if (!reads.every(({ e }) => wireAuthDenialOf(e).kind === 'denied')) return 'token_opens_account'
+    return origin === 'unread'
+      ? 'first_factor_account_read_missing'
+      : { origin, withoutToken, wrongToken, accountRead: last.e }
   }
   return gap
 }

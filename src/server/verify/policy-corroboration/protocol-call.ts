@@ -12,6 +12,7 @@ import { readGraphqlOpId } from '../../protocol/graphql-op-id.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
 import { NUMERAL_SLOT } from './exact-object-args.ts'
+import { jsonScalarsIn } from './json-scalars.ts'
 import { perFact } from './per-fact-memo.ts'
 import { foldedName, isIdListKey, leafKeyOf } from './referent-names.ts'
 import { decodedRequestOf, objectArgsOf, protocolInputOf } from './wire-request.ts'
@@ -41,16 +42,15 @@ type ArgumentLeaf = readonly [key: string, value: string]
 
 /** The scalar text and numbers of `args` by key path, array positions dropped; a numeral keeps its wire text. */
 export function argumentLeavesOf(args: Args): readonly ArgumentLeaf[] {
-  const walk = (key: string, value: unknown): readonly ArgumentLeaf[] => {
-    if (typeof value === 'string') return value === '' ? [] : [[key, value]]
+  const scalars = Object.entries(args).flatMap(([name, value]) =>
+    jsonScalarsIn(value, name, (key, member) =>
+      member === null || member === NUMERAL_SLOT ? key : `${key}.${member}`,
+    ),
+  )
+  return scalars.flatMap(([key, value]): readonly ArgumentLeaf[] => {
     if (typeof value === 'number') return [[key, String(value)]]
-    if (Array.isArray(value)) return value.flatMap(v => walk(key, v))
-    if (value === null || typeof value !== 'object') return []
-    return Object.entries(value).flatMap(([k, v]) =>
-      walk(k === NUMERAL_SLOT ? key : `${key}.${k}`, v),
-    )
-  }
-  return Object.entries(args).flatMap(([key, value]) => walk(key, value))
+    return typeof value === 'string' && value !== '' ? [[key, value]] : []
+  })
 }
 
 const isIdKey = (key: string): boolean => leafKeyOf(`.${key}`).kind !== 'plain'
@@ -173,7 +173,7 @@ export function protocolArgumentsOf({ opId, args }: ProtocolCall): readonly Prot
   if (args === null) return []
   const depthOf = (key: string): number => key.split('.').length
   const ids = argumentLeavesOf(args).filter(([key]) => isIdKey(key))
-  const outermost = Math.min(...ids.map(([key]) => depthOf(key)))
+  const outermost = ids.reduce((least, [key]) => Math.min(least, depthOf(key)), Infinity)
   const candidates = ids.filter(([key]) => depthOf(key) === outermost)
   const bare = candidates.filter(([key]) => leafKeyOf(`.${key}`).kind === 'bare_id')
   const named = bare.length > 0 ? bare : candidates

@@ -719,6 +719,7 @@ test('G9: a dag run whose dispatcher PID was reused after a reboot takes no appe
     repo,
     baseRef: 'b'.repeat(40),
     waveTitle: '',
+    kernelFlags: { allowKernel: false, kernelReview: false },
     appendWindowSec: 0,
     normalizeJob: (() => {
       throw new Error('unused')
