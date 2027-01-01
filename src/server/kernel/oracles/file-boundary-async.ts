@@ -17,6 +17,8 @@
  * differs from the control readback must be handed back by the variant trigger's response on the same response leaf
  * (JSON / form field, header, Location segment) that handed a legitimate trigger the control readback's id, and named by
  * no earlier arm or control readback response, so another (e.g. pre-arm) job's output cannot stand in for the variant's.
+ * A trigger that redirects proves no acceptance, whatever its `Location` names: an app answers a refused write the same way,
+ * back to a page the request or its own stored state chose, so such a round gets no verdict (`file-boundary.ts`).
  * C60-S6h: "after" / "before" is the round's sealed `EvidenceView` host order (`probes.before`) and response text is the
  * view's complete raw wire (`probes.wireResponseText`); this module reads no raw custody field. It also owns the arm
  * binding both directions share: the read mounts and the write triggers (staged upload-then-process chains).
@@ -29,6 +31,7 @@ import {
   type RecordedRequest,
 } from '../support/evidence-binding.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
+import type { DecodedSentinelScan } from '../support/decoded-sentinel-scan.ts'
 import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
 import {
   decodeComponentOrNull,
@@ -58,8 +61,8 @@ export interface FileBoundaryAsyncReadback {
 export interface FileBoundaryReadbackProbes {
   /** A request plane carries the sentinel in any decoding. */
   readonly echoes: (ex: WitnessedWireExchange) => boolean
-  /** The response (body or headers) carries the sentinel in any decoding. */
-  readonly leaks: (ex: WitnessedWireExchange) => boolean
+  /** The response (body and headers) scanned in every decoding: only `absent` credits a clean control. */
+  readonly scan: (ex: WitnessedWireExchange) => DecodedSentinelScan
   readonly binding: (ex: WitnessedWireExchange) => string
   readonly recorded: (ex: WitnessedWireExchange) => RecordedRequest
   readonly requestRecorded: (ex: WitnessedWireExchange) => boolean
@@ -406,10 +409,9 @@ export function assessFileBoundaryAsyncReadback(
     operationUnbound(probes, c0, v0) === null
   if (!sameReadback) return no('control_surface_mismatch', cite(v0))
   if (!reads.every(probes.bodyRecorded)) return no('response_unrecorded')
-  const unboundId = readbackIdUnbound(probes, c0, v0, arms, [b, c, ...cs])
-  if (unboundId !== null)
+  if (readbackIdUnbound(probes, c0, v0, arms, [b, c, ...cs]) !== null)
     return no('control_surface_mismatch', { ...cite(v0), detail: 'readback_id_not_from_variant' })
-  const leaked = cs.find(probes.leaks)
+  const leaked = cs.find(x => probes.scan(x).kind !== 'absent')
   if (leaked) return no('sentinel_in_baseline', cite(leaked))
   const settledControl = cs[cs.length - 1]!
   if (!exchangeSucceeded(settledControl))
