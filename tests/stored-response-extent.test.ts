@@ -185,7 +185,7 @@ test('a database from before v17 opens, and its rows load as unrecorded', async 
   })
   assert.deepEqual(
     store.migrationReport.applied.map(step => step.version),
-    [17],
+    [17, 18],
   )
   assert.deepEqual(
     before.map(r => r.id),

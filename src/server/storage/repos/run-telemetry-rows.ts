@@ -41,7 +41,7 @@ export class RunTelemetryRowsRepository {
     const { db } = this
     return {
       exchanges: db.select().from(brokerExchanges).where(scanExchangesOf(db, runId)).all(),
-      events: db.select().from(events).where(eq(events.runId, runId)).all(),
+      events: db.select().from(events).where(eq(events.runId, runId)).orderBy(events.id).all(),
       endpoints: db.select().from(endpoints).where(eq(endpoints.runId, runId)).all(),
       coverage: db.select().from(coverageEntries).where(eq(coverageEntries.runId, runId)).all(),
       findings: db.select().from(findings).where(eq(findings.runId, runId)).all(),

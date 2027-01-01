@@ -6,6 +6,7 @@
 import { and, desc, eq } from 'drizzle-orm'
 import { modelProfiles } from '../schema.ts'
 import type { StoreDb } from '../store-session-types.ts'
+import { WriteInvalidatedRows, type RowsSource } from './write-invalidated-rows.ts'
 
 export type ModelProfileRow = typeof modelProfiles.$inferSelect
 type ModelProfileValues = Omit<typeof modelProfiles.$inferInsert, 'id' | 'workspaceId'>
@@ -14,12 +15,15 @@ type ModelProfileHealth = Pick<ModelProfileRow, 'healthState' | 'cooldownUntil'>
 
 export class ModelProfilesRepository {
   /** The owning facade; `db` is read per query so a replaced `store.db` handle is always honoured. */
-  private readonly source: { readonly db: StoreDb }
+  private readonly source: RowsSource
   private readonly workspaceId: string
+  /** Every workspace row, in list order. */
+  private readonly rows: WriteInvalidatedRows<ModelProfileRow>
 
-  constructor(source: { readonly db: StoreDb }, workspaceId: string) {
+  constructor(source: RowsSource, workspaceId: string) {
     this.source = source
     this.workspaceId = workspaceId
+    this.rows = new WriteInvalidatedRows(source, 'model_profiles', () => this.load())
   }
 
   private get db(): StoreDb {
@@ -28,11 +32,15 @@ export class ModelProfilesRepository {
 
   /** Workspace profiles by descending priority, then most recently updated. */
   list(options: { enabledOnly?: boolean } = {}): ModelProfileRow[] {
-    const inWorkspace = eq(modelProfiles.workspaceId, this.workspaceId)
+    const rows = this.rows.read()
+    return options.enabledOnly ? rows.filter(row => row.enabled) : rows
+  }
+
+  private load(): ModelProfileRow[] {
     return this.db
       .select()
       .from(modelProfiles)
-      .where(options.enabledOnly ? and(inWorkspace, eq(modelProfiles.enabled, true)) : inWorkspace)
+      .where(eq(modelProfiles.workspaceId, this.workspaceId))
       .orderBy(desc(modelProfiles.priority), desc(modelProfiles.updatedAt))
       .all()
   }
