@@ -160,7 +160,9 @@ function testOf(claim: Claim, runs: readonly TreeRun[]): { id: string } | { why:
   }
 }
 
-type Judged = { readonly kind: 'proven' } | ({ readonly kind: 'dropped' } & Omit<DroppedClaim, 'claim'>)
+type Judged =
+  | { readonly kind: 'proven' }
+  | ({ readonly kind: 'dropped' } & Omit<DroppedClaim, 'claim'>)
 const drop = (reason: DropReason, detail: string): Judged => ({ kind: 'dropped', reason, detail })
 
 function judge(claim: Claim, root: string, base: TreeRun, head: TreeRun): Judged {
@@ -195,7 +197,7 @@ function settle(
   const dropped: DroppedClaim[] = []
   const has = (claim: Claim) => proofs?.files.some(f => f.path === claim.proofFile) ?? false
   const paths = proofs?.files.map(f => f.path) ?? []
-  const runs = proofs && [runTests(proofs.base, paths), runTests(proofs.head, paths)] as const
+  const runs = proofs && ([runTests(proofs.base, paths), runTests(proofs.head, paths)] as const)
   for (const claim of claims) {
     const judged =
       runs && has(claim)

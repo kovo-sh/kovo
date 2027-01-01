@@ -3,15 +3,14 @@
  * that is the worker, and the real proof runs go the same way. Only the worker's own program is a stand-in.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { text } from 'node:stream/consumers'
 import { describe, test, type TestContext } from 'node:test'
 import type { ProveReviewResult } from '../scripts/lib/prove-review.mts'
 import { IDLE_PROBE } from './helpers/pool-probe-fixture.ts'
 import { PROOF, regression, scenario } from './helpers/prove-review-rig.ts'
+import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
 const CLI = resolve(import.meta.dirname, '../scripts/prove-review.mts')
 const FINDING = regression('<proof>')
@@ -81,77 +80,78 @@ function rig(t: TestContext) {
     STAND_IN_COMMITS: `${f.base} ${f.head}`,
   })
   const proofs = join(f.dir, 'proofs')
-  const start = (mode: string, ...args: string[]) => {
-    const argv = [CLI, '--base', 'main', '--head', 'change', '--proofs', proofs, ...args]
-    const child = spawn(process.execPath, argv, { cwd: f.repo, env: env(mode) })
-    t.after(() => void child.kill('SIGKILL'))
-    const ended = Promise.all([once(child, 'close'), text(child.stdout), text(child.stderr)])
-    return { child, ended: ended.then(([[code], out, err]) => ({ code, out, err })) }
-  }
+  const argv = [CLI, '--base', 'main', '--head', 'change', '--proofs', proofs]
+  const start = (mode: string) =>
+    startForTest(t, process.execPath, argv, { cwd: f.repo, env: env(mode) })
+  const run = (mode: string, ...args: string[]) =>
+    spawnAsync(t, process.execPath, [...argv, ...args], {
+      ...{ cwd: f.repo, env: env(mode), signal: t.signal },
+    })
   const json = async (mode: string) => {
-    const { code, out, err } = await start(mode, '--json').ended
-    assert.notEqual(out, '', err)
-    return { code, err, result: JSON.parse(out) as ProveReviewResult }
+    const { status, stdout, stderr } = await run(mode, '--json')
+    assert.notEqual(stdout, '', stderr)
+    return { code: status, err: stderr, result: JSON.parse(stdout) as ProveReviewResult }
   }
-  return { ...f, start, json, started, proofs, refs: f.git('for-each-ref') }
+  return { ...f, start, run, json, started, proofs, refs: f.git('for-each-ref') }
 }
 
 // Each case has its own repository, worker and state, so they share nothing.
 describe('real process', { concurrency: 3 }, () => {
-test('one job, its proof run at both commits, and nothing left behind', async t => {
-  const f = rig(t)
-  const { code, err, result } = await f.json('bug')
-  assert.equal(result.kind, 'proven', `${JSON.stringify(result)}\n${err}`)
-  assert.equal(code, 1)
-  assert.deepEqual([result.base, result.head, result.dropped], [f.base, f.head, 0])
-  assert.equal(readFileSync(result.bugs[0]!.proof, 'utf8'), PROOF)
-  assert.equal(f.git('for-each-ref'), f.refs, 'no branch and no ref is left')
-  assert.equal(f.git('worktree', 'list').split('\n').length, 1)
-})
+  test('one job, its proof run at both commits, and nothing left behind', async t => {
+    const f = rig(t)
+    const { code, err, result } = await f.json('bug')
+    assert.equal(result.kind, 'proven', `${JSON.stringify(result)}\n${err}`)
+    assert.equal(code, 1)
+    assert.deepEqual([result.base, result.head, result.dropped], [f.base, f.head, 0])
+    assert.equal(readFileSync(result.bugs[0]!.proof, 'utf8'), PROOF)
+    assert.equal(f.git('for-each-ref'), f.refs, 'no branch and no ref is left')
+    assert.equal(f.git('worktree', 'list').split('\n').length, 1)
+  })
 
-test('a review that finds nothing is clean, though its job committed nothing', async t => {
-  const f = rig(t)
-  const { code, out, err } = await f.start('nothing').ended
-  assert.equal(code, 0, err)
-  assert.match(out, /^CLEAN .*: no bug proven; 0 claim\(s\) dropped/)
-  assert.equal(f.git('for-each-ref'), f.refs)
-})
+  test('a review that finds nothing is clean, though its job committed nothing', async t => {
+    const f = rig(t)
+    const { status, stdout, stderr } = await f.run('nothing')
+    assert.equal(status, 0, stderr)
+    assert.match(stdout, /^CLEAN .*: no bug proven; 0 claim\(s\) dropped/)
+    assert.equal(f.git('for-each-ref'), f.refs)
+  })
 
-test('a worker that fails is no verdict', async t => {
-  const f = rig(t)
-  const { code, err, result } = await f.json('fail')
-  assert.equal(result.kind, 'error', err)
-  assert.deepEqual([code, result.fault], [75, 'no_verdict'])
-  assert.match(result.message, /gave no answer/)
-})
+  test('a worker that fails is no verdict', async t => {
+    const f = rig(t)
+    const { code, err, result } = await f.json('fail')
+    assert.equal(result.kind, 'error', err)
+    assert.deepEqual([code, result.fault], [75, 'no_verdict'])
+    assert.match(result.message, /gave no answer/)
+  })
 
-test('a job that edits production code is refused', async t => {
-  const f = rig(t)
-  const { code, err, result } = await f.json('production')
-  assert.equal(result.kind, 'error', err)
-  assert.deepEqual([code, result.fault], [75, 'refused_proof'])
-  assert.match(result.message, /src\/size\.mjs/)
-  assert.equal(existsSync(f.proofs), false)
-})
+  test('a job that edits production code is refused', async t => {
+    const f = rig(t)
+    const { code, err, result } = await f.json('production')
+    assert.equal(result.kind, 'error', err)
+    assert.deepEqual([code, result.fault], [75, 'refused_proof'])
+    assert.match(result.message, /src\/size\.mjs/)
+    assert.equal(existsSync(f.proofs), false)
+  })
 
-test('SIGTERM ends the job and says so', async t => {
-  const f = rig(t)
-  const { child, ended } = f.start('hang', '--json')
-  while (!existsSync(f.started) && child.exitCode === null) await new Promise(r => setTimeout(r, 25))
-  child.kill('SIGTERM')
-  const { code, out, err } = await ended
-  assert.equal(code, 75, err)
-  assert.match((JSON.parse(out) as { message: string }).message, /stopped by SIGTERM/)
-  assert.equal(f.git('for-each-ref', 'refs/kovo'), '')
-})
+  test('SIGTERM ends the job and says so', async t => {
+    const f = rig(t)
+    const { child, output } = f.start('hang')
+    const closed = once(child, 'close')
+    while (!existsSync(f.started) && child.exitCode === null)
+      await new Promise(r => setTimeout(r, 25))
+    child.kill('SIGTERM')
+    assert.deepEqual(await closed, [75, null], output())
+    assert.match(output(), /^ERROR no_verdict: stopped by SIGTERM/m)
+    assert.equal(f.git('for-each-ref', 'refs/kovo'), '')
+  })
 
-test('wrong flags are a usage error', async t => {
-  const f = scenario(t)
-  for (const args of [[], ['--base', 'main'], ['--base', 'main', '--head', 'change', '--fast']]) {
-    const child = spawn(process.execPath, [CLI, ...args], { cwd: f.repo, env: f.env })
-    const [[code], err] = await Promise.all([once(child, 'close'), text(child.stderr)])
-    assert.equal(code, 2, err)
-    assert.match(err, /usage: node scripts\/prove-review\.mts/)
-  }
-})
+  test('wrong flags are a usage error', async t => {
+    const f = scenario(t)
+    for (const args of [[], ['--base', 'main'], ['--base', 'main', '--head', 'change', '--fast']]) {
+      const opts = { cwd: f.repo, env: f.env, signal: t.signal }
+      const { status, stderr } = await spawnAsync(t, process.execPath, [CLI, ...args], opts)
+      assert.equal(status, 2, stderr)
+      assert.match(stderr, /usage: node scripts\/prove-review\.mts/)
+    }
+  })
 })

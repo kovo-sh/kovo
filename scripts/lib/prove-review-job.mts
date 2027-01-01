@@ -4,7 +4,7 @@
  * lands (`--hold`) and is gone once that commit is read; the commit itself stays readable without it.
  */
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveLogDir } from '../run-batch-report.mts'
@@ -12,6 +12,7 @@ import { branchOwnChanges } from './dispatch-branch-changes.mts'
 import { gateGitProbe, gateGitRead } from './gate-git.mts'
 import { readJobResult } from './kovo-dispatch-job-log.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { proofPrefix, reviewBrief, type ReviewRange } from './prove-review-brief.mts'
 
 const DISPATCHER = fileURLToPath(new URL('../kovo-dispatch.mjs', import.meta.url))
@@ -89,7 +90,7 @@ export const dispatchedReview =
     try {
       for (const [ref, sha] of refs) gateGitRead(root, ['update-ref', ref, sha])
       const brief = join(scratch, 'brief.md')
-      writeFileSync(brief, reviewBrief(range))
+      writeGeneratedBrief(brief, reviewBrief(range))
       const dispatchedAt = gateGitRead(root, ['rev-parse', 'HEAD']).trim()
       const ended = await dispatch(
         [

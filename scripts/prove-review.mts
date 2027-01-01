@@ -53,7 +53,10 @@ function report(r: ProveReviewResult): { lines: string[]; exit: number } {
       return { lines: [`CLEAN ${r.base}..${r.head}: ${how}; ${tail}`, ...dropped], exit: 0 }
     }
     case 'error':
-      return { lines: [`ERROR ${r.fault}: ${r.message}; ${tail}`, ...dropped], exit: INFRA_FAULT_EXIT }
+      return {
+        lines: [`ERROR ${r.fault}: ${r.message}; ${tail}`, ...dropped],
+        exit: INFRA_FAULT_EXIT,
+      }
     default:
       return assertNever(r)
   }

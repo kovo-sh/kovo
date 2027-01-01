@@ -7,8 +7,9 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { redact } from '../scripts/lib/log-redact.mts'
 import { poolTests, type RunTests } from '../scripts/lib/post-merge-review-absence-proof-run.mts'
-import { proofPrefix } from '../scripts/lib/prove-review-brief.mts'
+import { proofPrefix, reviewBrief } from '../scripts/lib/prove-review-brief.mts'
 import type { RunReview } from '../scripts/lib/prove-review-job.mts'
 import { proveReview } from '../scripts/lib/prove-review.mts'
 import { answerText, oldGap, PROOF, regression, scenario } from './helpers/prove-review-rig.ts'
@@ -77,6 +78,9 @@ test('a regression of a head that is not on main is proven, and its test is hand
   const { result, asked } = await f.run()
   assert.equal(result.kind, 'proven', JSON.stringify(result))
   assert.deepEqual([asked[0]?.base, asked[0]?.head], [f.base, f.head], 'from where it left main')
+  const brief = reviewBrief(asked[0]!)
+  assert.ok(brief.includes(`git diff ${f.base} ${f.head}`))
+  assert.equal(redact(brief), brief, 'the writer of briefs leaves its commits as they are')
   assert.deepEqual([result.base, result.head, result.dropped], [f.base, f.head, 0])
   const [bug] = result.bugs
   assert.deepEqual([result.bugs.length, bug?.kind, bug?.severity], [1, 'regression', 'P1'])

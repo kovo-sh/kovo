@@ -22,7 +22,7 @@ Read the change \`git diff ${base} ${head}\` and find the realistic inputs, stat
 1. For every changed function, condition, pattern, type or constant: what did it do before, what does it do now, for which inputs do the two differ? Read the whole function, its callers and what its result decides.
 2. Try to break each difference in both directions. LOST: something real and common that was accepted, found, kept or retried before and is now refused, dropped, narrowed or ended. GAINED: something harmless or unproven that is now accepted, confirmed, trusted or reported as done. Take what real apps and machines produce: other status codes and content types, empty, partial, cut or repeated values, several items where one was expected, a second instance, a retry, a restart in the middle, an old stored record read by new code, an error taken for an answer. Look for the same mistake in sibling branches and callers.
 3. Prove each candidate that survives your own attempt to refute it. Write a small test that goes in through a real caller (a public entry point, a real route, command or exported function with production callers), with input a real app or machine can produce. Calling an internal helper with a value its callers never pass proves nothing. Run it on a checkout of ${head} (HEAD below) and of ${base} (BASE below): \`git worktree add --detach <dir> <sha>\` inside this checkout's parent, link this checkout's \`node_modules\`; never install packages. The change may not be on main, so this branch itself proves nothing.
-4. Say for each: \`regression\` (the test passes at BASE and fails at HEAD) or \`old_gap\` (it fails at both). Then check: would a maintainer call this a bug, or is it intended? Read the comments and the commit message. Leave out what is intended and what you could not prove.
+4. Say for each: \`regression\` (the test passes at BASE and fails at HEAD) \`old_gap\` (it fails at both) or \`not proven\` (and why). Then check: would a maintainer call this a bug, or is it intended? Read the comments and the commit message. Intended is \`not a bug\`.
 
 ## The proof tests
 - Each test asserts the right behaviour, so it fails where the code is wrong. The host runs it again at both commits and believes only that, by the test's name.
@@ -37,7 +37,9 @@ Read the change \`git diff ${base} ${head}\` and find the realistic inputs, stat
 - Do not run \`scripts/worker-self-check.sh\`: your proof tests are meant to fail.
 
 ## Answer
-End with exactly one fenced \`json\` block of this shape, and use no other \`json\` block in that message:
+First a table with one row per candidate, the rejected ones too: file and line, the input -> wrong result, class (\`regression\`, \`old_gap\`, \`not proven\`, \`not a bug\`) and why.
+
+Then every \`regression\` and \`old_gap\` of that table, in exactly one fenced \`json\` block of this shape; use no other \`json\` block in that message:
 
 \`\`\`json
 {
