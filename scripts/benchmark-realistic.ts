@@ -53,6 +53,7 @@ import {
   fail, parseRealisticArgs, realisticExecutionRunOptions, resolveOobCallbackPorts, usage,
 } from './benchmark-realistic-args.ts'
 import { resolveGitState } from './bench-ledger.ts'
+import { cellSlug } from './lib/realistic-cell-artifacts.ts'
 import { recordMatrixSeedExposure } from './lib/heldout-seed-exposure.ts'
 import type { RealisticArgs } from './benchmark-realistic-args.ts'
 import {
@@ -67,7 +68,7 @@ import {
 } from './benchmark-realistic-cell-support.ts'
 import type { CellMeta, CellResult, SynthBenchSession } from './benchmark-realistic-cell-support.ts'
 import {
-  cellSlug, makeWhiteBoxMount, nowMs, resolveGitSha, shouldIsolateDataDir, unlockAndRemove,
+  makeWhiteBoxMount, nowMs, resolveGitSha, shouldIsolateDataDir, unlockAndRemove,
 } from './benchmark-realistic-data-dir.ts'
 import {
   assertAgenticPreflight, collectRunEvents, concurrencyMeta, countTableRows, describeModelMode, detectWorkerSessions,
