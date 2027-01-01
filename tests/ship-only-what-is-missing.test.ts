@@ -113,12 +113,16 @@ function fixture() {
   }
 }
 type Fixture = ReturnType<typeof fixture>
+type Outcome = { readonly exitCode?: number | null } | null
+
+/** The command ran on the worker and succeeded, after a transfer of this kind. */
+function assertRan(f: Fixture, res: Outcome, bundleMode: 'none' | 'incremental' | 'full') {
+  assert.equal(res?.exitCode, 0, f.log())
+  assert.equal(res && 'bundleMode' in res ? res.bundleMode : undefined, bundleMode)
+}
 
 /** Each caller runs `cmd` in the worker's checkout of `sha`. */
-const callers: Record<
-  string,
-  (f: Fixture, sha: string, cmd: string) => Promise<{ exitCode?: number; bundleMode?: string }>
-> = {
+const callers: Record<string, (f: Fixture, sha: string, cmd: string) => Promise<Outcome>> = {
   'pool-exec': (f, sha, cmd) => {
     f.git(f.local, 'checkout', '-q', '--detach', sha)
     return runRemoteCommand({
@@ -139,8 +143,7 @@ for (const [name, run] of Object.entries(callers)) {
       f.workerAt(f.commit(f.local, 'worker-only', f.shared))
       const sha = f.commit(f.local, 'job', f.shared)
       const res = await run(f, sha, 'cat shared.txt job.txt')
-      assert.equal(res.exitCode, 0, f.log())
-      assert.equal(res.bundleMode, 'incremental')
+      assertRan(f, res, 'incremental')
       assert.deepEqual(f.header(), { needs: [f.shared], tips: [sha] })
       assert.match(f.log(), /shared\njob\n/)
       assert.match(f.log(), new RegExp(`bundle cache @${HOST}: status=\\w+ mode=incremental `))
@@ -151,8 +154,7 @@ for (const [name, run] of Object.entries(callers)) {
       f.commit(f.remote, 'never-pushed')
       const sha = f.commit(f.local, 'job', f.shared)
       const res = await run(f, sha, 'cat shared.txt job.txt')
-      assert.equal(res.exitCode, 0, f.log())
-      assert.equal(res.bundleMode, 'full')
+      assertRan(f, res, 'full')
       assert.deepEqual(f.header(), { needs: [], tips: [sha] })
       assert.match(f.log(), new RegExp(`bundle cache @${HOST}: status=\\w+ mode=full `))
     })
@@ -171,8 +173,7 @@ describe('a bundle with more than one ref', () => {
       baseSha: base,
       gateCmd: `cat job.txt && git show ${base}:base.txt`,
     })
-    assert.equal(res.exitCode, 0, f.log())
-    assert.equal(res.bundleMode, 'incremental')
+    assertRan(f, res, 'incremental')
     assert.deepEqual(f.header().needs, [f.shared])
     assert.deepEqual(f.header().tips.sort(), [sha, base].sort())
     assert.match(f.log(), /job\nbase\n/)
@@ -190,8 +191,7 @@ describe('a bundle with more than one ref', () => {
       extraRefs: [extra, onWorker],
       cmd: `cat job.txt && git show ${extra}:extra.txt ${onWorker}:worker-only.txt`,
     })
-    assert.equal(res.exitCode, 0, f.log())
-    assert.equal(res.bundleMode, 'incremental')
+    assertRan(f, res, 'incremental')
     assert.deepEqual(f.header().needs, [f.shared])
     assert.deepEqual(f.header().tips.sort(), [sha, extra].sort())
     assert.match(f.log(), /job\nextra\nworker-only\n/)
@@ -206,8 +206,7 @@ describe('a bundle with more than one ref', () => {
       extraRefs: [extra],
       cmd: `cat root.txt && git show ${extra}:extra.txt`,
     })
-    assert.equal(res.exitCode, 0, f.log())
-    assert.equal(res.bundleMode, 'full')
+    assertRan(f, res, 'full')
     assert.deepEqual(f.header().tips.sort(), [f.root0, extra].sort())
     assert.match(f.log(), /root\nextra\n/)
   })
@@ -215,8 +214,7 @@ describe('a bundle with more than one ref', () => {
   it('nothing is sent when the worker has the commit', async () => {
     const f = fixture()
     const res = await runRemoteJob({ ...f.io, baseRef: f.shared, cmd: 'cat shared.txt' })
-    assert.equal(res.exitCode, 0, f.log())
-    assert.equal(res.bundleMode, 'none')
+    assertRan(f, res, 'none')
     assert.equal(f.wasSent(), false)
   })
 })
