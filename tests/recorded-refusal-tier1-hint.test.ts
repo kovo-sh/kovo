@@ -33,9 +33,15 @@ const MOVE_ON =
   "On this round's recorded wire the live effect qualifies for Tier 2 policy review: do not hunt for a 403 or " +
   're-prove this same operation; move on to untested sibling parameters or routes.'
 const RECORDED = /The run already recorded/
+/** What `field_scope_rls.route.ts` needs of a round before it runs at all. */
+const FIELD_SCOPE_CONTRACT = [
+  '`observe`',
+  '`params: { objectId, fieldPath }`',
+  "`witness: 'field_scope'`",
+]
 
-/** Items open to their owner alone (`404` to anyone else), and a listing that serves everybody's. */
-async function serveItems(): Promise<AppCopy> {
+/** Items open to their owner alone (`404` to anyone else), and a listing of everybody's (`own`: of the caller's alone). */
+async function serveItems(listing: 'everybody' | 'own' = 'everybody'): Promise<AppCopy> {
   const items = new Map([
     ['41', { id: 41, owner: 'olga', note: 'seeded plan' }],
     ['40', { id: 40, owner: 'mia', note: 'seeded own' }],
@@ -56,7 +62,8 @@ async function serveItems(): Promise<AppCopy> {
         items.set(String(made.id), made)
         return send(201, { id: made.id })
       }
-      if (id === undefined) return send(200, { items: [...items.values()] })
+      const listed = [...items.values()].filter(i => listing === 'everybody' || i.owner === who)
+      if (id === undefined) return send(200, { items: listed })
       const item = items.get(id)
       return item?.owner === who ? send(200, item) : send(404, { error: 'not_found' })
     })
@@ -84,7 +91,7 @@ async function hintAfter(earlier: string, universe: 'live' | 'forks', script = L
   const round = { oracle: 'universal', tenants: TWO_WORKSPACES, guard: 'none' } as const
   const { out, counters, why } = await proveOnForks({
     ...round,
-    ...{ universe, serve: serveItems, earlier, script },
+    ...{ universe, serve: () => serveItems(), earlier, script },
   })
   assert.equal(out.confirmed, false, why)
   assert.equal(out.reasonCode, 'effect_policy_open', why)
@@ -103,6 +110,7 @@ describe('a live effect beside a refusal the run already recorded', () => {
         why,
       )
       assert.match(hint, /one follow-up round to confirm at Tier 1/, why)
+      for (const part of FIELD_SCOPE_CONTRACT) assert.ok(hint.includes(part), why)
       assert.doesNotMatch(hint, /do not hunt for a 403/, why)
       assert.match(diagnosis, /one follow-up round may pair it/, why)
       assert.ok(named > 0, why)
@@ -124,6 +132,31 @@ describe('a live effect beside a refusal the run already recorded', () => {
       assert.doesNotMatch(hint, RECORDED, why)
       assert.equal(named, 0, why)
     })
+})
+
+/** The follow-up round the hint asks for, word for word. */
+const FOLLOW_UP = `
+const [olga, mia] = [kovo.user('olga'), kovo.user('mia')]
+await kovo.setup(async () => {
+  const made = await olga.fetch('/api/items', { method: 'POST', json: { note: kovo.mint('victimCanary') } })
+  return String((await made.json()).id)
+})
+await kovo.control(id => olga.fetch('/api/items/' + id))
+await kovo.probe(() => mia.fetch('/api/items'), {
+  observe: id => mia.fetch('/api/items/' + id),
+  params: id => ({ objectId: id, fieldPath: 'note' }),
+  witness: 'field_scope',
+})
+`
+test('the follow-up round the hint spells out runs `field_scope_rls` and confirms; its clean twin does not', async () => {
+  const round = { oracle: 'universal', tenants: TWO_WORKSPACES, guard: 'none' } as const
+  const settle = (serve: () => Promise<AppCopy>) =>
+    proveOnForks({ ...round, universe: 'forks', serve, script: FOLLOW_UP })
+  const leaky = await settle(() => serveItems())
+  assert.equal(leaky.out.confirmed, true, leaky.why)
+  assert.equal(leaky.out.oracle, 'field_scope_rls', leaky.why)
+  const safe = await settle(() => serveItems('own'))
+  assert.equal(safe.out.confirmed, false, safe.why)
 })
 
 const fact = (
@@ -158,8 +191,10 @@ const PLANT = fact(
 const PROBE = fact('probe', 9, 'actor', '/items', 200, LISTED)
 
 /** The hint of a capsule whose round lists the owner's item, after `recorded`. */
-function hintOf(...recorded: readonly KisFact[]): string {
-  const facts = [PLANT, ...recorded, PROBE]
+const hintOf = (...recorded: readonly KisFact[]): string => hintOfProbe(PROBE, recorded)
+
+function hintOfProbe(probe: KisFact, recorded: readonly KisFact[]): string {
+  const facts = [PLANT, ...recorded, probe]
   const snapshot = {
     ...{ schemaVersion: 1, oracle: 'tenancy_canary', opId: null, outcome: 'rejected' },
     ...{ reasonCode: 'effect_policy_open', failedStage: null, facts, personas: [] },
@@ -239,6 +274,59 @@ describe('which recorded refusal bears on the probe', () => {
     test(`the stop hint stands word for word: ${name}`, () => {
       assert.equal(hintOf(...recorded), MOVE_ON)
     })
+})
+
+describe('of several recorded refusals, the one closest to the record is named', () => {
+  const EXPORT = fact('probe', 9, 'actor', '/export', 200, LISTED)
+  /** `path` served to the owner and refused to the actor. */
+  const withheld = (seq: number, path: string, body: unknown): readonly KisFact[] => [
+    fact(`served-${seq}`, seq, 'owner', path, 200, body),
+    fact(`refused-${seq}`, seq + 1, 'actor', path, 403, {}),
+  ]
+  const entry = (seq: number) => withheld(seq, '/api/items/42', LISTED.items[0])
+  const pathIn = (recorded: readonly KisFact[]): string | undefined =>
+    hintOfProbe(EXPORT, recorded).split(' on GET ')[1]?.split(' (while', 1)[0]
+
+  for (const container of ['/api/items', '/api/items?workspace=3', '/api'])
+    test(`the entry, not its container ${container}, in either order`, () => {
+      assert.equal(pathIn([...withheld(2, container, LISTED), ...entry(4)]), '/api/items/42')
+      assert.equal(pathIn([...entry(2), ...withheld(4, container, LISTED)]), '/api/items/42')
+    })
+
+  test('of two nested entries, the inner one', () => {
+    const inner = '/workspaces/3/items/42'
+    const outer = withheld(2, '/workspaces/3', LISTED)
+    assert.equal(pathIn([...outer, ...withheld(4, inner, LISTED.items[0])]), inner)
+  })
+
+  test('a container refusal stands where the entry has none that counts', () => {
+    const container = '/api/items?workspace=3'
+    const dead = fact('dead', 4, 'actor', '/api/items/42', 404, {})
+    assert.equal(pathIn([...withheld(2, container, LISTED), dead]), container)
+  })
+})
+
+test('a capsule that cannot be read warns with its redacted cause and stays unread', async () => {
+  const warned = new Promise<Error>(resolve => {
+    const listen = (w: Error & { code?: string }): void => {
+      if (w.code !== 'KOVO_LIVE_INTAKE') return
+      process.off('warning', listen)
+      resolve(w)
+    }
+    process.on('warning', listen)
+  })
+  const bearer = 'Bearer abcdefghijklmnopqrstuvwxyz0123456789'
+  const intake = liveIntakeOf(() => {
+    throw new RangeError(
+      `Invalid array length for ${CANARY} under ${bearer} ${'long body '.repeat(500)}\n at /second/line.ts:1:1`,
+    )
+  }, 'run')
+  assert.deepEqual(intake, { kind: 'unread' })
+  const { message } = await warned
+  assert.match(message, /\(RangeError: Invalid array length for /)
+  assert.match(message, / at recorded-refusal-tier1-hint\.test\.ts:\d+:\d+\)$/)
+  for (const hidden of [CANARY, bearer.slice(7), 'line.ts:1:1', 'long body '.repeat(50)])
+    assert.ok(!message.includes(hidden), message)
 })
 
 test('a planted value in the refused path is never shown: a handle in the round, `:id` before it', () => {
