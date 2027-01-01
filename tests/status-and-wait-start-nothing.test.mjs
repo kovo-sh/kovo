@@ -35,6 +35,7 @@ const LOOKS = [
   ['wait', '--json'],
 ]
 const VM = "Kovo's virtual machine"
+const NO_PROGRAM = 'the docker program that Kovo runs is missing or damaged'
 const macFiles = pc => macPaths({ homedir: () => pc.homedir, env: {} })
 /** `client`: the programs that ask Docker, where they are files of this computer. */
 const COMPUTERS = {
@@ -239,10 +240,7 @@ for (const [system, { make, machine, skip, client }] of Object.entries(COMPUTERS
         const pc = await computer(t, make)
         const files = client(pc)
         lacks(pc, files, part, isOld)
-        const noClient =
-          system === 'Windows'
-            ? 'its Docker does not answer'
-            : 'the docker program that Kovo runs is missing or damaged'
+        const noClient = system === 'Windows' ? 'its Docker does not answer' : NO_PROGRAM
         const said = {
           docker: `${machine} is on, and ${noClient}.`,
           // It is compose that says what Kovo runs: as for every Docker that does not say it, its own words.
@@ -259,6 +257,71 @@ for (const [system, { make, machine, skip, client }] of Object.entries(COMPUTERS
         if (files !== null) assert.equal(existsSync(files[part]), isOld)
       },
     )
+
+/** Files of Kovo's that are gone while its machine runs, and what status says of Docker then. */
+for (const [system, what, gone, says] of [
+  ['Linux', 'the disk file', pc => vmPaths(pc.homedir).disk, null],
+  ['Linux', 'the pidfile', pc => vmPaths(pc.homedir).pidfile, null],
+  [
+    'Linux',
+    'the pidfile, and Docker does not answer',
+    pc => {
+      pc.world.engine = false
+      return vmPaths(pc.homedir).pidfile
+    },
+    'Kovo cannot tell whether its virtual machine is on, and its Docker does not answer.',
+  ],
+  [
+    'Linux',
+    'the pidfile and the docker program',
+    pc => {
+      lacks(pc, linuxPaths(pc.homedir), 'docker', false)
+      return vmPaths(pc.homedir).pidfile
+    },
+    `Kovo cannot tell whether its virtual machine is on, and ${NO_PROGRAM}.`,
+  ],
+  [
+    'macOS',
+    "the folder with Kovo's programs",
+    pc => withoutPrograms(pc),
+    `Kovo's VM still runs, and ${NO_PROGRAM}.`,
+  ],
+  [
+    'macOS',
+    "the folder with Kovo's programs, and the processes cannot be listed",
+    pc => withoutPrograms(pc, { code: 1, stdout: '', stderr: 'not permitted' }),
+    `Kovo could not see whether its VM still runs (\`ps\`: not permitted), and ${NO_PROGRAM}.`,
+  ],
+])
+  test(
+    `${system}: no look says that the machine is off while it runs and a file is gone: ${what}`,
+    { skip: COMPUTERS[system].skip },
+    async t => {
+      const pc = await computer(t, COMPUTERS[system].make)
+      // The stand-in takes a missing pidfile for an end that it has to wait for.
+      pc.world.settled = async () => {}
+      rmSync(gone(pc), { recursive: true })
+      for (const isUp of [true, false]) {
+        const [status, url] = await pc.looks(what, isUp)
+        assert.equal(pc.world.on, true)
+        assert.equal(url.data.composeError, says, url.said)
+        assert.doesNotMatch(status.said + url.said, /virtual machine is off/)
+      }
+    },
+  )
+
+/** A program that is not there does not run. `listed`: what `ps` says instead. @returns {string} the folder with Kovo's programs */
+function withoutPrograms(pc, listed = null) {
+  const { root } = macFiles(pc)
+  const { runner } = pc.world
+  pc.world.runner = async (cmd, args, options) => {
+    if (cmd === 'ps' && listed !== null) return listed
+    const program = [cmd, ...args].find(word => word.startsWith(`${root}/`))
+    if (program === undefined || existsSync(program)) return runner(cmd, args, options)
+    return { code: 127, stdout: '', stderr: `${program}: No such file` }
+  }
+  return root
+}
 
 test(
   "status and wait answer while the Docker of the user's that Kovo runs in is off",

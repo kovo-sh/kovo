@@ -85,7 +85,7 @@ export async function mirrorRepo(ctx, docker, { repo, image, uid, gid, mode }) {
  * from host 127.0.0.1 through `forward`. A port bound to the guest's own 127.0.0.1 first gets a relay on the guest NIC
  * (a container of `relayImage`, which ships `node`); a port bound to any other guest address is reported, not forwarded.
  * @param {Docker} docker @param {string} project lab compose project
- * @param {(f: { hostPort: number, guestPort: number }) => Promise<import('./runtime/linux-vm.mjs').ForwardResult>} forward
+ * @param {(f: { hostPort: number, guestPort: number }) => Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>} forward
  * @param {string} relayImage image (already in the guest) the loopback relays run from
  * @returns {Promise<PublishResult>}
  */

@@ -108,8 +108,12 @@ export const stayIn = last => ({
 export async function look(ctx, last) {
   const paths = macPaths(ctx)
   const found = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
-  const unlessOff = async (/** @type {string} */ why) =>
-    notStarted(`Kovo's virtual machine is ${(await vmRuns(ctx)) ? `on, and ${why}` : 'off'}`)
+  const unlessOff = async (/** @type {string} */ why) => {
+    if (await vmRuns(ctx)) return notStarted(`Kovo's virtual machine is on, and ${why}`)
+    // Without Kovo's programs {@link vmRuns} says no too.
+    const vm = await vmIsOff(ctx)
+    return notStarted(vm.kind === 'off' ? "Kovo's virtual machine is off" : `${vm.why}, and ${why}`)
+  }
   switch (found.kind) {
     case 'ready':
       return found

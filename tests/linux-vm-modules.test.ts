@@ -149,24 +149,19 @@ test('the Docker forward is one ssh master with a private socket, and it is take
 
 /**
  * QEMU's own socket, which serves one session at a time. `rules`: where it forwards each port of this computer to; `others`: the ports of
- * another program; `said`: every monitor command.
+ * another program; `gone`: the ports whose rule somebody took away.
  */
 function monitorOf(rules: Map<number, number>, others: Set<number> = new Set()) {
-  const said: string[] = []
+  const gone: number[] = []
   const monitor = (line: string): string => {
-    said.push(line)
-    if (line === 'info usernet') {
-      const row = ([from, to]: [number, number]) =>
-        `  TCP[HOST_FORWARD]  12       127.0.0.1 ${from}       10.0.2.15 ${to}     0     0\r\n`
-      const head =
-        '  Protocol[State]    FD  Source Address  Port   Dest. Address  Port RecvQ SendQ\r\n'
-      return `Hub -1 (net0):\r\n${head}${[...rules].map(row).join('')}`
-    }
     const [, command, from, to] =
       /^hostfwd_(add|remove) net0 tcp:127\.0\.0\.1:(\d+)(?:-:(\d+))?$/.exec(line)!
     const port = Number(from)
-    if (command === 'remove')
-      return `host forwarding rule for tcp:127.0.0.1:${port} ${rules.delete(port) ? 'removed' : 'not found'}\r\n`
+    if (command === 'remove') {
+      const had = rules.delete(port)
+      if (had) gone.push(port)
+      return `host forwarding rule for tcp:127.0.0.1:${port} ${had ? 'removed' : 'not found'}\r\n`
+    }
     if (rules.has(port) || others.has(port))
       return `could not set up host forwarding rule 'tcp:127.0.0.1:${port}-:${to}'\r\n`
     rules.set(port, Number(to))
@@ -195,7 +190,7 @@ function monitorOf(rules: Map<number, number>, others: Set<number> = new Set()) 
       destroy: () => end(),
     }
   }
-  return { said, connectUnix }
+  return { gone, connectUnix }
 }
 
 /** The VM runs, and Kovo has written down these forwards of it. */
@@ -220,30 +215,28 @@ test("two of Kovo's processes that forward the same port at the same time both h
   const byPort = (a: typeof DASHBOARD, b: typeof DASHBOARD) => b.hostPort - a.hostPort
   assert.deepEqual(recorded().sort(byPort), [DASHBOARD, wanted[2]])
   assert.deepEqual(
-    qemu.said.filter(line => line.includes('remove')),
-    [],
-    'nobody takes the rule of the other',
+    [...rules].sort(([a], [b]) => b - a),
+    [
+      [8000, 8000],
+      [3000, 3000],
+    ],
   )
+  assert.deepEqual(qemu.gone, [], 'nobody takes the rule of the other')
 })
 
-test('a rule that QEMU has already is no error when it is the wanted one, and any other port is taken and stays as it is', async t => {
+test('a rule that QEMU has already is no error when it is the wanted one, and the port of another program is one', async t => {
   // Killed between the rule and the record of it.
   const lost = forwarding(t, [], monitorOf(new Map([[8000, 8000]])))
   assert.deepEqual(await vm.forwardPort(lost.ctx, DASHBOARD), { kind: 'ok' })
   assert.deepEqual(lost.recorded(), [DASHBOARD])
 
-  // A rule of Kovo's that leads elsewhere stays, above all its own way into the VM: QEMU starts with it, and nobody wrote it down.
-  const rules = new Map([[2222, 22]])
-  const ssh = forwarding(t, [], monitorOf(rules))
-  const refused = await vm.forwardPort(ssh.ctx, { hostPort: 2222, guestPort: 2222 })
-  assert.equal(refused.kind, 'taken')
-  assert.match(refused.reason, /^port forward 2222->2222: could not set up host forwarding rule /)
-  assert.deepEqual([[...rules], ssh.recorded()], [[[2222, 22]], []])
-
   const taken = forwarding(t, [], monitorOf(new Map([[3000, 3000]]), new Set([8000])))
   const { kind, reason } = await vm.forwardPort(taken.ctx, DASHBOARD)
-  assert.equal(kind, 'taken')
-  assert.match(reason, /could not set up host forwarding rule 'tcp:127\.0\.0\.1:8000-:8000'/)
+  assert.equal(kind, 'failed')
+  assert.match(
+    reason,
+    /^port forward 8000->8000: could not set up host forwarding rule 'tcp:127\.0\.0\.1:8000-:8000'/,
+  )
   assert.deepEqual(taken.recorded(), [])
 })
 

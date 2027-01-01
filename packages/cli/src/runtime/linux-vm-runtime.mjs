@@ -27,7 +27,7 @@ const MB = 1024 * 1024
  *   serverReachesDocker(): Promise<boolean | null>,
  * }} VmHost the runtime host context (`runtime/index.mjs`)
  * @typedef {import('./linux.mjs').ClientReady & {
- *   publish(forward: { hostPort: number, guestPort: number }): Promise<import('./linux-vm.mjs').ForwardResult>,
+ *   publish(forward: { hostPort: number, guestPort: number }): Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>,
  *   unpublishAll(): Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>,
  * }} VmReady
  * @typedef {VmReady & { session: import('./linux-vm-session.mjs').VmSession, restart: import('./sick-vm.mjs').Restart }} VmStarted
@@ -39,7 +39,7 @@ const MB = 1024 * 1024
  * @typedef {{
  *   vmStatus: typeof vm.vmStatus, startVm: typeof vm.startVm, stopVm: typeof vm.stopVm, removeVm: typeof vm.removeVm,
  *   forwardPort: typeof vm.forwardPort, closeForwards: typeof vm.closeForwards, reconnect: typeof vm.reconnect,
- *   ensureVmArtifacts: typeof ensureVmArtifacts,
+ *   vmProvenOff: typeof vm.vmProvenOff, ensureVmArtifacts: typeof ensureVmArtifacts,
  *   clientsInstalled: typeof clientsInstalled, installClients: (ctx: VmHost) => Promise<void>,
  *   net: () => import('./linux-vm.mjs').VmNet, size: () => VmSize,
  * }} VmPorts
@@ -60,6 +60,7 @@ export const VM_PORTS = Object.freeze({
   forwardPort: vm.forwardPort,
   closeForwards: vm.closeForwards,
   reconnect: vm.reconnect,
+  vmProvenOff: vm.vmProvenOff,
   ensureVmArtifacts,
   clientsInstalled,
   installClients: ctx => installClients(ctx),
@@ -126,33 +127,31 @@ export function createVmRuntime(ports) {
     },
     /**
      * The VM for a command that only looks: it is not started. Where another command has its turn while it is on, that goes first.
+     * A Docker that answers is on, whatever files of Kovo's are gone: they only say why one does not.
      * @param {VmHost} host @returns {Promise<VmReady | import('./docker-answer.mjs').NotStarted>}
      */
     async look(host) {
-      const isOn = async () => {
-        const status = await ports.vmStatus(vmCtx(host))
-        switch (status.kind) {
-          case 'absent':
-          case 'stopped':
-            return false
-          case 'running':
-          case 'degraded':
-            return true
-          default:
-            return assertNever(status)
-        }
-      }
-      const off = notStarted("Kovo's virtual machine is off")
-      if (!(await isOn())) return off
       const found = ready(host)
       const [command, ...args] = found.dockerArgv([...ENGINE_VERSION_ARGS])
       const answers = async () => engineAnswer(await run(host, command, args, engineEnv(host, found.dockerHost))).kind === 'answers'
       if (await answers()) return found
       const canAsk = await programRuns(host, 'kovo_docker', 'docker')
       if (canAsk && (await ports.reconnect(vmCtx(host))) && (await answers())) return found
-      // A command that had the turn may have stopped it.
-      if (!(await isOn())) return off
-      return notStarted(`Kovo's virtual machine is on, and ${canAsk ? 'its Docker does not answer' : NO_CLIENT}`)
+      const why = canAsk ? 'its Docker does not answer' : NO_CLIENT
+      // Only now: a command that had the turn may have stopped it.
+      const status = await ports.vmStatus(vmCtx(host))
+      switch (status.kind) {
+        case 'absent':
+        case 'stopped':
+          return notStarted((await ports.vmProvenOff(vmCtx(host)))
+            ? "Kovo's virtual machine is off"
+            : `Kovo cannot tell whether its virtual machine is on, and ${why}`)
+        case 'running':
+        case 'degraded':
+          return notStarted(`Kovo's virtual machine is on, and ${why}`)
+        default:
+          return assertNever(status)
+      }
     },
     /**
      * Start the installed VM when it is stopped (e.g. after a host reboot) or attach to the running one (clock resync,

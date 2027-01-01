@@ -155,7 +155,7 @@ export async function stackRuntime(ctx, config) {
     published = runtime.publish({ hostPort: config.port, guestPort: config.port }).then(result => {
       if (result.kind === 'ok') return runtime
       throw new CliError(`Kovo could not publish its dashboard port from the Kovo VM: ${redactText(result.reason)}`, {
-        hint: `${result.kind === 'taken' ? 'Free the port (or pass --port), then run' : 'Run'} \`kovo setup --json\` again.`,
+        hint: 'Free the port (or pass --port), then run `kovo setup --json` again.',
       })
     })
     vmPublished.set(config, published)

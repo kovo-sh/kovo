@@ -80,8 +80,6 @@ import { sayChanges, turnLine } from './stop-wait.mjs'
  * @typedef {'kvm' | 'tcg'} Accel
  * @typedef {{ hostPort: number, guestPort: number }} Forward
  * @typedef {{ sshPort: number, accel: Accel, forwards: Forward[] }} RunState
- * @typedef {{ kind: 'ok' } | { kind: 'taken', reason: string } | { kind: 'failed', reason: string }} ForwardResult `taken`: another
- *   program of this computer has the port, or another rule of Kovo's; `failed`: nothing says that
  * @typedef {{ kind: 'running', dockerHost: string, qmpSocket: string, pid: number }} Running
  * @typedef {(Running & { session: import('./linux-vm-session.mjs').VmSession, restart: import('./sick-vm.mjs').Restart })
  *   | { kind: 'failed', reason: string, remediation: Remediation[] }} StartResult
@@ -450,11 +448,11 @@ export async function vmHoldsNothing(ctx) {
 }
 
 /**
- * Forward host 127.0.0.1:hostPort to guestPort live via QMP. Idempotent for an identical mapping; a rule of Kovo's for that port that
- * leads elsewhere, as the one for ssh, stays. Another process of Kovo's may do the same at the same time: each has its turn.
+ * Forward host 127.0.0.1:hostPort to guestPort live via QMP. Idempotent for an identical mapping; a host port
+ * already mapped elsewhere is re-pointed.
  * @param {VmCtx} ctx
  * @param {Forward} forward
- * @returns {Promise<ForwardResult>}
+ * @returns {Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>}
  */
 export async function forwardPort(ctx, { hostPort, guestPort }) {
   for (const port of [hostPort, guestPort]) {
@@ -464,8 +462,8 @@ export async function forwardPort(ctx, { hostPort, guestPort }) {
 }
 
 /**
- * @template R @param {VmCtx} ctx @param {(p: ReturnType<typeof vmPaths>) => Promise<R>} work
- * @returns {Promise<R | { kind: 'failed', reason: string }>}
+ * @param {VmCtx} ctx @param {(p: ReturnType<typeof vmPaths>) => Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>} work
+ * @returns {Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>}
  */
 async function changeForwards(ctx, work) {
   const p = vmPaths(ctx.homedir)
@@ -479,41 +477,22 @@ async function changeForwards(ctx, work) {
   }
 }
 
-/** {@link forwardPort} for the holder of the turn. @param {Forward} forward @returns {Promise<ForwardResult>} */
+/** {@link forwardPort} for the holder of the turn. @returns {Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>} */
 async function forwardInTurn(ctx, p, { hostPort, guestPort }) {
   const runState = await readRunState(ctx, p)
   if (runState === null) return { kind: 'failed', reason: `${p.runState} is missing` }
-  if (runState.forwards.some(f => f.hostPort === hostPort && f.guestPort === guestPort)) return { kind: 'ok' }
-  /** @returns {Promise<ForwardResult | import('./qmp.mjs').QmpError>} */
-  const set = async session => {
-    const added = await humanMonitorCommand(session, `hostfwd_add ${GUEST_NET_ID} tcp:127.0.0.1:${hostPort}-:${guestPort}`)
-    if (added.kind === 'ok') return { kind: 'ok' }
-    // In the same words for a port of another program and for one that QEMU has a rule for. It can have this very one without a record:
-    // a command that was cut off left it.
-    const there = added.poisoned ? added : await readForward(session, { hostPort, guestPort })
-    if (there.kind === 'error') return there
-    return there.isSet ? { kind: 'ok' } : { kind: 'taken', reason: added.reason }
-  }
-  const result = await withQmp(ctx, p, set)
-  if (result.kind !== 'ok') {
-    return { kind: result.kind === 'taken' ? 'taken' : 'failed', reason: `port forward ${hostPort}->${guestPort}: ${result.reason}` }
-  }
-  await saveRunState(ctx, p, { ...runState, forwards: [...runState.forwards, { hostPort, guestPort }] })
+  const existing = runState.forwards.find(f => f.hostPort === hostPort)
+  if (existing?.guestPort === guestPort) return { kind: 'ok' }
+  const reply = await withQmp(ctx, p, async session => {
+    // Also without a record: a command that was cut off can have left the forward in QEMU, which refuses to add it twice.
+    const removed = await removeForward(session, hostPort)
+    if (removed.kind === 'error') return removed
+    return humanMonitorCommand(session, `hostfwd_add ${GUEST_NET_ID} tcp:127.0.0.1:${hostPort}-:${guestPort}`)
+  })
+  if (reply.kind === 'error') return { kind: 'failed', reason: `port forward ${hostPort}->${guestPort}: ${reply.reason}` }
+  const forwards = [...runState.forwards.filter(f => f.hostPort !== hostPort), { hostPort, guestPort }]
+  await saveRunState(ctx, p, { ...runState, forwards })
   return { kind: 'ok' }
-}
-
-/** A rule of QEMU's in `info usernet`: `TCP[HOST_FORWARD]  12  127.0.0.1  8000  10.0.2.15  8000  0  0`. */
-const FORWARD_RULE = /^\s*TCP\[HOST_FORWARD\]\s+\d+\s+127\.0\.0\.1\s+(\d+)\s+\S+\s+(\d+)\s/
-
-/**
- * Does QEMU have this very rule? @param {import('./qmp.mjs').QmpSession} session @param {Forward} forward
- * @returns {Promise<{ kind: 'read', isSet: boolean } | import('./qmp.mjs').QmpError>}
- */
-async function readForward(session, { hostPort, guestPort }) {
-  const reply = await session.execute('human-monitor-command', { 'command-line': 'info usernet' })
-  if (reply.kind === 'error') return reply
-  const rules = String(reply.value).split(/\r?\n/).map(line => FORWARD_RULE.exec(line))
-  return { kind: 'read', isSet: rules.some(rule => Number(rule?.[1]) === hostPort && Number(rule?.[2]) === guestPort) }
 }
 
 /** QEMU answers a removal with a sentence, also when it went well. A forward that is not there is as good as removed. */
@@ -739,8 +718,8 @@ async function waitForExit(ctx, p, polls) {
 }
 
 /**
- * @template R @param {(session: import('./qmp.mjs').QmpSession) => Promise<R>} fn
- * @returns {Promise<R | import('./qmp.mjs').QmpError>}
+ * @param {(session: import('./qmp.mjs').QmpSession) => Promise<import('./qmp.mjs').QmpReply>} fn
+ * @returns {Promise<import('./qmp.mjs').QmpReply>}
  */
 async function withQmp(ctx, p, fn) {
   let stream

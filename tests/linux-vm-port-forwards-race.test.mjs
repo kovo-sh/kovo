@@ -13,12 +13,6 @@ async function runningVm(t) {
   await started(pc)
   const held = new Map()
   const answer = line => {
-    if (line === 'info usernet')
-      return [...held]
-        .map(
-          ([from, to]) => `  TCP[HOST_FORWARD]  12  127.0.0.1 ${from}  10.0.2.15 ${to}  0  0\r\n`,
-        )
-        .join('')
     const [command, , rule] = line.split(' ')
     const [, host, guest] = /^tcp:127\.0\.0\.1:(\d+)(?:-:(\d+))?$/.exec(rule)
     if (command === 'hostfwd_remove')
