@@ -117,22 +117,22 @@ function preflightPick(
   changed: readonly string[],
   env: Env,
   gateFailures: GateFailureHistory,
-): { tests: string[]; selection: string; deferred: string[] } {
+): { tests: string[]; selection: string; overBudget: string[] } {
   const sel = selectGatePreflightTests(root, changed, env, gateFailures)
   const failClosed = sel.mode === 'error'
   const tests = failClosed ? listFastTests(root, sel.changedFiles).universe : sel.selectedTests
   const why = failClosed ? `fail-closed to the full fast inventory: ${sel.reason}` : sel.reason
-  return { tests, selection: `scoped: ${why}`, deferred: failClosed ? [] : sel.deferredTests }
+  return { tests, selection: `scoped: ${why}`, overBudget: failClosed ? [] : sel.deferredTests }
 }
 
 /** The default scope: the preflight selection (with the recorded gate failures `gateFailures` promotes) plus the
- *  floor suites it missed (named in the selection label). `deferred`: the affected tests it leaves to the merge gate. */
+ *  floor suites it missed (named in the selection label). `overBudget`: the affected tests it leaves to the merge gate. */
 export function selectPreEnqueueScope(
   root: string,
   diff: ForkDiff,
   env: Env,
   gateFailures: GateFailureHistory,
-): { tests: string[]; selection: string; matchedGuards: number; deferred: string[] } {
+): { tests: string[]; selection: string; matchedGuards: number; overBudget: string[] } {
   const pick = preflightPick(root, diff.changed, env, gateFailures)
   const floor = preEnqueueFloorSuites(root, diff, env, new Set(pick.tests))
   const extra = floor.tests.filter(t => !pick.tests.includes(t))
@@ -141,7 +141,7 @@ export function selectPreEnqueueScope(
     tests: [...pick.tests, ...extra],
     selection: `${pick.selection}; ${floor.why}`,
     matchedGuards: floor.matchedGuards,
-    deferred: pick.deferred.filter(t => !extra.includes(t)),
+    overBudget: pick.overBudget.filter(t => !extra.includes(t)),
   }
 }
 
