@@ -10,7 +10,7 @@ import { isOwnLabHost } from './lab-engine.mjs'
 import {
   containerNetworks, endpointNames, kovoContainer, LAB_PROJECT_PREFIX, leaveLabNetworks, PROJECT_LABEL,
 } from './lab-network.mjs'
-import { labRecords } from './lab-record.mjs'
+import { readLabRecord } from './lab-record.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { labFolder } from './lab-stop.mjs'
 import { inspected } from './stack-owner.mjs'
@@ -156,10 +156,9 @@ export async function mayStartLab(ctx, engine, rpc, home, { project, projectId, 
       const { assets } = await rpc('projectData', { projectId: id })
       return (assets ?? []).filter(a => !a?.thirdParty && URL.canParse(a?.origin)).map(a => a.origin)
     }
-    const records = labRecords(home)
     const ownOrigins = await stored(projectId)
     for (const [other, names] of others) {
-      const theirs = await stored(records.find(lab => lab.project === other)?.record.projectId ?? null)
+      const theirs = await stored(readLabRecord(home, other)?.projectId ?? null)
       const pairs = [
         { tested: project, origin: ownOrigins.find(o => names.has(hostOf(o))), other },
         { tested: other, origin: theirs.find(o => mine.has(hostOf(o))), other: project },

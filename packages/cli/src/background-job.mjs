@@ -25,6 +25,7 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs
 import { join } from 'node:path'
 import { startDetachedNode } from './detached-process.mjs'
 import { fullDiskNow } from './full-disk.mjs'
+import { unreadError } from './lab-own-files.mjs'
 import { runDir } from './openrouter-signin.mjs'
 import { firstUnreadable, MUST_LAND_MS, readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { HOST_PROCESSES, identityOf, isSameProcess } from './process-identity.mjs'
@@ -101,7 +102,8 @@ function storedJob(home, name) {
   } catch (error) {
     // Missing, or caught between create and write: no record yet.
     if (errorCode(error) === 'ENOENT' || error instanceof SyntaxError) return null
-    throw error
+    const unread = firstUnreadable([jobPath(home, name)])
+    throw unread === null ? error : unreadError(unread)
   }
   const known = parsed?.schema === JOB_SCHEMA && ['running', 'finished'].includes(parsed?.kind)
   if (!known || !Number.isSafeInteger(parsed.pid)) return null

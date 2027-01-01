@@ -20,14 +20,14 @@ import { LAB_COMPOSE_FILE, labProjectName } from '../../packages/cli/src/lab-boo
 import { JOB_POLL_MS, readJob, runningJobs } from '../../packages/cli/src/background-job.mjs'
 import { hasTurn } from '../../packages/cli/src/lab-folders.mjs'
 import { isStartingLabs, runningLabJobs } from '../../packages/cli/src/lab-stop.mjs'
-import { waitingLabs, waitingWarnings } from '../../packages/cli/src/labs-after-restart.mjs'
+import { labsNowWarnings, waitingLabs } from '../../packages/cli/src/lab-now.mjs'
 import { isMarkedOff } from '../../packages/cli/src/runtime/own-machine.mjs'
 import { labJobName } from '../../packages/cli/src/setup-job-poll.mjs'
 import { setupLogFile } from '../../packages/cli/src/setup-log.mjs'
 import { withJobProcesses } from './lab-job-process.mjs'
 
 /** Numbers below 1, the same for the same seed (mulberry32). @param {number} seed */
-function numbers(seed) {
+export function numbers(seed) {
   let at = seed
   return () => {
     at = (at + 0x6d2b79f5) | 0
@@ -235,7 +235,10 @@ export async function drawOrders(t, pc, seed, steps, more = {}) {
       drawn.whileSomeWait += Number(waiting.some(({ kind }) => kind === 'waits'))
       const halfOn = waiting.filter(({ repo }) => pc.labs.runs(labProjectName(repo)))
       met.waitsHalfOn += Number(halfOn.length > 0)
-      const told = await waitingWarnings({ now: Date.now }, () => pc.labs.engine, pc.home)
+      const look = { engineOf: () => pc.labs.engine, labLive: pc.world.setup.labLive }
+      const told = await labsNowWarnings({ now: Date.now, platform: pc.platform }, look, pc.home, {
+        skip: [],
+      })
       for (const { repo } of halfOn)
         assert.ok(
           !told.some(({ message }) => message.startsWith(`The lab of ${repo} has not started`)),

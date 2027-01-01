@@ -15,17 +15,18 @@
 import { existsSync } from 'node:fs'
 import { join, parse, resolve } from 'node:path'
 import { appFolders, folderAt, isSameFolder, labFolders } from './app-folder.mjs'
-import { markRead, readJob, runningJobs, unreadableJob } from './background-job.mjs'
+import { readJob, runningJobs, unreadableJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
-  folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isStoppedByUser, isYesFor, labsToBringBack, lastStartAt, leadsNow,
-  mayLeadAway, placeAt, startedLabFile, stoppedByDownAt, unreadableLab, wasStarted,
+  folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isYesFor, labsToBringBack, lastStartAt, leadsNow, mayLeadAway, placeAt,
+  startedLabFile, wasStarted,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { newsOf } from './lab-news.mjs'
+import { mayNotRead, unreadableLab } from './lab-own-files.mjs'
 import { labsToStart } from './lab-start-list.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { isOn, labContainers, restLab, startOnlyThroughKovo, startsOnlyThroughKovo } from './lab-stop.mjs'
@@ -132,6 +133,7 @@ async function labsDue(ctx, engineOf, home, target) {
     const isTarget = repo === target?.repo
     // What a job is starting right now, it has looked at itself.
     if (!(isTarget && target?.job === 'ours') && jobAt(ctx, home, project) !== null) return []
+    if (unreadableLab(home, project) !== null) return []
     const led = folderNow(home, project, repo)
     if (led.kind === 'unclear') return []
     if (led.kind === 'elsewhere' || led.kind === 'back') return [{ project, repo, why: { kind: 'led_elsewhere', now: led.now } }]
@@ -246,69 +248,15 @@ export const settleBefore = (ctx, engineOf, home, repo) => settleLabs(ctx, engin
 /**
  * What `kovo status` says about labs that the next setup stops. It stops none.
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {string | null} repo setup's app
- * @returns {Promise<{ code: string, message: string }[]>} warnings
+ * @returns {Promise<{ repo: string | null, code: string, message: string }[]>} warnings. `repo`: the app folder of the lab that it is about
  */
 export async function labsDueWarnings(ctx, engineOf, home, repo) {
   const read = await labsDue(ctx, engineOf, home, targetOf(repo))
   const code = 'lab_to_stop'
-  if (read.kind === 'failed') return [{ code, message: `Kovo could not check which labs run: ${read.reason}.` }]
-  return read.due.map(({ repo: of, why }) =>
-    ({ code, message: `The lab of ${of} still runs: ${whyText(why)}. The next \`kovo setup --json\` stops it and keeps its data.` }))
-}
-
-/**
- * Why the last job of this lab did not bring it back; null when it did, when it was no restore, or when it was given up on purpose and that
- * has been said.
- * @param {string} home @param {string} project
- */
-function whyNotBack(home, project) {
-  // {@link whyNotNow} says that.
-  if (unreadableJob(home, labJobOf(project)) !== null) return null
-  const job = readJob(home, labJobOf(project))
-  if (job?.kind !== 'finished' || job.task.kind !== 'lab_restore' || job.result.kind === 'ready') return null
-  if (job.result.kind === 'cancelled' && job.read === true) return null
-  const result = /** @type {{ hint?: string, reason?: string }} */ (job.result)
-  return result.hint ?? result.reason ?? null
-}
-
-/**
- * Is this lab being started, or has a restore of it ended since `kovo down`?
- * @param {Ctx} ctx @param {string} home @param {string} project
- */
-export function isTried(ctx, home, project) {
-  const job = readJob(home, labJobOf(project))
-  const isEnded = job?.kind === 'finished' && job.task.kind === 'lab_restore' && job.startedAt >= stoppedByDownAt(home, project)
-  return isEnded || jobAt(ctx, home, project) !== null
-}
-
-/**
- * What `kovo status` and `kovo setup` say about labs that Kovo could not bring back, after `kovo down` for example.
- * The failure counts as read then, so that the command named here starts the lab, and does not only tell the failure again.
- * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home
- * @param {string | null} skip the app folder of the lab of which the answer speaks itself
- * @returns {Promise<{ code: string, message: string }[]>} warnings
- */
-export async function labsLeftOffWarnings(ctx, engineOf, home, skip) {
-  const failed = knownLabs(ctx, home, null).filter(({ repo }) => repo !== skip).flatMap(lab => {
-    const why = whyNotBack(home, lab.project)
-    // Of one that the user stopped, or that Kovo does not start by itself, Kovo speaks in other words.
-    const isMeant = why !== null && wasStarted(home, lab.project) && !isStoppedByUser(home, lab.project) &&
-      whyHeld(ctx, home, lab.repo) === null
-    return isMeant ? [{ lab, why }] : []
-  })
-  if (failed.length === 0) return []
-  const code = 'lab_stays_off'
-  let stands
-  try {
-    stands = await standsOf(ctx, engineOf(), home, failed.map(({ lab }) => lab))
-  } catch (error) {
-    if (isQuestion(error)) throw error
-    return [{ code, message: `Kovo could not check which labs run: ${reasonOf(error)}.` }]
-  }
-  return failed.filter(({ lab }) => stands.get(lab.project)?.kind === 'rests').map(({ lab: { project, repo }, why }) => {
-    markRead(ctx, home, labJobOf(project), end => end.kind === 'finished')
-    const command = namedLabBoot(ctx, repo, labFileOf(home, repo))
-    return { code, message: `Kovo could not bring back the lab of ${repo}, which stays off until it is started with \`${command}\`: ${why}` }
+  if (read.kind === 'failed') return [{ repo: null, code, message: `Kovo could not check which labs run: ${read.reason}.` }]
+  return read.due.map(({ repo: of, why }) => {
+    const next = 'The next `kovo setup --json` stops it and keeps its data.'
+    return { repo: of, code, message: `The lab of ${of} still runs: ${whyText(why)}. ${next}` }
   })
 }
 
@@ -407,7 +355,8 @@ function keepsDataText(home, repo, { then, now }) {
 /**
  * @typedef {{ now: string, reason: string, fixes: { text: string, command: string }[] }} Said
  * @typedef {Said & ({ kind: 'elsewhere' | 'unclear' } | { kind: 'back', then: string })} OtherPlace `then`: the folder of the last start
- * @typedef {Said & { kind: 'unchecked' }} Unchecked nobody can say what is on the path of the lab, so nobody can say yes to it either
+ * @typedef {Said & { kind: 'unchecked' | 'unreadable' }} Unchecked nobody can say what is on the path of the lab, or this user may not read
+ *   what Kovo wrote down of it, so nobody can say yes to it either
  * @typedef {OtherPlace | Unchecked | Said & { kind: 'other_folder' | 'unfinished' | 'unknown_place' }} Off why Kovo does not start a lab
  *   by itself. `other_folder`: another folder, or none, is at the same path now; `unfinished`: nothing says which folder its first start
  *   used; `unknown_place`: the system does not say where the path leads
@@ -439,6 +388,20 @@ function whyUnchecked(ctx, repo) {
   const reason = `Kovo does not start the lab of ${repo}: its path ${leadsText(led)}. The lab goes on with its data once Kovo can check ` +
     `that path again. If nobody needs the lab, \`${stopCommand(ctx, repo)}\` leaves it off for good.`
   return { kind: 'unchecked', now: repo, reason, fixes: [] }
+}
+
+/**
+ * Why nobody here starts a lab of which this user may not read everything: nobody can say whether somebody starts it, or with which folder.
+ * Null when this user may. @param {string} home @param {string} repo @returns {Unchecked | null}
+ */
+export function whyUnreadable(home, repo) {
+  const project = labProjectName(repo)
+  const unread = unreadableJob(home, labJobOf(project)) ?? unreadableLab(home, project)
+  if (unread === null) return null
+  const then = labsToBringBack(home).some(lab => lab.project === project) ? 'brings the lab back' : 'goes on with it'
+  const reason = `Kovo does not start the lab of ${repo} by itself: ${mayNotRead(unread)}. Once this user may read it, the next ` +
+    `\`kovo setup --json\` ${then}.`
+  return { kind: 'unreadable', now: repo, reason, fixes: [] }
 }
 
 /**
@@ -563,7 +526,7 @@ function whyNotByItself(ctx, home, repo, runs, asked) {
  * Why Kovo does not start this lab by itself, as far as its own files tell, for every command; null when they do not hold it back.
  * @param {Pick<Ctx, 'platform'>} ctx @param {string} home @param {string} repo @param {Answer} [answer] @returns {Off | null}
  */
-export const whyHeld = (ctx, home, repo, answer = {}) => otherPlace(ctx, home, repo, answer) ??
+export const whyHeld = (ctx, home, repo, answer = {}) => whyUnreadable(home, repo) ?? otherPlace(ctx, home, repo, answer) ??
   (hasNoStartRecord(home, labProjectName(repo)) && !isYesFor(answer.sameApp, repo) ? whyOldOff(ctx, home, repo, false, answer.asked) : null)
 
 /**
@@ -632,7 +595,7 @@ export const whyOff = async (ctx, engineOf, home, repo, answer = {}) =>
  * @returns {Promise<Off | Unknown | null>}
  */
 export async function whyAsk(ctx, engineOf, home, repo, answer) {
-  const place = whyUnchecked(ctx, repo) ?? otherPlace(ctx, home, repo, answer)
+  const place = whyUnreadable(home, repo) ?? whyUnchecked(ctx, repo) ?? otherPlace(ctx, home, repo, answer)
   if (place !== null || wasStarted(home, labProjectName(repo))) return place
   const isPlain = !mayLeadAway(leadsNow(repo)) && (answer.sameApp ?? null) === null
   return isPlain ? null : whyNoBoot(ctx, engineOf, home, repo, answer)
@@ -641,7 +604,7 @@ export async function whyAsk(ctx, engineOf, home, repo, answer) {
 /**
  * Is that a question for the user? Else Kovo refuses, or does not know. @param {Off | Unknown | null} off @returns {off is Off}
  */
-const isAsked = off => off !== null && !['elsewhere', 'unchecked', 'unknown'].includes(off.kind)
+const isAsked = off => off !== null && !['elsewhere', 'unchecked', 'unreadable', 'unknown'].includes(off.kind)
 
 /** @param {Off | Unknown | null} off @returns {Extract<StartCheck, { kind: 'refused' }> | null} */
 const refusal = off => (off === null ? null : { kind: 'refused', reason: off.reason, fixes: off.kind === 'unknown' ? [] : off.fixes })
@@ -663,34 +626,13 @@ function refusedFolder(ctx, home, repo, runs = false) {
 
 /**
  * Why Kovo does not start this lab, which has to come back, by itself as things are now; null when it may. Ask it when the lines are made
- * and again right before the start, as a lab can wait for long. `unreadable`: this user may not read what Kovo wrote down of the lab, so
- * nobody here can say whether somebody starts it, or with which folder.
+ * and again right before the start, as a lab can wait for long. `unreadable`: {@link whyUnreadable}.
  * @param {Pick<Ctx, 'platform'>} ctx @param {string} home @param {string} repo
  * @returns {{ kind: 'folder' | 'unreadable', reason: string } | null}
  */
 export function whyNotNow(ctx, home, repo) {
-  const project = labProjectName(repo)
-  const unread = unreadableJob(home, labJobOf(project)) ?? unreadableLab(home, project)
-  if (unread !== null) {
-    const reason = `Kovo did not start the lab of ${repo} by itself: this user may not read ${unread.file}, which belongs to ` +
-      `${unread.owner}. Once this user may read it, the next \`kovo setup --json\` brings the lab back.`
-    return { kind: 'unreadable', reason }
-  }
   const place = whyHeld(ctx, home, repo) ?? refusedFolder(ctx, home, repo)
-  return place === null ? null : { kind: 'folder', reason: place.reason }
-}
-
-/**
- * The labs that a start of Kovo brings back (`labsToBringBack`), and those that stay off as things are now ({@link whyNotNow}).
- * @param {Pick<Ctx, 'platform'>} ctx @param {string} home
- * @returns {{ starting: string[], off: { repo: string, reason: string }[] }} app folders
- */
-export function labsComingBack(ctx, home) {
-  const labs = labsToBringBack(home).map(({ repo }) => ({ repo, place: whyNotNow(ctx, home, repo) }))
-  return {
-    starting: inOrder(home, labs.flatMap(({ repo, place }) => (place === null ? [repo] : []))),
-    off: labs.flatMap(({ repo, place }) => (place === null ? [] : [{ repo, reason: place.reason }])),
-  }
+  return place === null ? null : { kind: place.kind === 'unreadable' ? 'unreadable' : 'folder', reason: place.reason }
 }
 
 /**

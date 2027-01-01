@@ -54,7 +54,8 @@ export const portsOf = runs => ({
 
 /**
  * @returns {any[]} the tasks of the jobs. `pc.world.starts` says what becomes of the start of a lab: `killed before it begins`,
- *   `killed once it has begun`, `fails before it begins`, `fails once it has begun`; else the lab runs. The call that starts a job goes
+ *   `killed once it has begun`, `killed once its containers run`, `killed once Kovo is on its network`, `fails before it begins`, `fails
+ *   once it has begun`; else the lab runs. `pc.world.onlyOf`: of this app only. `pc.world.joined`: the labs that Kovo reaches. The call that starts a job goes
  *   on when that has ended, or waits for a lab. A command of `pc.cli` ends once every lab has started whose turn had come
  */
 export function withJobs(pc) {
@@ -71,6 +72,7 @@ export function withJobs(pc) {
     let kill = () => {}
     const isKilled = new Promise(resolve => (kill = () => resolve('killed')))
     const reach = async where => {
+      if (pc.world.onlyOf !== undefined && pc.world.onlyOf !== task.repo) return
       if (pc.world.starts === `fails ${where}`) throw new Error('the disk is full')
       if (pc.world.starts !== `killed ${where}`) return
       kill()
@@ -82,6 +84,9 @@ export function withJobs(pc) {
       await beginStart(pc.labs.engine, home, project, repo, LAB_COMPOSE_FILE)
       await reach('once it has begun')
       pc.labs.up(project)
+      await reach('once its containers run')
+      pc.world.joined?.add(project)
+      await reach('once Kovo is on its network')
       return READY
     }
     const ports = { ...deps, labBoot: start, labRestore: start }

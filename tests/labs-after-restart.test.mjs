@@ -32,7 +32,8 @@ import {
   letStart,
   runningLabJobs,
 } from '../packages/cli/src/lab-stop.mjs'
-import { beginTurns, startInTurn, waitingLabs } from '../packages/cli/src/labs-after-restart.mjs'
+import { waitingLabs } from '../packages/cli/src/lab-now.mjs'
+import { beginTurns, startInTurn } from '../packages/cli/src/labs-after-restart.mjs'
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { jobDeps, labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
@@ -96,6 +97,7 @@ async function computer(t, system = 'Windows', more = []) {
   }
 }
 const WHOLE = ['whole', 'whole', 'whole']
+const lookAt = pc => ({ engineOf: () => pc.labs.engine, labLive: pc.world.setup.labLive })
 
 for (const [name, run] of Object.entries({ 'kovo setup': setup, 'kovo up': up })) {
   test(`after a restart ${name} brings every lab back that runs by halves, setup's own first`, async t => {
@@ -217,7 +219,7 @@ test('until then kovo status and kovo doctor name each lab that runs without its
   )
   assert.match(named[0].message, /^The lab of \S+app runs without kovo-egress, kovo-ext, /)
   assert.equal(status.envelope.data.next.command, 'kovo setup --json')
-  const rows = () => halfLabChecks(contextOf(pc), pc.home, pc.labs.engine.docker)
+  const rows = () => halfLabChecks(contextOf(pc), pc.home, lookAt(pc))
   const shown = await rows()
   assert.deepEqual(
     shown.map(({ status, required, hint }) => [status, required, hint]),
@@ -442,7 +444,7 @@ test('a lab that waits for its turn stays off when the memory was not enough for
   }
   const labRestore = async () => {
     giveTurn(pc.home, pc.project(pc.zoo))
-    await beginTurns(ctx, () => pc.labs.engine, pc.home, deps.spawnJob(ctx, deps))
+    await beginTurns(ctx, lookAt(pc), pc.home, deps.spawnJob(ctx, deps))
     assert.deepEqual(waitingLabs(ctx, pc.home), [{ kind: 'waits', repo: pc.zoo, before: pc.app }])
     return full
   }
@@ -493,8 +495,7 @@ async function inTurn(pc, repair = () => {}) {
     started.push(repo)
     return GONE
   }
-  const engineOf = () => pc.labs.engine
-  await startInTurn({ ...contextOf(pc), sleep, now }, engineOf, pc.home, Date.now(), spawnJob)
+  await startInTurn({ ...contextOf(pc), sleep, now }, lookAt(pc), pc.home, Date.now(), spawnJob)
   return { started, pauses }
 }
 

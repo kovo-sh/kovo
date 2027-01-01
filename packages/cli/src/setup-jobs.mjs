@@ -24,6 +24,7 @@ import {
   clearKeptByUninstall, clearStoppedByDown, endTurn, giveTurn, isStoppedByDown, isStoppedByUser, lastStart, markComesBack,
 } from './lab-folders.mjs'
 import { newsOf, takeLabNews } from './lab-news.mjs'
+import { isStartedByUp, labsComingBack, lookOf, setupLabs } from './lab-now.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { changedMeanwhile, labFilesNow, labMadeOf, recordStanding } from './lab-standing.mjs'
@@ -31,13 +32,10 @@ import { loadVendorServices } from './lab-vendor-catalog.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { holdAndTell, refuseThroughLink } from './lab-without-record.mjs'
 import { liveProof } from './live-proof.mjs'
-import { isTried, labsComingBack, whyGivesWay, withSaid } from './nested-labs.mjs'
+import { whyGivesWay, withSaid } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
-import {
-  beginTurns, leaveOthersOff, ownFirst, settleRestarted, setupLabs, startInTurn, stopHalfLab,
-} from './labs-after-restart.mjs'
-import { offSinceBoot } from './labs-off.mjs'
+import { beginTurns, leaveOthersOff, settleRestarted, startInTurn, stopHalfLab } from './labs-after-restart.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { checkHealth, describeHealth, loadOffAnswer, resolveHome, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
@@ -258,7 +256,7 @@ const RUNTIME_STEPS = 2
  */
 export async function runJobTask(caller, home, name, task, deps, startedAt) {
   if (task.kind === 'labs') {
-    return startInTurn(caller, () => deps.labEngine(caller, home), home, startedAt, deps.spawnJob(caller, deps))
+    return startInTurn(caller, lookOf(caller, home, deps), home, startedAt, deps.spawnJob(caller, deps))
   }
   // What this job has to tell about labs goes into its own result, and it gives no answer that tells an end.
   const ctx = { ...caller, labNews: [], namedEnds: [] }
@@ -354,8 +352,8 @@ const stopWhatIsHalf = (ctx, home, repo, deps, result) =>
 /** @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {string} full an app folder */
 const leaveWaitingOff = (ctx, home, deps, full) =>
   aside(home, 'leave_waiting_off', async () => {
-    const { starting } = labsComingBack(ctx, home)
-    await leaveOthersOff(ctx, deps.labEngine(ctx, home), home, full, starting.filter(repo => repo !== full))
+    const starting = labsComingBack(ctx, home).filter(({ repo, plan }) => repo !== full && isStartedByUp(plan)).map(({ repo }) => repo)
+    await leaveOthersOff(ctx, deps.labEngine(ctx, home), home, full, starting)
   })
 
 /**
@@ -477,7 +475,7 @@ export function dropEndedRestore(ctx, home, repo) {
 }
 
 /**
- * Let every lab that has to come back be restored, except the one of `skip` and those that stay off (`labsComingBack`, or the last boot
+ * Let every lab that has to come back be restored, except the one of `skip` and those that stay off (`labsComingBack`: also when the last boot
  * failed: that is somebody's work, and only who asks for the lab starts it again). From here on each waits for its turn
  * (`labs-after-restart.mjs`), setup's own app first. A boot for which Kovo keeps the user's yes goes on instead, at once. How it ends
  * stays in the job's record for the next command that asks about that lab.
@@ -487,29 +485,26 @@ export function dropEndedRestore(ctx, home, repo) {
  *   Who gives the reasons of `off` in an answer takes them through `tellOff`
  */
 export async function startStoppedLabs(ctx, home, deps, skip, which) {
-  const coming = labsComingBack(ctx, home)
-  const { starting } = coming
   /** @type {import('./labs-off.mjs').OffLab[]} */
-  const off = coming.off.map(lab => ({ ...lab, isBoot: false }))
-  // What the answer says stays off does not wait either, for example since before a restart of the computer.
-  for (const { repo } of off) endTurn(home, labProjectName(repo))
-  const { app } = setupLabs(ctx, home)
+  const off = []
   /** @type {string[]} */
   const repos = []
   const spawnJob = deps.spawnJob(ctx, deps)
-  for (const repo of ownFirst(app, starting).filter(one => one !== skip)) {
+  for (const { repo, plan } of labsComingBack(ctx, home)) {
     const project = labProjectName(repo)
-    if (which === 'untried' && isTried(ctx, home, project)) continue
+    if (!isStartedByUp(plan)) {
+      // What the answer says stays off does not wait either, for example since before a restart of the computer.
+      endTurn(home, project)
+      if (plan.kind === 'held' || plan.kind === 'failed') off.push({ repo, reason: plan.reason, isBoot: plan.kind === 'failed' })
+      continue
+    }
+    if (repo === skip || (which === 'untried' && ['starting', 'failed'].includes(plan.kind))) continue
     const kept = keptStart(home, repo)
     if (kept !== null) dropQuestion(ctx, home, repo)
     // From before the lab was stopped.
     dropOutdatedReady(ctx, home, labJobName(repo))
     dropEndedRestore(ctx, home, repo)
     const left = peekJob(home, labJobName(repo), ctx.now())
-    if (left !== null && left.kind !== 'running') {
-      off.push(offSinceBoot(ctx, home, repo, /** @type {Parameters<typeof offSinceBoot>[3]} */ (left)))
-      continue
-    }
     // Not any more: somebody has stopped it since, or the memory was not enough.
     const isDue = () => isStoppedByDown(home, project)
     if (!isDue()) continue
@@ -518,7 +513,7 @@ export async function startStoppedLabs(ctx, home, deps, skip, which) {
     if (kept !== null) await startJob(ctx, home, labJobName(repo), kept, spawnJob, isDue)
     else if (left === null) giveTurn(home, project)
   }
-  await beginTurns(ctx, () => deps.labEngine(ctx, home), home, spawnJob)
+  await beginTurns(ctx, lookOf(ctx, home, deps), home, spawnJob)
   return { starting: repos, off }
 }
 

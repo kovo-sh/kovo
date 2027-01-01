@@ -10,10 +10,11 @@
 //                         finds the memory that those before it left. That it waits is a note in its own record (`giveTurn`) and no job, as
 //                         nothing of it is at work: what somebody does with the lab meanwhile goes first, and ends the wait. One job
 //                         starts each at its turn ({@link startInTurn}). A wait can be long, and outlives a restart of the computer: so
-//                         whether the lab may start, and whether it runs already, is asked again when its turn comes ({@link takeTurn})
+//                         whether the lab may start, and whether it runs already, is asked again when its turn comes ({@link takeTurn}),
+//                         of `lab-now.mjs`, as every command that says how a lab is does
 //   after each restore    a lab that did not come back whole stops ({@link stopHalfLab}), and when the memory was not enough for one, the
 //                         labs still waiting stay off ({@link leaveOthersOff})
-//   until then            `kovo status` and `kovo doctor` name a lab that runs by halves ({@link halfLabs})
+//   until then            `kovo status` and `kovo doctor` name a lab that runs by halves (`lab-now.mjs`)
 import {
   dropCrashed, JOB_POLL_MS, leaveJob, publishJob, readJob, runningJobs, startJob, takeJob, unreadableJob,
 } from './background-job.mjs'
@@ -21,72 +22,26 @@ import { redactText } from './fix-prompt.mjs'
 import { saidOf } from './full-disk.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, endTurn, hasNoStartRecord, hasTurn, isKeptByUninstall, isOwnFolder, isStoppedByDown, isStoppedByUser, labsInLine,
-  markComesBack, unreadableLab,
+  clearStoppedByDown, endTurn, hasTurn, isKeptByUninstall, isStoppedByDown, isStoppedByUser, labsInLine, markComesBack,
 } from './lab-folders.mjs'
 import { labJobOf, LABS_JOB } from './lab-held-files.mjs'
-import { labRunning } from './lab-helpers.mjs'
 import { tellLabNews } from './lab-news.mjs'
-import { readLabRecord, recordedLabs } from './lab-record.mjs'
+import { labBefore, labNow, ownFirst, setupLabs, standOf } from './lab-now.mjs'
+import { unreadableLab } from './lab-own-files.mjs'
+import { recordedLabs } from './lab-record.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { labFolder, letStart, runningLabJobs, stopAndHold } from './lab-stop.mjs'
-import { inOrder, reasonOf, stopCommand, whyNotNow } from './nested-labs.mjs'
-import { appRepo, labJobName } from './setup-job-poll.mjs'
+import { inOrder, stopCommand, whyNotNow } from './nested-labs.mjs'
 import { appendSetupLog } from './setup-log.mjs'
-import { loadSetupState } from './setup-state.mjs'
-import { assertNever, CliError, isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string, labNews: import('./lab-news.mjs').LabNews[] }} Ctx
- * @typedef {{ kind: 'half', off: string[] } | { kind: 'off' } | { kind: 'whole' } | { kind: 'app_ended' } | { kind: 'not_known' }
- *   | { kind: 'unknown', reason: string }} Stand `half`: something of the lab runs, and these helpers of Kovo's do not; `off`: nothing of
- *   it runs; `app_ended`: all helpers run, and the app ended by itself; `not_known`: nobody wrote down what the lab is made of; `unknown`:
- *   Docker did not say
+ * @typedef {import('./lab-now.mjs').Look} Look
  */
 
-/**
- * Setup's own app, and the apps whose labs it still has to stop, as folders; none from a damaged setup file, which setup itself reports.
- * @param {Pick<Ctx, 'now'>} ctx @param {string} home @returns {{ app: string | null, left: string[] }}
- */
-export function setupLabs(ctx, home) {
-  try {
-    const state = loadSetupState(home, ctx.now())
-    return { app: appRepo(state), left: state.leftLabs ?? [] }
-  } catch (error) {
-    if (error instanceof CliError) return { app: null, left: [] }
-    throw error
-  }
-}
-
-/** The labs that Kovo knows how to start, but for the one of `skip`. @param {string} home @param {string | null} skip its app folder */
-const startedLabs = (home, skip) =>
-  recordedLabs(home).filter(project => !project.includes('.') && (skip === null || project !== labProjectName(skip)))
-
-/** @param {Pick<LabEngine, 'docker'>} engine @param {string} home @param {string} project @returns {Promise<Stand>} */
-async function standOf(engine, home, project) {
-  try {
-    const restore = readLabRecord(home, project)?.restore ?? null
-    if (restore === null) return { kind: 'not_known' }
-    const running = await labRunning(engine, project, restore)
-    switch (running.kind) {
-      case 'whole':
-        return { kind: 'whole' }
-      case 'part_off':
-        return { kind: 'half', off: running.off }
-      case 'app_off':
-        if (running.ids.length === 0) return { kind: 'off' }
-        return running.off.length === 0 ? { kind: 'app_ended' } : { kind: 'half', off: running.off }
-      case 'unknown':
-        return running
-      default:
-        return assertNever(running, 'what runs of a lab')
-    }
-  } catch (error) {
-    if (isQuestion(error)) throw error
-    return { kind: 'unknown', reason: reasonOf(error) }
-  }
-}
+/** The labs that Kovo knows how to start. @param {string} home */
+const startedLabs = home => recordedLabs(home).filter(project => !project.includes('.'))
 
 /** Did the last job of this lab end without the lab? @param {string} home @param {string} project */
 function lastStartFailed(home, project) {
@@ -127,7 +82,7 @@ async function stopHalf(ctx, engine, home, project, off, next) {
  * @param {{ chosen: string | null, left: string[] }} apps app folders. `left`: those that setup still has to stop
  */
 export async function settleRestarted(ctx, engineOf, home, { chosen, left }) {
-  for (const project of startedLabs(home, null)) {
+  for (const project of startedLabs(home)) {
     if (runningJobs(home, ctx.now()).includes(labJobOf(project))) continue
     // Another user may be starting it: nobody here can say.
     if ((unreadableJob(home, labJobOf(project)) ?? unreadableLab(home, project)) !== null) continue
@@ -137,11 +92,10 @@ export async function settleRestarted(ctx, engineOf, home, { chosen, left }) {
     const isUsers = isStoppedByUser(home, project) || isKeptByUninstall(home, project) || (repo !== null && left.includes(repo))
     // How the last start of setup's own lab ended, setup tells, and starts it again.
     const staysOff = isUsers || (!isChosen && lastStartFailed(home, project))
-    const isOwn = repo !== null && !hasNoStartRecord(home, project) && isOwnFolder(home, project, repo)
-    const mayStart = !staysOff && isOwn
+    const mayStart = !staysOff && repo !== null && whyNotNow(ctx, home, repo) === null
     // Or it has to come back already, whatever runs of it.
     if (mayStart && (isChosen || isStoppedByDown(home, project))) continue
-    const stand = await standOf(engine, home, project)
+    const stand = await standOf(engineOf, home, project)
     if (stand.kind === 'unknown') {
       const message = `Kovo could not check whether ${nameOf(repo, project)} runs as a whole: ${redactText(stand.reason)}.`
       tellLabNews(ctx, [{ code: 'lab_may_start', message }])
@@ -161,46 +115,10 @@ export async function settleRestarted(ctx, engineOf, home, { chosen, left }) {
  */
 export async function stopHalfLab(ctx, engine, home, repo, { isChosen, isOutOfMemory }) {
   const project = labProjectName(repo)
-  const stand = await standOf(engine, home, project)
+  const stand = await standOf(() => engine, home, project)
   if (stand.kind === 'half') return stopHalf(ctx, engine, home, project, stand.off, '')
   // Nothing of it starts with Docker any more.
   if (!isChosen && (isOutOfMemory || stand.kind === 'off')) await stopAndHold(engine, home, project)
-}
-
-/**
- * The app folders of these labs in the order in which they come back: setup's own app first. @param {string | null} app
- * @param {string[]} repos in the order of `inOrder`
- */
-export const ownFirst = (app, repos) => [...repos.filter(repo => repo === app), ...repos.filter(repo => repo !== app)]
-
-/**
- * The lab whose start the one of `repo` waits for: setup's own app, or one that is being restored. Setup's own app waits for nobody, and
- * nobody waits for the boot of another app.
- * @param {Ctx} ctx @param {string} home @param {string} repo @returns {string | null} its app folder; null: this one can start
- */
-function labBefore(ctx, home, repo) {
-  const { app } = setupLabs(ctx, home)
-  if (repo === app) return null
-  for (const name of runningLabJobs(home, ctx.now())) {
-    const task = readJob(home, name)?.task
-    if (task?.kind === 'lab_restore' || (task?.kind === 'lab_boot' && task.repo === app)) return task.repo
-  }
-  return null
-}
-
-/**
- * Does this lab run as a whole already, so that there is nothing to start? Docker may start its containers by themselves again then, as
- * after every start. Where Docker does not say, the start that follows meets the same, and tells it.
- * @param {() => LabEngine} engineOf @param {string} home @param {string} project
- */
-async function runsAlready(engineOf, home, project) {
-  try {
-    const engine = engineOf()
-    return (await standOf(engine, home, project)).kind === 'whole' && (await letStart(engine, home, project)).kind === 'begun'
-  } catch (error) {
-    if (error instanceof CliError) return false
-    throw error
-  }
 }
 
 /** One line of the log about the labs that wait. @param {string} home @param {string} what @param {string} reason */
@@ -212,12 +130,12 @@ const logTurn = (home, what, reason) => appendSetupLog(home, `lab_turn=${what} r
  * has started of it stops, as with every start of Kovo ({@link settleRestarted}), but not when nobody here can say whose start that was, or
  * somebody has just asked for it.
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {string} project
- * @param {NonNullable<ReturnType<typeof whyNotNow>>} why
+ * @param {Extract<import('./lab-now.mjs').Plan, { kind: 'held' }>} plan
  */
-async function passOver(ctx, engineOf, home, project, { kind, reason }) {
+async function passOver(ctx, engineOf, home, project, { why, reason }) {
   endTurn(home, project)
   logTurn(home, 'stays_off', reason)
-  if (kind === 'unreadable' || runningLabJobs(home, ctx.now()).includes(labJobOf(project))) return
+  if (why === 'unreadable' || runningLabJobs(home, ctx.now()).includes(labJobOf(project))) return
   const stop = await stopAndHold(engineOf(), home, project)
   if (stop.kind === 'failed') logTurn(home, 'may_run', `${project}: ${redactText(stop.reason)}`)
 }
@@ -225,22 +143,24 @@ async function passOver(ctx, engineOf, home, project, { kind, reason }) {
 /**
  * Start the next lab that waits, if it is its turn. The look at who waits comes before the look at who starts, and a lab waits until its
  * job is recorded: so two that do this at once start one lab. Only now counts whether it may start and whether it runs already, and not how
- * that was when the lab began to wait.
- * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {import('./background-job.mjs').SpawnJob} spawnJob
+ * that was when the lab began to wait. One that Kovo cannot use is started, also when all of it runs.
+ * @param {Ctx} ctx @param {Look} look @param {string} home @param {import('./background-job.mjs').SpawnJob} spawnJob
  * @returns {Promise<'taken' | 'not_yet' | 'nobody_waits'>} `taken`: that one waits no more
  */
-export async function takeTurn(ctx, engineOf, home, spawnJob) {
+export async function takeTurn(ctx, look, home, spawnJob) {
   const [repo] = ownFirst(setupLabs(ctx, home).app, inOrder(home, labsInLine(home).map(lab => lab.repo)))
   if (repo === undefined) return 'nobody_waits'
   if (labBefore(ctx, home, repo) !== null) return 'not_yet'
   const project = labProjectName(repo)
   try {
-    const why = whyNotNow(ctx, home, repo)
-    if (why !== null) {
-      await passOver(ctx, engineOf, home, project, why)
+    const now = await labNow(ctx, look, home, repo)
+    if (now.kind === 'held') {
+      await passOver(ctx, look.engineOf, home, project, now)
       return 'taken'
     }
-    if (await runsAlready(engineOf, home, project)) {
+    // Docker may start its containers by themselves again then, as after every start. Where that fails, the start meets the same, and tells
+    // it.
+    if (now.kind === 'runs' && (await letStart(look.engineOf(), home, project)).kind === 'begun') {
       // Unless somebody has started or stopped it meanwhile.
       if (hasTurn(home, project)) clearStoppedByDown(home, project)
       return 'taken'
@@ -266,16 +186,16 @@ const TRY_NAME = /\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g
  * The background job that starts the labs that wait, each at its turn. It ends once none waits any more. Those that start have jobs of
  * their own, so whatever becomes of one of them, the next one follows. Whatever happens at a look, the next one comes a pause later; and
  * what goes wrong at every look is in the log once.
- * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {number} startedAt of this job
+ * @param {Ctx} ctx @param {Look} look @param {string} home @param {number} startedAt of this job
  * @param {import('./background-job.mjs').SpawnJob} spawnJob
  */
-export async function startInTurn(ctx, engineOf, home, startedAt, spawnJob) {
+export async function startInTurn(ctx, look, home, startedAt, spawnJob) {
   const own = { pid: process.pid, startedAt }
   const nobodyWaits = () => labsInLine(home).length === 0
   let logged = ''
   for (;;) {
     try {
-      const turn = await takeTurn(ctx, engineOf, home, spawnJob)
+      const turn = await takeTurn(ctx, look, home, spawnJob)
       if (turn === 'nobody_waits' && leaveJob(home, LABS_JOB, own, ctx.now(), nobodyWaits)) return
     } catch (error) {
       const reason = redactText(saidOf(error, () => home), { max: Number.POSITIVE_INFINITY }).replace(TRY_NAME, '')
@@ -287,10 +207,10 @@ export async function startInTurn(ctx, engineOf, home, startedAt, spawnJob) {
 
 /**
  * The turns have been given: start the first one here, if nobody is before it, and the job for the rest.
- * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {import('./background-job.mjs').SpawnJob} spawnJob
+ * @param {Ctx} ctx @param {Look} look @param {string} home @param {import('./background-job.mjs').SpawnJob} spawnJob
  */
-export async function beginTurns(ctx, engineOf, home, spawnJob) {
-  await takeTurn(ctx, engineOf, home, spawnJob)
+export async function beginTurns(ctx, look, home, spawnJob) {
+  await takeTurn(ctx, look, home, spawnJob)
   const isDue = () => labsInLine(home).length > 0
   while (isDue()) {
     dropCrashed(home, LABS_JOB, ctx.now())
@@ -301,63 +221,8 @@ export async function beginTurns(ctx, engineOf, home, spawnJob) {
 }
 
 /**
- * The labs that wait for their turn. Kovo has started nothing of them yet; Docker may have ({@link waitingWarnings}). Not one that Kovo
- * would not start as things are now (`labsComingBack` says why).
- * @typedef {{ kind: 'waits', repo: string, before: string | null } | { kind: 'left', repo: string }} WaitingLab `before`: the lab that it
- *   waits for, as an app folder; `left`: the job that would start it was killed, for example by a restart of the computer
- * @param {Ctx} ctx @param {string} home @returns {WaitingLab[]}
- */
-export function waitingLabs(ctx, home) {
-  const isAtWork = runningJobs(home, ctx.now()).includes(LABS_JOB)
-  const repos = labsInLine(home).map(({ repo }) => repo).filter(repo => whyNotNow(ctx, home, repo) === null)
-  return ownFirst(setupLabs(ctx, home).app, inOrder(home, repos))
-    .map(repo => (isAtWork ? { kind: 'waits', repo, before: labBefore(ctx, home, repo) } : { kind: 'left', repo }))
-}
-
-/** What a lab waits for, as a clause. @param {Extract<WaitingLab, { kind: 'waits' }>} lab */
-export const waitsText = ({ before }) =>
-  (before === null ? 'it waits for its turn' : `it waits until the lab of ${before} has started`)
-
-/**
- * How a lab that waits stands until its turn: what runs of it, Docker says. Null for one that runs as a whole, which has nothing to wait for.
- * @param {Extract<WaitingLab, { kind: 'waits' }>} lab @param {Stand} stand @returns {string | null}
- */
-function untilTurn(lab, stand) {
-  const then = `${waitsText(lab)}. Kovo starts it by itself then.`
-  const name = `The lab of ${lab.repo}`
-  switch (stand.kind) {
-    case 'whole':
-      return null
-    case 'off':
-      return `${name} has not started yet: ${then}`
-    case 'half':
-      return `${name} runs without ${stand.off.join(', ')}, which Kovo runs beside its app, until its turn: ` +
-        `${waitsText(lab)}. Kovo starts it as a whole by itself then. Before that, its calls to stand-ins and to allowed hosts fail.`
-    case 'app_ended':
-      return `${name} runs without its app, which has ended, until its turn: ${then}`
-    case 'not_known':
-      return `${name} still has to come back: ${then}`
-    case 'unknown':
-      return `${name} still has to come back: ${then} Docker did not say what runs of it now: ${redactText(stand.reason)}.`
-    default:
-      return assertNever(stand, 'what runs of a lab that waits')
-  }
-}
-
-/**
- * What `kovo status` and `kovo setup` say of each. @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home
- * @returns {Promise<{ code: string, message: string }[]>}
- */
-export async function waitingWarnings(ctx, engineOf, home) {
-  const said = await Promise.all(waitingLabs(ctx, home).map(async lab => (lab.kind === 'waits'
-    ? untilTurn(lab, await standOf(engineOf(), home, labProjectName(lab.repo)))
-    : `The lab of ${lab.repo} still has to come back. The next \`kovo setup --json\` starts it.`)))
-  return said.flatMap(message => (message === null ? [] : [{ code: 'lab_waits', message }]))
-}
-
-/**
  * The sandbox had not enough memory for the lab of `full`, so there is none for these either. Each ends like a restore that failed: it
- * stays off, and `kovo status` and `kovo setup` name it with the command that starts it (`labsLeftOffWarnings`). Call it while the job of
+ * stays off, and `kovo status` and `kovo setup` name it with the command that starts it (`labsNowWarnings`). Call it while the job of
  * `full` is still at work: until that ends, the others wait ({@link labBefore}).
  * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} full @param {string[]} repos
  */
@@ -380,23 +245,3 @@ export async function leaveOthersOff(ctx, engine, home, full, repos) {
   }
 }
 
-/**
- * The labs that run without the helpers Kovo adds to them, with the command that starts each as a whole. Not one that has a job, or that
- * Kovo starts at its turn. It changes nothing.
- * @param {Ctx} ctx @param {() => Pick<LabEngine, 'docker'>} engineOf @param {string} home
- * @param {string | null} skip the app folder of the lab of which the answer speaks itself
- * @returns {Promise<{ what: string, next: string }[]>}
- */
-export async function halfLabs(ctx, engineOf, home, skip) {
-  const waiting = waitingLabs(ctx, home).flatMap(({ kind, repo }) => (kind === 'waits' ? [labJobName(repo)] : []))
-  const jobs = [...runningLabJobs(home, ctx.now()), ...waiting]
-  const found = await Promise.all(startedLabs(home, skip).filter(project => !jobs.includes(labJobOf(project))).map(async project => {
-    const stand = await standOf(engineOf(), home, project)
-    if (stand.kind !== 'half') return []
-    const repo = labFolder(ctx, home, project)
-    const what = `${nameOf(repo, project)} runs without ${stand.off.join(', ')}, which Kovo runs beside its app (for example since a ` +
-      'restart of the computer). Its calls to stand-ins and to allowed hosts fail'
-    return [{ what, next: `${startText(ctx, repo, home)} starts it as a whole.` }]
-  }))
-  return found.flat()
-}

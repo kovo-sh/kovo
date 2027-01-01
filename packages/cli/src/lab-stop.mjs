@@ -3,19 +3,21 @@
 // `kovo uninstall` without `--purge` do it too: those labs rest until somebody starts them (`restLab`).
 // A lab that Kovo stopped starts only through Kovo, which looks at its folder first ({@link startOnlyThroughKovo}). After an uninstall
 // there is no Kovo to look at the folder, so there only the restart policies go.
+import { existsSync } from 'node:fs'
 import { appFolders } from './app-folder.mjs'
-import { clockOf, endJob, readJob, runningJobs } from './background-job.mjs'
+import { clockOf, endJob, readJob, runningJobs, unreadableJob } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
   clearStoppedByDown, clearStoppedByUser, dropHeld, dropRestoreOfOther, forgetHeldInUpdate, forgetTakenSinceUpdate, hasNoStartRecord,
   endTurn, hasStartRecord, heldInUpdate, heldRestarts, heldSwaps, hold, isOwnFolder, isRestorable, labsHeldInUpdate, labsInLine,
-  labsToBringBack, markComesBack,
-  markKeptByUninstall, markLetGo, markStoppedByDown, noteBackFromUpdate, placeAt, recordStart, rememberedLabFolders, takenInSameFolder,
+  markComesBack, markKeptByUninstall, markLetGo, markStoppedByDown, noteBackFromUpdate, placeAt, recordStart, rememberedLabFolders,
+  takenInSameFolder,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf, LABS_JOB } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
-import { readLabRecord } from './lab-record.mjs'
+import { readableLabFile, unreadableLab } from './lab-own-files.mjs'
+import { readLabRecord, recordPath } from './lab-record.mjs'
 import { forgetStanding } from './lab-state.mjs'
 import { labsToStart, takeOffStartList } from './lab-start-list.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
@@ -33,9 +35,9 @@ import { assertNever, CliError, isQuestion } from './util.mjs'
  * @typedef {'dependents_first' | 'all_at_once'} StopOrder `dependents_first`: a service before those it depends on, so that each can
  *   still use them while it ends; when several ignore the stop signal, their grace periods add up. `all_at_once`: the lab runs no
  *   longer than the longest grace period
- * @typedef {{ name: string, stop: LabStop | { kind: 'had_waited' }, returns: boolean }} StoppedLab `name`: its app folder, else its
- *   compose project; `returns`: the next start of Kovo brings it back; `had_waited`: nothing of it ran, its turn to come back was still
- *   to come
+ * @typedef {{ name: string, repo: string | null, stop: LabStop | { kind: 'had_waited' } }} StoppedLab `name`: its app folder, which is
+ *   `repo` when Kovo knows it, else its compose project; `had_waited`: nothing of it ran, its turn to come back was still to come. Whether
+ *   the next start of Kovo brings it back, `lab-now.mjs` says
  * @typedef {{ project: string, repo: string | null, stop: LabStop }} KeptLab `repo`: its app folder, when Kovo knows it
  */
 
@@ -65,6 +67,16 @@ export async function stopLab(ctx, engine, home, project, repo) {
 /** {@link stopLab} without its job, which goes on. @param {Engine} engine @param {string} home @param {string} project */
 export const stopAndHold = async (engine, home, project) =>
   held(engine, home, project, await stopContainers(engine, project, 'dependents_first'))
+
+/**
+ * {@link stopLab} for a lab of which this user may not read everything. Its containers stop, which takes no file. Whoever starts it is not
+ * ended, and what Docker starts by itself cannot be written down, so it stays so.
+ * @param {Engine} engine @param {string} home @param {string} project @param {string | null} repo @returns {Promise<LabStop>}
+ */
+async function stopUnread(engine, home, project, repo) {
+  if (repo !== null && existsSync(recordPath(home, project))) markStoppedByDown(home, project, repo)
+  return stopContainers(engine, project, 'dependents_first')
+}
 
 /** @param {Clock} ctx */
 const stopPort = ctx => ({ ...osProcessPort, kill: (/** @type {number} */ pid) => osProcessPort.kill(pid, 'SIGTERM'), ...clockOf(ctx) })
@@ -605,12 +617,13 @@ export function labFolder(ctx, home, project) {
   const remembered = rememberedLabFolders(home).find(lab => lab.project === project)
   if (remembered !== undefined) return remembered.repo
   // A lab an older Kovo booted. The record has the path the sandbox sees, which is another one where the sandbox has a copy.
-  const paths = [...(setupFolders(ctx, home) ?? []), readLabRecord(home, project)?.restore?.root ?? null]
+  const record = readableLabFile(home, `${project}.json`) === null ? null : readLabRecord(home, project)
+  const paths = [...(setupFolders(ctx, home) ?? []), record?.restore?.root ?? null]
   return paths.find(path => path !== null && labProjectName(path) === project) ?? null
 }
 
 /**
- * Stop every running lab of this Kovo (`kovo down`), and note which ones the next start brings back. None waits for its turn any more.
+ * Stop every running lab of this Kovo (`kovo down`), and note that they have to come back. None waits for its turn any more.
  * @param {Clock} ctx @param {Engine} engine @param {string} home
  * @param {boolean} ownEngine nobody else has labs in this Docker; else only a lab this Kovo has written down is its own, or is starting
  * @returns {Promise<{ kind: 'done', labs: StoppedLab[] } | { kind: 'failed', reason: string }>}
@@ -624,7 +637,18 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
   const stuck = new Set()
   const isOurs = (/** @type {string} */ project) =>
     ownEngine || labFolder(ctx, home, project) !== null || readLabRecord(home, project) !== null
+  const note = (/** @type {string} */ name, /** @type {string | null} */ repo, /** @type {StoppedLab['stop']} */ stop) => {
+    const at = labs.findIndex(lab => lab.name === name)
+    labs.splice(at < 0 ? labs.length : at, 1, { name, repo, stop })
+  }
   const stopOne = async (/** @type {string} */ project) => {
+    if ((unreadableJob(home, labJobOf(project)) ?? unreadableLab(home, project)) !== null) {
+      const repo = labFolder(ctx, home, project)
+      const stop = await stopUnread(engine, home, project, repo)
+      if (stop.kind === 'failed') stuck.add(project)
+      note(repo ?? project, repo, stop)
+      return
+    }
     const task = readJob(home, labJobOf(project))?.task
     const starting = task?.kind === 'lab_boot' || task?.kind === 'lab_restore' ? task.repo : null
     // A first boot that has written nothing down yet: only its job is surely this Kovo's, and not what this Docker has under that name.
@@ -633,11 +657,7 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
     const repo = labFolder(ctx, home, project) ?? starting
     const stop = isOurs(project) ? await stopLab(ctx, engine, home, project, repo) : first?.kind === 'failed' ? first : STOPPED
     if (stop.kind === 'failed') stuck.add(project)
-    const isMarked = labsToBringBack(home).some(lab => lab.project === project)
-    const isKnown = repo !== null && !hasNoStartRecord(home, project) && isOwnFolder(home, project, repo)
-    const name = repo ?? project
-    const at = labs.findIndex(lab => lab.name === name)
-    labs.splice(at < 0 ? labs.length : at, 1, { name, stop, returns: isMarked && isKnown })
+    note(repo ?? project, repo, stop)
   }
   for (const project of running.projects) await stopOne(project)
   // Another command, or the job that starts Kovo, can have started one meanwhile.
@@ -648,7 +668,7 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
   for (let more = await started(); more.length > 0; more = await started()) for (const project of more) await stopOne(project)
   await dropEndedStarts(ctx, home, null)
   const neverRan = [...waited].filter(repo => !labs.some(({ name }) => name === repo))
-  return { kind: 'done', labs: [...labs, ...neverRan.map(name => ({ name, stop: HAD_WAITED, returns: true }))] }
+  return { kind: 'done', labs: [...labs, ...neverRan.map(repo => ({ name: repo, repo, stop: HAD_WAITED }))] }
 }
 
 /**

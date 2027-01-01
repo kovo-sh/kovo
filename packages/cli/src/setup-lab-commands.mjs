@@ -2,7 +2,7 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { WAIT_UNTIL_OVER } from './agent-wait.mjs'
-import { dropRead, isStop, JOB_POLL_MS, markRead, peekJob, readJob, seeJob, seenStop } from './background-job.mjs'
+import { dropRead, isStop, JOB_POLL_MS, markRead, peekJob, readJob, seeJob, seenStop, unreadableJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { failed, notCoveredNote } from './lab-boot-result.mjs'
@@ -12,16 +12,18 @@ import { forgetEndedSessions } from './lab-down.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
 import { keptText, lostByStop } from './lab-stop-loses.mjs'
 import {
-  clearStoppedByDown, clearStoppedByUser, hasNoStartRecord, isStoppedByUser, isYesFor, labFilePlace, leadsNow, markStoppedByUser,
-  mayLeadAway, neverLooked, wasStarted, yesTo,
+  clearStoppedByDown, clearStoppedByUser, hasNoStartRecord, isYesFor, labFilePlace, leadsNow, markStoppedByUser, mayLeadAway,
+  neverLooked, wasStarted, yesTo,
 } from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
-import { otherPlace, settleBefore, whyAsk } from './nested-labs.mjs'
+import { otherPlace, settleBefore, whyAsk, whyUnreadable } from './nested-labs.mjs'
 import { tellPast } from './lab-news.mjs'
+import { planOf } from './lab-now.mjs'
 import { refuseThroughLink } from './lab-without-record.mjs'
 import { planLab } from './lab-plan.mjs'
+import { unreadableLab, unreadError } from './lab-own-files.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { olderFiles, standingLab } from './lab-standing.mjs'
 import { labFileOf, savedLabEntry, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
@@ -135,6 +137,9 @@ export async function cmdLabBoot(host, given, overrides = {}) {
         [...warnings, ...more.map(text => ({ code: 'lab_stopped', message: text }))])
     }
     const refuse = (reason, fixes) => emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
+    // Before anything of the lab is read, changed or started.
+    const unread = whyUnreadable(home, repo)
+    if (unread !== null) return refuse(unread.reason, [])
     /** The answer when somebody has stopped the start that this call goes by: it starts nothing then. Else null. */
     const answerStopped = () => {
       const result = /** @type {LabJobResult | null} */ (seenStop(ctx, home, labJobName(repo)))
@@ -361,7 +366,8 @@ export async function cmdLabStop(caller, flags, overrides = {}) {
       return emit('error', message, { lab: { kind: 'failed' } }, retry, warnings)
     }
     dropQuestion(ctx, home, repo)
-    const stays = isStoppedByUser(home, project) ? ' Nothing starts it by itself. `kovo lab boot --json` starts it again.' : ''
+    const plan = planOf(ctx, home, repo)
+    const stays = plan.kind === 'left_alone' && plan.byUser ? ' Nothing starts it by itself. `kovo lab boot --json` starts it again.' : ''
     const message = result.kind === 'stopped'
       ? `Stopped the lab. ${keptText(lost)}${stays}`
       : `No lab was running for this app.${stays}`
@@ -396,6 +402,9 @@ export async function cmdLabDown(caller, flags, overrides = {}) {
     const emit = labCommandEmit(plainEmit, lab, { command: 'down', flags, positionals: [], folderFlag: '--repo' })
     const project = labProjectName(repo)
     const retry = [remediation('Retry removing the lab', flags.purge ? 'kovo lab down --purge --json' : 'kovo lab down --json')]
+    // Or a part of it would be gone before the removal comes to that file.
+    const unread = unreadableJob(home, labJobName(repo)) ?? unreadableLab(home, project)
+    if (unread !== null) throw unreadError(unread)
     // First, so that nothing starts it once its job has ended, whatever the removal does.
     clearStoppedByDown(home, project)
     // A boot or restore under way holds the lab (its background job): stop it before removing what it is using.

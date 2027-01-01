@@ -12,7 +12,7 @@ import { runTurn } from './run-hold.mjs'
 import { connect, isServerGone, lookAtRun, RUN_LOOK_MS, serverGoneText } from './runs.mjs'
 import { runLine } from './scan-overview.mjs'
 import { forgetScanEnd, goneScan, isOldEnd, isScanAtWork, lostScan, readScan, scanEnd, untoldScans } from './scan-record.mjs'
-import { waitingLabs, waitsText } from './labs-after-restart.mjs'
+import { waitingLabs, waitsText } from './lab-now.mjs'
 import { bootOnce, isPast } from './reports.mjs'
 import { appRepo, labJobName, RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { jobAim, jobTurn } from './setup-job-report.mjs'
@@ -146,7 +146,7 @@ const jobSource = (ctx, deps, home, boot = bootOnce(ctx, deps)) => ({
     }
     for (const lab of waitingLabs(ctx, home)) {
       const id = idOf(labJobName(lab.repo))
-      if (lab.kind === 'waits' && !atWork.has(id)) atWork.set(id, going(id, `the lab of ${lab.repo} (${waitsText(lab)})`, {}))
+      if (!atWork.has(id)) atWork.set(id, going(id, `the lab of ${lab.repo} (${waitsText(lab)})`, {}))
     }
     if (run !== null && !atWork.has('setup'))
       atWork.set('setup', going('setup', `the setup that is running (step: ${run.step ?? 'starting'})`, {}))
