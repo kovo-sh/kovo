@@ -199,17 +199,17 @@ function templateOf(
 ): { readonly template: string; readonly slots: 'wide' | 'shell' } {
   const template = opts?.template
   if (typeof template !== 'string') throw misuse('opts.template must be a string')
-  const shell = channel === 'host_exec_observer' || SHELL_SLOTS.some(s => template.includes(s))
-  const bad = [
-    ...(shell ? SHELL_SLOTS : WIDE_SLOTS).filter(slot => template.split(slot).length !== 2),
-    ...(shell ? WIDE_SLOTS.filter(slot => template.includes(slot)) : []),
-  ]
+  const uses = (slot: string): number => template.split(slot).length - 1
+  const used = (slots: readonly string[]) => slots.filter(slot => uses(slot) > 0)
+  const shell = channel === 'host_exec_observer' || used(SHELL_SLOTS).length > 0
+  const [own, other] = shell ? [SHELL_SLOTS, WIDE_SLOTS] : [WIDE_SLOTS, SHELL_SLOTS]
+  const bad = [...own.filter(slot => uses(slot) !== 1), ...used(other)]
   if (bad.length > 0)
     throw misuse(
       `opts.template must contain each operand slot exactly once (bad: ${bad.join(', ')}), either {a} and {b} or ` +
         'all of {a1} {b1} {a2} {b2} {a3} {b3}',
     )
-  if (!shell && WIDE_SLOTS.some(slot => inShellArithmetic(template, slot)))
+  if (!shell && own.some(slot => inShellArithmetic(template, slot)))
     throw misuse(
       '{a} and {b} are 96-bit, so {a}*{b} overflows the 64-bit POSIX $((...)) and the host would never see its ' +
         `product. In a shell write ${SHELL_PRODUCTS_EXPR}; keep {a}*{b} for arbitrary-precision math (python3, bc, ` +

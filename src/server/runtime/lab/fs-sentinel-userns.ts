@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { channel } from 'node:diagnostics_channel'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { ROOTLESS_NETNS_HELPER_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { resolveAppAsset } from '../app-paths.ts'
 import { executableOnPath } from '../sandbox/worker-backend-portability.ts'
@@ -69,7 +70,7 @@ interface RootlessUserns {
 
 function inNamespace(podmanBinary: string, argv: readonly string[], input: string): string {
   const { error, status, stdout, stderr } = spawnSync(podmanBinary, ['unshare', ...argv], {
-    env: rootlessPodmanEnv(process.env),
+    env: rootlessPodmanEnv(runtimeConfigEnv()),
     input,
     encoding: 'utf8',
     timeout: ROOTLESS_NETNS_HELPER_TIMEOUT_MS,
@@ -100,7 +101,7 @@ let userns: RootlessUserns | null | undefined
 function rootlessUserns(): RootlessUserns | null {
   if (userns !== undefined) return userns
   userns = null
-  const podmanBinary = executableOnPath('podman', process.env.PATH)
+  const podmanBinary = executableOnPath('podman', runtimeConfigEnv().PATH)
   if (podmanBinary === null) return null
   try {
     const uids = mappedUidsOf(inNamespace(podmanBinary, ['cat', '/proc/self/uid_map'], ''))
