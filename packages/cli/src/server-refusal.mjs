@@ -8,7 +8,8 @@
 // anew by the next `docker compose up`. So Kovo stops the server: the next command starts it at once.
 //
 // Kovo stops every new server that failed before it says how the database is (`stack-back.mjs`): one that goes on trying could still change
-// it. Only a server that is changing the database has not failed, however long that takes ({@link databaseWork}): that one stays on.
+// it. Only a server that is changing the database has not failed, however long that takes ({@link databaseWork}): that one stays on. One
+// that Docker started again by itself has: its start before ended, so its next try gets no more than the usual time.
 import { redactText } from './fix-prompt.mjs'
 import { dockerFailure, runStackDocker } from './stack-engine.mjs'
 import { SERVICES, writeState } from './stack-files.mjs'
@@ -53,6 +54,14 @@ async function serverState(ctx, config) {
   }
 }
 
+/** Has the server ended since a command started it, so that Docker started it again by itself? null: Docker did not say */
+async function hasRestarted(ctx, config) {
+  // A start by a command, or by a Docker that was itself started again, sets the count back to 0.
+  const res = await runStackDocker(ctx, config, ['inspect', '--format', '{{json .RestartCount}}', '--type', 'container', serverContainer(config)])
+  const count = /^\d+$/.exec(String(res.stdout).trim())?.[0]
+  return res.code !== 0 || count === undefined ? null : Number(count) > 0
+}
+
 /** Everything the server wrote to stderr since then; null: Docker did not say. @param {string} since */
 async function serverLog(ctx, config, since) {
   const log = await runStackDocker(ctx, config, ['logs', '--since', since, serverContainer(config)])
@@ -84,8 +93,10 @@ function changeIn(log) {
 
 /**
  * Is the server changing its database now? Its own word and the state of its container tell.
- * @typedef {{ kind: 'at_work', how: string } | { kind: 'not_at_work' } | { kind: 'stopped' } | { kind: 'unknown' }} DatabaseWork
- *   `how`: a clause, the same for every command; `stopped`: it does not run, and Docker does not start it by itself; `unknown`:
+ * @typedef {{ kind: 'at_work', how: string } | { kind: 'tries_again' } | { kind: 'not_at_work' } | { kind: 'stopped' }
+ *   | { kind: 'unknown' }} DatabaseWork
+ *   `how`: a clause, the same for every command; `tries_again`: it changes the database, but it has failed before and Docker started it
+ *   again, which can go on for ever; `stopped`: it does not run, and Docker does not start it by itself; `unknown`:
  *   Docker did not say
  * @param {object} ctx @param {StackConfig} config @returns {Promise<DatabaseWork>}
  */
@@ -98,7 +109,10 @@ export async function databaseWork(ctx, config) {
   const log = await serverLog(ctx, config, now.StartedAt)
   if (log === null) return { kind: 'unknown' }
   const how = changeIn(log)
-  return how === null ? { kind: 'not_at_work' } : { kind: 'at_work', how }
+  if (how === null) return { kind: 'not_at_work' }
+  const again = await hasRestarted(ctx, config)
+  if (again === null) return { kind: 'unknown' }
+  return again ? { kind: 'tries_again' } : { kind: 'at_work', how }
 }
 
 /**

@@ -15,6 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { refuseWhileScanning } from '../packages/cli/src/active-scans.mjs'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { sandboxUse } from '../packages/cli/src/sandbox-use.mjs'
+import { databaseWork } from '../packages/cli/src/server-refusal.mjs'
 import { cmdBack } from '../packages/cli/src/stack-back.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import {
@@ -331,5 +332,37 @@ test(
     assert.ok(listed.includes(crashes.id), 'control: Docker lists it among those that run')
     await goesOn(crashes.commands)
     await isRefused(slow.commands)
+  },
+)
+
+test(
+  'on a real Docker: a server that ends in the change of the database tries again, until a command starts it anew',
+  { skip: image === undefined && 'no Docker with a small image here' },
+  async t => {
+    const home = tempHome(t)
+    const project = `kovo-test-${randomUUID().slice(0, 8)}`
+    const name = `${project}-kovo-1`
+    t.after(() => realDocker(['rm', '-f', name]))
+    const word = '{"code":"DATABASE_CHANGE","stage":"change","step":1,"of":2}'
+    const made = realDocker([
+      ...['run', '-d', '--pull', 'never', '--restart', 'unless-stopped', '--name', name],
+      ...['--network', 'none', '--cap-drop', 'ALL', '--user', '65534:65534'],
+      ...['--security-opt', 'no-new-privileges', '--entrypoint', 'sh', image],
+      // It is at work until the signal ends it.
+      ...['-c', `echo '${word}' >&2; trap 'exit 1' USR1 TERM; while :; do sleep 0.1; done`],
+    ])
+    assert.equal(made.code, 0, made.stderr)
+    const { ctx, config } = computer(home, project, realDocker)
+    const becomes = async kind => {
+      while ((await databaseWork(ctx, config)).kind !== kind)
+        await delay(50, undefined, { signal: t.signal })
+    }
+    await becomes('at_work')
+    assert.equal(realDocker(['exec', name, 'kill', '-USR1', '1']).code, 0)
+    await becomes('tries_again')
+    assert.equal(realDocker(['stop', name]).code, 0)
+    assert.equal((await databaseWork(ctx, config)).kind, 'stopped')
+    assert.equal(realDocker(['start', name]).code, 0)
+    await becomes('at_work')
   },
 )
