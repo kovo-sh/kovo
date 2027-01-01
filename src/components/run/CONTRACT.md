@@ -10,12 +10,12 @@ The page was built in parallel by four agents; the map below is kept as the modu
 (who owns what is now just "whoever changes it", see `README.md`). Shared modules are the
 foundation row; view modules depend on them, never on each other's internals.
 
-| Area                    | Files                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Area                    | Files                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Foundation** (shared) | `shell.tsx`, `data.tsx`, `model.ts`, `nav.tsx`, `keyboard.tsx`, `palette.tsx`, `toast.tsx`, `motion.tsx`, `display.tsx`, `controls.tsx`, `glyphs.tsx`, `icons.tsx`, `meta.ts`, `format.ts`, `theme.ts`, `pane.tsx`, `coordinator.tsx`, `rail.tsx`, `header.tsx`, `overlays.tsx`, `run.css`, `views/index.tsx`, `views/overview.tsx`, `views/consent.tsx`, `views/lab.tsx`, `CONTRACT.md` |
-| **Agent Q**             | `views/findings.tsx`, `views/queue-findings.css` (+ new files `views/findings-*.tsx`)                                                                                                                                                                                                                                                                             |
-| **Agent W**             | `views/workflow.tsx`, `views/workflow.css` (+ `views/workflow-*.tsx`)                                                                                                                                                                                                                                                                                                                                     |
-| **Agent S**             | `views/surface.tsx`, `views/exchanges.tsx`, `views/activity.tsx`, `views/report.tsx`, `views/surface-lists.css` (+ `views/surface-*.tsx` etc.)                                                                                                                                                                                                                                                            |
+| **Agent Q**             | `views/findings.tsx`, `views/queue-findings.css` (+ new files `views/findings-*.tsx`)                                                                                                                                                                                                                                                                                                    |
+| **Agent W**             | `views/workflow.tsx`, `views/workflow.css` (+ `views/workflow-*.tsx`)                                                                                                                                                                                                                                                                                                                    |
+| **Agent S**             | `views/surface.tsx`, `views/exchanges.tsx`, `views/activity.tsx`, `views/report.tsx`, `views/surface-lists.css` (+ `views/surface-*.tsx` etc.)                                                                                                                                                                                                                                           |
 
 Each view module keeps two named exports, already wired into the router
 (`views/index.tsx`):
@@ -29,19 +29,19 @@ export const findingsInspectors: InspectorMap = {    // right-pane inspectors yo
 
 Selection kinds (each has exactly one inspector; kinds are unique across views):
 
-| Kind       | Id                                                                                                               | Inspector (file)                                    |
-| ---------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `evidence` | evidence artifact id                                                                                             | `EvidenceInspector` (`pane.tsx`)                    |
-| `finding`  | finding id                                                                                                       | `FindingInspector` (`views/findings-inspector.tsx`) |
-| `worker`   | assignment id                                                                                                    | `WorkerInspector` (`views/workflow-inspector.tsx`)  |
-| `stack`    | stack group id (collapsed sibling workers in the graph)                                                          | `StackInspector`                                    |
-| `steps`    | `queued` (the open-follow-ups node: sent, but not yet answered by the model)                                     | `StepsInspector`                                    |
-| `step`     | chain step id (a follow-up of the operator)                                                                      | `StepInspector`                                     |
-| `cell`     | `<origin>\|<category>` (surface matrix cell)                                                                     | `CellInspector` (`views/surface.tsx`)               |
-| `host`     | origin                                                                                                           | `HostInspector` (`views/surface.tsx`)               |
-| `endpoint` | endpoint id (Surface → Endpoints mode)                                                                           | `EndpointInspector` (`views/surface-endpoints.tsx`) |
-| `exchange` | exchange id, or `ev:<eventId>` for a broker denial                                                               | `ExchangeInspector` (`views/exchanges.tsx`)         |
-| `event`    | event id                                                                                                         | `EventInspector` (`views/activity.tsx`)             |
+| Kind       | Id                                                                           | Inspector (file)                                    |
+| ---------- | ---------------------------------------------------------------------------- | --------------------------------------------------- |
+| `evidence` | evidence artifact id                                                         | `EvidenceInspector` (`pane.tsx`)                    |
+| `finding`  | finding id                                                                   | `FindingInspector` (`views/findings-inspector.tsx`) |
+| `worker`   | assignment id                                                                | `WorkerInspector` (`views/workflow-inspector.tsx`)  |
+| `stack`    | stack group id (collapsed sibling workers in the graph)                      | `StackInspector`                                    |
+| `steps`    | `queued` (the open-follow-ups node: sent, but not yet answered by the model) | `StepsInspector`                                    |
+| `step`     | chain step id (a follow-up of the operator)                                  | `StepInspector`                                     |
+| `cell`     | `<origin>\|<category>` (surface matrix cell)                                 | `CellInspector` (`views/surface.tsx`)               |
+| `host`     | origin                                                                       | `HostInspector` (`views/surface.tsx`)               |
+| `endpoint` | endpoint id (Surface → Endpoints mode)                                       | `EndpointInspector` (`views/surface-endpoints.tsx`) |
+| `exchange` | exchange id, or `ev:<eventId>` for a broker denial                           | `ExchangeInspector` (`views/exchanges.tsx`)         |
+| `event`    | event id                                                                     | `EventInspector` (`views/activity.tsx`)             |
 
 A kind without an inspector would render `FallbackInspector` ("TODO"); none should remain.
 
