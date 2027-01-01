@@ -14,7 +14,7 @@ import { hasLostKey, lostKeys, lostKeysOfAll, savedModels, switchToSaved, useOnl
 import { keyReceived } from './model-key-state.mjs'
 import {
   aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeInUse, placeOfCall, placeOfModel, placeRecord, providerAt,
-  recordedPlace, untestedNote, wantedPlace,
+  recordedPlace, regionOf, untestedNote, wantedPlace,
 } from './model-providers.mjs'
 import { lostRegion, modelAt, modelInUse, withUsedModel } from './model-region.mjs'
 import { keyPromptCommand, typedKeyRequest } from './openrouter-auth.mjs'
@@ -78,7 +78,7 @@ export async function keptKeyOutcome(ctx, home, state, deps, say) {
     ...placeRecord(placeOfModel(other) ?? OPENROUTER_PLACE),
   }
   const details = same ? state.keptKey : added
-  const limit = same ? null : lostRegion(modelInUse(models, state)?.region, other.region)
+  const limit = same ? null : lostRegion(regionOf(modelInUse(models, state) ?? other), regionOf(other))
   if (limit !== null) say(`The AI model "${other.name}" is not limited to ${limit}, as the one before is.`)
   say(usesKey(recordedPlace(details), 'that an earlier install saved', details.credit))
   return completed({ ...details, source: 'kept' })
@@ -234,7 +234,7 @@ export async function wantsOtherKey(ctx, home, state, flags, deps) {
   if (flags['model-region'] !== undefined) {
     // The user can have changed it in the dashboard since setup noted it.
     const used = modelAt(await savedModels(ctx, home, deps), wantedPlace(state), state)
-    if (used !== undefined && used.region !== flags['model-region']) return true
+    if (used !== undefined && regionOf(used) !== flags['model-region']) return true
   }
   if (creditWarning(state) !== null && (flags['model-key'] || declined)) return true
   if (flags['found-key'] === 'yes')

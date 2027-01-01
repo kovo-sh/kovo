@@ -5,7 +5,7 @@
 // keys, switched off, so going back needs no key.
 import { redactText } from './fix-prompt.mjs'
 import {
-  keyName, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace,
+  addressOf, isOpenRouter, keyName, placeArgs, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace, regionOf,
 } from './model-providers.mjs'
 import { isSamePlace, knownProfile, modelAt, modelInUse, nextRegion, replacedModels, withUsedModel } from './model-region.mjs'
 import { rpcCall } from './rpc.mjs'
@@ -105,7 +105,7 @@ export async function lostKeys(ctx, conn, deps) {
 
 /**
  * Go over to a model the server has at `place` already; null: it has none with a key that works, so a key is needed. It runs in the
- * region that {@link nextRegion} says.
+ * region that {@link nextRegion} says; where its address fixes another one, only a new key can.
  * @param {any} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {ModelPlace} place
  * @param {ModelPorts} deps @param {(text: string) => void} say
  */
@@ -117,16 +117,19 @@ export async function switchToSaved(ctx, home, state, place, deps, say) {
   const saved = modelAt(models.filter(model => model.id === known || !hasLostKey(lost, model)), place, state)
   if (saved === undefined || hasLostKey(lost, saved)) return null
   const { region, said } = nextRegion(models, saved, place, state)
+  const moves = regionOf(saved) !== region
+  if (moves && addressOf(saved.endpoint)?.fixed) return null
   if (said !== null) say(said)
   const conn = localConnection(ctx, home)
   try {
-    if (saved.region !== region) await deps.moveModel(ctx, conn, saved, region)
+    if (moves) await deps.moveModel(ctx, conn, saved, region)
     else if (!saved.enabled) await deps.enableModel(ctx, conn, saved.id, true)
   } catch (error) {
     if (!(error instanceof CliError)) throw error
     const { name } = providerAt(place)
+    const again = isOpenRouter(place) ? ['--model-provider', 'openrouter'] : placeArgs(place)
     return failed(`Kovo could not go over to ${name}: ${redactText(error.message)} Nothing was changed.`, [
-      remediation('Try again', kovoCommand(['setup', '--json', '--model-provider', place.provider])),
+      remediation('Try again', kovoCommand(['setup', '--json', ...again])),
       remediation('Go on with the AI model of before', STEP_COMMAND_RESUME),
     ])
   }

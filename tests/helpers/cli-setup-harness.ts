@@ -74,6 +74,7 @@ export function harness(t: TestContext, platform = 'linux') {
     profileId: 'profile',
     profileName: 'OpenRouter',
     model: 'deepseek/deepseek-v4.1-flash-1017',
+    said: [],
     credit: { kind: 'ok', balanceUsd: 2 },
   }
   const readyRuntime = {
@@ -184,7 +185,7 @@ export function harness(t: TestContext, platform = 'linux') {
     ): Promise<Record<string, unknown>> => {
       if (options?.sink === 'stage') return { kind: 'staged' }
       calls.push('model_key')
-      return { ...model, said: [] }
+      return model
     },
     // Windows keeps no OPENROUTER_API_KEY for the user.
     windowsUserKey: async () => '',

@@ -1,7 +1,7 @@
 // @ts-check
 // On which hosts an AI model may run, and whether they may store prompts: the user sets that at the saved model, in Kovo's server. A new
 // key keeps it. The CLI reads it there each time; the setup state only says which model that is, by its profile id.
-import { isOpenRouter, modelProfile, placeInUse, placeOfModel, providerAt } from './model-providers.mjs'
+import { isOpenRouter, modelProfile, placeInUse, placeOfModel, providerAt, regionOf } from './model-providers.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -80,8 +80,9 @@ export function replacedModels(saved, place, state) {
   return on.filter(model => placeOfModel(model)?.provider === place.provider && (model.id === known || isOwn(model)))
 }
 
-/** Can the user choose `region` at this provider? OpenRouter has all of them, on the dashboard. @param {ModelPlace} place @param {string} region */
-export const offersRegion = (place, region) => region === 'any' || isOpenRouter(place) || (region === 'us' && providerAt(place).hasUs)
+/** Can the user choose `region` at this provider? OpenRouter's are on the dashboard. @param {ModelPlace} place @param {string} region */
+export const offersRegion = (place, region) =>
+  region === 'any' || (region === 'us' && providerAt(place).usEndpoint !== null) || (isOpenRouter(place) && ['us', 'eu'].includes(region))
 
 /**
  * The one check that no region widens without a word: the limit `before` that a model in `after` does not keep, as a sentence names it.
@@ -99,9 +100,10 @@ export const lostRegion = (before = 'any', after) =>
 export function nextRegion(saved, there, place, state) {
   const used = modelInUse(saved, state)
   const before = [used, there, ...replacedModels(saved, place, state)].filter(model => model !== undefined)
-  if (before.some(({ region }) => typeof region !== 'string'))
+  const regions = before.map(regionOf)
+  if (regions.some(region => typeof region !== 'string'))
     throw new CliError('The server does not say in which region the AI model of before may run.')
-  const limits = before.map(({ region }) => region).filter(region => region !== 'any')
+  const limits = regions.filter(region => region !== 'any')
   const kept = limits.find(region => offersRegion(place, region)) ?? (before.length === 0 ? place.region : 'any')
   const region = place.isAsked ? place.region : kept
   const hosts = place.isAsked ? null : lostRegion(limits[0], region)

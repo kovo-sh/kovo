@@ -7,14 +7,20 @@ import { basename, join } from 'node:path'
 import test from 'node:test'
 import { startDetachedNode } from '../packages/cli/src/detached-process.mjs'
 import { refusedCalls } from '../packages/cli/src/model-in-use.mjs'
-import { MODEL_PROVIDERS, OTHER_PROVIDERS } from '../packages/cli/src/model-providers.mjs'
+import { addressOf, MODEL_PROVIDERS, OTHER_PROVIDERS } from '../packages/cli/src/model-providers.mjs'
 import { nextRegion, offersRegion } from '../packages/cli/src/model-region.mjs'
 import { promptOpenRouterKey } from '../packages/cli/src/openrouter-auth.mjs'
 import { pendingKeyFile, runDir } from '../packages/cli/src/openrouter-signin.mjs'
 import { initialSetupState, resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
 import { CliError } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
-import { DEFAULT_PROVIDER, hostRegions, knownProviders, regionsAt } from '../src/domain.ts'
+import {
+  DEFAULT_PROVIDER,
+  hostRegions,
+  isOpenRouterOrigin,
+  knownProviders,
+  regionsAt,
+} from '../src/domain.ts'
 import { withCodeSignIn } from './helpers/code-sign-in.mjs'
 import {
   FIRST,
@@ -146,7 +152,7 @@ test('the providers of the CLI are those of the server, with the same address, m
       ...{ id, name, endpoint, protocol, keysUrl },
       model: serving.kind === 'own' ? serving.anywhere.model : serving.model,
       // OpenRouter's choice of region is on the dashboard only.
-      hasUs: serving.kind === 'own' && regionsAt(endpoint).includes('us'),
+      usEndpoint: serving.kind === 'own' && serving.us !== null ? serving.us.endpoint : null,
       tested: testedWithAccount !== null,
     })),
   )
@@ -156,6 +162,20 @@ test('the providers of the CLI are those of the server, with the same address, m
       hostRegions.filter(region => offersRegion({ provider, region: 'any' }, region)),
       regionsAt(endpoint),
     )
+  for (const [origin, fixed] of [
+    ['https://openrouter.ai', null],
+    ['https://eu.openrouter.ai', 'eu'],
+    ['https://us.openrouter.ai', 'us'],
+    ['https://openrouter.ai:8443', undefined],
+    ['https://eu.openrouter.ai:8443', undefined],
+    ['http://eu.openrouter.ai', undefined],
+    ['https://eu-openrouter.ai', undefined],
+    ['https://openrouter.ai.example.test', undefined],
+  ]) {
+    const at = addressOf(`${origin}/api/v1`)
+    assert.equal(at?.known.id === 'openrouter', isOpenRouterOrigin(origin), origin)
+    assert.equal(at?.fixed, fixed, origin)
+  }
   assert.equal(
     OTHER_PROVIDERS,
     'Kovo also works with DeepInfra, Fireworks, Together or Parasail: say so if you prefer one.',
@@ -702,7 +722,7 @@ test('a browser sign-in after a lost key is taken up by the next plain call, whi
   const report = { kind: 'saved', pid: process.pid, sink: 'save', profile }
   mkdirSync(runDir(h.home), { recursive: true })
   writeFileSync(join(runDir(h.home), 'openrouter-signin.json'), JSON.stringify(report))
-  h.setup.browserSignIn = async () => ({ ...h.model, said: [] })
+  h.setup.browserSignIn = async () => h.model
   const out = await h.agent()
   assert.equal(out.data.complete, true, out.stdout)
   assert.match(out.data.message, /stays in Kovo, switched off\./)
@@ -1051,6 +1071,7 @@ const saidFirst = (h, said) => {
 test('the region of the next model, for each region before, at its provider, offered and asked', () => {
   const [US, NO_REGION] = ['together', 'deepinfra']
   // In use | at the new provider | also switched off | new provider | expected; `!`: and setup says what is lost.
+  // EU, US, SG: the address fixes that region, and the model itself says `any`.
   const rows = `
     any - - openrouter any | any - - together any | any - - deepinfra any
     any any - openrouter any | any any - together any | any any - deepinfra any
@@ -1065,19 +1086,32 @@ test('the region of the next model, for each region before, at its provider, off
     any - eu openrouter eu | any - eu together any! | any - eu deepinfra any!
     us - eu openrouter us | us - eu together us | us - eu deepinfra any!
     eu - us openrouter eu | eu - us together us! | eu - us deepinfra any!
-    any us eu openrouter us | any any eu openrouter eu | any any us together us`
+    any us eu openrouter us | any any eu openrouter eu | any any us together us
+    EU - - openrouter eu | EU - - together any! | EU - - deepinfra any! | EU us - together us!
+    US - - openrouter us | US - - together us | US - - deepinfra any! | SG - - openrouter any!
+    any EU - openrouter eu | us EU - openrouter us | any US - together us | any - EU openrouter eu`
     .split(/[\n|]/)
     .filter(row => row.trim() !== '')
     .map(row => row.trim().split(' '))
-  assert.equal(rows.length, 42)
+  assert.equal(rows.length, 54)
   for (const [used, there, other, provider, expected] of rows) {
     const { endpoint, model } = MODEL_PROVIDERS.find(({ id }) => id === provider)
-    const elsewhere = { endpoint: 'https://models.example.test/v1', model: 'mine', enabled: true }
-    const saved = { id: 'there', endpoint, model, enabled: false, region: there }
+    const at = (region, address) =>
+      region === region.toLowerCase()
+        ? { endpoint: address, region }
+        : {
+            endpoint:
+              address === 'https://api.together.ai/v1'
+                ? 'https://us-api.together.ai/v1'
+                : `https://${region.toLowerCase()}.openrouter.ai/api/v1`,
+            region: 'any',
+          }
+    const elsewhere = 'https://models.example.test/v1'
+    const saved = { id: 'there', model, enabled: false, ...at(there, endpoint) }
     const models = [
-      { id: 'used', ...elsewhere, region: used },
+      { id: 'used', model: 'mine', enabled: true, ...at(used, elsewhere) },
       ...(there === '-' ? [] : [saved]),
-      ...(other === '-' ? [] : [{ id: 'other', ...elsewhere, region: other }]),
+      ...(other === '-' ? [] : [{ id: 'other', model: 'mine', enabled: true, ...at(other, elsewhere) }]),
     ]
     const next = (region, asked) => {
       const place = { provider, region, ...asked }
@@ -1087,7 +1121,7 @@ test('the region of the next model, for each region before, at its provider, off
     const what = `${used} ${there} ${other} ${provider}`
     const { region, said } = next('any')
     assert.equal(`${region}${said === null ? '' : '!'}`, expected, what)
-    assert.ok(used === 'any' || region === used || said !== null, `${what}: wider in silence`)
+    assert.ok(used === 'any' || region === used.toLowerCase() || said !== null, `${what}: wider in silence`)
     if (provider === NO_REGION) continue
     assert.deepEqual(next('any', { isAsked: true }), { region: 'any', said: null }, what)
     if (provider === US)
@@ -1273,5 +1307,67 @@ test('after a reinstall without the key of before, setup says that the other sav
     const out = await h.run([])
     assert.match(out.data.message, /Kovo uses the OpenRouter key that an earlier install saved/)
     assert.equal(/"Other" is not limited to hosts in the EU,/.test(out.data.message), isSaid)
+  }
+})
+
+/** What the dashboard sends when the user changes the address of a model, with its key. */
+const moveAddress = (h, endpoint) => {
+  const { name, model, priority, protocol } = h.find(h.own)
+  const at = { endpoint, protocol, key: FIRST }
+  return h.answers.saveModel({ id: h.own, name, model, priority, enabled: true, ...at })
+}
+
+for (const [first, endpoint, region] of [
+  [[], 'https://eu.openrouter.ai/api/v1', 'eu'],
+  [TOGETHER, 'https://us-api.together.ai/v1', 'us'],
+])
+  test(`the user has set the address ${endpoint}: a new key keeps its region, also away and back`, async t => {
+    const back = first.length === 0 ? OPENROUTER : first
+    const h = await withModelServer(t, first)
+    await moveAddress(h, endpoint)
+    done(await h.pipe(NEXT))
+    assert.deepEqual(regionsOn(h), [region])
+    assert.equal(h.find(h.own).enabled, false)
+
+    const without = await withModelServer(t, first)
+    await moveAddress(without, endpoint)
+    without.events.length = 0
+    await away(without)
+    saidFirst(without, /DeepInfra has no choice of hosts in the/)
+    done(await without.run(back))
+    assert.deepEqual(
+      without.on().map(model => [model.id, model.endpoint]),
+      [[without.own, endpoint]],
+    )
+  })
+
+test('a saved model whose address fixes another region is not gone back to: a new key is needed', async t => {
+  const h = await withModelServer(t)
+  await moveAddress(h, 'https://eu.openrouter.ai/api/v1')
+  done(await h.pipe(THIRD, ...TOGETHER, '--model-region', 'us'))
+  const out = await h.run(OPENROUTER)
+  assert.equal(out.envelope.status, 'needs_human', out.stdout)
+  assert.deepEqual(regionsOn(h), ['us'], 'nothing has changed')
+  done(await h.pipe(NEXT))
+  assert.deepEqual(regionsOn(h), ['us'])
+})
+
+test('the region the user asked for is in the command to try again', async t => {
+  for (const [asked, now] of [
+    ['us', 'any'],
+    ['any', 'us'],
+  ]) {
+    const h = await withModelServer(t, TOGETHER)
+    await h.edit(h.own, { region: now })
+    await away(h)
+    const { saveModel: save } = h.answers
+    h.answers.saveModel = () => assert.fail('Busy.')
+    const out = await h.run([...TOGETHER, '--model-region', asked])
+    assert.match(out.data.message, /Kovo could not go over to Together: .*Nothing was changed\./)
+    const [{ command }] = out.envelope.remediation
+    assert.equal(command, `kovo setup --json --model-provider together --model-region ${asked}`)
+    h.answers.saveModel = save
+    done(await h.run(command.split(' ').slice(3)))
+    assert.deepEqual(regionsOn(h), [asked])
   }
 })
