@@ -345,7 +345,11 @@ test('a start that is forgotten passes on what happened, as of before, and not h
   const next = { labNews: [] }
   tellPast(next, { ...readyLab([]), labNews: ctx.labNews })
   let out = ''
-  emitWithNews({ ...next, write: text => (out += text) }, { exitCode: 0, warnings: [] })
+  const answer = {
+    ...{ schemaVersion: 'kovo.agent/v1', command: 'up', status: 'ok', exitCode: 0, data: {} },
+    ...{ warnings: [], remediation: [], telemetry: { durationMs: 0, runId: null } },
+  }
+  emitWithNews({ ...next, write: text => (out += text) }, answer)
   assert.deepEqual(JSON.parse(out).warnings, [
     { code: 'lab_data_refilled', message: `At the start before: ${past}` },
     { code: 'kovo_note', message: 'At the start before: Kovo took the name.' },
