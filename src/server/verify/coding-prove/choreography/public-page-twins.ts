@@ -7,18 +7,23 @@
  */
 import { isSettledStatus } from '../../../boundary/transport/persona-identity-reads.ts'
 import { roundEphemeralJarSessionKey } from '../../../boundary/transport/broker-jar-csrf-preflight.ts'
+import { isRedirectStatus } from '../../../boundary/egress/gateway-headers.ts'
+import { START_PAGE_WALK_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
 import { asRawCallerHeaders } from '../../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import { storesCookie } from '../../../core/http/redirect-location.ts'
+import { assertNever } from '../../../run-status.ts'
+import { classifyTargetLoadStatus } from '../../../target-load-policy.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import { roundHopDialOf } from '../prove-fork-universe.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
+import { attestedRedirectTarget } from '../prove-request-targets.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { responseShows } from '../prove-tenancy-standing.ts'
-import { ProveHttpTransportError } from '../prove-transport-error.ts'
+import { proveSendFailureOf, ProveHttpTransportError } from '../prove-transport-error.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import type { AnonControlLane, AnonControlSend } from './anon-control.ts'
 import { anonControlPlacedFor, type AnonControlPlan } from './control-arm-builders.ts'
@@ -30,6 +35,7 @@ import {
   SESSION_ENDED,
 } from './made-up-twin-lane.ts'
 import type { UnusableTwinAnswer } from './round-choreography-state.ts'
+import { sendWithOriginDownResend } from './spine.ts'
 
 /** What a page twin rode: made-up credentials, or the start page's own cookies. */
 type PageTwin = 'made_up' | 'guest'
@@ -174,7 +180,19 @@ export async function sendPageTwins(
   core.onCounter?.('coding_prove.anon_control.made_up_twin_sent')
   if (isShown(madeUp.exchange)) return 'unused'
 
-  if (!(await warmStartPageGuest(core, state, probe))) return 'unused'
+  const visit = await warmStartPageGuest(core, state, probe)
+  switch (visit.kind) {
+    case 'no_guest':
+      return 'unused'
+    case 'unobserved':
+      // Replaces what the made-up read settled: a guest might still be shown the page.
+      unobserved(visit.answer)
+      return 'unused'
+    case 'warmed':
+      break
+    default:
+      return assertNever(visit, 'StartPageVisit')
+  }
   const guest = await askPageAs(core, state, probe, send, 'guest', 'guest')
   if (guest.kind === 'unusable') unobserved(guest.answer)
   else {
@@ -184,37 +202,85 @@ export async function sendPageTwins(
   return 'warmed'
 }
 
+/** What a visit of the start page left: a guest cookie on the jar, a visitor with none, or no answer to tell by. */
+type StartPageVisit =
+  | { readonly kind: 'warmed' }
+  | { readonly kind: 'no_guest' }
+  | { readonly kind: 'unobserved'; readonly answer: UnusableTwinAnswer }
+
 /**
- * Open the start page of `probe`'s origin as somebody signed out, on the round's `guest` jar; whether that left a cookie
- * there. An origin without a start page (an API answers `404` or `500`), or whose page hands out no cookie, has no guest:
- * that is no missing answer. The visit is no exchange of the round, so nothing the page shows bears on a claim.
+ * Open the start page of `probe`'s origin as somebody signed out, on the round's `guest` jar, which only a `warmed` visit
+ * leaves standing. An origin that answers without handing out a cookie (an API's `404`, a refusal, a plain page) has no
+ * guest: that is no missing answer. The visit is no exchange of the round, so nothing the page shows bears on a claim.
  */
 async function warmStartPageGuest(
   core: ProveHostCore,
   state: RoundState,
-  { origin, actorPersona }: RecordedRoundExchange,
-): Promise<boolean> {
-  const count = (what: string): void =>
-    core.onCounter?.(`coding_prove.anon_control.start_page_${what}`)
+  probe: RecordedRoundExchange,
+): Promise<StartPageVisit> {
   const session = roundEphemeralJarSessionKey(state.session, 'guest')
+  const visit = await walkStartPage(core, state, probe, session)
+  if (visit.kind === 'warmed') return visit
+  core.onCounter?.(`coding_prove.anon_control.start_page_${visit.kind}`)
+  core.wire.endSession(session)
+  return visit
+}
+
+/**
+ * A plain `GET /` and the same-origin redirects after it, each hop a send of its own on the `guest` jar. A cookie counts
+ * whatever the status it came with. A hop that fails, or answers `429` / `5xx`, hides whether the origin has guests,
+ * unless an earlier one already handed out a cookie.
+ */
+async function walkStartPage(
+  core: ProveHostCore,
+  state: RoundState,
+  { origin, actorPersona }: RecordedRoundExchange,
+  session: string,
+): Promise<StartPageVisit> {
   // What a browser's first visit asks for, and the routing headers the target rejects every request without.
   const headers = asRawCallerHeaders({
     ...scriptAnonReplayHeaders(core, actorPersona, {}),
     accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
   })
-  try {
-    const dial = roundHopDialOf(state, origin)
-    const page = await sendWarmUp(core, state, { url: `${origin}/`, dial, session, headers })
-    const isServed = page.status >= 200 && page.status < 400
-    if (isServed && storesCookie(page.headers ?? {}, Date.now())) return true
-    count('no_guest')
-  } catch {
-    // A phase the host ended settles nothing on this read.
-    effectiveRoundSignal(state.signal).throwIfAborted()
-    count('failed')
+  let url = `${origin}/`
+  let hasCookie = false
+  // The pages asked for since the jar last changed: asking for one of them again would teach nothing.
+  const visited = new Set<string>()
+  for (let followed = 0; ; followed += 1) {
+    visited.add(url)
+    let page: Awaited<ReturnType<typeof sendWarmUp>>
+    try {
+      const dial = roundHopDialOf(state, origin)
+      page = await sendWithOriginDownResend(
+        () => sendWarmUp(core, state, { url, dial, session, headers }),
+        e => classifyTargetLoadStatus(e.status) === 'origin_down',
+        () => core.onCounter?.('coding_prove.anon_control.origin_down_resend'),
+      )
+    } catch (err) {
+      // A phase the host ended settles nothing on this read.
+      effectiveRoundSignal(state.signal).throwIfAborted()
+      if (hasCookie) return { kind: 'warmed' }
+      const reason = proveSendFailureOf(err, 'http').reasonCode
+      return { kind: 'unobserved', answer: { kind: 'no_response', reason } }
+    }
+    const { status } = page
+    if (storesCookie(page.headers ?? {}, Date.now())) {
+      hasCookie = true
+      visited.clear()
+    }
+    if (!isSettledStatus(status) && !hasCookie)
+      return { kind: 'unobserved', answer: { kind: 'http_status', status } }
+    const next = isRedirectStatus(status) ? attestedRedirectTarget(page, url) : null
+    if (next === null || next.origin !== origin || visited.has(next.href))
+      return { kind: hasCookie ? 'warmed' : 'no_guest' }
+    if (followed >= START_PAGE_WALK_BUDGETS.maxRedirects) {
+      core.onCounter?.('coding_prove.anon_control.start_page_redirect_walk_truncated')
+      // The page a visitor ends up on was never seen, so neither was every cookie a guest holds.
+      const reason = 'start_page_redirect_walk_truncated'
+      return { kind: 'unobserved', answer: { kind: 'no_response', reason } }
+    }
+    url = next.href
   }
-  core.wire.endSession(session)
-  return false
 }
 
 /** Forget the start page's cookies: the next page is asked for by a new visitor. */
