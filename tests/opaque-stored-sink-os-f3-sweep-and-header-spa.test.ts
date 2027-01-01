@@ -35,7 +35,10 @@ import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-inpu
 import { sealedLoad } from './helpers/browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { createSeamScanRuntimeOnHost, createSeamScanSharedHost } from './helpers/seam-scan-runtime.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -60,9 +63,7 @@ async function open(t: TestContext, options: AppOptions) {
     for await (const chunk of req) raw += String(chunk)
     const { pathname } = new URL(req.url ?? '/', 'http://app-a.example')
     const json = (status: number, body: unknown): void =>
-      void res
-        .writeHead(status, { 'content-type': 'application/json' })
-        .end(JSON.stringify(body))
+      void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
     if (pathname === '/api/files' && req.method === 'POST') {
       if (!Object.values(TOKENS).includes(String(req.headers[TAG]))) return json(401, {})
       const name = options.fixedName ? 'profile.html' : `${randomBytes(9).toString('hex')}zk`
@@ -87,11 +88,14 @@ async function open(t: TestContext, options: AppOptions) {
     role,
   })
   const host = await createSeamScanSharedHost()
-  const rt = await createSeamScanRuntimeOnHost({ kind: 'shared', host }, {
-    target: app.origin,
-    browser: true,
-    personas: { alice: member(TOKENS.alice, options.writerRole), bob: member(TOKENS.bob) },
-  })
+  const rt = await createSeamScanRuntimeOnHost(
+    { kind: 'shared', host },
+    {
+      target: app.origin,
+      browser: true,
+      personas: { alice: member(TOKENS.alice, options.writerRole), bob: member(TOKENS.bob) },
+    },
+  )
   t.after(() => rt.dispose().finally(() => host.dispose()))
   return { rt, host, views }
 }
@@ -302,6 +306,6 @@ describe('prewriteTwinForProbe: which render of two stands for the clean page', 
 
   it('clean twin: never takes an attested silence over a page that called the binding', async () => {
     assert.equal(await twinOf(['/items/2'], ['/items/3']), '/items/3')
-    assert.equal(await twinOf(['/items/2'], ['/items/1']), '/items/1')
+    assert.equal(await twinOf(['/items/2'], ['/items/1']), '/items/3', 'nor beside a fired one')
   })
 })

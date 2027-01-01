@@ -376,7 +376,7 @@ const silentErrorPage = (rec: BrowserAttestationRecord): boolean =>
  * never observed settled), which then fails closed. With none at parity, a harmless-sibling replay pairs its record's
  * page on another route (`crossPageSiblingOf`), which the kernel judges. `null` = none.
  * Of two renders that say the same, the one whose sender the broker attested (`isAttested`) is taken: the kernel binds no
- * other to the viewer. So a silent unattested own document yields to an attested silent stand-in, never to hide a fired one.
+ * other to the viewer. So a silent unattested own document yields to an attested silent stand-in, unless any stand-in called the binding.
  */
 export function prewriteTwinForProbe(
   state: RoundState,
@@ -418,12 +418,11 @@ export function prewriteTwinForProbe(
       .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
       .filter(t => storedTwinParityDrift(probe, t, mint.nonce) === null),
   )
-  if (usable)
-    return (
-      standIns.find(t => t.callbackCount > 0) ??
-      standIns.find(t => isAttested(t) && settledSilent(t) && !silentErrorPage(t)) ??
-      exact
-    )
+  if (usable) {
+    const fired = standIns.some(t => t.callbackCount > 0 || t.rejectedAttempts > 0)
+    const attested = standIns.find(t => isAttested(t) && settledSilent(t) && !silentErrorPage(t))
+    return fired ? exact : (attested ?? exact)
+  }
   return (
     standIns.find(t => t.callbackCount > 0) ??
     standIns.find(t => t.rejectedAttempts > 0 || silentUnsettled(t)) ??

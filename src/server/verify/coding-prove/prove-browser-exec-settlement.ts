@@ -754,7 +754,10 @@ export async function sealBrowserExecRoundWithRenderSweep(
     const mint = state.browserExecNonces.find(m => m.nonce === page.attestationNonce)
     if (mint === undefined || carriesNonceOf(page, mint)) return sealLive(live.silent)
     return sealOnSettledVisit(state, page, PROBE_TAG, controlBrowser, judged =>
-      sealLive({ probe: judged, twin: prewriteTwinForProbe(state, judged, mint, prewrite, isAttested) }),
+      sealLive({
+        probe: judged,
+        twin: prewriteTwinForProbe(state, judged, mint, prewrite, isAttested),
+      }),
     )
   }
   if (sweep.kind === 'unavailable') return unswept()
