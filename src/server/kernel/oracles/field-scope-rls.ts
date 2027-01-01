@@ -983,11 +983,18 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       masks: after,
     })
   }
-  // recall-8e7f587989: only the masks that bracket `low` speak for it here. An earlier replay of its persona with one more
-  // cookie binds nothing and earns no credit, so a value it shares with the mint says nothing about `low`'s own session.
-  const lineageMasks = after.filter(m => bindMask(view, priv, low, m).bound)
+  // recall-8e7f587989: an earlier replay of `low`'s login beside one more cookie binds nothing, so a value it shares with the
+  // mint is no alias once the app told both logins apart without it: the mint's own login made the privileged read that
+  // showed `c` where `low` is masked. Any other mask (the mint's session under `low`'s label, say) still speaks for `low`.
   const aliasesMint = (m: FactExchange) =>
     sharesSealedLineage(m.wireAuthCustody, mintEx.wireAuthCustody)
+  const toldApart = priv.canonicalActor === mintEx.canonicalActor && aliasesMint(priv)
+  const lineageMasks = after.filter(
+    m =>
+      !toldApart ||
+      !sharesSealedLineage(m.wireAuthCustody, low.wireAuthCustody) ||
+      bindMask(view, priv, low, m).bound,
+  )
   if ([low, ...lineageMasks].some(aliasesMint)) {
     return reject('canary_owned_by_low', 'canary minted by p_low (persona alias)', {
       ...ctx,

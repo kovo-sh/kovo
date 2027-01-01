@@ -3,7 +3,7 @@
  * recall-8e7f587989: two personas that share a cookie value are told apart by the target itself. The host sends the
  * round's masked bracket again without the shared values (`hostOmitCookieValues`), and the kernel judges the new bracket.
  *
- *   - the two `cookie-wire-omission-*` corpus files replay on the kernel;
+ *   - the `*cookie-wire-omission-*` corpus files replay on the kernel;
  *   - the planner names the values to leave out, or why nothing is sent;
  *   - a real `RequestBroker` leaves out exactly the named cookie values, and sends nothing when it may not;
  *   - the real prove host proves a 127.0.0.1 docs app whose shared cookie is harmless, and refuses every app that needs it.
@@ -66,6 +66,7 @@ describe('kernel: a second bracket without the shared cookie values', () => {
   for (const file of [
     'cookie-wire-omission-harmless-tp',
     'cookie-wire-omission-tenant-selector-fp',
+    'r305-cookie-wire-omission-rotated-owner-session-fp',
   ])
     for (const { id, side, input, expectedRejectedBy } of pinsOf(file))
       it(`${file}: ${id}`, () => {
