@@ -58,5 +58,5 @@ export function recordedPin(fixture: string): CorpusPin {
 /** The recorded pin `fixture` as the seed `loadAllCorpusSeeds` makes of it. */
 export function recordedSeed(fixture: string): FuzzFixture {
   const { caseId, pin } = recordedPin(fixture)
-  return { fixture, subject: noiseSeedOf(caseId, pin).capture() }
+  return { fixture, subject: noiseSeedOf(caseId, pin).capture().subject }
 }
