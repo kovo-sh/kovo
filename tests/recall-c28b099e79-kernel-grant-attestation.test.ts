@@ -238,6 +238,7 @@ for (const pin of corpus.causalSealerPins)
 for (const file of [
   './parity/corpus/r305-recall-c28b099e79-attested-mailbox-escapes-fp.json',
   './parity/corpus/r305-recall-c28b099e79-attested-mailbox-escapes-tp.json',
+  './parity/corpus/r305-recall-c28b099e79-account-read-mailbox-spelling-fp.json',
 ]) {
   const reviewCorpus = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
     readonly id: string

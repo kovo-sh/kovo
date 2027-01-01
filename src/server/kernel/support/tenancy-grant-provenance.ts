@@ -387,7 +387,6 @@ function leafPlane(x: ProvenanceExchange): unknown {
     .map(({ data, lastEventId }) => [lastEventId, eventDataLeaves(data)])
 }
 
-/** M5 + H2 causal grant provenance over one sealed timeline: the first veto, or `null` when the wire grants nothing. */
 const isAsciiAlnum = (c: number): boolean =>
   (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
 const isTokenChar = (c: number): boolean => isAsciiAlnum(c) || c === 95 || c === 45
@@ -395,6 +394,9 @@ const isTokenChar = (c: number): boolean => isAsciiAlnum(c) || c === 95 || c ===
  * Whole-token containment of a folded wire value: `boundedContains` for ids, and mailbox-boundary-aware for concrete
  * mailboxes (`local@domain.tld`) so `sue.bea@app.test`, `sue+bea@app.test` and `bea@app.test.uk` never match
  * `bea@app.test`, while a trailing sentence full stop (`bea@app.test.`) and `mailto:bea@app.test` still match.
+ *
+ * R3-05 review: this reading judges only a value known from the host attestation alone. A value the round issued to the
+ * prober keeps `boundedContains`: `/shares/bea@app.test.json` and a `+bea@app.test` mention name that mailbox too.
  */
 function valueOccursIn(hay: string, needle: string): boolean {
   if (!needle.includes('@')) return boundedContains(hay, needle)
@@ -413,6 +415,7 @@ function valueOccursIn(hay: string, needle: string): boolean {
   }
 }
 
+/** M5 + H2 causal grant provenance over one sealed timeline: the first veto, or `null` when the wire grants nothing. */
 export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantProvenanceVeto | null {
   const xs = input.exchanges,
     before = input.before
@@ -444,17 +447,17 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
   // Readable planes only: an unreadable plane never clears a value (more values stay the prober's / unissued).
   const reqHas = (x: ProvenanceExchange, v: string): boolean => {
     const t = reqTexts.get(x)!
-    return t !== null && valueOccursIn(t, v)
+    return t !== null && boundedContains(t, v)
   }
   const resHas = (x: ProvenanceExchange, v: string): boolean => {
     const t = resTexts.get(x)!
-    return leaves.get(x)!.has(v) || (t !== null && valueOccursIn(t, v))
+    return leaves.get(x)!.has(v) || (t !== null && boundedContains(t, v))
   }
   const carries = (x: ProvenanceExchange, v: string): boolean => reqHas(x, v) || resHas(x, v)
   // Veto planes: an unreadable request may send any value.
   const maySend = (x: ProvenanceExchange, v: string): boolean => {
     const t = reqTexts.get(x)!
-    return t === null || valueOccursIn(t, v)
+    return t === null || boundedContains(t, v)
   }
   const prober = xs.filter(x => x.principal === 'prober'),
     others = xs.filter(x => x.principal !== 'prober'),
@@ -538,9 +541,16 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
   const sameClaimedLeak = (p: ProvenanceExchange, v: string): boolean =>
     resHas(probe, v) && !owner.some(o => maySend(o, v)) && isPriorRoundLeakRead(p)
 
-  const identity = new Set<string>()
+  const attested = new Set<string>()
   for (const v of input.attestedProberIdentities ?? [])
-    if (isWireIdentityValue(v.trim())) identity.add(v.trim().toLowerCase())
+    if (isWireIdentityValue(v.trim())) attested.add(v.trim().toLowerCase())
+  const attestedIn = (t: string | null): boolean =>
+    t !== null && [...attested].some(v => valueOccursIn(t, v))
+  const sendsAttested = (x: ProvenanceExchange): boolean => attestedIn(reqTexts.get(x)!)
+  const returnsAttested = (x: ProvenanceExchange): boolean =>
+    [...attested].some(v => leaves.get(x)!.has(v)) || attestedIn(resTexts.get(x)!)
+
+  const identity = new Set<string>()
   for (const p of prober) {
     if (p === probe) continue // the probe response is the claimed leak, never an issuance to the prober
     for (const v of leaves.get(p)!)
@@ -565,7 +575,14 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
   }
 
   const opaqueAnchor = anchor && (anchor.requestText === null || anchor.responseText === null)
-  if (anchor?.principal === 'owner' && [...identity].some(v => opaqueAnchor || carries(anchor, v)))
+  if (
+    anchor?.principal === 'owner' &&
+    (opaqueAnchor
+      ? identity.size + attested.size > 0
+      : [...identity].some(v => carries(anchor, v)) ||
+        sendsAttested(anchor) ||
+        returnsAttested(anchor))
+  )
     return { kind: 'prober_identity_in_anchor', exchangeId: anchor.id }
 
   const beforeProbe = (x: ProvenanceExchange): boolean =>
@@ -613,7 +630,11 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
     if (!w.committedWrite || !beforeProbe(w)) continue
     // R3-05 review: an explicit prober identity in ANY committed owner write not surely after the probe (including a
     // pre-anchor org/workspace seat in run scope) vetoes; inside the anchor..probe window an unreadable request vetoes too.
-    if ([...identity].some(v => (inWindow(w) ? maySend(w, v) : reqHas(w, v))))
+    if (
+      [...identity].some(v => (inWindow(w) ? maySend(w, v) : reqHas(w, v))) ||
+      sendsAttested(w) ||
+      (attested.size > 0 && inWindow(w) && w.requestText === null)
+    )
       return { kind: 'prober_identity_in_window_write', exchangeId: w.id }
     // The write acts on (or created, e.g. write-mode victimSetup before beforeRead) the proof object.
     const acted = actsOnAnchor(w)
