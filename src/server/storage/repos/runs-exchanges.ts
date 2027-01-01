@@ -580,28 +580,6 @@ export abstract class RunsExchangesRepository extends RunsStepsAuditRepository {
       this.leaseAuthorizes(runId, origin, method, pathAndQuery, personaHandle, context)
   }
 
-  /**
-   * Park an assignment in `awaiting_approval` with its worker slot released. The caller persists
-   * the approval request separately; this is the non-blocking half of the operator opt-in flow.
-   */
-  parkWorkerForApproval(run: Run, assignmentId: string): Assignment {
-    const existing = this.worker(assignmentId)
-    if (existing.runId !== run.id) throw new Error('Assignment does not belong to this run.')
-    const updated = unwrapOrThrow(
-      this.sendWorker(assignmentId, OnWorker.AskApproval(), { approvalParkedAt: Date.now() }),
-      no => new Error(no),
-    )
-    this.session.event(
-      run.id,
-      'approval.worker_parked',
-      `Worker parked awaiting approval; slot released.`,
-      {
-        assignmentId,
-      },
-    )
-    return updated
-  }
-
   parkedWorkerCount(runId: string): number {
     const row = this.session.client
       .prepare(

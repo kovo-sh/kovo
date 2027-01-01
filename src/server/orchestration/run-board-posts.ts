@@ -22,13 +22,6 @@ interface HostBoardPost {
   readonly sourceOrigins: readonly string[] | { readonly workerId: string }
 }
 
-interface ApprovalPostTarget {
-  readonly approvalId: string
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-}
-
 const COORDINATOR: readonly string[] = ['coordinator']
 
 function boardHost(origin: string): string {
@@ -130,47 +123,6 @@ export class RunBoardPoster {
       mentions: ['all'],
       sourceOrigins: [origin],
     })
-  }
-
-  postApprovalCard(
-    run: Run,
-    input: ApprovalPostTarget & { readonly rationale: string },
-    secrets: readonly NamedSecret[],
-  ): BoardMessageRow | null {
-    const target = `${input.method.toUpperCase()} ${boardHost(input.origin)}${input.pathAndQuery}`
-    return this.post(
-      run,
-      {
-        authorHandle: 'broker',
-        authorRole: 'system',
-        kind: 'approval',
-        body: `Approval required · Tier ${run.capabilityTier} ${target} — ${input.rationale.slice(0, 400)}`,
-        mentions: COORDINATOR,
-        refApprovalId: input.approvalId,
-        sourceOrigins: [input.origin],
-      },
-      secrets,
-    )
-  }
-
-  postApprovalResolution(
-    run: Run,
-    input: ApprovalPostTarget & { readonly decision: string },
-    secrets: readonly NamedSecret[],
-  ): void {
-    this.post(
-      run,
-      {
-        authorHandle: 'broker',
-        authorRole: 'system',
-        kind: 'status',
-        body: `Tier-3 ${input.decision} · ${input.method.toUpperCase()} ${boardHost(input.origin)}${input.pathAndQuery}`,
-        mentions: COORDINATOR,
-        refApprovalId: input.approvalId,
-        sourceOrigins: [input.origin],
-      },
-      secrets,
-    )
   }
 
   /** Release the run's verdict dedupe set on run disposal. */

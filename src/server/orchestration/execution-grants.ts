@@ -23,7 +23,6 @@ import {
   authorizeStateChange,
   isLocalLabAutoApprovalOrigin,
 } from '../boundary/transport/approval-judge.ts'
-import { consumeBurstInstance } from '../tier3-approval.ts'
 import type { DerivedCapabilityVault } from '../boundary/custody/derived.ts'
 import { getOrCreatePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import type { ExecActiveJob, ExecCoordinatorTask } from './exec-exchange.ts'
@@ -282,31 +281,6 @@ export function grantStateChangeApprover(
     // `Execution` worker grants bind no lab fork universe, so the refusal never recommends `kovo.fork()`.
     if (verdict.refusal)
       return sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal, 'prove_only')
-    // A synchronized burst of identical requests registers one single-use instance per request
-    // under the same exact fingerprint; each retry consumes exactly one, never more.
-    if (
-      context &&
-      consumeBurstInstance(ctx.burstApprovalInstances, {
-        runId: run.id,
-        origin,
-        method,
-        pathAndQuery,
-        scopeRevision: fresh.scopeRevision,
-        personaHandle: context.personaHandle ?? null,
-        bodyHash: context.bodyHash,
-        body: context.body,
-        headers: context.headers,
-        headersDigest: context.headersDigest,
-        hasMultipart: context.hasMultipart,
-        multipartKind: context.multipartKind,
-        hasCompressedBody: context.hasCompressedBody,
-        hasMethodOverride: context.hasMethodOverride,
-        isRaceBurst: context.isRaceBurst,
-        isRceProof: context.isRceProof,
-        assignmentId: context.assignmentId,
-      })
-    )
-      return STATE_CHANGE_APPROVED
     return tier3ApprovalRequired(origin, method, pathAndQuery, context)
   }
 }

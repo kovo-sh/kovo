@@ -4,16 +4,10 @@
  * option / context / host interfaces shared by the supervisor and Tier 3 approval modules.
  * `run-actor.ts` re-exports every symbol here unchanged.
  */
-import type { StateChangeApprovalLedger } from '../boundary/transport/approval-judge.ts'
-import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { OobDrainCoordinator } from '../core/ports/oob-drain.ts'
-import type { RunBoardPoster } from './run-board-posts.ts'
 import type { ActiveJobs } from './active-jobs.ts'
-import type { ExecActiveJob } from './exec-exchange.ts'
-import type { NamedSecret } from '../redact.ts'
 import type { RunContext } from '../run-context.ts'
 import type { Run, Store } from '../store.ts'
-import type { BurstApprovalInstances } from '../tier3-approval.ts'
 
 /** Every run-actor FSM state; the single declaration both the union type and the edge table derive from. */
 const RUN_ACTOR_STATES = [
@@ -212,24 +206,6 @@ export interface TrackedActiveRunChecks {
 
 export interface Tier3ApprovalCoordinatorHost {
   storage: Store
-  broker: RequestBroker
   active: ActiveJobs
-  pendingTier3ApprovalKeys: Set<string>
-  stateChangeApprovals: StateChangeApprovalLedger
-  burstApprovalInstances: BurstApprovalInstances
-  authorize: (job: ExecActiveJob) => boolean
-  check: (job: ExecActiveJob) => Run
-  postApprovalCard: (
-    run: Run,
-    input: Parameters<RunBoardPoster['postApprovalCard']>[1],
-    secrets: readonly NamedSecret[],
-  ) => unknown
-  postApprovalResolution: (
-    run: Run,
-    input: Parameters<RunBoardPoster['postApprovalResolution']>[1],
-    secrets: readonly NamedSecret[],
-  ) => void
-  /** Run-scoped timer registration (`RunActor.registerTimer`); required so approval polls die with the run. */
-  registerTimer: (runId: string, name: string, timer: ReturnType<typeof setInterval>) => () => void
   scheduleWake: () => void
 }
