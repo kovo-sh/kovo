@@ -14,7 +14,7 @@ export declare function checkpointWorktree(
   worktree: string,
   opts: {
     readonly subject: string
-    readonly git: (cwd: string, args: string[]) => { code: number; stdout: string; stderr?: string }
+    readonly git: Git
     readonly excludes?: readonly string[]
   },
 ): {
@@ -22,6 +22,25 @@ export declare function checkpointWorktree(
   readonly error: string | null
   readonly detail: string | null
 }
+type Git = (cwd: string, args: string[]) => { code: number; stdout: string; stderr?: string }
+export declare function checkpointDirtyResumes(
+  opts: { readonly pool: string; readonly jobs: readonly { stream: string; mode: string }[] },
+  ctx: {
+    readonly worktreeByBranch: ReadonlyMap<string, string>
+    readonly worktreeDirty: (worktree: string) => boolean
+  },
+  deps: {
+    readonly branchPrefix: string
+    readonly git: Git
+    readonly excludes: readonly string[]
+    readonly claim: (stream: string) => { claim: { release(): void } } | { owner: string }
+    readonly isDocsAuthor: (model: string) => boolean
+    readonly say?: (line: string) => void
+  },
+): (ReturnType<typeof checkpointWorktree> & {
+  readonly stream: string
+  readonly worktree: string
+})[]
 export declare function createProgressPassthrough(live: { write(chunk: string): unknown }): {
   write(chunk: string): boolean
   text(): string
