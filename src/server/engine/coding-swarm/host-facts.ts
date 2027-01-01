@@ -51,9 +51,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   open_leads:
     'unclaimed, unsettled leads (untagged: no oracle); served_2xx: verified --at, and route ' +
     'answered 2xx or redirected a write',
-  unsent_mutating_ops:
-    'discovered state-changing operations no request has reached; ' +
-    'sibling_2xx: the path answered some persona 2xx',
+  unsent_mutating_ops: 'state-changing operations no request reached',
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there',
@@ -128,11 +126,12 @@ const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
   route_files:
     'files with a registered route: ops=<operations registered there> read=<lines bash showed any session>/<all lines>',
   unsent_mutating_ops:
-    "the footer count, named; siblingReadOwners: servedOwners of a read on a write's path",
+    'the footer count, named; sibling_acted: personas its path acted for; ' +
+    'siblingReadOwners: servedOwners of its reads; handler_file_acted: acted ops of its file',
   probed_unserved_ops:
     'the footer count, named: answered=<persona>:<statuses>, untested as above; a verdict closes a row, a refusal does not',
   unvisited_source_dirs: 'topmost live-code directories with no anchor below them',
-  unsent_source_reads: 'other unsent operations, named',
+  unsent_source_reads: 'other unsent operations',
   unplaced_graphql_ops: 'schema fields with no known path, counted (+new -closed)',
 }
 

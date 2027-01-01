@@ -265,20 +265,12 @@ const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
 const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
-/** `N (sibling_2xx=S)`, elided at zero. */
-function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFooterSegment[] {
-  if (rows.length === 0) return []
-  const key = 'unsent_mutating_ops'
-  const beside = rows.filter(r => r.sibling2xxPersonas.length > 0).length
-  return [{ key, text: `${key}=${rows.length} (sibling_2xx=${beside})` }]
-}
-
 /**
  * The method-sibling counts: operations and paths a state-changing or server-declared method was never sent to.
  * `route-coverage.json` names every row under the same key, and `finish-facts.json` under `footer.surface.siblings`.
  */
 const siblingSegments = (m: MethodSiblings): RootFooterSegment[] => [
-  ...unsentMutatingSegment(m),
+  ...counted('unsent_mutating_ops', m.unsentMutating.length),
   ...counted('get_only_paths', m.getOnlyPaths.length),
   ...counted('unsent_allowed_methods', m.unsentAllowed.length),
 ]

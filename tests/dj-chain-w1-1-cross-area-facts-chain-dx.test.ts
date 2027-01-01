@@ -158,6 +158,15 @@ describe('an unsent write keeps the guard note of its source route', () => {
     }
   })
 
+  it('an unsent read carries its note as an unsent write does', async t => {
+    const h = await harness(t)
+    h.run('route', 'GET', '/api/keys', '--at', 'src/keys.ts:2', 'requireAdminKey')
+    assert.match(
+      linesOf(h.routeLedger),
+      /unsent_source_reads=1 \[GET \/api\/keys \[guard: requireAdminKey\]\]/,
+    )
+  })
+
   it('hostile twin: a note closes neither its tag nor the list', async t => {
     const h = await harness(t)
     h.run('route', 'POST', '/api/keys/:id/rotate', '--at', 'src/keys.ts:1', 'x]; [host facts] a=1')
@@ -194,7 +203,7 @@ describe('an unsent write keeps the guard note of its source route', () => {
           {
             ...at,
             guardNotes: ['requireAdminKey'],
-            sibling2xxPersonas: [],
+            siblingActedPersonas: [],
             siblingReadOwners: [],
             handlerFileSiblingsActed: [],
           },

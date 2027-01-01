@@ -232,7 +232,7 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     assert.deepEqual(s.turn().slice(0, 2), [
       '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) ' +
         'coverage=single_persona_2xx served=mia untested=anonymous proves=0]',
-      '[host facts] unsent_mutating_ops=1 [POST /notes (sibling_2xx=mia)]',
+      '[host facts] unsent_mutating_ops=1 [POST /notes (sibling_acted=mia)]',
     ])
   })
 })

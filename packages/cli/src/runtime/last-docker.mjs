@@ -1,5 +1,6 @@
 // The Docker that Kovo of this home last ran in, as the runtimes take it. Only a first setup looks for a Docker to reuse; from then
 // on every command stays in that one (`stayIn` of each runtime), whatever else runs. `index.mjs` reads it from the record.
+import { notStarted } from './docker-answer.mjs'
 import { RESUME_COMMAND } from './macos-host.mjs'
 
 /**
@@ -19,6 +20,9 @@ export const OWN_DOCKER = Object.freeze({ kind: 'own' })
 /** The user's own Docker is theirs to start: no other one is started in its place. */
 export const usersDockerMissing = () =>
   ({ kind: /** @type {const} */ ('missing'), plan: 'The Docker that Kovo runs in does not answer. Start it.' })
+
+/** {@link usersDockerMissing} for a command that only looks. */
+export const usersDockerSilent = () => notStarted('The Docker that Kovo runs in does not answer')
 
 /** {@link usersDockerMissing} for an install, which would otherwise set up a second, empty Kovo. */
 export const usersDockerBlocked = () => ({

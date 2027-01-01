@@ -65,7 +65,7 @@ function app() {
     unsent: () => {
       const { operations, mounts } = ledger.snapshot()
       const { unsentMutating } = new MethodSiblingFrontier().read(operations, mounts)
-      return unsentMutating.map(r => [r.op, r.sibling2xxPersonas])
+      return unsentMutating.map(r => [r.op, r.siblingActedPersonas])
     },
     reads: () => {
       const { operations, mounts } = ledger.snapshot()

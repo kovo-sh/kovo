@@ -100,7 +100,7 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     h.hop('GET', `${B}/jobs`, 200)
     h.hop('OPTIONS', `${A}/orders`, 204, { allow: 'GET, POST, OPTIONS' })
     assert.deepEqual(h.shown(), [
-      'unsent_mutating_ops=3 (sibling_2xx=1)',
+      'unsent_mutating_ops=3',
       'get_only_paths=2',
       'unsent_allowed_methods=1',
     ])
@@ -119,13 +119,13 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     )
     const unowned = { siblingReadOwners: [], handlerFileSiblingsActed: [] }
     assert.deepEqual(coverage.unsent_mutating_ops, [
-      { op: 'POST /items', origin: A, guardNotes: [], sibling2xxPersonas: [], ...unowned },
-      { op: 'DELETE /jobs/:id', origin: B, guardNotes: [], sibling2xxPersonas: [], ...unowned },
+      { op: 'POST /items', origin: A, guardNotes: [], siblingActedPersonas: [], ...unowned },
+      { op: 'DELETE /jobs/:id', origin: B, guardNotes: [], siblingActedPersonas: [], ...unowned },
       {
         op: 'PATCH /items/:id',
         origin: A,
         guardNotes: [],
-        sibling2xxPersonas: ['alice'],
+        siblingActedPersonas: ['alice'],
         ...unowned,
       },
     ])
@@ -155,7 +155,7 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     const left = 'left=$1.00 (100%) / none active_children=0'
     const proofs = 'unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1'
     const standing =
-      `${left} unsent_mutating_ops=1 (sibling_2xx=1) idle_worker_slots=0 probed_unserved_ops=1 ` +
+      `${left} unsent_mutating_ops=1 idle_worker_slots=0 probed_unserved_ops=1 ` +
       `open_work(unsent_mutating_ops=1 ${proofs})`
     for (const { text } of [second, third]) assert.equal(text, standing)
     h.hop('POST', `${A}/items`, 403)

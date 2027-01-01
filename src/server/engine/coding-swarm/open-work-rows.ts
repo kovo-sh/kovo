@@ -8,7 +8,11 @@ import type {
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import { surfaceOperationOf, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
+import {
+  surfaceOperationOf,
+  type CanonicalOperationKey,
+  type SurfaceOperation,
+} from '../../core/url/lead-operation-key.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { is2xx } from './catch-all-projection.ts'
 import type { FrontierOperation } from './board-claim-names.ts'
@@ -29,8 +33,8 @@ type SiblingWrite = Pick<
 
 /** An open operation beside the other operations on its origin and path template. */
 export interface OpenWorkRow extends OpenOperationRow {
-  /** Who another operation there answered `2xx`, whether or not this one was sent. */
-  readonly sibling2xxPersonas: readonly string[]
+  /** Whom the app acted for on another operation there (`hasActed`), whether or not this one was sent. */
+  readonly siblingActedPersonas: readonly string[]
   /** On a write: who a read there served whose object, by the owner's canary in the body (`[]`: none attested, or a read). */
   readonly siblingReadOwners: readonly ProberOwnerPair[]
   /** On a read: the open writes there (`[]`: none, or a write). */
@@ -56,7 +60,7 @@ export function openWorkRowsOf(
   params: ParamFrontier,
   roster: readonly string[],
 ): readonly OpenWorkRow[] {
-  const siblingsOn = pathSiblingsOf(operations)
+  const siblingsOn = pathSiblingsOf(operations, mounts)
   const named = openOperationsOf(operations, mounts, params, roster).map(row => {
     const at = openOperationOf(row)?.at ?? null
     return { row, at, place: at === null ? null : `${row.origin} ${at.template}` }
@@ -70,14 +74,14 @@ export function openWorkRowsOf(
     if (at === null)
       return {
         ...{ ...row, untestedPersonas },
-        ...{ sibling2xxPersonas: [], siblingReadOwners: [], siblingWrites: [] },
+        ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },
       }
-    const { personas2xx, readOwners } = siblingsOn({ origin: row.origin, operation: at })
+    const { actedPersonas, readOwners } = siblingsOn({ origin: row.origin, operation: at })
     const isWrite = isStateChangingMethod(row.method)
     return {
       ...row,
       untestedPersonas,
-      sibling2xxPersonas: personas2xx,
+      siblingActedPersonas: actedPersonas,
       siblingReadOwners: isWrite ? readOwners : [],
       siblingWrites: isWrite ? [] : (writesAt.get(place) ?? []).map(w => w.row),
     }
@@ -151,9 +155,13 @@ export const answeredOf = (row: SiblingWrite, personas: readonly string[]): stri
 export const pairsOf = (pairs: readonly ProberOwnerPair[]): string =>
   pairs.map(({ prober, attestedOwner }) => `(${prober},${attestedOwner})`).join(',')
 
-/** `siblingReadOwners=(bob,ada)`, the one spelling of a write's read-attested pairs (`[]`: none). */
+/** `siblingReadOwners=(bob,ada)`, the one spelling of a path's read-attested pairs (`[]`: none). */
 export const siblingReadOwnerCells = (pairs: readonly ProberOwnerPair[]): string[] =>
   pairs.length === 0 ? [] : [`siblingReadOwners=${pairsOf(pairs)}`]
+
+/** `handler_file_acted=POST /items,GET /tags`: `handlerFileSiblingsActed` as both lists print it (`[]`: none). */
+export const handlerFileActedCells = (acted: readonly CanonicalOperationKey[]): string[] =>
+  acted.length === 0 ? [] : [`handler_file_acted=${acted.join(',')}`]
 
 /** The cells that say whose objects were served on the row's path, as both lists print them (`[]`: the host attests none). */
 export function ownerCellsOf(row: OpenWorkRow): string[] {

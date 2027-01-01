@@ -12,12 +12,13 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { TracedSink } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
 import { inertText } from './inert-line-text.ts'
-import type { UnsentMutatingRow } from './method-sibling-frontier.ts'
+import type { UnsentOperationRow } from './method-sibling-frontier.ts'
 import { is2xx } from './catch-all-projection.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
   answeredOf,
+  handlerFileActedCells,
   isAskedBare,
   isGraphqlRefusal,
   ownerCellsOf,
@@ -214,20 +215,20 @@ function readOf({ read }: RouteFileRow): string {
   return `${rangesText(read.ranges)}/${read.totalLines}`
 }
 
-/** Each unsent write, with its guard note, who another operation on its path answered `2xx` and whose objects a read there served. */
-function unsentWritesOf(rows: RouteLedgerTally['siblings']['unsentMutating']): NamedRows {
-  const factsOf = ({
-    guardNotes,
-    sibling2xxPersonas: personas,
-    siblingReadOwners,
-  }: UnsentMutatingRow) =>
+/**
+ * Each unsent operation, with its guard note, whom the app acted for on another one of its path, whose objects a read there
+ * served, and the operations of its handler file the app acted on.
+ */
+function unsentRowsOf(rows: readonly UnsentOperationRow[]): NamedRows {
+  const factsOf = (r: UnsentOperationRow): string =>
     [
-      guardTagOf(guardNoteOf(guardNotes)),
-      ...(personas.length === 0 ? [] : [`(sibling_2xx=${personas.join(',')})`]),
-      ...siblingReadOwnerCells(siblingReadOwners),
-    ]
-      .filter(Boolean)
-      .join(' ')
+      ...(r.guardNotes.length === 0 ? [] : [guardTagOf(guardNoteOf(r.guardNotes))]),
+      ...(r.siblingActedPersonas.length === 0
+        ? []
+        : [`(sibling_acted=${r.siblingActedPersonas.join(',')})`]),
+      ...siblingReadOwnerCells(r.siblingReadOwners),
+      ...handlerFileActedCells(r.handlerFileSiblingsActed),
+    ].join(' ')
   return new Map(unsentNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!)]))
 }
 
@@ -251,10 +252,10 @@ export const rootOpenWorkOf = (
   route_files: new Map(
     routeFiles.map(f => [f.path, `ops=${f.registeredOperations} read=${readOf(f)}`]),
   ),
-  unsent_mutating_ops: unsentWritesOf(siblings.unsentMutating),
+  unsent_mutating_ops: unsentRowsOf(siblings.unsentMutating),
   probed_unserved_ops: probedUnservedOf(probedUnserved),
   unvisited_source_dirs: bareRows(unvisitedDirs ?? []),
-  unsent_source_reads: bareRows(unsentNamesOf(siblings.unsentSourceReads)),
+  unsent_source_reads: unsentRowsOf(siblings.unsentSourceReads),
   unplaced_graphql_ops: bareRows(
     unplacedGraphql.map(
       ({ opType, field, declaringFile, line }) => `${opType} ${field} (${declaringFile}:${line})`,

@@ -197,7 +197,8 @@ export function canReviewScope(phase: Phase, status: RunStatus) {
     ? status === 'waiting'
     : ['threat_model', 'investigation', 'verification'].includes(phase) &&
         status !== 'complete' &&
-        status !== 'failed'
+        status !== 'failed' &&
+        status !== 'stopped'
 }
 
 /**

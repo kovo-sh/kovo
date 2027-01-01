@@ -1,3 +1,4 @@
+// @ts-check
 // macOS sandbox runtime for `kovo setup`: reuse a working Docker (Docker Desktop, OrbStack, Colima, DOCKER_HOST,
 // the active docker context), else install pinned Colima + Lima + docker CLI + compose and buildx plugins into
 // `~/.kovo/runtime/mac` (no admin, no Homebrew) and boot a Kovo-owned Colima profile on Apple virtualization.
@@ -13,10 +14,11 @@
 // Every process, download and file write goes through the injected `ctx`, so tests never touch the real host.
 // This path is first exercised on a real Mac by a human, so every step logs verbosely to `~/.kovo/logs/runtime.log`.
 import { join } from 'node:path'
+import { assertNever } from '../util.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
-import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer, NO_CLIENT, notStarted } from './docker-answer.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
-import { NEVER_RAN, OWN_DOCKER, usersDockerBlocked, usersDockerMissing } from './last-docker.mjs'
+import { NEVER_RAN, OWN_DOCKER, usersDockerBlocked, usersDockerMissing, usersDockerSilent } from './last-docker.mjs'
 import { repairClient } from './macos-client-repair.mjs'
 import { availableClis, candidateEndpoints, cliArgv, FRESH, probeEngine, readyFor, reusedVm } from './macos-engine.mjs'
 import {
@@ -98,6 +100,32 @@ export const stayIn = last => ({
   install: async (/** @type {RuntimeCtx} */ ctx) => prepareVm(ctx, await installWith(ctx, PINNED_ASSETS, last)),
 })
 
+/**
+ * The Docker that Kovo runs in, for a command that only looks.
+ * @param {RuntimeCtx} ctx @param {LastDocker} last
+ * @returns {Promise<import('./macos-host.mjs').Ready | import('./docker-answer.mjs').NotStarted>}
+ */
+export async function look(ctx, last) {
+  const paths = macPaths(ctx)
+  const found = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
+  const unlessOff = async (/** @type {string} */ why) => {
+    if (await vmRuns(ctx)) return notStarted(`Kovo's virtual machine is on, and ${why}`)
+    // Without Kovo's programs {@link vmRuns} says no too.
+    const vm = await vmIsOff(ctx)
+    return notStarted(vm.kind === 'off' ? "Kovo's virtual machine is off" : `${vm.why}, and ${why}`)
+  }
+  switch (found.kind) {
+    case 'ready':
+      return found
+    case 'needs_program':
+      return found.program === 'docker' ? unlessOff(NO_CLIENT) : readyFor(found.endpoint, found.cli, FRESH)
+    case 'none':
+      return last.kind === 'users' ? usersDockerSilent() : unlessOff('its Docker does not answer')
+    default:
+      return assertNever(found, 'engine probe')
+  }
+}
+
 /** @param {RuntimeCtx} ctx @param {LastDocker} last @returns {Promise<DetectResult>} */
 async function detectIn(ctx, last) {
   const paths = macPaths(ctx)
@@ -122,7 +150,10 @@ async function detectIn(ctx, last) {
   }
 }
 
-/** What `detect` reports when no engine answers: macOS too old for Kovo's VM, else the install plan. */
+/**
+ * What `detect` reports when no engine answers: macOS too old for Kovo's VM, else the install plan.
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @returns {Promise<DetectResult>}
+ */
 async function noEngine(ctx, paths) {
   const mac = await macosVersion(ctx)
   if (mac.kind === 'ok' && mac.major < MIN_VZ_MACOS_MAJOR) return oldMacosBlocked(mac.version)
@@ -341,6 +372,7 @@ async function installWith(ctx, assets, last) {
   const reuse = (await exists(ctx, paths.colimaProfileDir)) ? reusedVm(paths, 'was stopped and is started again') : FRESH
   if (reuse.kind === 'reused') log(ctx, reuse.notice)
   log(ctx, `starting Colima (this downloads a VM image the first time; can take several minutes)`)
+  /** @type {import('./macos-engine.mjs').DockerCli} */
   const kovoCli = { kind: 'kovo', docker: paths.docker, config: paths.dockerConfig, userConfig: paths.userDockerConfig }
   const endpoint = { host: `unix://${paths.kovoSocket}`, source: KOVO_ENGINE_SOURCE }
   const [cmd, ...base] = cliArgv(kovoCli, endpoint.host)

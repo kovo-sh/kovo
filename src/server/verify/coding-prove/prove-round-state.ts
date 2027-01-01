@@ -6,6 +6,7 @@ import {
   roundProbeAnchorOf,
   type RoundProbeAdjudication,
   type RoundProbeSource,
+  type RoundScriptPhase,
 } from './prove-round-probe.ts'
 import type {
   ProofScriptErrorClass,
@@ -301,6 +302,8 @@ export interface RoundState {
   readonly choreography: RoundChoreographyState
   /** The tag-free probe this round's settlement adjudicated last (`adjudicateRoundProbe`; `null`: none). */
   probeAdjudication: RoundProbeAdjudication | null
+  /** Whether the script may still send; the round runner ends it before the host settles (a sub-round copies it). */
+  scriptPhase: RoundScriptPhase
   readonly deferred: Array<() => unknown>
   /** Real broker OOB canaries minted this proof round (explore rounds mint none). */
   readonly oobMints: ProveOobMint[]
@@ -525,6 +528,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'choreography'
   | 'hostClock'
   | 'probeAdjudication'
+  | 'scriptPhase'
   | 'jarRotationListeners'
   | 'secretCustody'
   | 'wsLedger'
@@ -553,6 +557,7 @@ export const newRoundExecLedgers = (): Pick<
   choreography: newRoundChoreographyState(),
   hostClock: newRoundOrderClock(),
   probeAdjudication: null,
+  scriptPhase: { kind: 'open' },
   jarRotationListeners: new Set(),
   secretCustody: [],
   wsLedger: { ordinal: 0, inputs: new Map() },

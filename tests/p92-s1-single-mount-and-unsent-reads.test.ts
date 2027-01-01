@@ -72,7 +72,7 @@ describe('a source route sent under the mount two routes of its file show', () =
     const shown = a.openWork()
     assert.match(
       renderRootOpenWork(shown, FRESH_OPEN_WORK),
-      /\n\[host facts\] unsent_source_reads=1 \[GET \/reports\]/,
+      /\n\[host facts\] unsent_source_reads=1 \[GET \/reports handler_file_acted=GET \/api\/items,GET \/api\/tags\]/,
     )
     a.send('POST /api/items', 201)
     a.send('GET /api/reports', 403)

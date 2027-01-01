@@ -2,8 +2,8 @@
  * MAIN_RED classification for scripts/merge-batch.mjs: a batch gate that fails ONLY on tests that also fail on
  * the batch base SHA (main without the batch) is main-wide red, not the branches' fault.
  *
- *   - failingTestFilesFromGateLog(): failing test files named by the gate log (run-fast-tests `FAIL tests/...`,
- *     `FLAKE_RETRY_FAIL: tests/...`, scoped-runner `TEST_FAIL|TEST_TIMEOUT|OPEN_HANDLE_HANG tests/...:`), minus the
+ *   - failingTestFilesFromGateLog() (from gate-failure-naming.mts): failing test files named by the gate log
+ *     (run-fast-tests `FAIL tests/...`, `FLAKE_RETRY_FAIL: tests/...`, scoped-runner `TEST_FAIL|TEST_TIMEOUT|OPEN_HANDLE_HANG tests/...:`), minus the
  *     timeouts a sharded gate cleared on another node (`HOST_TIMEOUT_CLEARED`, merge-batch-gate-log-lines.mts).
  *   - rerunTestsOnBase(): re-runs exactly those files present on the base SHA (`git cat-file -e`; none present =
  *     conclusive clean, nothing run) through the base's own scoped runner (`bash scripts/run-fast-tests.sh --files
@@ -26,7 +26,9 @@
  *     base reproduction is red (as before). A FLAKY file only
  *     explains this gate's failure when the gate log lists EVERY failing case of it and each one also failed on
  *     base (case-level, so a branch breaking case B beside a base-flaky case A is still blamed); else the file is
- *     branch-caused. A flaky-only verdict never lands the failed gate itself: merge-batch re-gates once.
+ *     branch-caused. So is a gate with a failure no test file names (`unattributed`: a STALE entry, a bare `FAIL:`):
+ *     a red or flaky base explains only the named files. A flaky-only verdict never lands the failed gate itself:
+ *     merge-batch re-gates once.
  *     Per-run memo (baseSha -> file -> fails/runs) so bisect sub-gates on the same base never re-run a file twice;
  *     `redOn(baseSha)` lists the tests confirmed red on that base. Only CONCLUSIVE runs are memoized: an errored /
  *     killed re-run leaves its files unknown (the next classify re-runs them), and a gate whose failures are all
@@ -38,7 +40,8 @@
  */
 import { readFileSync } from 'node:fs'
 import { readGateLog } from './merge-batch-gate-log.mts'
-import { hostTimeoutClearedFiles, SINGLE_NODE_GATE_LINE } from './merge-batch-gate-log-lines.mts'
+import { type GateFailures, readGateFailures } from './gate-failure-naming.mts'
+export { failingTestFilesFromGateLog } from './gate-failure-naming.mts'
 import {
   type GitRun,
   probeBaseFiles,
@@ -60,7 +63,7 @@ import {
   inconclusive,
 } from './merge-infra-verdict.mts'
 import { type FailedCases, scopedRerunCases } from './scoped-rerun-verdict.mts'
-import { gateFailFile, restampedRedFields } from './merge-train-red-lock.mts'
+import { restampedRedFields } from './merge-train-red-lock.mts'
 import type { PoolOutcome, SchedulerSpawn } from './post-job-remote-offload.mts'
 import { foldFlakyLedger, readFlakyRows } from './flaky-test-ledger.mts'
 import {
@@ -84,19 +87,6 @@ export const MAIN_RED_UNKNOWN = 'MAIN_RED_UNKNOWN'
 export type MainRedFact = typeof MAIN_RED_UNKNOWN
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
-
-/** Sorted unique failing test files named by a gate log (no traversal segments). Pure. */
-export function failingTestFilesFromGateLog(text: string): string[] {
-  const log = String(text || '')
-  let cleared = hostTimeoutClearedFiles(log)
-  const files = new Set<string>()
-  for (const raw of log.split('\n')) {
-    if (raw === SINGLE_NODE_GATE_LINE) cleared = new Set()
-    const file = gateFailFile(raw)
-    if (file && !cleared.has(file)) files.add(file)
-  }
-  return [...files].sort()
-}
 
 /** One base re-run: conclusive reproduced failures, or inconclusive (base state unknown). */
 export type BaseRerun = InfraVerdict<FailedCases>
@@ -571,8 +561,8 @@ export function createMainRedClassifier(opts: {
       return { ...none, unknown: 'no_verdict', note: `${MAIN_RED_UNKNOWN}: ${read.why}` }
     }
     const log = read.text
-    const files = failingTestFilesFromGateLog(log)
-    const t = files.length ? await classifyTests(req, log, files) : null
+    const failures = readGateFailures(log, 'log')
+    const t = failures.named.length ? await classifyTests(req, log, failures) : null
     const phases = failedGatePhases(log)
     const c: BaseCheckVerdict = phases.length
       ? await checksOnBase(req.baseSha, phases, req.typecheck)
@@ -627,7 +617,7 @@ export function createMainRedClassifier(opts: {
   async function classifyTests(
     req: { readonly baseSha: string; readonly logPath: string },
     log: string,
-    files: readonly string[],
+    { named: files, unattributed }: GateFailures,
   ): Promise<MainRedVerdict> {
     const known = memo.get(req.baseSha) ?? new Map<string, BaseTally>()
     memo.set(req.baseSha, known)
@@ -679,7 +669,11 @@ export function createMainRedClassifier(opts: {
       }
     }
     const tally = (f: string) => `${f} ${known.get(f)?.fails}/${known.get(f)?.runs}`
-    if (clean.length) {
+    if (unattributed.length)
+      opts.say(
+        `merge-batch: failure(s) no test file names, never main-red: ${unattributed.join(' | ')}`,
+      )
+    if (clean.length || unattributed.length) {
       const noise = [...red, ...flaky.map(h => h.test).filter(f => !clean.includes(f))]
       if (noise.length)
         opts.say(

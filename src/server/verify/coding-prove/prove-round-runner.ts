@@ -417,6 +417,8 @@ async function runIsolatedRound(
         hostGap: null,
       }
     }
+    // The script is halted: every hop the round sends from here is the host's own.
+    state.scriptPhase = { kind: 'ended', lastTick: state.hostClock.tick }
     // Settle BEFORE `afterEach` cleanups so a deferred DELETE cannot launder publicness into a 404.
     // A settlement send's transport failure rejects the round (fail closed) instead of crashing the prove call.
     // A declared `kovo.chain()` is then settled as a kernel composite judged under the caller's oracle class

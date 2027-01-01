@@ -14,10 +14,9 @@ import type {
   OperationIdentityResult,
   OperationSpelling,
 } from '../../core/coverage/operation-identity.ts'
-import {
-  isServedAnswer,
-  type ObservedMountFact,
-  type SurfaceOperationRecord,
+import type {
+  ObservedMountFact,
+  SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
@@ -43,17 +42,17 @@ interface SurfacePath {
 }
 
 /**
- * A state-changing operation something named and no request reached, spelled as its `operations` row spells it, or under
+ * An operation something named and no request reached, spelled as its `operations` row spells it, or under
  * a mount the app serves that path at (`mountedSpellingsOf`), one row per mount it was not sent under
  * (`standsAsSpelled`: one row in all).
  */
-export interface UnsentMutatingRow {
+export interface UnsentOperationRow {
   readonly op: string
   readonly origin: CanonicalOrigin
   /** What workers wrote on its guards when they registered its source route (`[]`: nothing). */
   readonly guardNotes: readonly string[]
-  /** Personas that another operation on the same path answered `2xx`, first-seen order. */
-  readonly sibling2xxPersonas: readonly string[]
+  /** Whom the app acted for (`hasActed`) on another operation of the same path, first-seen order. */
+  readonly siblingActedPersonas: readonly string[]
   /** Whose object a read on the same path served each persona ({@link PathSiblings.readOwners}). */
   readonly siblingReadOwners: readonly ProberOwnerPair[]
   /**
@@ -62,9 +61,6 @@ export interface UnsentMutatingRow {
    */
   readonly handlerFileSiblingsActed: readonly CanonicalOperationKey[]
 }
-
-/** The same for an operation that changes no state: something named it and no request reached it. */
-export type UnsentReadRow = Pick<UnsentMutatingRow, 'op' | 'origin'>
 
 /** One roster persona. */
 export interface SiblingPersona extends Partial<TypedPersonaPrivilege> {
@@ -95,8 +91,8 @@ export interface UnsentFormRow {
 
 /** The five lists, each in first-seen order. */
 export interface MethodSiblings {
-  readonly unsentMutating: readonly UnsentMutatingRow[]
-  readonly unsentSourceReads: readonly UnsentReadRow[]
+  readonly unsentMutating: readonly UnsentOperationRow[]
+  readonly unsentSourceReads: readonly UnsentOperationRow[]
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
   readonly unsentForms: readonly UnsentFormRow[]
@@ -163,27 +159,33 @@ type OperationPlace = Pick<OperationIdentity, 'origin' | 'operation'>
 
 const placeOf = ({ origin, operation }: OperationPlace): string => `${origin} ${operation.template}`
 
-/** What the other operations on an operation's origin and path template answered `2xx` this run, first-seen order. */
+/** What the app did on the other operations of an operation's origin and path template this run, first-seen order. */
 interface PathSiblings {
-  readonly personas2xx: readonly string[]
+  readonly actedPersonas: readonly string[]
   /** Each persona a read there served, and each roster persona whose canary that answer's body showed. */
   readonly readOwners: readonly ProberOwnerPair[]
 }
 
 /**
- * Reads the {@link PathSiblings} of any operation on a path: unsent, refused or served itself. An admin counts: its `2xx`
- * shows the path is live. What the operation asked about answered is left out.
+ * Reads the {@link PathSiblings} of any operation on a path: unsent, refused or served itself. An answer counts once it
+ * shows the app acted (`hasActed`: a write's Post/Redirect/Get too, a sign-in bounce never), an admin's included: it shows
+ * the path is live. What the operation asked about answered is left out.
  */
 export function pathSiblingsOf(
   operations: readonly SurfaceOperationRecord[],
+  mounts: readonly ObservedMountFact[],
 ): (at: OperationPlace) => PathSiblings {
-  const served = operations.flatMap(({ identity, answers }) => {
-    const live = answers.filter(a => a.phase !== 'prior_run' && isServedAnswer(a))
+  const mountsOn = signInMountsOf(mounts)
+  const acted = operations.flatMap(({ identity, answers }) => {
+    const onOrigin = mountsOn(identity.origin)
+    const live = answers.filter(
+      a => a.phase !== 'prior_run' && hasActed(a, identity.operation, onOrigin),
+    )
     return live.length === 0 ? [] : [{ identity, live }]
   })
-  const servedAt = Map.groupBy(served, ({ identity }) => placeOf(identity))
+  const actedAt = Map.groupBy(acted, ({ identity }) => placeOf(identity))
   return at => {
-    const siblings = (servedAt.get(placeOf(at)) ?? []).filter(
+    const siblings = (actedAt.get(placeOf(at)) ?? []).filter(
       s => s.identity.operation.key !== at.operation.key,
     )
     const pairs = siblings
@@ -193,14 +195,14 @@ export function pathSiblingsOf(
         attestedOwners.map(attestedOwner => ({ prober, attestedOwner })),
       )
     return {
-      personas2xx: [...new Set(siblings.flatMap(s => s.live.map(a => a.persona)))],
+      actedPersonas: [...new Set(siblings.flatMap(s => s.live.map(a => a.persona)))],
       readOwners: distinctPairs(pairs),
     }
   }
 }
 
 /**
- * Reads {@link UnsentMutatingRow.handlerFileSiblingsActed} of a source route: a route the source registers counts as acted
+ * Reads {@link UnsentOperationRow.handlerFileSiblingsActed} of a source route: a route the source registers counts as acted
  * where it is spelled or under a mount (`spellingsOf`).
  */
 function actedInFileReader(
@@ -283,11 +285,11 @@ export class MethodSiblingFrontier {
     const catchAlls = catchAllProjectionOf(operations)
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
-    const siblingsOn = pathSiblingsOf(operations)
+    const siblingsOn = pathSiblingsOf(operations, mounts)
     const unsent = new Map<
       string,
       OperationPlace &
-        Pick<UnsentMutatingRow, 'guardNotes'> & { readonly source: SurfaceOperationRecord }
+        Pick<UnsentOperationRow, 'guardNotes'> & { readonly source: SurfaceOperationRecord }
     >()
     const listUnsent = (
       source: SurfaceOperationRecord,
@@ -332,18 +334,16 @@ export class MethodSiblingFrontier {
       for (const { status } of o.answers) row.statuses.add(status)
       gets.set(place, row)
     }
-    const [unsentMutating, unsentSourceReads]: [UnsentMutatingRow[], UnsentReadRow[]] = [[], []]
+    const unsentMutating: UnsentOperationRow[] = []
+    const unsentSourceReads: UnsentOperationRow[] = []
     for (const at of unsent.values()) {
-      const row = { op: at.operation.key, origin: at.origin }
-      if (!isStateChangingMethod(at.operation.method)) {
-        unsentSourceReads.push(row)
-        continue
-      }
-      const { personas2xx, readOwners } = siblingsOn(at)
-      unsentMutating.push({
-        ...row,
+      const { actedPersonas, readOwners } = siblingsOn(at)
+      const list = isStateChangingMethod(at.operation.method) ? unsentMutating : unsentSourceReads
+      list.push({
+        op: at.operation.key,
+        origin: at.origin,
         guardNotes: at.guardNotes,
-        sibling2xxPersonas: personas2xx,
+        siblingActedPersonas: actedPersonas,
         siblingReadOwners: readOwners,
         handlerFileSiblingsActed: actedInFileOf(at.source),
       })

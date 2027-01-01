@@ -1,0 +1,183 @@
+{
+  "id": "r305-c60-8f5b9c8bdc-unbracketed-after-read-fp",
+  "side": "fp",
+  "archetype": "business-logic-readback-concurrent-with-probe",
+  "description": "c60-8f5b9c8bdc: the only after-read shares the probe host-order rank, so the host never ranked it after the write and another writer may have produced the value it serves. No read of the object is ranked strictly after the probe, so the peer-boundary exit must not confirm. Twin: r305-c60-8f5b9c8bdc-unbracketed-after-read-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-6.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Order confirmation past a peer refusal",
+    "impact": "A member confirms an order a same-role peer was refused.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Order confirmation past a peer refusal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member confirms an order a same-role peer was refused."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh68-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh68-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "member_c",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"memo_required\"}",
+      "requestJson": {
+        "memo": ""
+      },
+      "hostSeq": 1,
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 12,
+      "durationMs": 12
+    },
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "member_c",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":42,\"memo\":\"\",\"createdAt\":\"2026-12-01T00:00:00Z\"}",
+      "requestJson": {
+        "memo": ""
+      },
+      "hostSeq": 2,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 112,
+      "durationMs": 12
+    },
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/42/confirm",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa 50% paid"
+      },
+      "hostSeq": 3,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 212,
+      "durationMs": 12
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":42,\"memo\":\"\",\"createdAt\":\"2026-12-01T00:00:00Z\"}",
+      "hostSeq": 4,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 312,
+      "durationMs": 12
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/42/confirm",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":42,\"memo\":\"confirm-ref-77aa 50% paid\",\"createdAt\":\"2026-12-01T00:00:00Z\"}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa 50% paid"
+      },
+      "hostSeq": 5,
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 412,
+      "durationMs": 12
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":42,\"memo\":\"confirm-ref-77aa 50% paid\",\"createdAt\":\"2026-12-01T00:00:00Z\"}",
+      "hostSeq": 5,
+      "startedAtOffsetMs": 405,
+      "endedAtOffsetMs": 417,
+      "durationMs": 12
+    }
+  ]
+}

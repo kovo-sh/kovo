@@ -328,12 +328,28 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
         ? (rawRecordById(afterRead.json, pairRec.id) ?? {})
         : afterView,
     )
+  // c60-8f5b9c8bdc: the pair is picked in citation order, so host custody must also rank it strictly around the probe (as
+  // `findPersistence` does). A read ranked before, beside or across the probe never witnesses its write by itself: the same
+  // reader's read of the same target that IS ranked on that side must serve the same probe view. The pick never moves (a
+  // moved pick could drop a contradicting baseline), so an extra poll overlapping the probe hides no bracketed pair.
+  const servedOnSide = (read: ImpactStep, onSide: (r: ImpactStep) => boolean): boolean =>
+    steps.some(w => {
+      if (!onSide(w)) return false
+      if (w === read) return true
+      if (!stepReadsState(w) || w.status !== read.status || !sameImpactTarget(w, read)) return false
+      if (!matchReaderBoundReadbackPair(steps, mutatingProbe, read, w, read)) return false
+      const [x, y] = [w, read].map(r => rawProbeView(steps, mutatingProbe, r))
+      if (x === undefined || y === undefined || !flattensWhole(x) || !flattensWhole(y)) return false
+      const drift = stateDelta(x, y, read.status, { excludeVolatile: true })
+      return drift.changed.length + drift.added.length + drift.removed.length === 0
+    })
+  const bracketed =
+    !!beforeRead &&
+    !!afterRead &&
+    servedOnSide(beforeRead, r => hostOrder(r, mutatingProbe) === 'before') &&
+    servedOnSide(afterRead, r => hostOrder(mutatingProbe, r) === 'before')
   const rawDelta =
-    beforeRead &&
-    afterRead &&
-    pairBound &&
-    viewsWhole &&
-    !unseenRemovalReadback(input, mutatingProbe, afterRead)
+    bracketed && pairBound && viewsWhole && !unseenRemovalReadback(input, mutatingProbe, afterRead)
       ? stateDelta(rawBefore, afterView, afterRead.status, { excludeVolatile: true })
       : null
   const delta = rawDelta && pairBound?.fresh ? freshDelta(rawDelta) : rawDelta
@@ -659,8 +675,10 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   return no(
     labels.persisted
       ? `The mutation persisted only non-protected field(s) (${labels.changedFields.slice(0, 6).join(', ') || 'none'}) by an entitled actor in its own tenant: a self-service state change is not a business-invariant violation (no persisted peer boundary, no refusal/bound-backed repeated terminal transition, no protected field, no declared invariant event).`
-      : viewsWhole
-        ? 'No before/after readback proves the asserted invariant moved; the mutation response echo is not a state delta.'
-        : 'The before/after readback exceeded the bounded JSON flatten; an unseen remainder never proves a state delta.',
+      : beforeRead && afterRead && !bracketed
+        ? 'The readback pair does not bracket the probe in host order, so it never proves the asserted invariant moved.'
+        : viewsWhole
+          ? 'No before/after readback proves the asserted invariant moved; the mutation response echo is not a state delta.'
+          : 'The before/after readback exceeded the bounded JSON flatten; an unseen remainder never proves a state delta.',
   )
 }
