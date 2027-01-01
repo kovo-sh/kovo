@@ -730,11 +730,14 @@ export const isClippedSnapshot = (rows: readonly unknown[]): boolean =>
  * read once at its first present key in priority order, is the value: a null or string there never falls through to a
  * later key (another field, maybe another unit, than the other snapshot reads). Two balance-bearing nodes (sibling
  * wallets, pockets, a row list beside a total), an unreadable hit, a node past the registered depth or a walk past the registered
- * node ceiling name no single balance (fails closed).
+ * node ceiling name no single balance (fails closed). Its field and the node holding it come with it: they name its unit.
  */
-export function uniqueBalance(root: unknown, keys: readonly string[]): number | undefined {
+export function uniqueBalance(
+  root: unknown,
+  keys: readonly string[],
+): { readonly key: string; readonly value: number; readonly holder: object } | undefined {
   const keySet: ReadonlySet<string> = new Set(keys),
-    hits: Array<number | undefined> = [],
+    hits: Array<ReturnType<typeof uniqueBalance>> = [],
     queue: Array<{ node: unknown; depth: number }> = [{ node: root, depth: 0 }]
   for (let seen = 0; queue.length > 0 && hits.length < 2; seen += 1) {
     const { node, depth } = queue.shift()!
@@ -748,7 +751,11 @@ export function uniqueBalance(root: unknown, keys: readonly string[]): number | 
     if (es.some(([k]) => keySet.has(k.toLowerCase()))) {
       const key = keys.find(k => es.some(([ek]) => ek.toLowerCase() === k)),
         vs = es.filter(([ek]) => ek.toLowerCase() === key).map(([, v]) => v)
-      hits.push(vs.length === 1 && Number.isFinite(vs[0]) ? (vs[0] as number) : undefined)
+      hits.push(
+        key !== undefined && vs.length === 1 && Number.isFinite(vs[0])
+          ? { key, value: vs[0] as number, holder: node }
+          : undefined,
+      )
     }
     for (const [k, v] of es)
       if (!keySet.has(k.toLowerCase()) && v && typeof v === 'object')
@@ -868,6 +875,27 @@ export function mixedUnitRows(rows: readonly unknown[], keys: ReadonlySet<string
     }
   }
   return units.size > 1
+}
+/** A balance's currency label, lowercased: `own` beside the balance or on its row, `nested` deeper in the row; `''` for none. */
+export type UnitLabel = { readonly own: string; readonly nested: string }
+/**
+ * The unit label of one balance (its first currency key). A nested `unit` names no currency (`limit: { max: 5, unit:
+ * 'day' }` names a period). Only for a read `mixedUnitRows` accepted: that walk was whole, and every label in it is one
+ * string.
+ */
+export function unitLabelOf(row: object, holder: object, keys: ReadonlySet<string>): UnitLabel {
+  const queue: object[] = [row, holder]
+  for (const node of queue)
+    for (const [k, v] of Object.entries(node)) {
+      const lk = k.toLowerCase(),
+        own = node === row || node === holder
+      if (typeof v === 'string') {
+        if (!keys.has(lk) || (lk === 'unit' && !own)) continue
+        const label = v.trim().toLowerCase()
+        return own ? { own: label, nested: '' } : { own: '', nested: label }
+      } else if (v && typeof v === 'object') queue.push(v as object)
+    }
+  return { own: '', nested: '' }
 }
 /** The rows a ledger read lists: the body when it is an array, else its first own array under `keys`. */
 export const ledgerRows = (json: unknown, keys: readonly string[]): readonly unknown[] =>
