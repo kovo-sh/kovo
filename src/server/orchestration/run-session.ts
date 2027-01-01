@@ -33,7 +33,6 @@ import {
   buildV9Grant,
   computeV9DeadlineMs,
   projectV9Principals,
-  resolveV9RepoDir,
   type LiveRunGraph,
   type LiveRunSession,
   type LiveRunSessionClose,
@@ -50,6 +49,7 @@ import {
 } from '../engine/live-seam-helpers.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
+import { requireRunSource } from './execution-grants.ts'
 import { runSignInTurns } from '../boundary/browser/lab-data-turns.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
@@ -343,6 +343,7 @@ export function openRunSession(
   source: Pick<TurnSource<unknown>, 'kind' | 'worker'>,
 ): RunSession {
   const { storage, trace } = graph
+  const repoDir = requireRunSource(storage, run.projectId) // before the session holds anything to release
   const startedAt = graph.runtime.wallNow()
   const maxDurationMs = graph.config.maxDurationMs
   // Opened after Phase-0 setup (`prepareRunForV9`), so a slow setup would push the duration-derived deadline past the
@@ -494,15 +495,6 @@ export function openRunSession(
       },
     },
   })
-  const repoReading = resolveV9RepoDir(storage, run.projectId)
-  if (repoReading.kind === 'unreadable')
-    storage.event(
-      run.id,
-      'run.white_box_repo_unreadable',
-      'The mounted repository could not be read; this run continues without white-box source.',
-      { errorName: repoReading.errorName },
-    )
-  const repoDir = repoReading.kind === 'mounted' ? repoReading.dir : null
   const routes = bootstrapV9Routes(storage, run)
   // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL).
   const statics = buildSessionStaticSurface({
