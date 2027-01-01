@@ -140,18 +140,6 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(exchangeId, run.id, origin, 'GET', '/api/items', '{}', '{}', '{"ok":true}')
 
-  // Rows an older Kovo left in the retired approval tables: deleting the run removes them too.
-  store.client.prepare(
-    `INSERT INTO approval_requests (id, run_id, assignment_id, scope_revision, origin, method, path_and_query, rationale,
-       request_preview, status, expires_at, created_at)
-     VALUES (?, ?, ?, 1, ?, 'POST', '/api/items', 'Verify write path', 'POST /api/items', 'denied', ?, ?)`,
-  ).run(randomUUID(), run.id, assignmentId, origin, now + 60_000, now)
-  store.client.prepare(
-    `INSERT INTO approval_leases (id, run_id, scope_revision, origin, method, route_pattern, status, created_by, created_at,
-       updated_at)
-     VALUES (?, ?, 1, ?, 'POST', '/api/items', 'revoked', 'operator', ?, ?)`,
-  ).run(randomUUID(), run.id, origin, now, now)
-
   const evidenceId = randomUUID()
   store.db.insert(tables.evidence).values({
     id: evidenceId,
@@ -476,8 +464,7 @@ test('deleteRun cascades every SQLite run table, cleans disk files, and preserve
   // Every run-scoped table must have 0 rows for target.runId
   const runTables = [
     'runs', 'assignments', 'facts', 'graph_edges', 'threat_models',
-    'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'approval_requests',
-    'approval_leases', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
+    'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
     'evidence', 'findings', 'patch_proposals', 'reports',
     'messages', 'events', 'endpoints', 'endpoint_params', 'api_dependencies',
     'second_order_canaries', 'board_members', 'board_messages',

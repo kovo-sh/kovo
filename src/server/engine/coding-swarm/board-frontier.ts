@@ -36,6 +36,7 @@ import type {
   UnsentOperationRow,
 } from './method-sibling-frontier.ts'
 import {
+  accessOpenCells,
   answeredOf,
   handlerFileActedCells,
   isGraphqlRefusal,
@@ -357,7 +358,7 @@ function testedByCell(tested: readonly TestedParam[]): string {
 }
 
 /** `params=undeclared`, or a cell per list that names a declared parameter (none: it declares none to send). */
-function paramCells(params: ParamKnowledge): string[] {
+export function paramCells(params: ParamKnowledge): string[] {
   switch (params.kind) {
     case 'undeclared':
       return ['params=undeclared']
@@ -415,6 +416,7 @@ export function renderFrontierItem(item: FrontierItem, state: FrontierRowState):
         ...(item.tracedSinks.length > 0 ? [`tracedSinks=${tracedText(item)}`] : []),
         ...anomalyCells(item.wireAnomalies),
         `outstanding=${outstandingProofFamilies.join(',')}`,
+        ...accessOpenCells(item.row),
         ...(redirectLocations.length > 0 ? [`redirectsTo=${redirectLocations.join(',')}`] : []),
         // Whom the app already acted for on this path: a persona to send this operation as.
         ...(siblingActedPersonas.length > 0

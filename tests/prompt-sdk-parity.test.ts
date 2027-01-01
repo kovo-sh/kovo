@@ -84,14 +84,13 @@ describe('fan-out and first-proof wording', () => {
     )
   })
 
-  it('the area worker proves on the first live 2xx candidate; the line rides its brief, never the shared head', () => {
+  it('no session is told to prove a route merely because it answered 2xx', () => {
     const early =
       'As soon as you observe a live `2xx` on a candidate route, run your first `kovo.probe` script on it'
-    assert.equal(PROVER_LINE.split(early).length, 2)
-    assert.equal(
-      split('https://app-a.test', 'alpha', 0, 'child_prover').prompt.includes(early),
-      false,
-    )
+    for (const kind of ['root', 'child_prover'] as const)
+      assert.equal(split('https://app-a.test', 'alpha', 0, kind).prompt.includes(early), false)
+    assert.equal(PROVER_LINE.includes(early), false)
+    assert.match(PROVER_LINE, /A served route with no suspected access flaw is no AuthZ lead/)
   })
 
   it('no fan-out or worker text names a --prove form', () => {

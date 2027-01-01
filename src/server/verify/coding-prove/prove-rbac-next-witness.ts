@@ -3,8 +3,9 @@
  * host facts, never a settlement input, zero sends):
  *   - a refused probe: the other configured personas the host already saw answered `2xx` on the very operation
  *     ({@link observedServedNote}), for the refusal settles its one persona alone;
- *   - a served write no other persona read around: the before/after readback by a persona that can see the object, as an
- *     SDK script, or the typed reason there is none ({@link rbacReadbackAdvice}, {@link tenancyReadbackAdvice}).
+ *   - a served write no other persona read around: the persona whose `observe` read the host runs around the write
+ *     (`choreography/counterparty-observer.ts`), or the typed reason there is none ({@link rbacReadbackAdvice},
+ *     {@link tenancyReadbackAdvice}).
  */
 import { isDeepStrictEqual } from 'node:util'
 import { declaredPersonaRole, rankRole } from '../../core/auth/persona-rank.ts'
@@ -131,7 +132,7 @@ export function observedServedNote(
   )
 }
 
-/** Why a round names no readback script. */
+/** Why a round names no observer. */
 export type NoReadbackReason =
   | 'no_probe'
   | 'probe_unserved'
@@ -140,9 +141,14 @@ export type NoReadbackReason =
   | 'no_eligible_reader'
   | 'target_tenant_ambiguous'
 
-/** The script that would witness the round's write, or why there is none. */
+/** Who would observe the round's write through `kovo.probe`'s `observe`, or why nobody is named. */
 export type ReadbackAdvice =
-  | { readonly kind: 'recipe'; readonly text: string }
+  | {
+      readonly kind: 'observer'
+      readonly relation: ReaderRelation
+      readonly reader: Reader
+      readonly prober: string
+    }
   | { readonly kind: 'none'; readonly reason: NoReadbackReason }
 
 /** The `POST` reads the host attested in the round whose probe is `probeId` (`zeroMutationPostPlaneOf`). */
@@ -154,10 +160,11 @@ type Reader = Pick<ProveRbacPersona, 'id' | 'role' | 'tenant'>
  * Who can read the written object, best first: the `owner` whose setup made it, a `superior` that outranks the prober, a
  * same-tenant `peer` whose rank nothing orders, or the `counterparty` whose object a cross-tenant write reached.
  */
+type ReaderRelation = 'owner' | 'superior' | 'peer' | 'counterparty'
 export type ReaderChoice =
   | {
       readonly kind: 'readers'
-      readonly relation: 'owner' | 'superior' | 'peer' | 'counterparty'
+      readonly relation: ReaderRelation
       readonly personas: readonly [Reader, ...Reader[]]
     }
   | {
@@ -176,7 +183,7 @@ const othersThan = <P extends Reader>(probe: RecordedProveExchange, personas: re
   )
 
 /** The two reads are one request: same reader, method, URL and body (a GraphQL endpoint has one URL for every query). */
-const isSameRead = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+export const isSameRead = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
   isSamePersona(a.actorPersona, b.actorPersona) &&
   a.method.toUpperCase() === b.method.toUpperCase() &&
   a.pathAndQuery === b.pathAndQuery &&
@@ -270,8 +277,8 @@ const wasServed = (p: Reader, exchanges: readonly RecordedProveExchange[]): bool
   exchanges.some(e => isSamePersona(e.actorPersona, p.id) && isHttp2xx(e.status))
 
 /**
- * The script that witnesses a served write's effect: the same write, read right before and after by one of `choice`'s
- * readers (one the round already served, when there is one). The host names no readback URL, for it knows none.
+ * Who observes a served write's effect: one of `choice`'s readers (one the round already served, when there is one). The
+ * host names no URL to read, for it knows none: the model picks it, and the host runs that read around the write.
  */
 export function readbackAdviceOf(
   probe: RecordedProveExchange,
@@ -286,26 +293,10 @@ export function readbackAdviceOf(
   if (choice.kind === 'none') return choice
   const { personas, relation } = choice
   const chosen = personas.find(p => wasServed(p, exchanges)) ?? personas[0]
-  const [reader, writer, url, method] = [
-    chosen.id,
-    probe.actorPersona,
-    probe.pathAndQuery,
-    probe.method.toUpperCase(),
-  ].map(text => JSON.stringify(text))
-  const text = [
-    `missing_${relation}_readback: no read by anyone but ${probe.actorPersona} shows the written object both before and ` +
-      `after this write. Send it again with ${chosen.id} (role=${chosen.role ?? 'none'} ` +
-      `tenant=${chosen.tenant ?? 'none'}) reading that object around it:`,
-    `const reader = kovo.user(${reader}), prober = kovo.user(${writer})`,
-    `const readUrl = '...' // a GET that shows ${chosen.id} the written object`,
-    `const write = { method: ${method} } // plus this round's body, with a value the object does not hold yet`,
-    `await kovo.probe(() => prober.fetch(${url}, write), { observe: () => reader.fetch(readUrl) })`,
-    'If the write consumes its object, create a fresh one in await kovo.setup(fn) and take its id from the thunk argument.',
-  ].join('\n')
-  return { kind: 'recipe', text }
+  return { kind: 'observer', relation, reader: chosen, prober: probe.actorPersona }
 }
 
-/** The advice of the round's tagged probes: the first one a readback would still witness, else why the first has none. */
+/** The advice of the round's tagged probes: the first one an observer would still witness, else why the first has none. */
 function roundReadbackAdvice(
   exchanges: readonly RecordedProveExchange[],
   postReads: AttestedPostReads,
@@ -315,12 +306,12 @@ function roundReadbackAdvice(
     .filter(e => e.roleTag === 'probe')
     .map(probe => readbackAdviceOf(probe, exchanges, readersOf(probe), postReads))
   return (
-    advices.find(a => a.kind === 'recipe') ?? advices[0] ?? { kind: 'none', reason: 'no_probe' }
+    advices.find(a => a.kind === 'observer') ?? advices[0] ?? { kind: 'none', reason: 'no_probe' }
   )
 }
 
 const readersOrNone = (
-  relation: Extract<ReaderChoice, { readonly kind: 'readers' }>['relation'],
+  relation: ReaderRelation,
   [first, ...rest]: readonly Reader[],
 ): ReaderChoice =>
   first === undefined ? NO_READER : { kind: 'readers', relation, personas: [first, ...rest] }
@@ -384,9 +375,23 @@ export function tenancyReadbackAdvice(
   })
 }
 
-/** The advice as the lines a hint ends with. `''`: a read or an unserved probe has no effect a readback could witness. */
+/** The observer as the one call that runs it: on the first write to an object, never as a second send of a spent one. */
+function observerLines({
+  relation,
+  reader: { id, role, tenant },
+  prober,
+}: Extract<ReadbackAdvice, { readonly kind: 'observer' }>): string {
+  return [
+    `missing_${relation}_readback: no read by anyone but ${prober} shows the written object both before and after this ` +
+      `write. Name one ${id} (role=${role ?? 'none'} tenant=${tenant ?? 'none'}) can make; the host runs it before and ` +
+      'after the first write to an object made in kovo.setup:',
+    `await kovo.probe(write, { observe: () => kovo.user(${JSON.stringify(id)}).fetch(readUrl) })`,
+  ].join('\n')
+}
+
+/** The advice as the lines a hint ends with. `''`: a read or an unserved probe has no effect an observer could witness. */
 export function readbackAdviceLines(advice: ReadbackAdvice): string {
-  if (advice.kind === 'recipe') return `\n${advice.text}`
+  if (advice.kind === 'observer') return `\n${observerLines(advice)}`
   const none = (why: string): string => `\nno_readback_recipe (${advice.reason}): ${why}`
   switch (advice.reason) {
     case 'read_operation':

@@ -91,8 +91,8 @@ export type AuthzCoreFamily = 'authz_effect' | 'wire_rbac'
  */
 type PriorRunReader = () => readonly PriorRunGrant[]
 
-/** The script that would witness the round's write, or why there is none; read only when nothing witnessed it. */
-export type ReadbackRecipe = () => ReadbackAdvice
+/** Who would observe the round's write, or why nobody is named; read only when nothing witnessed it. */
+export type ReadbackAdviser = () => ReadbackAdvice
 
 /** A core over one built input: its evaluation on the kernel facade, and the capsule of that very input. */
 interface CoreJudge {
@@ -452,7 +452,7 @@ export function liveIntakeHintOf(intake: LiveIntake): string {
 
 /**
  * Whether the round's write still needs its effect witnessed: the review found none, or no capsule was read to tell. A
- * live effect (a DB sensor's included), a delta already read back and a refused capsule need no readback recipe.
+ * live effect (a DB sensor's included), a delta already read back and a refused capsule need no observer.
  */
 const lacksEffect = (intake: LiveIntake | ChainWriteIntake['wire']): boolean =>
   intake.kind === 'unread' ||
@@ -464,7 +464,7 @@ const policyOpen = (
   family: AuthzCoreFamily,
   reason: PolicyOpenReason,
   intake: LiveIntake,
-  readbackRecipe: ReadbackRecipe,
+  nameObserver: ReadbackAdviser,
 ): RoundExecutionResult => ({
   ...standing,
   failedStage: `${family}.${reason}`,
@@ -472,7 +472,7 @@ const policyOpen = (
   hint:
     `${EFFECT_POLICY_OPEN} [${reason}]: the wire shows no refusal of this operation, so the source decides who may do ` +
     `this. ${liveIntakeHintOf(intake)} ${standing.hint ?? ''}`.trim() +
-    (lacksEffect(intake) ? readbackAdviceLines(readbackRecipe()) : ''),
+    (lacksEffect(intake) ? readbackAdviceLines(nameObserver()) : ''),
 })
 
 /** The recorded facts behind a core's refusal (`null`: its code names none a settlement could carry). */
@@ -525,12 +525,12 @@ export function settleOnAuthzCore(
   pass: JudgeBuffer,
   standing: RoundExecutionResult,
   priorRun: PriorRunReader,
-  adviseReadback: ReadbackRecipe,
+  adviseReadback: ReadbackAdviser,
 ): RoundExecutionResult {
   const count = (name: string): void => core.onCounter?.(`coding_prove.authz.${family}.${name}`)
-  const readbackRecipe: ReadbackRecipe = () => {
+  const nameObserver: ReadbackAdviser = () => {
     const advice = adviseReadback()
-    count(`readback.${advice.kind === 'recipe' ? 'recipe' : `none.${advice.reason}`}`)
+    count(`readback.${advice.kind === 'observer' ? 'observer' : `none.${advice.reason}`}`)
     return advice
   }
   const prepared = pass.seal(standing)
@@ -543,7 +543,7 @@ export function settleOnAuthzCore(
     standing.reasonCode === EFFECT_POLICY_OPEN && !standing.confirmed
       ? buffer.relay(keep(), was => ({
           ...was,
-          hint: `${was.hint ?? ''}${readbackAdviceLines(readbackRecipe())}`,
+          hint: `${was.hint ?? ''}${readbackAdviceLines(nameObserver())}`,
         }))
       : keep()
   const round = sealAttestedRound(core, state)
@@ -564,12 +564,12 @@ export function settleOnAuthzCore(
     const intake = shownIntakeOf(readIntake(), state)
     count(`live_intake.${intake.kind}`)
     if (!standing.confirmed)
-      return buffer.relay(keep(), was => policyOpen(was, family, named, intake, readbackRecipe))
+      return buffer.relay(keep(), was => policyOpen(was, family, named, intake, nameObserver))
     // The confirming pass is dropped whole: a capsule of a confirmation that does not stand would hide the open lead.
     count('confirmation_reopened')
     // Only its route is kept: its receipt and hint speak for a confirmation.
     const reopened = rejectedSettlement(standing.pathTemplate, EFFECT_POLICY_OPEN, '')
-    return policyOpen(reopened, family, named, intake, readbackRecipe)
+    return policyOpen(reopened, family, named, intake, nameObserver)
   }
   switch (reading.kind) {
     case 'not_applicable':

@@ -42,7 +42,7 @@ import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import { renderRootBrief, type RootBriefFacts } from './coordinator-prompts.ts'
 import { createGraphqlIntrospectionProbe } from './graphql-introspection-probe.ts'
 import { openEngineScratch } from './engine-scratch.ts'
-import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
+import { recordFrontierConvergence, ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { reconcileBoardLedger } from './host-confirmation-boarding.ts'
 import { absorbProviderOutages, type RunOutageAccount } from './root-provider-outage.ts'
 import { RunRoundLedger, type RunProveTally } from './run-round-ledger.ts'
@@ -704,6 +704,7 @@ async function runCodingSwarmCoordinator(
         stopReason,
         terminal,
       })
+      recordFrontierConvergence(srt, (name, n) => hostRt.telemetry.recordCounter(name, n))
     } catch (err) {
       counter('host_summary.emit_failed')
       summaryError = err

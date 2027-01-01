@@ -130,11 +130,20 @@ async function settleRound(
   const pass = openJudgeBuffer(core)
   const standing = await settleTenantWideRbac(pass, core, state, input)
   const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-  const recipe = () =>
+  const adviseReadback = () =>
     rbacReadbackAdvice(rbacRunScopedDeps(core, state.fork), state.exchanges, probeId =>
       zeroMutationPostPlaneOf(state, probeId),
     )
-  return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun, recipe)
+  return settleOnAuthzCore(
+    buffer,
+    core,
+    state,
+    'wire_rbac',
+    pass,
+    standing,
+    priorRun,
+    adviseReadback,
+  )
 }
 
 /** What the tenant-wide settlement reads and sends through. */

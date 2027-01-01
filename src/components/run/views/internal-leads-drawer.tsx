@@ -166,14 +166,12 @@ function InternalLeadsBody({
   const reverifyLead = async (l: RunLead, note: string) => {
     setBusyId(l.id)
     try {
-      const asset = run.candidates.find(c => c.origin === l.origin && run.approved.includes(c.id))
       await reverifyLeadAction({
         data: {
           runId: run.id,
           ...(ids.has(l.id) ? { leadId: ids.get(l.id)! } : {}),
           title: l.title,
           ...(l.origin ? { origin: l.origin } : {}),
-          ...(asset ? { targetAssetId: asset.id } : {}),
           ...(l.missingFact ? { missingFact: l.missingFact } : {}),
           ...(l.rejectCode ? { rejectCode: l.rejectCode } : {}),
           ...(note ? { note } : {}),

@@ -14,32 +14,27 @@
  *   claimed -> settled_confirmed    a lead naming no oracle: its holder's own confirmation on its route, as it is boarded
  *                                   (`settleClaimedOracleAgnosticLead`); nobody else's ever settles one
  *   open | claimed -> settled_policy_sealed    its prover's own proof sealed the lead's effect for the policy review
+ *   open -> settled_policy_sealed   another worker's proof sealed the very access-control claim it names (`replayPolicySealToLead`)
  *   settled_policy_sealed -> open   the review dropped that proof: other writes had changed the copy it ran on
  *
- * `transitionLead` (`lead-state-machine.ts`) is the one table of these steps; this module decides which leads an event is
- * about. A lead naming several routes is matched on any of them (`leadOnEachRoute`).
+ * `transitionLead` is the one table of these steps; this module decides which leads an event is about, any route of a lead.
  *
  * Every transition is one synchronous step on the host, so two workers never both win a claim (`takeLease` decides each
  * one). An operation is also held while another worker holds a lead on it; a lead is a narrower hypothesis than its
- * operation, so it stays claimable by whoever proves it. An acquittal retires
- * only the lead its holder claimed: a sibling naming the same `(route, oracle)` rests on its own hypothesis and stays open. What the model says, or read
- * in source, never retires a lead: a wire basis needs
- * host-recorded exchanges the holder's own round sent to the route after the claim (an explore round, or a proof round whose
- * control the target enforced), answered in a way that refutes
- * the lead's class of flaw (`wireRefutationOf`), and never a round whose proof the kernel judged and left open
- * (`observeProof`): that verdict refuted nothing. A lead naming no oracle also stays open while the wire served what it may
- * claim (`observeAnomaly`).
+ * operation, so it stays claimable by whoever proves it. An acquittal retires only the lead its holder claimed: a sibling
+ * naming the same `(route, oracle)` rests on its own hypothesis and stays open. What the model says, or read in source,
+ * never retires a lead: a wire basis needs host-recorded exchanges the holder's own round sent to the route after the claim
+ * (an explore round, or a proof round whose control the target enforced), answered in a way that refutes the lead's class of
+ * flaw (`wireRefutationOf`), and never a round whose proof the kernel judged and left open (`observeProof`). A lead naming no
+ * oracle also stays open while the wire served what it may claim (`observeAnomaly`).
  *
- * An acquittal is `board_local`: it settles the lead for the live board's scheduling only. The lead's durable post stays
- * a coordination note: only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review.
+ * An acquittal is `board_local`: it settles the lead for the live board's scheduling only. Only sealed prove rounds enter
+ * Tier 1 confirmation or Tier 2 policy review.
  *
- * An unrouted lead (`kovo-board lead --at` with no `--route`) names code only: a wire basis
- * needs its route attached first. The board is append-only, so `attach` posts the routed lead as its own event (delivered
- * and settled like any other; the durable row takes the route in place) and closes the unrouted one in the same step. The
- * claim (its holder, wire cursor) moves along, whoever attached: no append listener ever sees both leads open.
- *
- * The host starts no worker on a lead: the session that posted it proves it in its own warm context, and any session may
- * `claim` an open one (the Root retires a duplicate or takes a leftover that way).
+ * An unrouted lead (`--at` with no `--route`) names code only, so a wire basis needs its route attached first. `attach` posts
+ * the routed lead as its own event (the durable row takes the route in place) and closes the unrouted one in the same step.
+ * Its claim moves along, whoever attached: no append listener ever sees both leads open.
+ * The host starts no worker on a lead: the session that posted it proves it, and any session may `claim` an open one.
  */
 import {
   proofSettlementStateOf,
@@ -60,14 +55,9 @@ import {
 } from './active-frontier.ts'
 import { claimNameOf, leadNamesOperation, type BoardClaimTarget } from './board-claim-names.ts'
 import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
-import {
-  canRunOnCleanCopy,
-  leadsOfDropped,
-  type ReportedDrop,
-  type SealedProof,
-} from './dropped-cases.ts'
+import { leadsOfDropped, type ReportedDrop, type SealedProof } from './dropped-cases.ts'
 import { confirmedRouteOf, withoutPageFilters } from './lead-page-filter.ts'
-import { LeadRouteReader, type LeadRouteLedger } from './lead-route-reader.ts'
+import { LeadRouteReader, type LeadRouteLedger, type SentOperation } from './lead-route-reader.ts'
 import {
   leadStateLabel,
   transitionLead,
@@ -81,7 +71,7 @@ import {
   type EnforcedControlWire,
   type LeadWireRow,
 } from './lead-wire-answer.ts'
-import { leadsSealedBy } from './policy-sealed-leads.ts'
+import { leadsSealedBy, PolicySealLedger, replayPolicySealToLead } from './policy-sealed-leads.ts'
 import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
 import { RevisionedMap } from './revisioned-map.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -277,8 +267,7 @@ export class BoardLeadLifecycle {
   private readonly enforcedRounds = new Map<string, EnforcedProof>()
   /** The anomalies in which the wire served what a lead may claim: one entry per kind and operation, never a board post. */
   private readonly anomalies: WireAnomaly[] = []
-  /** Every proof sealed for the policy review, in settling order, whether or not it settled a lead. */
-  readonly sealedFootholds: SealedProof[] = []
+  private readonly seals = new PolicySealLedger()
   private readonly count: (name: string) => void
   /** Reads the run's surface ledger once the coordinator binds it; a board without one knows of no variant and no mount. */
   private readonly routes = new LeadRouteReader()
@@ -289,9 +278,15 @@ export class BoardLeadLifecycle {
     this.count = count
   }
 
+  /** Every proof sealed for the policy review, in settling order, whether or not it settled a lead. */
+  get sealedFootholds(): SealedProof[] {
+    return this.seals.proofs
+  }
+
   /** Bind the ledger of declared variants and observed mounts, read again at each match: one may be recorded later. */
   bindDeclaredVariants(ledger: LeadRouteLedger): void {
     this.routes.bind(ledger)
+    this.seals.bind(ledger)
   }
 
   /** `at` naming the operation its route is about: undeclared page filters left out (`withoutPageFilters`). */
@@ -336,6 +331,7 @@ export class BoardLeadLifecycle {
       if (state.kind === 'open') this.count('board.lead_opened')
       this.routes.board(e)
       for (const c of this.confirmations) this.settle(c)
+      this.replaySeals()
     } else if (e.kind === 'confirmed') {
       this.confirmations.push(e)
       this.settle(e)
@@ -391,13 +387,9 @@ export class BoardLeadLifecycle {
   private settlePolicySealed(workerId: string, roundId: string, outcome: ObservedProof): void {
     const operationKey = attestedOperationOf(outcome)
     if (operationKey === null) return this.count('board.policy_sealed_unattested')
-    const { mutation = null, bindingLeafPaths = [] } = outcome.sealedEscalation ?? {}
-    const operation = operationKey
-    const exchangeIds = (outcome.timeline ?? []).map(x => x.exchangeId)
-    const foothold = { roundId, workerId, operation, mutation, bindingLeafPaths }
-    this.sealedFootholds.push({ ...foothold, exchangeIds })
     const sent = { origin: attestedOriginOf(outcome), operationKey }
-    const oracle = outcome.oracle ?? null
+    const { oracle = null } = outcome
+    this.seals.record(workerId, roundId, sent, outcome)
     const onRoute = this.rows().filter(({ lead }) => this.routes.isOnRoute(lead, sent))
     const { named, unnamed } = leadsSealedBy(onRoute, workerId, outcome)
     if (unnamed.length > 1) this.count('board.lead_claimed_settlement_ambiguous')
@@ -408,16 +400,29 @@ export class BoardLeadLifecycle {
     this.reopenDropped()
   }
 
+  /** Settle each open lead another worker's seal answers: run as leads open and before one is claimed, so nobody proves it again. */
+  private replaySeals(): void {
+    for (const row of this.openRows()) {
+      const isOn = (sent: SentOperation) => this.routes.isOnRoute(row.lead, sent)
+      const seal = replayPolicySealToLead(row, this.seals.on(isOn))
+      if (seal === null) continue
+      this.apply(row, { kind: 'proof_policy_sealed', roundId: seal.roundId, oracle: seal.oracle })
+      this.count('board.lead_policy_seal_replayed')
+    }
+  }
+
   /** Each case reopens its lead and lists its operation once: the next proof there is another case. */
   observeDroppedCase(dropped: ReportedDrop): void {
-    if (!canRunOnCleanCopy(dropped)) return this.count('board.dropped_case_without_clean_copy')
-    if (this.routes.ledger.recordDroppedProof(dropped)) this.reopenDropped()
+    const drop = this.seals.drop(dropped)
+    if (drop === 'without_clean_copy') this.count('board.dropped_case_without_clean_copy')
+    if (drop === 'reopenable' && this.routes.ledger.recordDroppedProof(dropped))
+      this.reopenDropped()
   }
 
   private reopenDropped(): void {
     const reopening = leadsOfDropped(
       this.rows(),
-      this.sealedFootholds,
+      this.seals.proofs,
       this.routes.ledger.droppedProofs(),
     )
     for (const { row, roundId, announce } of reopening) {
@@ -464,6 +469,7 @@ export class BoardLeadLifecycle {
 
   /** Take an open lead (its holder's re-claim is a no-op that keeps the first claim's wire cursor). */
   claim(seq: number, workerId: string, host: Pick<BoardLeadHost, 'readWire'>): LeadClaimResult {
+    this.replaySeals()
     const row = this.leads.get(seq)
     if (row === undefined) return this.notALead(seq)
     const { state } = row
@@ -626,7 +632,7 @@ export class BoardLeadLifecycle {
     this.rejectedRounds.clear()
     this.enforcedRounds.clear()
     this.anomalies.length = 0
-    this.sealedFootholds.length = 0
+    this.seals.clear()
     this.routes.clear()
   }
 
@@ -770,6 +776,7 @@ export class BoardLeadLifecycle {
       this.count('board.lead_claim_released')
     }
     if (this.frontier.release(workerId) !== null) this.count('board.frontier_claim_released')
+    this.replaySeals()
   }
 
   private apply(row: BoardLeadRow, event: LeadLifecycleEvent): BoardLeadRow {

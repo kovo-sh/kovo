@@ -48,6 +48,9 @@ const ADDED_COLUMNS: readonly (readonly [table: string, columns: string])[] = [
   ['replay_specs', 'proof_artifact_id proof_receipt'],
 ]
 
+/** Those of them that step v22 dropped again. */
+const DROPPED_COLUMNS: ReadonlySet<string> = new Set(['environment_mode', 'route_denylist'])
+
 const FINDING = {
   ...{ id: 'find-1', origin: ORIGIN, title: 'Old finding', status: 'pending', severity: 'high' },
   ...{ reason: 'r', remediation: 'f', evidenceIds: [], scopeRevision: 1 },
@@ -180,7 +183,7 @@ test('a database of every earlier form opens with its rows, the newer columns an
       for (const [table, columns] of ADDED_COLUMNS) {
         const present = columnsOf(storage.client, table)
         for (const column of columns.split(' '))
-          assert.ok(present.includes(column), `${table}.${column}`)
+          assert.equal(present.includes(column), !DROPPED_COLUMNS.has(column), `${table}.${column}`)
       }
       assertColumnsOfTheForm(storage.client)
 

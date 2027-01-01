@@ -29,10 +29,6 @@ test('Store.initV3Schema auto-migrates existing .kovo/dyad-v2-smoke SQLite clean
       assert.ok(runCols.includes('approval_policy'))
       assert.ok(runCols.includes('approved_endpoint_patterns'))
 
-      const approvalCols = (migrated.client.prepare('PRAGMA table_info(approval_requests)').all() as Array<{ name: string }>).map(r => r.name)
-      assert.ok(approvalCols.includes('policy_note'))
-      assert.ok(approvalCols.includes('risk_level'))
-
       const ws = migrated.listWorkspace()
       for (const proj of ws.projects) {
         const detail = migrated.projectDetail(proj.id)

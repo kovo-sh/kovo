@@ -226,11 +226,16 @@ async function deniedTo(
   ]
 }
 
-/** The databases of the app in the container `meta`, by its own programs or, when it has none, from archives of its folders. */
+/**
+ * The databases of the app in the container `meta`, by its own programs or, when it has none, from archives of its folders.
+ * `kovoTmpfs`: the folders in memory that Kovo mounted when it booted the container. Nobody declared them for the app, so one that
+ * could not be looked at is a note, unless the app works in it or a setting names a file there. By default every one is the app's.
+ */
 export async function findSqlite(
   meta: ContainerPlaces & { readonly id: string; readonly env: ReadonlyMap<string, string> },
   exec: DbPlantExecutor,
   signal: AbortSignal,
+  kovoTmpfs: readonly string[] = [],
 ): Promise<FoundSqlite> {
   const found = new Set<string>()
   const unread: string[] = []
@@ -270,8 +275,9 @@ export async function findSqlite(
     case 'lacks': {
       notes.push(`the image has no usable ${search.program}: read from outside`)
       const inMemory = roots.filter(root => isInMemory(root, meta))
-      // Every container has a `/dev/shm`, so that one alone is no sign of state; the others are folders of the app.
-      const ownRoots = sqliteRootsOf({ ...meta, ram: { ...meta.ram, shm: 'absent' } })
+      // Every container has a `/dev/shm`, so that one alone is no sign of state, nor is what Kovo mounted; the others are the app's.
+      const declared = meta.ram.tmpfs.filter(target => !kovoTmpfs.includes(target))
+      const ownRoots = sqliteRootsOf({ ...meta, ram: { tmpfs: declared, shm: 'absent' } })
       for (const root of inMemory)
         (ownRoots.includes(root) ? unread : notes).push(`${root}: in memory, not looked at`)
       const onDisk = roots.filter(root => !inMemory.includes(root))
