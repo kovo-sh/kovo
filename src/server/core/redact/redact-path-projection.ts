@@ -17,6 +17,7 @@ import {
   redactForExport,
   redactSignedUrlQueryParams,
 } from '../../redact.ts'
+import { isLongHexSegment } from '../url/id-segment-shape.ts'
 import { holdsPlaceholder } from './redact-export.ts'
 
 const ID_MARKER = ':id'
@@ -25,26 +26,38 @@ const ID_MARKER = ':id'
 const MAC256 = /^[\w-]{43,}$/
 // @syntactic-regex: rfc RFC 4648 §5, §8 — a SHA-1 MAC (20 octets) or longer: 27 base64url or 40 hex characters
 const MAC160 = /^(?:[\w-]{27,}|[\da-f]{40,})$/i
-// @syntactic-regex: redaction signed-token framing — `payload.mac`, `payload:time:mac`, `payload--mac`
-const TOKEN_JOINT = /\.|:|--/
 // @syntactic-regex: redaction AIP-136 custom verb — `resource:verb`, letters and hyphens only
 const CUSTOM_VERB = /^[^:=]+:[a-z-]+$/i
 // @syntactic-regex: rfc RFC 3986 §3.3 — a path segment in prose, after its slash, long enough to hold a MAC
 const PROSE_SEGMENT = /(?<=\/)[\w.~%:=+-]{27,}/g
 
-const HEX_ONLY = /^[\da-f]+$/i
-const CHAR_RUNS = /[A-Z]?[a-z]+|[A-Z]+|\d+/g
+type CharClass = 'digit' | 'lower' | 'upper' | 'other'
+const classOf = (ch: string): CharClass => {
+  if (ch >= '0' && ch <= '9') return 'digit'
+  if (ch >= 'a' && ch <= 'z') return 'lower'
+  return ch >= 'A' && ch <= 'Z' ? 'upper' : 'other'
+}
+
+/** A random run averages fewer characters than this per word; a name or a slug averages more. */
+const WORD_CHARS = 3
 
 /** Random base64url changes character class every one or two characters; the words of a name or a slug do not. */
 function isRandomBase64url(text: string): boolean {
-  if (!/[a-z]/.test(text) || !/[A-Z]/.test(text) || !/\d/.test(text)) return false
-  const runs = text.match(CHAR_RUNS) ?? []
-  return runs.join('').length < runs.length * 3
+  const classes = Array.from(text, classOf)
+  const seen = new Set(classes)
+  if (!seen.has('digit') || !seen.has('lower') || !seen.has('upper')) return false
+  const words = classes.filter((at, i) => {
+    const before = classes[i - 1]
+    if (at === 'other' || at === before) return false
+    // `Word` is one word: a lone capital opens it.
+    return !(at === 'lower' && before === 'upper' && classes[i - 2] !== 'upper')
+  })
+  return classes.filter(c => c !== 'other').length < words.length * WORD_CHARS
 }
 
 /** A bare hex run is a digest or a record id, which names a resource; only behind a payload does it sign something. */
 const isOpaqueMac = (part: string): boolean =>
-  MAC256.test(part) && !HEX_ONLY.test(part) && isRandomBase64url(part)
+  MAC256.test(part) && !isLongHexSegment(part) && isRandomBase64url(part)
 
 const decoded = (segment: string): string => {
   try {
@@ -56,13 +69,17 @@ const decoded = (segment: string): string => {
 
 /** Whether a decoded segment is a signed token: a MAC-long random run, or a payload followed by its MAC. */
 function isSignedToken(segment: string): boolean {
-  const text = segment.replace(/=+$/, '')
+  const text = segment.split('=', 1)[0]! // base64 padding ends a token
   if (isOpaqueMac(text)) return true
-  const parts = text.split(TOKEN_JOINT)
+  // `payload.mac`, `payload:time:mac` and `payload--mac`
+  const parts = text.replaceAll('--', '.').replaceAll(':', '.').split('.')
   if (parts.some(isOpaqueMac)) return true
   const mac = parts.at(-1)!
-  const isMac = MAC160.test(mac) && (HEX_ONLY.test(mac) || isRandomBase64url(mac))
-  return isMac && parts.slice(0, -1).some(p => /[A-Z]/.test(p) && /\d/.test(p))
+  const isMac = MAC160.test(mac) && (isLongHexSegment(mac) || isRandomBase64url(mac))
+  return isMac && parts.slice(0, -1).some(p => {
+    const seen = new Set(Array.from(p, classOf))
+    return seen.has('upper') && seen.has('digit')
+  })
 }
 
 function holdsSecret(segment: string): boolean {

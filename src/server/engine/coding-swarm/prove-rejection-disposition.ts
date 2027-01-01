@@ -131,8 +131,7 @@ function refusedActorsOf(
   const personas = new Set<string>()
   for (const x of timeline) {
     if (x.status < 400 || x.wireRoute === null || canonicalMethod(x.method) !== method) continue
-    if (!isOnExactTemplate(path, normalizePathTemplate(foldSecretSegments(x.wireRoute))))
-      continue
+    if (!isOnExactTemplate(path, normalizePathTemplate(foldSecretSegments(x.wireRoute)))) continue
     personas.add(x.persona)
   }
   return [...personas]

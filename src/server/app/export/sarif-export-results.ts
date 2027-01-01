@@ -8,7 +8,10 @@ import type { SecurityPolicyDisclaimer } from '../../../domain.ts'
 import { normalizeFindingSeverity } from '../../../findings-view.ts'
 import type { ProjectedFindingItem } from '../../../findings-view.ts'
 import { computeFindingFingerprint } from '../../core/dedup/finding-fingerprint.ts'
-import { projectRedactedPath, projectRedactedText } from '../../core/redact/redact-path-projection.ts'
+import {
+  projectRedactedPath,
+  projectRedactedText,
+} from '../../core/redact/redact-path-projection.ts'
 import type { PortableCompositeReceiptRecord } from '../../receipt-export.ts'
 import { redact, redactForExport } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'

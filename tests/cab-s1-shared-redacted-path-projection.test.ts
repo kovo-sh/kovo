@@ -62,6 +62,7 @@ const ORDINARY = [
   `/blobs/${mac('sha256', 'hex')}`,
   '/assets/main.3f2a9c1b.js',
   '/posts/How-To-Deploy-Your-First-App-In-10-Minutes-Step-By-Step',
+  '/rpc/exportHTTPAPIUsageReportForOAuth2ClientsV3Beta',
   '/rpc/getUserOrganizationMembershipSubscriptionByIdV2',
   '/orders/01HZX3K9QW7N8M5R2T6V4Y0ABC',
   '/users/password:reset',
@@ -241,7 +242,9 @@ describe('from the wire to the report', () => {
         settlement: 'two_round',
       })
       assert.ok(ref)
-      const finding = storage.queryFindings(run.id).find(f => f.id === ref.findingId)! as TriagedFinding & {
+      const finding = storage
+        .queryFindings(run.id)
+        .find(f => f.id === ref.findingId)! as TriagedFinding & {
         readonly endpoint: string
       }
       assert.equal(finding.endpoint, key)
@@ -277,6 +280,10 @@ describe('from the wire to the report', () => {
       const asOfReport = filterCoverageGapsAsOfReport(
         ...([storage, run.id, Date.now() + 1, body, live, []] as const),
       )
-      assert.deepEqual(routesOf(asOfReport), ['GET /exports/:id/file'], 'a saved report keeps the gap')
+      assert.deepEqual(
+        routesOf(asOfReport),
+        ['GET /exports/:id/file'],
+        'a saved report keeps the gap',
+      )
     })
 })
