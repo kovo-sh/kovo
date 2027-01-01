@@ -158,11 +158,7 @@ describe('effective cross-site cookies', () => {
     })
     assert.deepEqual(h.pairs(), [`sid=${ROTATED}`])
     assert.deepEqual(h.pairs(baseline), [`sid=${ROTATED}`])
-    assert.equal(
-      h.broker.releaseRoundSessionJar(h.scope.runId, ROUND),
-      0,
-      'reading mints no jar',
-    )
+    assert.equal(h.broker.releaseRoundSessionJar(h.scope.runId, ROUND), 0, 'reading mints no jar')
   })
 
   test('a fork no hop entered yet reads the live jar it would clone, on the fork dial of its page', async () => {
