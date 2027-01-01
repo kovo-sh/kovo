@@ -29,6 +29,7 @@ import {
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
 import {
   askedKeyOf,
+  inFlippedFamily,
   type AuthorityFlip,
   type AuthorityRecord,
   type AuthorityRow,
@@ -160,17 +161,19 @@ const readStoodStill = ({ befores, before, mayBeSeparated, precedes }: ReadWindo
   befores.some(f => f !== before && precedes(f, before) && !mayBeSeparated(f, before))
 
 /**
- * The write may be credited with the change of `before`, wherever the two stand in the URL space: the two requests name one
- * address or one object, the write names the reader itself, or the answer had stood still until the write. A single answer
- * before a write that names none of them (a caller's own avatar) leaves open a background job that was moving the line. A
- * bare number names the reader in the path alone: in a body it is as likely a size or a count.
+ * The write may be credited with the change of `before`: the two requests stand in one resource family (`/team` and
+ * `/team/members`, which need carry no id) or name one object, the write names the reader itself, or, wherever the two stand
+ * in the URL space, the answer had stood still until the write. A single answer before a write that shows none of these (a
+ * caller's own avatar) leaves open a background job that was moving the line. A bare number names the reader in the path
+ * alone: in a body it is as likely a size or a count.
  */
 function bearsOn(
   snapshot: KernelInputSnapshotV1,
   write: KisFact,
   { before: read, stoodStill }: AnswerWindow,
 ): boolean {
-  if (stoodStill || read.path === write.path) return true
+  if (stoodStill) return true
+  if (inFlippedFamily(read.path, write.path) || inFlippedFamily(write.path, read.path)) return true
   // The refusal's own body names nothing the reader asked for.
   const { responseBody: _body, responseJson: _json, ...asked } = read
   if (probeReachOf(snapshot, write).statedObject(asked)) return true

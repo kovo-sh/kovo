@@ -5,6 +5,7 @@
  *   1. a member that adds itself to a team reaches the reviewer, with the write as the only cause;
  *   2. a second write between the two answers is state pollution, whether or not the capsule saw it;
  *   3. a write on something else, a session that lapsed, a step-up and every missing control fail closed;
+ *      3b. one answer is enough where the write is nested under what it opens or closes, with no id in either address;
  *   4. the exchange that handed an invite over is shown beside its redemption;
  *   5. doubt about one attempt's gain never drops another attempt of its lead that the doubt does not reach;
  *   6. a kernel code whose only cited change is the probe pollutes nothing, one that cites it as a witness still does.
@@ -49,12 +50,15 @@ const ROSTER = '/api/teams/8/members'
 /** The colour of team 8, which the same background job repaints. */
 const THEME = '/api/teams/8/theme'
 const INVITE = 'inv-9fK2xQ7LmZ4T'
+/** The caller's own team, which no address names by an id. */
+const [TEAM, CREW] = ['/api/team', '/api/team/members']
 
 /** Team 7's documents are for its members. `POST members` never checks who adds whom: the flaw under test. */
 function appA(): RequestListener {
   const members = new Set(['admin'])
   const roster = new Set(['admin'])
-  let theme = 'plain'
+  const crew = new Set(['admin'])
+  let [theme, motto] = ['plain', 'calm seas']
   return (req, res) => {
     const who = String(req.headers['x-user'] ?? '')
     let text = ''
@@ -70,7 +74,9 @@ function appA(): RequestListener {
         members.add('admin')
         roster.clear()
         roster.add('admin')
-        theme = 'plain'
+        crew.clear()
+        crew.add('admin')
+        ;[theme, motto] = ['plain', 'calm seas']
         return answer(200, { ok: true })
       }
       if (route === `GET ${DOCS}`)
@@ -87,6 +93,14 @@ function appA(): RequestListener {
         return answer(201, { invite: INVITE })
       if (route === `POST ${MEMBERS}`) members.add(String(body.user ?? who))
       // A background job adds the caller to the team as its unrelated write lands.
+      if (route === `GET ${TEAM}` || route === `PATCH ${TEAM}`) {
+        if (!crew.has(who)) return answer(403, { error: 'members only' })
+        if (req.method === 'PATCH') motto = String(body.motto)
+        return answer(200, { motto })
+      }
+      // Anybody may set any role: the same flaw. The job of the avatar also adds whoever books a `teamwork` session.
+      if (route === `POST ${CREW}` && body.role === 'none') crew.delete('member')
+      else if (route === `POST ${CREW}` || route === 'POST /api/teamwork/members') crew.add(who)
       if (route === 'PATCH /api/me/avatar') members.add(who)
       if (route === 'POST /api/teams/7/sudo') members.add(who)
       // Unrelated records that share a team's number, and the same job; `memberships`, `join` and `paint` name the team.
@@ -454,6 +468,71 @@ describe('3. what is no gain', () => {
     const wire = await wireOf(ROUND)
     assert.equal(settledOf(capsuleOf(wire), []).settled, 'source_only')
     assert.equal((await settle(ROUND, null)).settled, 'source_only')
+  })
+})
+
+describe('3b. one answer before a write nested under what it opens, neither naming an id', () => {
+  const join = (path: string): Step => ['w', 'member', 'POST', path, { role: 'operator' }]
+  const reading = (w: Step): Step[] => [
+    ...([
+      ['superior', 'admin', 'GET', TEAM],
+      ['anon', null, 'GET', TEAM],
+    ] as const),
+    ...([['before', 'member', 'GET', TEAM], w, ['after', 'member', 'GET', TEAM]] as const),
+  ]
+  const editing = (w: Step): Step[] => [
+    ['before', 'member', 'PATCH', TEAM, { motto: 'fair winds' }],
+    w,
+    ['seen', 'admin', 'GET', TEAM],
+    ['after', 'member', 'PATCH', TEAM, { motto: 'fair winds' }],
+    ['shown', 'admin', 'GET', TEAM],
+  ]
+  const changeOf = async (steps: readonly Step[]) => {
+    const wire = await wireOf(steps)
+    const snapshot = capsuleOf(wire)
+    const { wire: settled } = settleWitnessEffect(snapshot, WIRE_ONLY, runOf(wire))
+    const isGain = settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain'
+    return {
+      admitted: controlGapEffectOf(snapshot, probeOf(snapshot)).kind,
+      change: isGain ? settled.effect.change : settled.kind,
+    }
+  }
+
+  test('TP: a read and a write are opened', async () => {
+    assert.deepEqual(await changeOf(reading(join(CREW))), {
+      ...{ admitted: 'authority_gain', change: 'read_opened' },
+    })
+    assert.deepEqual(await changeOf(editing(join(CREW))), {
+      ...{ admitted: 'authority_gain', change: 'persisted_write_opened' },
+    })
+  })
+
+  test('TP: a read is taken from somebody else', async () => {
+    const steps: Step[] = [
+      ['joined', 'member', 'POST', CREW, { role: 'operator' }],
+      ['anon', null, 'GET', THEME],
+      ['before', 'member', 'GET', TEAM],
+      ['w', 'guest', 'POST', CREW, { role: 'none' }],
+      ['after', 'member', 'GET', TEAM],
+      ['superior', 'admin', 'GET', TEAM],
+      ['alive', 'member', 'GET', THEME],
+    ]
+    assert.deepEqual(await changeOf(steps), {
+      ...{ admitted: 'authority_gain', change: 'read_withdrawn' },
+    })
+  })
+
+  test('CLEAN: an address that only starts with the same letters, beside a job that moved the line', async () => {
+    for (const steps of [reading, editing])
+      assert.deepEqual(await changeOf(steps(join('/api/teamwork/members'))), {
+        ...{ admitted: 'none', change: 'source_only' },
+      })
+  })
+
+  test('CLEAN: another write between the two answers', async () => {
+    const [superior, anon, before, w, after] = reading(join(CREW)) as [Step, Step, Step, Step, Step]
+    const { admitted, change } = await changeOf([superior, anon, before, OTHER_WRITE, w, after])
+    assert.deepEqual([admitted, change], ['none', 'refused'])
   })
 })
 
