@@ -38,6 +38,7 @@ export interface StartedFixture {
   personas: Persona[]
   api: ApiRefEntry[]
   routes?: RouteRef[]
-  sourceDir?: string
+  /** The app's source, which a scan of it mounts: a run needs one. */
+  sourceDir: string
   stop: () => Promise<void>
 }

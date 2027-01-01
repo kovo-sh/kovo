@@ -73,6 +73,13 @@ export type ForkColdRestartOutcome =
     }
   | { readonly kind: 'unsupported'; readonly reason: 'template_clone' | 'installed_copy' }
   | {
+      readonly kind: 'unsupported'
+      /** Other containers run in the app's network, which ends with its process: none of them would be reached again. */
+      readonly reason: 'shared_network'
+      /** Their live names. */
+      readonly containers: readonly string[]
+    }
+  | {
       readonly kind: 'failed'
       readonly stage:
         | 'busy'

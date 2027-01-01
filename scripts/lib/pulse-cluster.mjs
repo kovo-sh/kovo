@@ -4,7 +4,7 @@
  *
  *  - Liveness: the autonomous-lease non-parking check (room-manager SKILL §6) counts registry workers,
  *    `active-jobs/` markers, live pool placement leases, and local job processes matching
- *    LIVENESS_PROC_RE. Remote-only work (`kovo-dispatch` → `pool-scheduler remote-exec`, `recall-feeder`)
+ *    LIVENESS_PROC_RE. Remote-only work (`kovo-dispatch` → `pool-scheduler remote-exec`)
  *    has no local worker process, so it is matched explicitly and never trips a false LEASE_IDLE_VIOLATION.
  *  - Cluster: jobsByNode / headlessSkew / queueWaitMs / containersByNode / containersByApp / PSI from `pool-leases.json` +
  *    `pool-events.jsonl` (scripts/lib/pool-events.mjs), checked against the warm-farm topology resolved by
@@ -40,7 +40,7 @@ import { pidAlive } from './worker-registry.mjs'
 /** Local processes that prove the room is working (incl. remote-only jobs driven from this host). */
 export const LIVENESS_PROC_RE = new RegExp(
   [
-    'dispatch-worker\\.mjs|run-batch\\.mjs|kovo-dispatch|recall-feeder|remote-exec',
+    'dispatch-worker\\.mjs|run-batch\\.mjs|kovo-dispatch|remote-exec',
     'kovo-bench|benchmark-realistic|oss-dogfood-vm',
   ].join('|'),
 )
