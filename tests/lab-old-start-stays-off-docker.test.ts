@@ -217,7 +217,7 @@ async function computer(t: TestContext) {
           results.push(await labRestore(ctx, inputOf(repo)))
           return process.pid
         }
-      const { off } = await startStoppedLabs(ctx, home, { spawnJob }, null)
+      const { off } = await startStoppedLabs(ctx, home, { spawnJob, labEngine: () => engine }, null)
       return { results, off: off.map(({ repo }: { repo: string }) => repo) }
     },
   }

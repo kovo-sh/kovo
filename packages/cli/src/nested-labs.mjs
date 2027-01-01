@@ -15,12 +15,12 @@
 import { existsSync } from 'node:fs'
 import { join, parse, resolve } from 'node:path'
 import { appFolders, folderAt, isSameFolder, labFolders } from './app-folder.mjs'
-import { markRead, readJob, runningJobs } from './background-job.mjs'
+import { markRead, readJob, runningJobs, unreadableJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
   folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isStoppedByUser, isYesFor, labsToBringBack, lastStartAt, leadsNow,
-  mayLeadAway, placeAt, startedLabFile, stoppedByDownAt, wasStarted,
+  mayLeadAway, placeAt, startedLabFile, stoppedByDownAt, unreadableLab, wasStarted,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
@@ -251,6 +251,8 @@ export async function labsDueWarnings(ctx, engineOf, home, repo) {
  * @param {string} home @param {string} project
  */
 function whyNotBack(home, project) {
+  // {@link whyNotNow} says that.
+  if (unreadableJob(home, labJobOf(project)) !== null) return null
   const job = readJob(home, labJobOf(project))
   if (job?.kind !== 'finished' || job.task.kind !== 'lab_restore' || job.result.kind === 'ready') return null
   if (job.result.kind === 'cancelled' && job.read === true) return null
@@ -308,7 +310,7 @@ const LIES = {
 
 /**
  * The labs whose folders lie inside this one's or around it, and why this one may not run beside them: one stands. Of two that are being
- * started, the first one goes on. One that waits for its turn is off.
+ * started, the first one goes on. A lab that only waits for its turn is not being started.
  * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo
  * @returns {Promise<{ others: { lab: Lab, how: Exclude<Lies, 'apart'> }[], taken: Extract<StartCheck, { kind: 'refused' }> | null }>}
  */
@@ -649,12 +651,31 @@ function refusedFolder(ctx, home, repo, runs = false) {
 }
 
 /**
- * The labs that a start of Kovo brings back (`labsToBringBack`), and those that stay off until their folder is back.
+ * Why Kovo does not start this lab, which has to come back, by itself as things are now; null when it may. Ask it when the lines are made
+ * and again right before the start, as a lab can wait for long. `unreadable`: this user may not read what Kovo wrote down of the lab, so
+ * nobody here can say whether somebody starts it, or with which folder.
+ * @param {Pick<Ctx, 'platform'>} ctx @param {string} home @param {string} repo
+ * @returns {{ kind: 'folder' | 'unreadable', reason: string } | null}
+ */
+export function whyNotNow(ctx, home, repo) {
+  const project = labProjectName(repo)
+  const unread = unreadableJob(home, labJobOf(project)) ?? unreadableLab(home, project)
+  if (unread !== null) {
+    const reason = `Kovo did not start the lab of ${repo} by itself: this user may not read ${unread.file}, which belongs to ` +
+      `${unread.owner}. Once this user may read it, the next \`kovo setup --json\` brings the lab back.`
+    return { kind: 'unreadable', reason }
+  }
+  const place = whyHeld(ctx, home, repo) ?? refusedFolder(ctx, home, repo)
+  return place === null ? null : { kind: 'folder', reason: place.reason }
+}
+
+/**
+ * The labs that a start of Kovo brings back (`labsToBringBack`), and those that stay off as things are now ({@link whyNotNow}).
  * @param {Pick<Ctx, 'platform'>} ctx @param {string} home
  * @returns {{ starting: string[], off: { repo: string, reason: string }[] }} app folders
  */
 export function labsComingBack(ctx, home) {
-  const labs = labsToBringBack(home).map(({ repo }) => ({ repo, place: whyHeld(ctx, home, repo) ?? refusedFolder(ctx, home, repo) }))
+  const labs = labsToBringBack(home).map(({ repo }) => ({ repo, place: whyNotNow(ctx, home, repo) }))
   return {
     starting: inOrder(home, labs.flatMap(({ repo, place }) => (place === null ? [repo] : []))),
     off: labs.flatMap(({ repo, place }) => (place === null ? [] : [{ repo, reason: place.reason }])),

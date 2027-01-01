@@ -26,9 +26,9 @@ import {
 } from './setup-recovery.mjs'
 import {
   askLeftQuestion, JOB_WAIT_MS, LAB_BOOT, LAB_STARTED, labHeld, labLiveness, labReturn, markFailureShown, setupLabWay,
-  stepJobStatus, unreadRestoreWarnings, withLastStart, workNow,
+  stepJobStatus, unreadRestoreWarnings, whyOthersOff, withLastStart, workNow,
 } from './setup-jobs.mjs'
-import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
+import { labsComingBack, labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
 import { halfLabs, waitingWarnings } from './labs-after-restart.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { labsStandingStill } from './lab-standstill.mjs'
@@ -114,11 +114,18 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const signIn = waitingSignInAhead(ctx, home, state)
   const signInData = signIn.kind === 'none' ? {} : { signInUrl: signIn.url }
   const awaitsCode = signIn.kind === 'waiting' && signIn.way === 'code'
+  const engineOf = () => deps.labEngine(ctx, home)
+  /** The labs that have to come back: those that wait for their turn, and why others stay off. @param {{ message: string }[]} [said] */
+  const comeBack = async (said = []) => {
+    const reasons = whyOthersOff(home, labsComingBack(ctx, home).off, appRepo(state))
+    const off = reasons.filter(reason => !said.some(({ message }) => message.includes(reason)))
+    return [...(await waitingWarnings(ctx, engineOf, home)), ...off.map(message => ({ code: 'lab_stays_off', message }))]
+  }
   /** Kovo works, with what there is to say of it. */
-  const emitWorking = (/** @type {string} */ progress, /** @type {Record<string, any>} */ about) => {
+  const emitWorking = async (/** @type {string} */ progress, /** @type {Record<string, any>} */ about) => {
     const said = signIn.kind === 'none' ? progress : `${progress} ${signIn.reason}`
     const all = { ...data, ...about, ...signInData }
-    const waiting = waitingWarnings(ctx, home)
+    const waiting = await comeBack()
     if (awaitsCode) {
       // As in the answer of setup: the user answers in the chat, so the agent has nothing to wait for.
       const { reason, action } = signIn
@@ -180,12 +187,12 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
       return { message: update === null ? restore.message : `${update} ${restore.reason}`, job: { job: restore.job } }
     }
     if (health.ok) {
-      const engineOf = () => deps.labEngine(ctx, home)
+      const leftOff = await labsLeftOffWarnings(ctx, engineOf, home, null)
       labSays = [
         ...(unfinished === null ? [] : [{ code: 'update_unfinished', message: unfinished }]),
         ...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))),
-        ...waitingWarnings(ctx, home),
-        ...(await labsLeftOffWarnings(ctx, engineOf, home, null)),
+        ...(await comeBack(leftOff)),
+        ...leftOff,
         ...(await halfLabs(ctx, engineOf, home, labRecorded(state)))
           .map(({ what, next }) => ({ code: 'lab_part_off', message: `${capital(what)}. ${next}` })),
         ...(await labsStandingStill(ctx, engineOf, home))

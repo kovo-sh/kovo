@@ -248,7 +248,9 @@ const RUNTIME_STEPS = 2
  * @param {JobDeps} deps @param {number} startedAt
  */
 export async function runJobTask(caller, home, name, task, deps, startedAt) {
-  if (task.kind === 'labs') return startInTurn(caller, home, startedAt, deps.spawnJob(caller, deps))
+  if (task.kind === 'labs') {
+    return startInTurn(caller, () => deps.labEngine(caller, home), home, startedAt, deps.spawnJob(caller, deps))
+  }
   // What this job has to tell about labs goes into its own result, and it gives no answer that tells an end.
   const ctx = { ...caller, labNews: [], namedEnds: [] }
   /** @type {import('./background-job.mjs').JobOwner} */
@@ -479,6 +481,8 @@ export function dropEndedRestore(ctx, home, repo) {
  */
 export async function startStoppedLabs(ctx, home, deps, skip, which) {
   const { starting, off } = labsComingBack(ctx, home)
+  // What the answer says stays off does not wait either, for example since before a restart of the computer.
+  for (const { repo } of off) endTurn(home, labProjectName(repo))
   const { app } = setupLabs(ctx, home)
   /** @type {string[]} */
   const repos = []
@@ -508,7 +512,7 @@ export async function startStoppedLabs(ctx, home, deps, skip, which) {
     if (kept !== null) await startJob(ctx, home, labJobName(repo), kept, spawnJob, isDue)
     else if (left === null) giveTurn(home, project)
   }
-  await beginTurns(ctx, home, spawnJob)
+  await beginTurns(ctx, () => deps.labEngine(ctx, home), home, spawnJob)
   return { starting: repos, off }
 }
 

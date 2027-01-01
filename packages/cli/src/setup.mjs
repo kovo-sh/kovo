@@ -646,7 +646,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     // The job that has just started Kovo says it, too.
     const others = whyOthersOff(home, off, app).filter(reason => !told.some(text => text.includes(reason)))
     tellLabWarnings(others.map(message => ({ code: 'lab_stays_off', message })))
-    tellLabWarnings(waitingWarnings(local, home))
+    tellLabWarnings(await waitingWarnings(local, engineOf, home))
     tellLabWarnings(await labsLeftOffWarnings(local, engineOf, home, app))
     tellLabWarnings(await offWarnings())
   }

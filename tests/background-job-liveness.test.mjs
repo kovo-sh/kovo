@@ -561,6 +561,24 @@ test('lab boot reports the image, step and last output line while it builds, wit
 const HEARTBEAT_SUBJECT = { image: 'shop-app', dockerfile: 'Dockerfile', services: ['seed', 'web'] }
 const HEARTBEAT_OUTPUT = 'Installing nokogiri 1.16.0 with [hidden value]'
 
+test('a record that was cut off while it was written does not make a call start the job over and over', async t => {
+  const home = tempDir(t)
+  mkdirSync(join(home, 'run'))
+  writeFileSync(join(home, 'run', `${JOB}.json`), '')
+  let now = 0
+  const ctx = { now: () => now, sleep: async ms => void (now += ms) }
+  const started = []
+  const spawnJob = async () => {
+    started.push(now)
+    if (started.length > 1) throw new Error('a second job')
+    return process.pid
+  }
+  const options = { spawnJob, deadline: 2_000, yieldOn: () => false, keep: () => false }
+  const poll = await jobs.awaitJob(ctx, home, JOB, TASK, { ...options, onRunning: 'report' })
+  assert.equal(poll.kind, 'running')
+  assert.deepEqual([started, jobs.runningJobs(home, now)], [[0], [JOB]])
+})
+
 /** The progress a heartbeat reports 36 min into a build whose last output line arrived `printedAt` ms in. */
 async function heartbeatAt36Min(printedAt) {
   const reports = []
