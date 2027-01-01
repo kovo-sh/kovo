@@ -87,7 +87,7 @@ import { SourceLeadEmitter } from './source-leads.ts'
 import { isPromptTooLarge } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
-import type { ForkWaitPort } from './fork-wait-stalls.ts'
+import type { KernelBindings } from './seam-kernel-port.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
 import type { MinimalConfirmation, MinimalWorkerOptions } from './worker-session-options.ts'
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
@@ -116,7 +116,7 @@ export type {
 export type SwarmPersonaSummary = SwarmFloorPersona
 
 /** Structural extension of `KovoScanRuntime` satisfied by the hosted runtime without importing `app/`. */
-export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
+export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts, KernelBindings {
   /** The run's id: keys its broker feeds, receipt plane and transcript sessions. */
   readonly runId: string
   readonly llm?: SwarmLlmPort | null
@@ -125,8 +125,6 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly personas?: readonly SwarmPersonaSummary[]
   /** The seam send's scrubbed per-hop feed (the engine subscribes the run's route ledger). */
   readonly hopTap: RouteHopTap
-  /** Where the engine binds the credit of an agent's fork-checkout waits. */
-  readonly forkWaits: ForkWaitPort
   /** Adds a proof attempt that ended to the stored count of the run. */
   readonly recordProofAttempt: (end: AttemptEnd) => void
   readonly repo:

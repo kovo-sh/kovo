@@ -29,9 +29,11 @@ import {
 } from './operation-identity.ts'
 import {
   carrierNamesOf,
+  claimNamesOf,
   surfaceOutcomeOf,
   type CredentialBearing,
   type DeclaredParamSlot,
+  type DroppedProof,
   type MountObservation,
   type MountRecordResult,
   type ObservedMountFact,
@@ -192,7 +194,9 @@ const proofSlot = (p: SurfaceProof): string =>
     p.undeclaredAction ?? null,
     p.wireObservedServedIdParams,
     p.anonymousCarriers === undefined ? null : carrierNamesOf(p.anonymousCarriers),
-    p.sealedClaims?.toSorted() ?? null,
+    p.verdict.kind === 'policy_sealed'
+      ? [p.verdict.sealed.kind, claimNamesOf(p.verdict.sealed).toSorted()]
+      : null,
     p.verdict.kind,
     surfaceOutcomeOf(p.verdict),
     p.verdict.kind === 'confirmed' ? p.verdict.receiptId : null,
@@ -204,7 +208,30 @@ const proofSlot = (p: SurfaceProof): string =>
 /** One more round (or `proof.attempts` of them) on the verdict's row. */
 function addProof(proofs: Map<string, SurfaceProof>, proof: SurfaceProof): void {
   const slot = proofSlot(proof)
-  proofs.set(slot, { ...proof, attempts: (proofs.get(slot)?.attempts ?? 0) + proof.attempts })
+  const { attempts = 0, verdict: held } = proofs.get(slot) ?? {}
+  const verdict =
+    proof.verdict.kind === 'policy_sealed' && held?.kind === 'policy_sealed'
+      ? { ...proof.verdict, rounds: [...held.rounds, ...proof.verdict.rounds] }
+      : proof.verdict
+  proofs.set(slot, { ...proof, verdict, attempts: attempts + proof.attempts })
+}
+
+/** Move each round a dropped case rested on to a row that settles nothing; the other rounds of its row stand. */
+function splitDropped(
+  proofs: Map<string, SurfaceProof>,
+  dropped: ReadonlyMap<string, DroppedProof>,
+): void {
+  for (const [slot, { verdict, attempts, ...proof }] of [...proofs]) {
+    if (verdict.kind !== 'policy_sealed') continue
+    const rounds = verdict.rounds.filter(ids => !ids.some(id => dropped.has(id)))
+    const lost = verdict.rounds.length - rounds.length
+    if (lost === 0) continue
+    proofs.delete(slot)
+    if (attempts > lost)
+      addProof(proofs, { ...proof, attempts: attempts - lost, verdict: { ...verdict, rounds } })
+    const sealed = { kind: 'dropped', claims: claimNamesOf(verdict.sealed) } as const
+    addProof(proofs, { ...proof, attempts: lost, verdict: { ...verdict, sealed, rounds: [] } })
+  }
 }
 
 /** `fact` naming the action `request` sent that `readAs` leaves out. */
@@ -273,6 +300,8 @@ export class RunSurfaceLedger {
   >()
   /** The issuing exchange per linked write, which may be told before the write's own round is recorded. */
   private readonly issuers = new Map<string, string>()
+  /** By probe exchange: the review may drop a case before its round's verdict is recorded. */
+  private readonly dropped = new Map<string, DroppedProof>()
   private readonly mounts = new Map<string, ObservedMountFact>()
   private answerMoves = 0
   /** The operations a spec or schema read this session declares no parameter on. */
@@ -471,7 +500,20 @@ export class RunSurfaceLedger {
     const { proofs } = this.entryOf(result.identity)
     const row: SurfaceProof = { phase: 'live', ...settled, attempts: 1 }
     addProof(proofs, withSentAction(row, prove, result.identity.operation))
+    splitDropped(proofs, this.dropped)
     return { kind: 'recorded', key: result.identity.key }
+  }
+
+  /** The review dropped a case: the round it rested on settles nothing any more. `false`: told before. */
+  recordDroppedProof(dropped: DroppedProof): boolean {
+    if (this.dropped.has(dropped.probeExchangeId)) return false
+    this.dropped.set(dropped.probeExchangeId, dropped)
+    for (const { proofs } of this.operations.values()) splitDropped(proofs, this.dropped)
+    return true
+  }
+
+  droppedProofs(): readonly DroppedProof[] {
+    return [...this.dropped.values()]
   }
 
   recordMount({ kind, origin: rawOrigin, path: rawPath }: MountObservation): MountRecordResult {
@@ -560,6 +602,7 @@ export class RunSurfaceLedger {
     this.templates.clear()
     this.rowOf.clear()
     this.issuers.clear()
+    this.dropped.clear()
     this.mounts.clear()
     this.routeFiles.clear()
     this.inputless.clear()
