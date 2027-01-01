@@ -4,7 +4,7 @@
  * jars, and typed browser-pool launch failures.
  */
 import assert from 'node:assert/strict'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import {
   classifyBrowserHttpRequest,
   harvestDestructiveReason,
@@ -34,9 +34,6 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { realGrant } from './helpers/real-grant.ts'
-
-process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const APP = 'https://app.harvest.example'
 const deps: WireTapDeps = {
@@ -158,10 +155,7 @@ function fakeRoute(init: {
   return { route, out }
 }
 
-function makeTapSite(
-  t: TestContext,
-  opts: { harvest?: boolean; responseMedia?: string; responseBody?: string },
-) {
+function makeTapSite(opts: { harvest?: boolean; responseMedia?: string; responseBody?: string }) {
   const calls: Array<{
     method: string
     pathAndQuery: string
@@ -193,7 +187,11 @@ function makeTapSite(
     },
     sessionCookiesForBrowser: () => [],
   } as unknown as RequestBrokerType
-  const grant = realGrant(t, { origins: [APP] }).grant
+  const grant = {
+    canRead: (origin: string) => origin === APP,
+    audit: () => undefined,
+    scopePolicy: undefined,
+  } as unknown as Grant
   const site: WireTapSite = {
     broker,
     grant,
@@ -229,8 +227,8 @@ const noopContext: WireTapContext = {
 }
 
 describe('WireTap safe_interactive capture', () => {
-  test('forwards a server-action POST and hands the sink request body, non-credential headers and Flight response', async t => {
-    const { site, calls, frames } = makeTapSite(t, { harvest: true })
+  test('forwards a server-action POST and hands the sink request body, non-credential headers and Flight response', async () => {
+    const { site, calls, frames } = makeTapSite({ harvest: true })
     const body = JSON.stringify(['kovo_hrv_01', { teamId: 7 }])
     const { route, out } = fakeRoute({
       url: `${APP}/projects`,
@@ -263,8 +261,8 @@ describe('WireTap safe_interactive capture', () => {
     assert.equal(frame.persona, 'owner')
   })
 
-  test('forwards a tRPC POST', async t => {
-    const { site, calls } = makeTapSite(t, {
+  test('forwards a tRPC POST', async () => {
+    const { site, calls } = makeTapSite({
       harvest: true,
       responseMedia: 'application/json',
       responseBody: '[{"result":{}}]',
@@ -280,8 +278,8 @@ describe('WireTap safe_interactive capture', () => {
     assert.equal(calls.length, 1)
   })
 
-  test('aborts DELETE and DELETE method-override requests without touching the broker', async t => {
-    const { site, calls, frames } = makeTapSite(t, { harvest: true })
+  test('aborts DELETE and DELETE method-override requests without touching the broker', async () => {
+    const { site, calls, frames } = makeTapSite({ harvest: true })
     for (const init of [
       { url: `${APP}/api/projects/1`, method: 'DELETE' },
       { url: `${APP}/api/projects/1?_method=DELETE`, method: 'POST', body: '{}' },
@@ -295,8 +293,8 @@ describe('WireTap safe_interactive capture', () => {
     assert.equal(frames.length, 0)
   })
 
-  test('forwards same-grant script chunks to the chunk sink', async t => {
-    const { site, chunks, frames } = makeTapSite(t, {
+  test('forwards same-grant script chunks to the chunk sink', async () => {
+    const { site, chunks, frames } = makeTapSite({
       harvest: true,
       responseMedia: 'application/javascript',
       responseBody: 'self.__chunk=1',

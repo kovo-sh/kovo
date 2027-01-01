@@ -5,7 +5,7 @@
  * `tests/cross-site-cswsh-live-chromium.test.ts`).
  */
 import assert from 'node:assert/strict'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { HOP_LEASE_ONLY, installWireTap } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
@@ -20,7 +20,6 @@ import type {
   PublicAddress,
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
-import { realGrant } from './helpers/real-grant.ts'
 
 const APP = 'https://app.example.test'
 const API = 'https://api.example.test'
@@ -36,12 +35,16 @@ const jsonOk = async (): Promise<RawHttpResponse> => ({
 /** Real `RequestBroker`; only the outer-edge DNS resolver and wire transport are stubbed (200 JSON). */
 const wireBroker = new RequestBroker({ resolve: async () => [publicAddr], transport: jsonOk })
 
-function tapGrant(t: TestContext): Grant {
-  return realGrant(t, { environment: 'public', origins: [APP, API], capabilityTier: 1 }).grant
+function tapGrant(): Grant {
+  return {
+    tier: 1,
+    canRead: (o: string) => o === APP || o === API,
+    audit: () => undefined,
+  } as unknown as Grant
 }
 
 /** One fake Playwright context: captures the WireTap route handler and drives requests through it. */
-async function tappedContext(t: TestContext): Promise<{
+async function tappedContext(): Promise<{
   records: WireTapRecord[]
   fire: (url: string, resourceType: string) => Promise<void>
 }> {
@@ -54,7 +57,7 @@ async function tappedContext(t: TestContext): Promise<{
   const records: WireTapRecord[] = []
   const site: WireTapSite = {
     broker: wireBroker,
-    grant: tapGrant(t),
+    grant: tapGrant(),
     tier: 1,
     allowLocalLab: false,
     assetScope: undefined,
@@ -94,9 +97,9 @@ async function tappedContext(t: TestContext): Promise<{
 }
 
 describe('WireTap wireTapContextId provenance', () => {
-  test('same-origin XHR/fetch carry their own context id; contexts never share one', async t => {
-    const a = await tappedContext(t)
-    const b = await tappedContext(t)
+  test('same-origin XHR/fetch carry their own context id; contexts never share one', async () => {
+    const a = await tappedContext()
+    const b = await tappedContext()
     await a.fire(`${APP}/api/me`, 'fetch')
     await a.fire(`${APP}/api/orders`, 'xhr')
     await a.fire(`${API}/v1/me`, 'fetch')
