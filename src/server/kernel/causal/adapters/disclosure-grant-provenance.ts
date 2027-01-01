@@ -16,6 +16,10 @@
  * names the actor by email or id vetoes when the round holds no account read. Stated limit: an attested id below the wire
  * identity floor (a short integer, a plain word) seeds nothing, exactly as one an account read returned.
  *
+ * A planted secret also owes a served baseline: a viewer the app did not serve before the owner's write, and served after
+ * it, may have been granted the object by that very write (canary and share in one `PATCH`). The refusal speaks of the
+ * state before the write alone, and no wire fact tells a share from a leak, so the round never settles here.
+ *
  * Stated limit (recall-cf7fe12448): a signed-out read never clears a shared id. A read with no credential contradicts no
  * principal, so it stays the owner's, and a visitor's own cookie jar reads as a third party. The wire cannot tell a page
  * anybody may open from an invite or share link, so an id that really is public still links the two tenants.
@@ -30,6 +34,7 @@ import {
 } from '../../support/tenancy-grant-provenance.ts'
 import {
   foldSealedOutcome,
+  outcomeAdmits,
   outcomeIsClientRejection,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -83,6 +88,15 @@ const withLiteralPlusDecoded = (text: string): readonly string[] => [
   text,
   withDecoded([text.replaceAll('+', '%2B')])[1]!,
 ]
+
+/** The viewer's observed read before the owner's plant was not credibly served: the plant itself may be the grant. */
+const plantFlippedViewerAccess = (
+  disclosure: ReadDisclosureEffect,
+  p: FactEvidenceProjection,
+): boolean =>
+  disclosure.kind === 'secret_mint' &&
+  disclosure.viewerBaseline.kind === 'observed' &&
+  !outcomeAdmits(foldSealedOutcome(p.view, disclosure.viewerBaseline.arm.ref), 'ok', 'credit')
 
 /** The veto a confirmed cross-tenant disclosure owes its sealed round (`null`: the wire grants the actor nothing). */
 export function disclosureGrantMiss(
@@ -170,9 +184,10 @@ export function disclosureGrantMiss(
     // the host never minted may have redeemed an off-wire grant (an emailed invite code): fail closed.
     const cited = new Set(citedArms(b, disclosure, cite).map(arm => arm.fact.exchangeId))
     const hop = offWireHandleHop(p, byId, exchanges, before, hostMinted, { create: victim, cited })
-    return hop === null
-      ? null
-      : premiseMiss('causal_prior_grant_unproven:off_wire_handle_presented')
+    if (hop !== null) return premiseMiss('causal_prior_grant_unproven:off_wire_handle_presented')
+    return plantFlippedViewerAccess(disclosure, p)
+      ? premiseMiss('causal_intervening_grant:plant_flipped_viewer_access')
+      : null
   }
   const tag =
     veto.kind === 'unsealable' || veto.kind === 'unattested_cross_tenant_link'
