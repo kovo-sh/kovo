@@ -12,12 +12,14 @@ import type { ModelSaveInput, ProviderSettings, PublicModelProfile, RoleAffinity
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { isErr, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { preserveExistingContextWindow, resolveProfilePricing } from '../../provider-runtime-policy.ts'
+import type { ProviderFailureError } from './provider-core-errors.ts'
 import { type ConnectionFailure, connectionErrorOf } from './provider-core-pool.ts'
 import { classifyProviderFailure, testProvider } from './provider.ts'
 import { discoverContextWindow } from './discover-context-window.ts'
 import { decideProfileCooldown } from './failure-policy.ts'
 import type { ProviderFailureCallbackMeta } from './provider-core-options.ts'
 import { redact } from '../../redact.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   isProviderFailureCode,
   type ProviderFailureCode,
@@ -449,6 +451,20 @@ function prepareModelSave(
   return { plan, normalizedInput, settings: providerSettings.parse(normalizedInput) }
 }
 
+/** What the provider itself answered to a failed connection test; `null`: the failure says nothing of its key. */
+function providerRefusalOf(failure: ConnectionFailure): ProviderFailureError | null {
+  switch (failure.kind) {
+    case 'provider_failed':
+      return failure.failure
+    case 'egress_denied':
+    case 'no_reply':
+    case 'no_tool_call':
+      return null
+    default:
+      return assertNever(failure, 'ConnectionFailure')
+  }
+}
+
 async function runConnectionTest(
   storage: Store,
   prepared: PreparedModelSave,
@@ -460,10 +476,10 @@ async function runConnectionTest(
   if (lastTest?.digest === digest) lastTest = undefined
   const tested = await testProvider(settings)
   if (isErr(tested)) {
-    const { error } = tested
+    const refusal = providerRefusalOf(tested.error)
     // A `use` plan tests the provider's stored key: a 401/403/402 is key health, shown on the provider row.
-    if (plan.kind === 'use' && error.kind === 'provider_failed')
-      recordProviderKeyFailureOn(storage, plan.provider.id, error.failure.kind, error.failure.message)
+    if (plan.kind === 'use' && refusal !== null)
+      recordProviderKeyFailureOn(storage, plan.provider.id, refusal.kind, refusal.message)
     return tested
   }
   // The same the other way round: a stored key that works is not refused any more.
@@ -529,7 +545,7 @@ export async function saveModelProfile(
     const tested = await runConnectionTest(storage, prepared, now)
     // HTTP 402: the provider accepted the credential but the account or key has no credit. Keep the key so the
     // user adds credit instead of signing in again; the run's own quota failure still stops any scan.
-    if (isErr(tested) && !(tested.error.kind === 'provider_failed' && tested.error.failure.kind === 'quota'))
+    if (isErr(tested) && providerRefusalOf(tested.error)?.kind !== 'quota')
       throw connectionErrorOf(tested.error)
   }
   if (typeof normalizedInput.contextWindow !== 'number') {
