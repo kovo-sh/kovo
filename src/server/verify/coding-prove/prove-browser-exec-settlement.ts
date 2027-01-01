@@ -115,7 +115,6 @@ import {
   prewriteTwinOfControl,
   probeHydrationUnsettledHint,
   samePage,
-  sameWireDocument,
   settledSilent,
   silenceUnobserved,
   storedTwinParityDrift,
@@ -126,6 +125,7 @@ import {
   type InertControlReject,
   type Page,
 } from './prove-browser-exec-twin-controls.ts'
+import { sameWireDocument } from './prove-browser-wire-document.ts'
 
 export {
   captureRenderSweepTwinsBeforeWrite,
