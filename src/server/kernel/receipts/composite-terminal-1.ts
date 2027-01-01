@@ -1,5 +1,6 @@
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../../composite-receipt.ts'
 import { isHttp2xx as is2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 import { isOwnerTenantKey } from '../support/tenant-nouns.ts'
 import {
   parseRoleMemberships,
@@ -43,14 +44,13 @@ const exSet = (bases: string, extras: string, sfx = 'exchangeid'): StrSet =>
 export const tl = (v: string | null | undefined): string => (v ?? '').trim().toLowerCase()
 export const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isPos = (v: unknown): v is number => isNum(v) && v > 0
-export const decSeg = (s: string): string => {
-  if (!s.includes('%')) return s
-  try {
-    return decodeURIComponent(s)
-  } catch {
-    return s
-  }
+/** Credit reading of one URL part: decoded when every escape decodes, else exactly as sent (never a second spelling). */
+const strictSeg = (s: string): string => {
+  const [kept, raw] = partReadings(s, 'literal')
+  return raw ?? kept
 }
+/** Veto text of a URL part: every reading a server may give it, one per line. Only ever searched, never matched whole. */
+export const decSeg = (s: string): string => partReadings(s, 'literal').join('\n')
 const pathOnly = (raw: string | null | undefined): string =>
   (raw ?? '').split(/[?#]/, 1)[0]!.replace(/\/+$/, '')
 export const rawPath = (e: HE): string => e.step.pathAndQuery ?? e.step.route ?? ''
@@ -147,7 +147,7 @@ export function resolveCompositeTerminalExchange<T extends CompositeTerminalExch
 }
 /** True when a decoded URL path segment is a dynamic resource/job/export ID, not a static route noun. */
 export function isDynamicResourceIdSegment(rawSegment: string): boolean {
-  const seg = decSeg(rawSegment.trim())
+  const seg = strictSeg(rawSegment.trim())
   if (!seg) return false
   const low = seg.toLowerCase()
   if (/^\d+$/.test(low) || UUID_SEG_RE.test(low) || HEX_ID_SEG_RE.test(low)) return true
@@ -173,7 +173,7 @@ export function normalizeCompositeTerminalEndpoint(
       .split('/')
       .map(s => {
         if (!s) return ''
-        const d = decSeg(s)
+        const d = strictSeg(s)
         return (eid && d.toLowerCase() === eid) || /^\d+$/.test(d) || isDyn(d) ? ':id' : d
       })
       .join('/'),
@@ -515,10 +515,23 @@ export function parsePersonaPrivilegeProfile(
     allTenants: new Set([...adminTenants, ...lowPrivTenants]),
   }
 }
-const normMatrixSeg = (raw: string): string => tl(decSeg(raw).split(';', 1)[0])
-export function extractRouteTenantMarkers(
+type SegReader = (raw: string) => readonly string[]
+const strictMatrixSeg: SegReader = raw => [tl(strictSeg(raw).split(';', 1)[0])]
+/** Every name a server may read in a segment, its `;` parameters cut before or after decoding. */
+const everyMatrixSeg: SegReader = raw =>
+  [raw, raw.split(';', 1)[0]!]
+    .flatMap(s => partReadings(s, 'literal'))
+    .flatMap(r => r.split('/'))
+    .map(r => tl(r.split(';', 1)[0]))
+/** Veto polarity: every tenant the route may name, in any reading of a broken escape. */
+export const extractRouteTenantMarkers = (
   rawPathOrRoute: string | null | undefined,
   known?: StrSet,
+): Set<string> => routeTenantMarkers(rawPathOrRoute, known, everyMatrixSeg)
+function routeTenantMarkers(
+  rawPathOrRoute: string | null | undefined,
+  known: StrSet | undefined,
+  namesOf: SegReader,
 ): Set<string> {
   const out = new Set<string>(),
     raw = (rawPathOrRoute ?? '').trim()
@@ -527,14 +540,12 @@ export function extractRouteTenantMarkers(
     cleanP = pPart.split('#', 1)[0] ?? '',
     normP = normalizeGuardPath(raw)
   for (const m of normP.matchAll(tenantRouteOwnerSegRe())) {
-    const n = normMatrixSeg(m[1]!)
-    if (n && (!isDyn(n) || known?.has(n))) out.add(n)
+    for (const n of namesOf(m[1]!)) if (n && (!isDyn(n) || known?.has(n))) out.add(n)
   }
   if (known && known.size > 0) {
     for (const s of [...normP.split('/'), ...cleanP.split('/')]) {
       if (s) {
-        const n = normMatrixSeg(s)
-        if (known.has(n)) out.add(n)
+        for (const n of namesOf(s)) if (known.has(n)) out.add(n)
       }
     }
   }
@@ -554,7 +565,8 @@ export const withTextTokens = (known: StrSet, e: Entry): StrSet =>
     : known
 /**
  * Scan host-attested tenant markers from response JSON/CSV/KV, falling back to route/query markers. `walk` stays the
- * response's own; `respKnown` widens only the response text scan.
+ * response's own; `respKnown` widens only the response text scan. A caller may credit these markers, so the route reads
+ * strictly: a broken escape never names a second tenant.
  */
 export function scanEntryTenantMarkers(
   entry: Entry,
@@ -564,7 +576,7 @@ export function scanEntryTenantMarkers(
   const resp = respTenants(entry, respKnown)
   return resp.markers.size > 0
     ? resp
-    : { ...resp, markers: extractRouteTenantMarkers(rawPath(entry), knownTenants) }
+    : { ...resp, markers: routeTenantMarkers(rawPath(entry), knownTenants, strictMatrixSeg) }
 }
 export interface ExchangeTenantPrivilegeResult {
   forbidden: boolean
@@ -576,7 +588,7 @@ export const splitCleanSegs = (raw: string | null | undefined): string[] =>
   pathOnly(raw)
     .split('/')
     .filter(Boolean)
-    .map(s => decSeg(s).toLowerCase())
+    .map(s => strictSeg(s).toLowerCase())
 export function compareNormalizedCtrlPaths(
   cRaw: string | null | undefined,
   rRaw: string | null | undefined,

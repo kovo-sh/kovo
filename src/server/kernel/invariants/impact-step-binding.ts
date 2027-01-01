@@ -11,6 +11,7 @@ import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { decodeRawWireJson, parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 import { repeatsJsonKey, stableCanonicalJson } from '../support/json-leaves.ts'
 import { exactResourceKey } from '../support/resource-identity.ts'
 import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../support/typed-outcome.ts'
@@ -307,21 +308,35 @@ function isCreateShapedProbe(step: Pick<BindingStep, 'method' | 'route'>): boole
   return !/\d/.test(last)
 }
 
+/** What a match leads to: `veto` refuses a finding on it, `credit` supports one with it. */
+export type MatchPolarity = 'veto' | 'credit'
+
+/**
+ * The readings of one path segment. Servers disagree on a broken `%` escape, so a `veto` compares every reading and a
+ * `credit` only the segment as sent; a segment whose escapes all decode has one reading under both.
+ */
+export function segmentReadings(
+  segment: string,
+  polarity: MatchPolarity,
+): readonly [first: string, ...others: string[]] {
+  const readings = partReadings(segment, 'literal')
+  return polarity === 'veto' || readings.length === 1 ? readings : [segment]
+}
+
+/**
+ * A path segment of `pathAndQuery` names `id`. The default is `credit`, so a caller that states no polarity never
+ * confirms on a second spelling; a caller that refuses on a match must pass `veto`.
+ */
 export function pathAddressesResource(
   pathAndQuery: string | null | undefined,
   id: string,
+  polarity: MatchPolarity = 'credit',
 ): boolean {
   if (!pathAndQuery) return false
   return pathAndQuery
     .split('?')[0]!
     .split('/')
-    .some(segment => {
-      try {
-        return decodeURIComponent(segment) === id
-      } catch {
-        return segment === id
-      }
-    })
+    .some(segment => segmentReadings(segment, polarity).includes(id))
 }
 
 type IdsOf = (json: unknown) => ReadonlySet<string>
@@ -350,7 +365,8 @@ const stripFragment = (raw: string): string => {
 }
 
 const targetPathAddressesResource = (raw: string | undefined, id: string): boolean =>
-  !!raw && (pathAddressesResource(raw, id) || pathAddressesResource(stripFragment(raw), id))
+  !!raw &&
+  (pathAddressesResource(raw, id, 'veto') || pathAddressesResource(stripFragment(raw), id, 'veto'))
 
 const stripLeadingQuestions = (raw: string): string => {
   let s = raw.trim()
@@ -611,7 +627,7 @@ export function readsCreatedObject<S extends BindingStep & { readonly json?: unk
   if (!steps.includes(probe)) return false
   const ids = [...idsOf(probe.json)].filter(
     id =>
-      pathAddressesResource(read.pathAndQuery ?? read.route, id) &&
+      pathAddressesResource(read.pathAndQuery ?? read.route, id, 'credit') &&
       !requestMayNameId(probe, id, idsOf),
   )
   if (ids.length === 0) return false

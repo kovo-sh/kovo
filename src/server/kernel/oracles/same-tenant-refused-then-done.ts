@@ -99,6 +99,7 @@ import {
   type JsonLeaf,
 } from '../support/bounded-json-walk.ts'
 import { isPageStore, pageStoreError, storeJsonOf } from '../support/html-store-readback.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import {
@@ -642,18 +643,9 @@ function recordOf(leaf: JsonLeaf, all: readonly JsonLeaf[]) {
   const members = new Map(all.filter(inside).map(l => [l.path.slice(at.length), l.value]))
   return { at, collection: at.slice(0, open), members }
 }
-/** Raw and percent-decoded spellings of `segments` (an undecodable segment keeps its raw spelling only). */
-function spellings(segments: readonly string[]): ReadonlySet<string> {
-  const out = new Set<string>(segments)
-  for (const s of segments) {
-    try {
-      out.add(decodeURIComponent(s))
-    } catch {
-      out.add(s)
-    }
-  }
-  return out
-}
+/** Raw and percent-decoded spellings of `segments` (veto polarity: every reading of a broken escape). */
+const spellings = (segments: readonly string[]): ReadonlySet<string> =>
+  new Set(segments.flatMap(s => [s, ...partReadings(s, 'literal')]))
 /**
  * Condition C' over one response: both records at one collection position, and every member either record holds at a
  * dropped-segment value equal in the other (the alternate never dropped a persisted scope).
