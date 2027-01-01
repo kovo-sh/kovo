@@ -498,10 +498,12 @@ export function judgeCrossSiteSso3A(
             }
             rejectCodes.add(v.reasonCode)
             firstRejection ??= outcome
-            // Decided by the receipt and this redemption alone: no baseline, canary or later read changes it.
+            // On the direct arm these are decided by the receipt and this redemption alone: no baseline, canary or later
+            // read changes them. On a derived arm the kernel also returns `unbound` for that one follow-up read.
             if (
-              v.reasonCode === 'sso_redemption_unbound' ||
-              v.reasonCode === 'sso_callback_untrusted'
+              disclosure.kind === 'direct' &&
+              (v.reasonCode === 'sso_redemption_unbound' ||
+                v.reasonCode === 'sso_callback_untrusted')
             )
               continue nextRedemption
           }
