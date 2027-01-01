@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -45,10 +46,17 @@ const PLACED = '.kovo/cli'
 const GLOBAL = 'lib/node_modules/@kovo-sh/cli'
 const NPX = '_npx/0a1b/node_modules/@kovo-sh/cli'
 
-/** A computer with Kovo `version` in `folder`; `installRef`: from an installer older than the server pin, at that git ref. */
-async function computer(t, { folder, version, platform = 'linux', installRef = null }) {
-  const homedir = mkdtempSync(join(tmpdir(), 'kovo-upgrade-says-'))
-  t.after(() => rmSync(homedir, { recursive: true, force: true }))
+/**
+ * A computer with Kovo `version` in `folder`; `installRef`: from an installer older than the server pin, at that git ref. `onto`: another
+ * version on that same computer, for the same Kovo home and Docker. `forms`: of the database, where a version has not the one of now.
+ */
+async function computer(
+  t,
+  { folder, version, platform = 'linux', installRef = null, onto = null, forms = {} },
+) {
+  const homedir = onto?.homedir ?? mkdtempSync(join(tmpdir(), 'kovo-upgrade-says-'))
+  if (onto === null) t.after(() => rmSync(homedir, { recursive: true, force: true }))
+  const form = () => forms[version] ?? STORE_SCHEMA_VERSION
   const cli = join(homedir, folder)
   cpSync(CLI, cli, { recursive: true })
   const manifest = join(cli, 'package.json')
@@ -65,7 +73,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
 
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
   // `data`: the folder with the database, which the new server changes when it starts, unless `changes` is false.
-  const docker = {
+  const docker = onto?.docker ?? {
     upFails: false,
     serverUp: false,
     starts: 0,
@@ -108,7 +116,16 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
   const onDatabase = action => {
     if (action === 'back') return goBack(docker.data)
     docker.looks.push(docker.on)
-    return lookAtStore(docker.data, STORE_SCHEMA_VERSION, () => docker.room)
+    return lookAtStore(docker.data, form(), () => docker.room, serveState)
+  }
+  /** Where the server has its start link once it listens. */
+  const serveState = join(homedir, 'serve-state')
+  const changeDatabase = () => {
+    if (form() === STORE_SCHEMA_VERSION) return new Store(docker.data).close()
+    const path = join(docker.data, 'kovo.sqlite')
+    const client = openSqliteDatabase(path)
+    changeStoreForm(client, path, [{ version: form(), name: 'x', up() {} }])
+    client.close()
   }
   let waited = 0
   const isAtWork = () => docker.on && docker.after === Infinity
@@ -159,8 +176,12 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       docker.on = true
       docker.restarts = 0
       docker.onStart()
-      if (docker.data !== null && docker.changes) new Store(docker.data).close()
+      if (docker.data !== null && docker.changes) changeDatabase()
       docker.serverUp = !docker.sick
+      if (docker.serverUp) {
+        mkdirSync(serveState, { recursive: true })
+        writeFileSync(join(serveState, `link-${docker.starts}`), '')
+      }
       docker.starts += 1
       const at = `2026-12-31T00:00:${String(docker.log.length).padStart(2, '0')}.5Z`
       docker.log.push({ at, says: docker.says, endsAt: waited + docker.after * 1000 })
@@ -178,7 +199,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       now: () => Date.now() + waited,
       sleep: async ms => {
         waited += ms
-        overrides.onWait?.(waited)
+        await overrides.onWait?.(waited)
       },
       request: async url => {
         assert.ok(String(url).startsWith(URL_HERE), `asked ${url}`)
@@ -222,7 +243,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       },
     })
   const saved = () => readState(home)
-  return { home, docker, upgrade, ran, saved, load }
+  return { home, homedir, docker, upgrade, ran, saved, load }
 }
 
 const installer = {
@@ -1081,4 +1102,212 @@ test('a start from before this command, which Docker still repeats, is not taken
   state = { ...state, StartedAt: '2026-12-31T00:01:09Z' }
   assert.match(await refused(), /^A newer Kovo changed this database/)
   assert.deepEqual(asked.at(-1), ['logs', '--since', '2026-12-31T00:01:01Z', 'kovo-kovo-1'])
+})
+
+const CUT_OFF = Symbol('cut off')
+/** How a command ends that does not see its server healthy. Ctrl-C ends it in its wait. */
+const UNSEEN = {
+  '--no-wait': (pc, flags) => pc.json({ ...flags, wait: false }),
+  'Ctrl-C in the wait': async (pc, flags) => {
+    const { promise, resolve } = Promise.withResolvers()
+    const onWait = () => (resolve(CUT_OFF), new Promise(() => {}))
+    assert.equal(await Promise.race([pc.json(flags, { onWait }), promise]), CUT_OFF)
+    return null
+  },
+  'a wait that ran out': (pc, flags) => pc.json(flags),
+}
+
+/** Kovo 0.0.5 on a database; then 0.0.6 and 0.0.7 are installed on that computer. `reset` begins anew, with these forms. */
+async function threeVersions(t) {
+  const forms = {}
+  const of = async (version, onto = null) => {
+    const pc = await computer(t, { folder: join(version, PLACED), version, onto, forms })
+    const json = async (flags, more) =>
+      JSON.parse((await pc.upgrade({ json: true, ...flags }, more)).stdout)
+    return { ...pc, json }
+  }
+  const second = await of('0.0.6')
+  const third = await of('0.0.7', second)
+  const { home, homedir, docker } = second
+  docker.data = join(homedir, 'data')
+  const path = join(docker.data, 'kovo.sqlite')
+  new Store(docker.data).close()
+  const sql = text => {
+    const db = openSqliteDatabase(path)
+    const rows = text.startsWith('SELECT') ? db.prepare(text).all() : db.exec(text)
+    db.close()
+    return rows
+  }
+  sql("UPDATE workspaces SET name = 'before'")
+  second.ran('0.0.5')
+  const kept = `${homedir}-new`
+  t.after(() => rmSync(kept, { recursive: true, force: true }))
+  const folders = [home, docker.data].map((folder, i) => [folder, join(kept, `${i}`)])
+  for (const [from, to] of folders) cpSync(from, to, { recursive: true })
+  const calm = { on: false, sick: false, changes: true, says: null, after: 0, onStop: () => {} }
+  const reset = (...of) => {
+    for (const [to, from] of folders) {
+      rmSync(to, { recursive: true, force: true })
+      cpSync(from, to, { recursive: true })
+    }
+    rmSync(join(homedir, 'serve-state'), { recursive: true, force: true })
+    ;[forms['0.0.5'], forms['0.0.6'], forms['0.0.7']] = of
+    sql(`PRAGMA user_version = ${of[0]}`)
+    Object.assign(docker, calm, { log: [] })
+  }
+  const name = () => sql('SELECT name FROM workspaces')[0].name
+  const form = () => lookAtStore(docker.data).form
+  const opens = version => lookAtStore(docker.data, forms[version]).refusal === null
+  /** Work in Kovo: with `isSeen` also the row that each action of a user leaves, which Kovo forgets after a week. */
+  const work = (what, isSeen) => {
+    sql(`UPDATE workspaces SET name = '${what}'`)
+    const row = `INSERT INTO operations SELECT '${what}', id, '', '{}', ${Date.now() + 1} FROM workspaces`
+    if (isSeen) sql(row)
+  }
+  return { docker, second, third, reset, name, form, opens, work, sql }
+}
+
+const versionIn = line => /KOVO_INSTALL_REF=v(\S+)/.exec(line)?.[1]
+const linesIn = ({ data }) => [...data.message.matchAll(/`([^`]+)`/g)].map(match => match[1])
+/** Runs the first line that an answer names, word for word, up to the version that it installs; after the yes that `--back` asks for. */
+async function followFirst(pc, answer) {
+  // An error of `--back` names its lines only in its words.
+  const [first] = [...commands(answer), ...linesIn(answer)]
+  if (!/ --back /.test(`${first} `)) return { version: versionIn(first), answer }
+  const isYes = / --yes /.test(first)
+  return followFirst(pc, await pc.json({ back: true, ...(isYes ? { yes: true } : {}) }))
+}
+
+const N = STORE_SCHEMA_VERSION
+/** The forms of 0.0.5, 0.0.6 and 0.0.7; `first`: the version that the first line leads to. */
+const WORKED = {
+  'both changed the form': { forms: [N - 2, N - 1, N], first: '0.0.6' },
+  'only 0.0.6 changed the form': { forms: [N - 1, N, N], first: '0.0.6' },
+  // Nothing tells 0.0.6 from one that never got to the database. Both open it, so the one that surely did comes first.
+  'only 0.0.7 changed the form': { forms: [N - 1, N - 1, N], first: '0.0.5', also: '0.0.6' },
+  'none changed the form': { forms: [N, N, N], first: '0.0.5', also: '0.0.6' },
+}
+/** What is true of each answer about a failed 0.0.7, whatever was before. */
+function saysWhatIs(pc, { data: { message } }, formBefore, about) {
+  assert.doesNotMatch(message, /there is no copy/i, about)
+  const isChanged = pc.form() !== formBefore
+  assert.equal(/The update changed Kovo's database/.test(message), isChanged, `${about}: ${message}`)
+}
+
+test('after an update that nobody saw work, and that was used for weeks, a failed one is taken back with all work kept', async t => {
+  const pc = await threeVersions(t)
+  const words = wordsOf(t).slice(0, 2).join('')
+  for (const [unseen, updates] of Object.entries(UNSEEN))
+    for (const [what, { forms, first, also }] of Object.entries(WORKED))
+      for (const isSeen of [true, false]) {
+        const about = `${unseen}, ${what}, ${isSeen ? 'used lately' : 'used long ago'}`
+        pc.reset(...forms)
+        // Its wait ends while it is at work on the database; that goes on, and then the server works.
+        const isSlow = unseen === 'a wait that ran out'
+        const slow = { sick: true, after: Infinity, says: { stdout: '', stderr: words } }
+        if (isSlow) Object.assign(pc.docker, slow)
+        else if (unseen !== '--no-wait') pc.docker.sick = true
+        await updates(pc.second)
+        assert.equal(pc.second.saved().worked, null, `${about}: nobody saw it`)
+        pc.work('work of 0.0.6', isSeen)
+        Object.assign(pc.docker, { on: false, sick: true, after: 0, says: null })
+
+        const failed = await pc.third.json()
+        assert.equal(failed.status, 'error', about)
+        saysWhatIs(pc, failed, forms[1], about)
+        const { version, answer } = await followFirst(pc.third, failed)
+        assert.equal(version, first, `${about}: ${answer.data.message}`)
+        assert.equal(pc.name(), 'work of 0.0.6', about)
+        assert.ok(pc.opens(version), about)
+        if (also) {
+          assert.ok(answer.data.message.includes(`KOVO_INSTALL_REF=v${also}`), about)
+          assert.ok(pc.opens(also), about)
+        }
+        // The version before 0.0.6 is no way to go once 0.0.6 is known to have worked.
+        if (isSeen && first === '0.0.6') assert.doesNotMatch(failed.data.message, /v0\.0\.5/, about)
+      }
+})
+
+test('two updates in a row that never work: the version before both, and its copy, can still be reached, after the one that loses nothing', async t => {
+  const pc = await threeVersions(t)
+  for (const [unseen, updates] of Object.entries(UNSEEN))
+    for (const [third, fails] of Object.entries(UNSEEN))
+      for (const forms of [
+        [N - 2, N - 1, N],
+        [N - 1, N, N],
+      ]) {
+        const about = `0.0.6: ${unseen}; 0.0.7: ${third}; ${forms}`
+        pc.reset(...forms)
+        pc.work('work of 0.0.5', true)
+        // It happened before the update.
+        pc.sql(`UPDATE operations SET created_at = ${Date.now() - 1000}`)
+        pc.docker.sick = true
+        await updates(pc.second)
+        pc.docker.on = false
+        let failed = await fails(pc.third)
+        // Whoever did not wait asks for the way back.
+        if (third !== 'a wait that ran out') failed = await pc.third.json({ back: true })
+        else {
+          saysWhatIs(pc, failed, forms[1], about)
+          const { message } = failed.data
+          assert.match(
+            message,
+            /Only if Kovo v0\.0\.6 does not work either, run `[^`]* --back[^`]*` twice/,
+            about,
+          )
+          assert.match(
+            message,
+            /from before the update from Kovo v0\.0\.5\. What was done .* is lost/,
+          )
+        }
+        const one = await followFirst(pc.third, failed)
+        assert.deepEqual([one.version, pc.opens('0.0.6')], ['0.0.6', true], about)
+        // The version before both: one `--back` more, which asks first.
+        let again = one.answer
+        if (again === failed && third === 'a wait that ran out')
+          again = await pc.third.json({ back: true })
+        assert.match(again.data.message, /`[^`]* --back[^`]*` once more: it asks first/, about)
+        const question = await pc.third.json({ back: true })
+        assert.equal(question.status, 'needs_human', `${about}: ${question.data.message}`)
+        assert.match(question.data.message, /v0\.0\.6 can open the database as it is, with nothing/)
+        const both = await followFirst(pc.third, question)
+        assert.deepEqual([both.version, pc.opens('0.0.5')], ['0.0.5', true], about)
+        assert.equal(pc.name(), 'work of 0.0.5', about)
+      }
+})
+
+test('after an update that never got to the database, a failed one names the version before both, which needs no copy from then', async t => {
+  const pc = await threeVersions(t)
+  for (const [unseen, updates] of Object.entries(UNSEEN))
+    for (const changes of [true, false]) {
+      const about = `${unseen}, 0.0.7 ${changes ? 'changes' : 'does not change'} the database`
+      pc.reset(N - 2, N - 1, N)
+      pc.work('work of 0.0.5', true)
+      Object.assign(pc.docker, { sick: true, changes: false })
+      await updates(pc.second)
+      Object.assign(pc.docker, { on: false, changes })
+      const failed = await pc.third.json()
+      saysWhatIs(pc, failed, N - 2, about)
+      const { version } = await followFirst(pc.third, failed)
+      assert.deepEqual([version, pc.opens('0.0.5')], ['0.0.5', true], about)
+      assert.equal(pc.name(), 'work of 0.0.5', about)
+    }
+})
+
+test('a version that nobody saw work fails weeks after its update: going on with it comes first, and --back is named with what it loses', async t => {
+  const pc = await threeVersions(t)
+  for (const isSeen of [true, false])
+    for (const stopFails of [false, true]) {
+      pc.reset(N - 1, N, N)
+      await pc.second.json({ wait: false })
+      pc.work('work of 0.0.6', isSeen)
+      Object.assign(pc.docker, { on: false, sick: true, stopFails })
+      const failed = await pc.second.json()
+      pc.docker.stopFails = false
+      assert.deepEqual(commands(failed), [`kovo upgrade --dir ${pc.second.home} --json`])
+      const { message } = failed.data
+      assert.match(message, isSeen ? /This version has worked since/ : /This version may have worked/)
+      assert.match(message, /going on with it loses nothing.* --back.* since then is lost/)
+      assert.equal(pc.name(), 'work of 0.0.6')
+    }
 })

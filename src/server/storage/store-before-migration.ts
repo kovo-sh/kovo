@@ -10,6 +10,9 @@
  * - {@link lookAtStore} says what a start would meet, and changes nothing.
  * - {@link goBack} puts the copy in the place of the database and keeps the newer one beside it.
  *
+ * Each copy is told with what came after it ({@link Since}), from what every server writes anyway, whoever watched it start. So a copy
+ * goes only once work was saved after it: two updates in a row that never worked leave the way back to the version before both.
+ *
  * `kovo up` and `kovo upgrade` run this file in the server image (`packages/cli/src/stack-back.mjs`), with `look` or
  * `back`; it prints one line of JSON. SQLite's own number decides everywhere, in the copy too: never a version of Kovo.
  */
@@ -30,6 +33,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { kovoServeStateDir, resolveKovoPaths } from '../core/config/kovo-paths.ts'
 import { openReadOnlySqlite } from './sqlite-read-only.ts'
 import { acquireProcessLock, releaseProcessLock } from './store-facade-open.ts'
 import {
@@ -54,20 +58,32 @@ const INDEX_BLOCK = { bytes: 32_768, pages: 4096, headerPages: 34 } as const
 /** Free bytes for this user on the disk of `directory`. */
 type FreeBytes = (directory: string) => number
 
+/**
+ * What came after a copy was made. `work`: an action of a user, an app or a scan was saved, so a server worked, and the copy does not
+ * have that; `served`: a server listened, and no such work is there (Kovo forgets plain actions after a while); `nothing`: no server got
+ * so far as to listen.
+ */
+type Since = 'work' | 'served' | 'nothing'
+
 export interface StoreCopy {
   readonly form: number
   readonly file: string
   /** When it was made, in milliseconds since 1970. */
   readonly madeAt: number
+  readonly since: Since
 }
 
-/** `refusal`: the sentence with which a server of this version would refuse to start on the database; null when it opens it. */
+/**
+ * `copy`: the newest one of an older form; `older`: the newest one before that.
+ * `refusal`: the sentence with which a server of this version would refuse to start on the database; null when it opens it.
+ */
 export type StoreLook =
   | { readonly kind: 'none' }
   | {
       readonly kind: 'database'
       readonly form: number
       readonly copy: StoreCopy | null
+      readonly older: StoreCopy | null
       readonly refusal: string | null
     }
 
@@ -283,15 +299,38 @@ function readForm(path: string): number {
   }
 }
 
-/** The copy that is kept. Two are there only after a crash between the new one and the removal of the old. */
-function keptCopy(path: string): StoreCopy | null {
-  const [newest] = copyNames(path)
-    .map(file => ({ file, madeAt: statSync(join(dirname(path), file)).mtimeMs }))
+/** Where users' work leaves its time. A scan and an app stay; a plain action is forgotten after some days (`pruneOperations`). */
+const WORK_TABLES = ['operations', 'projects', 'runs'] as const
+
+/** Was work saved after `at`? No start of a server writes into these tables. An old form may not have all of them. */
+const hasWorkSince = (client: DatabaseSync, at: number): boolean =>
+  WORK_TABLES.some(table => {
+    const columns = client.prepare(`PRAGMA table_info(${table})`).all()
+    if (!columns.some(({ name }) => name === 'created_at')) return false
+    return client.prepare(`SELECT 1 FROM ${table} WHERE created_at > ?`).get(at) !== undefined
+  })
+
+/** The copies of an older form than the database has, the newest first. */
+function olderCopies(
+  client: DatabaseSync,
+  path: string,
+  serveState: string,
+): readonly StoreCopy[] {
+  const form = pragma(client, 'user_version')
+  const listened = statSync(serveState, { throwIfNoEntry: false })?.mtimeMs ?? 0
+  return copyNames(path)
+    .map(file => {
+      const madeAt = statSync(join(dirname(path), file)).mtimeMs
+      const served = listened > madeAt ? 'served' : 'nothing'
+      const since: Since = hasWorkSince(client, madeAt) ? 'work' : served
+      return { file, madeAt, since, form: readForm(join(dirname(path), file)) }
+    })
+    .filter(copy => copy.form < form)
     .toSorted((a, b) => b.madeAt - a.madeAt)
-  return newest === undefined
-    ? null
-    : { ...newest, form: readForm(join(dirname(path), newest.file)) }
 }
+
+const serveStateOf = (directory: string): string =>
+  kovoServeStateDir(resolveKovoPaths(process.env).stateDir, directory)
 
 /** Is the copy whole? */
 function isWhole(copy: string): boolean {
@@ -305,6 +344,10 @@ function isWhole(copy: string): boolean {
     client.close()
   }
 }
+
+/** May somebody still need this copy beside a new one of `form`? Once work was saved after it, the version that did that worked. */
+const isStillWayBack = (client: DatabaseSync, copy: string, form: number): boolean =>
+  isWhole(copy) && readForm(copy) < form && !hasWorkSince(client, statSync(copy).mtimeMs)
 
 /** Save the database as it is, unless the last start did: then the change failed, and the copy is there. */
 function saveCopy(client: DatabaseSync, path: string, form: number, freeBytes: FreeBytes): void {
@@ -341,7 +384,10 @@ function saveCopy(client: DatabaseSync, path: string, form: number, freeBytes: F
   utimesSync(path, now, now)
   renameSync(partial, copy)
   sync(dirname(path))
-  for (const name of copyNames(path)) if (name !== basename(copy)) rmSync(join(dirname(path), name))
+  for (const name of copyNames(path)) {
+    const other = join(dirname(path), name)
+    if (name !== basename(copy) && !isStillWayBack(client, other, form)) rmSync(other)
+  }
 }
 
 /** The database file cannot grow to its new size. */
@@ -423,6 +469,7 @@ export function lookAtStore(
   directory: string,
   reads: number = STORE_SCHEMA_VERSION,
   freeBytes: FreeBytes = freeBytesOf,
+  serveState: string = serveStateOf(directory),
 ): StoreLook {
   const path = join(directory, STORE_FILE)
   if (!existsSync(path)) return { kind: 'none' }
@@ -431,7 +478,8 @@ export function lookAtStore(
     if (!hasContent(client)) return { kind: 'none' }
     const form = pragma(client, 'user_version')
     const refusal = refusalOf(client, path, form, reads, freeBytes)
-    return { kind: 'database', form, copy: keptCopy(path), refusal: refusal?.message ?? null }
+    const [copy = null, older = null] = olderCopies(client, path, serveState)
+    return { kind: 'database', form, copy, older, refusal: refusal?.message ?? null }
   } finally {
     client.close()
   }
@@ -461,8 +509,9 @@ export function goBack(directory: string): StoreBack {
   const path = join(directory, STORE_FILE)
   const lock = acquireProcessLock(directory)
   try {
-    const copy = existsSync(path) ? keptCopy(path) : null
-    if (copy === null || copy.form >= readForm(path)) return { kind: 'nothing_to_put_back' }
+    const look = lookAtStore(directory)
+    if (look.kind === 'none' || look.copy === null) return { kind: 'nothing_to_put_back' }
+    const { copy } = look
     const form = settle(path)
     const at = new Date().toISOString().replaceAll(':', '-')
     const kept = `${STORE_FILE}.newer-form-${form}.${at}`
