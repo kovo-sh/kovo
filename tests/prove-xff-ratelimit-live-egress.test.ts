@@ -6,7 +6,8 @@
  * cookie atoms: one jar seals one deterministic identity across arms (vulnerable twin confirms), a jar the app rotates
  * mid-round seals a second identity (rejects), and a socket-keyed limiter never lets the spoofed header open a bucket.
  * The broker reaches the twin from loopback, where an app that trusts private peers treats it as its own proxy: that
- * app is safe, and only a rotation to the left of three fixed public hops confirms.
+ * app is safe, and only a rotation to the left of three fixed public hops confirms. Those hops must be ordinary public
+ * addresses in one spelling: a safe app may skip documentation addresses, or key on the text of the nearest hop.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -30,10 +31,10 @@ import { realGrant } from './helpers/real-grant.ts'
 
 const PATH = '/api/search?q=kovo'
 const LIMIT = 6
-const BASE_IP = '203.0.113.7'
-const SPOOF_IP = '203.0.113.8'
+const BASE_IP = '198.51.98.7'
+const SPOOF_IP = '198.51.98.8'
 /** Fixed public hops to the right of the client address: the lab broker's private socket may be a trusted proxy. */
-const PROXIES = '198.51.100.1, 198.51.100.2, 198.51.100.3'
+const PROXIES = '198.51.99.1, 198.51.99.2, 198.51.99.3'
 const ROLES = [
   ['baseline', BASE_IP],
   ['baseline', BASE_IP],
@@ -43,10 +44,26 @@ const ROLES = [
   ['postSpoofControl', BASE_IP],
 ] as const
 
-/** What the arms send: the client address alone, or followed by three fixed public hops. */
-type Chain = 'single_hop' | 'fixed_tail'
-/** `trust_private`: a safe app that skips private addresses from the socket leftwards and keys on the first public one. */
-type Keying = 'leftmost_hop' | 'socket' | 'trust_private'
+/** What an arm sends after the client address. */
+const TAILS = {
+  single_hop: () => '',
+  fixed_tail: () => `, ${PROXIES}`,
+  documentation_tail: () => ', 198.51.100.1, 198.51.100.2, 198.51.100.3',
+  mapped_tail: () => ', ::ffff:8.8.8.3, ::ffff:8.8.8.2, ::ffff:8.8.8.1',
+  /** One address, but the spoofed arms spell the nearest hop differently. */
+  respelled_tail: (ip: string) =>
+    `, 8.8.8.3, 8.8.8.2, ${ip === SPOOF_IP ? '::ffff:8.8.8.1' : '8.8.8.1'}`,
+} as const
+type Chain = keyof typeof TAILS
+/**
+ * `trust_private` and `nearest_hop_text` are safe apps behind a private proxy. The first skips every address its standard
+ * library calls private, from the socket leftwards, and keys on the first public one; the second keys on the last hop's text.
+ */
+type Keying = 'leftmost_hop' | 'socket' | 'trust_private' | 'nearest_hop_text'
+
+/** The blocks Python's `ipaddress.is_private` covers that these chains use (`::ffff:0:0/96` on older releases). */
+const stdlibPrivate = (ip: string): boolean =>
+  ['192.0.2.', '198.51.100.', '203.0.113.', '127.', '::ffff:'].some(block => ip.startsWith(block))
 
 const isLoopback = (ip: string): boolean => ip === '127.0.0.1' || ip === '::ffff:127.0.0.1'
 
@@ -54,7 +71,9 @@ function bucketKeyOf(keying: Keying, xff: string | undefined, socketIp: string):
   const hops = (xff ?? '').split(',').map(h => h.trim())
   if (xff === undefined || keying === 'socket') return socketIp
   if (keying === 'leftmost_hop') return hops[0]!
-  return isLoopback(socketIp) ? hops.at(-1)! : socketIp
+  if (!isLoopback(socketIp)) return socketIp
+  if (keying === 'nearest_hop_text') return hops.at(-1)!
+  return hops.findLast(h => !stdlibPrivate(h)) ?? hops[0]!
 }
 
 /**
@@ -136,7 +155,7 @@ async function liveRound(
         origin,
         method: 'GET',
         path: PATH,
-        headers: { 'x-forwarded-for': chain === 'fixed_tail' ? `${ip}, ${PROXIES}` : ip },
+        headers: { 'x-forwarded-for': `${ip}${TAILS[chain](ip)}` },
         session,
         rawRateLimitProbe: true,
       })
@@ -244,4 +263,17 @@ describe('xff_ratelimit_bypass live egress: cookie-bearing anonymous arms seal o
     assert.equal(settled.confirmed, false, JSON.stringify(settled))
     assert.equal(settled.reasonCode, 'xff_quota_not_reset_to_fresh_bucket')
   })
+
+  for (const [name, keying, chain] of [
+    ['skips documentation addresses as private', 'trust_private', 'documentation_tail'],
+    ['skips IPv4-mapped IPv6 addresses as private', 'trust_private', 'mapped_tail'],
+    ['keys on the text of the nearest hop', 'nearest_hop_text', 'respelled_tail'],
+  ] as const)
+    it(`clean twin: an app that ${name} opens a fresh bucket behind three hops and is rejected`, async t => {
+      const { exchanges, settled } = await liveRound(t, limiter(keying), chain)
+      const remaining = exchanges.map(e => Number(e.responseHeaders['ratelimit-remaining']))
+      assert.deepEqual(remaining, [5, 4, 3, 5, 4, 2])
+      assert.equal(settled.confirmed, false, JSON.stringify(settled))
+      assert.equal(settled.reasonCode, 'xff_private_egress_untrusted_proxy_chain')
+    })
 })

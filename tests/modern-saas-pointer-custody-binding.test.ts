@@ -99,7 +99,7 @@ const xffRecorded = (
   status: 401,
   timestampMs: NOW_MS + offsetMs,
   actor: 'anon',
-  egressIp: '203.0.113.5',
+  egressIp: '93.184.216.5',
   requestHeaders: {
     'content-type': 'application/json',
     ...(spoof ? { 'X-Forwarded-For': '198.51.100.77' } : {}),
@@ -213,7 +213,7 @@ describe('modern_saas custody binding: xff_ratelimit_bypass (@kernel)', () => {
   })
 
   it('rejects a public egress address the recorded private socket never had', () => {
-    const forge = (_id: string, ex: XffRateLimitExchange) => ({ ...ex, egressIp: '203.0.113.5' })
+    const forge = (_id: string, ex: XffRateLimitExchange) => ({ ...ex, egressIp: '93.184.216.5' })
     const local = XFF_BYPASS_RECORDING.map(r => ({ ...r, egressIp: '127.0.0.1' }))
     const honest = xffPointer(local)
     assert.equal(honest.confirmed, false)

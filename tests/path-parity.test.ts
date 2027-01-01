@@ -1734,7 +1734,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
     // For cc-wire-xff-persona-swap-fp, prove BOTH H1 (null egressIp -> xff_invalid_egress_ip) AND C1 (valid egressIp -> xff_actor_mismatch) independently!
     if (c.id === 'cc-wire-xff-persona-swap-fp') {
       assert.equal(verdict.rejectedBy, 'xff_invalid_egress_ip')
-      const withValidEgress = await runModernSaasCase(c, '203.0.113.10')
+      const withValidEgress = await runModernSaasCase(c, '93.184.216.10')
       assert.equal(withValidEgress.verified, false)
       assert.equal(withValidEgress.rejectedBy, 'xff_actor_mismatch')
     }

@@ -310,7 +310,7 @@ describe('[5B] Copy fix prompt (redacted Markdown for coding agents)', () => {
     const ex = (id: string, dt: number, status: number, remaining: number, forwarded: string): XffRateLimitExchange => ({
       hostWitness: createHostVerifiedExchangeWitness(id, 'broker_transcript'),
       ts: T + dt, origin: XF, method: 'POST', path: '/v1/auth/login',
-      status, actor: 'alice', credentialFingerprint: 'a'.repeat(64), requestBodyHash: '1'.repeat(32), egressIp: '203.0.113.10',
+      status, actor: 'alice', credentialFingerprint: 'a'.repeat(64), requestBodyHash: '1'.repeat(32), egressIp: '93.184.216.10',
       requestHeaders: { 'content-type': 'application/json', cookie: 'sid=session-a', forwarded },
       responseHeaders: { 'RateLimit-Limit': '3', 'RateLimit-Remaining': String(remaining), 'RateLimit-Reset': '60' },
     })
@@ -347,7 +347,7 @@ describe('[5B] Copy fix prompt (redacted Markdown for coding agents)', () => {
     const ex = (id: string, dt: number, status: number, spoof: boolean): XffRateLimitExchange => ({
       hostWitness: createHostVerifiedExchangeWitness(`${id}-${exId('fd44fd44', 0)}`, 'broker_transcript'),
       ts: T + dt, origin: XF, method: 'POST', path: '/v1/auth/login',
-      status, actor: 'anon', credentialFingerprint: 'a'.repeat(64), requestBodyHash: '1'.repeat(32), egressIp: '203.0.113.10',
+      status, actor: 'anon', credentialFingerprint: 'a'.repeat(64), requestBodyHash: '1'.repeat(32), egressIp: '93.184.216.10',
       requestHeaders: { 'content-type': 'application/json', ...(spoof ? { 'X-Forwarded-For': '198.51.100.42' } : {}) },
       responseHeaders: { 'content-type': 'application/json', ...(status === 429 ? { 'Retry-After': '60' } : {}) },
     })

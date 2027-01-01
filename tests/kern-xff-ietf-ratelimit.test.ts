@@ -27,7 +27,7 @@ function makeExchange(overrides: Partial<XffRateLimitExchange> & { hostWitness: 
     actor: 'anon',
     credentialFingerprint: DEFAULT_CRED_FP,
     requestBodyHash: DEFAULT_BODY_HASH,
-    egressIp: '203.0.113.10',
+    egressIp: '93.184.216.10',
     requestHeaders: { 'content-type': 'application/json' },
     responseHeaders: { RateLimit: 'limit=100, remaining=99, reset=60' },
     ...overrides,
