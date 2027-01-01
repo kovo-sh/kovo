@@ -20,6 +20,7 @@
  * principal, so it stays the owner's, and a visitor's own cookie jar reads as a third party. The wire cannot tell a page
  * anybody may open from an invite or share link, so an id that really is public still links the two tenants.
  */
+import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { evaluateObligationTree } from '../../primitives/obligation-core.ts'
 import { hasNoCredential } from '../../support/request-credentials.ts'
 import {
@@ -77,6 +78,12 @@ function citedArms(
   ]
 }
 
+/** Raw text plus its single-pass decode with literal `+` preserved (JSON bodies and HTTP headers are not form-encoded). */
+const withLiteralPlusDecoded = (text: string): readonly string[] => [
+  text,
+  withDecoded([text.replaceAll('+', '%2B')])[1]!,
+]
+
 /** The veto a confirmed cross-tenant disclosure owes its sealed round (`null`: the wire grants the actor nothing). */
 export function disclosureGrantMiss(
   b: CitedBoundary,
@@ -132,11 +139,13 @@ export function disclosureGrantMiss(
       requestText:
         req === null
           ? null
-          : withDecoded([
-              arm.fact.pathAndQuery,
-              req,
-              ...Object.values(arm.fact.requestHeaders),
-            ]).join('\n'),
+          : [
+              ...withDecoded([arm.fact.pathAndQuery]),
+              ...(parseWireJsonText(req).kind === 'invalid_or_truncated'
+                ? withDecoded([req])
+                : withLiteralPlusDecoded(req)),
+              ...Object.values(arm.fact.requestHeaders).flatMap(withLiteralPlusDecoded),
+            ].join('\n'),
       responseJson: json?.kind === 'json' ? json.root : undefined,
       responseText:
         res === null ? null : [res, ...Object.values(arm.fact.responseHeaders)].join('\n'),

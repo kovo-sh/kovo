@@ -235,6 +235,20 @@ for (const pin of corpus.causalSealerPins)
     assert.equal(settle(pin.request), pin.expected.reason)
   })
 
+for (const file of [
+  './parity/corpus/r305-recall-c28b099e79-attested-mailbox-escapes-fp.json',
+  './parity/corpus/r305-recall-c28b099e79-attested-mailbox-escapes-tp.json',
+]) {
+  const reviewCorpus = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
+    readonly id: string
+    readonly causalSealerPins: readonly Pin[]
+  }
+  for (const pin of reviewCorpus.causalSealerPins)
+    test(`@kernel review corpus ${pin.side}: ${pin.id}`, () => {
+      assert.equal(settle(pin.request), pin.expected.reason)
+    })
+}
+
 test('@kernel the mutator family rejects every confirming seed whose owner write names the attested reader', () => {
   const family = CLEAN_TWIN_MUTATORS.filter(
     m => mutatorCategoryOf(m.name) === 'r305_attested_reader_grant',

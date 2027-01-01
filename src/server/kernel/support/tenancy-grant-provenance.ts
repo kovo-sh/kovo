@@ -388,6 +388,31 @@ function leafPlane(x: ProvenanceExchange): unknown {
 }
 
 /** M5 + H2 causal grant provenance over one sealed timeline: the first veto, or `null` when the wire grants nothing. */
+const isAsciiAlnum = (c: number): boolean =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+const isTokenChar = (c: number): boolean => isAsciiAlnum(c) || c === 95 || c === 45
+/**
+ * Whole-token containment of a folded wire value: `boundedContains` for ids, and mailbox-boundary-aware for concrete
+ * mailboxes (`local@domain.tld`) so `sue.bea@app.test`, `sue+bea@app.test` and `bea@app.test.uk` never match
+ * `bea@app.test`, while a trailing sentence full stop (`bea@app.test.`) and `mailto:bea@app.test` still match.
+ */
+function valueOccursIn(hay: string, needle: string): boolean {
+  if (!needle.includes('@')) return boundedContains(hay, needle)
+  let from = 0
+  for (;;) {
+    const i = hay.indexOf(needle, from)
+    if (i < 0) return false
+    const prev = i > 0 ? hay.charCodeAt(i - 1) : 32
+    const end = i + needle.length
+    const next = end < hay.length ? hay.charCodeAt(end) : 32
+    const afterNext = end + 1 < hay.length ? hay.charCodeAt(end + 1) : 32
+    const leftExtends = isTokenChar(prev) || prev === 46 || prev === 43
+    const rightExtends = isTokenChar(next) || (next === 46 && isAsciiAlnum(afterNext))
+    if (!leftExtends && !rightExtends) return true
+    from = i + 1
+  }
+}
+
 export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantProvenanceVeto | null {
   const xs = input.exchanges,
     before = input.before
@@ -419,17 +444,17 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
   // Readable planes only: an unreadable plane never clears a value (more values stay the prober's / unissued).
   const reqHas = (x: ProvenanceExchange, v: string): boolean => {
     const t = reqTexts.get(x)!
-    return t !== null && boundedContains(t, v)
+    return t !== null && valueOccursIn(t, v)
   }
   const resHas = (x: ProvenanceExchange, v: string): boolean => {
     const t = resTexts.get(x)!
-    return leaves.get(x)!.has(v) || (t !== null && boundedContains(t, v))
+    return leaves.get(x)!.has(v) || (t !== null && valueOccursIn(t, v))
   }
   const carries = (x: ProvenanceExchange, v: string): boolean => reqHas(x, v) || resHas(x, v)
   // Veto planes: an unreadable request may send any value.
   const maySend = (x: ProvenanceExchange, v: string): boolean => {
     const t = reqTexts.get(x)!
-    return t === null || boundedContains(t, v)
+    return t === null || valueOccursIn(t, v)
   }
   const prober = xs.filter(x => x.principal === 'prober'),
     others = xs.filter(x => x.principal !== 'prober'),
