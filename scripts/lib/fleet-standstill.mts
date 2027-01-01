@@ -107,9 +107,7 @@ export const formatFailures = (f: NonNullable<SaturationTicks['failures']>): str
 function startableTickets(items: readonly BacklogItem[]): BacklogItem[] {
   const claimed = items.filter(i => i.status === 'claimed').flatMap(i => i.files)
   return items.filter(
-    i =>
-      startsByItself(i) &&
-      !i.files.some(f => claimed.some(c => filesMeet(f, c))),
+    i => startsByItself(i) && !i.files.some(f => claimed.some(c => filesMeet(f, c))),
   )
 }
 
