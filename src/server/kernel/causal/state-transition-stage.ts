@@ -412,17 +412,18 @@ function afterStateUnstable(
 
 /**
  * Per target, the after-state reads that must hold and what contradicts each (an unbindable after state: every exchange
- * not surely before the readback contradicts it, fail closed; the value layer never confirms one):
- *  - `field` / `html_dom_text`: a read of the readback's exact request no longer reads the flipped leaf / text;
- *  - `existence`: a read of the readback's exact request no longer reads a credited `404` (`ownerRead` `absent`);
- *  - `rehome_attach`: a read of the readback's exact request no longer binds the entity holding the prober's container;
+ * not surely before the readback contradicts it, fail closed; the value layer never confirms one).
+ * (`c60-9b94ed87dd`) "A re-read" is a read of the same object and operation on its principal, on any header plane:
+ *  - `field` / `html_dom_text`: a re-read of the readback no longer reads the flipped leaf / text;
+ *  - `existence`: a re-read of the readback no longer reads a credited `404` (`ownerRead` `absent`);
+ *  - `rehome_attach`: a re-read of the readback no longer binds the entity holding the prober's container;
  *  - `rehome_seizure`: an owner read of the readback's object on any header plane that is not `wireDenied`, any owner
- *    exchange on any route serving the bound entity, or a read of the prober's exact after request no longer binding it;
+ *    exchange on any route serving the bound entity, or a re-read of the prober's after read no longer binding it;
  *  - `collection_removal` / `collection_birth`: an owner read of the listing's object on any header plane whose member
- *    set is unreadable or again holds the removed entity / no longer holds the minted child, or a read of the readback's
- *    exact request no longer binding the entity / parent.
- * (a5a9 r5, `c60-cc20b2bce6`) "a read of" is three-state (`relates`): only a wire contradiction rules an exchange out;
- * one whose binding is undecidable (a shared-value principal, an unrecorded header plane) contradicts outright.
+ *    set is unreadable or again holds the removed entity / no longer holds the minted child, or a re-read of the
+ *    readback no longer binding the entity / parent.
+ * (a5a9 r5, `c60-cc20b2bce6`) A re-read is three-state (`relates`): only a wire contradiction rules an exchange out; one
+ * whose binding is undecidable (a shared-value principal) contradicts outright.
  */
 function afterHolds(
   p: FactEvidenceProjection,
@@ -435,7 +436,7 @@ function afterHolds(
   const vetoAll: readonly AfterHold[] = [{ read: readback, breaks: () => true }]
   const exact = (read: CustodyArm, holds: (arm: CustodyArm) => boolean): AfterHold => ({
     read,
-    breaks: arm => vetoOnRequest(relates(p, 'same_round', read, arm), () => !holds(arm)),
+    breaks: arm => vetoOnRequest(relates(p, 'same_object_owner', read, arm), () => !holds(arm)),
   })
   const t = e.target
   switch (t.kind) {
