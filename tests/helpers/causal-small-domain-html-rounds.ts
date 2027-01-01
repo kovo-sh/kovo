@@ -9,7 +9,7 @@
  * [its PRG follow-up], owner readback; then each refused peer's own served write (Gap 2A H1 `session_capability`).
  */
 import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters/causal-request-sealer.ts'
-import { createKernel, type CausalProofFacadeResult } from '../../src/server/kernel/index.ts'
+import type { CausalProofFacadeResult } from '../../src/server/kernel/index.ts'
 import {
   armCausalTenancyDelta,
   armRbacSmallDomainK6,
@@ -17,16 +17,18 @@ import {
   type CausalDeltaClaim,
 } from '../../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
 import { evaluateCausalProofWithKis } from '../../src/server/verify/coding-prove/causal/producer-kit.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
   type RoundState,
 } from '../../src/server/verify/coding-prove/prove-round-state.ts'
 import { withPeerSelfSuccess } from './peer-forgery-plane.ts'
+import {
+  boundKernelSnapshotTestPort,
+  testProveHostCore,
+} from './prove-host-test-ports.ts'
+import { ledgerRoleWitnesses } from './real-prove-host-a.ts'
 
 export const ORIGIN = 'https://app.example.test'
 export const ITEM = '/items/it-1'
@@ -305,29 +307,17 @@ export function round(t: Twin = {}) {
   const state = { exchanges, ...newRoundExecLedgers() } as unknown as RoundState
   const captured: CausalProofRequest[] = []
   const counters: string[] = []
-  const witness = (above: string) => ({
-    tenant: 't-a',
-    origin: ORIGIN,
-    method: 'GET',
-    pathAndQuery: '/settings',
-    ownerExchange: { persona: above, status: 200 },
-    memberExchange: { persona: 'viewer', status: 403 },
+  const denials = ['owner', 'admin'].map(served => ({
+    ...{ tenant: 't-a', origin: ORIGIN, path: '/settings', served, refused: 'viewer' },
+  }))
+  const core = testProveHostCore({
+    personas,
+    getRoleDenialWitnesses: ledgerRoleWitnesses(denials),
+    kernelSnapshots: boundKernelSnapshotTestPort({
+      onCausalProofEvaluated: req => void captured.push(req),
+    }),
+    onCounter: name => counters.push(name),
   })
-  const core = {
-    personaMap: new Map(personas.map(p => [p.id, p])),
-    evidence: { kind: 'unbound' },
-    roleWitnesses: {
-      kind: 'bound',
-      witnesses: () => [witness('owner'), witness('admin')],
-      dispatchOrderOf: () => null,
-    },
-    kernel: createKernel(),
-    kernelSnapshots: {
-      kind: 'bound',
-      onCausalProofEvaluated: (req: CausalProofRequest) => captured.push(req),
-    },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
   const at = (id: string) => exchanges.find(e => e.exchangeId === id)!
   const claim: CausalDeltaClaim = {
     probe: at('probe'),

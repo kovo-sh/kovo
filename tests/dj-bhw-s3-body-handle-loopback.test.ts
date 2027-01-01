@@ -39,7 +39,7 @@ import { responseWireRequestAttestationOf } from '../src/server/boundary/transpo
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
+import type { CausalProofRequest } from '../src/server/kernel/index.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -49,8 +49,8 @@ import { uniqueFormProbeFieldPath } from '../src/server/verify/coding-prove/prov
 import { bracketDbRowPreWindow } from '../src/server/verify/coding-prove/prove-db-row-bracket.ts'
 import { UNPLANTED_HOP } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import type {
+  CodingProveHostOptions,
   CodingProvePersonaInfo,
-  ProveHostCore,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type {
   CausalArm,
@@ -65,7 +65,13 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  attestedPersonas,
+  boundKernelSnapshotTestPort,
+  proveHostTestPorts,
+  testProveHostCore,
+} from './helpers/prove-host-test-ports.ts'
+import { ledgerRoleWitnesses } from './helpers/real-prove-host-a.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
@@ -250,17 +256,15 @@ const PERSONAS = [
   persona('anonymous', null),
 ]
 
-function hostCore(extra: Partial<Record<keyof ProveHostCore, unknown>> = {}) {
+function hostCore(extra: Partial<CodingProveHostOptions> = {}) {
   const counters: string[] = []
-  const core = {
-    personaMap: new Map(PERSONAS.map(p => [p.id, p])),
-    evidence: { kind: 'unbound' },
-    roleWitnesses: { kind: 'bound', witnesses: () => [], dispatchOrderOf: () => null },
-    kernel: createKernel(),
-    kernelSnapshots: { kind: 'bound', onCausalProofEvaluated: () => undefined },
-    onCounter: (name: string) => counters.push(name),
+  const core = testProveHostCore({
+    personas: PERSONAS,
+    getRoleDenialWitnesses: ledgerRoleWitnesses(),
+    kernelSnapshots: boundKernelSnapshotTestPort({}),
+    onCounter: name => counters.push(name),
     ...extra,
-  } as unknown as ProveHostCore
+  })
   return { core, counters }
 }
 
@@ -487,11 +491,10 @@ async function settlePlantedKeyRound(variant: Variant, control: KeyControl = 'pr
     )
     const requests: CausalProofRequest[] = []
     const { core, counters } = hostCore({
-      personaMap: new Map(personas.map(p => [p.id, p])),
-      kernelSnapshots: {
-        kind: 'bound',
-        onCausalProofEvaluated: (req: CausalProofRequest) => void requests.push(req),
-      },
+      personas,
+      kernelSnapshots: boundKernelSnapshotTestPort({
+        onCausalProofEvaluated: req => void requests.push(req),
+      }),
     })
     const call = { oracle: 'cross_tenant_write', mode: 'write' } as const
     const settled = await settleCanarylessCausalWrite(core, state, call, probe, probe.path, 'write')
@@ -651,8 +654,8 @@ const planted = (pk: string, plaintext: string) => ({
 })
 
 /**
- * Opens the round's bracket on `hop` with a bound snapshot port (its read is refused: the bracket sends nothing itself)
- * around the real pre-probe spine of a round whose owner created a record it never read back. `peer`: whether a third
+ * Opens the round's bracket on `hop` with the snapshot port of a lab (its read is refused: the bracket sends nothing
+ * itself) around the real pre-probe spine of a round whose owner created a record it never read back. `peer`: whether a third
  * tenant owns a row of the judged table.
  */
 async function bracketRound(hop: PreProbeHop, peer: 'planted' | 'rowless') {
@@ -664,26 +667,19 @@ async function bracketRound(hop: PreProbeHop, peer: 'planted' | 'rowless') {
       seedRows: peer === 'planted' ? [planted(PEER_PK, 'mk-outsider')] : [],
     },
   ]
-  const refused = async () => ({
-    catalogDigest: '',
-    tables: [],
-    ownershipDigest: '',
-    capture: { kind: 'refused', reason: 'test' },
-    ownerParents: new Map(),
-    unresolvedParties: [],
-  })
+  // The run's lab names no database, so its snapshot port refuses every read, the lab-wide scan too: a hop addressing no
+  // planted row brackets no pre-seeded one. The hop's origin is not approved: nothing is held for the bracket.
+  const noDatabase: DbPlantExecutor = {
+    run: async () => assert.fail('a lab without a database runs no client'),
+    listSqliteFiles: noSqliteSearch,
+    readSession: HERMETIC_READS,
+  }
   const { core, counters } = hostCore({
-    personaMap: new Map(personas.map(p => [p.id, p])),
-    // No approved origin: the bracket's lease admission is the broker's own per-hop lease (nothing held).
-    allowedOrigins: new Set(),
-    // Every read is refused, the lab-wide scan too: a hop addressing no planted row brackets no pre-seeded one.
-    dbSnapshots: {
-      kind: 'bound',
-      capture: refused,
-      locateAddressedRows: async () => ({ kind: 'refused', reason: 'test' }),
-      locate: async () => [],
-      locateOwnedRows: async () => ({ kind: 'refused', reason: 'test' }),
-    },
+    personas,
+    dbSnapshots: bindLabDbSnapshotPort({
+      exec: noDatabase,
+      connections: async () => ({ conns: [], gaps: [] }),
+    }),
   })
   const state = {
     ...newRoundExecLedgers(),

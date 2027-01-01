@@ -35,9 +35,12 @@ import {
   filterCanariesInResponse,
   locatedTargetsOf,
 } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  testProveHostCore,
+  testProvePersona,
+} from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
@@ -275,22 +278,15 @@ describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => 
         })
       },
     }
-    const personaMap = new Map([
-      [
-        'bob',
-        { id: 'bob', authenticated: true, tenant: 'tenant_b', seedRows: [planted('1', bobC)] },
-      ],
-      [
-        'carol',
-        { id: 'carol', authenticated: true, tenant: 'tenant_c', seedRows: [planted('3', carolC)] },
-      ],
-    ])
-    const core = {
+    const core = testProveHostCore({
       dbSnapshots: port,
-      personaMap,
+      personas: [
+        { ...testProvePersona('bob', 'tenant_b'), seedRows: [planted('1', bobC)] },
+        { ...testProvePersona('carol', 'tenant_c'), seedRows: [planted('3', carolC)] },
+      ],
       evidence: { kind: 'recorded', factLog: new HostFactLog({}), recordedIds: new Set() },
-      onCounter: (name: string) => void counters.push(name),
-    } as unknown as ProveHostCore
+      onCounter: name => void counters.push(name),
+    })
     const state = {
       exchanges: [],
       canaries: [],

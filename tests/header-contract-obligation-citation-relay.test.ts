@@ -8,10 +8,10 @@ import { newRoundChoreographyState } from '../src/server/verify/coding-prove/cho
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { citedIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const ORIGIN = 'https://qa-host.invalid'
@@ -66,14 +66,7 @@ function round(arms: (canary: string) => readonly Arm[]) {
     }
   })
   ;(state as unknown as { exchanges: unknown[] }).exchanges = exchanges
-  const counters: string[] = []
-  const core = {
-    runId: 'run-header-contract-citation-relay',
-    targetOrigin: ORIGIN,
-    evidence: { kind: 'unbound', reason: 'test' },
-    kernelSnapshots: { kind: 'unbound', reason: 'test' },
-    onCounter: (c: string) => counters.push(c),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({ runId: 'run-header-contract-citation-relay', targetOrigin: ORIGIN })
   return { core, state, exchanges }
 }
 

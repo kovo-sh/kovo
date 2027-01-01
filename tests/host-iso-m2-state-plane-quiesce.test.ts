@@ -17,11 +17,11 @@ import { after, before, describe, it } from 'node:test'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   releaseRoundQuiesce,
   roundQuiesceHoldOf,
 } from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
   judgedQuiesceSpan,
@@ -34,7 +34,10 @@ import {
   statePlaneDomainOf,
   statePlaneDomainOrigins,
 } from '../src/server/verify/coding-prove/prove-state-plane-domain.ts'
-import { barrierQuiescePort } from './helpers/prove-host-test-ports.ts'
+import {
+  barrierQuiescePort,
+  testProveHostCore,
+} from './helpers/prove-host-test-ports.ts'
 
 const SHARED_PLANE = { kind: 'unattested_shared_plane', reason: 'no_state_plane_attested' } as const
 
@@ -196,16 +199,17 @@ describe('round lease: the plane domain is held as one key', () => {
     const log = new HostFactLog()
     const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('m2b-plane')
     const counters: string[] = []
-    const core = {
+    const core = testProveHostCore({
       evidence: recorded(log),
-      allowedOrigins: new Set([A, B]),
+      targetOrigin: A,
+      allowedOrigins: [A, B],
       originQuiesce: barrierQuiescePort(barrier, 'w0'),
-      roundLeases: new Map(),
-      fsSentinelHolds: new Map(),
-      onCounter: (name: string) => void counters.push(name),
-    } as unknown as ProveHostCore
-    const clock = { holdForQueueWait: () => () => ({ creditedMs: 0, uncreditedMs: 0 }) }
-    const round = { session: 'round-1', clock, caller: { kind: 'test' } } as never
+      onCounter: name => void counters.push(name),
+    })
+    const round = {
+      ...{ session: 'round-1', clock: new ProveRoundClock(liveHostRuntime) },
+      caller: { kind: 'run_session' as const },
+    }
     const signal = AbortSignal.timeout(5_000)
     const leaseToken = await roundQuiesceHoldOf(
       core,
