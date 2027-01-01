@@ -31,6 +31,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *       | import('./lab-clerk.mjs').ClerkWarning
  *       | import('./lab-installed-library.mjs').OldLibraryWarning
  *       | import('./lab-own-names.mjs').OwnNameWarning
+ *       | import('./lab-found-again.mjs').NotLookedWarning
  *       | import('./lab-wrong-names.mjs').WrongNameWarning
  *       | import('./lab-register.mjs').ProjectChangedWarning
  *       | import('./lab-clerk-events.mjs').ForgottenUsersWarning

@@ -407,6 +407,7 @@
     "src/server/kernel/support/oob-custody-trigger.ts",
     "src/server/kernel/support/oracle-availability.ts",
     "src/server/kernel/support/origin-and-body-primitives.ts",
+    "src/server/kernel/support/own-records.ts",
     "src/server/kernel/support/pdf-tounicode.ts",
     "src/server/kernel/support/percent-decode-run.ts",
     "src/server/kernel/support/plane-decode.ts",
@@ -6151,6 +6152,17 @@
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/own-records.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },

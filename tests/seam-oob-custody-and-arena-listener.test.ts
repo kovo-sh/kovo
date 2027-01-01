@@ -231,6 +231,23 @@ describe('arena OOB listener resolution', () => {
     }
   })
 
+  it('takes {port} in the host part too, which is a URL only once the port is bound', async t => {
+    const url = 'http://198.18.0.10:{port}/c'
+    const before = process.env.KOVO_CANARY_PUBLIC_URL
+    process.env.KOVO_CANARY_PUBLIC_URL = url
+    t.after(() => {
+      if (before === undefined) delete process.env.KOVO_CANARY_PUBLIC_URL
+      else process.env.KOVO_CANARY_PUBLIC_URL = before
+    })
+    const arena = await createArenaOobBroker({ local: true })
+    try {
+      const { port, effectiveBaseUrl } = arena.canaryBroker.listenerInfo()
+      assert.equal(effectiveBaseUrl, `http://198.18.0.10:${port}/c`)
+    } finally {
+      await arena.close()
+    }
+  })
+
   it('KOVO_CANARY_HOST / KOVO_CANARY_PORT pin the bind; a malformed port fails fast', async () => {
     const probe = createTcpServer()
     await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve))

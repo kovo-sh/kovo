@@ -29,13 +29,13 @@
  *    `merge_checks_first` admits only the merge train's own class (pool-admission-order `merge-gate`: `merge-gate` and
  *    `merge-train-check` kinds), refuses every other class with `node_role_gate_only`, and is ranked first for merge
  *    checks (pool-scheduler `selectNode` via `partitionByNodeRole`); remaining shards spill through normal placement.
- *    Its `admitsWhileNoGateRuns` kinds are admitted too while the node holds no live `merge-gate` / `merge-train-check`
- *    lease, and wait (`node_gate_running`, transient) while it holds one.
+ *    Its `admitsWhileNoGateRuns` kinds are admitted too while the node holds no live `merge-gate` lease (a
+ *    `merge-train-check` books one core and holds nobody back: W3-DOCKER-SHARE a), and wait (`node_gate_running`, transient) while it holds one.
  *  - `gateDisabled` (compute-pool.json node flag, pool-registry): whatever its role, the node refuses the `merge-gate`
  *    class (merge gates, merge-train checks: a landing waits for its slowest shard) with `node_gate_disabled`. It takes
  *    every other class: pre-enqueue checks and the rest of `static-check`, coding workers, research, ops
  *    (PRECHECK-W4 a: barred there too, each pre-enqueue check ran beside the landing gates). A static check waits while
- *    a warm-farm scan holds a node lock there (pool-headroom `scan_running`). For a slower node.
+ *    a scan holds a `*.quiet.lock` there (pool-headroom `scan_running`). For a slower node.
  */
 
 export const RESERVES = Object.freeze({
@@ -181,7 +181,7 @@ const NODE_ROLES = Object.freeze({
   general: Object.freeze({ admits: Object.freeze(['merge-gate', 'static-check', 'worker']) }),
   merge_checks_first: Object.freeze({
     admits: Object.freeze(['merge-gate']),
-    // GATE-NODE-SHARE a (2026-12-29, one-day trial): pre-queue checks also run here while no gate or train check does.
+    // GATE-NODE-SHARE a, W3-DOCKER-SHARE a: pre-queue checks also run here while no merge gate does, as on other nodes.
     // This entry is the whole rule: delete it (and this comment) to go back to a gate-only node.
     admitsWhileNoGateRuns: Object.freeze(['pre-enqueue-check']),
   }),
@@ -190,7 +190,7 @@ const NODE_ROLES = Object.freeze({
 const NODE_ROLE_ASSIGNMENTS = Object.freeze({ 'kovo-worker-3': 'merge_checks_first' })
 /** Permanent refusal reason of a class a node's role does not admit. */
 const NODE_ROLE_GATE_ONLY_REASON = 'node_role_gate_only'
-/** Transient wait reason of an `admitsWhileNoGateRuns` kind on a node running a merge gate or a merge-train check. */
+/** Transient wait reason of an `admitsWhileNoGateRuns` kind on a node running a merge gate. */
 export const NODE_GATE_RUNNING_REASON = 'node_gate_running'
 /** Permanent refusal reason of the `merge-gate` class on a `gateDisabled` node. */
 const NODE_GATE_DISABLED_REASON = 'node_gate_disabled'
@@ -206,12 +206,9 @@ export function nodeRole(node) {
     : 'general'
 }
 
-/** Whether one node's live-lease fold (pool-headroom `leaseInflight`) holds a merge gate or a merge-train check. */
-const runsMergeChecks = inflight => inflight?.mergeGates > 0 || inflight?.trainChecks > 0
-
 /**
  * Split placeable nodes for a job of kind `jobKind` and class `workloadClass`: `admitted` (the role admits it now),
- * `waiting` rejection rows (`node_gate_running`: the role admits it once the node's merge gates and train checks end;
+ * `waiting` rejection rows (`node_gate_running`: the role admits it once the node's merge gates end;
  * re-poll), `refused` rejection rows (permanent: `node_role_gate_only`, or `node_gate_disabled` for the `merge-gate`
  * class on a `gateDisabled` node), and `preferred` (the admitted `merge_checks_first` nodes: ranked first for merge
  * checks; empty for every other class). `inflightByNode` is the live-lease fold (`{}`: no lease is live, so `admitted`
@@ -231,7 +228,7 @@ export function partitionByNodeRole(nodes, { jobKind, workloadClass }, inflightB
     if (!spec.admits.includes(workloadClass)) {
       if (!spec.admitsWhileNoGateRuns?.includes(jobKind))
         refused.push({ node: node.name, reason: NODE_ROLE_GATE_ONLY_REASON, role })
-      else if (runsMergeChecks(inflightByNode[node.name]))
+      else if (inflightByNode[node.name]?.mergeGates > 0)
         waiting.push({ node: node.name, reason: NODE_GATE_RUNNING_REASON, role })
       else admitted.push(node)
       continue

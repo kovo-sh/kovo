@@ -447,6 +447,7 @@ export class Store {
   emitWake() { return this.session.emitWake() }
   chargeRequest(...args: Parameters<DbSession['chargeRequest']>) { return this.session.chargeRequest(...args) }
   event(...args: Parameters<DbSession['event']>) { return this.session.event(...args) }
+  unstoredEvents(runId: string): number { return this.session.unstoredEvents(runId) }
   message(...args: Parameters<DbSession['message']>) { return this.session.message(...args) }
   writeBlob(...args: Parameters<DbSession['writeBlob']>) { return this.session.writeBlob(...args) }
   forceBlobs(...args: Parameters<DbSession['forceBlobs']>) { return this.session.forceBlobs(...args) }
@@ -513,7 +514,9 @@ export class Store {
   isRunActive(...args: Parameters<RunsRepository['isRunActive']>) { return this.runsRepo.isRunActive(...args) }
   deleteRun(...args: Parameters<RunsRepository['deleteRun']>) {
     this.oobDrain.cancel(args[0])
-    return this.runsRepo.deleteRun(...args)
+    const result = this.runsRepo.deleteRun(...args)
+    if (result.deleted) this.session.forgetUnstoredEvents(args[0])
+    return result
   }
   runDetail(...args: Parameters<RunsRepository['runDetail']>) { return this.runsRepo.runDetail(...args) }
   workerList(...args: Parameters<RunsRepository['workerList']>) { return this.runsRepo.workerList(...args) }

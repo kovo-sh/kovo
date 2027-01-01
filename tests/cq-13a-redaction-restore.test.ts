@@ -8,7 +8,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
  *     `sessionCookiesForBrowser()` when `runId` comes from `grant.scopePolicy.runId`.
  *  3. `Execution.disposeRun(runId)` / `RunActor` disposal purges all broker per-run maps
  *     (`sessionJars`, `latestScopeRevisionByRun`, `personaSessionOwnersByRun`,
- *     `personaScopeMismatchesByRun`, `personaScopeMismatchKeysByRun`,
+ *     `personaScopeMismatchKeysByRun`,
  *     `ephemeralTokenDigestsByRun`, `redactedSecretsByRun`)
  *     strictly to zero without disturbing concurrent sibling runs.
  */
@@ -321,7 +321,7 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
       grant,
       signal,
     )
-    // 2. Trigger personaScopeMismatchesByRun + personaScopeMismatchKeysByRun for this run
+    // 2. Trigger personaScopeMismatchKeysByRun for this run
     await assert.rejects(
       () => broker.executeHttp(
         {
@@ -393,7 +393,6 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
     sessionJars: Map<string, unknown>
     latestScopeRevisionByRun: Map<string, unknown>
     personaSessionOwnersByRun: Map<string, unknown>
-    personaScopeMismatchesByRun: Map<string, unknown>
     personaScopeMismatchKeysByRun: Map<string, unknown>
     ephemeralTokenDigestsByRun: Map<string, unknown>
     redaction: { redactedSecretsByRun: Map<string, unknown> }
@@ -401,7 +400,6 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
   assert.equal(brokerPriv.sessionJars.size, 0)
   assert.equal(brokerPriv.latestScopeRevisionByRun.size, 0)
   assert.equal(brokerPriv.personaSessionOwnersByRun.size, 0)
-  assert.equal(brokerPriv.personaScopeMismatchesByRun.size, 0)
   assert.equal(brokerPriv.personaScopeMismatchKeysByRun.size, 0)
   assert.equal(brokerPriv.ephemeralTokenDigestsByRun.size, 0)
   assert.equal(brokerPriv.redaction.redactedSecretsByRun.size, 0)

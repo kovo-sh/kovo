@@ -71,10 +71,17 @@ for (const shell of SHELLS) {
     assert.deepEqual([fields?.nproc, fields?.scanLocks], [10, 0])
   })
 
-  test(`${name}: live scan locks are counted, dead and unreadable ones are not`, async t => {
+  test(`${name}: live quiet locks are counted, dead, unreadable and plain scan locks are not`, async t => {
     const gone = spawnSync('sh', ['-c', 'echo $$'], { encoding: 'utf8' }).stdout.trim()
     const live = `${process.pid}\n`
-    const at = home(t, { a: live, b: live, dead: `${gone}\n`, odd: 'x1\n', empty: '' })
+    const at = home(t, {
+      'a.quiet': live,
+      'b.quiet': live,
+      'dead.quiet': `${gone}\n`,
+      'odd.quiet': 'x1\n',
+      'empty.quiet': '',
+      plain: live,
+    })
     assert.equal((await probe(t, shell, at, MAC)).fields?.scanLocks, 2)
   })
 

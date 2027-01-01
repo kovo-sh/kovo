@@ -7,7 +7,8 @@ import { emitAgentEnvelope } from './agent-envelope.mjs'
 // What a start has to say can be read late, when another start has taken its place. So the type of each warning says, where that is made,
 // which of two things it is:
 //
-//   FoundAgain   how things are. Every later start looks for it itself, so an old one is not passed on: it may be repaired since
+//   FoundAgain   how things are. Every later start looks for it itself, so an old one is not passed on: it may be repaired since. A boot and
+//                a restore both have to look, at one place (`lab-found-again.mjs`)
 //   Happened     what was done, once: a name that changed, data that was filled anew, a lab that stopped. No later start finds it again, so
 //                it is passed on as what it was then ({@link tellPast}). `past`: what happened, in a sentence that stays true
 

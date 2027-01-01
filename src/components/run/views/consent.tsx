@@ -1,6 +1,6 @@
 // Consent sheet for waiting runs (rendered by Overview), and the scope
 // editor it shares with the header's "Edit scope" dialog (@base-ui/react Dialog).
-import { Link } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { canApproveDiscovery, canReviewScope, maxRpsPerOriginCeiling, maxScopeHosts } from '../../../domain.ts'
 import { CONFIGURE_MODEL_LABEL, MODEL_REQUIRED_TITLE, ModelRequiredCallout, useQuickAddModel } from '../../settings/ModelRequiredGate.tsx'
@@ -31,6 +31,12 @@ import {
 import type { Draft } from './consent-scope-model.ts'
 import { LabPanel } from './lab.tsx'
 
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    /** Why the run that was just created still waits for discovery consent. */
+    reviewError?: string | null
+  }
+}
 
 /** Why "Approve & start" is unavailable, or null when the only blocker is an in-flight approval. */
 export function approveBlockReason(input: {
@@ -61,6 +67,7 @@ export function approveBlockReason(input: {
 export function ConsentView() {
   const { detail, send, refresh } = useRun()
   const hasModel = detail.hasModel
+  const reviewError = useLocation({ select: location => location.state.reviewError })
   // In-place quick-add: the draft scope below stays mounted; a save refreshes `hasModel` and unlocks approve.
   const quickAddModel = useQuickAddModel(() => refresh())
   const toast = useToast()
@@ -197,6 +204,9 @@ export function ConsentView() {
           'You can sharpen it in the coordinator chat once the run starts.',
         ].join(' ')}</div>
       </div>}
+      {discovery && reviewError && <p role="alert" className="m-0 mb-3.5 break-words rounded-lg bg-warn-soft px-3 py-2 text-[12px] leading-[18px] text-fg-muted">
+        Kovo could not open the scope review by itself: {reviewError}
+      </p>}
       {!hasModel && <ModelRequiredCallout className="mb-3.5" onKeySaved={quickAddModel.openSheet} />}
       <PhaseTrack phase={r.phase} variant="stepper" className="mb-4" />
       <ScopeCard

@@ -81,7 +81,10 @@ function formerTemplateOf(template: string): string {
   return withOperationSuffix(folded, opId)
 }
 
-/** Stored request body of one exchange, or `undefined` when it had none or its blob is gone or damaged. */
+/**
+ * Stored request body of one exchange, or `undefined` when it had none or its blob is gone or damaged. One that cannot be
+ * read is named and must not block the store open: without it the finding keeps its key, and the next open tries again.
+ */
 function requestBodyOf(
   directory: string,
   runId: string,
@@ -94,11 +97,20 @@ function requestBodyOf(
     artifactShardFile(directory, runId, blobId, 'blobs'),
     join(directory, 'artifacts', `${blobId}.txt`),
   ]
-  for (const place of places) {
-    const bytes = readBlobFile(place, blobId)
-    if (bytes !== null) return bytes.toString('utf8')
+  try {
+    for (const place of places) {
+      const bytes = readBlobFile(place, blobId)
+      if (bytes !== null) return bytes.toString('utf8')
+    }
+    return undefined
+  } catch (error) {
+    if (error instanceof TypeError) throw error
+    const { code } = error as NodeJS.ErrnoException
+    console.warn(
+      JSON.stringify({ type: 'storage.fingerprint.body_unreadable', runId, blobId, code }),
+    )
+    return undefined
   }
-  return undefined
 }
 
 /** Protocol opId a recorded exchange decodes to (the shared decoder confirmations use); `''` for REST. */

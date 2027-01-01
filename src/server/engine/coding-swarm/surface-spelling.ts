@@ -12,6 +12,7 @@ import {
   type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import { numericSlotPathOf } from '../../core/url/mount-prefix.ts'
 import {
   declaredMultiplexOf,
   multiplexSuffixOf,
@@ -93,11 +94,20 @@ function redirectFactsOf(
 export const liveExemplarOf = (hop: RouteHop): string | null =>
   hop.fork.kind === 'canonical' ? servedPathOf(hop) : null
 
+const isServed = ({ status }: RouteHop): boolean => status >= 200 && status < 300
+
 /** The concrete path a hop got a `2xx` on, on the target or a lab fork of it (`null`: none, or a host value was scrubbed out). */
 export function servedPathOf(hop: RouteHop): string | null {
-  if (hop.status < 200 || hop.status >= 300) return null
+  if (!isServed(hop)) return null
   return hop.wireRoute.split('/').includes(':id') ? null : hop.wireRoute
 }
+
+/**
+ * What a `2xx` hop, on the target or a lab fork of it, shows of a numeric mount (`numericSlotPathOf`). A host value scrubbed
+ * out past the number hides nothing of it. Evidence only: unlike {@link servedPathOf}, never a path to send or export.
+ */
+export const mountPathOf = (hop: RouteHop): string | null =>
+  isServed(hop) ? numericSlotPathOf(hop.wireRoute) : null
 
 /** One canonical `METHOD /path` key split into the method and path that spell it. */
 export function spelledOperation(key: CanonicalOperationKey): Omit<OperationSpelling, 'origin'> {

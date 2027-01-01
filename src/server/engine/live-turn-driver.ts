@@ -46,6 +46,8 @@ import {
 } from './live-turn-failback-telemetry.ts'
 import { resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
+import { isErr } from '../core/fx/result.ts'
+import { tryStore } from '../core/fx/try-store.ts'
 import type { LlmSpendMeter } from '../core/ports/llm-spend.ts'
 import { PROVIDER_STALL_CREDIT_COUNTER } from './provider-stall-credit.ts'
 import {
@@ -226,11 +228,11 @@ async function runCandidateAttempt(
         ...(u.reasoningTokens ? { reasoningTokens: u.reasoningTokens } : {}),
       }
     },
-    onProfileSuccess: id => { try { recordProfileSuccess(id, deps.storage) } catch { /* ignore */ } },
+    onProfileSuccess: id => storeProfileHealth(deps, id, () => recordProfileSuccess(id, deps.storage)),
     // Only a served attempt whose headers exhausted the burst reports here; `serveTurn` records every failed one.
     onProfileFailure: (id, err, hard, meta) => {
       if (oneShotPlanner) return
-      try { recordProfileFailure(id, err, hard, deps.storage, meta, deps.runtime.wallNow) } catch { /* ignore */ }
+      storeProfileHealth(deps, id, () => recordProfileFailure(id, err, hard, deps.storage, meta, deps.runtime.wallNow))
     },
   })
 
@@ -305,6 +307,19 @@ async function runCandidateAttempt(
     attempt.maxEventLoopDelayMs = opened?.attempt.loopDelay.maxMs() ?? null
     hardTimer?.dispose()
   }
+}
+
+/** Live-trace counter: a profile's health the store refused, so Settings shows an older one. */
+const PROFILE_HEALTH_NOT_STORED_COUNTER = 'llm.profile_health.not_stored'
+
+/** Store a profile's health; one the store refused is counted, for routing within the run does not need it. */
+function storeProfileHealth(
+  deps: Pick<V9TurnDriverDeps, 'storage' | 'run' | 'metrics'>,
+  profileId: string,
+  write: () => void,
+): void {
+  const stored = tryStore('profile_health_not_stored', profileId, write)
+  if (isErr(stored)) bumpTraceCounter(deps, PROFILE_HEALTH_NOT_STORED_COUNTER, { profileId })
 }
 
 /** Build the resilient Option 7 turn driver with circuit-breaker failover and bounded turn timeouts. */
@@ -546,10 +561,11 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         // A driver-level stall abort carries no typed failure: hand `stall` over so the persisted circuit opens.
         // A request over Kovo's own size limit was never sent: it says nothing of the profile's health.
         const typedKind = outcome.providerFailure?.kind ?? (kind === 'stall_timeout' ? 'stall' : null)
-        if (kind !== 'request_size_limit') try {
+        if (kind !== 'request_size_limit') {
           const meta = { kind: typedKind, status: outcome.status ?? null, retryAfterMs: outcome.retryAfterMs ?? null }
-          recordProfileFailure(candidate.id, cleanMsg, outcome.hard ?? false, deps.storage, meta, deps.runtime.wallNow)
-        } catch { /* ignore */ }
+          storeProfileHealth(deps, candidate.id, () =>
+            recordProfileFailure(candidate.id, cleanMsg, outcome.hard ?? false, deps.storage, meta, deps.runtime.wallNow))
+        }
       }
       if (single) failureSummaries.length = 0 // a re-sent profile reports its latest failure (+ the attempt count)
       failureSummaries.push(`${candidate.name} [${kind}, ${outcome.elapsedMs}ms]: ${cleanMsg}`)

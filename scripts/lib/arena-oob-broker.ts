@@ -137,7 +137,8 @@ export async function createArenaOobBroker(input: ArenaOobBrokerInput): Promise<
       host,
       port,
       ...(advertiseHost ? { advertiseHost } : {}),
-      ...(publicTemplate && !templated ? { publicBaseUrl: publicTemplate } : {}),
+      // Empty: a `{port}` in the host part is no URL before the bind, and the broker would refuse it from the environment.
+      ...(publicTemplate ? { publicBaseUrl: templated ? '' : publicTemplate } : {}),
     })
     // `{port}` is only known after bind; re-entering `startListener` on a running server only re-points the base URL.
     if (publicTemplate && templated) {

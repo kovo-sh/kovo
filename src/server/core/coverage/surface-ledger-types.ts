@@ -293,6 +293,11 @@ export interface SurfaceOperationRecord extends OperationParams {
   readonly paramSlots: readonly DeclaredParamSlot[]
   /** The first concrete path this run saw answer `2xx`, including the transport of a placed GraphQL operation. */
   readonly liveExemplar: string | null
+  /**
+   * The operation's `2xx` paths, on the target or a lab fork, as evidence of a numeric mount (`numericSlotPathOf`): one per
+   * number, and no more than the two that already prove it a record id. Read by mount inference alone, never exported.
+   */
+  readonly mountPaths: readonly string[]
 }
 
 export type SurfaceRejection =

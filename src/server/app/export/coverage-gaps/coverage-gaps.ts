@@ -55,6 +55,8 @@ export interface CoverageGapReport {
   countsByKind: Record<CoverageGapKind, number>
   gaps: CoverageGapEntry[]
   honestSummary: string
+  /** Writes of a run event the store refused; non-zero only. */
+  unstoredEvents?: number
   /** Structured join / decode counters (`coverage.template_join.matched`, `coverage.operation_decode.*`); non-zero only. */
   counters?: Readonly<Record<string, number>>
 }
@@ -103,6 +105,14 @@ export function countGapsByKind(gaps: readonly CoverageGapEntry[]): Record<Cover
   }
   for (const gap of gaps) counts[gap.kind] += 1
   return counts
+}
+
+/** `report`, saying so when events of its run were lost: each of them may have been a gap. */
+export function withUnstoredEvents(storage: Store, report: CoverageGapReport): CoverageGapReport {
+  const unstoredEvents = storage.unstoredEvents(report.runId)
+  if (unstoredEvents === 0) return report
+  const note = `${unstoredEvents} write(s) of a run event failed, so gaps may be missing from this report.`
+  return { ...report, unstoredEvents, honestSummary: `${report.honestSummary} ${note}` }
 }
 
 /** Origin label of a gap that belongs to the whole run (sign-in, session, relay), not to one target origin. */
@@ -399,7 +409,7 @@ export function buildCoverageGapReport(
     ? 'No operational coverage gaps (auth failures, WAF blocks, read-only skips, OOB unreachability, unmet preconditions, skipped hosts, pages not judged, or untested discovered routes) were recorded in run telemetry.'
     : `Recorded ${totalGaps} operational coverage gap(s) across ${activeKinds.map(k => `${k}=${countsByKind[k]}`).join(', ')}. Absent findings in these areas must not be interpreted as clean passes.`
 
-  return {
+  return withUnstoredEvents(storage, {
     runId: run.id,
     generatedAt: new Date(options.now ?? Date.now()).toISOString(),
     totalGaps,
@@ -414,7 +424,7 @@ export function buildCoverageGapReport(
           },
         }
       : {}),
-  }
+  })
 }
 
 export function formatCoverageGapMarkdown(report: CoverageGapReport): string {
