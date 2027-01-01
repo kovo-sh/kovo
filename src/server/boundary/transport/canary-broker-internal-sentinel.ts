@@ -240,7 +240,7 @@ export class TcpSentinelPorts {
       })
       return sentinel
     }
-    const port = await listenCanaryServer('tcp_sentinel', create, 0, address)
+    const port = await listenCanaryServer('tcp_sentinel', create, 0, address, null)
     this.hooks.attachErrors(port)
     port.unref()
     const { state } = this

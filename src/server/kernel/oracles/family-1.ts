@@ -43,6 +43,7 @@ export {
   PROTO_KEY_RE,
   splitPq,
   stepPq,
+  targetReadings,
   tryDecodeSeg,
 } from '../support/hydrated-entry-primitives.ts'
 
