@@ -23,6 +23,7 @@ import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-reje
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 import { boardLeadHost } from './helpers/swarm-board-test-factory.ts'
@@ -98,7 +99,7 @@ function harness(t: TestContext) {
           { confirmed: true, receiptId: 'rc-1' },
         ),
       ),
-    /** Every access, input and header claim of `op` refuted for `persona`, its inputs declared. */
+    /** Every access, input and header claim of `op` closed for `persona` (`closingVerdictOf`), its inputs declared. */
     settle: (op: string, ...personas: string[]) => {
       const [method = '', path = ''] = op.split(' ')
       declareClosedSchema(ledger, APP, op)
@@ -106,8 +107,7 @@ function harness(t: TestContext) {
         for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract']) {
           const out = ledger.recordProve({
             ...{ origin: APP, method, path, persona, oracle, attestedOwners: [] },
-            ...{ wireObservedServedIdParams: [], reasonCode: 'public_operation_veto' },
-            verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
+            ...{ wireObservedServedIdParams: [], ...closingVerdictOf(oracle) },
           })
           assert.equal(out.kind, 'recorded')
         }

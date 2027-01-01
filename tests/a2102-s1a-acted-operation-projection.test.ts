@@ -23,6 +23,7 @@ import {
 } from '../src/server/engine/coding-swarm/unproved-operations.ts'
 import { differentialsOf } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { signInMountsOf } from '../src/server/core/http/prg-write-redirect.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
@@ -59,15 +60,14 @@ function surface() {
       adapter.recordHop(tappedHop({ ...sent, ...answer }))
       return exchangeId
     },
-    /** The kernel refuted the claim of each of `oracles` for `persona`. */
-    refute(op: string, persona: string, ...oracles: string[]) {
+    /** The claim of each of `oracles` closed for `persona` (`closingVerdictOf`). */
+    settle(op: string, persona: string, ...oracles: string[]) {
       const [method = '', path = ''] = op.split(' ')
       for (const oracle of oracles) {
         const out = ledger.recordProve({
           ...{ origin: APP, method, path, oracle, persona },
           ...{ attestedOwners: [], wireObservedServedIdParams: [] },
-          verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
-          reasonCode: 'public_operation_veto',
+          ...closingVerdictOf(oracle),
         })
         assert.equal(out.kind, 'recorded')
       }
@@ -104,7 +104,7 @@ describe('a GET that issues a session by redirect', () => {
       const ALL = '(authz,input_execution,header_contract,cross_site,protocol_state)'
       const reach = 'coverage=redirect_only served=none untested=mia,bob'
       assert.equal(s.named(), `${CALLBACK} ${ALL} ${reach} proves=0`)
-      s.refute(CALLBACK, 'anonymous', 'intra_tenant_rbac')
+      s.settle(CALLBACK, 'anonymous', 'intra_tenant_rbac')
       assert.equal(s.named(), `${CALLBACK} ${ALL.replace('authz,', '')} ${reach} proves=1`)
       assert.equal(s.hasLeadRow(CALLBACK), true)
       assert.deepEqual(s.writes(), [], 'it is no write')
@@ -137,7 +137,7 @@ describe('a write the app acted on', () => {
       const s = surface()
       s.send(JOB, 'mia', status, answer)
       assert.equal(s.basis(JOB), basis)
-      s.refute(JOB, 'mia', 'intra_tenant_rbac', 'header_contract')
+      s.settle(JOB, 'mia', 'intra_tenant_rbac', 'header_contract')
       assert.equal(s.named(), `${JOB} (input_execution) ${reach} untested=anonymous,bob proves=2`)
       assert.deepEqual(s.writes(), [JOB])
     })
@@ -146,7 +146,7 @@ describe('a write the app acted on', () => {
     const s = surface()
     s.send(JOB, 'mia', 200)
     s.bound(JOB)
-    s.refute(JOB, 'mia', 'intra_tenant_rbac', 'header_contract', 'xss_stored')
+    s.settle(JOB, 'mia', 'intra_tenant_rbac', 'header_contract', 'xss_stored')
     assert.equal(s.named(), '')
     assert.deepEqual(s.writes(), [])
   })

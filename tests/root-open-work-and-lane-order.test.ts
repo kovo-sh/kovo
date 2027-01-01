@@ -35,6 +35,7 @@ import {
 import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -145,15 +146,14 @@ describe('(a) open work stands until it is settled', () => {
         })
         assert.equal(sent.kind, 'recorded')
       },
-      /** A refutation in every family, on an operation whose inputs a spec bounds. */
+      /** A closing verdict in every family (`closingVerdictOf`), on an operation whose inputs a spec declares. */
       settle: (method: string, path: string, persona: string): void => {
         declareClosedSchema(ledger, ORIGIN, `${method} ${path}`)
         for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract']) {
           const out = ledger.recordProve({
             ...{ origin: ORIGIN, method, path, persona, oracle },
             ...{ attestedOwners: [], wireObservedServedIdParams: [] },
-            reasonCode: 'public_operation_veto',
-            verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
+            ...closingVerdictOf(oracle),
           })
           assert.equal(out.kind, 'recorded')
         }
@@ -196,8 +196,10 @@ describe('(a) open work stands until it is settled', () => {
     assert.equal(s.named(), '')
     assert.deepEqual(Object.values(s.frontier()).flat(), [])
     const { operations } = s.adapter.coverage()
-    const verdicts = operations.flatMap(o => o.proofs.map(p => p.verdict.kind))
-    assert.ok(verdicts.length > 0 && !verdicts.includes('confirmed'), 'no finding came of it')
+    const confirmed = operations.flatMap(o =>
+      o.proofs.flatMap(p => (p.verdict.kind === 'confirmed' ? [p.oracle] : [])),
+    )
+    assert.deepEqual(confirmed, ['xss_stored', 'xss_stored'], 'only an input claim needs a finding')
   })
 
   test('a guessed path every persona drew 404 on is no open work', () => {

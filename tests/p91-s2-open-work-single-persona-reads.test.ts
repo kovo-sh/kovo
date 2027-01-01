@@ -18,6 +18,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
@@ -78,13 +79,12 @@ function run() {
       })
       assert.equal(sent.kind, 'recorded')
     },
-    /** The kernel refuted each of `oracles` on a `GET` for `persona`. */
+    /** Each of `oracles` closed its family on a `GET` for `persona` (`closingVerdictOf`). */
     judge(path: string, persona: string, idParams: readonly string[], ...oracles: string[]) {
       for (const oracle of oracles) {
         const out = ledger.recordProve({
           ...{ origin: ORIGIN, method: 'GET', path, oracle, persona, attestedOwners: [] },
-          ...{ wireObservedServedIdParams: idParams, reasonCode: 'public_operation_veto' },
-          verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
+          ...{ wireObservedServedIdParams: idParams, ...closingVerdictOf(oracle) },
         })
         assert.equal(out.kind, 'recorded')
       }

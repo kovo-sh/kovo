@@ -319,6 +319,8 @@ export type GrantEvidenceTie =
   | 'same_actor_chain_write'
   /** Somebody else's edit of what the probed user may do, which gave the actor nothing (`GrantBeneficiary`). */
   | 'target_principal_write'
+  /** A write to a role that may have given the actor what it probed with, or not: the wire shows neither (`AuthorityReading`). */
+  | 'undecided_authority'
   /** A foreign fork's answer showed a hidden value nobody presented (`windowGrantsOf`). */
   | 'unpresented_hidden_value'
 
@@ -336,6 +338,7 @@ export function evidenceOfTie(tie: GrantEvidenceTie): 'tied' | 'window_only' {
     case 'revocation_receipt':
     case 'same_actor_chain_write':
     case 'target_principal_write':
+    case 'undecided_authority':
     case 'unpresented_hidden_value':
       return 'window_only'
     default:
@@ -453,7 +456,7 @@ export function grantCandidatesOf(
   const round = readRoundOf(snapshot, probe, routes)
   const { inRound, isBefore } = round
   const wordTieOf = wordTieReaderOf(snapshot, routes)
-  const isAuthorityGrant = authorityGrantReaderOf(snapshot, probe, round)
+  const authorityOf = authorityGrantReaderOf(snapshot, probe, round)
   const candidateOf = (f: KisFact): GrantCandidate | null => {
     if (arms.has(f.exchangeId)) return null
     if (isBefore(probe, f)) return null
@@ -481,10 +484,14 @@ export function grantCandidatesOf(
       return { grant: f, tie: isWeighed ? own : tie, basis }
     }
     // It changed what the actor's role allows wherever it stands: neither the round's anchor nor its place as a control clears it.
-    if (isAuthorityGrant(f)) return { grant: f, tie: 'tied', basis }
-    if (controls.has(f.exchangeId)) return null
+    const authority = authorityOf(f)
+    if (authority === 'explains_probe') return { grant: f, tie: 'tied', basis }
+    // What no other rule holds against the probe is dropped, but for a write nobody can tell the meaning of.
+    const unheld: GrantCandidate | null =
+      authority === 'undecided' ? { grant: f, tie: 'undecided_authority', basis } : null
+    if (controls.has(f.exchangeId)) return unheld
     if (reach.object(f)) return { grant: f, tie: tie === 'tied' ? wordTieOf(f) : tie, basis }
-    if (!inRound(f) || (open !== undefined && isBefore(f, open))) return null
+    if (!inRound(f) || (open !== undefined && isBefore(f, open))) return unheld
     // Whatever opened the request to an anonymous caller opened it to everybody, so it need not name the caller.
     const isUntied =
       !sharesSender(snapshot, f, probe) &&
@@ -496,7 +503,10 @@ export function grantCandidatesOf(
   const candidates = facts.flatMap(f => candidateOf(f) ?? [])
   const isEarlier = (f: KisFact): boolean => isBefore(f, probe) || recordedBefore(f, probe)
   const isEarlierTry = (f: KisFact): boolean => isSameRequest(snapshot, f, probe) && isEarlier(f)
-  const others = candidates.map(c => c.grant).filter(g => !isEarlierTry(g))
+  // An undecided write is weighed by itself: it never makes the actor's own tries count against it.
+  const others = candidates.flatMap(({ grant, tie }) =>
+    tie === 'undecided_authority' || isEarlierTry(grant) ? [] : [grant],
+  )
   const mayFollowGrant = (f: KisFact): boolean =>
     others.some(
       g =>
@@ -785,9 +795,9 @@ export function wordTieReaderOf(
     isInertRevocation(f) ||
     isOwnRecord(f) ||
     beneficiaryTieOf(f) !== null
-  const isAuthorityGrant = authorityGrantReaderOf(snapshot, probe, round)
+  const authorityOf = authorityGrantReaderOf(snapshot, probe, round)
   return f => {
-    if (isAuthorityGrant(f)) return 'tied'
+    if (authorityOf(f) === 'explains_probe') return 'tied'
     if (f.exchangeId !== mintId && (!isLexicalWrite(f) || !isJudged(f))) return 'tied'
     const tie = ownTieOf(f)
     return tie !== 'tied' && (tiedBeside ??= isTiedBeside()) ? 'tied' : tie

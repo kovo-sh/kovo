@@ -190,7 +190,8 @@ interface LiveEffectIntake extends LiveEffectSettlement {
 }
 
 /**
- * A round whose only suspected grants are earlier steps of the prober's own chain (`same_actor_chain_write`). The review is
+ * A round whose only suspected grants are earlier steps of the prober's own chain (`same_actor_chain_write`) or role writes
+ * the wire cannot place (`undecided_authority`: the legitimate write a probe of a role route is measured against). The review is
  * shown them beside the probe instead of refusing the round; `wire`: what it then reads off the round.
  */
 interface ChainWriteIntake {
@@ -229,7 +230,7 @@ function unreadCauseOf(err: unknown): string {
 
 /**
  * The polluted round as the review reads it, where window grants go to the reviewer (`shown_to_reviewer`); `null` unless
- * every grant behind the pollution is an earlier step of the prober's own chain. A tied grant, a kernel-attested change or
+ * every grant behind the pollution is one that `ChainWriteIntake` names. A tied grant, a kernel-attested change or
  * any other suspected grant leaves the round polluted. A round the review refuses for another reason keeps that refusal.
  */
 function chainWriteIntakeOf(
@@ -244,11 +245,13 @@ function chainWriteIntakeOf(
   const [first, ...rest] = new Set(suspected.flatMap(({ exchangeIds }) => exchangeIds))
   if (pollution !== null || first === undefined) return null
   const tieOf = wordTieReaderOf(capsule, NO_RUN_AUTHORITY.declaredRoute)
-  const isChainWrite = (id: string): boolean => {
+  const undecided = new Set(suspected.flatMap(({ undecidedIds }) => undecidedIds))
+  const isShown = (id: string): boolean => {
+    if (undecided.has(id)) return true
     const grant = capsule.facts.find(f => f.exchangeId === id)
     return grant !== undefined && tieOf(grant) === 'same_actor_chain_write'
   }
-  if (![first, ...rest].every(isChainWrite)) return null
+  if (![first, ...rest].every(isShown)) return null
   if (wire.kind === 'refused') return wire
   return { kind: 'chain_write_shown', grantExchangeIds: [first, ...rest], wire }
 }
@@ -406,11 +409,11 @@ const refusedReadHintOf = (r: RecordedRefusal): string =>
   `options \`observe\` (${r.actor} sending the refused read), \`params: { objectId, fieldPath }\` (the object, and its ` +
   "field holding the canary the probe discloses) and `witness: 'field_scope'`."
 
-/** The prober's own earlier write is no reason to start over: the reviewer weighs it beside the probe. */
+/** A write of `ChainWriteIntake` is no reason to start over: the reviewer weighs it beside the probe. */
 export function formatSameActorChainHint(grantExchangeId: string): string {
   return (
-    `The earlier write ${grantExchangeId} is a step of the prober's own chain and does not disqualify the round ` +
-    `${REVIEW_STANDING}: the reviewer is shown it beside the probe. Keep the setup as it is.`
+    `The earlier write ${grantExchangeId} does not disqualify the round ${REVIEW_STANDING}: ` +
+    'the reviewer is shown it beside the probe. Keep the setup and the controls as they are.'
   )
 }
 

@@ -2,7 +2,8 @@
  * The operations of the run's surface with a proof family still open, as one raw read of the ledger's records. Only a
  * confirmation, a refutation or, for access control, an effect sealed for the policy review settles (`isSettling`), and
  * only what its {@link SettledClaim} covers: a rejected header proof leaves access control open, and so does a round as one
- * persona while another one served `2xx` there has had none, or on one of several served ids sent together.
+ * persona while another one served `2xx` there has had none, or on one of several served ids sent together. A refuted input
+ * claim covers the one sink its oracle tried, so it closes nothing: the parameter is listed with that oracle (`testedBy`).
  * Nothing is ranked, clipped or gated (Harness Law 3), and no path is guessed: a source route is listed under its mounted
  * spellings, one row each, only on mounts the app named or its handler file's own routes show (`mountedSpellingsOf`).
  * A row is one `OperationVariantKey` of its operation: requests that sent another undeclared action, or served object ids in
@@ -15,6 +16,7 @@ import {
   carrierNamesOf,
   type AnonymousCarrierFootprint,
   type SurfaceAnswer,
+  type SurfaceDiscoverySource,
   type SurfaceOperationRecord,
   type SurfaceProof,
   type ProbedInput,
@@ -26,13 +28,7 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
 import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
-import {
-  type InputsLeft,
-  inputsLeftOf,
-  type ParamKnowledge,
-  type ParamFrontier,
-  type ProvedParam,
-} from './param-frontier.ts'
+import type { ParamKnowledge, ParamFrontier, ProvedParam } from './param-frontier.ts'
 import type { ParamName } from '../../protocol/param-name.ts'
 import {
   accessJudgeOf,
@@ -41,13 +37,7 @@ import {
   answeredFamiliesOf,
   sealsAccess,
 } from './access-settlement.ts'
-import {
-  type ActedBasis,
-  hasActed,
-  idCountOf,
-  isTellingRedirect,
-  rowBasisOf,
-} from './acted-basis.ts'
+import { type ActedBasis, hasActed, isTellingRedirect, rowBasisOf } from './acted-basis.ts'
 import { catchAllProjectionOf, showsRoute } from './catch-all-projection.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
@@ -66,25 +56,21 @@ import {
 
 /** The families every operation is asked: it stays open until each is settled. */
 const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
-/** The families only some answers ask ({@link answerFamiliesOf}). */
+/** The families only some operations are asked ({@link askedProofFamiliesOf}). */
 type AnswerFamily = 'cross_site' | 'protocol_state'
 export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | AnswerFamily
 
 /**
  * What one settling verdict answers on its operation:
- * - `operation`: its family's question, for every request there.
- * - `input`: the inputs its round tested (`probed`). The family closes only where a spec or schema declares its parameters, once every
- *   declared or observed input was tested; verdicts that name none stand together for one the host cannot name
- *   ({@link closesInputs}).
+ * - `operation`: its family's question, for every request there. In `input_execution` only a confirmation makes one.
  * - `object`: who may reach the served object its round `addressed`, for the persona and carriers of its `subject`. A
  *   request that sent several served ids is judged once each has a verdict of its own (`accessJudgeOf`).
  */
 export type SettledClaim =
   | {
       readonly scope: 'operation'
-      readonly family: Exclude<ProofFamily, 'authz' | 'input_execution'>
+      readonly family: Exclude<ProofFamily, 'authz'>
     }
-  | { readonly scope: 'input'; readonly family: 'input_execution'; readonly probed: ProbedInput }
   | {
       readonly scope: 'object'
       readonly family: 'authz'
@@ -182,7 +168,8 @@ function settledClaimsOf(family: ProofFamily, proof: SurfaceProof): readonly Set
   const { probedInput = { kind: 'unattributed' } } = proof
   if (family === 'authz')
     return [{ scope: 'object', family, subject: accessSubjectOf(proof), addressed: probedInput }]
-  if (family === 'input_execution') return [{ scope: 'input', family, probed: probedInput }]
+  // A refutation rules out its own oracle's sink: the same input may still reach another.
+  if (family === 'input_execution' && proof.verdict.kind !== 'confirmed') return []
   return [{ scope: 'operation', family }]
 }
 
@@ -224,19 +211,12 @@ function judgedVariantsOf(
   o: SurfaceOperationRecord | null,
   declaredBy: readonly SurfaceOperationRecord[],
   observedMounts: readonly string[],
-  arityOf: (elsewhere: readonly string[], tested: readonly ParamName[]) => InputArity,
 ): JudgedVariant[] {
   const variants = operationVariantsOf(o, declaredBy, (a, at) => hasActed(a, at, observedMounts))
-  const names = variants.flatMap(v => servedIdParamsOfVariant(v.key))
-  return variants.map(variant => {
-    const own = servedIdParamsOfVariant(variant.key)
-    const elsewhere = names.filter(name => !own.includes(name))
-    const operation = o?.identity.operation ?? null
-    const settled = settledCoverageOf(variant, operation, observedMounts, tested =>
-      arityOf(elsewhere, tested),
-    )
-    return { ...variant, settled }
-  })
+  return variants.map(variant => ({
+    ...variant,
+    settled: settledCoverageOf(variant, o, observedMounts),
+  }))
 }
 
 /**
@@ -247,9 +227,9 @@ export function testedInputsOf(
   o: SurfaceOperationRecord,
   observedMounts: readonly string[],
 ): readonly ParamName[] {
-  const [first = [], ...rest] = judgedVariantsOf(o, [o], observedMounts, () => ({
-    kind: 'open_or_schemaless',
-  })).map(v => v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param))
+  const [first = [], ...rest] = judgedVariantsOf(o, [o], observedMounts).map(v =>
+    v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param),
+  )
   return first.filter(({ plane, name }) =>
     rest.every(tested => tested.some(p => p.plane === plane && p.name === name)),
   )
@@ -263,74 +243,28 @@ interface SettledCoverage {
   readonly outstanding: readonly AskedProofFamily[]
   /** {@link OpenOperationRow.untriedProofFamilies}. */
   readonly untried: readonly AskedProofFamily[]
-  /** Each parameter a settling verdict tested, once per family that verdict answers. */
+  /** Each parameter a settling verdict tested and its oracle, once per family that verdict answers. */
   readonly provedParams: readonly ProvedParam[]
-}
-
-/**
- * What the run knows of an operation's inputs. `closed_schema`: a spec or schema declares its parameters, or that it takes
- * none (`ParamFrontier.contractOf`); `left` counts the inputs no verdict tested, and `pathIds` the ids of its path, which no
- * verdict names. `open_or_schemaless`: nothing declares any, only a page's form does, or a spec declares one the host could
- * not read, so the known names are no bound on the ones its handler reads.
- */
-type InputArity =
-  | { readonly kind: 'closed_schema'; readonly left: InputsLeft; readonly pathIds: number }
-  | { readonly kind: 'open_or_schemaless' }
-
-/** The arity `records` (every spelling of the operation at `template`) attest. */
-function inputArityOf(
-  records: readonly SurfaceOperationRecord[],
-  params: ParamFrontier,
-  template: string,
-  elsewhere: readonly string[],
-  tested: readonly ParamName[],
-): InputArity {
-  const contract = params.contractOf(records)
-  switch (contract.kind) {
-    case 'undeclared':
-    case 'ui_affordance':
-      return { kind: 'open_or_schemaless' }
-    case 'authoritative_schema': {
-      if (contract.read === 'partly_unread') return { kind: 'open_or_schemaless' }
-      const left = inputsLeftOf(records, elsewhere, tested)
-      return { kind: 'closed_schema', left, pathIds: idCountOf(template) }
-    }
-    default:
-      return assertNever(contract, 'ParamContract')
-  }
-}
-
-/**
- * Whether the settling verdicts behind `probes` leave no input there owed: never where nothing declares the inputs, nor
- * while a declared parameter has no verdict that names it. Rounds that name no input may all have tested the same one, so
- * however many settled, they cover a single id of the path or undeclared parameter, and only where it is the last one left.
- */
-function closesInputs(probes: readonly ProbedInput[], arity: InputArity): boolean {
-  if (arity.kind === 'open_or_schemaless') return false
-  const { left, pathIds } = arity
-  if (probes.length === 0 || left.kind === 'unread' || left.declared > 0) return false
-  return left.observed + pathIds <= (probes.some(p => p.kind === 'unattributed') ? 1 : 0)
 }
 
 /** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
 function settledCoverageOf(
   o: OperationVariant,
-  operation: SurfaceOperation | null,
+  record: SurfaceOperationRecord | null,
   observedMounts: readonly string[],
-  arityOf: (tested: readonly ParamName[]) => InputArity,
 ): SettledCoverage {
+  const operation = record?.identity.operation ?? null
   const settling = o.proofs.flatMap(proof =>
     answeredFamiliesOf(proof)
       .filter(family => isSettling(proof, family))
       .map(family => ({ proof, family })),
   )
   const claims = settling.flatMap(({ proof, family }) => settledClaimsOf(family, proof))
-  const provedParams = settling.flatMap(({ proof: { probedInput }, family }) =>
-    probedInput?.kind === 'params' ? probedInput.params.map(param => ({ param, family })) : [],
+  const provedParams = settling.flatMap(({ proof: { probedInput, oracle }, family }) =>
+    probedInput?.kind === 'params'
+      ? probedInput.params.map(param => ({ param, family, oracle }))
+      : [],
   )
-  const probes = claims.flatMap(c => (c.scope === 'input' ? [c.probed] : []))
-  const arity = arityOf(probes.flatMap(p => (p.kind === 'params' ? p.params : [])))
-  const isInputClosed = closesInputs(probes, arity)
   const isJudged = accessJudgeOf(
     claims.flatMap(c => (c.scope === 'object' ? [c] : [])),
     servedIdParamsOfVariant(o.key),
@@ -340,8 +274,6 @@ function settledCoverageOf(
     switch (c.scope) {
       case 'operation':
         return true
-      case 'input':
-        return isInputClosed
       case 'object':
         return isJudged(c.subject)
       default:
@@ -357,7 +289,10 @@ function settledCoverageOf(
   // owes the same verdict as an answer of `2xx`.
   const isAccessOwed =
     operation !== null && o.answers.some(a => hasActed(a, operation, observedMounts) && isOwed(a))
-  const asked = askedProofFamiliesOf({ answers: o.answers, operation, observedMounts })
+  const asked = askedProofFamiliesOf({
+    ...{ answers: o.answers, operation, observedMounts },
+    sources: record?.sources ?? [],
+  })
   const outstanding = asked.filter(
     family => !closed.has(family) || (family === 'authz' && isAccessOwed),
   )
@@ -421,21 +356,28 @@ function answerFamiliesOf(
   return [...credentialFamiliesOf(a, operation), ...(isCookieWrite ? ['cross_site' as const] : [])]
 }
 
-/** The families `answers` ask of their operation (`null`: nothing named or sent it), in one fixed order. */
+/**
+ * The families asked of an operation (`null`: nothing named or sent it), in one fixed order: what its `answers` ask, and
+ * `protocol_state` wherever the host itself signed in or refreshed a token (`auth_custody` in `sources`), whatever it
+ * answered since: a sign-in route that only bounced this run's requests still holds the credential's rules.
+ */
 export function askedProofFamiliesOf({
   answers,
+  sources,
   operation,
   observedMounts,
 }: {
   readonly answers: readonly SurfaceAnswer[]
+  readonly sources: readonly SurfaceDiscoverySource[]
   readonly operation: Pick<SurfaceOperation, 'method' | 'template'> | null
   readonly observedMounts: readonly string[]
 }): readonly AskedProofFamily[] {
-  const asked = new Set(
+  const asked = new Set<AnswerFamily>(
     operation === null ? [] : answers.flatMap(a => answerFamiliesOf(a, operation, observedMounts)),
   )
-  const byAnswer = (['cross_site', 'protocol_state'] as const).filter(f => asked.has(f))
-  return [...OPEN_ON_EVERY_OPERATION, ...byAnswer]
+  if (sources.includes('auth_custody')) asked.add('protocol_state')
+  const bySurface = (['cross_site', 'protocol_state'] as const).filter(f => asked.has(f))
+  return [...OPEN_ON_EVERY_OPERATION, ...bySurface]
 }
 
 function personaCoverageOf(
@@ -580,9 +522,7 @@ export function openOperationsOf(
     for (const { operation: at, record } of named) {
       const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
       const spelledBy = [...new Set([...declaredBy, ...(record === null ? [] : [record])])]
-      const variants = judgedVariantsOf(record, spelledBy, onOrigin, (elsewhere, tested) =>
-        inputArityOf(spelledBy, params, at.template, elsewhere, tested),
-      )
+      const variants = judgedVariantsOf(record, spelledBy, onOrigin)
       for (const variant of variants) {
         const knowledge = params.coverageOn(
           declaredBy,
@@ -631,7 +571,7 @@ export const owingOf = (
   family: AskedProofFamily,
 ): OpenOperationRow[] => rows.filter(r => r.outstandingProofFamilies.includes(family))
 
-/** Whether the row owes a family that only some answers ask ({@link answerFamiliesOf}). */
+/** Whether the row owes a family that only some operations are asked ({@link askedProofFamiliesOf}). */
 export const owesAnswerFamily = (r: OpenOperationRow): boolean =>
   r.outstandingProofFamilies.some(f => f === 'cross_site' || f === 'protocol_state')
 

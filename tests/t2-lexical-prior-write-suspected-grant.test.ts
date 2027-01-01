@@ -147,7 +147,7 @@ describe('TP: a cited write that only its words make a grant is shown, not dropp
         ...{ code: CITED, scope: 'principal_authority', events: [`PATCH ${path} -> 200`] },
         ...{ forkScope: [], causes: { kind: 'exchanges', ids: ['w'] } },
       }
-      assert.deepEqual(told, [{ ...pollution, exchangeIds: ['w'] }])
+      assert.deepEqual(told, [{ ...pollution, exchangeIds: ['w'], undecidedIds: [] }])
       // Every other reader still counts it as pollution.
       assert.deepEqual(statePollutionOf(s, NO_RUN_AUTHORITY), pollution)
     })
