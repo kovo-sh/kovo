@@ -39,6 +39,7 @@ const leadDoc: DefenseCaseDoc = {
   vaultMatch: 'none',
   credentialSignIn: 'none',
   mintedCredential: 'none',
+  gatedCredential: 'none',
   hostMints: [],
   suspectedGrants: [],
   authorityGain: 'none',

@@ -239,6 +239,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
   const premise = {
     operation: { kind: 'decoded', effect: 'read' },
     effectPlane: 'state',
+    gatedCredential: 'none',
     acquittalObligation: 'operation_grant',
     conflictingDenials: [],
   } as const

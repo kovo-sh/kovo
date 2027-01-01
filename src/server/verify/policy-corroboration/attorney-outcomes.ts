@@ -148,6 +148,7 @@ function abstainedReviewOf(reason: AbstainAssessment['reason'], detail: string):
     case 'fact_rejected':
     case 'no_restriction_span':
     case 'entity_unnamed':
+    case 'shipped_credential_unverified':
     case 'span_claim_mismatch':
     case 'span_claim_not_established':
     case 'span_claim_decode_failed':

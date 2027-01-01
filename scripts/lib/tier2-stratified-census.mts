@@ -230,6 +230,7 @@ function screenCasesOf(
         writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
         operation: { kind: 'decoded', effect: isWrite ? 'write' : 'read' },
         effectPlane: 'state',
+        gatedCredential: 'none',
         acquittalObligation: 'operation_grant',
         conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
       },

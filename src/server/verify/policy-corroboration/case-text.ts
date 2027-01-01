@@ -342,6 +342,17 @@ const mintedCredentialLines = (minted: DefenseCaseDoc['mintedCredential']): read
           : `  token payload (as the token states it, unverified): ${minted.tokenClaims}`,
       ]
 
+/** What the operation checked. Where the value comes from is the reviewer's question: the source alone can tell. */
+const gatedCredentialLines = (gated: DefenseCaseDoc['gatedCredential']): readonly string[] =>
+  gated === 'none'
+    ? []
+    : [
+        `gated credential (host-recorded): ${gated.probe} (probe) was served because of one value it presented in ${gated.carrier};`,
+        `  the same request was refused without it (${gated.withoutValue.status} in ${gated.withoutValue.exchangeId}) and with ` +
+          `another value in its place (${gated.withOtherValue.status} in ${gated.withOtherValue.exchangeId}).`,
+        '  The value is withheld here. It belongs to no persona of the test harness; read where the guard takes it from.',
+      ]
+
 type ReachedDoc = NonNullable<DefenseCaseDoc['mintedReach']>
 type ReachRefusal = ReachedDoc['refused']
 
@@ -503,6 +514,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...vaultMatchLines(doc.vaultMatch),
     ...credentialSignInLines(doc.credentialSignIn),
     ...mintedCredentialLines(doc.mintedCredential),
+    ...gatedCredentialLines(doc.gatedCredential),
     ...mintedReachLines(doc.mintedReach),
     ...authorityGainLines(doc.authorityGain),
     '',
