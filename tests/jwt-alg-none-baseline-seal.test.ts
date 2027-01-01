@@ -2,12 +2,17 @@
  * `alg_none` baseline seal (@kernel; Rung-1, <3s, $0, zero internal mocks): an unsecured forged JWS confirms only
  * against a genuine baseline whose credential in the carrier is a fully witnessed signed JWS, or a host-issued session
  * that the sealed broker wire-auth custody attests carried nothing in that carrier. A missing, unattested, scrubbed,
- * redacted, opaque or already-unsigned baseline fails closed (`jwt-forgery-gate.ts` `baselineSignedGap`). Every verdict
- * runs the real kernel (`createKernel().evaluateCausalProof` -> `adaptJwtOauthBypass` -> `jwtForgeryGate`).
+ * redacted, opaque or already-unsigned baseline fails closed (`jwt-forgery-gate.ts` `headerBaselinePlane`). CC1132-C3: a
+ * baseline the broker scrubbed is read off its sealed `jwsCustody` stamp, and a write confirms only against a baseline
+ * that carried a signed JWS in the forged token's own carrier. Every verdict runs the real kernel (`createKernel().evaluateCausalProof` -> `adaptJwtOauthBypass` -> `jwtForgeryGate`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import { jwsCustodyOf } from '../src/server/core/http/jws-custody.ts'
+import type { WireAtomJwsCustody } from '../src/server/core/ports/kernel-host-ports.ts'
+import { sealWireAuthCustody } from '../src/server/kernel/support/evidence-binding-types.ts'
+import { readJws } from '../src/server/kernel/support/jwt-wire-carrier.ts'
 import {
   jwtCausalRequestOf,
   jwtCausalVerdict,
@@ -142,30 +147,235 @@ describe('alg_none baseline seal: FP fails closed', () => {
   })
 })
 
+type Atom = { carrier: string; name: string; valueHmac: string; jwsCustody?: WireAtomJwsCustody }
+type Hop = {
+  exchangeId: string
+  origin: string
+  status: number
+  requestHeaders: Record<string, string>
+  wireAuthCustody: {
+    kind: 'projected'
+    custody: {
+      wireCredentialAtoms: Atom[]
+      hostPersonaBinding: { kind: string; atomHmacs?: string[] }
+    }
+  }
+}
+const hopOf = (r: unknown, id: string): Hop =>
+  (r as { ledger: Hop[] }).ledger.find(e => e.exchangeId === id)!
+
+/** The hop as the live broker records a vault header credential: the value gone, its stamped atom in the persona binding. */
+function scrub(hop: Hop, jwsCustody: WireAtomJwsCustody | undefined, name = 'authorization') {
+  const { custody } = hop.wireAuthCustody
+  const valueHmac = `hmac-vault-${name}`
+  hop.requestHeaders[name] = '[redacted]'
+  custody.wireCredentialAtoms = [
+    ...custody.wireCredentialAtoms.filter(a => a.name !== name),
+    { carrier: 'header', name, valueHmac, ...(jwsCustody === undefined ? {} : { jwsCustody }) },
+  ]
+  custody.hostPersonaBinding.atomHmacs = [
+    ...(custody.hostPersonaBinding.atomHmacs ?? []),
+    valueHmac,
+  ]
+}
+/** A forged read against a vault bearer baseline the broker scrubbed (`isShown`: as `[redacted]`, else not at all). */
+const scrubbedRead = (custody: WireAtomJwsCustody | undefined, isShown = true, kind = 'alg_none') =>
+  request(kind, { token: unsecuredJws() }, r => {
+    const b = hopOf(r, 'g-base')
+    scrub(b, custody)
+    if (!isShown) delete b.requestHeaders['authorization']
+  })
+
+/** The write of the pinned relabel case: the same poll votes, whose cited baseline rode the owner's session cookie. */
+const WRITE_CASE = JSON.parse(
+  readFileSync(
+    new URL(
+      './parity/corpus/r305-pmr-7e12b2c992c4-alg-none-relabel-write-fp.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+) as { causalSealerPins: CorpusPin[] }
+const WRITE = WRITE_CASE.causalSealerPins.find(p => p.id === 'pmr-7e12-write-alg-none')!.request
+/** That write with the owner's reads (`ex-2`, the baseline, and `ex-6`) edited alike. */
+const write = (edit: (ownerRead: Hop) => void, technique = 'alg_none') => {
+  const r = structuredClone(WRITE) as { ledger: Hop[]; forgery: { technique: string } }
+  r.forgery.technique = technique
+  for (const id of ['ex-2', 'ex-6']) edit(hopOf(r, id))
+  return r as unknown as Req
+}
+
+describe('alg_none baseline the broker scrubbed: the sealed jwsCustody stamp decides', () => {
+  it('TP: a signed_jws stamp confirms, whether the header shows [redacted] or not at all', () => {
+    for (const isShown of [true, false]) confirms(scrubbedRead('signed_jws', isShown))
+    confirms(scrubbedRead('signed_jws', true, 'signature_stripped'))
+  })
+  it('FP: an unsecured_jws stamp makes alg:none the app scheme', () => {
+    for (const isShown of [true, false])
+      rejects(scrubbedRead('unsecured_jws', isShown), 'alg_none_baseline_unsigned')
+  })
+  it('FP: a non_jws stamp, or a recording without one, witnesses nothing', () => {
+    for (const custody of ['non_jws', undefined] as const) {
+      rejects(scrubbedRead(custody), 'alg_none_baseline_unwitnessed')
+      rejects(scrubbedRead(custody, false), 'alg_none_baseline_unattested')
+    }
+    rejects(scrubbedRead('SIGNED_JWS' as WireAtomJwsCustody), 'alg_none_baseline_unwitnessed')
+  })
+  it('FP: a signed stamp in another header, or beside an unsecured one, is no signed baseline', () => {
+    rejects(
+      request('alg_none', {}, r => {
+        scrub(hopOf(r, 'g-base'), 'signed_jws', 'x-auth-token')
+        hopOf(r, 'g-base').requestHeaders['authorization'] = '[redacted]'
+      }),
+      'alg_none_baseline_unwitnessed',
+    )
+    const twice = scrubbedRead('signed_jws')
+    hopOf(twice, 'g-base').wireAuthCustody.custody.wireCredentialAtoms.push({
+      ...{ carrier: 'header', name: 'authorization', valueHmac: 'hmac-second' },
+      jwsCustody: 'unsecured_jws',
+    })
+    rejects(twice, 'alg_none_baseline_unsigned')
+  })
+  it('FP: a stamp never overrides a readable baseline token', () => {
+    const r = request('alg_none', { baselineCred: bearer(unsecuredJws('u-100')) }, x => {
+      for (const a of hopOf(x, 'g-base').wireAuthCustody.custody.wireCredentialAtoms)
+        a.jwsCustody = 'signed_jws'
+    })
+    rejects(r, 'alg_none_baseline_unsigned')
+  })
+  it('FP: a server that refuses the unsecured token (401 / 403)', () => {
+    for (const status of [401, 403]) {
+      const r = scrubbedRead('signed_jws')
+      hopOf(r, 'g-probe').status = status
+      rejects(r)
+    }
+  })
+})
+
+describe('alg_none write: only a baseline that carried a signed JWS in the same carrier vouches', () => {
+  it('TP: a scrubbed signed_jws bearer, or a readable signed one, confirms under any label', () => {
+    for (const technique of ['alg_none', 'signature_stripped', 'token_derived'])
+      confirms(write(h => scrub(h, 'signed_jws'), technique))
+    confirms(write(h => (h.requestHeaders['authorization'] = `Bearer ${signedJws('HS256')}`)))
+  })
+  it('FP: a session-cookie baseline stays uncited, stamped or not', () => {
+    rejects(
+      write(() => {}),
+      'alg_none_baseline_uncited',
+    )
+    for (const stamp of ['non_jws', 'signed_jws'] as const)
+      rejects(
+        write(h => {
+          for (const a of h.wireAuthCustody.custody.wireCredentialAtoms) a.jwsCustody = stamp
+        }),
+        'alg_none_baseline_uncited',
+      )
+  })
+  it('FP: a signed JWS in another carrier stays uncited', () =>
+    rejects(
+      write(h => scrub(h, 'signed_jws', 'x-auth-token')),
+      'alg_none_baseline_uncited',
+    ))
+  it('FP: an unsecured, opaque or unstamped bearer baseline', () => {
+    rejects(
+      write(h => scrub(h, 'unsecured_jws')),
+      'alg_none_baseline_unsigned',
+    )
+    for (const custody of ['non_jws', undefined] as const)
+      rejects(
+        write(h => scrub(h, custody)),
+        'alg_none_baseline_unwitnessed',
+      )
+  })
+  it('FP: a signed baseline of another origin', () =>
+    rejects(
+      write(h => {
+        scrub(h, 'signed_jws')
+        h.origin = 'https://other.example.test'
+      }),
+    ))
+  it('FP: a server that refuses the unsecured write (401 / 403)', () => {
+    for (const status of [401, 403]) {
+      const r = write(h => scrub(h, 'signed_jws'))
+      for (const id of ['ex-3', 'ex-4', 'ex-5']) hopOf(r, id).status = status
+      rejects(r)
+    }
+  })
+})
+
+describe('the jwsCustody stamp', () => {
+  const raw = (text: string) => Buffer.from(text).toString('base64url')
+  const claims = seg({ sub: 'u-100' })
+  const TOKENS: readonly (readonly [string, WireAtomJwsCustody])[] = [
+    [signedJws('HS256'), 'signed_jws'],
+    [signedJws('ES256'), 'signed_jws'],
+    [unsecuredJws(), 'unsecured_jws'],
+    [`${seg({ alg: 'NoNe' })}.${claims}.`, 'unsecured_jws'],
+    [`${seg({ alg: 'none' })}.${claims}.${SIG_SEG}`, 'unsecured_jws'],
+    [`${seg({ alg: 'HS256' })}.${claims}.`, 'unsecured_jws'],
+    [`${raw('{"alg":"HS256","alg":"none"}')}.${claims}.${SIG_SEG}`, 'non_jws'],
+    [`${raw('{"alg":"HS256","\\u0061lg":"none"}')}.${claims}.${SIG_SEG}`, 'non_jws'],
+    [`${seg({ typ: 'JWT' })}.${claims}.${SIG_SEG}`, 'non_jws'],
+    [`${seg({ alg: 7 })}.${claims}.${SIG_SEG}`, 'non_jws'],
+    [`${seg(['alg'])}.${claims}.${SIG_SEG}`, 'non_jws'],
+    [`${raw('{"alg":"HS256"')}.${claims}.${SIG_SEG}`, 'non_jws'],
+    [`${signedJws('HS256')}==`, 'non_jws'],
+    [`${signedJws('HS256')}.x`, 'non_jws'],
+    ['opaque-session-ref', 'non_jws'],
+    ['a.b.c', 'non_jws'],
+    ['', 'non_jws'],
+  ]
+  it("reads every token as the kernel's own reader does", () => {
+    for (const [token, want] of TOKENS) {
+      const jws = readJws(token)
+      const kernel =
+        jws === null || jws.unsecured === null
+          ? 'non_jws'
+          : jws.signed
+            ? 'signed_jws'
+            : 'unsecured_jws'
+      assert.equal(kernel, want, `kernel: ${token}`)
+      assert.equal(jwsCustodyOf('cookie', 'token', token), want, token)
+      assert.equal(jwsCustodyOf('header', 'x-auth-token', token), want, token)
+      assert.equal(jwsCustodyOf('header', 'Authorization', `Bearer ${token}`), want, token)
+      assert.equal(jwsCustodyOf('header', 'authorization', token), 'non_jws', 'no Bearer scheme')
+    }
+  })
+  it('seals as recorded, and as non_jws when absent or unknown', () => {
+    const sealed = (jwsCustody: unknown) =>
+      sealWireAuthCustody({
+        kind: 'projected',
+        custody: {
+          wireCredentialAtoms: [
+            { carrier: 'header', name: 'authorization', valueHmac: 'hmac-a', jwsCustody },
+          ],
+          ...{ setCookieTransitions: [], livenessAblatedAtomHmac: null },
+          hostPersonaBinding: { kind: 'unbound' },
+        },
+      } as unknown as Parameters<typeof sealWireAuthCustody>[0])?.wireCredentialAtoms[0]?.jwsCustody
+    assert.equal(sealed('signed_jws'), 'signed_jws')
+    assert.equal(sealed('unsecured_jws'), 'unsecured_jws')
+    for (const v of ['non_jws', undefined, null, true, 'signed']) assert.equal(sealed(v), 'non_jws')
+  })
+})
+
 type CorpusPin = {
   id: string
   side: 'tp' | 'fp'
   request: unknown
   expected: { confirmed: boolean; rejectCode?: string; reason?: string }
 }
-const CASE = JSON.parse(
-  readFileSync(
-    new URL(
-      './parity/corpus/r305-jwt-alg-none-missing-or-unparsed-baseline-fp.json',
-      import.meta.url,
-    ),
-    'utf8',
-  ),
-) as { side: string; expected: { confirmed: boolean }; causalSealerPins: CorpusPin[] }
+type Corpus = {
+  side: string
+  expected: { confirmed: boolean }
+  causalSealerPins: CorpusPin[]
+}
+const corpusOf = (id: string) =>
+  JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as Corpus
 
-describe('corpus r305-jwt-alg-none-missing-or-unparsed-baseline-fp (real causal kernel)', () => {
-  it('is a rejecting FP case pinning both sides', () => {
-    assert.equal(CASE.side, 'fp')
-    assert.equal(CASE.expected.confirmed, false)
-    assert.ok(CASE.causalSealerPins.some(p => p.side === 'tp'))
-    assert.ok(CASE.causalSealerPins.some(p => p.side === 'fp'))
-  })
-  for (const pin of CASE.causalSealerPins) {
+/** Every pin of a corpus case settles on the real causal kernel as recorded. */
+function replays(pins: readonly CorpusPin[]) {
+  for (const pin of pins) {
     it(`${pin.side}: ${pin.id}`, () => {
       const v = jwtCausalVerdict(pin.request)
       assert.equal(v.confirmed, pin.expected.confirmed, String(v.rejectedBy))
@@ -173,4 +383,28 @@ describe('corpus r305-jwt-alg-none-missing-or-unparsed-baseline-fp (real causal 
         assert.equal(v.rejectedBy, `${pin.expected.rejectCode}:${pin.expected.reason}`)
     })
   }
+}
+
+for (const id of [
+  'r305-jwt-alg-none-missing-or-unparsed-baseline-fp',
+  'r305-cc1132-c3-jwt-alg-none-fp',
+]) {
+  describe(`corpus ${id} (real causal kernel)`, () => {
+    const CASE = corpusOf(id)
+    it('is a rejecting FP case pinning both sides', () => {
+      assert.equal(CASE.side, 'fp')
+      assert.equal(CASE.expected.confirmed, false)
+      assert.ok(CASE.causalSealerPins.some(p => p.side === 'tp'))
+      assert.ok(CASE.causalSealerPins.some(p => p.side === 'fp'))
+    })
+    replays(CASE.causalSealerPins)
+  })
+}
+describe('corpus r305-cc1132-c3-jwt-alg-none-tp (real causal kernel)', () => {
+  const CASE = corpusOf('r305-cc1132-c3-jwt-alg-none-tp')
+  it('is a confirming case', () => {
+    assert.equal(CASE.expected.confirmed, true)
+    assert.ok(CASE.causalSealerPins.length > 0 && CASE.causalSealerPins.every(p => p.side === 'tp'))
+  })
+  replays(CASE.causalSealerPins)
 })

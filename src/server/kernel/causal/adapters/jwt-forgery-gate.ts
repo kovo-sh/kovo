@@ -167,40 +167,61 @@ function atomInCarrier(c: HeaderJwtCarrier, carrier: string, name: string): bool
   }
 }
 
+/** What the genuine baseline's carrier plane shows: a signed JWS, no credential there at all, or why neither is witnessed. */
+type BaselinePlane =
+  | { readonly kind: 'signed' }
+  | { readonly kind: 'none_carried' }
+  | { readonly kind: 'gap'; readonly reason: string }
+
+const planeGap = (reason: string): BaselinePlane => ({ kind: 'gap', reason })
+
+/** The host's whole-value header scrub (`redactHeaders`): only the sealed custody atom still says what rode there. */
+const SCRUBBED_VALUE = '[redacted]'
+
 /**
  * `alg_none` forges only against a genuine baseline whose own credential in the carrier is a signed JWS (legacy
  * `witnessesKind`: `!b || isSigned(b)`), so the baseline's carrier plane must be fully witnessed (fail closed):
- *  - every baseline credential header in the carrier's position reads one compact JWS, and every such JWS is signed
- *    (an unsigned one makes `alg: none` the app's own scheme; a redacted, opaque or ambiguous one witnesses nothing);
- *  - a baseline that carried no credential there (a host-issued session) confirms only when the sealed broker
- *    wire-auth custody attests it: unattested custody, or a custody atom in the carrier whose header the sealed plane
- *    no longer shows (scrubbed), may hide an unsigned genuine token.
+ *  - every readable baseline credential header in the carrier's position reads one compact JWS, and every such JWS is
+ *    signed (an unsigned one makes `alg: none` the app's own scheme; an opaque or ambiguous one witnesses nothing);
+ *  - a credential the broker scrubbed (`[redacted]`, or an atom whose header the recorded plane never shows) is read off
+ *    the `jwsCustody` stamp of every sealed atom in the same carrier: all `signed_jws` is a signed baseline, any
+ *    `unsecured_jws` an unsigned one, and `non_jws` (an older recording too) witnesses nothing;
+ *  - a baseline that carried no credential there (a host-issued session) counts only when the sealed broker wire-auth
+ *    custody attests it.
  */
-function headerBaselineSignedGap(c: HeaderJwtCarrier, baseline: CustodyArm): string | null {
+function headerBaselinePlane(c: HeaderJwtCarrier, baseline: CustodyArm): BaselinePlane {
   const want = carrierLine(c, '')[0]
-  const carried = credentialHeaderEntries(baseline.fact)
+  const values = credentialHeaderEntries(baseline.fact)
     .filter(([name]) => want !== '' && name.trim().toLowerCase() === want)
-    .map(([, value]) => carriedToken(c, value))
+    .map(([, value]) => value)
+  const readable = values.filter(v => v.trim() !== SCRUBBED_VALUE)
+  const isScrubbed = readable.length < values.length
   const tokens: string[] = []
-  for (const t of carried) {
-    if (t.kind === 'ambiguous') return 'alg_none_baseline_unwitnessed'
+  for (const t of readable.map(v => carriedToken(c, v))) {
+    if (t.kind === 'ambiguous') return planeGap('alg_none_baseline_unwitnessed')
     if (t.kind === 'token') tokens.push(t.token)
   }
   const jws = tokens.map(readJws)
-  if (jws.some(j => j !== null && !j.signed)) return 'alg_none_baseline_unsigned'
-  if (jws.some(j => j === null)) return 'alg_none_baseline_unwitnessed'
-  if (jws.length > 0) return null
+  if (jws.some(j => j !== null && !j.signed)) return planeGap('alg_none_baseline_unsigned')
+  if (jws.some(j => j === null)) return planeGap('alg_none_baseline_unwitnessed')
+  if (jws.length > 0 && !isScrubbed) return { kind: 'signed' }
+  const unread = planeGap(
+    isScrubbed ? 'alg_none_baseline_unwitnessed' : 'alg_none_baseline_unattested',
+  )
   const custody = baseline.fact.wireAuthCustody
-  const atoms: unknown = custody === null ? null : custody.wireCredentialAtoms
-  if (!Array.isArray(atoms)) return 'alg_none_baseline_unattested'
-  const inCarrier = (atoms as readonly unknown[]).some(a => {
-    if (typeof a !== 'object' || a === null) return true // a malformed sealed atom witnesses nothing: fail closed
-    const { carrier, name } = a as { readonly carrier?: unknown; readonly name?: unknown }
-    return (
-      typeof carrier !== 'string' || typeof name !== 'string' || atomInCarrier(c, carrier, name)
-    )
-  })
-  return inCarrier ? 'alg_none_baseline_unattested' : null
+  if (custody === null) return unread
+  const atoms = custody.wireCredentialAtoms.filter(a => atomInCarrier(c, a.carrier, a.name))
+  if (atoms.some(a => a.jwsCustody === 'unsecured_jws'))
+    return planeGap('alg_none_baseline_unsigned')
+  // A scrubbed `Cookie` line names no cookie, so an atom-free one carried none of this name; any other scrubbed header
+  // is the carrier itself and must have its atom.
+  if (atoms.length === 0)
+    return isScrubbed && c.kind !== 'cookie' ? unread : { kind: 'none_carried' }
+  // The `authorization` stamp is read behind `Bearer `: it says nothing of a bare token in that header.
+  const isCarrierStamp = c.kind !== 'custom_header' || want !== 'authorization'
+  return isCarrierStamp && atoms.every(a => a.jwsCustody === 'signed_jws')
+    ? { kind: 'signed' }
+    : unread
 }
 
 /**
@@ -208,18 +229,21 @@ function headerBaselineSignedGap(c: HeaderJwtCarrier, baseline: CustodyArm): str
  * slot is observed absent), and the baseline's `Authorization` plane and every JWS it carries in any other credential
  * header are held to the header rule too: the app's own unsecured scheme may ride there instead.
  */
-function slotBaselineSignedGap(
+function slotBaselinePlane(
   p: FactEvidenceProjection,
   c: RequestSlotCarrier,
   baseline: CustodyArm,
-): string | null {
+): BaselinePlane {
   const own = readRequestSlot(c, slotRequestOf(p, baseline))
-  if (own.kind === 'ambiguous') return 'alg_none_baseline_unwitnessed'
+  if (own.kind === 'ambiguous') return planeGap('alg_none_baseline_unwitnessed')
   const slot = own.kind === 'token' ? readJws(own.token) : null
-  if (own.kind === 'token' && slot === null) return 'alg_none_baseline_unwitnessed'
+  if (own.kind === 'token' && slot === null) return planeGap('alg_none_baseline_unwitnessed')
   const headers = credentialHeaderEntries(baseline.fact).flatMap(([, v]) => jwsIn(v).map(readJws))
-  if ([slot, ...headers].some(j => j !== null && !j.signed)) return 'alg_none_baseline_unsigned'
-  return headerBaselineSignedGap({ kind: 'authorization_bearer' }, baseline)
+  if ([slot, ...headers].some(j => j !== null && !j.signed))
+    return planeGap('alg_none_baseline_unsigned')
+  const bearer = headerBaselinePlane({ kind: 'authorization_bearer' }, baseline)
+  if (bearer.kind === 'gap') return bearer
+  return slot === null ? { kind: 'none_carried' } : { kind: 'signed' }
 }
 
 /**
@@ -234,14 +258,17 @@ export type ForgedJws =
 const BASELINE_UNCITED = 'alg_none_baseline_uncited'
 
 /**
- * The one constructor of {@link ForgedJws}, or the named gap of a token that is no forgery witness. `baseline` is a read's
- * own (`null`: a write, whose baseline is another request and says nothing about the probed route's token scheme).
+ * The one constructor of {@link ForgedJws}, or the named gap of a token that is no forgery witness. A read's baseline is
+ * the probe's own request, so one that carried no credential in the carrier still vouches for the route. A write's
+ * (`isWrite`) is another request: it says how the app's tokens are signed only when it carried a signed JWS in the very
+ * same carrier (`baselineGenuine` holds it to the probe's origin). A session cookie says nothing: uncited.
  */
 function forgedJwsOf(
   p: FactEvidenceProjection,
   token: string,
   carrier: JwtWireCarrier,
   baseline: CustodyArm | null,
+  isWrite: boolean,
 ): ForgedJws | string {
   const jws = readJws(token)
   // Not a compact JWS, or a non-canonical segment (`unsecured: null`): a re-spelled served token witnesses nothing.
@@ -249,10 +276,19 @@ function forgedJwsOf(
   if (!jws.unsecured) return { kind: 'signed' }
   if (!token.endsWith('.')) return 'tamper_kind_unwitnessed'
   if (baseline === null) return BASELINE_UNCITED
-  const gap = isRequestSlot(carrier)
-    ? slotBaselineSignedGap(p, carrier, baseline)
-    : headerBaselineSignedGap(carrier, baseline)
-  return gap ?? { kind: 'unsecured', signedBaseline: baseline }
+  const plane = isRequestSlot(carrier)
+    ? slotBaselinePlane(p, carrier, baseline)
+    : headerBaselinePlane(carrier, baseline)
+  switch (plane.kind) {
+    case 'gap':
+      return plane.reason
+    case 'none_carried':
+      return isWrite ? BASELINE_UNCITED : { kind: 'unsecured', signedBaseline: baseline }
+    case 'signed':
+      return { kind: 'unsecured', signedBaseline: baseline }
+    default:
+      return assertNever(plane)
+  }
 }
 
 /** The narrower JOSE shape a recorded label claimed (`null`: the token shows it, or the label claims nothing). */
@@ -401,7 +437,7 @@ export function jwtForgeryGate(
   p: FactEvidenceProjection,
   g: JwtForgeryGateInput,
 ): CausalAdapterFail | null {
-  const forged = forgedJwsOf(p, g.forgery.token, g.carrier, g.withheld === null ? null : g.baseline)
+  const forged = forgedJwsOf(p, g.forgery.token, g.carrier, g.baseline, g.withheld === null)
   const gap = forgeryControlGap(p, g, forged)
   if (gap !== null) return gap
   if (!baselineGenuine(p, g.baseline, g.probe)) return miss('baseline_not_genuine')
@@ -417,7 +453,7 @@ export function unbaselinedForgeryMiss(
   p: FactEvidenceProjection,
   g: Omit<JwtForgeryGateInput, 'baseline'>,
 ): CausalAdapterFail {
-  const forged = forgedJwsOf(p, g.forgery.token, g.carrier, null)
+  const forged = forgedJwsOf(p, g.forgery.token, g.carrier, null, g.withheld === null)
   return (
     forgeryControlGap(p, g, forged) ??
     uncited(typeof forged === 'string' ? forged : 'baseline_uncited')
