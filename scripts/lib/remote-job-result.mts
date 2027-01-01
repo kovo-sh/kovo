@@ -59,16 +59,15 @@ const On = events({
 })
 type Found = Extract<AnyOf<typeof On>, { kind: 'Found' }>
 const IN_USE = 'this process is at work on it'
-type No = typeof IN_USE | Exclude<keyof typeof Owner, 'say' | 'Gone' | 'Self'>
 
 const found = (_: unknown, { owner }: Found) =>
-  owner === 'Gone' || owner === 'Self' ? Use.Collecting() : owner
+  owner === 'Gone' || owner === 'Self' ? Use.Collecting() : Owner.say(owner)
 const inUse = {
   work: nothing,
   on: { Launched: IN_USE, Found: IN_USE, Ended: () => Use.None() },
 } as const
 const uses = keep(
-  liveMachine<typeof Use, typeof On, No, object>(Use, On, {
+  liveMachine<typeof Use, typeof On, string, object>(Use, On, {
     None: { work: nothing, on: { Launched: () => Use.Pulling(), Found: found, Ended: ignore } },
     Pulling: inUse,
     Collecting: inUse,
@@ -152,16 +151,20 @@ export async function collectResults(
   const rows = res.code === 0 ? parseRemoteResultList(res.stdout) : null
   if (rows === null) return err(res.error ?? 'ssh_result_list_failed')
   for (const { remoteTmp, text } of rows) {
+    const leave = (why: string) =>
+      io.say(`[pool-scheduler] REMOTE_RESULT_LEFT ${io.host}:${remoteTmp} (${why})`)
     const read = tryResult(() => readResult(remoteTmp, text), String)
     if (isErr(read)) {
-      io.say(
-        `[pool-scheduler] REMOTE_RESULT_UNREADABLE ${io.host}:${remoteTmp} left alone: ${read.error}`,
-      )
+      leave(`its note is unreadable: ${read.error}`)
       continue
     }
     const result = read.value
-    if (result.repoDir !== io.repoDir) continue
-    if (isErr(uses.send(result.runId, On.Found({ owner: result.owner })))) continue
+    if (result.repoDir !== io.repoDir) continue // what is this repository's, its own jobs collect
+    const taken = uses.send(result.runId, On.Found({ owner: result.owner }))
+    if (isErr(taken)) {
+      leave(taken.error)
+      continue
+    }
     try {
       await bringHome(io, result)
     } finally {

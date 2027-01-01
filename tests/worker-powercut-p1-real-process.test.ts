@@ -6,7 +6,7 @@
  *   - G6: the remote preflight starts the detached GC, which removes provably dead `kovo-remote-*` dirs (prior boot,
  *     dead owner, pre-record dirs older than the boot) with their git worktrees and keeps live / young / held /
  *     stranded / in-use ones;
- *   - G7: a result stranded by a failed pull-back (REMOTE_BUNDLE_KEPT, exit 76) stays on the node and is fetched by the next
+ *   - G7: a result stranded by a failed pull-back (REMOTE_BUNDLE_KEPT, exit 76) stays there and is fetched by the next
  *     job's preflight on that node;
  *     re-dispatched stream continues from the recovered commits, and one planned on another base never drops them;
  *   - G8: a result kept by a failed out-bundle step (REMOTE_JOB_KEPT) carries the `out.kept` marker, and the next

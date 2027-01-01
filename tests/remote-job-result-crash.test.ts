@@ -189,7 +189,7 @@ describe('a stop between two writes', { concurrency: 4 }, () => {
     assert.deepEqual(s.bundles(), [])
     const next = await s.run('true')
     assert.equal(next.status, 0, next.stderr)
-    assert.doesNotMatch(next.stderr, /REMOTE_BUNDLE_RECOVERED|REMOTE_RESULT_UNREADABLE/)
+    assert.doesNotMatch(next.stderr, /REMOTE_BUNDLE_RECOVERED|REMOTE_RESULT_LEFT/)
     assert.deepEqual(s.files(), ['run-1'])
   })
 
@@ -234,7 +234,7 @@ const LEFT_ALONE: Record<string, (dir: string) => void> = {
   'it belongs to another checkout': edit(n => ({ ...n, repoDir: '/elsewhere' })),
   'its note is torn': dir => writeFileSync(join(dir, 'out.json'), '{"pid":1,"own'),
   'its note is empty': dir => writeFileSync(join(dir, 'out.json'), ''),
-  'it is from before out.json': dir => rmSync(join(dir, 'out.json')),
+  'nothing says whose it is': dir => rmSync(join(dir, 'out.json')),
 }
 
 describe('a result that is not ours to take', { concurrency: 4 }, () => {
@@ -247,8 +247,9 @@ describe('a result that is not ours to take', { concurrency: 4 }, () => {
       assert.equal(next.status, 0, next.stderr)
       assert.deepEqual(s.bundles(), [join(dir, 'out.bundle')])
       assert.equal(s.hasBranch(), false)
-      const said = /REMOTE_RESULT_UNREADABLE/.test(next.stderr)
-      assert.equal(said, why.startsWith('its note'), next.stderr)
+      // One line says why, except where nothing of ours is involved.
+      const silent = why === 'it belongs to another checkout' || why === 'nothing says whose it is'
+      assert.equal(/REMOTE_RESULT_LEFT \S+ \(its? /.test(next.stderr), !silent, next.stderr)
     })
 
   it('a process that dispatches many jobs collects what its own earlier job left; others wait for it', async t => {
