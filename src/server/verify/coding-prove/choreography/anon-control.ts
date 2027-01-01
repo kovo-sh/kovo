@@ -381,15 +381,18 @@ async function sendMadeUpTwin(
   const unobserved = (reason: string): void => noteUnobservedTwin(core, state, probe, reason)
   const lane = madeUpTwinLaneOf(core, probe)
   if (lane === null) return unobserved(SESSION_ENDED)
-  const ask: VisitorAsk = async (path, on) => {
+  const ask: VisitorAsk = async request => {
     let reason = 'send_failed'
     const exchange = await sendCounted(
       core,
       () => {
-        const url = `${probe.origin}${path}`
-        if (path !== probe.pathAndQuery) return send({ method: 'GET', url, headers: {} }, on)
+        if (request.kind === 'start_page') {
+          const url = `${probe.origin}${request.path}`
+          return send({ method: 'GET', url, headers: {} }, 'guest')
+        }
+        const url = `${probe.origin}${probe.pathAndQuery}`
         const { headers } = probeAnonReplayHeaders(core, probe)
-        return send({ method: probe.method.toUpperCase(), url, headers }, on)
+        return send({ method: probe.method.toUpperCase(), url, headers }, request.lane)
       },
       err => {
         if (err instanceof ProveHttpTransportError) reason = err.reasonCode
@@ -397,7 +400,7 @@ async function sendMadeUpTwin(
     )
     return exchange === null ? { kind: 'failed', reason } : { kind: 'answered', exchange }
   }
-  const made = await ask(probe.pathAndQuery, lane)
+  const made = await ask({ kind: 'probe', lane })
   if (made.kind === 'failed') return unobserved(made.reason)
   const twin = made.exchange
   markStandIn(state, twin, 'made_up')

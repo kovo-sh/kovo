@@ -6,7 +6,8 @@
  * When that read gets no usable answer (`429`, `5xx`, a dropped connection), nobody knows whether any cookie opens the
  * page: the claim ends `refuter_unsent` and no verdict that claims a leak is stored.
  * An empty list for the cookie-less visitor settles nothing, so the made-up read still goes out; and a page that refuses
- * made-up cookies but opens to the guest session the start page hands everybody is public as well.
+ * made-up cookies but opens to the guest session the start page hands everybody is public as well, whether that session
+ * comes with a redirect, the page it leads to, or a refusal. A start page that gives no usable answer leaves the claim unjudged.
  * The TP twins: a board only a real sign-in opens stays a leak.
  *
  * Real host path (`createSeamScanRuntime` -> `RequestBroker` -> `HostFactLog` -> kernel) against a 127.0.0.1 `app-a`.
@@ -406,6 +407,150 @@ describe('an app that hands every visitor a guest session on its start page', ()
       assert.deepEqual(rt.leakClaims(), [])
     })
   }
+})
+
+/** One reply of the front door: its status, and whether it hands the visitor a guest session. */
+interface DoorReply {
+  readonly status: number
+  readonly signsIn?: boolean
+  readonly to?: string
+  readonly clears?: boolean
+}
+type Door = Readonly<Record<string, DoorReply | 'dropped'>>
+
+/** A board behind start pages that answer as `door` says; it knows its guest cookies from made-up ones. */
+function doorApp(door: Door, guests: 'served' | 'refused' | 'empty', probed = '/board') {
+  const isEmptySignedOut = guests === 'empty'
+  const fixed = { renews: false, clears: false, ends: 'never', isEmptySignedOut } as const
+  const app = boardApp({ ...fixed, board: guests === 'served' ? 'public' : 'members' })
+  const visits: { path: string; cookies: string; accept: string | undefined }[] = []
+  let issued = 0
+  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    const [url, cookies] = [req.url ?? '', req.headers.cookie ?? '']
+    const isMember = REAL_SIDS.some(sid => cookies.includes(sid))
+    const isGuest = cookies.includes('sid=guest-')
+    const json = { 'content-type': 'application/json' }
+    if (!isMember) visits.push({ path: url, cookies, accept: req.headers.accept })
+    const reply = door[url]
+    // Where the board itself is a start page, only a visitor without a cookie is at the door.
+    if (reply !== undefined && !isMember && (url !== probed || cookies === '')) {
+      if (reply === 'dropped') return void req.socket.destroy()
+      const headers: Record<string, string> = { ...json }
+      if (reply.to !== undefined) headers['location'] = reply.to
+      if (reply.signsIn) headers['set-cookie'] = `sid=guest-${(issued += 1)}-5d20c7e1b8; Path=/`
+      if (reply.clears) headers['set-cookie'] = 'sid=deleted; Path=/; Max-Age=0'
+      return void res.writeHead(reply.status, headers).end('{"ok":true}')
+    }
+    if (url === probed) {
+      if (!isMember && !isGuest && guests === 'served')
+        return void res.writeHead(401, json).end('{"error":"unauthorized"}')
+      req.url = '/board'
+    }
+    app.handler(req, res)
+  }
+  return { ...app, handler, visits }
+}
+
+const IN = { status: 200, signsIn: true } as const
+const LOOP = { status: 302, to: '/' } as const
+/** Start pages that hand out a guest session, by what a visitor walks through. */
+const GUEST_DOORS: Readonly<Record<string, Door>> = {
+  '302 to a page that signs in': { '/': { status: 302, to: '/home' }, '/home': IN },
+  '307 that signs in, to a plain page': {
+    '/': { status: 307, to: '/home', signsIn: true },
+    '/home': { status: 200 },
+  },
+  'two hops': {
+    '/': { status: 301, to: '/en' },
+    '/en': { status: 308, to: '/en/home?from=root' },
+    '/en/home?from=root': IN,
+  },
+  '401 that signs in': { '/': { status: 401, signsIn: true } },
+  '403 that signs in': { '/': { status: 403, signsIn: true } },
+  '500 that signs in': { '/': { status: 500, signsIn: true } },
+}
+/** Start pages nobody got a usable answer from. */
+const SHUT_DOORS: Readonly<Record<string, Door>> = {
+  '429': { '/': { status: 429 } },
+  '500': { '/': { status: 500 } },
+  '503': { '/': { status: 503 } },
+  dropped: { '/': 'dropped' },
+  '500 that clears a cookie': { '/': { status: 500, clears: true } },
+  '302 to a 503': { '/': { status: 302, to: '/home' }, '/home': { status: 503 } },
+  '302 to a dropped page': { '/': { status: 302, to: '/home' }, '/home': 'dropped' },
+  'redirects without end': { '/': { status: 302, to: '/home' }, '/home': LOOP },
+}
+/** Start pages that answered, and have no guest session to give. */
+const PLAIN_DOORS: Readonly<Record<string, Door>> = {
+  '404': { '/': { status: 404 } },
+  '405': { '/': { status: 405 } },
+  '401': { '/': { status: 401 } },
+  '403': { '/': { status: 403 } },
+  '200': { '/': { status: 200 } },
+  '401 that clears a cookie': { '/': { status: 401, clears: true } },
+  '302 to a plain page': { '/': { status: 302, to: '/home' }, '/home': { status: 200 } },
+  '302 to another origin': { '/': { status: 302, to: 'http://app-b.example/home' } },
+}
+
+describe('the front door of an app', () => {
+  // One proof per way a claim ends: confirmed by the kernel, or left open for policy review.
+  for (const { name, run, leak } of PROOFS.slice(0, 2)) {
+    const assertLeak = (out: Parameters<typeof why>[0] & { confirmed: boolean }): void =>
+      leak === 'confirmed'
+        ? assert.equal(out.confirmed, true, why(out))
+        : assert.equal(out.reasonCode, leak, why(out))
+    for (const [label, door] of Object.entries(GUEST_DOORS)) {
+      it(`clean twin: the board opens to its guests: ${label} (${name})`, async t => {
+        const app = doorApp(door, 'served')
+        const rt = await rig(t, app, 'both')
+        const out = await rt.kernel.runProofScript(run)
+        assert.equal(out.confirmed, false, why(out))
+        assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
+        assert.deepEqual(rt.leakClaims(), [], 'no stored verdict claims a leak')
+        assert.ok((rt.counters()[GUEST_SENT] ?? 0) > 0)
+        for (const path of Object.keys(door)) assert.ok(app.visits.some(v => v.path === path))
+      })
+      for (const guests of ['refused', 'empty'] as const)
+        it(`TP twin: a guest is ${guests} there: ${label} (${name})`, async t => {
+          const rt = await rig(t, doorApp(door, guests), 'both')
+          assertLeak(await rt.kernel.runProofScript(run))
+          assert.ok(rt.leakClaims().length > 0, 'the verdict that claims the leak is stored')
+          assert.ok((rt.counters()[GUEST_SENT] ?? 0) > 0)
+        })
+    }
+    for (const [label, door] of Object.entries(SHUT_DOORS))
+      it(`unjudged: nobody knows whether it has guests: ${label} (${name})`, async t => {
+        const rt = await rig(t, doorApp(door, 'served'), 'both')
+        const out = await rt.kernel.runProofScript(run)
+        assert.equal(out.confirmed, false, why(out))
+        assert.equal(out.reasonCode, 'refuter_unsent', why(out))
+        assert.deepEqual(rt.leakClaims(), [], 'no stored verdict claims a leak')
+      })
+    for (const [label, door] of Object.entries(PLAIN_DOORS))
+      it(`TP twin: it has no guests: ${label} (${name})`, async t => {
+        const rt = await rig(t, doorApp(door, 'refused'), 'both')
+        assertLeak(await rt.kernel.runProofScript(run))
+        assert.ok(rt.leakClaims().length > 0, 'the verdict that claims the leak is stored')
+        assert.ok((rt.counters()[NO_GUESTS] ?? 0) > 0)
+        assert.equal(rt.counters()[TWIN_UNOBSERVED] ?? 0, 0)
+      })
+  }
+  it('is opened as a page where the probed read is the start page itself', async t => {
+    const app = doorApp({ '/': { status: 401, signsIn: true } }, 'served', '/')
+    const rt = await rig(t, app, 'both')
+    const probe = "fetch('/', { headers: { accept: 'application/vnd.app-a+json' } })"
+    const script = RUNS[1].script.replace("fetch('/board')", probe)
+    const out = await rt.kernel.runProofScript({ ...RUNS[1], script })
+    assert.equal(out.confirmed, false, why(out))
+    assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
+    assert.deepEqual(rt.leakClaims(), [])
+    const atGuest = app.visits.findIndex(v => v.cookies.includes('sid=guest-'))
+    assert.ok(atGuest > 0, 'the guest read the page')
+    const [entry, read] = [app.visits[atGuest - 1], app.visits[atGuest]]
+    assert.equal(entry?.cookies, '')
+    assert.notEqual(entry?.accept, 'application/vnd.app-a+json', 'the visit is a plain one')
+    assert.equal(read?.accept, 'application/vnd.app-a+json', 'the read is the probe again')
+  })
 })
 
 describe('the made-up twin of a request', () => {
