@@ -31,11 +31,16 @@ import type {
   LabCopyRequest,
   LabName,
 } from '../../../domain/lab-copies.ts'
+import { err, isErr, isOk, ok } from '../../core/fx/result.ts'
 import { independentBootOf } from '../../core/ports/fork-entropy.ts'
 import type { ForkNeed } from '../../core/ports/fork-entropy.ts'
 import { labCopyForkId } from '../../core/ports/universe-dial.ts'
 import { resolveAndValidateHost } from '../../boundary/egress/gateway-address.ts'
+import { keep } from '../../interlock/memory.ts'
 import { closeForwarderBounded } from '../sandbox/container-supervisor-reaper.ts'
+import { Copies, CopiesFailure, copiesOfRun, No, On } from './lab-copies-machine.ts'
+import type { CopiesTools, RunCopies } from './lab-copies-machine.ts'
+import { giveAllBack } from './lab-machine.ts'
 import { differingRead, isComingUp, readAnswers } from './lab-copy-answers.ts'
 import type { AppAddress, AppAnswers } from './lab-copy-answers.ts'
 import { askLabCopyGate, LabCopyGateAway } from './lab-copy-gate-client.ts'
@@ -574,7 +579,7 @@ class FrozenLab {
 const WITHOUT_COPIES = noLabForkPort()
 
 /** The copies of one run's lab: the freeze in use, and the teardown of those before it. */
-class RunLabCopies {
+class RunLabCopies implements RunCopies {
   readonly #runId: string
   readonly #at: InstalledLab
   readonly #appWaitMs: number
@@ -584,8 +589,6 @@ class RunLabCopies {
   readonly #faults: unknown[] = []
   #now: FrozenLab
   #hadCopies = false
-  /** The run holds nothing at the gate any more. */
-  leaving = false
   /** What a prewarm keeps a copy ready for. */
   #standby: AbortSignal = AbortSignal.abort()
 
@@ -618,7 +621,6 @@ class RunLabCopies {
 
   /** The freeze to ask now: a new one once the gate forgot the last. */
   #current(): FrozenLab {
-    this.leaving = false
     const last = this.#now
     if (!last.lost || last.over !== null) return last
     const ended = last.pool.disposeRun(this.#runId)
@@ -669,18 +671,14 @@ class RunLabCopies {
     return forkRefusal(refusal.reason, at.refusal)
   }
 
-  /** `othersOnLab`: whether another run uses the lab. Else nothing of it may be left at the gate. */
-  async dispose(othersOnLab: () => boolean): Promise<void> {
-    const settled = await Promise.allSettled([this.#now.pool.disposeRun(this.#runId)])
+  async giveBack(): Promise<readonly unknown[]> {
+    const [end] = await Promise.allSettled([this.#now.pool.disposeRun(this.#runId)])
     while (this.#ending.size > 0) await Promise.all([...this.#ending])
-    this.leaving = true
-    if (!othersOnLab()) settled.push(...(await Promise.allSettled([this.#now.sweep()])))
-    const failures = [
-      ...this.#faults.splice(0),
-      ...settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : [])),
-    ]
-    if (failures.length > 0)
-      throw new AggregateError(failures, `lab copies of run ${this.#runId} were not all given back`)
+    return [...this.#faults.splice(0), ...(end.status === 'rejected' ? [end.reason] : [])]
+  }
+
+  sweep(): Promise<void> {
+    return this.#now.sweep()
   }
 }
 
@@ -690,7 +688,14 @@ export class InstalledLabCopies {
   readonly #appWaitMs: number
   readonly #ledger: LabCopyLedger
   readonly #stateDir: string
-  readonly #runs = new Map<string, RunLabCopies>()
+  readonly #runs = keep(copiesOfRun, {
+    born: Copies.None(),
+    together: () => {},
+    tools: { leave: (...left) => this.#leave(...left) } satisfies CopiesTools,
+    crashed: (runId, error) => {
+      console.error(`[lab] run ${runId}: a bug in giving back its private copies`, error)
+    },
+  })
 
   /** `stateDir`: where the server writes down what it holds at a gate, and has the rows of a copy while a proof asks for them. */
   constructor(appWaitMs: number, stateDir: string) {
@@ -699,33 +704,53 @@ export class InstalledLabCopies {
     this.#ledger = new LabCopyLedger(stateDir)
   }
 
-  /** The run's port on `at`. Nothing is asked of the gate before the port is used. */
+  /** The run's port on `at`. Nothing is asked of the gate before the port is used, and nothing while the copies are removed. */
   portFor(runId: string, at: InstalledLab): LabForkPort {
-    const run = (): RunLabCopies => {
-      const known =
-        this.#runs.get(runId) ??
-        new RunLabCopies(runId, at, this.#appWaitMs, this.#ledger, this.#stateDir)
-      this.#runs.set(runId, known)
-      return known
-    }
+    const refused = forkRefusal('run_disposed', No.Ending)
     return {
-      forkability: async signal => run().forkability(signal),
-      fork: async (signal, need) => run().fork(signal, need),
-      prewarm: async signal => run().prewarm(signal),
+      forkability: async signal =>
+        this.#use(runId, at)?.forkability(signal) ?? unsettled(refused.reason, No.Ending),
+      fork: async (signal, need) => this.#use(runId, at)?.fork(signal, need) ?? refused,
+      prewarm: async signal => this.#use(runId, at)?.prewarm(signal) ?? refused,
     }
+  }
+
+  /** The run's copies, which it has from its first use on; none while they are removed. */
+  #use(runId: string, at: InstalledLab): RunCopies | undefined {
+    const now = this.#runs.read(runId)
+    if (now.kind === 'Serving') return now.copies
+    const copies = new RunLabCopies(runId, at, this.#appWaitMs, this.#ledger, this.#stateDir)
+    const used = this.#runs.send(runId, On.Use({ copies }))
+    return isOk(used) && used.value.kind === 'Serving' ? used.value.copies : undefined
+  }
+
+  /** Nothing of the lab may be left at the gate, unless another run has copies of it. */
+  async #leave(
+    runId: string,
+    copies: RunCopies,
+    faults: readonly unknown[],
+  ): ReturnType<CopiesTools['leave']> {
+    const isShared = this.#runs.known().some(id => {
+      const other = this.#runs.read(id)
+      const hasCopies = other.kind === 'Serving' || other.kind === 'Ending'
+      return id !== runId && hasCopies && other.copies.lab === copies.lab
+    })
+    const swept = await giveAllBack(isShared ? [] : [() => copies.sweep()])
+    const errors = isErr(swept) ? [...faults, swept.error.error] : faults
+    if (errors.length === 0) return ok(undefined)
+    const text = `lab copies of run ${runId} were not all given back`
+    return err(CopiesFailure.NotGivenBack({ error: new AggregateError(errors, text) }))
   }
 
   async disposeRun(runId: string): Promise<void> {
-    const run = this.#runs.get(runId)
-    if (run === undefined) return
-    await run.dispose(() =>
-      [...this.#runs.values()].some(one => one !== run && !one.leaving && one.lab === run.lab),
-    )
-    if (this.#runs.get(runId) === run) this.#runs.delete(runId)
+    this.#runs.send(runId, On.End())
+    const end = await this.#runs.until(runId, s => s.kind !== 'Ending' && s.kind !== 'Leaving')
+    if (end.kind === 'Left') throw end.failure.error
   }
 
   async disposeAll(): Promise<void> {
-    const settled = await Promise.allSettled([...this.#runs.keys()].map(id => this.disposeRun(id)))
+    const runs = this.#runs.known()
+    const settled = await Promise.allSettled(runs.map(id => this.disposeRun(id)))
     const failures = settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : []))
     if (failures.length > 0) throw new AggregateError(failures, 'lab copies: disposeAll failed')
   }

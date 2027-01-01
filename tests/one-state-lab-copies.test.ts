@@ -59,7 +59,7 @@ test('a run whose copies are being removed gets no other one, and leaves nothing
 test('copies that could not be removed stay the run’s, and the next disposal removes them', async t => {
   const { copies, gate, port } = await installed(t)
   assert.equal((await port.fork(never, FRESH)).kind, 'forked')
-  gate.refuse('remove', 'failed')
+  gate.refuse('remove', 'lab_not_running')
   await assert.rejects(copies.disposeRun(RUN), /were not all given back/)
   const asked = gate.asked.length
   await copies.disposeRun(RUN)

@@ -158,10 +158,10 @@ test('a Stop cancels the Start that waits for the old lab to go', async t => {
 
 test('a lab that could not be stopped cleanly is not listed, its Stop says why, and it can be started again', async t => {
   const lab = await runningLab(t)
-  const takeDown = async (_: string, removeContainers: () => Promise<void>) => {
-    await removeContainers()
+  const stuck = () => {
     throw new Error('a copy is stuck')
   }
+  const takeDown = (_: string, removeContainers: () => unknown) => [removeContainers, stuck]
   await assert.rejects(lab.runner.supervisor.stopLab(runId, { takeDown }), /a copy is stuck/)
   assert.equal(lab.runner.getTarget(runId), undefined)
   assert.equal(lab.runner.supervisor.labs.read(runId).kind, 'Failed')

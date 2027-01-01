@@ -644,7 +644,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   async stopRun(runId: string): Promise<void> {
     const now = this.labs.read(runId)
     if (now.kind !== 'Booting')
-      return this.stopLab(runId, { takeDown: (_, removeContainers) => removeContainers() })
+      return this.stopLab(runId, { takeDown: (_, removeContainers) => [removeContainers] })
     const old = servingIn(now)
     if (old === undefined) return
     this.labs.send(runId, On.Replace())

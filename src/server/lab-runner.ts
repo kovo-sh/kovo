@@ -66,7 +66,7 @@ import { S0Ledger } from './runtime/lab/lab-s0-forkability.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
 import { closeLabEgress, newLabLaunchProfile, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
-import { isUndecided, LabFailure, On, profileIn, type LabBoot } from './runtime/lab/lab-machine.ts'
+import { type GiveBack, giveAllBack, isUndecided, LabFailure, On, profileIn, type LabBoot } from './runtime/lab/lab-machine.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
   LAB_HEALTH_PATH_DEFAULT,
@@ -313,23 +313,19 @@ export class LabRunner extends LabRunnerBase {
   }
 
   /** Takes down all that goes with a lab: its copies first, then its containers, then what listened to them. */
-  private async takeDown(runId: string, removeContainers: () => Promise<void>): Promise<void> {
+  private takeDown(runId: string, removeContainers: GiveBack): readonly GiveBack[] {
     const profile = this.profileOf(runId)
-    try {
-      await this.forks.disposeRun(runId)
-        .finally(() => this.attachForks.disposeRun(runId))
-        .finally(removeContainers)
-    } finally {
-      this.forgetAdoptions(runId)
-      try {
-        if (profile) await closeLabEgress(profile)
-        await this.wireSensors.release(runId)
-        this.adoptedSentinels.delete(runId)
-        forgetLabProvisioning(runId)
-      } finally {
-        await this.extServices.release(runId)
-      }
-    }
+    return [
+      () => this.forks.disposeRun(runId),
+      () => this.attachForks.disposeRun(runId),
+      removeContainers,
+      () => this.forgetAdoptions(runId),
+      () => profile && closeLabEgress(profile),
+      () => this.wireSensors.release(runId),
+      () => this.adoptedSentinels.delete(runId),
+      () => forgetLabProvisioning(runId),
+      () => this.extServices.release(runId),
+    ]
   }
 
   /** Stops every lab, then lets go of what runs without one still hold. */
@@ -510,7 +506,7 @@ export class LabRunner extends LabRunnerBase {
     const cancelled = new Error(`Lab run ${runId} boot was cancelled by a stop request.`)
     // What the boot gives back, in the order it does so (not the order of taking): each thing taken adds its step.
     // Empty until any previous stack for this runId is stopped (never reap a live run's resources).
-    const undo: (() => unknown)[] = []
+    const undo: GiveBack[] = []
     const profile = newLabLaunchProfile({ fsSentinelMount: params.fsSentinelMount, bootOrigins: new Map() })
     let failure = LabFailure.NotBooted({ error: cancelled }) // the answer to a start that was stopped before it began
     const boot: LabBoot = {
@@ -530,9 +526,7 @@ export class LabRunner extends LabRunnerBase {
         if (isErr(end)) failure = end.error
         return end
       },
-      giveBack: async () => {
-        for (const giveBack of undo) await giveBack()
-      },
+      giveBack: () => undo,
     }
     const { labs } = this.supervisor
     const claimed = labs.send(runId, On.Start({ boot }))
@@ -545,7 +539,7 @@ export class LabRunner extends LabRunnerBase {
   /** The steps of one boot. Each thing it takes adds to `undo` how to give it back. */
   private async bringUp(
     params: StartLabTargetParams & { readonly signal: AbortSignal }, containerUser: string, profile: LabLaunchProfile,
-    undo: (() => unknown)[],
+    undo: GiveBack[],
   ): Promise<SupervisedTargetState> {
     const { signal } = params
     const labConfig: LabConfig = params.labConfig ?? {}
@@ -562,15 +556,17 @@ export class LabRunner extends LabRunnerBase {
     const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })
     assertLabNamedVolumesUnshared([primaryService, ...sidecarServices])
     if (this.supervisor.hasActiveRun(params.runId)) {
-      await this.takeDown(params.runId, () => this.supervisor.stopRun(params.runId))
+      const gone = await giveAllBack(this.takeDown(params.runId, () => this.supervisor.stopRun(params.runId)))
+      if (isErr(gone)) throw gone.error.error
     }
     await this.attachForks.disposeRun(params.runId) // the booted lab replaces an attached target, proxy dir included
-    undo.push(async () => {
-      await closeLabEgress(profile)
-      await this.wireSensors.release(params.runId)
-      await reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reapNames)
-      await this.supervisor.sweepFailedBoot(params.runId)
-    }, forgetRun)
+    undo.push(
+      () => closeLabEgress(profile),
+      () => this.wireSensors.release(params.runId),
+      () => reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reapNames),
+      () => this.supervisor.sweepFailedBoot(params.runId),
+      forgetRun,
+    )
     // The implicit single-service stack pre-fills `:8080`; only real configuration counts as explicit.
     const implicitStack = !composeDocument && !labConfig.services?.length
     const explicitPort = implicitStack ? labConfig.internalPort : primaryService.internalPort ?? labConfig.internalPort
