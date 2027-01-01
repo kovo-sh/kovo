@@ -14,7 +14,7 @@ import { KEEPER_BY_HAND, keepWslUp } from './runtime/wsl-guest.mjs'
 import { checkServer, describePin, describeRunning, nearestImageWarning, runningFromLabels, serverFixCommand } from './server-pin.mjs'
 import { setupLogFile } from './setup-log.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
-import { BUNDLED_COMPOSE, BUNDLED_SECCOMP, localLabConsent, MIN_DOCKER_API_VERSION } from './stack.mjs'
+import { BUNDLED_COMPOSE, BUNDLED_SECCOMP, MIN_DOCKER_API_VERSION } from './stack.mjs'
 import { compareVersions, MIN_NODE_VERSION, nodeRuntimeLabel } from './version.mjs'
 
 /** The checks that ask Docker or the Kovo server. */
@@ -46,14 +46,6 @@ export function nodeCheck(ctx) {
   return check('node', 'Node.js runtime', true, nodeOk ? PASS : FAIL,
     `v${ctx.nodeVersion} ${nodeRuntimeLabel(ctx)}, need >= ${MIN_NODE_VERSION}`,
     `Install Node.js ${MIN_NODE_VERSION} or newer (https://nodejs.org).`)
-}
-
-/** Local-lab targets are a consent state, never a failure: `kovo lab boot` writes the overlay when it is needed. */
-export function localLabCheck(home) {
-  const consent = localLabConsent(home)
-  return check('local-lab', 'Local lab targets', false, PASS, consent.kind === 'enabled'
-    ? `enabled by consent (${consent.file})`
-    : 'not enabled (`kovo lab boot` enables it when you test an app in a local lab)')
 }
 
 /** The lab copy gate; no row while this Kovo has none. */

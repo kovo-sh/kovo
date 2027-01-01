@@ -352,7 +352,6 @@ export const chainSteps = sqliteTable(
     dependsOnFactIds: text('depends_on_fact_ids', { mode: 'json' }).$type<string[]>().notNull(),
     dependsOnStepIds: text('depends_on_step_ids', { mode: 'json' }).$type<string[]>().notNull(),
     status: text('status').$type<ChainStepStatus>().notNull(),
-    assignedWorkerId: text('assigned_worker_id'),
     specialistProfile: text('specialist_profile').$type<SpecialistProfile | null>(),
     trialGroupId: text('trial_group_id'),
     trialIndex: integer('trial_index').default(0).notNull(),

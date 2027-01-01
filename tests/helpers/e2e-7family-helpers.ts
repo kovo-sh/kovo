@@ -30,6 +30,7 @@ import { Store } from '../../src/server/store.ts'
 import { bashReply, lastResult, textReply, toolReply } from './engine-chaos-harness.ts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 import { startProcessContainerEngine, type ContainerEngine } from './process-container-engine.ts'
+import { admitTestRepos } from './repo-admission.ts'
 import { spawnTetheredAsync } from './spawn-async.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -209,15 +210,7 @@ async function writeOperatorFiles(lab: Lab, family: Family, out: string, modelUr
     KOVO_ALLOW_LOCAL_MODEL: '1',
     PLAYWRIGHT_BROWSERS_PATH: join(lab.dir, 'no-browsers'),
   })
-  const admission = {
-    'frozen-blind-targets.json': { targets: ['example/sealed-app'] },
-    'oss-corpus-manifest.json': { schema: 'kovo.oss-corpus-manifest/v1', repos: {} },
-  }
-  for (const d of [join(env['HOME']!, '.config', 'kovo'), env['KOVO_STATE_DIR']!]) {
-    mkdirSync(d, { recursive: true, mode: 0o700 })
-    for (const [name, doc] of Object.entries(admission))
-      writeFileSync(join(d, name), JSON.stringify(doc), { mode: 0o600 })
-  }
+  admitTestRepos(env)
   const personas = join(lab.dir, 'personas.json')
   const entries = family.cast.map(p => ({
     ...{ handle: p.handle, privilege: p.privilege, roleLabel: p.privilege, tenantRef: p.org },
@@ -521,7 +514,7 @@ export async function scanFamily(
   const modelUrl = await startModelRelay(t, model.baseUrlFor('default'), outputs)
   const { env, personas } = await writeOperatorFiles(lab, family, out, modelUrl)
   const args = [
-    ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
+    ...['scan', '--origin', lab.origin, '--repo', lab.repo],
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '120'],
     ...['--worker-concurrency', '2', '--max-rps', '20'],
     ...moreArgs,

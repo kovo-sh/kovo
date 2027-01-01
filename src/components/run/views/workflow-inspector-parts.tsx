@@ -5,11 +5,11 @@ import type { ReactNode } from 'react'
 import { useRun, useRunModel } from '../data.tsx'
 import { FindingTitle, HostLabel, LinkRow, Tag } from '../display.tsx'
 import { isRunFinished } from '../../../shared/run-status.ts'
-import { isCancelableStepStatus } from '../../../step-status.ts'
+import { isOpenStep, STEP_STATUS } from '../../../step-status.ts'
 import { fmtN, host } from '../format.ts'
 import { SevGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
-import { normFStatus, stepLabel } from '../meta.ts'
+import { normFStatus } from '../meta.ts'
 import { aggStatus } from '../model.ts'
 import type { ChainStep, Fact, FindingRow } from '../model.ts'
 import { useLinks, useNav } from '../nav.tsx'
@@ -235,10 +235,7 @@ function useCancelStep(step: ChainStep | undefined) {
   const toast = useToast()
   const [pending, setPending] = useState<string | null>(null)
   const can =
-    !!step &&
-    isCancelableStepStatus(step.status) &&
-    !isRunFinished(detail.run, detail.activity) &&
-    pending !== step.id
+    !!step && isOpenStep(step) && !isRunFinished(detail.run, detail.activity) && pending !== step.id
   const cancel = () => {
     if (!step) return
     setPending(step.id)
@@ -273,7 +270,7 @@ export function CancelFooter({ step, label }: { step: ChainStep; label?: ReactNo
       <span className="min-w-0 truncate text-[12px] text-fg-subtle">
         {label ?? (
           <>
-            Step #{step.seq} · {stepLabel(step.status, 'step')}
+            Step #{step.seq} · {STEP_STATUS[step.status]}
           </>
         )}
       </span>
@@ -282,7 +279,7 @@ export function CancelFooter({ step, label }: { step: ChainStep; label?: ReactNo
         type="button"
         className={runBtn()}
         onClick={c.cancel}
-        title="Cancel this chain step (the worker stops and the step is not retried)"
+        title="Cancel this follow-up (the model does not answer it)"
       >
         <Icon name="stop" />
         Cancel step

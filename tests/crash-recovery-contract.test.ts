@@ -387,10 +387,6 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
           crashedWorkers.prepare("UPDATE assignments SET status = 'waiting_approval', approval_parked_at = NULL WHERE id = ?")
             .run(unparkedWaitWorker.id)
           crashedWorkers.close()
-          seedStore.client.prepare("UPDATE chain_steps SET status = 'running', assigned_worker_id = ? WHERE id = ?")
-            .run(runningWorker.id, runningStep.id)
-          seedStore.client.prepare("UPDATE chain_steps SET status = 'running', assigned_worker_id = ? WHERE id = ?")
-            .run(parkedWorker.id, parkedStep.id)
           seedStore.client.prepare("UPDATE board_members SET state = 'working', active_assignment_id = ? WHERE run_id = ? AND handle = 'coordinator'")
             .run(runningWorker.id, runId)
 
@@ -477,8 +473,8 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
         if (fx.retestWorkerId) {
           assert.equal(storeBeforeRecover.worker(fx.retestWorkerId).status, 'queued', 'complete run preserves queued retest worker')
         }
-        assert.equal(runStepAfter.status, 'canceled', `terminal "${status}" closes running chain step`)
-        assert.equal(parkStepAfter.status, 'canceled', `terminal "${status}" closes parked chain step`)
+        assert.equal(runStepAfter.status, 'canceled', `terminal "${status}" closes an open step`)
+        assert.equal(parkStepAfter.status, 'canceled', `terminal "${status}" closes an open step beside a parked worker`)
         assert.equal(coord.state, 'retired', `terminal "${status}" retires working board member`)
         assert.equal(expApp.status, 'canceled')
         assert.equal(liveApp.status, 'canceled')
@@ -486,8 +482,8 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
         assert.equal(liveLease.status, 'revoked')
       } else {
         assert.equal(storeBeforeRecover.worker(fx.runningWorkerId).status, 'canceled', `non-terminal "${status}" ends the running scan assignment, which nothing would start`)
-        assert.equal(runStepAfter.status, 'ready', `non-terminal "${status}" requeues running step to ready`)
-        assert.equal(runStepAfter.assignedWorkerId, null)
+        assert.equal(runStepAfter.status, 'ready', `non-terminal "${status}" keeps an open step for the resumed run`)
+        assert.equal(parkStepAfter.status, 'ready')
         assert.equal(coord.state, 'waiting', `non-terminal "${status}" resets working board member to waiting`)
         assert.equal(coord.activeAssignmentId, null)
         assert.equal(expApp.status, 'expired')
@@ -497,7 +493,6 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
         if (status === 'running' || status === 'paused' || status === 'budget_paused') {
           assert.equal(storeBeforeRecover.worker(fx.parkedWorkerId).status, 'waiting_approval', `non-terminal "${status}" preserves parked approval worker`)
           assert.equal(storeBeforeRecover.worker(fx.unparkedWaitWorkerId).status, 'queued', `non-terminal "${status}" requeues unparked approval worker`)
-          assert.equal(parkStepAfter.status, 'running', `non-terminal "${status}" keeps parked approval step attached`)
         }
       }
 
@@ -539,14 +534,14 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
       dependsOnFactIds: [], dependsOnStepIds: [], sourceOrigins: [ORIGIN],
     })
     placeWorker(store, working!.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 30_000 })
-    store.updateChainStep(step.id, { status: 'running', assignedWorkerId: working!.id })
     store.updateBoardMemberState(runId, 'coordinator', { state: 'working', activeAssignmentId: working!.id })
     store.recordLabContainer({ runId, containerName: 'kovo-lab-counted', status: 'running' }) // so that the whole report is an event
 
     store.recover()
     const event = store.client.prepare("SELECT detail FROM events WHERE kind = 'recovery.completed'").get() as { detail: string }
-    const { pausedRuns, requeuedAssignments, requeuedSteps, resetBoardMembers } = JSON.parse(event.detail) as Record<string, number>
-    assert.deepEqual([pausedRuns, requeuedAssignments, requeuedSteps, resetBoardMembers], [1, 1, 1, 1])
+    const { pausedRuns, requeuedAssignments, resetBoardMembers } = JSON.parse(event.detail) as Record<string, number>
+    assert.deepEqual([pausedRuns, requeuedAssignments, resetBoardMembers], [1, 1, 1])
+    assert.equal(store.listChainSteps(runId).find(s => s.id === step.id)?.status, 'ready')
     assert.deepEqual([waiting, working].map(w => store.worker(w!.id).status), ['queued', 'queued'])
     assert.equal(store.run(runId).status, 'paused')
   })

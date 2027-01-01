@@ -1,9 +1,7 @@
 // Status and severity glyphs. Shape always doubles colour (colour-blind safe).
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { assertNever } from '../../shared/run-status.ts'
 import type { FindingFixState } from '../../findings-view.ts'
-import { getStepStatusMeta, STEP_STATUS, type ChainStepStatus } from '../../step-status.ts'
 import { Icon } from './icons.tsx'
 import { RISKL, SEV_COL, SEV_LABEL, stLabel } from './meta.ts'
 import type { CoverageStatus, RiskTier } from './meta.ts'
@@ -96,51 +94,23 @@ const SLASH = <path d="M4.9 9.1l4.2-4.2" stroke="var(--fg-3)" strokeWidth="1.4" 
 const CHECK = <path d="M4.4 7.2 6.2 9 9.7 5.3" fill="none" stroke="var(--panel)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
 const CROSS = <path d="M5 5l4 4M9 5 5 9" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" />
 
-/**
- * Exhaustive renderer for every `ChainStepStatus` driven by `STEP_STATUS[status].glyph`.
- * Adding a new status to `STEP_STATUS` forces a compile-time & `check-exhaustive` update here.
- */
-function renderStepStatusGlyph(status: ChainStepStatus): ReactNode {
-  const glyph = STEP_STATUS[status].glyph
-  switch (status) {
-    case 'pending':
-    case 'ready':
-      return <Ring stroke="var(--fg-2)" glyph={glyph}><path d="M7 3.5A3.5 3.5 0 0 1 7 10.5Z" fill="var(--fg-2)" /></Ring>
-    case 'running':
-      return <Ring stroke="var(--accent)" glyph={glyph}><path d="M7 3.5A3.5 3.5 0 0 1 10.5 7H7Z" fill="var(--accent)" /></Ring>
-    case 'complete':
-      return <Solid fill="var(--fg-4)" glyph={glyph}>{CHECK}</Solid>
-    case 'canceled':
-      return <Ring stroke="var(--fg-4)" glyph={glyph}>{SLASH}</Ring>
-    case 'blocked':
-    case 'tainted':
-      return <Solid fill="var(--bad)" glyph={glyph}>{CROSS}</Solid>
-    case 'infra_failed':
-      return <Solid fill="var(--bad)" glyph={glyph}><path d="M7.6 3.5 4.8 7.3h2.1L6.4 10.5 9.2 6.7H7.1l.5-3.2Z" fill="#fff" /></Solid>
-    case 'model_failure':
-      return <Solid fill="var(--bad)" glyph={glyph}><path d="M7 4v3.4M7 9.6v.01" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" /></Solid>
-    case 'turn_capped':
-      return <Ring stroke="var(--warn)" glyph={glyph}><path d="M4.5 5h5M7 5v4.5" stroke="var(--warn)" strokeWidth="1.45" strokeLinecap="round" /></Ring>
-    case 'nudged_out':
-      return <Ring stroke="var(--warn)" dash glyph={glyph}><path d="M5.25 4.8 8.5 7 5.25 9.2" fill="none" stroke="var(--warn)" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" /></Ring>
-    case 'rotated_partial':
-      return <Ring stroke="var(--warn)" dash glyph={glyph}><path d="M7 3.8A3.2 3.2 0 1 1 3.8 7" fill="none" stroke="var(--warn)" strokeWidth="1.45" strokeLinecap="round" /></Ring>
-    default:
-      return assertNever(status, 'Unhandled ChainStepStatus glyph')
-  }
-}
-
-/**
- * Status glyph for findings, workers, runs, steps, coverage and approvals.
- * Step statuses derive exhaustively from `STEP_STATUS`; "confirmed" is a quiet outlined check,
- * "fixed" (a verified retest) is the same check drawn in `--ok`.
- */
+/** Status glyph for findings, workers, runs, steps, coverage and approvals. "fixed" (a verified retest) is the check of "confirmed" drawn in `--ok`. */
 export function StatusGlyph({ status }: { status: string | null | undefined }) {
-  const stepMeta = getStepStatusMeta(status)
-  if (stepMeta) {
-    return renderStepStatusGlyph(status as ChainStepStatus)
-  }
   switch (status) {
+    case 'pending': case 'ready':
+      return <Ring stroke="var(--fg-2)" glyph={status}><path d="M7 3.5A3.5 3.5 0 0 1 7 10.5Z" fill="var(--fg-2)" /></Ring>
+    case 'running':
+      return <Ring stroke="var(--accent)" glyph={status}><path d="M7 3.5A3.5 3.5 0 0 1 10.5 7H7Z" fill="var(--accent)" /></Ring>
+    case 'complete':
+      return <Solid fill="var(--fg-4)" glyph={status}>{CHECK}</Solid>
+    case 'canceled':
+      return <Ring stroke="var(--fg-4)" glyph={status}>{SLASH}</Ring>
+    case 'tainted':
+      return <Solid fill="var(--bad)" glyph={status}>{CROSS}</Solid>
+    case 'model_failure':
+      return <Solid fill="var(--bad)" glyph={status}>
+        <path d="M7 4v3.4M7 9.6v.01" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+      </Solid>
     case 'confirmed': case 'approved':
       return <Ring stroke="var(--fg-3)" glyph={status}><path d="M4.6 7.1 6.3 8.8 9.5 5.4" fill="none" stroke="var(--fg-2)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></Ring>
     case 'fixed':

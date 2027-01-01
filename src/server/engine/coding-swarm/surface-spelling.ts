@@ -11,7 +11,10 @@ import {
   type SurfaceAnswer,
   type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
+import { foldSecretSegments } from '../../core/redact/redact-path-projection.ts'
+import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import type { RedirectTargetFact } from '../../core/http/redirect-target-types.ts'
 import { numericSlotPathOf } from '../../core/url/mount-prefix.ts'
 import {
   declaredMultiplexOf,
@@ -58,6 +61,29 @@ export const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
   method: hop.method,
   path: hop.surfacePath,
 })
+
+/**
+ * Where one explored exchange went (`null`: unparsable). The tapped hop's scrubbed route wins: `ex.path` is the resolved
+ * wire path, which may spell a round mint, so only its secrets are folded here.
+ */
+export const exploredUrlOf = (
+  ex: ExploreScriptExchange,
+  hop: RouteHop | undefined,
+  target: string,
+): URL | null =>
+  URL.parse(
+    hop === undefined ? foldSecretSegments(ex.path) : `${hop.origin}${hop.wireRoute}`,
+    target,
+  )
+
+/** Where an explored exchange's `3xx` answer pointed, without a secret of its path. */
+export function exploredRedirectOf(
+  ex: ExploreScriptExchange,
+  hop: RouteHop | undefined,
+): RedirectTargetFact | null {
+  const to = hop === undefined ? (ex.redirectTarget ?? null) : hop.redirectTarget
+  return to?.kind === 'route' ? { ...to, pathTemplate: foldSecretSegments(to.pathTemplate) } : to
+}
 
 /** What a tapped hop showed beside its answer's status and `Location` template. */
 export function answerFactsOf(

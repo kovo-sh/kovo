@@ -345,7 +345,7 @@ export function disposeRun(
  */
 export function startExecution(ctx: ExecutionContext): Promise<void> {
   if (ctx.startup) return ctx.startup
-  ctx.stopped = false
+  if (ctx.stopped) return Promise.resolve() // a stop is for good: nobody would close what starts after it
   ctx.releaseRejectionGuard ??= installRunActorRejectionGuard()
   try {
     ctx.storage.session.ensureHighConcurrencyPragmas()
@@ -393,6 +393,7 @@ async function bindCanaryListeners(
   const probe = await probeAndCleanupStaleUnixSocket(relaySocketPath)
   if (probe.kind === 'live')
     throw new Error(`OOB relay socket ${relaySocketPath} is held by another live listener`)
+  if (ctx.stopped) return // stopped while the socket was probed: a stop closes only what was opened before it
   const { internalSentinel } = await ctx.canaryBroker.startListener({
     enableDns,
     relaySocketPath,

@@ -120,9 +120,16 @@ describe('the spread of picks that find free cores', () => {
   it('is even though the worker that merge checks try first runs a pre-queue check', () => {
     const p = pool(WORKERS.map(n => worker(n, n === 'kovo-worker-3' ? 40 : 4, 50)))
     p.hold('pre-enqueue-check', 'kovo-worker-3')
-    const { 'kovo-worker-3': _without_a_free_core, ...withCores } = each(2)
-    assert.deepEqual(p.burst(8, { cost: COST }), withCores)
+    // Without a free core it takes none of the first four, then its share: one there costs less than a second elsewhere.
+    const { 'kovo-worker-3': _without_a_free_core, ...withCores } = each(1)
+    assert.deepEqual(p.burst(4, { cost: COST }), withCores)
+    assert.deepEqual(p.burst(5, { cost: COST }), each(1))
     assert.equal(p.pick().lease?.node, 'kovo-worker-3', 'a type check still goes there first')
+  })
+
+  it('does not pile a landing onto the only worker with free cores', () => {
+    const nodes = WORKERS.map(n => worker(n, n === 'kovo-worker-3' ? 2 : 34, 50))
+    assert.deepEqual(pool(nodes).burst(15, { cost: COST }), each(3))
   })
 })
 
@@ -147,7 +154,8 @@ describe('a worker with more runnable tasks than cores', () => {
     const halfIdle = { pressure: { cpuBusyRatio: 0.5 } }
     const { [overrun]: few = 0 } = spread({ pressure: { cpuBusyRatio: 1 } }, halfIdle)
     assert.equal(few, 1)
-    assert.equal(spread({ load1: 2 }, halfIdle)[overrun], undefined, 'others have free cores')
+    const free = spread({ load1: 2 }, halfIdle)
+    assert.equal(free[overrun], 1, 'one of 20, though others have free cores')
   })
 })
 

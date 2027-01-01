@@ -10,11 +10,7 @@ import {
   type Phase2AbortSignal,
 } from '../core/lifecycle/phase-signals.ts'
 import { type LiveRunGraph, type LiveRunSessionClose } from '../engine/live-adapters.ts'
-import {
-  persistV9ThreatModel,
-  recordV9OriginCoverage,
-  settleV9SeededSteps,
-} from '../engine/live-seam-helpers.ts'
+import { persistV9ThreatModel, recordV9OriginCoverage } from '../engine/live-seam-helpers.ts'
 import { releaseV9RunWorldState } from '../engine/run-world-state.ts'
 import { inSlices } from '../core/async/sliced-steps.ts'
 import type { RunCoverageSummary } from '../../domain.ts'
@@ -476,12 +472,6 @@ export function closeRunSession(
     'seam.frontier.persisted',
     guard('count_persisted_frontier', () => countPersistedFrontier(graph)) ?? 0,
   )
-  // A session that lost ownership (pause, revise, scope edit) never settles the successor's seeded steps.
-  const settleSeeded =
-    guard(
-      'read_run_status',
-      () => input.runStatus !== 'budget_paused' && sessionOwnsRun(run, storage.run(run.id)),
-    ) ?? false
   const threat = input.threatModel
   if (threat)
     guard('persist_threat_model', () =>
@@ -495,8 +485,6 @@ export function closeRunSession(
         terminationReason: sweep.terminationReason,
       }),
     )
-  if (settleSeeded)
-    guard('settle_seeded_steps', () => settleV9SeededSteps(storage, run, assignment.id))
   const releaseLiveTargets = (): Promise<void> => {
     guard('release_world_state', () => releaseV9RunWorldState(run.id, session.wireCatalog))
     guard('dispose_clones', disposeClones)

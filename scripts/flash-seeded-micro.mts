@@ -304,7 +304,6 @@ function scanTwin(a: MicroArgs, t: TwinSpec): Promise<TwinScan> {
     ...NODE_FLAGS,
     a.kovoCli,
     'scan',
-    '--local-lab',
     '--origin',
     t.origin,
     '--repo',

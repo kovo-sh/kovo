@@ -2,7 +2,7 @@
  * Phase-Agnostic Orphan Reaper (`R3-07`) and the authoritative assignment-claim facade.
  *
  * The claim owner (`claimAssignment`, `ClaimHandle`, `AssignmentClaimRegistry`, lease budgeting,
- * idempotent settlement with paired chain-step co-transitions) lives in
+ * idempotent settlement) lives in
  * `storage/repos/runs-claim.ts` so `RunsRepository` reaches it without an upward import; this
  * module re-exports the SAME bindings for `Execution` (`execution.ts`) and adds the reaper.
  */
@@ -10,7 +10,6 @@ import { settleOrReport, type SettlementErrorReporter } from './run-disposers.ts
 import { OnWorker } from './storage/assignment-machine.ts'
 import type { Assignment, Run } from './storage/store-session.ts'
 import {
-  applyPairedStepCoTransition,
   type AssignmentClaimRegistry,
   type AssignmentClaimStore,
   sendAsHolder,
@@ -99,9 +98,6 @@ export function reapOrphanedRunningAssignments(
         const answer = sendAsHolder(store, w, OnWorker.Fail(), { outcome: reason })
         if (!answer.ok) return false
         const cur = answer.value
-        if (cur.phase === 'investigation' && cur.stepId) {
-          applyPairedStepCoTransition(store, run.id, cur.id, cur.stepId, 'ready', true)
-        }
         store.event(
           run.id,
           'assignment.reaped',

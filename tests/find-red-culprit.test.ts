@@ -2,6 +2,9 @@
  * scripts/find-red-culprit.mts end to end: the real command on a small real git history, whose own
  * `scripts/run-fast-tests.sh` is the test runner (`tests/<name>.test.ts` fails on a commit when a file of `src/<name>/` says
  * `broken` there), with a stand-in for `gh`. Which landing is right in general: tests/red-culprit-judge.test.ts.
+ *
+ * A Docker suite is a real test file that the real suite runner starts (scripts/lib/merge-docker-suite.mts); only `docker`
+ * itself is a stand-in. It skips without the variable that the runner must set.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -65,6 +68,32 @@ done
 echo "{\\"ok\\":$ok,\\"failedFiles\\":[\${failed%,}],\\"files\\":[\${rows%,}]}"
 [ $ok = true ]
 `
+/** `tests/<name>.test.ts`, tagged with `tags`. With `$RIG_HANG` it adds its pid there and stays. */
+const dockerSuite = (name: string, ...tags: string[]): Files => ({
+  [`tests/${name}.test.ts`]: [
+    ['/**', ...tags.map(tag => ` * @landing-${tag}`), ' */'].join('\n'),
+    `import { appendFileSync, readFileSync } from 'node:fs'`,
+    `import { test } from 'node:test'`,
+    `const { KOVO_REQUIRE_DOCKER_TESTS, RIG_HANG, RIG_RUNS } = process.env`,
+    `test('${name}', { skip: KOVO_REQUIRE_DOCKER_TESTS !== '1' }, async () => {`,
+    `  appendFileSync(RIG_RUNS, 'docker ${name}\\n')`,
+    `  if (RIG_HANG) appendFileSync(RIG_HANG, process.pid + '\\n')`,
+    `  if (RIG_HANG) await new Promise(r => setTimeout(r, 60_000))`,
+    `  if (readFileSync('src/${name}/k.txt', 'utf8').includes('broken')) throw new Error('broken')`,
+    `})`,
+    '',
+  ].join('\n'),
+  ...K(name, 'line 2'),
+})
+const D = 'tests/d.test.ts'
+const PLAIN = 'docker-images x:1 y:1'
+/** A `docker` that has every image but `$RIG_NO_IMAGE`, first on the PATH. */
+function dockerOn(dir: string): NodeJS.ProcessEnv {
+  const bin = join(dir, 'docker-bin')
+  mkdirSync(bin, { recursive: true })
+  fakeTool(join(bin, 'docker'), '[ "$1 $2" != "image inspect" ] || [ "$3" != "$RIG_NO_IMAGE" ]\n')
+  return { PATH: `${bin}:${process.env.PATH}`, RIG_NO_IMAGE: '' }
+}
 const TOOLS: Files = {
   'scripts/run-fast-tests.sh': RUNNER,
   'scripts/lib/prefer-mise-node.sh': 'prefer_mise_node() { :; }\n',
@@ -118,6 +147,38 @@ const fast = (...files: readonly string[]) => ({
   ],
 })
 
+/**
+ * A step that runs `node --test` itself, as GitHub logs it: `failing` has an entry each at the end, `fail` is the count. One
+ * of its tests had printed a failed test run, another one's message quotes an entry.
+ */
+const byNode = (failing: readonly string[], fail = failing.length) => ({
+  'plain-docker-suites': [
+    '✔ the lab starts (812.5ms)',
+    ...[
+      'ℹ fail 1',
+      '',
+      '✖ failing tests:',
+      '',
+      'test at tests/printed.test.ts:1:1',
+      '✖ inner (1ms)',
+    ],
+    ...failing.map((_, i) => `✖ case ${i} (1204.1ms)`),
+    ...['ℹ tests 9', 'ℹ suites 0', `ℹ pass ${9 - fail}`, `ℹ fail ${fail}`, 'ℹ cancelled 0'],
+    ...['ℹ skipped 0', 'ℹ todo 1', 'ℹ duration_ms 98123.4', '', '✖ failing tests:', ''],
+    ...['test at tests/todo.test.ts:7:3', '⚠ not yet (1ms) # TODO', '  Error: later', ''],
+    ...failing.flatMap((at, i) => [
+      `test at ${at}`,
+      `✖ case ${i} (1204.1ms)`,
+      '  AssertionError [ERR_ASSERTION]: it printed',
+      '  test at tests/quoted.test.ts:1:1',
+      '  ✖ quoted',
+      '      at TestContext.<anonymous> (/home/runner/work/kovo/kovo/tests/stack.test.ts:150:10)',
+      '',
+    ]),
+    '##[error]Process completed with exit code 123.',
+  ],
+})
+
 function rig(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'find-red-culprit-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -132,6 +193,7 @@ function rig(t: TestContext) {
     ...{ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
     ...{ KOVO_TMPDIR: join(dir, 'tmp'), KOVO_STATE_DIR: join(dir, 'state') },
     ...{ RIG_RUNS: runsLog, RIG_SILENT: '', RIG_EXIT: '', RIG_FLAKE: '', RIG_HANG: '' },
+    ...{ HOME: dir, ...dockerOn(dir) },
   }
   const git = (...args: string[]) => gitScript({ cwd: root, env }, 'exec git "$@"', ...args)
   const tests = ['a', 'b'].map(n => [`tests/${n}.test.ts`, testText(n)])
@@ -528,6 +590,109 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
       assert.deepEqual(r.json.notSearched, [left])
     })
 
+  it('a Docker suite and another file of one run: each gets the landing that broke it', async t => {
+    const sb = rig(t)
+    const green = sb.land('agents/adds-d', dockerSuite('d', PLAIN))
+    const d = sb.land('agents/breaks-d', BROKEN('d'))
+    const a = sb.land('agents/breaks-a', BROKEN('a'))
+    // Two failed cases of one file: both are explained.
+    const jobs = { ...fast(A), ...byNode([`${D}:133:3`, `${D}:150:3`]), ...VERIFY }
+    const r = await sb.find(jobs, green)
+    assert.deepEqual([r.code, r.json.notSearched], [0, []], r.why)
+    assert.deepEqual(named(r.json), [
+      [A, ['agents/breaks-a'], a],
+      [D, ['agents/breaks-d'], d],
+    ])
+    assert.ok(
+      sb.ran().every(line => !line.includes(D)),
+      'the runner of the other files never gets it',
+    )
+  })
+
+  // Node counts no failed case for a hook of a suite, but gives it an entry: here it fills up the count of the case beside it.
+  it('a failure in a helper is listed, also when the counts add up through a failed hook', async t => {
+    const sb = rig(t)
+    const green = sb.land('agents/adds-d', dockerSuite('d', PLAIN))
+    const d = sb.land('agents/breaks-d', BROKEN('d'))
+    const r = await sb.find(byNode([`${D}:12:1`, 'tests/helpers/cases.ts:40:3'], 1), green)
+    assert.deepEqual(named(r.json), [[D, ['agents/breaks-d'], d]], r.why)
+    assert.deepEqual(r.json.notSearched, [
+      { job: 'plain-docker-suites', why: 'names no test file for 1 of its failures' },
+    ])
+    assert.equal(r.code, 75, r.why)
+  })
+
+  it('a Docker suite that passes on the red commit names nobody', async t => {
+    const sb = rig(t)
+    const green = sb.land('agents/adds-d', dockerSuite('d', PLAIN))
+    const head = sb.land('agents/after', DOCS('1'))
+    const r = await sb.find(byNode([`${D}:133:3`]), green)
+    const reason = `it passes on ${head.slice(0, 12)}`
+    assert.deepEqual([r.code, r.json.files[0].reason], [0, reason], r.why)
+  })
+
+  it('a missing image is no failure of the suite: its file stays open', async t => {
+    const sb = rig(t)
+    const green = sb.land('agents/adds-d', dockerSuite('d', PLAIN))
+    sb.land('agents/breaks-d', BROKEN('d'))
+    const r = await sb.find(byNode([`${D}:133:3`]), green, { RIG_NO_IMAGE: 'y:1' })
+    const [file] = r.json.files
+    assert.deepEqual([r.code, file.kind], [75, 'open'], r.why)
+    assert.match(file.reason, /image y:1 is missing on /)
+    assert.deepEqual(sb.ran(), [])
+  })
+
+  it('a Docker suite with every case skipped did not pass, and cannot be told', async t => {
+    const sb = rig(t)
+    const suite = dockerSuite('d', PLAIN)
+    const skips = { ...suite, [D]: suite[D]!.replace(/skip: [^}]*/, 'skip: true ') }
+    const green = sb.land('agents/adds-d', skips)
+    sb.land('agents/breaks-d', BROKEN('d'))
+    const r = await sb.find(byNode([`${D}:133:3`]), green)
+    assert.deepEqual([r.code, r.json.files[0].kind], [0, 'nobody'], r.why)
+    assert.match(r.json.files[0].reason, /on \w+ none of its cases passed or failed$/)
+  })
+
+  it('a suite that needs more than Docker is listed with what it needs, and never runs', async t => {
+    const sb = rig(t)
+    sb.land('agents/adds-them', {
+      ...dockerSuite('kvm', PLAIN, 'requires-kvm'),
+      ...dockerSuite('podman', PLAIN, 'requires-podman'),
+      ...dockerSuite('tree', 'docker-images x:1 kovo-worker:tree'),
+      ...dockerSuite('untagged'),
+    })
+    const files = ['kvm', 'podman', 'tree', 'untagged'].map(n => `tests/${n}.test.ts`)
+    const r = await sb.find(byNode(files.map(f => `${f}:1:1`)))
+    const [kvm, podman, tree, untagged] = files
+    const why =
+      `no plain Docker suite: ${kvm} (needs KVM), ${podman} (needs Podman), ` +
+      `${tree} (needs the worker image of its tree), ${untagged} (no image tag)`
+    assert.deepEqual([r.code, r.json.files], [75, []], r.why)
+    assert.deepEqual(r.json.notSearched, [{ job: 'plain-docker-suites', why }])
+    assert.deepEqual(sb.ran(), [])
+  })
+
+  for (const [what, entries, left] of [
+    [
+      'more failures than entries',
+      [`${D}:133:3`],
+      'names the file of only 1 of its 2 failed tests',
+    ],
+    [
+      'an entry that names a helper',
+      [`${D}:133:3`, 'tests/helpers/lab.ts:9:3'],
+      'names the file of only 1 of its 2 failed tests',
+    ],
+  ] as const)
+    it(`a step of Docker suites with ${what} is listed, and the named file is searched`, async t => {
+      const sb = rig(t)
+      const green = sb.land('agents/adds-d', dockerSuite('d', PLAIN))
+      const broke = sb.land('agents/breaks-d', BROKEN('d'))
+      const r = await sb.find(byNode(entries, 2), green)
+      assert.deepEqual([r.code, r.json.files.map((f: Json) => f.commit)], [75, [broke]], r.why)
+      assert.deepEqual(r.json.notSearched, [{ job: 'plain-docker-suites', why: left }])
+    })
+
   it('wrong use is exit 2, and a GitHub that does not answer is exit 75; nothing runs', async t => {
     const sb = rig(t)
     const gh = github(sb.dir, sb.green, sb.green, fast(A))
@@ -544,8 +709,15 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
   })
 })
 
-/** The same command where this host may run no test: two pool nodes, over an `ssh` that runs the remote side here. */
-function poolRig(t: TestContext, nodes: readonly string[] = [NODE, OTHER_NODE]) {
+/**
+ * The same command where this host may run no test: two pool nodes, over an `ssh` that runs the remote side here. What broke is
+ * `a`, or the Docker suite `d`.
+ */
+function poolRig(
+  t: TestContext,
+  nodes: readonly string[] = [NODE, OTHER_NODE],
+  broken: 'a' | 'd' = 'a',
+) {
   const { local, env, dir } = sandbox(t, 1)
   serveFromPool(local)
   poolGit(local, 'checkout', '-q', '--', '.')
@@ -557,11 +729,12 @@ function poolRig(t: TestContext, nodes: readonly string[] = [NODE, OTHER_NODE]) 
     poolGit(local, 'commit', '-qm', 'landing')
     return poolGit(local, 'rev-parse', 'HEAD')
   }
-  const green = commit({ ...TOOLS, [A]: testText('a'), ...K('a', 'line 2') })
+  const tests = { [A]: testText('a'), ...K('a', 'line 2'), ...dockerSuite('d', PLAIN) }
+  const green = commit({ ...TOOLS, ...tests })
   const before = commit(DOCS('1'))
-  const bad = commit(BROKEN('a'))
+  const bad = commit(BROKEN(broken))
   const head = commit(DOCS('2'))
-  const gh = github(dir, green, head, fast(A))
+  const gh = github(dir, green, head, broken === 'a' ? fast(A) : byNode([`${D}:133:3`]))
   const scratch = mkdtempSync('/tmp/kp-')
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
   const ssh = join(dir, 'ssh-but-not-for-one-commit')
@@ -579,6 +752,7 @@ function poolRig(t: TestContext, nodes: readonly string[] = [NODE, OTHER_NODE]) 
     const own = {
       ...{ TMPDIR: scratch, KOVO_GH_BIN: gh.bin, KOVO_SSH_BIN: ssh, RIG_UNREACHED: unreached },
       ...{ RIG_RUNS: join(dir, 'runs.log'), RIG_SILENT: '', RIG_FLAKE: '', RIG_HANG: '' },
+      ...dockerOn(dir),
       KOVO_COMPUTE_POOL: JSON.stringify({ nodes: pool }),
       KOVO_POOL_PROBE_FIXTURE: probeFixture({ local: null, ...probes }),
     }
@@ -646,6 +820,24 @@ describe('on the pool', { concurrency: 2 }, () => {
     const r = await poolRig(t).interrupt((leases, isRunning) =>
       assert.ok(leases > 0 || !isRunning, 'the nodes are free while a run is still there'),
     )
+    assert.deepEqual([r.code, r.isRunning, r.leases], [130, false, 0], r.why)
+  })
+
+  it('a Docker suite runs on the nodes, in the lowest lane, and a failure on both', async t => {
+    const { bad, find } = poolRig(t, [NODE, OTHER_NODE], 'd')
+    const { code, file, why } = await find('no such commit')
+    assert.deepEqual([code, file.kind, file.commit], [0, 'named', bad], why)
+    const routes = why.split('\n').filter(l => l.startsWith('POST_JOB_OFFLOAD host='))
+    assert.ok(
+      routes.length > 0 && routes.every(l => l.endsWith(`caller=pre-queue suite=${D}`)),
+      why,
+    )
+    assert.ok(!routes.some(l => l.includes('host=local')), why)
+    assert.match(why, /first=failed outcome=failed decides=failed_again/)
+  })
+
+  it('Ctrl-C ends the Docker suites on the nodes', async t => {
+    const r = await poolRig(t, [NODE, OTHER_NODE], 'd').interrupt(() => {})
     assert.deepEqual([r.code, r.isRunning, r.leases], [130, false, 0], r.why)
   })
 

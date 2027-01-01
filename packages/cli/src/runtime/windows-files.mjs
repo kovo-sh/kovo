@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { repoTar } from '../lab-repo-copy.mjs'
-import { composeFiles } from '../stack-files.mjs'
+import { composeFiles, RETIRED_LAB_FILE } from '../stack-files.mjs'
 import { toWslPath } from './windows-engine.mjs'
 import { DISTRO, run } from './windows-host.mjs'
 
@@ -156,10 +156,10 @@ export async function givenByStarts(ctx, home) {
 export const takeFromHome = (ctx, home, names) =>
   run(ctx, 'wsl', asRoot(['sh', '-c', TAKE_NAMED, 'sh', toWslPath(home)]), { input: names.map(name => `${name}\n`).join('') })
 
-/** The files of the stack that the distro gets, by their path in the Kovo home, with `/`. @param {string} home */
+/** The files of the stack that the distro gets, or got from an older Kovo, by their path in the Kovo home, with `/`. @param {string} home */
 function givenNames(home) {
   const { named, found } = composeFiles(home)
-  return [...named, ...found].map(file => relative(home, file).replaceAll('\\', '/'))
+  return [...[...named, ...found].map(file => relative(home, file).replaceAll('\\', '/')), RETIRED_LAB_FILE]
 }
 
 /**

@@ -14,6 +14,7 @@ import {
   isGraphqlResult,
 } from '../../boundary/browser/wire-frame-operation.ts'
 import { recordedRequestBody } from '../../boundary/transport/broker-wire-body.ts'
+import { foldSecretSegments } from '../../core/redact/redact-path-projection.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type {
   ExplorePriorRow,
@@ -207,12 +208,14 @@ function carriesHostValue(text: string, mints: readonly string[]): boolean {
   )
 }
 
-/** `route` with every host-value segment folded to `:id`; `null` when a value spans segments. */
+/** `route` with every host-value or secret segment folded to `:id`; `null` when a host value spans segments. */
 export function scrubWireRoute(route: string, roundMints: readonly string[]): string | null {
-  const folded = route
-    .split('/')
-    .map(seg => (carriesHostValue(seg, roundMints) ? ':id' : seg))
-    .join('/')
+  const folded = foldSecretSegments(
+    route
+      .split('/')
+      .map(seg => (carriesHostValue(seg, roundMints) ? ':id' : seg))
+      .join('/'),
+  )
   return carriesHostValue(folded, roundMints) ? null : folded
 }
 

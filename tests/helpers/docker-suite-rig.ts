@@ -134,6 +134,7 @@ export function sandbox(t: TestContext, tipCount: number) {
     const out = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') as {
       kind: string
       detail?: string
+      output?: string
       exit?: { kind: string; code?: number }
     }
     return { out, stderr: r.stderr }

@@ -7,8 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { eq } from 'drizzle-orm'
 import { newProject, newRun, type PatchProposalStatus } from '../src/domain.ts'
 import { isGate6CertifiedPatch } from '../src/server/execution.ts'
 import { exportablePatchDiff } from '../src/server/remediation/patch-code-redaction.ts'
@@ -57,7 +57,7 @@ function setup(t: test.TestContext) {
       { status, reviewNotes: `note ${status}` },
       { runId: run.id },
     )
-  return { store, run, save, review }
+  return { store, dir, run, save, review }
 }
 
 test('an export-blocked patch stays blocked through reject, pending and approve', t => {
@@ -77,15 +77,43 @@ test('an export-blocked patch stays blocked through reject, pending and approve'
 })
 
 test('a row whose block an earlier review already erased cannot be approved', t => {
-  const { store, save, review } = setup(t)
-  const { id } = save('export_blocked')
-  store.db
-    .update(tables.patchProposals)
-    .set({ status: 'rejected' })
-    .where(eq(tables.patchProposals.id, id))
-    .run()
-  assert.throws(() => review(id, 'approved'), /export-blocked/)
-  assert.equal(review(id, 'pending').status, 'export_blocked')
+  const { store, dir, run, save, review } = setup(t)
+  const erased = save('export_blocked').id
+  const withheld = save('withheld').id
+  const plain = save('approved').id
+  store.close()
+  // What an older Kovo left: the word of the last review, and only the `patch.saved` event knows what the checks found.
+  const old = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  old.exec(`UPDATE patch_proposals SET status = 'rejected';
+    ALTER TABLE patch_proposals DROP COLUMN undecided_status; PRAGMA user_version = 19`)
+  old.close()
+  const reopened = new Store(dir)
+  t.after(() => reopened.close())
+  const reviewNow = (id: string, status: 'approved' | 'pending') =>
+    reopened.findingsRepo.updatePatchProposalReview(id, { status }, { runId: run.id }).status
+  assert.throws(() => reviewNow(erased, 'approved'), /export-blocked/)
+  assert.equal(reviewNow(erased, 'pending'), 'export_blocked')
+  assert.equal(reopened.getPatchProposal(run.id, erased).dynamicRetestVerdict, 'fixed')
+  assert.equal(reviewNow(withheld, 'pending'), 'withheld')
+  assert.equal(reviewNow(plain, 'pending'), 'draft')
+})
+
+test('only the owner of a patch proposal writes its status and its verdict', t => {
+  const { store, save } = setup(t)
+  save('withheld')
+  for (const change of [
+    { status: 'approved' },
+    { dynamicRetestVerdict: 'fixed' },
+    { undecidedStatus: 'draft' },
+  ] as const)
+    assert.throws(
+      () =>
+        store.db
+          .update(tables.patchProposals)
+          .set({ status: 'draft', ...change })
+          .run(),
+      (error: Error) => /only the owner of this state/.test(String(error.cause)),
+    )
 })
 
 test('a new clean check clears the block', t => {

@@ -38,6 +38,7 @@ import {
   parseVariantOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
+import { foldSecretSegments } from '../../core/redact/redact-path-projection.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import type { Tier1Unreachable } from '../../verify/coding-prove/prove-reject-facts-types.ts'
@@ -137,7 +138,7 @@ function refusedActorsOf(
   const personas = new Set<string>()
   for (const x of timeline) {
     if (x.status < 400 || x.wireRoute === null || canonicalMethod(x.method) !== method) continue
-    if (!isOnExactTemplate(path, normalizePathTemplate(x.wireRoute))) continue
+    if (!isOnExactTemplate(path, normalizePathTemplate(foldSecretSegments(x.wireRoute)))) continue
     personas.add(x.persona)
   }
   return [...personas]
@@ -207,7 +208,7 @@ function rejectedOperationOf(probe: ProofDecisiveProbe): CanonicalOperationKey |
       return probe.wireRoute === null
         ? null
         : parseCanonicalOperationKey(
-            `${probe.probeMethod} ${withOperationSuffix(`${probe.wireRoute}${probe.dispatch}`, probe.protocolOp)}`,
+            `${probe.probeMethod} ${withOperationSuffix(`${foldSecretSegments(probe.wireRoute)}${probe.dispatch}`, probe.protocolOp)}`,
           )
     case 'none':
       return null
@@ -226,7 +227,7 @@ function receiptSpellingOf(
   const { probeMethod: method, pathTemplate: template, probeProtocolOp } = outcome
   if (!method || !template) return null
   // The receipt probe's own dispatch query: the oracle's path template is a pathname (`normalizePathTemplate`).
-  const route = `${template}${outcome.probeDispatch ?? ''}`
+  const route = `${foldSecretSegments(template)}${outcome.probeDispatch ?? ''}`
   return `${method} ${withOperationSuffix(route, probeProtocolOp)}`
 }
 

@@ -4,6 +4,7 @@
  * `lab-copy-gate-docker.test.ts` and its siblings.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -11,6 +12,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import type { CopyId, LabCopyRefusalKind } from '../src/domain/lab-copies.ts'
 import { isCopyId, isFrozenId, isLabName } from '../src/domain/lab-copies.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
@@ -454,6 +456,22 @@ test('a gate that starts after one that ran out of memory says so of the lab tha
 test('after a power cut, or when its whole container was killed, nobody knows how the gate ended', async t => {
   const dir = scratch(t)
   new Journal(dir).working(lab)
+  assert.deepEqual(new Set(await saidAfter(t, dir)), new Set(['not_known']))
+})
+
+test('when the process that saw the gate run out of memory is ended before its note, nobody knows either', async t => {
+  const dir = scratch(t)
+  const count = join(dir, 'memory.events')
+  writeFileSync(count, 'oom_kill 1\n')
+  new Journal(dir).working(lab)
+  const watching = join(import.meta.dirname, '../src/server/runtime/lab-copy-gate/watch.ts')
+  const js = `import { writeSync } from 'node:fs'
+    const { watch } = await import(${JSON.stringify(pathToFileURL(watching).href)})
+    const { why } = await watch(['-e', "process.kill(process.pid, 'SIGKILL')"], [${JSON.stringify(count)}])
+    writeSync(1, why)
+    process.kill(process.pid, 'SIGKILL')`
+  const ended = spawnSync(process.execPath, ['-e', js], { encoding: 'utf8' })
+  assert.deepEqual([ended.stdout, ended.signal], ['out_of_memory', 'SIGKILL'], ended.stderr)
   assert.deepEqual(new Set(await saidAfter(t, dir)), new Set(['not_known']))
 })
 

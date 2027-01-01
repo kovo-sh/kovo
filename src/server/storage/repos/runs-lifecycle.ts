@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import type { StatementSync } from 'node:sqlite'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
+import { OnStep } from '../step-machine.ts'
 import { reconcilePersistedCrashRecovery, type WorkerChanges } from './lifecycle-persistence.ts'
 import { runListStatements } from './run-list-statements.ts'
 import {
@@ -53,6 +54,7 @@ export const EMPTY_APPROVAL_AUDIT: ApprovalAuditFields = {
 export abstract class RunsLifecycleRepository {
   abstract run(runId: string): Run & { label: string | null }
   abstract send(runId: string, event: On): Run
+  protected abstract sendOpenSteps(runId: string, event: OnStep): number
   protected abstract sendWorkers(runId: string, event: OnWorker, outcome: string): WorkerChanges
   protected abstract syncProjectedPatterns(
     runId: string,
@@ -413,6 +415,7 @@ export abstract class RunsLifecycleRepository {
           {
             client: this.session.client,
             sendWorkers: (runId, event, outcome) => this.sendWorkers(runId, event, outcome),
+            endSteps: runId => this.sendOpenSteps(runId, OnStep.RunEnded()),
             pause: runId => this.send(runId, On.Pause()),
             workspaceId: this.session.workspace.id,
             event: (runId, kind, message, detail) =>

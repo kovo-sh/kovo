@@ -538,8 +538,7 @@ describe('kovo-dispatch wiring', () => {
     })
     const state = {
       nodes: [],
-      started: new Set<string>(),
-      results: new Map<string, { status: string }>(),
+      wordOf: () => 'pending',
       pump: () => {},
       isAborted: () => false,
     }

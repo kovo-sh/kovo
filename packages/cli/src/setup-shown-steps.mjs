@@ -1,6 +1,6 @@
 // @ts-check
 // The steps of `kovo setup` as a person sees them. They only go forward: a step that was shown as passed is not shown again, and
-// none is shown after a later one. Work of an earlier step that has to be done again (the server restarts to switch on local labs,
+// none is shown after a later one. Work of an earlier step that has to be done again (the server restarts on the image this Kovo pins,
 // the lab comes back after an update) is told in the line under the step that runs. `kovo lab boot` shows its one step the same way.
 import { JOB_STARTING } from './background-job.mjs'
 import { SETUP_STEPS } from './setup-state.mjs'

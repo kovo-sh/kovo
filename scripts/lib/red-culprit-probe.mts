@@ -4,6 +4,10 @@
  * (ci-heal-local-verify.mts), each in a process of its own: on this host one commit after the other, on the pool side by
  * side. There it waits in line for a node like a check before queueing (post-job-placement.mts), in the lowest lane.
  *
+ * A plain Docker suite passes empty in that runner, so it goes where a landing's suites go (merge-docker-suite.mts), in that
+ * lane too: a Linux pool worker with its images, and after a failure a second one. The tags of the commit under test name the
+ * images. Without a verdict (a missing image, no worker, out of time) the run is `lost`.
+ *
  *   node scripts/lib/red-culprit-probe.mts '<JSON of root and run>'     (started by `probeCommits` only)
  */
 import { spawn } from 'node:child_process'
@@ -26,7 +30,10 @@ import {
   withHealRunner,
 } from './ci-heal-local-verify.mts'
 import { REMOTE_RESCUE_GRACE_MS } from './kovo-dispatch-timeout-rescue.mjs'
-import { verdictExits } from './merge-infra-verdict.mts'
+import { assertNever, verdictExits } from './merge-infra-verdict.mts'
+import { redact } from './log-redact.mts'
+import { plainDockerSuites } from './mac-docker-suites.mts'
+import { runDockerSuite } from './merge-docker-suite.mts'
 import { renewPlacementLease } from './pool-leases.mjs'
 import { POST_JOB_KIND, withPostJobPlacement } from './post-job-placement.mts'
 import { reapGroup } from './process-group-reaper.mts'
@@ -43,19 +50,28 @@ const { defaultExec, REMOTE_EXEC_TIMEOUT_MS } = (await import(
 const exec: Exec = (cmd, args, opts) => defaultExec(cmd, args, { ...opts, detached: false })
 const git = (cwd: string, args: string[]) => exec('git', ['-C', cwd, ...args])
 
-export interface CommitRun {
+interface GateRun {
+  readonly kind: 'gate'
   readonly sha: string
   readonly files: readonly string[]
 }
+/** One suite: each has a worker of its own. */
+interface DockerRun {
+  readonly kind: 'docker'
+  readonly sha: string
+  readonly suite: string
+}
+export type CommitRun = GateRun | DockerRun
 /** What a run said of each of its files, in their order. */
 type Ran = readonly Seen[]
 
 const SELF = fileURLToPath(import.meta.url)
 
-const lost = ({ files }: CommitRun, why: string): Ran => files.map(() => ({ kind: 'lost', why }))
+const lost = (run: CommitRun, why: string): Ran =>
+  (run.kind === 'gate' ? run.files : [run.suite]).map(() => ({ kind: 'lost', why }))
 
 /** A file failed when the report lists it as failed; it passed only with a passing case. */
-function readRun(run: CommitRun, r: ExecResult): Ran {
+function readRun(run: GateRun, r: ExecResult): Ran {
   const ended = execVerdict(r, 'the gate run', verdictExits({ 0: 0, 1: 1 }))
   if (ended.kind === 'inconclusive') return lost(run, ended.detail)
   const report = parseGateReport(r.stdout)
@@ -73,8 +89,12 @@ function readRun(run: CommitRun, r: ExecResult): Ran {
 }
 
 const placementNow = () => healVerifyPlacement(process.env, REMOTE_EXEC_TIMEOUT_MS)
+const scratchOf = (root: string, sha: string) => ({
+  ...{ repoRoot: root, sha, env: process.env, git },
+  prefix: 'red-culprit-',
+})
 
-function runAt(root: string, run: CommitRun, placement: HealPlacement, via = exec): Ran {
+function runAt(root: string, run: GateRun, placement: HealPlacement, via = exec): Ran {
   if (placement.kind === 'unplaced') return lost(run, placement.reason)
   const files = run.files.flatMap(f => ['--file', f])
   const argv = onPinnedNode(
@@ -84,14 +104,14 @@ function runAt(root: string, run: CommitRun, placement: HealPlacement, via = exe
   const ctx = { exec: via, root, headSha: run.sha, placement }
   const at = (cwd: string) =>
     withHealRunner(ctx, go => ({ out: go(argv, cwd, CI_ONLY_RERUN_TIMEOUT_MS) }))
-  const scratch = { repoRoot: root, sha: run.sha, env: process.env, git, prefix: 'red-culprit-' }
-  const r = placement.kind === 'remote' ? at(root) : withScratchWorktree(scratch, at)
+  const r =
+    placement.kind === 'remote' ? at(root) : withScratchWorktree(scratchOf(root, run.sha), at)
   if ('failed' in r) return lost(run, `no checkout: ${r.stderr}`)
   return 'unplaced' in r.out ? lost(run, r.out.unplaced) : readRun(run, r.out)
 }
 
 /** Waits for a node and runs there: the healer's runner asks for one itself, and is told the one this run holds. */
-function runOnPool(root: string, run: CommitRun): Ran {
+function runOnPool(root: string, run: GateRun): Ran {
   const stream = `red-culprit-${short(run.sha)}`
   const say = (line: string) => void process.stderr.write(`${line}\n`)
   const deps = { repoRoot: root, env: { ...process.env, KOVO_JOB_PRIORITY: 'low' }, say }
@@ -107,6 +127,44 @@ function runOnPool(root: string, run: CommitRun): Ran {
     const budgetMs = CI_ONLY_RERUN_TIMEOUT_MS + REMOTE_EXEC_TIMEOUT_MS
     return step(budgetMs, () => runAt(root, run, placementNow(), via))
   })
+}
+
+/** The last count of Node's own reporter: what the suite itself printed comes before it. */
+const passedCases = (output: string): number =>
+  Number([...output.matchAll(/^ℹ pass (\d+)$/gm)].at(-1)?.[1] ?? 0)
+
+function runDocker(root: string, run: DockerRun, placement: HealPlacement): Ran {
+  const { sha, suite } = run
+  if (placement.kind === 'unplaced') return lost(run, placement.reason)
+  if (placement.kind === 'local' && process.platform !== 'linux')
+    return lost(run, 'a Docker suite runs on Linux only, and no pool takes the runs of this host')
+  const images = plainDockerSuites(root, [sha]).get(suite)
+  if (!images) return [{ kind: 'untold', why: 'its tags do not make it a plain Docker suite' }]
+  const at = (checkout: string, commit: string | null) =>
+    runDockerSuite({
+      ...{ lane: 'pre-queue', root: checkout, commit, suite, images },
+      ...{ needsKvm: false, needsPodman: false, macRun: () => null },
+      log: line => void process.stderr.write(`${redact(line)}\n`),
+    })
+  const got =
+    placement.kind === 'remote'
+      ? at(root, sha)
+      : withScratchWorktree(scratchOf(root, sha), checkout => at(checkout, null))
+  if ('failed' in got) return lost(run, `no checkout: ${got.stderr}`)
+  switch (got.kind) {
+    case 'passed':
+      return passedCases(got.output) > 0
+        ? [{ kind: 'pass' }]
+        : [{ kind: 'untold', why: 'none of its cases passed or failed' }]
+    case 'failed':
+      return [{ kind: 'fail' }]
+    case 'suite_timed_out':
+      return lost(run, 'it ran out of its time on two workers')
+    case 'no_verdict':
+      return lost(run, redact(got.why))
+    default:
+      return assertNever(got)
+  }
 }
 
 /**
@@ -165,6 +223,11 @@ export async function probeCommits(
 if (process.argv[1] && realpathSync(process.argv[1]) === SELF) {
   const { root, run } = JSON.parse(process.argv[2] ?? '') as { root: string; run: CommitRun }
   const placement = placementNow()
-  const ran = placement.kind === 'remote' ? runOnPool(root, run) : runAt(root, run, placement)
+  const ran =
+    run.kind === 'docker'
+      ? runDocker(root, run, placement)
+      : placement.kind === 'remote'
+        ? runOnPool(root, run)
+        : runAt(root, run, placement)
   process.stdout.write(JSON.stringify(ran))
 }

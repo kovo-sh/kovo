@@ -1,5 +1,5 @@
 // Engine-side helpers shared by `kovo lab boot` (lab-boot.mjs) and the lab restore/liveness check (lab-restore.mjs):
-// find the consented Kovo server container, attach it to a lab network WITHOUT an alias (the lab-unique alias lives
+// find the Kovo server container, attach it to a lab network WITHOUT an alias (the lab-unique alias lives
 // on the app's entry service), probe a lab origin from inside it, and explain a failed probe with resolved vs
 // expected addresses so the agent is never told to fix a listener that is not the problem.
 import { redactText } from './fix-prompt.mjs'
@@ -20,8 +20,6 @@ export const PROJECT_LABEL = 'com.docker.compose.project'
 export const SERVICE_LABEL = 'com.docker.compose.service'
 /** The bridge option that leaves the engine's machine without an IPv4 address on a network (why: `lab-host-wall.mjs`). */
 export const NO_HOST_IPV4 = Object.freeze({ 'com.docker.network.bridge.inhibit_ipv4': 'true' })
-/** The server's documented local-lab consent flag as it appears in the container env. */
-const LOCAL_LAB_ENV = 'KOVO_ALLOW_LOCAL_LAB=1'
 /**
  * Whether an address is the computer that asks. A lab's service never has one, but its name can lead there: for a container that
  * does not run, Docker passes the name on, and `*.localhost` then is this computer, where Kovo's own server answers. This also
@@ -65,7 +63,6 @@ export const ANSI_ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(
  *   its dashboard on this computer). `sandbox`: the home folder with the
  *   files of Kovo's own engine, how to run a command there, and how to wait for one and say so
  * @typedef {{ text: string, command: string }} KovoFix a command that resolves a failure of Kovo's own server
- * @typedef {() => Promise<{ kind: 'enabled' } | { kind: 'failed', reason: string, fixes: KovoFix[] }>} EnableLocalLab
  * @typedef {{ kind: 'found', id: string } | { kind: 'failed', reason: string, fixes: KovoFix[] }} KovoLookup
  * @typedef {{ kind: 'found', id: string } | { kind: 'failed', reason: string }} ContainerLookup
  * @typedef {{ kind: 'none' } | { kind: 'service', project: string, service: string }} ProbeWatch what a probe wait
@@ -161,40 +158,6 @@ export async function kovoContainer(engine) {
         ? `Kovo could not list its server container: ${lastLine(res)}. Run \`kovo setup --json\`.`
         : `The Kovo server container is not running (${ids.length} found). Run \`kovo setup --json\` to start Kovo, then retry.`,
     fixes: [{ text: 'Start Kovo', command: 'kovo setup --json' }],
-  }
-}
-
-/** @returns {Promise<string[] | null>} the container's env entries; null when it cannot be read */
-async function containerEnv(engine, id) {
-  const res = await engine.docker(['inspect', '--format', '{{json .Config.Env}}', id])
-  if (res.code !== 0) return null
-  const parsed = JSON.parse(res.stdout.trim() || 'null')
-  return Array.isArray(parsed) ? parsed.map(String) : []
-}
-
-/**
- * The Kovo server container, carrying the local-lab consent flag. When the running server lacks it, enable it once
- * (consent overlay + recreate + /health) and re-read the recreated container; still missing fails closed.
- * @param {LabEngine} engine @param {EnableLocalLab} enableLocalLab @returns {Promise<KovoLookup>}
- */
-export async function consentedKovoContainer(engine, enableLocalLab) {
-  const first = await kovoContainer(engine)
-  if (first.kind === 'failed') return first
-  const env = await containerEnv(engine, first.id)
-  if (env === null)
-    return { kind: 'failed', reason: "Kovo could not inspect its server container's settings.", fixes: [] }
-  if (env.includes(LOCAL_LAB_ENV)) return first
-  const enabled = await enableLocalLab()
-  if (enabled.kind === 'failed') return enabled
-  const next = await kovoContainer(engine)
-  if (next.kind === 'failed') return next
-  if ((await containerEnv(engine, next.id))?.includes(LOCAL_LAB_ENV)) return next
-  return {
-    kind: 'failed',
-    reason:
-      'The Kovo server still runs without KOVO_ALLOW_LOCAL_LAB=1 after enabling local labs. ' +
-      'Make sure your compose.override.yml in the Kovo home does not override it, then retry.',
-    fixes: [],
   }
 }
 
