@@ -4,7 +4,7 @@
  * 600 s outer stop after 2 s. Every reader of the runner's timeout verdict still reads the text with the names in it.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { isPureTimeoutFlake } from '../scripts/lib/ci-heal-dossier.mts'
@@ -28,7 +28,8 @@ const CAP = '600s wall cap'
 
 /** The log of the real runner over one test file, each case isolated in its own fixture dir. */
 async function runnerLog(t: TestContext, name: string, body: string) {
-  const root = mkdtempSync('/tmp/ks-stop-')
+  // The runner names a place by its real path; on macOS /tmp is a link.
+  const root = realpathSync(mkdtempSync('/tmp/ks-stop-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const tests = join(root, 'tests')
   const bin = join(root, 'bin')

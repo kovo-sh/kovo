@@ -8,6 +8,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { hostSystem, macWords, readMacRunProcesses } from './host-counters.mts'
 import { RUN_TAG_RE } from './pool-run-tag.mts'
 import { deliverSignal } from './process-group-reaper.mts'
 import { withSessionBus } from './session-bus-env.mts'
@@ -36,12 +37,20 @@ function buildRemoteSweepScript(tag: string, runDir: string, graceMs: number): s
     `tag=${shQuote(tag)}; rd=${shQuote(runDir)}; me=$$; n=${Math.ceil(graceMs / 1000)}`,
     `systemctl --user stop --no-block ${shQuote(runScopeUnit(tag))} >/dev/null 2>&1`,
     // One grep over all of /proc finds the candidates: a fork per process would outlast the ssh window on a busy node.
-    'hits() { { grep -lzxF -- "KOVO_RUN_TAG=$tag" /proc/[0-9]*/environ',
+    'linux_hits() { { grep -lzxF -- "KOVO_RUN_TAG=$tag" /proc/[0-9]*/environ',
     '[ -n "$rd" ] && grep -lF -- "$rd" /proc/[0-9]*/cmdline; } 2>/dev/null | sort -u | while IFS= read -r f; do',
     'p=${f#/proc/}; p=${p%%/*}; [ "$p" = "$me" ] && continue',
     'c=$(tr "\\000" " " 2>/dev/null < "/proc/$p/cmdline") || continue',
     `case "$c" in *${SWEEP_MARKER}*|*kovo-dispatch*|*dispatch-worker*|*claude*) continue;; esac`,
     'case "$f" in */cmdline) case "$c" in *arena-race.ts*) ;; *) continue;; esac;; esac; echo "$p"; done | sort -u; }',
+    // macOS: `ps -E` adds the environment to the arguments, so the arguments are read again on their own.
+    'mac_hits() { { T="KOVO_RUN_TAG=$tag"; export T; ps -axEww -o pid= -o command= |',
+    'awk \'{ for (i = 2; i <= NF; i++) if ($i == ENVIRON["T"]) { print $1; next } }\'',
+    '[ -n "$rd" ] && { D="$rd"; export D; ps -axww -o pid= -o command= |',
+    'awk \'index($0, ENVIRON["D"]) && /arena-race[.]ts/ { print $1 }\'; }; } 2>/dev/null | sort -u | while read -r p; do',
+    '[ "$p" = "$me" ] && continue; c=$(ps -ww -p "$p" -o command= 2>/dev/null) || continue',
+    `case "$c" in *${SWEEP_MARKER}*|*kovo-dispatch*|*dispatch-worker*|*claude*) continue;; esac; echo "$p"; done; }`,
+    'os=$(uname -s); hits() { if [ "$os" = Darwin ]; then mac_hits; else linux_hits; fi; }',
     'for p in $(hits); do kill -TERM "$p" 2>/dev/null && echo "$p"; done',
     'while [ "$n" -gt 0 ] && [ -n "$(hits)" ]; do sleep 1; n=$((n-1)); done',
     'for p in $(hits); do kill -KILL "$p" 2>/dev/null; done; exit 0',
@@ -81,32 +90,67 @@ async function stopRunScope(tag: string): Promise<ScopeStop> {
     : { unit, stopped: false, reason: `stop_failed:${failed}` }
 }
 
-/**
- * Live pids of the run outside process group `groupPid` (its members already get the group signal: a second SIGTERM
- * would cut a graceful stop short). Empty off Linux.
- */
-function findStrays(tag: string, runDir: string, groupPid: number | null): number[] {
-  if (!existsSync('/proc')) return []
-  const pids: number[] = []
+interface RunProcess {
+  readonly pid: number
+  readonly pgrp: number
+  /** The arguments joined by spaces. */
+  readonly cmd: string
+  /** Its environment holds this exact `KOVO_RUN_TAG`. */
+  readonly tagged: boolean
+}
+
+/** Every process whose environment this user can read. */
+function readProcfs(entry: string): RunProcess[] {
+  const procs: RunProcess[] = []
   for (const name of readdirSync('/proc')) {
     const pid = Number(name)
-    if (!Number.isInteger(pid) || pid === process.pid) continue
-    let cmd: string
-    let env: string[]
-    let pgrp: number
+    if (!Number.isInteger(pid)) continue
     try {
-      cmd = readFileSync(join('/proc', name, 'cmdline'), 'utf8').replace(/\0/g, ' ')
-      env = readFileSync(join('/proc', name, 'environ'), 'utf8').split('\0')
+      const cmd = readFileSync(join('/proc', name, 'cmdline'), 'utf8').replace(/\0/g, ' ')
+      const env = readFileSync(join('/proc', name, 'environ'), 'utf8').split('\0')
       const stat = readFileSync(join('/proc', name, 'stat'), 'utf8')
-      pgrp = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2])
+      const pgrp = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2])
+      procs.push({ pid, pgrp, cmd, tagged: env.includes(entry) })
     } catch {
       continue // exited mid-scan or owned by another user: never ours to signal
     }
-    if (pgrp === groupPid || PROTECTED_PROCESS_RE.test(cmd) || cmd.includes(SWEEP_MARKER)) continue
-    const raceDir = runDir !== '' && cmd.includes('arena-race.ts') && cmd.includes(runDir)
-    if (env.includes(`KOVO_RUN_TAG=${tag}`) || raceDir) pids.push(pid)
   }
-  return pids
+  return procs
+}
+
+/** Every process; on macOS the environment is one text, and the unique tag in it is a word of its own. */
+const readMac = (entry: string): RunProcess[] =>
+  [...readMacRunProcesses()].map(([pid, { pgrp, args, environ }]) => ({
+    ...{ pid, pgrp, cmd: args },
+    tagged: environ !== null && macWords(environ).includes(entry),
+  }))
+
+/** A list that cannot be read is said and holds nothing: the process group and the other hosts are still torn down. */
+function readRunProcesses(tag: string): RunProcess[] {
+  const entry = `KOVO_RUN_TAG=${tag}`
+  try {
+    return hostSystem() === 'darwin' ? readMac(entry) : readProcfs(entry)
+  } catch (err) {
+    process.stderr.write(
+      `[run-babysitter] cannot list processes: ${(err as Error).message}; orphans of the run may be left\n`,
+    )
+    return []
+  }
+}
+
+/**
+ * Live pids of the run outside process group `groupPid` (its members already get the group signal: a second SIGTERM
+ * would cut a graceful stop short).
+ */
+function findStrays(tag: string, runDir: string, groupPid: number | null): number[] {
+  const stray = ({ pid, pgrp, cmd, tagged }: RunProcess): boolean => {
+    if (pid === process.pid || pgrp === groupPid) return false
+    if (PROTECTED_PROCESS_RE.test(cmd) || cmd.includes(SWEEP_MARKER)) return false
+    return tagged || (runDir !== '' && cmd.includes('arena-race.ts') && cmd.includes(runDir))
+  }
+  return readRunProcesses(tag)
+    .filter(stray)
+    .map(p => p.pid)
 }
 
 interface LocalTeardown {
@@ -129,7 +173,13 @@ async function teardownLocal(
   const denied = new Set<number>()
   const send = (target: number, signal: NodeJS.Signals): boolean => {
     const outcome = deliverSignal(target, signal)
-    if (outcome === 'denied') denied.add(target)
+    // macOS refuses a finished group and a group of another user alike: a member that still runs tells them apart.
+    const refused =
+      outcome === 'gone' &&
+      target < 0 &&
+      process.platform === 'darwin' &&
+      readRunProcesses(tag).some(p => p.pgrp === -target)
+    if (outcome === 'denied' || refused) denied.add(target)
     return outcome === 'sent'
   }
   const strays = (): number[] => findStrays(tag, runDir, groupPid).filter(p => !denied.has(p))

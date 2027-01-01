@@ -421,7 +421,9 @@ do_failback() {
     log "dry-run: would probe primary ${primary_url} (refuse with exit ${EXIT_PRIMARY_REFUSED} unless reachable)"
     log "dry-run: would flush: node ${BLOB_SYNC} --endpoint ${endpoint} --tier 1 --lease-id <recorded in ${lease_file}>"
     log "dry-run: would stop the systemd lease guardian"
-    log "dry-run: would run: systemctl --user stop $(printf '%s\n' "${SERVICES[@]}" | tac | paste -sd ' ')"
+    local unit stop_order=""
+    for unit in "${SERVICES[@]}"; do stop_order="${unit}${stop_order:+ ${stop_order}}"; done
+    log "dry-run: would run: systemctl --user stop ${stop_order}"
     log "dry-run: would run: tailscale serve reset"
     log "dry-run: would release the lease: node ${BLOB_SYNC} --endpoint ${endpoint} --lease release --lease-id <recorded>"
     log "dry-run: would re-probe primary ${primary_url} to verify handback"

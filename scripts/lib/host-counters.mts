@@ -5,8 +5,8 @@
  * themselves, never a zero or a guess.
  *
  * Three forms, because the readers run in three places:
- *   - TypeScript (`macCpuTimes`, `readMacProcessTable`, `readMacCommands`, `reapedChildCpuMs`): the test runner and the merge
- *     queue's scripts;
+ *   - TypeScript (`macCpuTimes`, `readMacProcessTable`, `readMacCommands`, `readMacRunProcesses`, `reapedChildCpuMs`): the
+ *     test runner, the merge queue's scripts and the babysitter's sweep;
  *   - POSIX sh (`MAC_PROBE_READ_SH`, `MAC_PROBE_PS_SH`): the ssh probe, on a Mac with no checkout needed;
  *   - CommonJS text (`MAC_PROCS_JS`): the clean-up scripts that ship to the node as `node -e`.
  * The system folders are appended to PATH: `sysctl` and `lsof` live in /usr/sbin, which an ssh command may lack.
@@ -204,6 +204,30 @@ export const macWords = (args: string): string[] => args.split(' ').filter(Boole
 export function parseMacEnviron(text: string, args: string): string | null {
   const all = macJoined(text)
   return all.startsWith(`${args} `) ? all.slice(args.length + 1) : null
+}
+
+interface MacRunProcess extends MacCommand {
+  readonly pgrp: number
+  /** The `NAME=value` entries joined by spaces; null where macOS shows none (another user's process, an Apple binary). */
+  readonly environ: string | null
+}
+
+/** Every process with its group and its environment, from two `ps` calls. One that started or ended in between is left out. */
+export function readMacRunProcesses(): Map<number, MacRunProcess> {
+  const text = macRun('ps', ['-axEww', '-o', 'pid=', '-o', 'pgid=', '-o', 'command='])
+  const commands = readMacCommands()
+  const procs = new Map<number, MacRunProcess>()
+  for (const row of text.split('\n')) {
+    if (!row.trim()) continue
+    const m = /^\s*(\d+)\s+(\d+)(?:\s+(.*))?$/s.exec(row)
+    if (!m) throw new Error(`unparseable ps row: ${JSON.stringify(row)}`)
+    const command = commands.get(Number(m[1]))
+    if (command === undefined) continue
+    const environ = command.args === '' ? null : parseMacEnviron(m[3] ?? '', command.args)
+    procs.set(Number(m[1]), { ...command, pgrp: Number(m[2]), environ })
+  }
+  if (!procs.has(process.pid)) throw new Error('ps did not list this process')
+  return procs
 }
 
 /** `parseMacEnviron` of a live process; ps exits 1 when the process is gone. */

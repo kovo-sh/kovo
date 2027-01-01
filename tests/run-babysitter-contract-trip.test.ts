@@ -8,6 +8,7 @@
  *   - `EPERM` on the process group is reported and never costs the remote (`--nodes`) sweep.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,7 +22,7 @@ const CONTRACT = 'verify.kis.live_replay_parity'
 
 /**
  * Prelude of every wrapped child: `trip()` builds the producer's line, `until()` waits for a file. No child outlives the
- * folder of its case: macOS has no /proc, so the sweep under test finds no orphan there.
+ * folder of its case, whatever the sweep under test does.
  */
 const PRELUDE = `
 const fs = require('node:fs'), { spawn } = require('node:child_process')
@@ -77,12 +78,10 @@ async function babysit(
 
 /** A signalled process may linger as a zombie until init reaps it: that is dead too. */
 function running(pid: number): boolean {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-    return !/^\) [ZX]/.test(stat.slice(stat.lastIndexOf(')')))
-  } catch {
-    return false
-  }
+  const ps = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' })
+  const stat = ps.stdout?.trim()
+  assert.ok(stat ? ps.status === 0 : ps.status === 1 && !ps.stderr, `ps: ${ps.error ?? ps.stderr}`)
+  return !!stat && !/^[ZX]/.test(stat)
 }
 
 describe('run-babysitter deterministic abort', { concurrency: true }, () => {

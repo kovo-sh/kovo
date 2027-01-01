@@ -1,7 +1,7 @@
 /**
  * The path of a pre-queue test shard on a macOS pool node: the ssh probe and its exit-code proof, the shard receipt, the
- * worktree and temp-folder clean-up, the priority lane, the CPU readers and the merge queue's
- * process readers. No Mac is needed: `ps`, `sysctl`, `vm_stat`,
+ * worktree and temp-folder clean-up, the priority lane, the CPU readers, the merge queue's process readers and the
+ * babysitter's sweep. No Mac is needed: `ps`, `sysctl`, `vm_stat`,
  * `df` and `uname` answer with output in the form macOS prints, and `lsof` tells the real folders of this host's
  * processes in lsof's own format, so the clean-up works on real processes. The scripts under test are the shipped ones.
  */
@@ -694,4 +694,78 @@ test("the merge queue's readers find real processes the way a Mac shows them", a
   assert.match(hidden({ KOVO_HIDE_ENV: String(other.pid) }), noEnv)
   const noCwd = new RegExp(`no working folder of live process ${ours.workerPid}$`)
   assert.match(hidden({ KOVO_HIDE_PID: String(ours.workerPid) }), noCwd)
+})
+
+/** What `ps -axEww -o pid= -o pgid= -o command=` (or without `pgid`) prints on a Mac. */
+const PS_ALL_ENV_JS = `
+const fs = require('node:fs')
+const words = (pid, name) => fs.readFileSync('/proc/' + pid + '/' + name, 'utf8').split('\\0').filter(Boolean)
+for (const pid of fs.readdirSync('/proc').filter(p => /^[0-9]+$/.test(p))) {
+  try {
+    const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8')
+    const group = process.argv.includes('pgid=') ? [stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]] : []
+    const line = [pid, ...group, ...words(pid, 'cmdline'), ...words(pid, 'environ')].join(' ')
+    console.log(line.replaceAll('\\n', '\\\\012').replaceAll('\\t', '\\\\011'))
+  } catch {}
+}`
+
+test("the babysitter's sweep of a Mac ends the run's orphans, here and on a node, and no one else", async t => {
+  const real = !existsSync('/proc/self/cwd')
+  const ps = execFileSync('sh', ['-c', 'command -v ps'], { encoding: 'utf8' }).trim()
+  const js = PS_ALL_ENV_JS.replaceAll("'", `'\\''`)
+  const shims: Shims = real
+    ? {}
+    : {
+        uname: 'echo Darwin',
+        ps: `case "$1" in -axEww) exec '${process.execPath}' -e '${js}' -- "$@";; esac\nexec '${ps}' "$@"`,
+      }
+  const tag = `mac-sweep-${process.pid}`
+  // Like a real orphan: deaf to SIGTERM and in a group of its own.
+  const deaf = `process.on('SIGTERM', () => {}); setInterval(() => {}, 1e6); console.log('armed')`
+  const start = async (runTag: string, ...args: string[]) => {
+    const env = { ...process.env, KOVO_RUN_TAG: runTag }
+    const { child } = startForTest(t, process.execPath, ['-e', deaf, ...args], { env, cwd: '/' })
+    await new Promise(r => child.stdout!.once('data', r))
+    return child
+  }
+  const sweep = (nodes: readonly string[], group: number | null, over: Shims = {}) => {
+    const code = `
+      const { spawnSync } = await import('node:child_process')
+      const { abortRun } = await import('${lib('run-babysitter-abort.mts')}')
+      const kill = process.kill.bind(process)
+      process.kill = (pid, sig) => {
+        if (pid < 0) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
+        return kill(pid, sig)
+      }
+      // The node is swept before this host is: what it reports, it found itself.
+      const sshExec = async (_host, script) => {
+        const r = spawnSync('sh', ['-c', script], { encoding: 'utf8' })
+        return { code: r.status, stdout: r.stdout }
+      }
+      const sweepNodes = ${JSON.stringify(nodes)}.map(node => ({ node, host: node }))
+      const target = { runTag: '${tag}', runDir: '', groupPid: ${group}, graceMs: 200, sweepNodes, sshExec }
+      console.log(JSON.stringify(await abortRun(target)))`
+    const r = onMac(t, { ...shims, ...over }, code)
+    assert.equal(r.status, 0, r.stderr)
+    return { ...JSON.parse(r.stdout), stderr: r.stderr }
+  }
+  const other = await start(`${tag}-other`)
+  const worker = await start(tag, 'claude')
+
+  const onNode = await start(tag)
+  const remote = sweep(['n1'], null)
+  assert.deepEqual([remote.nodes[0].exitCode, remote.nodes[0].killed], [0, [onNode.pid]])
+  assert.deepEqual(remote.localSwept, [], 'the node had ended it')
+  assert.equal(await ended(onNode), 'SIGKILL')
+
+  const here = await start(tag)
+  // The group of `other` still runs and refuses the signal; the group of an ended process does too on a Mac.
+  const local = sweep([], other.pid!)
+  assert.deepEqual([local.localSwept, local.denied], [[here.pid], [-other.pid!]])
+  assert.equal(await ended(here), 'SIGKILL')
+  assert.deepEqual(sweep([], here.pid!).denied, [])
+
+  const unread = sweep([], null, { ps: 'exit 1' })
+  assert.match(unread.stderr, /cannot list processes: Command failed: ps .*orphans of the run may be left/s)
+  assert.deepEqual([state(other), state(worker)], ['S', 'S'])
 })

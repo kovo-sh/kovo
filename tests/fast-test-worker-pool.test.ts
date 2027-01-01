@@ -577,7 +577,8 @@ test('binds', async () => {
     }
   })
 
-  test('the orphan reaper covers /tmp/kf-* processes and stale dirs, never fresh ones', async t => {
+  for (const os of ['Linux', 'Darwin'] as const)
+  test(`the orphan reaper covers /tmp/kf-* processes and stale dirs, never fresh ones (${os})`, async t => {
     const dir = makeTempDir(t, 'kovo-reap-')
     const [bin, tmp] = [join(dir, 'bin'), join(dir, 'tmp')]
     mkdirSync(bin)
@@ -586,13 +587,15 @@ test('binds', async () => {
       mkdirSync(join(tmp, name, 't'), { recursive: true })
       if (name !== 'kf-fresh1') utimesSync(join(tmp, name), old, old)
     }
-    // Host boundary only: `ps` starts one aged and one young runner stand-in (reaped with the script's process group),
-    // `find` searches the fixture dir in place of `/tmp`.
+    // Host boundary only: `uname` names the system, `ps` answers in the columns it is asked for there. It starts one aged and one young runner stand-in (reaped with
+    // the script's process group); `find` searches the fixture dir in place of `/tmp`.
     const shim = (name: string, body: string) =>
       writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
-    const row = (age: number) =>
+    const row = (age: string) =>
       `sleep 60 >/dev/null 2>&1 &\necho "$! ${age} node --test-reporter-destination=/tmp/kf-abc123/r.tap"`
-    shim('ps', `${row(2000)}\n${row(60)}`)
+    const [aged, young] = os === 'Linux' ? ['2000', '60'] : ['1 1 S 33:20', '1 1 S 01:00']
+    shim('uname', `echo ${os}`)
+    shim('ps', `${row(aged)}\n${row(young)}`)
     shim('find', `[ "$1" = /tmp ] || exit 9\nshift\nPATH="\${PATH#*:}" exec find '${tmp}' "$@"`)
     const said: string[] = []
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` }
