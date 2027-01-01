@@ -39,6 +39,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
@@ -259,17 +260,14 @@ describe('(c) finish facts name every unproved served write', () => {
     answer('POST', '/moved', 'alice', 302)
     adapter.seedDeclaredRoutes([{ method: 'PUT', pathTemplate: '/orders/{id}' }])
     const judge = (method: string, path: string, persona: string, oracle = 'intra_tenant_rbac') => {
-      const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-      const by = { oracle, persona, verdict }
       const proof = {
-        ...by,
-        reasonCode: 'public_operation_veto',
+        ...{ oracle, persona, ...closingVerdictOf(oracle) },
         attestedOwners: [],
         wireObservedServedIdParams: [],
       }
       assert.equal(ledger.recordProve({ origin: ORIGIN, method, path, ...proof }).kind, 'recorded')
     }
-    /** Settle every family of an operation whose inputs a spec bounds. */
+    /** Settle every family of an operation whose inputs a spec declares. */
     const settle = (method: string, path: string, persona: string) => {
       declareClosedSchema(ledger, ORIGIN, `${method} ${path}`)
       for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])

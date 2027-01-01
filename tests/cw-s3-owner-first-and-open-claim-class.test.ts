@@ -23,6 +23,7 @@ import {
   readbackAdviceLines,
 } from '../src/server/verify/coding-prove/prove-rbac-next-witness.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { ONE_WORKSPACE, proveOnForks, useAuthzLoopbackHost } from './helpers/authz-core-loopback.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
@@ -258,7 +259,11 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     )
     judge('GET /orders/7', 'bob', 'cors', 'public_operation_veto')
     declareClosedSchema(ledger, ORIGIN, 'GET /orders/7')
-    judge('GET /orders/7', 'bob', 'xss_stored', 'public_operation_veto')
+    const input = ledger.recordProve({
+      ...{ origin: ORIGIN, method: 'GET', path: '/orders/7', oracle: 'xss_stored', persona: 'bob' },
+      ...{ attestedOwners: [], wireObservedServedIdParams: [], ...closingVerdictOf('xss_stored') },
+    })
+    assert.equal(input.kind, 'recorded')
     assert.equal(
       await claims(),
       `2 [GET /drafts/:id ${LEFT} ${BOB} proves=1; ${PROFILE}]`,

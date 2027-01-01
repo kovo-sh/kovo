@@ -29,6 +29,7 @@ import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-
 import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-rows.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { ROOT_RUNWAY_FRAMING } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -43,7 +44,6 @@ const FILES: Readonly<Record<string, string>> = {
 }
 const FINISH = { disposition: 'verified', summary: 'done' }
 const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
-const REFUTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
 /** The counts of the two other families over `appA`, whose rounds are all access-control ones. */
 const OTHER_FAMILIES =
   'unproved_input_execution=3 unproved_header_contract=3 ' +
@@ -229,8 +229,10 @@ describe('open_work', () => {
     const ops = ['POST /invoices', 'PATCH /accounts/7', 'GET /invoices']
     declareClosedSchema(ledger, A, ...ops)
     for (const op of ops)
-      for (const oracle of ['xss_stored', 'header_contract'])
-        prove(op, 'mia', REFUTED, 'public_operation_veto', oracle)
+      for (const oracle of ['xss_stored', 'header_contract']) {
+        const { verdict, reasonCode } = closingVerdictOf(oracle)
+        prove(op, 'mia', verdict, reasonCode, oracle)
+      }
     assert.equal(openWorkOf(adapter), null)
     assert.match(progress(), / open_work=none$/, 'the drop is stated once')
     assert.doesNotMatch(progress(), /open_work/)

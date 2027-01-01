@@ -23,8 +23,9 @@ import { tappedHop } from './helpers/route-hops.ts'
 
 const ORIGIN = 'https://app-a.test'
 const JUDGED = { kind: 'kernel_judged', outcome: 'open' } as const
+const CONFIRMED = { kind: 'confirmed', receiptId: 'rc' } as const
 const UNARMED = { kind: 'host_unarmed', outcome: 'open' } as const
-/** A reject code that settles every family it is asked under. */
+/** A reject code that settles every family it is asked under but `input_execution`. */
 const REFUTED = 'public_operation_veto'
 
 function surface() {
@@ -45,7 +46,7 @@ function surface() {
   return {
     adapter,
     answer,
-    /** A spec bounds the inputs of `op`, so a verdict may close them. */
+    /** A spec declares the inputs of `op`. */
     bound: (op: string) => declareClosedSchema(ledger, ORIGIN, op),
     judge: (
       op: string,
@@ -114,7 +115,7 @@ describe('a marker that crossed personas', () => {
     s.land([write, page])
     assert.deepEqual(s.traced(), ['PATCH /api/me', 'GET /team'])
     s.bound('PATCH /api/me')
-    s.judge('PATCH /api/me', 'xss_stored', REFUTED)
+    s.judge('PATCH /api/me', 'xss_stored', 'confirmed', CONFIRMED)
     assert.match(
       s.line('PATCH /api/me'),
       /\toutstanding=authz,header_contract/,
@@ -137,6 +138,8 @@ describe('unprovedNonAuthzOps on the Root frontier', () => {
     assert.deepEqual(s.root().unprovedNonAuthzOps, ['GET /search (input_execution)'])
     s.bound('GET /search')
     s.judge('GET /search', 'xss_stored', REFUTED)
+    assert.deepEqual(s.root().unprovedNonAuthzOps, ['GET /search (input_execution)'])
+    s.judge('GET /search', 'xss_stored', 'confirmed', CONFIRMED)
     assert.deepEqual(s.root().unprovedNonAuthzOps, [])
   })
 
@@ -149,7 +152,7 @@ describe('unprovedNonAuthzOps on the Root frontier', () => {
     s.judge('POST /hooks', 'xss_stored', 'sandbox_api_misuse', UNARMED)
     assert.deepEqual(s.root().unprovedNonAuthzOps, both)
     s.bound('POST /hooks')
-    s.judge('POST /hooks', 'xss_stored', REFUTED)
+    s.judge('POST /hooks', 'xss_stored', 'confirmed', CONFIRMED)
     assert.deepEqual(s.root().unprovedNonAuthzOps, [
       'POST /hooks (header_contract)',
       `POST /quiet ${FAMILIES}`,

@@ -14,6 +14,7 @@ import {
   renderFrontierItem,
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { crossPersonaOps, unjudgedPersonasOn } from './helpers/open-rows.ts'
@@ -75,8 +76,7 @@ function surface() {
       assert.equal(ledger.recordExchange({ ...spelled(op), ...by, ...round }).kind, 'recorded')
     },
     judge: (op: string, persona: string, oracle: string) => {
-      const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-      const proof = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
+      const proof = { oracle, persona, ...closingVerdictOf(oracle) }
       const out = ledger.recordProve({
         attestedOwners: [],
         wireObservedServedIdParams: [],

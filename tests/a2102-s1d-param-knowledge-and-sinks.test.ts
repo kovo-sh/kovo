@@ -80,7 +80,7 @@ function surface() {
       assert.ok(found.kind === 'found', op)
       return renderFrontierItem(found.item, 'open')
         .split('\t')
-        .filter(c => /^(params|unsentParams|unreadRequests|explored_only)=/.test(c))
+        .filter(c => /^(params|unsentParams|unreadRequests|explored_only|testedBy)=/.test(c))
     },
     knowledge: (op: string) =>
       adapter.coverage().open_operations.find(r => `${r.method} ${r.pathTemplate}` === op)?.params,
@@ -114,11 +114,13 @@ describe('what is known of an operation’s parameters', () => {
     s.answer(SENT, 'ada', ['title'])
     assert.deepEqual(s.cells(ITEM), ['unsentParams=body:note', 'explored_only=body:title'])
     s.test(SENT, paramNamesOf('body', ['title', 'note']))
-    assert.deepEqual(s.cells(ITEM), [])
+    assert.deepEqual(s.cells(ITEM), ['testedBy=xss_stored(body:title,body:note)'])
+    const testedBy = { sources: ['html_form'], testedBy: ['xss_stored'] }
     assert.deepEqual(s.knowledge(ITEM), {
       kind: 'declared',
       unsent: { names: [], unreadRequests: 0 },
       exploredOnly: [],
+      tested: paramNamesOf('body', ['title', 'note']).map(p => ({ ...p, ...testedBy })),
     })
   })
 
