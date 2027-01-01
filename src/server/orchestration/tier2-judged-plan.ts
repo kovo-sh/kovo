@@ -9,6 +9,7 @@ import type { RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts
 import { reviewEvent } from './pinned-repo-reviewer.ts'
 import { reviewChoicesByOperation } from './review-choices-by-operation.ts'
 import type { RunEvidence } from './run-evidence.ts'
+import { readWitnessesOf, reportLeadFault, type OnLeadFault } from './tier2-lead-faults.ts'
 import {
   judgedRoutesOf,
   observedDenialsReaderOf,
@@ -24,6 +25,7 @@ type DistinctReviews = Pick<Tier2JudgedPlan, 'leads' | 'settledChoices'>
  * `open` with one lead per probe exchange its review would argue (`oneReviewPerProbeExchange`). Each folded lead stays an
  * internal one and leaves a `lead_deduplicated` event naming the review that covers it. A lead an earlier close acquitted
  * at `intakeHeadSha` covers none. A single lead has nothing to fold with, so none is settled here.
+ * A lead that throws here is recorded and stays in the plan with no choice: the pass settles it alone, as its own fault.
  */
 function* distinctReviewsOf(
   session: Tier2JudgedSession,
@@ -32,16 +34,19 @@ function* distinctReviewsOf(
   intakeHeadSha: string,
 ): Generator<void, DistinctReviews> {
   yield* evidence.readWireInSteps()
-  yield* evidence.readWitnessesInSteps(open)
+  const onLeadFault: OnLeadFault = (lead, error) =>
+    reportLeadFault(session, 'plan_lead', lead, error)
+  const read = yield* readWitnessesOf(evidence, open, onLeadFault)
   if (open.length < 2) return { leads: open, settledChoices: new Map() }
   const routes = judgedRoutesOf(session)
   const observedDenialsOf = observedDenialsReaderOf(session, evidence, routes)
   yield
-  const { leads, duplicates, settledChoices } = yield* reviewChoicesByOperation(
+  const { duplicates, settledChoices } = yield* reviewChoicesByOperation(
     session,
     { evidence, routes, observedDenialsOf },
-    open,
+    read,
     intakeHeadSha,
+    onLeadFault,
   )
   session.graph.trace.count('policy.review.duplicate_probe_exchange', duplicates.length)
   for (const { lead, reviewedAs, probeExchangeId } of duplicates)
@@ -51,7 +56,8 @@ function* distinctReviewsOf(
       'Another review argues the probe exchange of this lead.',
       { leadId: lead.id, reviewedAs: reviewedAs.id, probeExchangeId, ciExitPolicy: 0 },
     )
-  return { leads, settledChoices }
+  const folded = new Set(duplicates.map(d => d.lead))
+  return { leads: open.filter(lead => !folded.has(lead)), settledChoices }
 }
 
 /**

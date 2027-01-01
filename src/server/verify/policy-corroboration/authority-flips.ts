@@ -358,8 +358,10 @@ export function authorityFlipReader(
       sentBodyOf(r),
     ])
   const bearsOn = (facts: readonly KisFact[]): ((writeId: string) => boolean) => {
-    const places = facts.map(f => placeOf.get(f.exchangeId) ?? Infinity)
-    const last = Math.max(...places)
+    const last = facts.reduce(
+      (latest, f) => Math.max(latest, placeOf.get(f.exchangeId) ?? Infinity),
+      -Infinity,
+    )
     const [probe] = facts
     const probed = probe === undefined ? undefined : rowOf.get(probe.exchangeId)
     const tried = probed === undefined ? null : requestOf(probed)

@@ -23,6 +23,7 @@ import type {
 } from '../../protocol/operation-types.ts'
 import { readRequestArgs } from '../../protocol/request-args-reading.ts'
 import { exactObjectArgs } from './exact-object-args.ts'
+import { mapJsonScalars } from './json-scalars.ts'
 import { perFact } from './per-fact-memo.ts'
 import { accountHandlesOf } from './shared-account.ts'
 import type { WireTarget } from '../leads/run-wire-rows.ts'
@@ -183,10 +184,9 @@ export function mintedValuesOf(snapshot: KernelInputSnapshotV1): string[] {
 
 /** `value` with every host mint in its strings spelled `\0`. */
 export function maskMinted(value: unknown, minted: readonly string[]): unknown {
-  if (typeof value === 'string') return minted.reduce((v, m) => v.replaceAll(m, '\0'), value)
-  if (Array.isArray(value)) return value.map(v => maskMinted(v, minted))
-  if (value === null || typeof value !== 'object') return value
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskMinted(v, minted)]))
+  const masked = (v: unknown): unknown =>
+    typeof v === 'string' ? minted.reduce((text, m) => text.replaceAll(m, '\0'), v) : v
+  return mapJsonScalars(value, null, () => null, masked)
 }
 
 /**
