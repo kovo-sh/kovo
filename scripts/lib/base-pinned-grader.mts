@@ -21,6 +21,9 @@
  * process-group kill sends it once to the group and once more when the group's leader has exited.
  */
 import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { shellQuote } from './shell-quote.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { ownClockArgv, readOwnClockReport } from './own-clock-run.mts'
@@ -156,24 +159,26 @@ export function basePinnedGraderArgv(g: BasePinnedGrader): readonly string[] {
 /** The raw spawn result, and what the grader's own clock showed; null: it was cut off before it could say. */
 export type PinnedGraderRun = SpawnSyncReturns<string> & { readonly clockMs: number | null }
 
+export interface GraderRunAt {
+  readonly cwd: string
+  readonly env: Env
+  readonly timeoutMs: number
+  readonly maxBufferBytes: number
+  readonly spawn?: SpawnText
+}
+
+const waitedGraderArgv = (g: BasePinnedGrader, at: GraderRunAt): readonly string[] =>
+  ownClockArgv(at.timeoutMs, ['bash', '-c', graderProgram(g, 'waiting')])
+
 /**
  * Run the pinned grader locally with cwd = the candidate checkout `at.cwd`. `timeoutMs` leaves out the time the grader
  * waited for a core (own-clock-run.mts), so a loaded host does not use it up; a grader stopped by it has the error
  * `ETIMEDOUT`, as one stopped by the outer wall stop, the budget of the whole pre-enqueue run. An exit code without a
  * report is own-clock-run.mts's own (it could not start bash, say), never the grader's: an error, as a failed spawn is.
  */
-export function runBasePinnedGrader(
-  g: BasePinnedGrader,
-  at: {
-    readonly cwd: string
-    readonly env: Env
-    readonly timeoutMs: number
-    readonly maxBufferBytes: number
-    readonly spawn?: SpawnText
-  },
-): PinnedGraderRun {
+export function runBasePinnedGrader(g: BasePinnedGrader, at: GraderRunAt): PinnedGraderRun {
   const spawn = at.spawn ?? (nodeSpawnSync as SpawnText)
-  const [cmd, ...args] = ownClockArgv(at.timeoutMs, ['bash', '-c', graderProgram(g, 'waiting')])
+  const [cmd, ...args] = waitedGraderArgv(g, at)
   const r = spawn(cmd!, args, {
     cwd: at.cwd,
     env: at.env,
@@ -182,6 +187,11 @@ export function runBasePinnedGrader(
     timeout: PRE_ENQUEUE_REMOTE_TIMEOUT_MS,
     stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
   })
+  return clockedRun(r)
+}
+
+/** A spawn of `waitedGraderArgv` read through its own-clock report (fd 3). */
+function clockedRun(r: SpawnSyncReturns<string>): PinnedGraderRun {
   const report = readOwnClockReport(r.output?.[3])
   const clockMs = report?.clockMs ?? null
   if (!r.error && r.status !== null && !report) {
@@ -193,4 +203,62 @@ export function runBasePinnedGrader(
     code: 'ETIMEDOUT',
   })
   return { ...r, status: null, error, clockMs }
+}
+
+/**
+ * Run several pinned graders side by side over the one checkout `at.cwd`; the runs come back in the order of `gs`, each
+ * bounded and read exactly as `runBasePinnedGrader` does. One bash starts them, so it is one spawn of the `at.spawn`
+ * port: when that spawn itself ends badly, every run carries its end. bash is the parent of each own-clock-run, which
+ * stops its grader when that parent dies.
+ */
+export function runBasePinnedGraders(
+  gs: readonly BasePinnedGrader[],
+  at: GraderRunAt,
+): PinnedGraderRun[] {
+  const spawn = at.spawn ?? (nodeSpawnSync as SpawnText)
+  let dir = ''
+  const file = (i: number, what: string): string => join(dir, `${i}.${what}`)
+  const to = (i: number, what: string): string => shellQuote(file(i, what))
+  try {
+    dir = mkdtempSync(join(resolveKovoTmpDir(at.env), 'kovo-pinned-graders-'))
+    const program = [
+      ...gs.map((g, i) => {
+        const argv = waitedGraderArgv(g, at).map(shellQuote).join(' ')
+        return `${argv} >${to(i, 'out')} 2>${to(i, 'err')} 3>${to(i, 'report')} & P${i}=$!`
+      }),
+      ...gs.map((_, i) => `wait "$P${i}"; echo "$?" >${to(i, 'status')}`),
+    ].join('\n')
+    const r = spawn('bash', ['-c', program], {
+      cwd: at.cwd,
+      env: at.env,
+      encoding: 'utf8',
+      timeout: PRE_ENQUEUE_REMOTE_TIMEOUT_MS,
+    })
+    if (r.error || r.status !== 0) {
+      const error = r.error ?? new Error(`bash ended ${r.status ?? r.signal}: ${r.stderr ?? ''}`)
+      return gs.map(() => ({ ...r, status: null, error, clockMs: null }))
+    }
+    return gs.map((_, i) => {
+      const [out, err] = [file(i, 'out'), file(i, 'err')]
+      if (Math.max(statSync(out).size, statSync(err).size) > at.maxBufferBytes) {
+        const error = Object.assign(new Error(`output over ${at.maxBufferBytes} bytes`), {
+          code: 'ENOBUFS',
+        })
+        return { ...r, status: null, error, clockMs: null }
+      }
+      const [stdout, stderr, report] = [out, err, file(i, 'report')].map(p =>
+        readFileSync(p, 'utf8'),
+      ) as [string, string, string]
+      // A signal death reads here as bash's 128 + n, which the verdict table grades as the same crash.
+      const status = Number(readFileSync(file(i, 'status'), 'utf8'))
+      return clockedRun({ ...r, status, stdout, stderr, output: [null, stdout, stderr, report] })
+    })
+  } catch (err) {
+    // A full or unwritable temp disk: no run has a readable end.
+    const error = err instanceof Error ? err : new Error(String(err))
+    const none = { pid: 0, status: null, signal: null, stdout: '', stderr: '', output: [] }
+    return gs.map(() => ({ ...none, error, clockMs: null }))
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  }
 }

@@ -173,8 +173,9 @@ function pinCaseId(file: string): string {
  * Every case id named by a `Verdict-flip:` git trailer over `range` (comma-separated lists split), read with the one
  * trailer grammar (`git-commit-trailers.mts`): subject lines, indented lines and body prose never authorize, and every
  * trailer paragraph counts (not only git's last one). An unreadable log names no case (fail closed: unauthorized).
+ * Also read by the pre-enqueue Proof-GT replay (pre-enqueue-proof-gt-replay.mts), where it names lost recorded cases.
  */
-function trailerCaseIds(rootDir: string, range: string): Set<string> {
+export function verdictFlipCaseIds(rootDir: string, range: string): Set<string> {
   const ids = new Set<string>()
   const commits = parseCommitTrailerLog(gateGitRead(rootDir, ['log', ...COMMIT_BODY_LOG_ARGS, range]), 'Verdict-flip')
   for (const value of (commits ?? []).flatMap(c => c.values)) {
@@ -220,7 +221,7 @@ export function checkVerdictFlipRepo(opts: { rootDir: string; baseRef: string | 
   if (touchedCorpusFiles.length === 0 && kernelSuiteFlips.length === 0) {
     return { ok: true, range, touchedCorpusFiles, kernelSuiteFlips, authorized: false, unauthorizedPins: [] }
   }
-  const named = trailerCaseIds(opts.rootDir, range)
+  const named = verdictFlipCaseIds(opts.rootDir, range)
   const pins = [...new Set([...touchedCorpusFiles, ...kernelSuiteFlips.map(f => f.file)])]
   const unauthorizedPins = pins.filter(f => !named.has(pinCaseId(f)) && !named.has(f))
   const authorized = unauthorizedPins.length === 0
