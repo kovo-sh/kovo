@@ -132,8 +132,8 @@ function assertColumnsOfTheForm(db: Pick<DatabaseSync, 'prepare'>): void {
     ),
   )
   const found = columnsIn(db)
-  const added = [...found.difference(pinned)]
-  const gone = [...pinned.difference(found)]
+  const added = [...found].filter(path => !pinned.has(path))
+  const gone = [...pinned].filter(path => !found.has(path))
   assert.deepEqual(
     { form: STORE_SCHEMA_VERSION, added, gone },
     { form: STORE_COLUMNS.form, added: [], gone: [] },

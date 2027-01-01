@@ -3,7 +3,10 @@
  * `tests/store-opens-old-database.test.ts` holds a new and an upgraded database to it. The lists change only
  * together with `form`, in the commit that adds the numbered step.
  */
-export const STORE_COLUMNS: { readonly form: number; readonly tables: Readonly<Record<string, string>> } = {
+export const STORE_COLUMNS: {
+  readonly form: number
+  readonly tables: Readonly<Record<string, string>>
+} = {
   form: 17,
   tables: {
     api_dependencies:
@@ -55,12 +58,14 @@ export const STORE_COLUMNS: { readonly form: number; readonly tables: Readonly<R
     coverage_entries:
       'assignment_id category enforcing_control goal_revision id linked_finding_id origin proof_gap_reason run_id ' +
       'scope_revision status summary updated_at',
-    endpoint_params: 'created_at endpoint_id id inferred_type is_csrf is_object_id location name run_id source',
+    endpoint_params:
+      'created_at endpoint_id id inferred_type is_csrf is_object_id location name run_id source',
     endpoints:
       'auth_requirement code_location coverage_pct created_at framework id method origin ownership_guard ' +
       'path_template risk_score run_id scope_revision sink_kinds source tested_classes updated_at',
     events: 'created_at detail id kind message run_id workspace_id',
-    evidence: 'assignment_id created_at goal_revision id kind operation_id run_id scope_revision title',
+    evidence:
+      'assignment_id created_at goal_revision id kind operation_id run_id scope_revision title',
     facts:
       'assignment_id cold_since_round created_at data digest_id evidence_ids exchange_ids goal_revision id kind ' +
       'origin run_id scope_revision source_origins summary tainted',
@@ -70,15 +75,18 @@ export const STORE_COLUMNS: { readonly form: number; readonly tables: Readonly<R
       'severity_change_conditions source_origins status superseded_by_finding_id triage_status verification_class ' +
       'verification_tier',
     graph_edges: 'created_at edge_kind from_id from_kind id run_id to_id to_kind',
-    kernel_input_snapshots: 'attempt_index created_at id op_id oracle outcome reason_code run_id snapshot_json',
+    kernel_input_snapshots:
+      'attempt_index created_at id op_id oracle outcome reason_code run_id snapshot_json',
     kis_exchanges: 'body created_at run_id sha256',
-    lab_containers: 'assignment_id container_name created_at id image_name run_id status updated_at',
+    lab_containers:
+      'assignment_id container_name created_at id image_name run_id status updated_at',
     messages: 'content created_at evidence_ids id reply_to role run_id thread_id',
     model_profiles:
       'cached_input_cost_per_mtok context_window cooldown_until enabled health_state id input_cost_per_mtok ' +
       'last_error max_tokens model name output_cost_per_mtok priority provider_id provider_routing region retention ' +
       'role_affinity thinking_level updated_at workspace_id',
-    model_providers: 'credential_id endpoint id key_error key_health key_health_at name protocol updated_at workspace_id',
+    model_providers:
+      'credential_id endpoint id key_error key_health key_health_at name protocol updated_at workspace_id',
     operations: 'created_at fingerprint id result workspace_id',
     patch_proposals:
       'caller_compatibility code_locations created_at diff dynamic_retest_verdict finding_id id repo review_notes ' +
@@ -91,7 +99,8 @@ export const STORE_COLUMNS: { readonly form: number; readonly tables: Readonly<R
       'calibrated_severity ci_exit_policy cited_spans_json created_at cvss_score cvss_vector effect_data_class ' +
       'exported_tier id label lead_id method operation_key origin packet_sha256 path_template run_id steelman_defense ' +
       'verified_cited_defect_class',
-    project_assets: 'access_policy dns_source id include_subdomains origin prepared project_id source third_party',
+    project_assets:
+      'access_policy dns_source id include_subdomains origin prepared project_id source third_party',
     project_specs: 'content created_at id kind name origin project_id',
     projects:
       'created_at default_scope environment id lab_config lab_data_stores lab_gateway lab_listed_hosts ' +
@@ -124,7 +133,8 @@ export const STORE_COLUMNS: { readonly form: number; readonly tables: Readonly<R
       'origin packet_sha256 path_template reject_code reviewer_model run_id source_lead_ref steelman_defense tier ' +
       'updated_at vuln_class vulnerability_case',
     store_settings: 'key updated_at value',
-    tenant_audit_log: 'action actor created_at detail entry_hash id outcome prev_hash resource_id resource_kind run_id seq tenant_id',
+    tenant_audit_log:
+      'action actor created_at detail entry_hash id outcome prev_hash resource_id resource_kind run_id seq tenant_id',
     threat_models: 'created_at entries goal_revision id run_id scope_revision summary',
     user_sessions: 'created_at expires_at token_hash user_id',
     users: 'created_at github_login github_user_id id',
