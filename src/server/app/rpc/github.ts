@@ -65,7 +65,8 @@ function clearGithubToken({ store, vcs }: ActionContext) {
 async function listGithubRepositories({ store, vcs }: ActionContext) {
   const db = store()
   const status = vcs.authStatus(db.directory)
-  if (!status.configured) {
+  // An unreadable credential goes on to `listRepos`, which throws the reason.
+  if (!status.configured && !status.unreadableFiles.includes('github.pat')) {
     return { status, repos: [], defaultSelected: [], truncated: false }
   }
   const listed = await vcs.listRepos({ dataDir: db.directory })
