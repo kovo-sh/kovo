@@ -428,22 +428,19 @@ const isSubstantiveValue = (v: unknown): boolean =>
 
 /** One open object of the record walk (`child*`: what the entry being walked passes down to the objects under it). */
 const tenantRecordFrame = (denied: boolean, inArray: boolean) => ({
-  denied,
-  inArray,
-  pathForeign: new Set<string>(),
+  ...{ denied, inArray, pathForeign: new Set<string>() },
   hasOwn: false, // an own-tenant marker on this object or anywhere below it, denied rows included
   substantive: false, // a sensitive field, or a content-bearing record below that no own-tenant marker claims
-  rowContent: false,
-  keys: 0,
-  childDenied: denied,
-  childInArray: false,
+  listed: false, // as `substantive`, or a top-level array row of catalog fields only (`{ id, title }`)
+  ...{ rowContent: false, catalogContent: false, keys: 0 },
+  ...{ childDenied: denied, childInArray: false },
 })
 
 /**
  * recall-081eb64c5c: the path-named foreign tenants (`candidates`) that own a served record, not merely an envelope the
  * server echoed the path into. The marker's object must be undenied, hold content, and hold no own-tenant marker at any
- * depth; once the response carries an own-tenant marker anywhere, only an array row counts (a sibling summary, meta or
- * filter object is an echo). A clipped walk may hide an own marker, so it credits none (fail closed).
+ * depth; once the response carries an own-tenant marker anywhere, only an array row with non-catalog content counts (a
+ * sibling summary, meta or filter object is an echo). A clipped walk may hide an own marker, so it credits none (fail closed).
  */
 function pathTenantsOwningRecords(
   json: unknown,
@@ -479,6 +476,7 @@ function pathTenantsOwningRecords(
           const kind = classifyDisclosureKey(k, v)
           if (kind === 'sensitive') f.substantive = true
           else if (kind !== 'catalog') f.rowContent = true
+          else f.catalogContent = true
         }
         return 'descend'
       },
@@ -487,14 +485,17 @@ function pathTenantsOwningRecords(
           up = open.at(-1)!
         if (f.hasOwn) up.hasOwn = true
         if (f.denied || f.hasOwn) return
-        if (!f.substantive && !(f.inArray && f.keys >= 2 && f.rowContent)) return
-        up.substantive = true
+        const row = f.inArray && f.keys >= 2
+        if (row && f.rowContent) f.substantive = true
+        if (f.substantive) up.substantive = true
+        if (!f.substantive && !f.listed && !(row && f.catalogContent && open.length <= 2)) return
+        up.listed = true
         owning.push(f)
       },
     }),
   )
   if (walk.kind === 'budget_exhausted') return new Set()
-  const credited = owning.filter(f => !root.hasOwn || (f.inArray && f.keys >= 2))
+  const credited = owning.filter(f => !root.hasOwn || (f.substantive && f.inArray && f.keys >= 2))
   return new Set(credited.flatMap(f => [...f.pathForeign]))
 }
 

@@ -182,6 +182,14 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
       tenant_id: 'org-b',
       invoices: [{ id: 'inv_2', amount_cents: 5 }],
     })
+    const titled = { id: 'rec_881', title: 'quarterly-ledger' }
+    confirmed('unmarked catalog rows, no own marker', { tenant_id: 'org-b', items: [titled] })
+    confirmed('marked catalog rows, no own marker', { items: [{ ...titled, tenant_id: 'org-b' }] })
+    refused('unmarked catalog rows beside an own row', {
+      tenant_id: 'org-b',
+      items: [titled],
+      invoices: [A],
+    })
     confirmed('a third tenant the request never named', { tenant_id: 'org-c', invoices: [A] })
   })
 
