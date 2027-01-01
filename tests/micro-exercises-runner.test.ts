@@ -27,6 +27,7 @@ import {
   type MicroTwinResult,
   type MicroTwinRunner,
 } from '../scripts/run-micro-exercises.ts'
+import { BwrapWorkerBackend } from '../scripts/lib/bwrap-worker-backend.mts'
 import * as grad from '../scripts/lib/micro-exercise-graduation.ts'
 import { rescoredShardRecord } from '../scripts/lib/micro-exercise-persisted.ts'
 import { signalGroupOrThrow } from '../scripts/lib/process-group-reaper.mts'
@@ -43,6 +44,7 @@ import type {
   RunTelemetryLookup,
   RunTokenTelemetrySummary,
 } from '../src/server/runtime/llm/token-telemetry.ts'
+import { workerSandboxStartupFailureOf } from '../src/server/runtime/sandbox/worker-sandbox-startup-error.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -54,7 +56,37 @@ import type { ExerciseMode, MicroExercise } from './fixtures/micro-exercises/typ
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { withEnv } from './helpers/with-env.ts'
 
-const canSandbox = process.platform === 'linux' && existsSync('/usr/bin/bwrap')
+/**
+ * Why this host cannot run the scripts' sandboxes, or null when a real one just ran a command. The backend itself is
+ * asked: it needs more than a `bwrap` that starts (shell tools, a user manager that delegates cgroup limits). Only its
+ * typed refusals of the host count; any other failure is a defect and throws.
+ */
+async function sandboxRefusal(): Promise<string | null> {
+  if (process.platform !== 'linux') return 'needs Linux with bwrap'
+  const backend = new BwrapWorkerBackend()
+  const { signal } = new AbortController()
+  try {
+    const session = await backend.openSession(randomUUID(), signal)
+    try {
+      const { exitCode } = await session.shellExec({ command: 'true' }, signal)
+      assert.equal(exitCode, 0, 'the probe sandbox runs a command')
+      return null
+    } finally {
+      await session.close()
+    }
+  } catch (error) {
+    const refusal = workerSandboxStartupFailureOf(error)
+    switch (refusal?.code) {
+      case 'CONTAINER_ENGINE_UNAVAILABLE':
+      case 'CONTAINER_LIMITS_UNSUPPORTED':
+        return refusal.message
+      default:
+        throw error
+    }
+  } finally {
+    await backend.closeWarmPool()
+  }
+}
 
 const MICRO_EXERCISES = EXERCISE_REGISTRY.slice(0, 5)
 /** ex6..ex11, one per oracle category. */
@@ -942,8 +974,9 @@ describe('--live-session', () => {
   const WRITES = ['ex8', 'ex12']
   it(
     'none (real process): two runs on empty stores settle alike, in real sandboxes, without a model call',
-    { skip: canSandbox ? false : 'needs Linux with bwrap' },
-    async () => {
+    async t => {
+      const refusal = await sandboxRefusal()
+      if (refusal !== null) return t.skip(refusal)
       const run = async () => {
         const dir = tempDir('micro-session-none-')
         const out = join(dir, 'card.json')
