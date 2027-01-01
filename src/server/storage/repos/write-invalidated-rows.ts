@@ -27,11 +27,7 @@ export class WriteInvalidatedRows<Row extends object> {
   private versionQuery: StatementSync | null = null
   private held: HeldRows<Row> | null = null
 
-  constructor(
-    source: RowsSource,
-    table: 'model_profiles' | 'model_providers',
-    load: () => Row[],
-  ) {
+  constructor(source: RowsSource, table: 'model_profiles' | 'model_providers', load: () => Row[]) {
     this.source = source
     this.table = table
     this.load = load
