@@ -12,6 +12,10 @@
  * (an unattributed exchange stays the actor's: fail closed). The cited victim arm is the anchor. No fresh-tenant
  * attestation rides a disclosure request, so the round is always unattested (fail closed). It only ever adds a veto.
  *
+ * recall-c28b099e79: a host attestation of the actor's own identities seeds the same veto, so an owner share or create that
+ * names the actor by email or id vetoes when the round holds no account read. Stated limit: an attested id below the wire
+ * identity floor (a short integer, a plain word) seeds nothing, exactly as one an account read returned.
+ *
  * Stated limit (recall-cf7fe12448): a signed-out read never clears a shared id. A read with no credential contradicts no
  * principal, so it stays the owner's, and a visitor's own cookie jar reads as a third party. The wire cannot tell a page
  * anybody may open from an invite or share link, so an id that really is public still links the two tenants.
@@ -32,8 +36,27 @@ import {
 import { disclosureArms, type ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
 import { OTHER_PRINCIPAL, primitiveMiss, SAME_PRINCIPAL } from './authz-causal-bridge.ts'
 import { bodyText, sealedResponseJson, type Fail } from './authz-causal-bridge-helpers.ts'
+import type { ProberIdentityAttestation } from '../run-grant-custody-input.ts'
 import type { Citation, CitedBoundary } from './intra-tenant-causal-sealer.ts'
 import { offWireHandleHop, withDecoded } from './off-wire-handle-hop.ts'
+
+/** {@link ProberIdentityAttestation} as plain data: a persisted capsule holds no `Set`. */
+export type SealedProberIdentity =
+  | {
+      readonly kind: 'attested'
+      readonly persona: string
+      readonly identities: readonly string[]
+    }
+  | Extract<ProberIdentityAttestation, { readonly kind: 'unattested' }>
+
+/** The attested identities of the probe's own persona (another persona's attestation says nothing of the actor). */
+const attestedIdentitiesOf = (
+  identity: ProberIdentityAttestation | SealedProberIdentity | undefined,
+  probe: CustodyArm,
+): ReadonlySet<string> =>
+  identity?.kind === 'attested' && identity.persona === probe.fact.actorPersona
+    ? new Set(identity.identities)
+    : new Set()
 
 const premiseMiss = (reason: string): Fail =>
   primitiveMiss('causal_premise_unmet', 'premise_chain', reason)
@@ -61,6 +84,7 @@ export function disclosureGrantMiss(
   p: FactEvidenceProjection,
   ledger: readonly CustodyArm[],
   cite: Citation,
+  proberIdentity: ProberIdentityAttestation | SealedProberIdentity | undefined,
 ): Fail | null {
   if (b.dimension !== 'cross_tenant') return null
   const probe = cite.arm(b.probe)
@@ -129,6 +153,7 @@ export function disclosureGrantMiss(
     hostMinted,
     // No entity handle path rides a disclosure: no post-probe hop takes the probed-leaf exemption (fail closed).
     probedObjectIds: new Set(),
+    attestedProberIdentities: attestedIdentitiesOf(proberIdentity, probe),
   })
   if (veto === null) {
     // R3-05 (c60-2ee0219f3b): no value links, yet an uncited poisoning prober hop not surely after the cited victim arm

@@ -272,6 +272,11 @@ export interface GrantProvenanceInput {
    * filters): only these values may be exempted from H2 on a non-`probe_readback` post-probe hop (BH4-04 activity echo).
    */
   readonly probedObjectIds: ReadonlySet<string>
+  /**
+   * recall-c28b099e79: identity values the host attested for the prober. They seed the prober identity as a sealed
+   * account read would (same wire identity floor), so an owner grant naming the prober vetoes with no such read in the round.
+   */
+  readonly attestedProberIdentities?: ReadonlySet<string>
 }
 
 export type GrantProvenanceVeto =
@@ -509,6 +514,8 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
     resHas(probe, v) && !owner.some(o => maySend(o, v)) && isPriorRoundLeakRead(p)
 
   const identity = new Set<string>()
+  for (const v of input.attestedProberIdentities ?? [])
+    if (isWireIdentityValue(v.trim())) identity.add(v.trim().toLowerCase())
   for (const p of prober) {
     if (p === probe) continue // the probe response is the claimed leak, never an issuance to the prober
     for (const v of leaves.get(p)!)
