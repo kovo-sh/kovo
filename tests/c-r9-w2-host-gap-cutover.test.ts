@@ -115,7 +115,10 @@ describe('the host-gap capsule of a rejected takeover round', () => {
       out.rejectionFacts?.witness,
       {
         ...{ kind: 'typed_fact', citation: null },
-        fact: { kind: 'policy_effect_sealed', effect: 'credential_takeover' },
+        fact: {
+          ...{ kind: 'policy_effect_sealed', effect: 'credential_takeover' },
+          sealedClaims: ['access_control'],
+        },
       },
       why,
     )
