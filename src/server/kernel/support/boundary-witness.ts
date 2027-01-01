@@ -13,6 +13,7 @@ import {
   type ObligationUnsat,
 } from '../primitives/index.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
+import { segmentReadings } from '../invariants/impact-step-binding.ts'
 import { canaryByteView, carriesCanaryBytes } from './canary-bytes.ts'
 import { nonCredHeadersMatch, repeatsHeaderName } from './request-credentials.ts'
 import { foldStatus, outcomeIsMalformedRefusal, returnToRedirectResidue } from './typed-outcome.ts'
@@ -452,16 +453,19 @@ const roundView = (fs: readonly FactExchange[]): EvidenceView | null =>
 const sealedBodyOf = (v: EvidenceView | null, f: FactExchange): SealedRequestBody | null =>
   v && sealedRequestBody(v, f)
 const stripFragment = (p: string): string => p.split('#', 1)[0] ?? ''
-/** Veto-polarity path normalization: drop fragment/query, decode valid `%XX`, collapse `//`/`.`/`..`, lowercase. */
-function normAliasPath(raw: string): string {
-  let path = stripFragment(raw).split('?', 1)[0] ?? '/'
-  if (path.includes('%')) {
-    try {
-      path = decodeURIComponent(path)
-    } catch (err) {
-      if (!(err instanceof URIError)) throw err
-    }
-  }
+/**
+ * Veto-polarity path normalization: every path a server may read in `raw` (fragment/query dropped). A broken escape is
+ * kept beside its decoded neighbours, leaves its own segment raw, leaves the whole path raw, or is a `%uXXXX` unit.
+ */
+function aliasPaths(raw: string): readonly string[] {
+  const path = stripFragment(raw).split('?', 1)[0] ?? '/'
+  const segs = path.split('/').map(s => segmentReadings(s, 'veto'))
+  const nth = (i: number): string => segs.map(r => r[i] ?? r[0]).join('/')
+  const broken = segs.some(r => r.length > 1)
+  return [...new Set((broken ? [nth(0), nth(1), nth(2), path] : [nth(0)]).map(collapsePath))]
+}
+/** Collapse `//`/`.`/`..` and lowercase. */
+function collapsePath(path: string): string {
   const segs: string[] = []
   for (const seg of path.toLowerCase().split('/')) {
     if (seg === '' || seg === '.') continue
@@ -470,10 +474,10 @@ function normAliasPath(raw: string): string {
   }
   return `/${segs.join('/')}`
 }
-const shellOf = (x: FactExchange, method: string) => ({
+const shellOf = (x: FactExchange, method: string, pathAndQuery: string) => ({
   origin: x.origin,
   method,
-  pathAndQuery: normAliasPath(x.pathAndQuery),
+  pathAndQuery,
 })
 function methodsOf(x: FactExchange): readonly string[] {
   const base = x.method.trim().toUpperCase()
@@ -511,8 +515,12 @@ const isQueryOrBodyRouted = (t: FactExchange['transport']): boolean =>
  * transport (e.g. an ignored `Next-Action` header or duplicate-key degradation to `rest`).
  */
 export function mayAliasProbeRequest(f: FactExchange, pf: FactExchange): boolean {
+  const pfPaths = aliasPaths(pf.pathAndQuery)
+  const shared = aliasPaths(f.pathAndQuery).flatMap(a =>
+    pfPaths.filter(b => sameBasePath(a, b)).map(b => [a, b] as const),
+  )
   if (
-    !sameBasePath(normAliasPath(f.pathAndQuery), normAliasPath(pf.pathAndQuery)) ||
+    shared.length === 0 ||
     !vetoQueryMayAlias(f.pathAndQuery, pf.pathAndQuery) ||
     !(vetoBodyMayAlias(f, pf) || vetoFormBodyMayAlias(f, pf))
   )
@@ -520,8 +528,11 @@ export function mayAliasProbeRequest(f: FactExchange, pf: FactExchange): boolean
   const op = bindEvidence([operationRequirement(pf, f)])
   if (op.bound) return true
   const shellBound = methodsOf(f).some(mf =>
-    methodsOf(pf).some(
-      mp => bindEvidence([operationRequirement(shellOf(pf, mp), shellOf(f, mf))]).bound,
+    methodsOf(pf).some(mp =>
+      shared.some(
+        ([a, b]) =>
+          bindEvidence([operationRequirement(shellOf(pf, mp, b), shellOf(f, mf, a))]).bound,
+      ),
     ),
   )
   if (!shellBound) return false

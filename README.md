@@ -102,7 +102,8 @@ To use the same Compose topology without downloading files by hand, run the zero
 ```sh
 npx @kovo-sh/cli up          # start Kovo
 npx @kovo-sh/cli doctor      # check Docker, compose, health, and isolation (docker-proxy EXEC=0, no docker.sock in kovo)
-npx @kovo-sh/cli scan --origin https://staging.example.com --fail-on high --sarif kovo.sarif
+npx @kovo-sh/cli lab boot    # in your app's folder: run the app in Kovo's lab
+npx @kovo-sh/cli scan --fail-on high --sarif kovo.sarif
 ```
 
 On Windows, type `npx.cmd` in place of `npx`: PowerShell's default settings do not run plain `npx`.

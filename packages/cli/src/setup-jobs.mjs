@@ -54,7 +54,7 @@ import { labRecorded, labRecovery } from './setup-revival.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
 import { labSource } from './setup-windows.mjs'
 import {
-  enableLocalLab,
+  restartServer,
   readContainerSessionToken,
   resolveStackConfig,
   runStackDocker,
@@ -137,7 +137,7 @@ export {
  * @typedef {StartResult | LabJobResult | RuntimeJobResult} JobResult every result a job stores. Each reader below switches over
  *   its job's part of it and ends in `assertNever`, so a kind only the writer knows does not compile (`tsconfig.json`)
  * @typedef {{ labBoot: typeof labBoot, labRestore: typeof labRestore, labEngine: typeof labEngine, labRpc: typeof serverRpc,
- *   enableLocalLab: typeof enableLocalLab, bootId: typeof bootId, runtime: typeof runtimeFor, startStack: typeof startStack,
+ *   restartServer: typeof restartServer, bootId: typeof bootId, runtime: typeof runtimeFor, startStack: typeof startStack,
  *   readContainerSessionToken: typeof readContainerSessionToken, loadImages: typeof loadImages,
  *   imageDownloads: typeof imageDownloads, scanWorkerReady: typeof scanWorkerReady,
  *   removeOlderImages: typeof removeOlderImages,
@@ -545,14 +545,12 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         moving()
         const telling = tellDownloads(ctx, await deps.imageDownloads(ctx, home), say, moving)
         const local = withDatabaseWork(telling, onProgress, { label, step: 0, total: null })
-        const moved = await enableLocalLabAnswering(local, home, deps)
+        const moved = await restartAnswering(local, home, deps)
         if (moved.kind === 'failed') return { kind: 'error', reason: moved.reason, fixes: moved.fixes }
       }
       /** @type {{ madeOf: import('./lab-standing.mjs').MadeOf, files: import('./lab-app-files.mjs').AppFiles,
        *   source: import('./setup-windows.mjs').LabCopy }[]} */
       const read = []
-      let last = JOB_STARTING
-      const onStage = progress => onProgress((last = progress))
       const booted = await withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
         labSource: async () => {
@@ -571,11 +569,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         engine: deps.labEngine(ctx, home),
         rpc: serverRpc(ctx, home, deps),
         home,
-        enableLocalLab: () => {
-          onProgress({ label: 'restarting Kovo to switch on local labs', step: last.step, total: last.total })
-          return enableLocalLabAnswering(ctx, home, deps)
-        },
-        onProgress: onStage,
+        onProgress,
         knownProjectId: task.projectId,
         learnBuildHosts: task.learnBuildHosts,
         force: task.force,
@@ -709,25 +703,25 @@ function runtimeProgress(event) {
   }
 }
 
-/** How long the server restarted with local labs enabled gets to answer /health over HTTP. */
-const CONSENT_HEALTH_WAIT_MS = 90_000
+/** How long the restarted server gets to answer /health over HTTP. */
+const RESTART_HEALTH_WAIT_MS = 90_000
 
 /**
- * Enable local labs (a server restart), then wait until the server answers /health over HTTP: a Kovo VM's loopback
+ * Restart the server, then wait until the server answers /health over HTTP: a Kovo VM's loopback
  * port forward accepts TCP while the server inside is still restarting, so an accepted connection proves nothing.
- * @returns {ReturnType<import('./lab-network.mjs').EnableLocalLab>}
+ * @returns {ReturnType<typeof restartServer>}
  */
-async function enableLocalLabAnswering(ctx, home, deps) {
-  const enabled = await deps.enableLocalLab(ctx, home)
-  if (enabled.kind !== 'enabled') return enabled
+async function restartAnswering(ctx, home, deps) {
+  const restarted = await deps.restartServer(ctx, home)
+  if (restarted.kind !== 'started') return restarted
   const conn = localConnection(ctx, home)
-  const deadline = ctx.now() + CONSENT_HEALTH_WAIT_MS
+  const deadline = ctx.now() + RESTART_HEALTH_WAIT_MS
   for (;;) {
     const health = await deps.checkHealth(ctx, conn, { timeoutMs: 3_000 })
-    if (health.ok) return enabled
+    if (health.ok) return restarted
     if (ctx.now() >= deadline) {
-      const seconds = CONSENT_HEALTH_WAIT_MS / 1000
-      const reason = `Kovo restarted with local labs enabled but /health did not answer within ${seconds} s (${describeHealth(health)})`
+      const seconds = RESTART_HEALTH_WAIT_MS / 1000
+      const reason = `Kovo restarted but /health did not answer within ${seconds} s (${describeHealth(health)})`
       const stopped = await stoppedDistroError(ctx, resolveStackConfig(ctx, home), reason)
       return { kind: 'failed', reason: stopped?.message ?? `${reason}.`, fixes: stopped ? errorFixes(stopped) : [] }
     }
@@ -783,7 +777,7 @@ export const jobDeps = {
   labRestore,
   labEngine,
   labRpc: serverRpc,
-  enableLocalLab,
+  restartServer,
   bootId,
   runtime: runtimeFor,
   startStack,

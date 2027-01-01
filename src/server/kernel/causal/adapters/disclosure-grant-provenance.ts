@@ -16,9 +16,11 @@
  * names the actor by email or id vetoes when the round holds no account read. Stated limit: an attested id below the wire
  * identity floor (a short integer, a plain word) seeds nothing, exactly as one an account read returned.
  *
- * A planted secret also owes a served baseline: a viewer the app did not serve before the owner's write, and served after
- * it, may have been granted the object by that very write (canary and share in one `PATCH`). The refusal speaks of the
- * state before the write alone, and no wire fact tells a share from a leak, so the round never settles here.
+ * A planted secret also owes a viewer whose access never flipped: a viewer the app did not serve the probe's own request in
+ * any exchange not surely after the probe, and then served, may have been granted the object in between. Before the owner's
+ * write, that write may be the grant (canary and share in one `PATCH`); after it, a share may have taken effect late (a
+ * queue, a cached ACL, a lagging replica). No wire fact tells a share from a leak, so the round never settles here. A
+ * request nobody judged ({@link UNJUDGED_STATUSES}) in between shows no flip, as if never sent; a `500` may be a refusal.
  *
  * Stated limit (recall-cf7fe12448): a signed-out read never clears a shared id. A read with no credential contradicts no
  * principal, so it stays the owner's, and a visitor's own cookie jar reads as a third party. The wire cannot tell a page
@@ -39,6 +41,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
+import { VIEWER_REQUEST } from '../effects/private-read-custody.ts'
 import { disclosureArms, type ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
 import { OTHER_PRINCIPAL, primitiveMiss, SAME_PRINCIPAL } from './authz-causal-bridge.ts'
 import { bodyText, sealedResponseJson, type Fail } from './authz-causal-bridge-helpers.ts'
@@ -89,14 +92,53 @@ const withLiteralPlusDecoded = (text: string): readonly string[] => [
   withDecoded([text.replaceAll('+', '%2B')])[1]!,
 ]
 
-/** The viewer's observed read before the owner's plant was not credibly served: the plant itself may be the grant. */
+const HTTP_REQUEST_TIMEOUT = 408 // RFC 9110 15.5.9
+const HTTP_TOO_MANY_REQUESTS = 429 // RFC 6585 4
+const HTTP_BAD_GATEWAY = 502 // RFC 9110 15.6.3
+const HTTP_SERVICE_UNAVAILABLE = 503 // RFC 9110 15.6.4
+const HTTP_GATEWAY_TIMEOUT = 504 // RFC 9110 15.6.5
+/**
+ * A rate limit, a timeout or an outage: defined to say nothing of the caller's access. Never a `500`: an access check that
+ * throws answers one.
+ */
+const UNJUDGED_STATUSES: ReadonlySet<number | null> = new Set([
+  HTTP_REQUEST_TIMEOUT,
+  HTTP_TOO_MANY_REQUESTS,
+  HTTP_BAD_GATEWAY,
+  HTTP_SERVICE_UNAVAILABLE,
+  HTTP_GATEWAY_TIMEOUT,
+])
+
+/**
+ * The viewer was not credibly served the probe's own request ({@link VIEWER_REQUEST}) before the owner's plant, or in any
+ * sealed exchange not surely after the probe (a concurrent or unordered one counts: fail closed). A refusal of another
+ * principal, of another target, or of a request framed otherwise (an altered signature header) says nothing of the access.
+ * Nor does a hop the app never judged ({@link UNJUDGED_STATUSES}): a rate limit or an outage turns every viewer away.
+ */
 const plantFlippedViewerAccess = (
   disclosure: ReadDisclosureEffect,
   p: FactEvidenceProjection,
-): boolean =>
-  disclosure.kind === 'secret_mint' &&
-  disclosure.viewerBaseline.kind === 'observed' &&
-  !outcomeAdmits(foldSealedOutcome(p.view, disclosure.viewerBaseline.arm.ref), 'ok', 'credit')
+  ledger: readonly CustodyArm[],
+  probe: CustodyArm,
+): boolean => {
+  if (disclosure.kind !== 'secret_mint') return false
+  const unserved = (arm: CustodyArm) =>
+    !outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
+  const unjudged = (arm: CustodyArm) => {
+    const o = foldSealedOutcome(p.view, arm.ref)
+    return o.kind === 'other' && UNJUDGED_STATUSES.has(o.outcome.status)
+  }
+  const { viewerBaseline } = disclosure
+  if (viewerBaseline.kind === 'observed' && unserved(viewerBaseline.arm)) return true
+  return ledger.some(
+    arm =>
+      arm.ref !== probe.ref &&
+      p.view.order(probe.ref, arm.ref) !== 'before' &&
+      !('kind' in p.view.bind(arm.ref, probe.ref, VIEWER_REQUEST, { baseline: null })) &&
+      unserved(arm) &&
+      !unjudged(arm),
+  )
+}
 
 /** The veto a confirmed cross-tenant disclosure owes its sealed round (`null`: the wire grants the actor nothing). */
 export function disclosureGrantMiss(
@@ -185,7 +227,7 @@ export function disclosureGrantMiss(
     const cited = new Set(citedArms(b, disclosure, cite).map(arm => arm.fact.exchangeId))
     const hop = offWireHandleHop(p, byId, exchanges, before, hostMinted, { create: victim, cited })
     if (hop !== null) return premiseMiss('causal_prior_grant_unproven:off_wire_handle_presented')
-    return plantFlippedViewerAccess(disclosure, p)
+    return plantFlippedViewerAccess(disclosure, p, ledger, probe)
       ? premiseMiss('causal_intervening_grant:plant_flipped_viewer_access')
       : null
   }

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
 import {
-  enableLocalLab,
+  restartServer,
   readState,
   resolveStackConfig,
   startStack,
@@ -78,7 +78,7 @@ async function reinstalled(t) {
   const withEngine = ctx => ({ ...ctx, stackRuntime: h.readyRuntime })
   const setup = {
     startStack: undefined,
-    enableLocalLab: (ctx, home) => enableLocalLab(withEngine(ctx), home),
+    restartServer: (ctx, home) => restartServer(withEngine(ctx), home),
     loadImages: async () => {},
   }
   const cli = (args, more = {}) => h.cli(args, { ...host, setup: { ...setup, ...more } })
@@ -142,7 +142,7 @@ test('a refused server image names no override, and its fix is the first remedia
   assert.equal(refused.envelope.remediation[0].command, 'kovo up --pull --json')
 
   // The restart a lab boot asks for (its command names the temp home, so it is read before the envelope).
-  const restart = await enableLocalLab(r.ctx, r.home)
+  const restart = await restartServer(r.ctx, r.home)
   assert.equal(restart.kind, 'failed')
   assert.doesNotMatch(restart.reason, /overrides the pin|--tag/)
   assert.deepEqual(
@@ -164,7 +164,7 @@ test('an explicit --tag still wins over the pin and the saved tag', async t => {
 test('a lab boot that cannot start the engine carries the setup command, not only a retry', async t => {
   const r = await reinstalled(t)
   // No engine is injected: the sandbox was removed, so the restart asks for setup.
-  const stopped = await r.cli(['lab', 'boot', '--json'], { enableLocalLab: undefined })
+  const stopped = await r.cli(['lab', 'boot', '--json'], { restartServer: undefined })
   assert.equal(stopped.envelope.status, 'lab_boot_failed')
   assert.equal(stopped.envelope.remediation[0].command, 'kovo setup --json')
 })

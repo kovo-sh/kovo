@@ -60,7 +60,7 @@ function composeCall(call, text) {
   const files = stackPaths(home)
   // Settings of the user's own are used in the user's own file.
   const file = existsSync(files.userOverride) ? files.userOverride : files.compose
-  const paths = [home, files.compose, files.pin, files.localLab, files.userOverride, files.env]
+  const paths = [home, files.compose, files.pin, files.userOverride, files.env]
   return {
     ...{ project, file, called: "Kovo's compose file", text: existsSync(file) ? readFileSync(file, 'utf8') : '' },
     // Compose in the WSL distro reads them at another path.

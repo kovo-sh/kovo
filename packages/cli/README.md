@@ -47,7 +47,7 @@ newer (0.17.0 with Docker Compose 2.40.1 or newer).
 | `kovo logs [--service kovo\|docker-proxy] [--follow] [--tail <n>] [--json]`                             | Shows or follows container logs.                                                                                                                                                                                                                                                                                                           |
 | `kovo login [--url <url>] [--token <hex>] [--json] [--no-save]`                                         | Creates a one-time sign-in link that expires after 5 minutes and saves the CLI session to `session.json` (mode `0600`).                                                                                                                                                                                                                    |
 | `kovo doctor [--url <url>] [--json]`                                                                    | Shows a PASS/WARN/FAIL table and exits 1 if any required check fails.                                                                                                                                                                                                                                                                      |
-| `kovo scan --origin <url> [...]`                                                                        | Creates a project and a run, approves the requested origins, waits for the run to finish, and can write SARIF or Markdown reports.                                                                                                                                                                                                         |
+| `kovo scan [--origin <url>] [...]`                                                                      | Scans the app in its lab: starts a run, waits for it to finish, and can write SARIF or Markdown reports.                                                                                                                                                                                                                                   |
 | `kovo runs list \| inspect <run-id> \| export <run-id>`                                                 | Lists runs, prints a run summary with verified findings and those seen live but not proven, or exports a report as `sarif`, `markdown`, or `json`.                                                                                                                                                                                         |
 | `kovo guide [<page>] [--json]`                                                                          | Prints the guide a coding agent follows after the install, or one of its pages. It ships with the CLI, so it needs no network and no setup.                                                                                                                                                                                                |
 | `kovo mcp [--url <url>] [--token <hex>]`                                                                | Runs a stdio MCP server so coding agents (Claude Code, Cursor, Windsurf, Antigravity, …) can read, fix, verify, and triage Kovo findings. See [Coding agents (MCP)](#coding-agents-mcp).                                                                                                                                                   |
@@ -57,17 +57,21 @@ Every command accepts `--dir <path>` (the Kovo home) and `--help`.
 ### Scanning in CI
 
 ```sh
-kovo up --no-wait && kovo status
-kovo scan --origin https://staging.example.com --fail-on high --sarif kovo.sarif
+kovo up
+kovo lab boot --json                                 # until its status is "ok" and it has no data.job
+kovo scan --fail-on high --sarif kovo.sarif
 ```
+
+Run both commands in the folder of your app. Kovo scans only an app that it runs in a lab from its source code: it refuses a
+staging or production address.
 
 Exit codes of `kovo scan`:
 
 - `0`: the run completed with no verified findings at or above `--fail-on` (default `high`).
 - `2`: the run has verified findings at or above `--fail-on`.
 - `1`: an error, timeout, auth failure, or incomplete run.
-- `3`: the scan waits for a person: a live app nobody confirmed yet, an approval, a spent budget, or a pause.
-- `8`: invalid arguments.
+- `3`: the scan waits for a person: an approval in the dashboard, a spent budget, or a pause.
+- `8`: invalid arguments, or an address outside Kovo's labs.
 
 Findings that Kovo saw on the running app and judged, but did not prove, never change the exit code. They are in the report and
 in `data.liveVerified` of `--json`.

@@ -9,7 +9,6 @@ import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-tr
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
-import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
 import {
   hasDestructiveContent,
   isValidWebsocketSubprotocol,
@@ -470,13 +469,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
       maxBytes!: number,
       timeoutMs!: number,
       started!: number
-    let deadline!: AbortSignal,
-      secrets!: NamedSecret[],
-      targetClassOverride: TargetClass | undefined
-    let wsTargetClass!: TargetClass,
-      wsScopeRunKey!: string,
-      admissionLane!: string,
-      wsTelemetryRunId!: string | null
+    let deadline!: AbortSignal, secrets!: NamedSecret[]
+    let wsScopeRunKey!: string, admissionLane!: string, wsTelemetryRunId!: string | null
     let chosen!: PublicAddress, wsHeaders!: Record<string, string>, raw!: WebsocketWireResult
     let wsLive!: ReturnType<WsConversationCustody['begin']>
     const deny: (origin: string, reason: string, code?: string) => never = (
@@ -569,11 +563,6 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           grant,
         )
         secrets = wsRedactionSecrets(grant, req.secrets, this.getRegisteredSecrets(wsScopeRunKey))
-        targetClassOverride = this.resolveTargetClassOverride(grant)
-        wsTargetClass = classifyTargetClass(initialOrigin, {
-          allowLocalLab: localLab,
-          ...(targetClassOverride !== undefined ? { targetClassOverride } : {}),
-        })
         wsTelemetryRunId = wsScopeRunKey === 'default' ? null : wsScopeRunKey
         const addresses = await this.resolveAndCheckAddresses(
           url.hostname,
@@ -639,7 +628,6 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             signal,
             event: {
               kind: 'broker.quiesce.ws_gated',
-              targetClass: () => wsTargetClass,
               reason,
               storage: grant.storage,
             },
@@ -665,11 +653,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
               deadline,
               false,
               undefined,
-              localLab,
               wsScopeRunKey,
               {
-                resolvedIp: chosen.address,
-                targetClassOverride,
                 storage: grant.storage,
                 admissionBudgetMs: timeoutMs,
                 lane: admissionLane,
@@ -746,7 +731,6 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
         if (raw.upgradeStatus !== null) {
           this.recordStatus(initialOrigin, raw.upgradeStatus, grant.audit, {
             runId: wsTelemetryRunId,
-            targetClass: wsTargetClass,
             storage: grant.storage,
             lane: admissionLane,
           })

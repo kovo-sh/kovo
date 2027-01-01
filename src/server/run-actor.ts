@@ -25,8 +25,6 @@
  */
 import { and, eq } from 'drizzle-orm'
 import type { Grant, RequestBroker } from './boundary/transport/broker.ts'
-import { isTerminalStepStatus, type ChainStepTerminalStatus } from '../step-status.ts'
-import { classifyWorkerErrorToStepStatus } from './orchestration/assignments/exec-dispatch.ts'
 import { RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
 import { sendAsHolder } from './assignment-claim.ts'
 import { OnWorker } from './storage/assignment-machine.ts'
@@ -424,33 +422,6 @@ export class RunTier3ApprovalCoordinator extends RunTier3ApprovalCoordinatorBase
         } else if (latest.status === 'denied' || latest.status === 'expired' || latest.status === 'canceled') {
           this.terminateApprovalBlockedAssignment(run.id, worker.id, latest.status)
         }
-      }
-    }
-
-    if (run.phase === 'investigation') {
-      const workerById = new Map(this.host.storage.workerList(run.id).map(w => [w.id, w]))
-      let updatedAnyStep = false
-      for (const step of this.host.storage.listChainSteps(run.id, run.goalRevision)) {
-        if (isTerminalStepStatus(step.status) || step.status !== 'running' || !step.assignedWorkerId) continue
-        if (this.host.active.has(step.assignedWorkerId) || this.activeWaiters.has(step.assignedWorkerId)) continue
-        const assigned = workerById.get(step.assignedWorkerId)
-        if (!assigned) continue
-        let reconciledStatus: ChainStepTerminalStatus | null = null
-        if (assigned.status === 'complete') reconciledStatus = 'complete'
-        else if (assigned.status === 'failed') reconciledStatus = classifyWorkerErrorToStepStatus(assigned.outcome)
-        else if (assigned.status === 'canceled') {
-          // Operator / Tier 3 cancels persist the step's own terminal status (never `running`), so a canceled
-          // worker that still owns a `running` step was canceled out from under it: requeue the step.
-          this.host.storage.updateChainStep(step.id, { status: 'ready', assignedWorkerId: null })
-          updatedAnyStep = true
-        }
-        if (reconciledStatus && isTerminalStepStatus(reconciledStatus)) {
-          this.host.storage.updateChainStep(step.id, { status: reconciledStatus, assignedWorkerId: assigned.id })
-          updatedAnyStep = true
-        }
-      }
-      if (updatedAnyStep) {
-        try { this.host.storage.refreshReadyChainSteps(run.id, run.goalRevision) } catch { /* ignore */ }
       }
     }
   }

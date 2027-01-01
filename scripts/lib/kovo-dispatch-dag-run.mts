@@ -3,16 +3,21 @@
  * of a failed upstream, and the closing summary table (`formatDagSummary`).
  */
 
+import type { Result } from '../../src/server/core/fx/result.ts'
+import {
+  DAG_SKIPPED,
+  type DagJobs,
+  type DagNodeResult,
+  type DagRunFailure,
+  keepDagJobs,
+  OnDagJob,
+  published,
+} from './dag-job-state.mts'
 import { signalDrainerWake } from './drainer-wake.mts'
 import { HANDOFF_OVERRIDE_DETAIL } from './gate-override.mts'
-import {
-  nodeReadiness,
-  type CheckedTip,
-  type OrderedNode,
-  type TerminalResult,
-} from './kovo-dispatch-dag-order.mts'
+import { nodeReadiness, type CheckedTip, type OrderedNode } from './kovo-dispatch-dag-order.mts'
 
-export const DAG_SKIPPED = 'skipped-upstream-failed'
+export { DAG_SKIPPED } from './dag-job-state.mts'
 export const DAG_ABORTED = 'skipped-aborted'
 /** A node whose job settled `handoff_override` (gate-override.mts): exit 0, preserved for review, never landed. */
 export const DAG_HANDOFF_OVERRIDE = 'handoff_override'
@@ -23,14 +28,8 @@ type Say = (line: string) => void
 interface RunNode extends OrderedNode {
   readonly id: string
   readonly kind: string
-}
-/** A terminal node result: the `runNode` outcome plus its scheduler status (`exit: null` = never ran). */
-interface DagNodeResult extends TerminalResult {
-  readonly exit: number | null
-  readonly detail?: string | null
-  readonly repaired?: number
-  /** The failed `dependsOn` upstream of a skipped node. */
-  readonly upstream?: string
+  /** Branches of other runs it waits for once it has started. */
+  readonly afterBranches?: readonly string[]
 }
 type DagResults = Map<string, DagNodeResult>
 type RetryLanded<N> = (node: N) => string | null
@@ -53,6 +52,10 @@ export interface DagNodeStart {
   /** This node's head passed its pre-enqueue check and waits to land; null = it no longer does. */
   readonly setChecked: (tip: CheckedTip | null) => void
 }
+export interface DagNodeRun extends DagNodeStart {
+  /** The node waits for no branch any more. `ok` = every other run can read that it is `active`. */
+  readonly working: () => Result<void, DagRunFailure>
+}
 
 /** Which nodes may start on a checked upstream, and which upstreams may release one (kovo-dispatch-dag-early-rule.mts). */
 export interface EarlyStartRule<N> {
@@ -65,18 +68,17 @@ const NO_EARLY_START = { mayStart: () => false, mayRelease: () => false }
 interface LiveRun<N> {
   start(run: {
     nodes: readonly N[]
-    started: Set<string>
-    results: DagResults
+    wordOf: (id: string) => string
     pump: () => void
     isAborted: () => boolean
   }): void
-  sync(): void
+  sync(): Result<void, DagRunFailure>
   settle(): boolean
 }
 interface RunDagOptions<N> {
   readonly runNode: (
     node: N,
-    start: DagNodeStart,
+    start: DagNodeRun,
   ) => Promise<Partial<DagNodeResult> | undefined> | Partial<DagNodeResult> | undefined
   readonly say?: Say
   readonly isAborted?: () => boolean
@@ -101,8 +103,8 @@ export function runDag<N extends RunNode>(
   const { runNode, say = () => {}, isAborted = () => false, live = null, env } = options
   const { retryLanded = () => null, retryPollMs = DAG_RETRY_POLL_MS } = options
   const earlyRule: EarlyStartRule<N> = options.earlyStart ?? NO_EARLY_START
-  const results: DagResults = new Map()
-  const started = new Set<string>()
+  const jobs = keepDagJobs()
+  const { results, send } = jobs
   const skipLogged = new Set<string>()
   const checked = new Map<string, CheckedTip>() // unlanded heads that passed their pre-enqueue check
   const startedEarly = new Set<string>()
@@ -110,13 +112,15 @@ export function runDag<N extends RunNode>(
   /** Failed upstreams of the early-started nodes still running: a landed retry must reach them too. */
   const failedUnderRunning = () =>
     nodes.flatMap(n => {
-      if (!startedEarly.has(n.id) || !started.has(n.id) || results.has(n.id)) return []
+      if (!startedEarly.has(n.id) || !jobs.isStarted(n.id)) return []
       const order = nodeReadiness(n, results)
       return order.kind === 'skip' ? [order.upstream] : []
     })
-  const retryable = () => retryableUpstreams(results, failedUnderRunning())
+  const retryable = () => retryableUpstreams(nodes, results, failedUnderRunning())
+  const revive = () => {
+    if (!isAborted()) reviveRetriedUpstreams(nodes, jobs, retryable(), retryLanded, say)
+  }
   const readiness = (n: N) => nodeReadiness(n, results, earlyRule.mayStart(n) ? checked : undefined)
-  let running = 0
   let retryTimer: ReturnType<typeof setInterval> | null = null
   return new Promise(resolveAll => {
     /** null = an upstream is still pending. */
@@ -136,14 +140,14 @@ export function runDag<N extends RunNode>(
       }
     }
     const readUpstreams = (n: N): Promise<UpstreamsSettled> => {
-      if (!isAborted()) reviveRetriedUpstreams(nodes, results, retryable(), retryLanded, say)
+      revive()
       const now = upstreamsNow(n)
       if (now) return Promise.resolve(now)
       return new Promise(settle => {
         upstreamWaits.set(n.id, [...(upstreamWaits.get(n.id) ?? []), settle])
       })
     }
-    const startOf = (n: N, unlanded: readonly string[]): DagNodeStart => ({
+    const startOf = (n: N, unlanded: readonly string[]): DagNodeRun => ({
       unlanded: unlanded.map(id => ({ id, ...checked.get(id)! })),
       get upstreams() {
         return unlanded.length ? readUpstreams(n) : Promise.resolve({ kind: 'landed' as const })
@@ -154,29 +158,31 @@ export function runDag<N extends RunNode>(
         else checked.set(n.id, tip)
         pump()
       },
+      working: () => {
+        send(n.id, OnDagJob.Work())
+        return live ? live.sync() : published
+      },
     })
     const pump = () => {
-      if (!isAborted()) reviveRetriedUpstreams(nodes, results, retryable(), retryLanded, say)
+      revive()
       if (isAborted()) {
         for (const n of nodes) {
-          if (started.has(n.id) || results.has(n.id)) continue
-          results.set(n.id, { status: DAG_ABORTED, exit: null, detail: 'aborted' })
+          if (!jobs.isWaiting(n.id)) continue
+          const result = { status: DAG_ABORTED, exit: null, detail: 'aborted' }
+          send(n.id, OnDagJob.End({ result }))
           say(`[kovo-dispatch] DAG_SKIP id=${n.id} reason=aborted`)
         }
       }
       for (let changed = true; changed;) {
         changed = false
         for (const n of nodes) {
-          if (started.has(n.id) || results.has(n.id)) continue
+          if (!jobs.isWaiting(n.id)) continue
           const order = readiness(n)
           if (order.kind !== 'skip') continue
           const bad = order.upstream
-          results.set(n.id, {
-            status: DAG_SKIPPED,
-            exit: null,
-            detail: `upstream ${bad}`,
-            upstream: bad,
-          })
+          const detail = `upstream ${bad}`
+          const result = { status: DAG_SKIPPED, exit: null, detail, upstream: bad }
+          send(n.id, OnDagJob.End({ result }))
           if (!skipLogged.has(`${n.id}\0${bad}`))
             say(`[kovo-dispatch] DAG_SKIP id=${n.id} reason=upstream-failed upstream=${bad}`)
           skipLogged.add(`${n.id}\0${bad}`)
@@ -184,15 +190,14 @@ export function runDag<N extends RunNode>(
         }
       }
       for (const n of nodes) {
-        if (started.has(n.id) || results.has(n.id)) continue
+        if (!jobs.isWaiting(n.id)) continue
         const order = readiness(n)
         if (order.kind !== 'ready' && order.kind !== 'ready-early') continue
         const unlanded = order.kind === 'ready-early' ? order.unlanded : []
         if (unlanded.length) startedEarly.add(n.id)
         const start = startOf(n, unlanded)
         const leaseWait = n.leaseWait ?? [] // file-lease mutex: any terminal upstream status releases it
-        started.add(n.id)
-        running++
+        send(n.id, n.afterBranches?.length ? OnDagJob.Park() : OnDagJob.Work())
         const after = n.dependsOn.length ? ` after=${n.dependsOn.join(',')}` : ''
         const waited = leaseWait.length
           ? ` lease_wait=${leaseWait.map(d => `${d}:${results.get(d)!.status}`).join(',')}`
@@ -206,7 +211,6 @@ export function runDag<N extends RunNode>(
             detail: `error: ${String(err?.message ?? err).slice(0, 200)}`,
           }))
           .then(r => {
-            running--
             const exit = Number.isInteger(r?.exit) ? r!.exit! : 1
             // handoff_override never landed: strict `dependsOn` dependents skip, `leaseWait` ones are released.
             const status =
@@ -225,17 +229,17 @@ export function runDag<N extends RunNode>(
               // its upstream failed for good: skipped like a never-started dependent (a landed retry restarts it)
               const upstream = lost.upstream
               const detail = `upstream ${upstream}${skipNote ?? ''}`
-              results.set(n.id, { status: DAG_SKIPPED, exit: null, detail, upstream })
-              started.delete(n.id)
+              const result = { status: DAG_SKIPPED, exit: null, detail, upstream }
+              send(n.id, OnDagJob.End({ result }))
               say(
                 `[kovo-dispatch] DAG_SKIP id=${n.id} reason=upstream-failed upstream=${upstream} started_early=1`,
               )
             } else if (lost && skipNote !== null) {
               // the retry landed after the job had read the failure: the pump starts it again
-              started.delete(n.id)
+              send(n.id, OnDagJob.StartAgain())
               say(`[kovo-dispatch] DAG_RESTART id=${n.id} reason=upstream-retry-landed`)
             } else {
-              results.set(n.id, { ...r, exit, status })
+              send(n.id, OnDagJob.End({ result: { ...r, exit, status } }))
               say(`[kovo-dispatch] DAG_DONE id=${n.id} exit=${exit}`)
             }
             pump() // publishes the terminal state before the drainer re-reads it
@@ -245,23 +249,21 @@ export function runDag<N extends RunNode>(
       settleUpstreamWaits()
       live?.sync() // --append inbox (kovo-dispatch-dag-inbox.mts): meta.json mirrors node states
       // While the DAG is alive, re-check skipped dependents periodically: a retry of their failed upstream may land.
-      if (running > 0 && retryTimer === null && retryable().size)
+      const running = nodes.some(n => jobs.isStarted(n.id))
+      if (running && retryTimer === null && retryable().size)
         retryTimer = setInterval(pump, retryPollMs)
-      if (running > 0) return
+      if (running) return
       if (retryTimer !== null) clearInterval(retryTimer)
       retryTimer = null
       if (live?.settle()) return pump() // final inbox drain closes the last-millisecond append race
-      for (const n of nodes) {
-        if (!results.has(n.id))
-          results.set(n.id, {
-            status: isAborted() ? DAG_ABORTED : DAG_SKIPPED,
-            exit: null,
-            detail: isAborted() ? 'aborted' : 'unreachable',
-          })
-      }
-      resolveAll(results)
+      const unreachable = isAborted()
+        ? { status: DAG_ABORTED, exit: null, detail: 'aborted' }
+        : { status: DAG_SKIPPED, exit: null, detail: 'unreachable' }
+      for (const n of nodes)
+        if (!results.has(n.id)) send(n.id, OnDagJob.End({ result: unreachable }))
+      resolveAll(new Map(nodes.map(n => [n.id, results.get(n.id)!])))
     }
-    live?.start({ nodes, started, results, pump, isAborted })
+    live?.start({ nodes, wordOf: jobs.wordOf, pump, isAborted })
     pump()
   })
 }
@@ -270,10 +272,15 @@ export function runDag<N extends RunNode>(
  * Failed upstreams that skipped >= 1 dependent, or that a running node started ahead of (`underRunning`), and are not
  * yet satisfied: the retry-landing re-check's targets.
  */
-function retryableUpstreams(results: DagResults, underRunning: readonly string[]): Set<string> {
-  const skippedBy = [...results.values()].flatMap(r =>
-    r.status === DAG_SKIPPED && r.upstream !== undefined ? [r.upstream] : [],
-  )
+function retryableUpstreams(
+  nodes: readonly RunNode[],
+  results: DagJobs['results'],
+  underRunning: readonly string[],
+): Set<string> {
+  const skippedBy = nodes.flatMap(n => {
+    const r = results.get(n.id)
+    return r?.status === DAG_SKIPPED && r.upstream !== undefined ? [r.upstream] : []
+  })
   return new Set(
     [...skippedBy, ...underRunning].filter(id => {
       const up = results.get(id)
@@ -284,12 +291,12 @@ function retryableUpstreams(results: DagResults, underRunning: readonly string[]
 
 /**
  * Auto-unskip: a failed upstream whose stream (or a numbered retry `<stream>-r<N>`) landed on the mainline since the
- * DAG started satisfies its `dependsOn` edges (DAG_PREREQ_SATISFIED_BY_RETRY). Every upstream-skipped result is then
- * dropped so the pump re-derives readiness (transitive dependents unblock; still-blocked ones re-skip, logged once).
+ * DAG started satisfies its `dependsOn` edges (DAG_PREREQ_SATISFIED_BY_RETRY). Every upstream-skipped node then
+ * waits again, so the pump re-derives readiness (transitive dependents unblock; still-blocked ones re-skip, logged once).
  */
 function reviveRetriedUpstreams<N extends RunNode>(
   nodes: readonly N[],
-  results: DagResults,
+  jobs: DagJobs,
   candidates: ReadonlySet<string>,
   retryLanded: RetryLanded<N>,
   say: Say,
@@ -299,13 +306,11 @@ function reviveRetriedUpstreams<N extends RunNode>(
     const node = nodes.find(n => n.id === id)
     const branch = node ? retryLanded(node) : null
     if (!branch) continue
-    results.set(id, { ...results.get(id)!, satisfiedByRetry: branch })
+    jobs.send(id, OnDagJob.RetryLanded({ branch }))
     say(`[kovo-dispatch] DAG_PREREQ_SATISFIED_BY_RETRY id=${id} branch=${branch}`)
     revived = true
   }
-  if (!revived) return
-  for (const [id, r] of [...results])
-    if (r.status === DAG_SKIPPED && r.upstream !== undefined) results.delete(id)
+  if (revived) for (const n of nodes) jobs.send(n.id, OnDagJob.LookAgain())
 }
 
 export function formatDagSummary(

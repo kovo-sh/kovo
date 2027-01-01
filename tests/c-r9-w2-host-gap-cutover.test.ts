@@ -118,6 +118,7 @@ describe('the host-gap capsule of a rejected takeover round', () => {
         fact: {
           ...{ kind: 'policy_effect_sealed', effect: 'credential_takeover' },
           sealedClaims: ['access_control'],
+          tier1Reach: null,
         },
       },
       why,

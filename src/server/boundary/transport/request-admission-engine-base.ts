@@ -83,7 +83,7 @@ export function checkExplicitDenylist(
   }
   if (denylist.pathPrefixes?.length) {
     const pseudoPolicy: ScopePolicy = {
-      mode: 'staging_isolated',
+      mode: 'prod_readonly',
       targetOrigins: [origin],
       routeDenylist: denylist.pathPrefixes,
     }

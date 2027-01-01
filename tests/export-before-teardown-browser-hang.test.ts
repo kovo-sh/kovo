@@ -26,6 +26,7 @@ import {
   teardownSteps,
   visit,
 } from './helpers/hung-browser-scan.ts'
+import { admitTestRepos, makeTestRepo } from './helpers/repo-admission.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -120,6 +121,8 @@ test('a real `kovo scan` process exports before it stops its engine', async t =>
   const dir = mkdtempSync(join(tmpdir(), 'kovo-export-first-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const out = join(dir, 'out')
+  const env = hermeticHostEnv(join(dir, 'host'), { KOVO_DATA_DIR: join(dir, 'operator') })
+  admitTestRepos(env)
   // No model profile anywhere: the run fails at its first wake, without a request to the target.
   const cli = await spawnAsync(
     t,
@@ -129,11 +132,11 @@ test('a real `kovo scan` process exports before it stops its engine', async t =>
       '--enable-experimental-regexp-engine-on-excessive-backtracks',
       '--regexp-backtracks-before-fallback=10000',
       ...['scripts/cli.ts', 'scan', '--origin', 'http://127.0.0.1:9'],
-      ...['--output-dir', out, '--timeout-sec', '60'],
+      ...['--repo', makeTestRepo(t), '--output-dir', out, '--timeout-sec', '60'],
     ],
     {
       cwd: REPO_ROOT,
-      env: hermeticHostEnv(join(dir, 'host'), { KOVO_DATA_DIR: join(dir, 'operator') }),
+      env,
       signal: t.signal,
     },
   )

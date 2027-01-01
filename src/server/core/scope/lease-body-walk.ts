@@ -5,7 +5,7 @@
  * lease-eligible: `destructive` (the caller's key visitor flagged a key/value), `ambiguous`
  * (strict-JSON rejection such as duplicate or unicode-escaped keys) and `unscannable` (size /
  * depth / walk budget exhausted, or a body that is in no format read here) all fail closed and escalate to the
- * Safety Judge / human operator.
+ * human operator.
  */
 import {
   decodeMultipartEnvelope,

@@ -30,6 +30,8 @@ import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { SourceEvidenceDisposition } from '../../storage/schema-source-evidence.ts'
 import { isStandingAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
 import { isStandingSourceEvidence } from '../../storage/repos/source-evidenced-findings.ts'
+import { NoReview } from '../../storage/lead-review-machine.ts'
+import { modelReady } from '../../runtime/llm/model-settings.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { Run, Store, StorePart } from '../../store.ts'
 import { redactExportJson } from '../../core/redact/redact-export.ts'
@@ -119,7 +121,7 @@ function reverifiableStoredLead(db: Store, runId: string, leadId: string): Store
     .find(l => l.id === leadId)
   if (!lead) throw new Error('Verification lead not found.')
   if (lead.supersededByFindingId) {
-    throw new Error('This lead was already confirmed as a finding; there is nothing to re-verify.')
+    throw new Error(NoReview.Replaced)
   }
   return lead
 }
@@ -281,13 +283,16 @@ function reverifyLead({ runs, execution, store }: ActionContext, data: ReverifyL
       // Stored leads: hint and target come from the server row, never from client-echoed lead strings.
       const run = db.run(data.runId)
       const targetAssetId = lead ? approvedAssetIdOf(run, lead) : data.targetAssetId
-      const queued = runs().command({
-        requestId: data.requestId ?? randomUUID(),
-        runId: data.runId,
-        action: 'inject_hint',
-        hint: leadReverifyHint(lead ? buildStoredLeadRecord(lead) : data, data.note),
-        ...(targetAssetId ? { targetAssetId } : {}),
-      })
+      const queued = runs().command(
+        {
+          requestId: data.requestId ?? randomUUID(),
+          runId: data.runId,
+          action: 'inject_hint',
+          hint: leadReverifyHint(lead ? buildStoredLeadRecord(lead) : data, data.note),
+          ...(targetAssetId ? { targetAssetId } : {}),
+        },
+        modelReady(db),
+      )
       if (lead)
         db.setVerificationLeadDisposition(data.runId, lead.id, 'reverify_requested', data.note)
       return queued

@@ -28,7 +28,12 @@ import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
 } from '../support/text-export-evidence.ts'
-import { servesOnlyOwnRecords } from '../support/own-records.ts'
+import {
+  explainedByOwnPage,
+  ownRecordsReadingOf,
+  type RecordedReads,
+  type TenantNames,
+} from '../support/own-tenant-baseline.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isAnonEquivalentEntry } from './credential-provenance.ts'
 import { isEntryReadOperation } from '../support/protocol-entry-codec.ts'
@@ -490,6 +495,23 @@ function isCsvOrJsonEntry(entry: HostTranscriptEntry): boolean {
   return false
 }
 
+type RecordedExchanges = RecordedReads<HostTranscriptEntry>
+/** No exchange beside the chain's own was supplied: no open value is ever explained away. */
+const NO_RECORDED_READS: RecordedExchanges = Object.freeze({
+  entries: [],
+  sameCred: () => false,
+  follows: () => false,
+})
+/** The tenant names of a judgment over the caller's canonical `own` tenants. */
+export const tenantNamesOf = (
+  own: ReadonlySet<string>,
+  canon: TenantNames['canon'],
+  aliases: TenantNames['aliases'],
+): TenantNames => ({
+  ...{ own, canon, aliases },
+  isTenantKey: k => TENANT_MARKER_KEYS.has(k.toLowerCase()),
+})
+
 export interface CrossTenantTerminalAnalysis {
   ownTenantOnly: boolean
   hasForeignTenantData: boolean
@@ -513,6 +535,7 @@ export function analyzeCrossTenantTerminalEvidence(
   tenantAliases?: Readonly<Record<string, string>>,
   hasCleanDeniedTerminalControl = false,
   textExportCorroborationEntries: readonly HostTranscriptEntry[] = [],
+  recordedReads: RecordedExchanges = NO_RECORDED_READS,
 ): CrossTenantTerminalAnalysis {
   if (!termEx) {
     return {
@@ -586,19 +609,19 @@ export function analyzeCrossTenantTerminalEvidence(
       attackerTenants,
       canon,
     )
-  const reading = readBodyJson(termEx.step)
   const isOwn = (t: string): boolean => attackerTenants.has(canon(t))
+  // recall-8171ef8ca5: beside own records, a tenant name of the path is an echo only when the caller's own-tenant page
+  // explains every open value (no such page: no echo).
+  const tenantNames = tenantNamesOf(attackerTenants, canon, tenantAliases)
+  const served = ownRecordsReadingOf(termEx.step, tenantNames)
+  const pathEchoes = new Set(
+    served.kind === 'open' ? [...served.echoed].map(canon).filter(t => pathTokens.has(t)) : [],
+  )
   const echoOnly =
-    reading.kind === 'parsed' &&
-    servesOnlyOwnRecords(reading.value, {
-      isOwn,
-      isTenantKey: k => TENANT_MARKER_KEYS.has(k.toLowerCase()),
-      spellings: t => [
-        t,
-        canon(t),
-        ...Object.keys(tenantAliases ?? {}).filter(a => canon(a) === canon(t)),
-      ],
-    })
+    served.kind === 'own_only' ||
+    (served.kind === 'open' &&
+      pathEchoes.size > 0 &&
+      explainedByOwnPage(termEx, served.scalars, recordedReads, pathEchoes, tenantNames))
   const stripPathTokens =
     !foreignPathTextExport &&
     (termEx.step.json === undefined ||
@@ -713,6 +736,8 @@ export interface BaselineDisclosureInput {
   readonly hasCleanDeniedTerminalControl?: boolean
   /** Custody-verified foreign-owner readbacks (dedicated channel, disjoint from hops); absent = none (fail closed). */
   readonly textExportCorroborationEntries?: readonly HostTranscriptEntry[]
+  /** Every recorded exchange with the receipt's credential and order relations; absent = none (nothing is explained). */
+  readonly recordedReads?: RecordedExchanges
 }
 
 export interface BaselineDisclosureVerdict extends CrossTenantTerminalAnalysis {
@@ -739,6 +764,7 @@ export function evaluateBaselineDisclosureInvariant(
     input.tenantAliases,
     input.hasCleanDeniedTerminalControl ?? false,
     input.textExportCorroborationEntries ?? [],
+    input.recordedReads,
   )
   return {
     ...analysis,

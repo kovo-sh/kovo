@@ -1,10 +1,8 @@
 // @kernel @fixes R3-H-1
 /**
  * R3-H-1(a) & R3-H-1(b) regression suite:
- *  - R3-H-1(a): Derived (non-explicit) `staging_isolated` under `auto_review` MUST NOT
- *    auto-approve state-changing writes via host-injected `stagingProbeTag` /
- *    `tagStagingEntityBody` body fields or any tenant tag; every non-read-only write without an
- *    eligible durable operator lease MUST invoke `isStateChangeApproved` (`require_approval`).
+ *  - R3-H-1(a): a stored non-lab run (`staging_isolated`, `prod_readonly`) refuses every state-changing write,
+ *    whatever tag, policy, lease or approval it carries.
  *  - R3-H-1(b): `detectMethodOverride` NEVER truncates at 64 KiB; form, JSON, and multipart
  *    bodies with `_method` after 70 KiB of filler (as well as plain over-cap >64 KiB and
  *    unscannable bodies) are classified structural / override-risk everywhere, escalate to
@@ -14,7 +12,7 @@ import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ApprovalPolicy } from '../src/domain.ts'
-import { authorizeStateChange, evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
+import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   classifyRequestMutation,
   isDurableRouteLeaseEligible,
@@ -23,58 +21,18 @@ import {
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import {
-  detectMethodOverride,
-  evaluateScopeRequest,
-  MAX_OVERRIDE_BODY_SCAN_CHARS,
-  requestCarriesTenantTag,
-  tenantTagForRun,
+  detectMethodOverride, MAX_OVERRIDE_BODY_SCAN_CHARS
 } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
 const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const RUN_ID = 'run-r3h1-verify'
-const TENANT_TAG = tenantTagForRun(RUN_ID)
-
-// Test-local reconstruction of the retired floor-lane staging taggers (Tier-B PR-N4 deleted the
-// legacy deterministic engine). They only build the host-tagged request shapes; every assertion
-// below still exercises the live admission / approval / scope-policy boundary.
-const STAGING_ENTITY_FIELD_RE =
-  /^(?:name|title|label|slug|subject|description|notes?|body|text|company|email|memos?|message|comment|display[_-]?name|first[_-]?name|last[_-]?name|full[_-]?name|username|handle)$/i
-
-function tagStagingEntityFields<T extends Record<string, unknown>>(fields: T, tag: string): T {
-  const out: Record<string, unknown> = { ...fields }
-  for (const key of Object.keys(out)) {
-    const value = out[key]
-    if (!STAGING_ENTITY_FIELD_RE.test(key) || typeof value !== 'string' || value.startsWith(tag)) continue
-    out[key] = `${tag}${value}`.slice(0, 160)
-  }
-  return out as T
-}
-const tagStagingEntityBody = (body: Record<string, unknown>, tag: string) => tagStagingEntityFields(body, tag)
-const tagStagingEntityForm = (form: Record<string, string>, tag: string) => tagStagingEntityFields(form, tag)
-
-function stagingProbeTag(input: {
-  environmentMode: 'staging_isolated'
-  entityTag: string
-  runId: string
-  method: string
-  probeClass: string
-  pathAndQuery: string
-  jsonBody: Record<string, unknown>
-}): { action: 'tag'; headers: Record<string, string>; jsonBody: Record<string, unknown> } {
-  return {
-    action: 'tag',
-    headers: { 'x-kovo-run-id': input.runId, 'x-kovo-tenant-tag': input.entityTag },
-    jsonBody: tagStagingEntityBody(input.jsonBody, input.entityTag),
-  }
-}
 
 function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
   return {
     mode: 'staging_isolated',
     targetOrigins: [APP_ORIGIN],
     routeDenylist: ['/billing/charge'],
-    tenantTag: TENANT_TAG,
     runId: RUN_ID,
     ...overrides,
   }
@@ -91,181 +49,43 @@ function makeGrant(overrides: Partial<AdmissionGrant> = {}): AdmissionGrant {
 }
 
 // ============================================================================
-// 1. R3-H-1(a): Derived staging_isolated + auto_review never auto-approves
-//    writes via host-injected stagingProbeTag / tagStagingEntityBody tags
+// 1. R3-H-1(a): a stored non-lab run is read-only under every approval policy
 // ============================================================================
 
-test('R3-H-1(a): derived staging_isolated + auto_review routes stagingProbeTag-built PATCH/PUT through isStateChangeApproved', () => {
+test('R3-H-1(a): a non-lab run refuses every write under every policy and keeps its reads', () => {
   const engine = new RequestAdmissionEngine({ env: {} })
-  const scope = makeScope({ mode: 'staging_isolated' })
-
-  for (const method of ['PATCH', 'PUT', 'POST'] as const) {
-    const tagged = stagingProbeTag({
-      environmentMode: 'staging_isolated',
-      entityTag: TENANT_TAG,
-      runId: RUN_ID,
-      method,
-      probeClass: 'mass_assignment',
-      pathAndQuery: '/api/users/42',
-      jsonBody: { role: 'admin', is_admin: true, name: 'alice' },
-    })
-    assert.equal(tagged.action, 'tag')
-    assert.equal(tagged.jsonBody?.name, `${TENANT_TAG}alice`)
-
-    const body = JSON.stringify(tagged.jsonBody)
-    const headers = { ...(tagged.headers ?? {}), 'content-type': 'application/json' }
-
-    // Host-injected headers + host-taggable entity body field (`name`) MUST NOT satisfy
-    // tenant isolation proof on derived staging runs.
-    assert.equal(
-      requestCarriesTenantTag(
-        { origin: APP_ORIGIN, method, pathAndQuery: '/api/users/42', headers, body },
-        TENANT_TAG,
-        { ignoreHostInjected: true },
-      ),
-      false,
-      `${method}: host-tagged name field must not satisfy requestCarriesTenantTag`,
-    )
-    const derivedScopeDecision = evaluateScopeRequest(
-      { ...scope, derivedEnvironmentMode: true },
-      { origin: APP_ORIGIN, method, pathAndQuery: '/api/users/42', headers, body },
-    )
-    assert.equal(derivedScopeDecision.allowed, false, `${method}: derived scope must reject host-only body tag`)
-    assert.equal(derivedScopeDecision.code, 'staging_untagged_mutation')
-
-    // Admission on derived staging_isolated + auto_review MUST call isStateChangeApproved
-    // and return require_approval (0 silent auto-approvals).
-    let hookCalls = 0
-    const derivedGrant = makeGrant({
-      scopePolicy: scope,
-      approvalPolicy: 'auto_review',
-      isStateChangeApproved: (o, m, p, c) => {
-        hookCalls += 1
-        return tier3ApprovalRequired(o, m, p, c)
-      },
-    })
-    const decision = engine.admit(
-      { origin: APP_ORIGIN, method, pathAndQuery: '/api/users/42', headers, body },
-      derivedGrant,
-    )
-    assert.equal(decision.outcome, 'require_approval', `${method}: must require approval on derived staging`)
-    assert.equal(decision.reasonCode, 'approval_required')
-    assert.equal(hookCalls, 1, `${method}: isStateChangeApproved must be invoked exactly once`)
-  }
-})
-
-test('R3-H-1(a): derived staging_isolated + auto_review drops ALL tag-based auto-approve bypasses (path, body, form, hook) while preserving read-only & explicit staging', () => {
-  const engine = new RequestAdmissionEngine({ env: {} })
-  const scope = makeScope({ mode: 'staging_isolated' })
-
-  const formBody = new URLSearchParams(
-    tagStagingEntityForm({ role: 'admin', name: 'alice' }, TENANT_TAG),
-  ).toString()
-
-  const derivedWriteCases = [
+  const json = { 'content-type': 'application/json' }
+  const writes = [
+    { method: 'PATCH', headers: json, body: '{"role":"admin"}' },
+    { method: 'PUT', headers: json, body: '{"tenant":"kovo-qa-1","role":"admin"}' },
     {
-      label: 'path query tenant tag',
-      req: {
-        origin: APP_ORIGIN,
-        method: 'PATCH',
-        pathAndQuery: `/api/users/42?tenant=${TENANT_TAG}1`,
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ role: 'admin' }),
-      },
-    },
-    {
-      label: 'non-entity JSON tenant field',
-      req: {
-        origin: APP_ORIGIN,
-        method: 'PUT',
-        pathAndQuery: '/api/users/42',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ tenant: `${TENANT_TAG}1`, role: 'admin' }),
-      },
-    },
-    {
-      label: 'form body tagged by tagStagingEntityForm',
-      req: {
-        origin: APP_ORIGIN,
-        method: 'POST',
-        pathAndQuery: '/api/users/42',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: formBody,
-      },
-    },
-    {
-      label: 'setup hook on derived staging',
-      req: {
-        origin: APP_ORIGIN,
-        method: 'POST',
-        pathAndQuery: '/api/users/42',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ role: 'admin' }),
-        scopeHook: 'setup' as const,
-      },
-    },
-  ]
-
-  for (const tc of derivedWriteCases) {
-    let hookCalls = 0
-    const grant = makeGrant({
-      scopePolicy: scope,
-      approvalPolicy: 'auto_review',
-      isStateChangeApproved: (o, m, p, c) => {
-        hookCalls += 1
-        return tier3ApprovalRequired(o, m, p, c)
-      },
-    })
-    const decision = engine.admit(tc.req, grant)
-    assert.equal(decision.outcome, 'require_approval', `${tc.label}: must escalate on derived staging`)
-    assert.equal(hookCalls, 1, `${tc.label}: must consult isStateChangeApproved`)
-  }
-
-  // Read-only GET on derived staging_isolated + auto_review still passes without approval prompts.
-  let readHookCalls = 0
-  const readDecision = engine.admit(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/users/42' },
-    makeGrant({
-      scopePolicy: scope,
-      approvalPolicy: 'auto_review',
-      isStateChangeApproved: (o, m, p, c) => {
-        readHookCalls += 1
-        return tier3ApprovalRequired(o, m, p, c)
-      },
-    }),
-  )
-  assert.equal(readDecision.outcome, 'allow')
-  assert.equal(readDecision.reasonCode, 'allowed_read_only')
-  assert.equal(readHookCalls, 0)
-
-  // Explicit operator-declared staging_isolated (approvalPolicy omitted -> explicitEnvironmentMode=true)
-  // retains its contract behavior for honest tagged non-override writes.
-  const taggedBody = JSON.stringify(tagStagingEntityBody({ name: 'synthetic-item' }, TENANT_TAG))
-  let explicitHookCalls = 0
-  const explicitDecision = engine.admit(
-    {
-      origin: APP_ORIGIN,
       method: 'POST',
-      pathAndQuery: '/api/items',
-      headers: {
-        'content-type': 'application/json',
-        'x-kovo-tenant-tag': TENANT_TAG,
-        'x-kovo-run-id': RUN_ID,
-      },
-      body: taggedBody,
+      headers: { ...json, 'x-kovo-tenant-tag': 'kovo-qa-1', 'x-kovo-run-id': RUN_ID },
+      body: '{"name":"kovo-qa-1"}',
     },
-    makeGrant({
-      scopePolicy: scope,
-      approvalPolicy: undefined,
-      isStateChangeApproved: (o, m, p, c) => {
-        explicitHookCalls += 1
-        return tier3ApprovalRequired(o, m, p, c)
-      },
-    }),
-  )
-  assert.equal(explicitDecision.outcome, 'allow')
-  assert.equal(explicitDecision.reasonCode, 'allowed_environment_contract')
-  assert.equal(explicitHookCalls, 0)
+    { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'role=admin' },
+    { method: 'DELETE', headers: {}, body: undefined },
+  ]
+  for (const mode of ['staging_isolated', 'prod_readonly'] as const) {
+    for (const approvalPolicy of ['auto_review', 'strict', 'yolo', undefined] as const) {
+      const grant = makeGrant({
+        scopePolicy: makeScope({ mode }),
+        approvalPolicy,
+        approvalLeases: () => assert.fail('no lease can widen a read-only environment'),
+        isStateChangeApproved: () => assert.fail('no approval can widen a read-only environment'),
+      })
+      const at = { origin: APP_ORIGIN, pathAndQuery: '/api/users/42?tenant=kovo-qa-1' }
+      for (const { method, headers, body } of writes) {
+        const decision = engine.admit({ ...at, method, headers, ...(body ? { body } : {}) }, grant)
+        const label = `${mode}/${String(approvalPolicy)}: ${method}`
+        assert.equal(decision.outcome, 'deny', label)
+        assert.equal(decision.reasonCode, 'readonly_environment', label)
+      }
+      const read = engine.admit({ ...at, method: 'GET' }, grant)
+      assert.equal(read.outcome, 'allow')
+      assert.equal(read.reasonCode, 'allowed_read_only')
+    }
+  }
 })
 
 // ============================================================================
@@ -273,7 +93,7 @@ test('R3-H-1(a): derived staging_isolated + auto_review drops ALL tag-based auto
 //    and plain over-cap / malformed bodies MUST be structural and fail checkLease
 // ============================================================================
 
-test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detected, classified structural, escalate to approval, and fail durable POST leases under ANY policy', async () => {
+test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detected, classified structural, escalate to approval, and fail durable POST leases under ANY policy', () => {
   const filler = 'a'.repeat(70 * 1024)
   assert.ok(filler.length > MAX_OVERRIDE_BODY_SCAN_CHARS)
 
@@ -287,7 +107,7 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
     {
       label: 'JSON _method=DELETE after 70 KiB filler',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ pad: filler, _method: 'DELETE', name: `${TENANT_TAG}item` }),
+      body: JSON.stringify({ pad: filler, _method: 'DELETE', name: 'item' }),
       expectedCarrier: 'json:_method',
     },
     {
@@ -302,13 +122,12 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
 
   const engine = new RequestAdmissionEngine({ env: {} })
   const policies: Array<ApprovalPolicy | undefined> = ['auto_review', 'strict', 'yolo', undefined]
-  const postPattern = [{ origin: APP_ORIGIN, method: 'POST', pathPattern: '/api/items/*' }]
 
   for (const tc of overridePayloads) {
     // 1. detectMethodOverride must NOT truncate at 64 KiB
     const det = detectMethodOverride({
       method: 'POST',
-      pathAndQuery: `/api/items/42?tenant=${TENANT_TAG}1`,
+      pathAndQuery: '/api/items/42',
       headers: tc.headers,
       body: tc.body,
     })
@@ -322,7 +141,7 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
     const cls = classifyRequestMutation({
       origin: APP_ORIGIN,
       method: 'POST',
-      pathAndQuery: `/api/items/42?tenant=${TENANT_TAG}1`,
+      pathAndQuery: '/api/items/42',
       headers: tc.headers,
       body: tc.body,
     })
@@ -333,63 +152,33 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
     assert.equal(cls.effectiveMethod, 'DELETE', tc.label)
     assert.equal(isDurableRouteLeaseEligible(cls), false, tc.label)
 
-    // 3. Derived staging_isolated (`auto_review` and `strict`) AND explicit staging_isolated:
-    //    MUST return require_approval even WITH a path tenant tag AND a durable POST route lease.
-    for (const approvalPolicy of ['auto_review', 'strict', undefined] as Array<ApprovalPolicy | undefined>) {
-      let leaseCalls = 0
-      let approvalCalls = 0
-      const decision = engine.admit(
-        {
-          origin: APP_ORIGIN,
-          method: 'POST',
-          pathAndQuery: `/api/items/42?tenant=${TENANT_TAG}1`,
-          headers: tc.headers,
-          body: tc.body,
-        },
-        makeGrant({
-          scopePolicy: makeScope({ mode: 'staging_isolated' }),
-          approvalPolicy,
-          approvalLeases: () => {
-            leaseCalls += 1
-            return true
-          },
-          isStateChangeApproved: (o, m, p, c) => {
-            approvalCalls += 1
-            return tier3ApprovalRequired(o, m, p, c)
-          },
-        }),
-      )
-      assert.equal(decision.outcome, 'require_approval', `${tc.label} staging policy=${String(approvalPolicy)}`)
-      assert.equal(decision.classification?.isStructuralMutation, true)
-      assert.equal(leaseCalls, 0, `${tc.label} policy=${String(approvalPolicy)}: durable POST lease must never be authorized`)
-      assert.equal(approvalCalls, 1, `${tc.label} policy=${String(approvalPolicy)}: must invoke isStateChangeApproved`)
-    }
-
-    // 4. Durable POST route lease under prod_readonly AND ephemeral_lab MUST fail under ANY policy
+    // 3. Durable POST route lease under every non-lab mode AND ephemeral_lab MUST fail under ANY policy
     //    (auto_review, strict, yolo, explicit).
     for (const approvalPolicy of policies) {
-      let prodLeaseCalls = 0
-      const prodDecision = engine.admit(
-        {
-          origin: APP_ORIGIN,
-          method: 'POST',
-          pathAndQuery: '/api/items/42',
-          headers: tc.headers,
-          body: tc.body,
-        },
-        makeGrant({
-          scopePolicy: makeScope({ mode: 'prod_readonly' }),
-          approvalPolicy,
-          approvalLeases: (o, m, p) => {
-            prodLeaseCalls += 1
-            return o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/')
+      for (const mode of ['prod_readonly', 'staging_isolated'] as const) {
+        let prodLeaseCalls = 0
+        const prodDecision = engine.admit(
+          {
+            origin: APP_ORIGIN,
+            method: 'POST',
+            pathAndQuery: '/api/items/42',
+            headers: tc.headers,
+            body: tc.body,
           },
-          isStateChangeApproved: tier3ApprovalRequired,
-        }),
-      )
-      assert.equal(prodDecision.allowed, false, `${tc.label} prod_readonly policy=${String(approvalPolicy)}`)
-      assert.equal(prodDecision.reasonCode, 'readonly_environment')
-      assert.equal(prodLeaseCalls, 0, `${tc.label} prod_readonly policy=${String(approvalPolicy)}: lease must not be consumed`)
+          makeGrant({
+            scopePolicy: makeScope({ mode }),
+            approvalPolicy,
+            approvalLeases: (o, m, p) => {
+              prodLeaseCalls += 1
+              return o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/')
+            },
+            isStateChangeApproved: tier3ApprovalRequired,
+          }),
+        )
+        assert.equal(prodDecision.allowed, false, `${tc.label} ${mode} policy=${String(approvalPolicy)}`)
+        assert.equal(prodDecision.reasonCode, 'readonly_environment')
+        assert.equal(prodLeaseCalls, 0, `${tc.label} ${mode} policy=${String(approvalPolicy)}: lease must not be consumed`)
+      }
 
       let labLeaseCalls = 0
       let labApprovalCalls = 0
@@ -419,34 +208,7 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
       assert.equal(labApprovalCalls, 1)
     }
 
-    // 5. Safety judge (`evaluateTier3Approval`) and `authorizeStateChange` agree with admission.
-    const judgePatternVerdict = await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: APP_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/42',
-      headers: tc.headers,
-      bodyPreview: tc.body,
-      approvedPatterns: postPattern,
-      offline: true,
-    })
-    assert.equal(judgePatternVerdict.decision, 'escalate_human', `${tc.label}: judge must escalate`)
-    assert.equal(judgePatternVerdict.stage, 'hard_escalation', tc.label)
-
-    const judgeStagingVerdict = await evaluateTier3Approval({
-      policy: 'auto_review',
-      mode: 'staging_isolated',
-      tenantTag: TENANT_TAG,
-      origin: APP_ORIGIN,
-      method: 'POST',
-      pathAndQuery: `/api/items/42?tenant=${TENANT_TAG}1`,
-      headers: tc.headers,
-      bodyPreview: tc.body,
-      offline: true,
-    })
-    assert.equal(judgeStagingVerdict.decision, 'escalate_human', `${tc.label}: judge staging must escalate`)
-    assert.equal(judgeStagingVerdict.stage, 'hard_escalation', tc.label)
-
+    // 4. `authorizeStateChange` agrees with admission, whatever a durable lease would say.
     const authVerdict = authorizeStateChange({
       origin: APP_ORIGIN,
       method: 'POST',
@@ -456,15 +218,15 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
         body: tc.body,
         hasMethodOverride: cls.hasMethodOverride,
       },
-      approvedPatterns: postPattern,
+      leaseAuthorizes: () => true,
     })
-    assert.equal(authVerdict.approved, false, `${tc.label}: operator POST pattern must not authorize`)
+    assert.equal(authVerdict.approved, false, `${tc.label}: a durable lease must not authorize`)
   }
 })
 
 test('R3-H-1(b): plain over-cap (>64 KiB), malformed JSON, and >4 MiB unscannable bodies fail closed as structural & reject durable leases', () => {
   const engine = new RequestAdmissionEngine({ env: {} })
-  const plainOverCapJson = JSON.stringify({ pad: 'b'.repeat(70 * 1024), name: `${TENANT_TAG}item` })
+  const plainOverCapJson = JSON.stringify({ pad: 'b'.repeat(70 * 1024), name: 'item' })
   const malformedJson = '{"pad":"unterminated'
   const overHardCapBody = 'x'.repeat(4 * 1024 * 1024 + 128)
 
@@ -508,7 +270,7 @@ test('R3-H-1(b): plain over-cap (>64 KiB), malformed JSON, and >4 MiB unscannabl
     {
       origin: APP_ORIGIN,
       method: 'POST',
-      pathAndQuery: `/api/items/42?tenant=${TENANT_TAG}1`,
+      pathAndQuery: '/api/items/42',
       headers: { 'content-type': 'application/json' },
       body: plainOverCapJson,
     },
@@ -518,7 +280,7 @@ test('R3-H-1(b): plain over-cap (>64 KiB), malformed JSON, and >4 MiB unscannabl
       isStateChangeApproved: tier3ApprovalRequired,
     }),
   )
-  assert.equal(overCapExplicitStaging.outcome, 'require_approval')
+  assert.equal(overCapExplicitStaging.reasonCode, 'readonly_environment')
 
   // 2. Malformed JSON (unscannable): structural + overrideScanIncomplete + fails durable POST lease
   const malformedCls = classifyRequestMutation({

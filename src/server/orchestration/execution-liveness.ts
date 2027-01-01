@@ -4,19 +4,18 @@
  * so the scheduler never imports the `app` composition layer.
  */
 import { isFixTrial } from '../../domain.ts'
+import { type ChainStepStatus, isOpenStep } from '../../step-status.ts'
 import type { Run } from '../storage/store-session.ts'
 import { recordQaAnomaly } from '../qa-anomalies.ts'
 import { isTerminalRunStatus } from '../run-status.ts'
 
 export type RunLivenessViolationCode =
   | 'terminal_run_active_assignment'
-  | 'terminal_run_running_step'
+  | 'terminal_run_open_step'
   | 'terminal_run_working_board_member'
   | 'terminal_run_pending_approval'
   | 'terminal_run_active_lease'
   | 'paused_run_running_assignment'
-  | 'paused_run_running_step'
-  | 'running_step_dead_worker'
   | 'running_assignment_expired_lease'
   | 'working_board_member_idle'
   | 'run_status_phase_mismatch'
@@ -48,8 +47,7 @@ export interface RunLivenessSnapshot {
   chainSteps: ReadonlyArray<{
     id: string
     goalRevision: number
-    status: string
-    assignedWorkerId?: string | null
+    status: ChainStepStatus
   }>
   boardMembers?: ReadonlyArray<{
     id: string
@@ -104,16 +102,15 @@ function collectTerminalRunViolations(
     }
   }
   for (const step of chainSteps) {
-    if (step.status === 'running') {
+    if (isOpenStep(step)) {
       violations.push({
-        code: 'terminal_run_running_step',
+        code: 'terminal_run_open_step',
         runId: run.id,
         entityId: step.id,
-        message: `Terminal run ${run.id} (${run.status}) still has running chain step ${step.id}.`,
+        message: `Terminal run ${run.id} (${run.status}) still has open step ${step.id}.`,
         detail: {
           runStatus: run.status,
           stepId: step.id,
-          assignedWorkerId: step.assignedWorkerId ?? null,
         },
       })
     }
@@ -201,52 +198,6 @@ export function checkRunLiveness(snapshot: RunLivenessSnapshot): RunLivenessViol
         })
       }
     }
-    for (const step of chainSteps) {
-      if (step.goalRevision !== run.goalRevision || step.status !== 'running') continue
-      const assigned = step.assignedWorkerId ? workerById.get(step.assignedWorkerId) : undefined
-      const parkedApproval =
-        assigned?.status === 'waiting_approval' && assigned.approvalParkedAt != null
-      if (!parkedApproval) {
-        violations.push({
-          code: 'paused_run_running_step',
-          runId: run.id,
-          entityId: step.id,
-          message: `Paused run ${run.id} (${run.status}) still has unparked running chain step ${step.id}.`,
-          detail: {
-            runStatus: run.status,
-            stepId: step.id,
-            assignedWorkerId: step.assignedWorkerId ?? null,
-          },
-        })
-      }
-    }
-  }
-
-  for (const step of chainSteps) {
-    if (step.goalRevision !== run.goalRevision || step.status !== 'running') continue
-    const worker = step.assignedWorkerId ? workerById.get(step.assignedWorkerId) : undefined
-    const hasLiveHandle = Boolean(
-      step.assignedWorkerId && activeAssignmentIds?.has(step.assignedWorkerId),
-    )
-    if (
-      !hasLiveHandle &&
-      (!worker ||
-        worker.status === 'complete' ||
-        worker.status === 'failed' ||
-        worker.status === 'canceled')
-    ) {
-      violations.push({
-        code: 'running_step_dead_worker',
-        runId: run.id,
-        entityId: step.id,
-        message: `Running chain step ${step.id} on run ${run.id} points to missing/terminal worker ${step.assignedWorkerId ?? 'null'}.`,
-        detail: {
-          stepId: step.id,
-          assignedWorkerId: step.assignedWorkerId ?? null,
-          workerStatus: worker?.status ?? null,
-        },
-      })
-    }
   }
 
   if (run.status === 'running' && activeAssignmentIds) {
@@ -307,13 +258,11 @@ export interface EmitRunLivenessStore {
 /** Codes whose first observation is debounced by `BOARD_MEMBER_IDLE_GRACE_MS` (transient in-flight races). */
 const DEBOUNCED_LIVENESS_CODES: Readonly<Record<RunLivenessViolationCode, boolean>> = {
   terminal_run_active_assignment: false,
-  terminal_run_running_step: false,
+  terminal_run_open_step: false,
   terminal_run_working_board_member: false,
   terminal_run_pending_approval: false,
   terminal_run_active_lease: false,
   paused_run_running_assignment: false,
-  paused_run_running_step: false,
-  running_step_dead_worker: false,
   running_assignment_expired_lease: false,
   working_board_member_idle: true,
   run_status_phase_mismatch: false,

@@ -6,6 +6,7 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { validChat } from './agent-chat.mjs'
 import { writeFileDurable } from './durable-write.mjs'
+import { isLabOrigin } from './lab-origin.mjs'
 import { isOpenRouter, isPlace, MODEL_PROVIDERS, placeInUse } from './model-providers.mjs'
 import { readPrivateFile } from './private-file.mjs'
 import { CliError } from './util.mjs'
@@ -22,6 +23,8 @@ export const SETUP_STEPS = Object.freeze([
 ])
 export const SETUP_STATE_FILE = 'setup-state.json'
 export const SETUP_STATE_VERSION = 1
+/** An older Kovo kept here which live app the user let it scan. Kovo scans only labs now. */
+const LIVE_TARGET_FILE = 'live-target.json'
 
 /** Exact command that performs (or resumes) each step. */
 export const STEP_COMMANDS = Object.freeze({
@@ -343,13 +346,32 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   return { ...base, restartPending, app, steps: { ...state.steps, [step]: record } }
 }
 
+const isRemote = (/** @type {string} */ url) => !isLabOrigin(url)
+
 /**
- * Load the state file; a missing file is a fresh state. A corrupt or unreadable file fails closed with a reset hint
+ * Pure migration: an app that an older Kovo took by its remote URL is not one that Kovo can scan, so setup asks for the app again.
+ * @param {SetupState} state @returns {SetupState} `state` itself when it names none
+ */
+function withoutRemoteUrl(state) {
+  let next = state
+  if (next.namedApp?.kind === 'running_url' && isRemote(next.namedApp.url)) {
+    const { namedApp: _, ...rest } = next
+    next = rest
+  }
+  if (next.app?.kind !== 'url' || !isRemote(next.app.url)) return next
+  const steps = { ...next.steps }
+  for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('app'))) steps[step] = { status: 'pending' }
+  return { ...next, app: null, steps }
+}
+
+/**
+ * Load the state file, and clear what an older Kovo kept about a live app there and beside it. A missing file is a fresh state. A corrupt or unreadable file fails closed with a reset hint
  * rather than silently restarting setup.
  * @param {string} kovoHome @param {number} nowMs @returns {SetupState}
  */
 export function loadSetupState(kovoHome, nowMs) {
   const path = setupStatePath(kovoHome)
+  rmSync(join(kovoHome, LIVE_TARGET_FILE), { force: true })
   let raw
   try {
     raw = readPrivateFile(path)
@@ -368,7 +390,9 @@ export function loadSetupState(kovoHome, nowMs) {
   const invalid = validateSetupState(parsed)
   if (invalid)
     throw new CliError(`${path} is invalid (${invalid}).`, { hint: 'kovo setup --reset --json' })
-  return parsed
+  const state = withoutRemoteUrl(parsed)
+  if (state !== parsed) saveSetupState(kovoHome, state)
+  return state
 }
 
 /**

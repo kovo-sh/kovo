@@ -11,7 +11,15 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -174,7 +182,7 @@ describe('kovo auth-capture: real Chromium capture -> 0600 browser_session perso
     const out = join(dir, 'alice.persona.json')
     const run = await runAuthCapture(
       t,
-      ['--origin', origin, '--persona', 'alice', '--out', out, '--local-lab'],
+      ['--origin', origin, '--persona', 'alice', '--out', out],
       async (write, waitFor) => {
         await waitFor(() => seen.includes('GET /'), 'the anonymous landing page')
         write(`goto ${origin}/login`)
@@ -247,7 +255,7 @@ describe('kovo auth-capture: real Chromium capture -> 0600 browser_session perso
     const out = join(scratch(t), 'bob.persona.json')
     const run = await runAuthCapture(
       t,
-      ['--origin', app.origin, '--persona', 'bob', '--out', out, '--local-lab'],
+      ['--origin', app.origin, '--persona', 'bob', '--out', out],
       async write => write('cancel'),
     )
     assert.equal(run.code, 1, run.stderr)
@@ -323,5 +331,23 @@ describe('kovo auth-capture usage', () => {
     const run = await runAuthCapture(t, ['--origin', 'https://app-a.example'], async () => {})
     assert.equal(run.code, 8)
     assert.match(run.stderr, /--origin, --persona, and --out are required/)
+  })
+
+  it('signs in to an app on this computer or in a lab only, and the removed --local-lab is unknown', async t => {
+    const out = join(scratch(t), 'p.json')
+    const argv = (origin: string) => ['--origin', origin, '--persona', 'alice', '--out', out]
+    for (const origin of ['https://app-a.example', 'http://10.0.0.5:3000']) {
+      const run = await runAuthCapture(t, argv(origin), async () => {})
+      assert.equal(run.code, 8, run.stderr)
+      assert.match(run.stderr, /is not an app on this computer or in one of its labs/)
+    }
+    const flag = await runAuthCapture(
+      t,
+      [...argv('http://localhost:3000'), '--local-lab'],
+      async () => {},
+    )
+    assert.equal(flag.code, 8)
+    assert.match(flag.stderr, /Unknown option '--local-lab'/)
+    assert.equal(existsSync(out), false)
   })
 })

@@ -7,6 +7,7 @@ import type { ObligationCause } from '../../kernel/primitives/obligation-types.t
 import type { LiveEffectWitness } from '../policy-corroboration/thin-wire-effect.ts'
 import type { CausalTenancyUnarmedReason } from './prove-causal-authz-settlement.ts'
 import type { DbRowDiffUnarmedReason } from './prove-db-row-bracket.ts'
+import type { Tier1Unreachable } from './prove-reject-facts-access.ts'
 
 /**
  * Why no recorded read bound as the baseline readback. A witness kind only: the reject code stays the kernel's
@@ -103,6 +104,8 @@ export interface PolicyEffectSealedFacts {
   readonly effect: LiveEffectWitness['kind']
   /** The round's open claims whose live effect the review admits, by the names their capsules are sealed under (`sealedAs`). */
   readonly sealedClaims: readonly string[]
+  /** `null`: the host rules no Tier 1 claim out. */
+  readonly tier1Reach: Tier1Unreachable | null
 }
 
 /**

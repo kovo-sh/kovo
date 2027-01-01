@@ -135,6 +135,13 @@ export function parseDagSummary(stdout: string): Map<string, DagSummaryRow> | nu
   return rows
 }
 
+const isSkipped = (row: DagSummaryRow): boolean =>
+  row.status === DAG_SKIPPED || row.status === DAG_ABORTED
+const waitTimedOut = (row: DagSummaryRow): boolean =>
+  row.exit === String(QUEUE_WAIT_TIMEOUT_EXIT_CODE) && QUEUE_WAIT_TIMEOUT_DETAILS.has(row.detail)
+/** The node ended before its job began: skipped, aborted, or still waiting for its turn. */
+export const neverRan = (row: DagSummaryRow): boolean => isSkipped(row) || waitTimedOut(row)
+
 /** Each stream's per-job summary block (its `stream | mode | ...` row and the indented tail lines under it). */
 function jobSummaryBlocks(stdout: string, streams: ReadonlySet<string>): Map<string, string> {
   const blocks = new Map<string, string>()
@@ -171,7 +178,7 @@ export function classifyExitOne(stdout: string, ids: readonly string[]): ExitOne
     const row = rows.get(id)
     if (row === undefined) return { kind: 'genuine', why: `${id} missing from the DAG summary` }
     if (row.status === 'ok') continue
-    if (row.status === DAG_SKIPPED || row.status === DAG_ABORTED) skipped.push(id)
+    if (isSkipped(row)) skipped.push(id)
     else if (row.detail === STILL_QUEUED) inFlight.push(id)
     else if (row.detail === PREMERGE_HEAD_UNATTESTED) transient.push(id)
     else if (blocks.get(id)?.split(/\s+/).includes(PRECHECK_CONFLICT_MARKER)) transient.push(id)
@@ -204,12 +211,8 @@ export function classifyQueueWaitExit(stdout: string, ids: readonly string[]): Q
     const row = rows.get(id)
     if (row === undefined) return { kind: 'genuine', why: `${id} missing from the DAG summary` }
     if (row.status === 'ok') continue
-    if (row.status === DAG_SKIPPED || row.status === DAG_ABORTED) skipped.push(id)
-    else if (
-      row.exit === String(QUEUE_WAIT_TIMEOUT_EXIT_CODE) &&
-      QUEUE_WAIT_TIMEOUT_DETAILS.has(row.detail)
-    )
-      timedOut.push(id)
+    if (isSkipped(row)) skipped.push(id)
+    else if (waitTimedOut(row)) timedOut.push(id)
     else return { kind: 'genuine', why: `${id} ${row.status} exit ${row.exit} (${row.detail})` }
   }
   if (timedOut.length === 0) return { kind: 'genuine', why: 'exit 75 with no timed-out wait' }

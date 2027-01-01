@@ -44,7 +44,7 @@ function jarFor(scope: JarKeyScope, scopeRevision = 0): SessionJar {
   return newSessionJar(registry, resolveJarKey(scope), {
     ...fields,
     roundBaseKey: null,
-    vaultRefreshedAt: undefined,
+    vaultRefreshedAt: 0,
   })
 }
 
@@ -126,7 +126,10 @@ describe('broker-jar-seed', () => {
     const source = jarFor({ runId: 'r', persona: 'p' })
     const csrfKey = `${origin}\0token`
     source.cookies.set('sid', cookieEntry('sid', 'canary-sid'))
-    source.cleared.set('old', { name: 'old', domain: 'app.jar-split.example', path: '/' })
+    source.cleared.set('old', {
+      slot: { name: 'old', domain: 'app.jar-split.example', path: '/' },
+      vaultWrite: { kind: 'none' },
+    })
     assert.ok(source.csrfWorkers)
     for (const [worker, generation] of [
       ['w1', 1],

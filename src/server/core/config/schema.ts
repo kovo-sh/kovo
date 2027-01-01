@@ -35,9 +35,6 @@ export const CASSETTE_PLAYBACK_ENV = 'KOVO_LLM_CASSETTE_PLAYBACK'
 /** Target-load knob env names (authoritative; re-exported by `target-load-policy.ts`). */
 export const TARGET_LOAD_ENV_KEYS = Object.freeze({
   loopbackOriginMaxInFlight: 'KOVO_BROKER_LOOPBACK_IN_FLIGHT',
-  externalApexMaxRps: 'KOVO_EXTERNAL_APEX_MAX_RPS',
-  externalIpMaxRps: 'KOVO_EXTERNAL_IP_MAX_RPS',
-  externalIpMaxInFlight: 'KOVO_EXTERNAL_IP_MAX_IN_FLIGHT',
   phase0OriginConcurrency: 'KOVO_PHASE0_ORIGIN_CONCURRENCY',
   phase0BrowserConcurrency: 'KOVO_PHASE0_BROWSER_CONCURRENCY',
   baselineCaptureConcurrency: 'KOVO_BASELINE_CAPTURE_CONCURRENCY',

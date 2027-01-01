@@ -40,10 +40,10 @@ async function computer(t, how = 'off') {
   const boots = []
   const ports = {
     imageDownloads: async () => [],
-    enableLocalLab: async ctx => {
+    restartServer: async ctx => {
       assert.equal((await runtimeFor(ctx, false).ensureRunning()).kind, 'ready')
       pc.world.did.push('Kovo started')
-      return { kind: 'enabled' }
+      return { kind: 'started' }
     },
     checkHealth: async () => ({ ok: true, status: 200 }),
     labBoot: async (_ctx, { repo, engine }) => {

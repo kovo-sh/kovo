@@ -120,7 +120,7 @@ export type SessionExpiryReason =
   | 'protocol_unauthenticated'
   | 'spa_login_shell'
   | 'rpc_login_redirect'
-  /** The persona's jar generation was killed by a wire-attested session end (`SessionEndTripwire`). */
+  /** The persona's login lost its cookie to a wire-attested session end (`login-machine.ts`). */
   | 'session_end_wire'
 
 type InconclusiveReason = Extract<SessionLivenessState, { status: 'inconclusive' }>['reason']

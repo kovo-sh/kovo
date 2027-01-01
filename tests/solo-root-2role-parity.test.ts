@@ -181,7 +181,7 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
         '--enable-experimental-regexp-engine-on-excessive-backtracks',
         '--regexp-backtracks-before-fallback=10000',
         'scripts/cli.ts',
-        ...['scan', '--local-lab', '--origin', origin, '--repo', repo, '--persona', `@${personas}`],
+        ...['scan', '--origin', origin, '--repo', repo, '--persona', `@${personas}`],
         ...['--output-dir', out, '--timeout-sec', '60', '--worker-concurrency', '1'],
         ...extra,
       ],
