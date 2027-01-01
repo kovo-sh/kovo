@@ -182,7 +182,7 @@ describe('template identity', () => {
 describe('memory by entropy grade', () => {
   const RUN = 'run-a'
   const load = {
-    ...{ armed: true, waiting: 0, activeNonIdle: 3, arrivalsInFastestBootWindow: 0 },
+    ...{ armed: true, waiting: 0, arrivalsInSlowBootWindow: 2 },
     ...{ stocked: 0, launching: 0, hostAvailableBytes: 4096 * MIB, hostCpus: 8, forkCpus: 1 },
   }
   const measured = (bytes: number) => () => Promise.resolve({ kind: 'measured', bytes } as const)

@@ -121,6 +121,12 @@ function gradedIn<K extends ForkTemplateKey, F extends PooledUniverse>(
   return [...run.supply.values()].filter(f => kinds.includes(f.kind) && f.grade === grade).length
 }
 
+/** The p90 (nearest rank) of the finished boots `bootMs`; absent while none finished. */
+function slowBootMsOf(bootMs: readonly number[]): number | undefined {
+  const sorted = bootMs.toSorted((a, b) => a - b)
+  return sorted[Math.ceil(sorted.length * 0.9) - 1]
+}
+
 const stockOf = <K extends ForkTemplateKey, F extends PooledUniverse>(
   run: { readonly supply: ReadonlyMap<number, SupplyFork<K, F>> },
   grade: ForkEntropyGrade,
@@ -355,20 +361,25 @@ export class LabForkLaunchQueue<
     key: K,
     grade: ForkEntropyGrade,
   ): LabForkStandbySizing {
-    const fastestMs = run.fastestBootMs.get(grade)
-    if (fastestMs !== undefined) {
-      const since = this.#engine.now() - fastestMs
-      run.arrivals = run.arrivals.filter(arrival => arrival.grade !== grade || arrival.at > since)
-    }
-    const arrived = run.arrivals.filter(arrival => arrival.grade === grade).length
+    const now = this.#engine.now()
+    const { finishedBootMs } = run
+    // Kept past the p90 window: a slow boot may widen it. A grade with no finished boot has no window to outlive yet.
+    const maxBootMs = Math.max(0, ...[...finishedBootMs.values()].flat())
+    run.arrivals = run.arrivals.filter(
+      arrival => !finishedBootMs.has(arrival.grade) || arrival.at > now - maxBootMs,
+    )
+    const slowBootMs = slowBootMsOf(finishedBootMs.get(grade) ?? [])
+    const arrived =
+      slowBootMs === undefined
+        ? 0
+        : run.arrivals.filter(a => a.grade === grade && a.at > now - slowBootMs).length
     const waiting = run.waiters.filter(
       waiter => this.#engine.gradeOf(runId, run.started, waiter.key, waiter.need) === grade,
     )
     return this.#engine.sizing(runId, run.started, key, grade, {
       armed: standbyLive(run),
       waiting: waiting.length,
-      activeNonIdle: gradedIn(run, grade, 'checking', 'active'),
-      arrivalsInFastestBootWindow: fastestMs === undefined ? 0 : arrived,
+      arrivalsInSlowBootWindow: arrived,
       stocked: stockOf(run, grade),
       launching: this.#hostForks('launching'),
     })
@@ -449,10 +460,10 @@ export class LabForkLaunchQueue<
       const cloning = this.#engine.gradeOf(runId, run.started, key, FRESH_STATE) === boot.grade
       run.supply.set(id, { kind: 'ready', key, grade: cloning ? boot.grade : booted, lease })
       if (wanted) {
-        const bootMs = this.#engine.now() - boot.startedAt
+        const bootMs = Math.max(0, this.#engine.now() - boot.startedAt)
         // A clone boot that fell back also paid for the failed clone: it is no measure of either grade.
         if (booted === boot.grade)
-          run.fastestBootMs.set(booted, Math.min(run.fastestBootMs.get(booted) ?? Infinity, bootMs))
+          run.finishedBootMs.set(booted, [...(run.finishedBootMs.get(booted) ?? []), bootMs])
         run.gate = OPEN
       } else void this.#owner.discard(runId, run, lease)
     } else if (wanted) this.#bootFailed(runId, run, boot, outcome)

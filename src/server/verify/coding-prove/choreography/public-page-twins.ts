@@ -2,27 +2,34 @@
  * Whether a page that turned a visitor without a cookie away is public all the same (`layer: verify`; `anon-control.ts`
  * asks after its cookie-less control). Two more reads tell, each by what the target serves it and never by a cookie's name:
  *   - the made-up twin: the persona's own credentials with made-up values, since a page may open to any cookie;
- *   - the start-page guest: the cookies the origin's start page hands somebody signed out, on a jar of their own, since a
- *     page may open to those alone. No credential of a persona ever rides that jar.
+ *   - the guest: the cookies the app hands somebody signed out, on its start page or on another page the wire showed to
+ *     give one (`guest-entry-pages.ts`), on a jar of their own, since a page may open to those alone. The host opens those
+ *     pages anew; no cookie of a persona is ever copied there, since an app may sign a guest's own cookie in.
  */
 import { isSettledStatus } from '../../../boundary/transport/persona-identity-reads.ts'
 import { roundEphemeralJarSessionKey } from '../../../boundary/transport/broker-jar-csrf-preflight.ts'
+import { isRedirectStatus } from '../../../boundary/egress/gateway-headers.ts'
+import { START_PAGE_WALK_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
 import { asRawCallerHeaders } from '../../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
-import { storesCookie } from '../../../core/http/redirect-location.ts'
+import { reachesHost, storedCookiesOf } from '../../../core/http/guest-entry-page.ts'
+import { assertNever } from '../../../run-status.ts'
+import { classifyTargetLoadStatus } from '../../../target-load-policy.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
-import { roundHopDialOf } from '../prove-fork-universe.ts'
+import { type HopDial, roundHopDialOf } from '../prove-fork-universe.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
+import { attestedRedirectTarget } from '../prove-request-targets.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { responseShows } from '../prove-tenancy-standing.ts'
-import { ProveHttpTransportError } from '../prove-transport-error.ts'
+import { proveSendFailureOf, ProveHttpTransportError } from '../prove-transport-error.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import type { AnonControlLane, AnonControlSend } from './anon-control.ts'
 import { anonControlPlacedFor, type AnonControlPlan } from './control-arm-builders.ts'
 import { sendWarmUp } from './csrf-surface-custody.ts'
+import { type GuestEntry, guestEntriesOf } from './guest-entry-pages.ts'
 import {
   madeUpTwinLaneOf,
   madeUpTwinPageOf,
@@ -30,8 +37,12 @@ import {
   SESSION_ENDED,
 } from './made-up-twin-lane.ts'
 import type { UnusableTwinAnswer } from './round-choreography-state.ts'
+import { sendWithOriginDownResend } from './spine.ts'
 
-/** What a page twin rode: made-up credentials, or the start page's own cookies. */
+/** Whether the round's `guest` jar was used, so that somebody has to end it. */
+type GuestJar = 'opened' | 'unopened'
+
+/** What a page twin rode: made-up credentials, or the cookies a guest is given. */
 type PageTwin = 'made_up' | 'guest'
 
 /** Marks a page twin's answer on its own record (every copy keeps it, no serializer sees it). */
@@ -125,7 +136,7 @@ async function askPageAs(
  * ends each claim it could refute unjudged (`prepared-arm-settlement.ts`). No other claim turns on who else is served the
  * page, and a revocation or CORS proof counts the anonymous reads of its surface.
  *
- * `warmed`: the start page's cookies are on the round's `guest` jar; the caller ends it ({@link endStartPageGuest}).
+ * `opened`: a guest went looking for cookies on the round's `guest` jar, which the caller ends ({@link endGuest}).
  */
 export async function sendPageTwins(
   core: ProveHostCore,
@@ -133,25 +144,25 @@ export async function sendPageTwins(
   probe: RecordedRoundExchange,
   plan: AnonControlPlan,
   send: AnonControlSend,
-): Promise<'warmed' | 'unused'> {
+): Promise<GuestJar> {
   if (!isReplaySafeReadMethod(probe.method.toUpperCase()) || plan.placement === 'before_probe')
-    return 'unused'
+    return 'unopened'
   const { madeUpTwins } = state.choreography
-  if (madeUpTwins.has(probe.exchangeId)) return 'unused'
-  if (probe.actorPersona === ANONYMOUS_PERSONA || !is2xx(probe)) return 'unused'
+  if (madeUpTwins.has(probe.exchangeId)) return 'unopened'
+  if (probe.actorPersona === ANONYMOUS_PERSONA || !is2xx(probe)) return 'unopened'
   // A declared tenancy round (`after_probe`) is not covered: a page any cookie opens still reads as an open policy there.
   if (plan.placement === 'after_probe' && state.settlementIntent.kind !== 'universal')
-    return 'unused'
+    return 'unopened'
   // Beside the round's own mints, a universal claim may stand on an id the round adopted, which its plan names.
   const minted = state.canaries.flatMap(c => (c.kind === 'victimCanary' ? [c.plaintext] : []))
   const planted = [...minted, ...plan.keepSecrets]
   const isShown = (e: RecordedRoundExchange): boolean =>
     is2xx(e) && planted.some(value => responseShows(e, value))
-  if (!isShown(probe)) return 'unused'
+  if (!isShown(probe)) return 'unopened'
   const calls = anonCallsOf(state, probe, plan).filter(e => e.origin === probe.origin)
   const answers = (e: RecordedRoundExchange): boolean =>
     isShown(e) || (pageTwinOf(e) === 'made_up' && isSettledStatus(e.status))
-  if (calls.length === 0 || calls.some(answers)) return 'unused'
+  if (calls.length === 0 || calls.some(answers)) return 'unopened'
   const unobserved = (answer: UnusableTwinAnswer): void =>
     noteUnobservedTwin(core, state, probe, answer)
   const settle = (e: RecordedRoundExchange): void => {
@@ -163,60 +174,165 @@ export async function sendPageTwins(
   const lane = madeUpTwinLaneOf(core, probe)
   if (lane === null) {
     unobserved({ kind: 'no_response', reason: SESSION_ENDED })
-    return 'unused'
+    return 'unopened'
   }
   const madeUp = await askPageAs(core, state, probe, send, 'made_up', lane)
   if (madeUp.kind === 'unusable') {
     unobserved(madeUp.answer)
-    return 'unused'
+    return 'unopened'
   }
   settle(madeUp.exchange)
   core.onCounter?.('coding_prove.anon_control.made_up_twin_sent')
-  if (isShown(madeUp.exchange)) return 'unused'
+  if (isShown(madeUp.exchange)) return 'unopened'
 
-  if (!(await warmStartPageGuest(core, state, probe))) return 'unused'
-  const guest = await askPageAs(core, state, probe, send, 'guest', 'guest')
-  if (guest.kind === 'unusable') unobserved(guest.answer)
-  else {
-    settle(guest.exchange)
-    core.onCounter?.('coding_prove.anon_control.start_page_guest_sent')
+  try {
+    await askAsGuest(core, state, probe, send, { settle, isShown, unobserved })
+  } catch (err) {
+    // The caller never learns of the jar then.
+    endGuest(core, state)
+    throw err
   }
-  return 'warmed'
+  return 'opened'
+}
+
+/** What a guest's read of the page settles. */
+interface GuestVerdict {
+  readonly settle: (e: RecordedRoundExchange) => void
+  readonly isShown: (e: RecordedRoundExchange) => boolean
+  readonly unobserved: (answer: UnusableTwinAnswer) => void
 }
 
 /**
- * Open the start page of `probe`'s origin as somebody signed out, on the round's `guest` jar; whether that left a cookie
- * there. An origin without a start page (an API answers `404` or `500`), or whose page hands out no cookie, has no guest:
- * that is no missing answer. The visit is no exchange of the round, so nothing the page shows bears on a claim.
+ * Ask for the page as one signed-out visitor who opens each page that may hand out a cookie, in turn, and again after each
+ * one that did: a page may open to one of those cookies, or only to several together. The first read that is shown the
+ * planted value settles the page as public. An entry page that hides whether it has guests leaves the claim unjudged,
+ * whatever an earlier one gave.
  */
-async function warmStartPageGuest(
+async function askAsGuest(
   core: ProveHostCore,
   state: RoundState,
-  { origin, actorPersona }: RecordedRoundExchange,
-): Promise<boolean> {
-  const count = (what: string): void =>
-    core.onCounter?.(`coding_prove.anon_control.start_page_${what}`)
-  const session = roundEphemeralJarSessionKey(state.session, 'guest')
-  // What a browser's first visit asks for, and the routing headers the target rejects every request without.
-  const headers = asRawCallerHeaders({
-    ...scriptAnonReplayHeaders(core, actorPersona, {}),
-    accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
-  })
-  try {
-    const dial = roundHopDialOf(state, origin)
-    const page = await sendWarmUp(core, state, { url: `${origin}/`, dial, session, headers })
-    const isServed = page.status >= 200 && page.status < 400
-    if (isServed && storesCookie(page.headers ?? {}, Date.now())) return true
-    count('no_guest')
-  } catch {
-    // A phase the host ended settles nothing on this read.
-    effectiveRoundSignal(state.signal).throwIfAborted()
-    count('failed')
+  probe: RecordedRoundExchange,
+  send: AnonControlSend,
+  { settle, isShown, unobserved }: GuestVerdict,
+): Promise<void> {
+  const opened = new Set<string>()
+  const held = new Set<string>()
+  for (const entry of guestEntriesOf(core, probe)) {
+    if (opened.has(entry.url) || entry.refusalCookies?.every(name => held.has(name))) continue
+    const visit = await walkEntryPage(core, state, probe, entry, { opened, held })
+    switch (visit.kind) {
+      case 'no_guest':
+        continue
+      case 'unobserved':
+        core.onCounter?.('coding_prove.anon_control.start_page_unobserved')
+        // Replaces what an earlier read settled: a guest might still be shown the page.
+        return unobserved(visit.answer)
+      case 'warmed':
+        break
+      default:
+        return assertNever(visit, 'EntryPageVisit')
+    }
+    const guest = await askPageAs(core, state, probe, send, 'guest', 'guest')
+    if (guest.kind === 'unusable') return unobserved(guest.answer)
+    settle(guest.exchange)
+    core.onCounter?.('coding_prove.anon_control.start_page_guest_sent')
+    if (isShown(guest.exchange)) return
   }
-  core.wire.endSession(session)
-  return false
+  if (held.size === 0) core.onCounter?.('coding_prove.anon_control.start_page_no_guest')
 }
 
-/** Forget the start page's cookies: the next page is asked for by a new visitor. */
-export const endStartPageGuest = (core: ProveHostCore, state: RoundState): void =>
+/** What a visit of an entry page left: a new guest cookie on the jar, none, or no answer to tell by. */
+type EntryPageVisit =
+  | { readonly kind: 'warmed' }
+  | { readonly kind: 'no_guest' }
+  | { readonly kind: 'unobserved'; readonly answer: UnusableTwinAnswer }
+
+/** What one signed-out visitor has done so far: the pages it asked for, and the names of the cookies it was given. */
+interface GuestVisitor {
+  readonly opened: Set<string>
+  readonly held: Set<string>
+}
+
+/** An entry page the host itself could not ask for, or that gave no answer. */
+const unansweredEntry = (code: string): EntryPageVisit => ({
+  kind: 'unobserved',
+  answer: { kind: 'no_response', reason: `start_page_${code}` },
+})
+
+/**
+ * A plain `GET` of `entry` and the same-origin redirects after it, each hop a send of its own on the round's `guest` jar. A
+ * cookie counts when it reaches the probed host, whatever the status it came with; a page that hands out none (an API's
+ * `404`, a refusal, a plain page) has no guest, which is no missing answer. A hop that fails, or answers `429` / `5xx`,
+ * hides whether the page has guests, unless an earlier hop of it already handed out a cookie. The visit is no exchange of
+ * the round, so nothing the page shows bears on a claim.
+ */
+async function walkEntryPage(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedRoundExchange,
+  entry: GuestEntry,
+  { opened, held }: GuestVisitor,
+): Promise<EntryPageVisit> {
+  const session = roundEphemeralJarSessionKey(state.session, 'guest')
+  const { origin } = new URL(entry.url)
+  const { hostname } = new URL(probe.origin)
+  // What a browser's first visit asks for, and the routing headers the target rejects every request without.
+  const headers = asRawCallerHeaders({
+    ...scriptAnonReplayHeaders(core, probe.actorPersona, {}),
+    accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+  })
+  let dial: HopDial
+  try {
+    dial = roundHopDialOf(state, origin)
+  } catch (err) {
+    // A copy of the target serves the target's origin alone. That matters only where a cookie is known to come from there.
+    if (entry.isKnownToReach) return unansweredEntry(proveSendFailureOf(err, 'http').reasonCode)
+    core.onCounter?.('coding_prove.anon_control.entry_page_off_fork')
+    return { kind: 'no_guest' }
+  }
+  let url = entry.url
+  let hasCookie = false
+  // The pages asked for since the jar last changed: asking for one of them again would teach nothing.
+  const visited = new Set<string>()
+  for (let followed = 0; ; followed += 1) {
+    visited.add(url)
+    opened.add(url)
+    let page: Awaited<ReturnType<typeof sendWarmUp>>
+    try {
+      page = await sendWithOriginDownResend(
+        () => sendWarmUp(core, state, { url, dial, session, headers }),
+        e => classifyTargetLoadStatus(e.status) === 'origin_down',
+        () => core.onCounter?.('coding_prove.anon_control.origin_down_resend'),
+      )
+    } catch (err) {
+      // A phase the host ended settles nothing on this read.
+      effectiveRoundSignal(state.signal).throwIfAborted()
+      if (hasCookie) return { kind: 'warmed' }
+      return unansweredEntry(proveSendFailureOf(err, 'http').reasonCode)
+    }
+    const { status } = page
+    const given = storedCookiesOf(page.headers ?? {}, new URL(url), Date.now()).filter(cookie =>
+      reachesHost([cookie.domain], hostname),
+    )
+    if (given.length > 0) {
+      hasCookie = true
+      for (const { name } of given) held.add(name)
+      visited.clear()
+    }
+    if (!isSettledStatus(status) && !hasCookie)
+      return { kind: 'unobserved', answer: { kind: 'http_status', status } }
+    const next = isRedirectStatus(status) ? attestedRedirectTarget(page, url) : null
+    if (next === null || next.origin !== origin || visited.has(next.href))
+      return { kind: hasCookie ? 'warmed' : 'no_guest' }
+    if (followed >= START_PAGE_WALK_BUDGETS.maxRedirects) {
+      core.onCounter?.('coding_prove.anon_control.start_page_redirect_walk_truncated')
+      // The page a visitor ends up on was never seen, so neither was every cookie a guest holds.
+      return unansweredEntry('redirect_walk_truncated')
+    }
+    url = next.href
+  }
+}
+
+/** Forget the guest's cookies: the next page is asked for by a new visitor. */
+export const endGuest = (core: ProveHostCore, state: RoundState): void =>
   core.wire.endSession(roundEphemeralJarSessionKey(state.session, 'guest'))

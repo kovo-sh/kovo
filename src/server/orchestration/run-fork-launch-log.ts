@@ -9,15 +9,22 @@
  *
  * Each freeze of an installed lab adds one event with how long the lab stood still.
  *
+ * An installed lab that lost its private copies for the rest of the run adds one event with the same words as the next one.
+ *
  * Each reason an installed lab got no private copy is one `coverage.precondition_unmet` event: the coverage gaps of the
  * report repeat its words (`coverage-gaps.ts`).
  */
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
-import { LAB_COPIES_FROZEN, LAB_COPIES_REFUSED } from '../runtime/lab/lab-fork-adapter-installed.ts'
+import {
+  LAB_COPIES_FROZEN,
+  LAB_COPIES_LOST,
+  LAB_COPIES_REFUSED,
+} from '../runtime/lab/lab-fork-adapter-installed.ts'
 import {
   FORK_LAUNCH_SETTLED,
   type ForkLaunchSettled,
 } from '../runtime/lab/lab-fork-launch-pipeline.ts'
+import type { CloneRestoreStepMs } from '../runtime/lab/vm/vm-clone-materializer.ts'
 
 const OPAQUE_S0_FROZEN = 'lab.fork.opaque_s0_frozen'
 const OPAQUE_SIBLING_READY = 'lab.fork.opaque_sibling_ready'
@@ -52,6 +59,9 @@ type VmCloneServed = {
   readonly forkId: string
   readonly templateId: string
   readonly restoreMs: number
+  readonly stepMs: CloneRestoreStepMs
+  /** The host's longest event-loop delay during the restore (`null`: it ended before the first sample). */
+  readonly maxEventLoopDelayMs: number | null
 }
 type VmCloneFailed = {
   readonly runId: string
@@ -62,6 +72,9 @@ type VmCloneFailed = {
 /** The `precondition` of an event that says why the run got no private copy of its lab. */
 export const LAB_COPY_PRECONDITION = 'a private copy of the lab'
 type LabCopiesRefused = { readonly runId: string; readonly reason: string }
+/** The report ends the sentence. */
+const noCopyText = (reason: string): string =>
+  `Kovo could not make a private copy of the lab: ${reason.endsWith('.') ? reason.slice(0, -1) : reason}`
 type LabCopiesFrozen = {
   readonly runId: string
   readonly pausedMs: number
@@ -102,19 +115,20 @@ export function recordRunForkLaunches(
     const { runId: of, reason } = raw as LabCopiesRefused // the channel's one publisher
     if (of !== runId || reported.has(reason)) return
     reported.add(reason)
-    const sentence = reason.endsWith('.') ? reason.slice(0, -1) : reason // the report ends it
-    write(
-      'coverage.precondition_unmet',
-      `Kovo could not make a private copy of the lab: ${sentence}`,
-      () => ({
-        precondition: LAB_COPY_PRECONDITION,
-        classes: ['proofs of races and of changes only the database shows'],
-      }),
-    )
+    write('coverage.precondition_unmet', noCopyText(reason), () => ({
+      precondition: LAB_COPY_PRECONDITION,
+      classes: ['proofs of races and of changes only the database shows'],
+    }))
   }
   subscribe(LAB_COPIES_REFUSED, onCopiesRefused)
+  const onCopiesLost = (raw: unknown): void => {
+    const { runId: of, reason } = raw as LabCopiesRefused // the channel's one publisher
+    if (of === runId) write(LAB_COPIES_LOST, noCopyText(reason), () => ({}))
+  }
+  subscribe(LAB_COPIES_LOST, onCopiesLost)
   const stops = [
     () => void unsubscribe(LAB_COPIES_REFUSED, onCopiesRefused),
+    () => void unsubscribe(LAB_COPIES_LOST, onCopiesLost),
     record<ForkLaunchSettled>(
       FORK_LAUNCH_SETTLED,
       'fork_launch.settled',
@@ -154,7 +168,9 @@ export function recordRunForkLaunches(
       VM_CLONE_SERVED,
       VM_CLONE_SERVED,
       'VM clone served.',
-      ({ forkId, templateId, restoreMs }) => ({ forkId, templateId, restoreMs }),
+      ({ forkId, templateId, restoreMs, stepMs, maxEventLoopDelayMs }) => ({
+        ...{ forkId, templateId, restoreMs, stepMs, maxEventLoopDelayMs },
+      }),
     ),
     record<VmCloneFailed>(
       VM_CLONE_FAILED,

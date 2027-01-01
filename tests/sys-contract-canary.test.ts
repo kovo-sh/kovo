@@ -293,12 +293,10 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
     })
     assert.match(brief, overlap)
     assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
-    // Only a black-box run works from the operation rows; with source mounted its auditors' leads are the queue.
-    assert.equal(
-      /Warm workers pull their own next row from it once their area is covered: keep them running/.test(
-        brief,
-      ),
-      targetMode.kind === 'blackbox',
+    // One frontier in every mode: warm workers pull operation rows whether or not source is mounted.
+    assert.match(
+      brief,
+      /Warm workers pull their own next row from it once their area is covered: keep them running/,
     )
     // Conditional timing only: the model still decides whether to delegate.
     assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
@@ -389,6 +387,7 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
     bind: slots => void bound.push(slots),
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
+    isSinkHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
@@ -433,8 +432,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'b3df84d01a7be7b3d37ac14930adacb8160ef25a269f5f382f877ce332cb473e',
-    child_prover: 'db37c909ea63584b5efd1de1384f868013b60a6b2fe9871062587b658120a9e8',
+    root: '78df48815d5eab9ec2b61f36f9f20158e60c07f77fc7ef97dfbba0465ef5ec41',
+    child_prover: '44f820f26ee853d57f4a183295dd368b79a92ae3b345fb7fc67a0caf3247e8b2',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -461,7 +460,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', 'child_auditor')).head,
     auditor,
   )
-  assert.equal(sha256(auditor), '5845a76f4b298b0386d05a1b2e6a56bf507f70fcca8cad95d2feb160bdaff98b')
+  assert.equal(sha256(auditor), '9b5de905b1e06185094083731ed3b357e4e38c54eb0525c8eab27728d9aacb68')
   // Every live session role routes to its own head: every child of one duty shares one.
   const routed = [
     sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),

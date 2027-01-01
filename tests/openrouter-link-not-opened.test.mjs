@@ -58,7 +58,14 @@ function assertExplains(text, url) {
 /** A listener's link that nobody used in time, as the real listener leaves it. */
 async function endLink(home) {
   const { sink } = listener(home)
-  const config = { sink, home, conn: null, openRouterOrigin: 'http://127.0.0.1:1', timeoutMs: 1 }
+  const config = {
+    sink,
+    home,
+    conn: null,
+    openRouterOrigin: 'http://127.0.0.1:1',
+    timeoutMs: 1,
+    madeAt: Date.now(),
+  }
   await runSignInListener(
     createContext({ env: {}, stdout: () => {}, stderr: () => {} }),
     config,

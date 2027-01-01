@@ -133,6 +133,7 @@ describe('setup phase: the owner canary planting write maps onto victimSetup', (
       bind: slots => void bound.push(slots),
       view: recorded => recorded.exchangeId,
       isOwnerCanary: handle => owned.has(handle),
+      isSinkHandle: () => false,
       afterControl: async () => {},
       observesBeforeProbe: () => true,
       afterProbe: async () => {},

@@ -7,9 +7,8 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -18,18 +17,15 @@ import type {
   SwarmLlmRequest,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
-import {
-  createSwarmRunLedger,
-  type MinimalSwarmRuntime,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import {
   freezeAppPrelude,
   type AppPreludeState,
 } from '../src/server/engine/coding-swarm/worker-prelude.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
-import { HOST_ONLY_TEST_WORKSPACES, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
 const dirs: string[] = []
@@ -43,12 +39,9 @@ const tmp = (): string => {
 }
 const sha256 = (v: unknown): string => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 
-function poolHarness(scratchRoot: string) {
+async function poolHarness(t: TestContext, scratchRoot: string) {
   const controller = new AbortController()
   const first = new Map<string, SwarmLlmRequest>()
-  const counters = new Map<string, number>()
-  const count = (name: string, delta = 1) =>
-    void counters.set(name, (counters.get(name) ?? 0) + delta)
   const llm = endsByTask({
     model: 'fixture',
     calls: () => 0,
@@ -60,20 +53,7 @@ function poolHarness(scratchRoot: string) {
       return { text: 'done', toolCalls: [], finishReason: 'stop', model: 'fixture', usage }
     },
   })
-  const rt = {
-    allowedOrigins: ['http://127.0.0.1:9'],
-    hostRuntime: liveHostRuntime,
-    personas: [{ id: 'owner', authenticated: true, tenant: 't1', role: 'member' }],
-    repo: null,
-    kernel: { postSourceLead: () => {}, listOracles: () => [] },
-    broker: { factLogCount: () => 0 },
-    vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    surface: { read: () => null },
-    transcript: { recordTurn: () => {}, flush: async () => {} },
-    loopTimeline: UNRECORDED_LOOP,
-    telemetry: { recordCounter: count, spendUsd: () => 0, elapsedSec: () => 0 },
-    workspaces: HOST_ONLY_TEST_WORKSPACES,
-  } as unknown as MinimalSwarmRuntime
+  const { rt, counted } = await realSwarmRuntime(t, { personas: { owner: account('t1') } })
   const board = new SwarmBoard()
   const pool = new SwarmWorkerPool({
     rt,
@@ -91,7 +71,7 @@ function poolHarness(scratchRoot: string) {
     contextWindow: 200_000,
     toolOutputMaxBytes: 64_000,
     scratchRoot,
-    counter: name => count(`coding_swarm.${name}`),
+    counter: name => rt.telemetry.recordCounter(`coding_swarm.${name}`),
     failRun: err => {
       throw err
     },
@@ -117,14 +97,14 @@ function poolHarness(scratchRoot: string) {
     board.dispose()
     controller.abort()
   }
-  return { wave, dispose, first, counters }
+  return { wave, dispose, first, counted }
 }
 
 describe('write-once app prelude and the 2-message KV head', () => {
-  it('8 workers over two waves share messages[0..1]; assignments and newer plane facts ride messages[2]', async () => {
+  it('8 workers over two waves share messages[0..1]; assignments and newer plane facts ride messages[2]', async t => {
     const root = tmp()
     const plane = hostOnlyPlaneOf(root)
-    const h = poolHarness(root)
+    const h = await poolHarness(t, root)
     await h.wave(['w1', 'w2', 'w3', 'w4', 'w5'])
     // The plane grows between waves: the frozen head must not move.
     writeFileSync(join(plane.hostDir, 'wire-index.jsonl'), '{}\n')
@@ -150,10 +130,10 @@ describe('write-once app prelude and the 2-message KV head', () => {
       readFileSync(join(plane.hostDir, 'app-prelude.md'), 'utf8'),
       h.first.get('w1')!.messages[1]!.content,
     )
-    assert.equal(h.counters.get('coding_swarm.prelude.frozen_shared_hits'), 7)
+    assert.equal(h.counted().get('coding_swarm.prelude.frozen_shared_hits'), 7)
   })
 
-  it('a second freeze is refused and leaves the frozen bytes alone; workers open over the first note', async () => {
+  it('a second freeze is refused and leaves the frozen bytes alone; workers open over the first note', async t => {
     const root = tmp()
     const plane = hostOnlyPlaneOf(root)
     const firstFreeze = freezeAppPrelude(plane, 'Auth: token in X-Auth')
@@ -164,7 +144,7 @@ describe('write-once app prelude and the 2-message KV head', () => {
     assert.deepEqual([second.text, second.sha256], [firstFreeze.text, firstFreeze.sha256])
     assert.equal(readFileSync(join(plane.hostDir, 'app-prelude.md'), 'utf8'), firstFreeze.text)
 
-    const h = poolHarness(root)
+    const h = await poolHarness(t, root)
     await h.wave(['w1'])
     h.dispose()
     const { messages } = h.first.get('w1')!
@@ -172,12 +152,12 @@ describe('write-once app prelude and the 2-message KV head', () => {
     assert.equal(messages[2]!.content?.includes('Plane facts changed'), false)
   })
 
-  it('a code graph that became ready after the freeze still reaches a later worker', async () => {
+  it('a code graph that became ready after the freeze still reaches a later worker', async t => {
     const root = tmp()
     const plane = hostOnlyPlaneOf(root)
     mkdirSync(plane.hostDir, { recursive: true })
     writeFileSync(join(plane.hostDir, 'code-graph.status.json'), '{"kind":"pending"}\n')
-    const h = poolHarness(root)
+    const h = await poolHarness(t, root)
     await h.wave(['w1'])
     writeFileSync(join(plane.hostDir, 'code-graph.md'), '# code graph · 3 files\n')
     await h.wave(['w2'])

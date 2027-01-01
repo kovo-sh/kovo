@@ -4,7 +4,7 @@
 // A lab that Kovo stopped starts only through Kovo, which looks at its folder first ({@link startOnlyThroughKovo}). After an uninstall
 // there is no Kovo to look at the folder, so there only the restart policies go.
 import { appFolders } from './app-folder.mjs'
-import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
+import { clockOf, endJob, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
@@ -25,8 +25,10 @@ import { assertNever, CliError, isQuestion } from './util.mjs'
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {Pick<LabEngine, 'docker' | 'compose' | 'sandbox'>} Engine
- * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} Clock
+ * @typedef {import('./background-job.mjs').WaitClock} Clock
  * @typedef {{ kind: 'stopped' } | { kind: 'not_running' } | { kind: 'failed', reason: string }} LabStop
+ * @typedef {'ours' | { stopped: string }} LabJob what a stop does with the lab's background job. `ours`: nothing, it is this process;
+ *   `stopped`: it ends, and this is what every call is told that waits for it
  * @typedef {'dependents_first' | 'all_at_once'} StopOrder `dependents_first`: a service before those it depends on, so that each can
  *   still use them while it ends; when several ignore the stop signal, their grace periods add up. `all_at_once`: the lab runs no
  *   longer than the longest grace period
@@ -43,7 +45,7 @@ import { assertNever, CliError, isQuestion } from './util.mjs'
  * @returns {Promise<LabStop>}
  */
 export async function stopLab(ctx, engine, home, project, repo) {
-  const ended = await endLabJob(ctx, home, project)
+  const ended = await endLabJob(ctx, home, project, 'The lab was stopped with `kovo down`.')
   // Before the stop, so that one that ends halfway is undone by the next start too. After the job, whose end clears the mark.
   if (readLabRecord(home, project) !== null) markStoppedByDown(home, project, repo)
   if (ended.kind === 'failed') return ended
@@ -56,17 +58,15 @@ export const stopAndHold = async (engine, home, project) =>
   held(engine, home, project, await stopContainers(engine, project, 'dependents_first'))
 
 /**
- * @param {Clock} ctx @param {string} home @param {string} project
+ * @param {Clock} ctx @param {string} home @param {string} project @param {string} reason for the calls that wait for that job
  * @returns {Promise<{ kind: 'idle' | 'ended' } | { kind: 'failed', reason: string }>}
  */
-async function endLabJob(ctx, home, project) {
+async function endLabJob(ctx, home, project, reason) {
   const job = labJobOf(project)
-  const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), now: ctx.now, sleep: ctx.sleep }
-  const ended = await endJob(home, job, port)
+  const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), ...clockOf(ctx) }
+  const ended = await endJob(home, job, port, () => reason, 'told')
   if (ended.kind === 'outlived')
     return { kind: 'failed', reason: `its background job (process ${ended.record.pid}) is still running` }
-  // It was stopped on purpose: nobody has to read how it ended.
-  if (ended.kind === 'ended') forgetEnded(home, job, ended.record, ctx.now())
   return { kind: ended.kind }
 }
 
@@ -97,6 +97,9 @@ async function stopContainers(engine, project, order) {
   if (stopped.code !== 0) return { kind: 'failed', reason: lastLine(stopped) }
   return starts.kind === 'failed' ? starts : { kind: 'stopped' }
 }
+
+/** What a call is told that waits for a job of Kovo while somebody uninstalls it. */
+export const UNINSTALLED = 'Kovo was uninstalled meanwhile.'
 
 /** @typedef {{ id: string, policy: { Name: string, MaximumRetryCount: number }, state: { Status: string, ExitCode: number, Error: string,
  *   StartedAt: string }, memory: number, swap: number, mode: string,
@@ -145,7 +148,7 @@ async function takeRestarts(engine, home, project, containers) {
  * Stop one lab, with its containers and data kept, so that nothing but a new start of it by somebody starts it: Docker starts a stopped
  * container with a policy again when it starts itself. A service stops before those it depends on.
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project
- * @param {'end' | 'ours'} job what to do with the lab's background job: `ours`: it is this process
+ * @param {LabJob} job
  * @returns {Promise<LabStop>}
  */
 export const restLab = async (ctx, engine, home, project, job) =>
@@ -173,11 +176,11 @@ export async function stopRefusedLab(ctx, engine, home, project) {
 
 /**
  * {@link restLab}, but somebody can still start the containers without Kovo.
- * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @param {'end' | 'ours'} job
+ * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @param {LabJob} job
  * @param {StopOrder} order @returns {Promise<LabStop>}
  */
 async function restUnlocked(ctx, engine, home, project, job, order) {
-  const ended = job === 'ours' ? { kind: /** @type {const} */ ('idle') } : await endLabJob(ctx, home, project)
+  const ended = job === 'ours' ? { kind: /** @type {const} */ ('idle') } : await endLabJob(ctx, home, project, job.stopped)
   if (ended.kind === 'failed') return ended
   let hadPolicies = false
   let failure = null
@@ -625,7 +628,7 @@ export async function stopAndKeepLabs(ctx, engine, home, isOurs) {
   for (const project of found.projects.filter(isOurs)) {
     const repo = labFolder(ctx, home, project)
     markKeptByUninstall(home, project, repo === null ? null : labBootedAt(loadSetupState(home, ctx.now()), repo))
-    const stop = await restUnlocked(ctx, engine, home, project, 'end', 'dependents_first')
+    const stop = await restUnlocked(ctx, engine, home, project, { stopped: UNINSTALLED }, 'dependents_first')
     labs.push({ project, repo, stop: noHalfStop(home, project, stop) })
   }
   await dropEndedStarts(ctx, home, null)

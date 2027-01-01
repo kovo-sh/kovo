@@ -7,14 +7,12 @@
  *   - `verbs_sent` counts each answered send once, whether or not the hop tap saw it;
  *   - the scoring objective is unchanged and the Root's opening carries no stay-solo cue.
  */
-import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { after, describe, test, type TestContext } from 'node:test'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
@@ -24,23 +22,15 @@ import {
   rootFooterSegments,
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
-import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
-  type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import type {
-  MinimalSwarmRuntime,
-  SwarmLlmPort,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -63,35 +53,18 @@ const FILES = [
 ]
 
 /** Run the real engine over a production-seeded white-box plane until the Root's first request; returns that request. */
-async function rootTurn0(): Promise<{ opening: string; counters: Map<string, number> }> {
+async function rootTurn0(
+  t: TestContext,
+): Promise<{ opening: string; counters: Map<string, number> }> {
   const repoRoot = tmp()
   for (const f of FILES) {
     mkdirSync(dirname(join(repoRoot, f)), { recursive: true })
     writeFileSync(join(repoRoot, f), 'export const x = 1\n')
   }
-  const counters = new Map<string, number>()
-  const bump = (name: string, delta = 1) =>
-    void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const surface = createSeamSurface({
-    timeline: UNRECORDED_TURN0,
-    runtime: liveHostRuntime,
-    repoRoot,
-    origins: ['http://127.0.0.1:9'],
-    externalReport: null,
-    runtimeSpecRows: [],
-    listTemplates: () => [],
-    rolePairs: () => [],
-    bump,
-  })
-  const session = {
-    shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false as const }),
-  }
-  const sandbox = createSeamSandbox({
-    timeline: UNRECORDED_TURN0,
-    leaseMode: 'sticky_workspace',
-    pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
-    bump,
-    seedSharedPlane: (dir, signal) => surface.seedSharedPlane(dir, signal),
+  const { rt, counted } = await realSwarmRuntime(t, {
+    repoDir: repoRoot,
+    personas: { alice: account(null) },
+    container: () => '',
   })
   const ctl = new AbortController()
   let opening = ''
@@ -112,44 +85,18 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
       }
     },
   })
-  const rt = {
-    ...inertScanRuntimePorts(),
-    allowedOrigins: [TARGET],
-    llm,
-    workspaces: { kind: 'provisioned' as const, ...sandbox, open: sandbox.openWorkspace },
-    runScratchDir: tmp(),
-    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
-    broker: { send: async () => ({ status: 404, headers: {}, body: '' }), factLogCount: () => 0 },
-    kernel: {
-      queryRbacPremise: unwiredPremiseQuery,
-      postSourceLead: () => {},
-      listOracles: () => ['cross_tenant_read'],
-    },
-    vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    surface: surface.port,
-    repo: { rootDir: repoRoot, readSlice: async () => '' },
-    telemetry: {
-      recordEvent: () => undefined,
-      recordCounter: bump,
-      spendUsd: () => 0,
-      mainPartMoney: () => moneyLeft(5, 0),
-      elapsedSec: () => 1,
-    },
-  } as unknown as MinimalSwarmRuntime
-  try {
-    await codingSwarmEngine
-      .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal, deadlineMs: undefined })
-      .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
-  } finally {
-    await surface.drainCodeGraph()
-    await sandbox.dispose()
-  }
-  return { opening, counters }
+  const runtime = { ...rt, llm }
+  await codingSwarmEngine
+    .run(runtime, {
+      ...{ target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal, deadlineMs: undefined },
+    })
+    .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
+  return { opening, counters: counted() }
 }
 
 describe('the live Root Turn 0', () => {
-  test('points at the topology and declared-route docs, and inlines no card', async () => {
-    const { opening, counters } = await rootTurn0()
+  test('points at the topology and declared-route docs, and inlines no card', async t => {
+    const { opening, counters } = await rootTurn0(t)
     assert.match(
       opening,
       /Shared plane pointers: [^\n]*repo-tree\.md[^\n]*\/kovo-shared\/openapi-routes\.jsonl \(/,
@@ -289,15 +236,8 @@ describe('Root and worker doctrine', () => {
     'can seal the live effect (`effect_policy_open`) for policy review: ' +
     'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
     "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
-  const rt: WorkerPromptRuntime = {
-    allowedOrigins: [TARGET],
-    personas: [],
-    repo: null,
-    kernel: { listOracles: () => [] },
-    telemetry: { recordCounter: () => {} },
-  }
-
-  test('both session heads carry the scoring objective as its own exact line', () => {
+  test('both session heads carry the scoring objective as its own exact line', async t => {
+    const { rt } = await realSwarmRuntime(t)
     for (const kind of ['root', 'child_prover'] as const)
       assert.ok(buildWorkerSystemPrompt(rt, TARGET, kind).split('\n').includes(OBJECTIVE), kind)
   })

@@ -52,7 +52,7 @@ import { clerkFrontendHost, liveKeysText, liveLabKeys, readLabSecrets, readManif
  * @typedef {{ home: string, project: string, repo: string, vendors: import('./lab-vendors.mjs').VendorReport[] }} ClerkLab
  * @typedef {{ kind: 'off' }
  *   | { kind: 'user_keys', frontendHost: string | null, publishableKey: string | null, notes: string[] }
- *   | { kind: 'local_keys', keys: ClerkKeys, frontendHost: string, files: string[], notes: string[] }
+ *   | { kind: 'local_keys', keys: ClerkKeys, frontendHost: string, dir: string, files: string[], notes: string[] }
  *   | { kind: 'kovo_app', keys: ClerkKeys, frontendHost: string, created: boolean, dir: string, notes: string[] }
  *   | { kind: 'failed', reason: string }} LabClerk `off`: the lab does not run Clerk in test mode; `user_keys`: the
  *   user's keys in `.kovo/.env` (compose already reads them); `local_keys`: the app's own keys in `files`; `kovo_app`: the app Kovo created
@@ -88,7 +88,10 @@ const OWN_KEYS = 'To use your own Clerk development keys instead, run `' + TYPE_
 export const clerkAppDir = (home, project) => join(home, 'labs', `${project}.clerk`)
 const appFile = (home, project) => join(clerkAppDir(home, project), 'app.json')
 
-/** Which folder of the repo the last boot read the app's own keys from (never the keys). */
+/**
+ * Which folder of the repo the lab's keys are from, when they are the app's own (never the keys). It changes only with the lab
+ * ({@link noteClerkStart}): a boot that ends before it has started anything leaves it as it is.
+ */
 const localKeysFile = (home, project) => join(clerkAppDir(home, project), 'local-keys.json')
 
 /** `vendors.clerk` of `.kovo/lab.json` (`settleLabVendors` checks it at every boot), or null. @param {string} repo */
@@ -142,19 +145,70 @@ function userKeys(repo) {
 }
 
 /**
- * The folder the last boot read the app's own keys from, null when it used none.
- * @param {string} home @param {string} project @returns {{ kind: 'none' } | { kind: 'folder', dir: string } | { kind: 'invalid' }}
+ * @typedef {{ from: { kind: 'none' } | { kind: 'folder', dir: string } | { kind: 'invalid' }, tried: string[] }} KeysNote `from`: where the
+ *   keys of the lab's last whole start were from, `none` when they were not the app's own; `tried`: the folders of starts since then that
+ *   did not get that far, so a part of the lab can run on those
  */
-function bootKeysFolder(home, project) {
+
+/** @param {string} home @param {string} project @returns {KeysNote} */
+function readKeysNote(home, project) {
   const file = localKeysFile(home, project)
-  if (!existsSync(file)) return { kind: 'none' }
+  if (!existsSync(file)) return { from: { kind: 'none' }, tried: [] }
+  let note
   try {
-    const dir = JSON.parse(readFileSync(file, 'utf8'))?.dir
-    return keysFromProblem(dir) === null ? { kind: 'folder', dir } : { kind: 'invalid' }
+    note = JSON.parse(readFileSync(file, 'utf8'))
   } catch {
-    return { kind: 'invalid' }
+    return { from: { kind: 'invalid' }, tried: [] }
   }
+  const isFolder = (/** @type {unknown} */ dir) => keysFromProblem(dir) === null
+  const from = note?.dir === null ? { kind: /** @type {const} */ ('none') }
+    : isFolder(note?.dir) ? { kind: /** @type {const} */ ('folder'), dir: note.dir } : { kind: /** @type {const} */ ('invalid') }
+  return { from, tried: Array.isArray(note?.tried) ? note.tried.filter(isFolder) : [] }
 }
+
+/** @param {string} home @param {string} project @param {string | null} dir @param {string[]} tried */
+function writeKeysNote(home, project, dir, tried) {
+  const file = localKeysFile(home, project)
+  if (dir === null && tried.length === 0) return rmSync(file, { force: true })
+  writeFileDurable(file, `${JSON.stringify({ dir, ...(tried.length === 0 ? {} : { tried }) })}\n`, 0o600)
+}
+
+/**
+ * A boot is about to change the containers of the lab to these keys. Until all of it has started ({@link noteClerkStarted}), a part of it
+ * can still run on those of before, so both are noted. A restore takes the keys that are noted already.
+ * @param {string} home @param {string} project @param {LabClerk} clerk
+ */
+export function noteClerkStart(home, project, clerk) {
+  if (clerk.kind !== 'local_keys') return
+  const { from, tried } = readKeysNote(home, project)
+  if (from.kind === 'folder' && from.dir === clerk.dir) return
+  writeKeysNote(home, project, from.kind === 'folder' ? from.dir : null, [...new Set([...tried, clerk.dir])])
+}
+
+/** All of the lab runs on these keys. @param {string} home @param {string} project @param {LabClerk} clerk */
+export const noteClerkStarted = (home, project, clerk) =>
+  writeKeysNote(home, project, clerk.kind === 'local_keys' ? clerk.dir : null, [])
+
+/**
+ * Every Clerk key that the lab can run on now, whatever its lab file says by now: also those of a start that did not get to its end, and
+ * those before it. Keys in `.kovo/.env` are hidden with the rest of that file.
+ * @param {string} home @param {string} project @param {string} repo @returns {import('./lab-secret-scrub.mjs').NamedSecret[]}
+ */
+export function labClerkSecrets(home, project, repo) {
+  const { from, tried } = readKeysNote(home, project)
+  const local = [...(from.kind === 'folder' ? [from.dir] : []), ...tried].flatMap(dir => {
+    const found = clerkKeysInFolder(repo, dir)
+    return found.kind === 'pair' ? namedKeys(found.keys, found.files.join(' and ')) : []
+  })
+  const stored = readStoredApp(home, project)
+  return [...local, ...(stored.kind === 'stored' ? namedKeys(stored.app.keys, KOVO_CLERK_KEYS) : [])]
+}
+
+/** @param {ClerkKeys} keys @param {string} from @returns {import('./lab-secret-scrub.mjs').NamedSecret[]} */
+const namedKeys = ({ publishableKey, secretKey }, from) => [
+  { name: CLERK_ENV.secret, value: secretKey, from },
+  { name: CLERK_ENV.publishable, value: publishableKey, from },
+]
 
 /** One Clerk request with the pinned CLI's timeout. @param {ClerkFetch} fetch @param {string} url @param {RequestInit} init */
 const clerkRequest = (fetch, url, init) =>
@@ -347,7 +401,7 @@ function storedClerk(home, project, repo) {
   const notes = webhookNotes(lab.repo)
   const user = userKeys(lab.repo)
   if (user !== null) return { kind: 'user_keys', frontendHost: user.frontendHost, publishableKey: user.publishableKey, notes }
-  const folder = bootKeysFolder(home, project)
+  const folder = readKeysNote(home, project).from
   if (folder.kind !== 'none') {
     const local = folder.kind === 'folder' ? clerkKeysInFolder(repo, folder.dir) : null
     if (local?.kind === 'pair') return localKeys(local, notes)
@@ -363,15 +417,15 @@ function storedClerk(home, project, repo) {
   return { kind: 'kovo_app', keys, frontendHost, created: false, dir: clerkAppDir(lab.home, lab.project), notes }
 }
 
-/** @param {{ keys: ClerkKeys, files: string[] }} local @param {string[]} notes @returns {LabClerk} */
-function localKeys({ keys, files }, notes) {
+/** @param {{ dir: string, keys: ClerkKeys, files: string[] }} local @param {string[]} notes @returns {LabClerk} */
+function localKeys({ dir, keys, files }, notes) {
   const frontendHost = /** @type {string} */ (clerkFrontendHost(keys.publishableKey))
-  return { kind: 'local_keys', keys, frontendHost, files, notes }
+  return { kind: 'local_keys', keys, frontendHost, dir, files, notes }
 }
 
 /**
  * Before a boot: the user's keys, else the app's own development keys, else the app Kovo created for this lab, created now when there is none, with
- * organizations turned on when the lab uses them and a report on email + password sign-in.
+ * organizations turned on when the lab uses them and a report on email + password sign-in. What Kovo knows of the running lab's keys stays.
  * @param {{ fetch: ClerkFetch, now: () => number, git: import('./lab-repo-copy.mjs').GitRunner }} port
  * @param {ClerkLab} lab @returns {Promise<LabClerk | OldClerkLibrary>}
  */
@@ -380,8 +434,6 @@ export async function prepareLabClerk(port, lab) {
   const uses = clerkUses(lab.repo)
   const notes = webhookNotes(lab.repo)
   const user = userKeys(lab.repo)
-  const bootedBefore = bootKeysFolder(lab.home, lab.project)
-  rmSync(localKeysFile(lab.home, lab.project), { force: true })
   if (user !== null) {
     const pk = user.frontendHost === null
       ? [`${CLERK_ENV.publishable} is missing from .kovo/.env, so the lab cannot reach Clerk's Frontend API. ${OWN_KEYS} and type both keys`]
@@ -392,8 +444,7 @@ export async function prepareLabClerk(port, lab) {
   if (local.kind === 'failed') return local
   const stored = readStoredApp(lab.home, lab.project)
   if (local.kind === 'found') {
-    writeFileDurable(localKeysFile(lab.home, lab.project), `${JSON.stringify({ dir: local.dir })}\n`, 0o600)
-    const switched = stored.kind === 'stored' && bootedBefore.kind === 'none'
+    const switched = stored.kind === 'stored' && readKeysNote(lab.home, lab.project).from.kind === 'none'
       ? ['Earlier boots used a Clerk app Kovo created: remove the test accounts made there and add them again with `kovo persona add --create-in-clerk`']
       : []
     return localKeys(local, [...switched, ...notes])
@@ -453,12 +504,12 @@ function clerkLine(clerk) {
 
 /**
  * How a boot or restore applies the lab's Clerk keys: compose process env (empty for keys in `.kovo/.env`), the values to
- * scrub from every result and where they live, the outside hosts the lab may reach, and the Clerk vendor line for the ready envelope.
+ * scrub from every result, the outside hosts the lab may reach, and the Clerk vendor line for the ready envelope.
  * @param {LabClerk} clerk @param {import('./lab-vendors.mjs').VendorReport[]} vendors
  * @param {import('./lab-repo-config.mjs').ExternalService[]} externalServices
  */
 export function labClerkWiring(clerk, vendors, externalServices) {
-  if (clerk.kind === 'off' || clerk.kind === 'failed') return { env: {}, secrets: [], from: KOVO_CLERK_KEYS, externalServices, vendors }
+  if (clerk.kind === 'off' || clerk.kind === 'failed') return { env: {}, secrets: [], externalServices, vendors }
   const hosts = [CLERK_API_HOST, ...(clerk.frontendHost === null ? [] : [clerk.frontendHost])]
   const known = new Set(externalServices.map(s => s.host))
   const added = hosts.filter(host => !known.has(host)).map(host => ({
@@ -467,15 +518,11 @@ export function labClerkWiring(clerk, vendors, externalServices) {
   const note = [clerkLine(clerk), ...clerk.notes].join('. ')
   const reported = vendors.map(v => (v.vendor === 'clerk' && v.use === 'test' ? { ...v, note } : v))
   if (clerk.kind === 'user_keys')
-    return { env: {}, secrets: [], from: KOVO_CLERK_KEYS, externalServices: [...externalServices, ...added], vendors: reported }
+    return { env: {}, secrets: [], externalServices: [...externalServices, ...added], vendors: reported }
   const { publishableKey, secretKey } = clerk.keys
   return {
     env: { [CLERK_ENV.publishable]: publishableKey, [CLERK_ENV.secret]: secretKey },
-    secrets: [
-      { name: CLERK_ENV.secret, value: secretKey },
-      { name: CLERK_ENV.publishable, value: publishableKey },
-    ],
-    from: clerk.kind === 'local_keys' ? clerk.files.join(' and ') : KOVO_CLERK_KEYS,
+    secrets: namedKeys(clerk.keys, clerk.kind === 'local_keys' ? clerk.files.join(' and ') : KOVO_CLERK_KEYS),
     externalServices: [...externalServices, ...added],
     vendors: reported,
   }

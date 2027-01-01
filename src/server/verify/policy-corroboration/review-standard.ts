@@ -183,11 +183,13 @@ operation is a lead, not proof: read the code that refused it. A public page, a 
 is INTENTIONALLY_OPEN_OR_UNSPECIFIED.
 STORED SCRIPT. When one user's stored input ran as script in another user's browser (as host-witnessed in the case file), this
 rule decides instead of (a) to (d), and the label is EXPLICIT_RESTRICTION_VIOLATED if the source shows an accidental escaping
-defect: an ordinary text field rendered as raw HTML or script, an unescaped template expression, or a missing output encoding
-(restrictionBasis unescaped_stored_sink, executedBranchPolicy restricted_or_bypassed, executedBranchData
+defect (an ordinary text field rendered as raw HTML or script, an unescaped template expression, or a missing output encoding)
+or an untrusted upload served inline on the application's own origin with neither a forced download nor isolation (a sandbox or
+a separate origin), and, when the paths of the probe and the control differ, dispatches both to the same handler of that
+untrusted content (restrictionBasis unescaped_stored_sink, executedBranchPolicy restricted_or_bypassed, executedBranchData
 tenant_private_or_state_change, as the script acts in that user's session). It is INTENTIONALLY_OPEN_OR_UNSPECIFIED if the
-source shows an intentional HTML, CMS, widget or template editor whose users are meant to author raw HTML or scripts
-(restrictionBasis none, executedBranchPolicy explicitly_open_branch).
+source shows an intentional HTML, CMS, widget or template editor, or an HTML or SVG author or preview handler, whose users are
+meant to author raw HTML or scripts (restrictionBasis none, executedBranchPolicy explicitly_open_branch).
 CREATES. A create operation that accepts a target container ID (an organization, tenant, team, branch or project) is
 restricted only by a create rule: a restriction on reading or updating existing records of that entity is NOT a
 contradicting sibling for the create when no create path for that entity scopes the target container to the caller. Label it

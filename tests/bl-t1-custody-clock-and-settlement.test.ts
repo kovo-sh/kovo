@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
+import { recordedEvidence } from './helpers/real-never-casts.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   createSignedUrlHandlerRepo,
@@ -199,12 +200,10 @@ describe('single-hop terminal target: list untagged candidates instead of guessi
         return { confirmed: false, kind: ref.kind, familyOrRule: 'spy', reason: 'spy_rejected' }
       },
     } as typeof real
-    const ids = new Set(exchanges.map(e => e.exchangeId))
-    const factLog = { getExchange: (id: string) => (ids.has(id) ? { exchangeId: id } : undefined) }
     const res = settleTerminalOracle(
       {
         kernel,
-        evidence: { kind: 'recorded', factLog: factLog as never, recordedIds: ids },
+        evidence: recordedEvidence(exchanges),
         runId: 'r',
         kernelVulnClassOf: () => 'path_traversal',
       },

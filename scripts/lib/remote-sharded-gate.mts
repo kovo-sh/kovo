@@ -1058,7 +1058,7 @@ function shardsBeside(
   capacities: readonly number[],
   selection: SelectedFiles,
   held: HeldMachines,
-): { shards: number; leaveUntilMs: number } {
+): { shards: number; leaveUntilMs: number | null } {
   const timings = readPlacementTimings(req.timingsPath, req.repo, process.env)
   // Build consumers are among the files these machines may not run.
   const poolMs = readShard1PreloadMs(req.timingsPath)
@@ -1431,15 +1431,19 @@ export async function runShardedRemoteGate(
       const online = Math.min(total, width) // no node is there for a slot beyond the pool width
       const need = deps.shardsBeside(req, capsOf(online), selection, machinesHeld)
       const fewest = need.shards
-      plannedBeside = { ...machinesHeld, leaveUntilMs: need.leaveUntilMs }
+      // None held, and none free before the gate would end alone: it is planned for its pool nodes.
+      if (need.leaveUntilMs !== null || beside.nodes.length > 0)
+        plannedBeside = { ...machinesHeld, leaveUntilMs: need.leaveUntilMs }
       if (fewest < online) {
         total = fewest
         drop(nodes.splice(fewest))
         checkLane = decideCheckLane(selection.buildConsumers ?? [], nodes.length)
       }
-      const names = beside.nodes.map(n => n.name).join(',')
+      const names = beside.nodes.map(n => n.name).join(',') || '-'
+      const coming = machinesHeld.coming.map(c => Math.round(c.inMs / 1000)).join(',')
       deps.log(
-        `merge-batch: TESTS_ONLY_PLAN nodes=${names} shards=${fewest}/${online} for ${req.label}`,
+        `merge-batch: TESTS_ONLY_PLAN nodes=${names} shards=${fewest}/${online}` +
+          `${coming && ` coming_s=${coming}`} for ${req.label}`,
       )
     }
     if (checkLane.kind === 'dedicated') freestFirst(nodes)

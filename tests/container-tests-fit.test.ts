@@ -126,6 +126,31 @@ describe('the spread of picks that find free cores', () => {
   })
 })
 
+describe('a worker with more runnable tasks than cores', () => {
+  const overrun = 'kovo-worker-2'
+  /** 20 container tests over workers that are just full or `others`, and one with almost three tasks per core. */
+  const spread = (others: Partial<Row>, more: Partial<Row> = {}) =>
+    pool(
+      WORKERS.map(n => ({
+        ...worker(n, 33, 50),
+        ...(n === overrun ? { load1: 90, ...more } : others),
+      })),
+    ).burst(20, { cost: COST })
+
+  it('takes fewer than those that are just full, by how many tasks share a core there', () => {
+    const { [overrun]: few = 0, ...rest } = spread({})
+    assert.equal(few, 1)
+    for (const [name, n] of Object.entries(rest)) assert.ok(n >= 4, `${name}: ${n}`)
+  })
+
+  it('has no free core for them, even when its tasks wait for disks and its cores look idle', () => {
+    const halfIdle = { pressure: { cpuBusyRatio: 0.5 } }
+    const { [overrun]: few = 0 } = spread({ pressure: { cpuBusyRatio: 1 } }, halfIdle)
+    assert.equal(few, 1)
+    assert.equal(spread({ load1: 2 }, halfIdle)[overrun], undefined, 'others have free cores')
+  })
+})
+
 test('a pre-queue run yields to a waiting landing at the same cost', () => {
   const store = createMemoryLeaseStore()
   const board = memoryBoard()

@@ -70,6 +70,7 @@ import type {
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9QuiesceHold } from '../live-egress.ts'
+import { vaultGuestEntryPages } from '../../boundary/auth/vault-auth-custody-facts.ts'
 import { KIS_RUN_STORAGE_CEILING_BYTES } from '../../run-safety-budgets.ts'
 import {
   createForkRoleWitnessPort,
@@ -267,6 +268,7 @@ export function createSeamKernelPort(
     targetOrigin: allowedOrigins[0]!,
     allowedOrigins,
     uncoveredOrigins: st.seam.swarmRuntime?.uncoveredOrigins ?? [],
+    guestEntryPages: () => vaultGuestEntryPages(st.seam.swarmRuntime?.personas ?? new Map()),
     // A live read: a stall-credited horizon's deadline moves (`horizonEngineBounds`).
     runHorizon:
       runBounds.deadlineMs === undefined

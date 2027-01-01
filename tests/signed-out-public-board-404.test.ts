@@ -5,4 +5,4 @@
  */
 import { describeRefusal } from './helpers/public-board-refusals.ts'
 
-describeRefusal(404)
+describeRefusal(404, ['/me', 'none'])

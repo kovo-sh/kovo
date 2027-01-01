@@ -58,7 +58,6 @@ import {
   registerPageRequestHandle,
   resolvePageRequestReplay,
 } from '../src/server/verify/coding-prove/prove-page-request-replay.ts'
-import type { KovoPage } from '../src/server/verify/coding-prove/prove-playwright-page.ts'
 import {
   openPageIoRound,
   pageIoOf,
@@ -548,9 +547,7 @@ describe('text that is already plaintext', () => {
       typeof liveWaitForRequest
     >[0]
     const live = await liveWaitForRequest(page, () => true, undefined, guards)
-    const view = { ...live, postDataJSON: () => null } as Awaited<
-      ReturnType<KovoPage['waitForRequest']>
-    >
+    const view = { ...live, postDataJSON: () => null }
     registerPageRequestHandle(view, live, 'round-a')
     return view
   }

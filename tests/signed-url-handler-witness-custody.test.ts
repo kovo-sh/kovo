@@ -7,17 +7,19 @@
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
-import { attestedPersonas, fakeBrokerPersonaAttestation } from './helpers/prove-host-test-ports.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   createSignedUrlHandlerRepo,
   SIGNED_URL_HANDLER_REF,
 } from './helpers/signed-url-handler-repo.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const disposers: Array<() => unknown> = []
 after(async () => {
@@ -153,8 +155,8 @@ describe('signed_url_upload_policy: handler witness is host-attested', () => {
 })
 
 describe('signed_url_upload_policy: Gate-6 zero-LLM retest attests over the lab workspace (mode parity)', () => {
-  const ORIGIN = 'http://127.0.0.1:9'
-  const retestWith = (sanitizedRepoDir: string | null) => {
+  const retestWith = async (t: TestContext, sanitizedRepoDir: string | null) => {
+    const origin = await startMintServer('uploads-bucket')
     const artifact = buildPersistedProveArtifact({
       proof: {
         oracle: 'signed_url_upload_policy',
@@ -162,56 +164,38 @@ describe('signed_url_upload_policy: Gate-6 zero-LLM retest attests over the lab 
           "await kovo.probe(() => kovo.user('alice').fetch('/presign', { method: 'POST', json: { filename: 'r.bin' } }))",
         args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
       },
-      targetOrigin: ORIGIN,
+      targetOrigin: origin,
       personas: [
         { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       ],
       createdAt: 0,
     })
-    const body = JSON.stringify({ uploadUrl: presignedUrl('uploads-bucket'), method: 'PUT' })
-    const broker = {
-      executeHttp: async (req: { origin: string; method: string; pathAndQuery: string }) => ({
-        ...req,
-        finalOrigin: req.origin,
-        redirectOrigins: [],
-        personaHandle: 'alice',
-        ...fakeBrokerPersonaAttestation('alice'),
-        status: 200,
-        mediaType: 'application/json',
-        reqHeaders: { authorization: TOKEN },
-        respHeaders: { 'content-type': 'application/json' },
-        setCookies: [],
-        bodyPreview: body,
-        body,
-        bodySha256: '',
-        bodyBytes: body.length,
-        bodyTruncated: false,
-        durationMs: 1,
-      }),
-      releaseRoundSessionJar: () => 0,
-    }
-    const grant = {
-      personas: new Map([['alice', { handle: 'alice', tenantRef: 't-a', privilege: 'member' }]]),
-    }
+    const { broker, grant, run } = realGrant(t, {
+      origins: [origin],
+      personas: [
+        {
+          ...{ handle: 'alice', tenantRef: 't-a', authKind: 'bearer' },
+          secret: TOKEN.slice('Bearer '.length),
+        },
+      ],
+    })
     const deps = gate6ProveRetestDeps({
-      runId: 'g6-signed-url',
-      broker: broker as never,
-      grant: grant as never,
+      ...{ runId: run.id, broker, grant },
       artifact,
       sanitizedRepoDir,
     })
     return retestProveScript(artifact, deps)
   }
 
-  it('the lab sanitized repo re-attests the handler: the unpatched mint reproduces', async () => {
+  it('the lab sanitized repo re-attests the handler: the unpatched mint reproduces', async t => {
     const repo = createSignedUrlHandlerRepo('uploads-bucket')
     disposers.push(repo.dispose)
-    const res = await retestWith(repo.repoDir)
+    const res = await retestWith(t, repo.repoDir)
     assert.equal(res.verdict, 'reproduced', JSON.stringify(res))
   })
 
-  it('no lab workspace fails closed (inconclusive, never a false fixed)', async () => {
-    const res = await retestWith(null)
+  it('no lab workspace fails closed (inconclusive, never a false fixed)', async t => {
+    const res = await retestWith(t, null)
     assert.equal(res.verdict, 'inconclusive', JSON.stringify(res))
     assert.equal(res.settled?.failedStage, 'signed_url_handler_unattested')
     assert.match(res.settled?.hint ?? '', /no_source_repo:gate6_lab_no_sanitized_repo/)

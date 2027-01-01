@@ -525,13 +525,10 @@ export class LabRunner extends LabRunnerBase {
       throw new Error(`Lab repository directory does not exist: ${params.repoDir}`)
     }
 
-    // Per-run single-flight claimed before any await (an active run is relaunched below); `finally` releases it.
+    // Per-run single-flight, claimed below before any await (an active run is relaunched); `finally` releases it.
     if (this.supervisor.isBooting(params.runId)) {
       throw new Error(`Lab run ${params.runId} is already booting; a concurrent startLabTarget is refused.`)
     }
-    this.supervisor.markBooting(params.runId)
-    const bootSettled = Promise.withResolvers<void>()
-    this.inflightBoots.set(params.runId, { cancel: bootCancel, settled: bootSettled.promise })
     const labConfig: LabConfig = params.labConfig ?? {}
     const containerUser = resolveLabContainerUser(this.env)
     // What a failed boot gives back, in the order it does so (not the order of taking): each thing taken adds its step.
@@ -547,6 +544,10 @@ export class LabRunner extends LabRunnerBase {
       forgetLabProvisioning(params.runId)
     }
 
+    // Claimed last: nothing may throw between the claim and the `try` whose `finally` releases it.
+    const bootSettled = Promise.withResolvers<void>()
+    this.supervisor.markBooting(params.runId)
+    this.inflightBoots.set(params.runId, { cancel: bootCancel, settled: bootSettled.promise })
     try {
       // Strict pre-launch validation BEFORE touching Docker or creating any networks/containers!
       resolveLabConfigBootSource(labConfig) // a row with no declared boot source fails closed (never guessed)
@@ -767,8 +768,11 @@ export class LabRunner extends LabRunnerBase {
         // A cancelled boot owes the stop its launch-profile drop, even when it aborted before the stack started.
         forgetRun()
       }
-      this.supervisor.clearBooting(params.runId)
-      bootSettled.resolve()
+      try {
+        this.supervisor.clearBooting(params.runId)
+      } finally {
+        bootSettled.resolve() // even when the run record cannot be settled on disk: a waiting stop never hangs
+      }
     }
   }
 }

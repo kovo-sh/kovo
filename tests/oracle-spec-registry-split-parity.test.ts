@@ -137,6 +137,7 @@
  * The stored example whose viewer reads the page in `kovo.setup` and opens it in the probe's `observe`, and the note
  * naming that read, re-pinned xss_stored.
  * The create example on a path whose namespace has the two segments a sibling guard needs re-pinned missing_authentication.
+ * The note on the `baseline` arm a snapshotting read round needs re-pinned file_boundary, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -165,7 +166,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:query_differential', 'cb7596a3411791d2'],
   ['route:compute_expr', '3b2fd98d98bbe145'],
   ['route:oob_custody', '7d0df30d58c8f80d'],
-  ['route:file_boundary', '75b3620e123576f2'],
+  ['route:file_boundary', '669ab5c7ab8a5d40'],
   ['route:auth_state_machine', 'd689c30816d0969f'],
   ['route:header_contract', '21dc8aca4d5fa9cb'],
   ['route:missing_authentication', 'c144200c871c0b15'],
@@ -200,7 +201,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'd68ef193fd0798c0597e63f52881f1cfbeaf3904be3b2622ba99c69f65bca52e'
+const PRE_SPLIT_REGISTRY_SHA256 = '96833c29c42edc0be821b855173f74d31c8d078668157d3ac648fb3ecc829c51'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

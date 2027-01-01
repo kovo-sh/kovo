@@ -723,7 +723,8 @@ function isPolicySealed(evidence: ProveOutcomeEvidence): boolean {
   const fact = witnessFactOf(evidence)
   return (
     fact?.['kind'] === 'policy_effect_sealed' ||
-    (fact?.['kind'] === 'role_premise_gap' && fact['wireEffectSealed'] === true)
+    ((fact?.['kind'] === 'role_premise_gap' || fact?.['kind'] === 'unlisted_hop_reject') &&
+      fact['wireEffectSealed'] === true)
   )
 }
 

@@ -19,9 +19,10 @@ export const capital = (/** @type {string} */ text) => `${text.slice(0, 1).toUpp
 export class CliError extends Error {
   /**
    * @param {string} message
-   * @param {{ exitCode?: number, status?: 'needs_human' | null, hint?: string,
+   * @param {{ exitCode?: number, status?: 'needs_human' | 'ok' | null, hint?: string,
    *   remediation?: { code: string, message: string, command: string }[] }} [options]
-   *   `status`: the command did not fail, it asks the user something first, and `agentExitCode` says what it ends with.
+   *   `status`: the command did not fail, and `agentExitCode` says what it ends with: it asks the user something first, or is
+   *   {@link StillRunning}.
    *   `remediation`: the exact commands that resolve it
    */
   constructor(message, { exitCode = 1, status = null, hint, remediation = [] } = {}) {
@@ -31,6 +32,16 @@ export class CliError extends Error {
     this.status = status
     this.hint = hint
     this.remediation = remediation
+  }
+}
+
+/** The command did not fail, and ends before what it waits for does: that goes on. `next`: as in the answer about a background job. */
+export class StillRunning extends CliError {
+  /** @param {string} message @param {string} command goes on waiting for it */
+  constructor(message, command) {
+    super(message, { status: 'ok', remediation: [{ code: 'next_step', message: 'Go on waiting', command }] })
+    this.name = 'StillRunning'
+    this.next = { kind: /** @type {const} */ ('running'), command }
   }
 }
 
@@ -266,6 +277,8 @@ export function createContext(overrides = {}) {
     labNews: /** @type {import('./lab-news.mjs').LabNews[]} */ ([]),
     /** The ends that the answer of this command tells (`told.mjs`). A copy of this context shares it. */
     namedEnds: /** @type {import('./told.mjs').Names['namedEnds']} */ ([]),
+    /** The background jobs that this command has seen at work (`background-job.mjs`). A copy of this context shares it. */
+    seenJobs: /** @type {Set<string>} */ (new Set()),
     /** Whether what was written has reached whoever reads it: a closed pipe says so only here. @type {() => Promise<boolean>} */
     printed: overrides.stdout ? async () => true : () => new Promise(done => process.stdout.write('', error => done(!error))),
     /** The app folder of the lab that this command stops or removes (`lab-without-record.mjs`). */

@@ -4,7 +4,8 @@
  * lab that `kovo lab boot` recorded, or an id the gate gave out. No request has a field for an image, a command, a mount,
  * a network or a container, and one with a field this file does not name is refused.
  *
- * One request is one `POST /` with a JSON body; every answer is one JSON object, told apart by `kind`. Requests take
+ * One request is one `POST /` with a JSON body; every answer is one JSON object, told apart by `kind`. Only the answer to a
+ * `read` has lines before that object ({@link LabCopyReadLine}), so that neither side ever holds the rows. Requests take
  * turns, and an interim `102 Processing` says that a request has its turn. The gate sets no time limit: a `copy` is answered once its app answers HTTP or a container of it stops, so a caller
  * decides how long it waits for an app that does neither. Hanging up ends the request: the lab goes on, all that the
  * request made is removed, and the next request has its turn.
@@ -39,14 +40,6 @@ export type LabCopyRequest =
   | { readonly kind: 'lost'; readonly lab: LabName }
   | { readonly kind: 'remove'; readonly what: LabCopyRemoval }
 
-/** One table of a copy. Every name and cell is the lab's own text: untrusted. */
-export interface LabCopyTable {
-  readonly name: string
-  readonly columns: readonly string[]
-  /** Each cell as the database writes it as text, SQL `NULL` as `null`, aligned with `columns`. */
-  readonly rows: readonly (readonly (string | null)[])[]
-}
-
 /** The rows of one question to a database's own catalog, each cell under the name the reader gave it. */
 export type LabCopyCatalogRows = readonly Readonly<Record<string, string | null>>[]
 
@@ -66,10 +59,25 @@ export interface LabCopyDatabase {
   /** The database's name; for SQLite the path of its file in the app's container. */
   readonly name: string
   readonly catalog: LabCopyCatalog
-  readonly tables: readonly LabCopyTable[]
   /** Tables the database names but does not let the login read. A lab that has one is not frozen. */
   readonly unreadable: readonly string[]
 }
+
+/** One table of a copy. Every name and cell is the lab's own text: untrusted. */
+export interface LabCopyTable {
+  readonly name: string
+  readonly columns: readonly string[]
+}
+
+/**
+ * What stands in the lines of a `read` between the rows: which database is next, and which tables the rows after this line are
+ * of. Every other line is one row, a JSON array as the database's own client printed it: first the place of its table in
+ * `tables`, then `cells` cells as text, SQL `NULL` as `null`: those of the table's `columns`, and `null` after them.
+ * The last line of every answer is the {@link LabCopyAnswer} itself. Without one the rows are not whole.
+ */
+export type LabCopyReadLine =
+  | ({ readonly kind: 'database' } & LabCopyDatabase)
+  | { readonly kind: 'rows_of'; readonly tables: readonly LabCopyTable[]; readonly cells: number }
 
 /** Why the gate did not do what it was asked. Nothing the request made is left, and the lab goes on. */
 export type LabCopyRefusalKind =
@@ -141,9 +149,9 @@ export type LabCopyAnswer =
       /** Where the server reaches the copy's app: a plain TCP relay on the network the copies share with the server. */
       readonly reach: { readonly host: string; readonly port: number }
     }
+  /** Every row stands in the lines before this one. */
   | {
       readonly kind: 'rows'
-      readonly databases: readonly LabCopyDatabase[]
       /** False: the server shows its login only a part, so there may be databases, tables or columns that are not here. */
       readonly everyDatabase: boolean
     }

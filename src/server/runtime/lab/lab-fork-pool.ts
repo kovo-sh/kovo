@@ -416,7 +416,7 @@ export class LabForkPool<
     const run: ReadyRun<S, K, F> = {
       ...{ kind: 'ready', life, origin, started: universe },
       ...{ supply: new Map(), waiters: [], work: new Set(), failures: [] },
-      ...{ attesting: null, fastestBootMs: new Map(), arrivals: [], delivered: 0 },
+      ...{ attesting: null, finishedBootMs: new Map(), arrivals: [], delivered: 0 },
       ...{ arm: { kind: 'unarmed' }, gate: { kind: 'open' } },
       changed: Promise.withResolvers(),
     }
@@ -577,23 +577,30 @@ export class LabForkPool<
     const { life } = run
     if (!this.#holds(runId, life)) return { kind: 'refused', refusal: life.ended }
     const bound = AbortSignal.any([signal, life.lifetime.signal])
+    const timed = async <T>(check: () => Promise<T>) => {
+      const startedAt = this.#engine.now()
+      const value = await check()
+      return { value, ms: this.#engine.now() - startedAt }
+    }
     // Both settle before anyone may close the fork they read.
     const [admission, vitality] = await Promise.allSettled([
-      lease.readmit(bound),
-      lease.vitality(bound),
+      timed(() => lease.readmit(bound)),
+      timed(() => lease.vitality(bound)),
     ])
     if (admission.status === 'rejected') throw admission.reason
     if (vitality.status === 'rejected') throw vitality.reason
     if (!this.#holds(runId, life)) return { kind: 'refused', refusal: life.ended }
-    if (admission.value.kind === 'unavailable') return { kind: 'refused', refusal: admission.value }
-    if (vitality.value.kind === 'dead') return vitality.value
+    const { value: admitted, ms: readmitMs } = admission.value
+    const { value: vital, ms: vitalityMs } = vitality.value
+    if (admitted.kind === 'unavailable') return { kind: 'refused', refusal: admitted }
+    if (vital.kind === 'dead') return vital
     const { universe, lifetime } = lease
     const { forkId } = universe
     run.supply.set(id, { kind: 'active', key, grade, lease })
     handoverAlive.publish({ runId, forkId })
     const fork: PooledFork<F> = {
       ...universe,
-      servedFrom,
+      ...{ servedFrom, vitalityMs, readmitMs },
       lifetime,
       dispose: async () =>
         throwAll(

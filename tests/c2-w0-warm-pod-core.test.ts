@@ -56,7 +56,7 @@ test('measured RSS sizes standby depth instead of the cgroup limit, and falls ba
 
   const ledger = new LabForkRssLedger(() => {})
   const none = { kind: 'none' } as const
-  const demand = { armed: true, waiting: 0, activeNonIdle: 3, arrivalsInFastestBootWindow: 0 }
+  const demand = { armed: true, waiting: 0, arrivalsInSlowBootWindow: 2 }
   const host = { hostAvailableBytes: 16 * GIB, hostCpus: 8, forkCpus: 1 }
   const load = { ...demand, stocked: 0, launching: 0, ...host }
   const estimate = ledger.forkMemoryBytes('run-1', 'independent_boot', 4 * GIB)

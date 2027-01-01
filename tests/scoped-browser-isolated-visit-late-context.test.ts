@@ -7,14 +7,14 @@
  */
 import assert from 'node:assert/strict'
 import { connect } from 'node:net'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const TARGET = 'https://target.example'
 
@@ -87,14 +87,9 @@ async function portAcceptsConnections(port: number): Promise<boolean> {
   })
 }
 
-const GRANT = {
-  canRead: (origin: string) => origin === TARGET,
-  audit: () => undefined,
-  allowLocalLab: false,
-  tier: 3,
-} as Grant
+const GRANT = (t: TestContext) => realGrant(t, { environment: 'public', origins: [TARGET] }).grant
 
-async function visitAbortedAt(lateAt: 'context' | 'page'): Promise<Ledger> {
+async function visitAbortedAt(t: TestContext, lateAt: 'context' | 'page'): Promise<Ledger> {
   const ledger: Ledger = {
     proxyPorts: [],
     contextsOpened: 0,
@@ -111,7 +106,7 @@ async function visitAbortedAt(lateAt: 'context' | 'page'): Promise<Ledger> {
     await assert.rejects(
       scoped.visitPage(
         { requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
-        GRANT,
+        GRANT(t),
         controller.signal,
       ),
       /visit aborted/,
@@ -133,16 +128,16 @@ async function assertProxyReleased(ledger: Ledger): Promise<void> {
 }
 
 describe('runIsolatedVisit: a resource that arrives after the abort is closed (ad41959a0)', () => {
-  test('a late context is closed exactly once and the loopback proxy is released', async () => {
-    const ledger = await visitAbortedAt('context')
+  test('a late context is closed exactly once and the loopback proxy is released', async t => {
+    const ledger = await visitAbortedAt(t, 'context')
     assert.equal(ledger.contextsOpened, 1)
     assert.equal(ledger.contextsClosed, 1, 'the late context is closed exactly once')
     assert.equal(ledger.pagesOpened, 0, 'an aborted visit never opens a page')
     await assertProxyReleased(ledger)
   })
 
-  test('a late page is closed exactly once, with its context and the proxy', async () => {
-    const ledger = await visitAbortedAt('page')
+  test('a late page is closed exactly once, with its context and the proxy', async t => {
+    const ledger = await visitAbortedAt(t, 'page')
     assert.equal(ledger.pagesOpened, 1)
     assert.equal(ledger.pagesClosed, 1, 'the late page is closed exactly once')
     assert.equal(ledger.contextsClosed, 1, 'the context is closed exactly once')

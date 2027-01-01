@@ -27,7 +27,11 @@ import { headerCI } from './header-read.ts'
 import { decodeHtmlCharRefs } from './html-char-refs.ts'
 import { setCookiePairs } from './html-wire-codec.ts'
 import { isStateChangingMethod } from './method-semantics.ts'
-import { authSinkPathKind, isAuthRedirectTarget } from './next-flight.ts'
+import {
+  classifyWriteRedirect,
+  MountedAuthSinkMatcher,
+  type SignInMountReader,
+} from './prg-write-redirect.ts'
 import { CANONICAL_UNIVERSE } from '../ids/exchange-universe.ts'
 import { isContainer, walkJson } from '../json/json-walk.ts'
 import { decodeUrlValue, holdsPlaceholder } from '../redact/redact-export.ts'
@@ -64,8 +68,8 @@ export interface CredentialWireLog<F extends CredentialWireFact> {
   readonly known: readonly string[]
 }
 
-/** Each write's first link, once: the ones the exchanges recorded since the last call show. */
-export type CredentialLinkReader = () => readonly CredentialLink[]
+/** Each write's first link, once: the ones the exchanges recorded since the last call show, given the mounts seen by then. */
+export type CredentialLinkReader = (mountsOn: SignInMountReader) => readonly CredentialLink[]
 
 interface Writer {
   readonly exchangeId: string
@@ -165,25 +169,31 @@ const locationOf = ({ responseHeaders }: CredentialWireFact): string =>
   headerCI(responseHeaders, 'location')
 
 /** Whether the app carried the write out: it served it, or sent the browser on (`302` / `303`) to no sign-in page. */
-function isActedWrite(fact: CredentialWireFact, isServedFact: boolean): boolean {
+function isActedWrite(
+  fact: CredentialWireFact,
+  isServedFact: boolean,
+  mountsOn: SignInMountReader,
+): boolean {
   if (!isStateChangingMethod(fact.method) || fact.operation.isReadOperation) return false
   if (isServedFact) return true
-  const to = locationOf(fact)
-  return (
-    (fact.status === 302 || fact.status === 303) &&
-    to !== '' &&
-    !isAuthRedirectTarget(to, fact.origin)
-  )
+  const { status, origin } = fact
+  const target = { kind: 'location', location: locationOf(fact), origin } as const
+  return classifyWriteRedirect({ status, target }, mountsOn(origin)).kind === 'prg_write'
 }
 
 /** Whether the answer handed over a credential: a refusal does not, nor a bounce to the sign-in form that sets a cookie. */
-function hasIssuedCredential(fact: CredentialWireFact, isServedFact: boolean): boolean {
+function hasIssuedCredential(
+  fact: CredentialWireFact,
+  isServedFact: boolean,
+  mountsOn: SignInMountReader,
+): boolean {
   const { method, status, responseHeaders: headers, rawResponseBody } = fact
   if (status === null) return false
   if (!isServedFact) {
     const to = URL.parse(locationOf(fact), urlOf(fact) ?? fact.origin)
     if (!isRedirect(status) || locationOf(fact) === '' || to === null) return false
-    if (authSinkPathKind(to.pathname) === 'login_challenge') return false
+    const onOrigin = to.origin === fact.origin ? mountsOn(fact.origin) : []
+    if (new MountedAuthSinkMatcher(onOrigin).kindOf(to.pathname) === 'login_challenge') return false
   }
   const answer = { method, status, headers, body: rawResponseBody ?? '', undatedAtMs: Date.now() }
   return responseCredentialIssuance(answer) !== 'none'
@@ -221,7 +231,7 @@ export function credentialLinkReader<F extends CredentialWireFact>(
   const linked = new Set<string>()
   const folded = new Set<string>()
 
-  const fold = (fact: Readonly<F>): readonly CredentialLink[] => {
+  const fold = (fact: Readonly<F>, mountsOn: SignInMountReader): readonly CredentialLink[] => {
     folded.add(fact.exchangeId)
     const { exchangeId, seq } = fact
     const { operationKey } = fact.operation
@@ -240,7 +250,7 @@ export function credentialLinkReader<F extends CredentialWireFact>(
     const isServedFact = isServed(fact, request)
     const links: CredentialLink[] = []
 
-    if (universe.kind !== 'unattested' && hasIssuedCredential(fact, isServedFact)) {
+    if (universe.kind !== 'unattested' && hasIssuedCredential(fact, isServedFact, mountsOn)) {
       const sentAfter = log.sentAfterSeq(fact)
       for (const digest of sent) {
         const writer = here.writers.get(digest)
@@ -250,7 +260,7 @@ export function credentialLinkReader<F extends CredentialWireFact>(
         links.push({ writeExchangeId: writer.exchangeId, issuingExchangeId: exchangeId })
       }
     }
-    if (universe.kind !== 'unattested' && isActedWrite(fact, isServedFact)) {
+    if (universe.kind !== 'unattested' && isActedWrite(fact, isServedFact, mountsOn)) {
       const isFresh = (digest: string): boolean =>
         [here, live].every(({ seen, bodies }) => {
           const by = seen.get(digest)
@@ -275,11 +285,11 @@ export function credentialLinkReader<F extends CredentialWireFact>(
     return links
   }
 
-  return () =>
+  return mountsOn =>
     log.size() === folded.size
       ? []
       : log
           .ordered()
           .filter(fact => !folded.has(fact.exchangeId))
-          .flatMap(fold)
+          .flatMap(fact => fold(fact, mountsOn))
 }

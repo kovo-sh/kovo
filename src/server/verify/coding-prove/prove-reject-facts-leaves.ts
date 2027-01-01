@@ -130,6 +130,8 @@ export function rejectFactsWithLeaves(
       }
     case 'unborn_address_gap':
       return { ...facts, probePath: leaf(facts.probePath) }
+    case 'unlisted_hop_reject':
+      return { ...facts, hops: facts.hops.map(h => ({ ...h, path: leaf(h.path) })) }
     case 'grant_window_intruder':
       return { ...facts, intruders: facts.intruders.map(i => ({ ...i, path: leaf(i.path) })) }
     case 'canary_echo_exchanges':
@@ -139,6 +141,7 @@ export function rejectFactsWithLeaves(
     case 'policy_effect_sealed':
     case 'math_challenge_gap':
     case 'probe_silence':
+    case 'twin_hydration_unsettled':
     case 'tenancy_topology_gap':
     case 'grant_veto':
     case 'role_slot_gap':

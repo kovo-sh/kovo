@@ -61,16 +61,18 @@ export function routeSurface(runData) {
 }
 
 /**
- * @typedef {{ kind: 'used', copies: number, refusals: string[] } | { kind: 'refused', refusals: string[] } | { kind: 'not_asked' }
+ * @typedef {{ kind: 'used', copies: number, refusals: string[] } | { kind: 'lost', copies: number, reason: string, refusals: string[] } | { kind: 'refused', refusals: string[] } | { kind: 'not_asked' }
  *   | { kind: 'not_offered' } | { kind: 'not_recorded' }} LabCopies what the run got of private copies of its lab
  *   (`src/server/app/rpc/run-lab-copies.ts`). `not_recorded`: an older server, which does not say
  */
 
 /** @param {any} runData @returns {LabCopies} */
 function labCopiesOf(runData) {
-  const { kind, copies, refusals } = runData?.labCopies ?? {}
+  const { kind, copies, reason, refusals } = runData?.labCopies ?? {}
   // One line in the report: a reason never opens a line of its own.
-  const reasons = Array.isArray(refusals) ? refusals.map(reason => String(reason).replace(/\s+/g, ' ')) : []
+  const inLine = (/** @type {unknown} */ text) => String(text).replace(/\s+/g, ' ')
+  const reasons = Array.isArray(refusals) ? refusals.map(inLine) : []
+  if (kind === 'lost' && Number.isSafeInteger(copies) && copies > 0) return { kind, copies, reason: inLine(reason), refusals: reasons }
   if (kind === 'used' && Number.isSafeInteger(copies) && copies > 0) return { kind, copies, refusals: reasons }
   if (kind === 'refused' && reasons.length > 0) return { kind, refusals: reasons }
   return kind === 'not_asked' || kind === 'not_offered' ? { kind } : { kind: 'not_recorded' }
@@ -89,6 +91,12 @@ function copyLines(copies, gaps) {
     case 'used': {
       const some = copies.refusals.length === 0 ? '' : ` More could not be had at times.${because(copies.refusals)}`
       return [`Private copies: this scan used ${copies.copies} of the lab, so what it did there did not touch the lab itself.${some}`]
+    }
+    case 'lost': {
+      const some = copies.refusals.length === 0 ? '' : ` Before that, more could not be had at times.${because(copies.refusals)}`
+      const used = `this scan used ${copies.copies} of the lab, and what it did there did not touch the lab itself`
+      const later = `Later tests ran on the lab itself. ${copies.reason}. There the scan proved a change to its data only when the app showed it`
+      return [`Private copies: ${used}. ${later}.${some}`]
     }
     case 'refused':
       return [`Private copies: this scan had none of the lab.${because(copies.refusals)} ${ON_THE_LAB}`]
@@ -199,7 +207,7 @@ const isLabOf = ({ home, nowMs }, repo, projectId) =>
 function leftOut(input, repo, projectId, copies) {
   // `--repo` can name the folder of an app that was tested somewhere else.
   if (!isLabOf(input, repo, projectId)) return { kind: 'listed', services: [], database: null, isLab: false }
-  const saysItself = ['used', 'refused', 'not_asked'].includes(copies.kind)
+  const saysItself = ['used', 'lost', 'refused', 'not_asked'].includes(copies.kind)
   const more = {
     database: saysItself ? null : databaseGap(readLabRecord(input.home, labProjectName(repo))?.database),
     isLab: true,

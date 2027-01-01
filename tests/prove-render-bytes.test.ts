@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_SHELL_INLINE_BYTES } from '../src/server/core/budgets/run-safety-budgets-shell.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -24,9 +24,9 @@ import { renderProveRun } from '../src/server/engine/coding-swarm/kovo-run-rende
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { WorkerSession } from '../src/server/engine/coding-swarm/worker-checkpoint.ts'
-import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -166,17 +166,11 @@ describe('(2) a typed witness family renders as its raw fact, never an error car
   })
 })
 
-function session() {
+async function session(t: TestContext) {
+  const { rt } = await realSwarmRuntime(t)
   const scratchDir = mkdtempSync(join(tmpdir(), 'kovo-recipe-cards-'))
   dirs.push(scratchDir)
   const count = (): void => {}
-  const rt = {
-    transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: { recordCounter: count, spendUsd: () => 0, elapsedSec: () => 0 },
-    surface: { read: () => null },
-    vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
-  } as unknown as MinimalSwarmRuntime
   return new WorkerSession({
     o: {
       rt,
@@ -201,8 +195,8 @@ function session() {
 }
 
 describe('(3) recipe cards reset with the conversation', () => {
-  it('a checkpoint reset starts a fresh recipe set; the repeat counter survives', async () => {
-    const s = session()
+  it('a checkpoint reset starts a fresh recipe set; the repeat counter survives', async t => {
+    const s = await session(t)
     await s.open()
     const before = s.recipeCards
     await s.checkpointAndReset('context_overflow')

@@ -352,7 +352,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           servedLeadRowsOf(
             open,
             seq => sourceRoutes.isAnchoredLead(seq),
-            () => srt.surfaceLedger.snapshot().operations,
+            () => srt.surfaceLedger.snapshot(),
           ),
         routeCoverage: () => rounds.routeCoverage(),
         spendUsd: () => srt.telemetry.spendUsd(),

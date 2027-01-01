@@ -51,6 +51,29 @@ function answerText(answer: UnusableTwinAnswer): string {
   }
 }
 
+/** The seam's code of a request Kovo's own broker refused, so the target never saw it. */
+const BROKER_REFUSED = 'BROKER_DENIED'
+
+/** Why the claim is unjudged, and what may change that. */
+function unjudgedHint(probeExchangeId: string, answer: UnusableTwinAnswer): string {
+  const got = answerText(answer)
+  if (answer.kind === 'no_response' && answer.reason === `start_page_${BROKER_REFUSED}`)
+    return (
+      `Kovo's own broker refused the guest start-page check (${got}): the host could not open a page where a visitor without ` +
+      `an account may get a cookie, and the target was never asked. The probed read ${probeExchangeId} may be open to any ` +
+      `guest, so the claim is unjudged`
+    )
+  if (answer.kind === 'no_response' && answer.reason === BROKER_REFUSED)
+    return (
+      `Kovo's own broker refused to re-send the probed read ${probeExchangeId} as a visitor without an account (${got}), and ` +
+      `the target was never asked: the page may be open to anybody, so the claim is unjudged`
+    )
+  return (
+    `the host re-sent the probed read ${probeExchangeId} as a visitor without an account and got no usable answer ` +
+    `(${got}), so the page may be open to anybody: the claim is unjudged, prove it again once the target answers`
+  )
+}
+
 /** Report, once per round, each page whose made-up read decided whether the claim could be judged. */
 function reportMadeUpTwins({ core, state, input }: ProjectorSettlementContext): void {
   const { madeUpTwins, reportedTwins } = state.choreography
@@ -82,9 +105,7 @@ function unobservedMadeUpTwinRejection(
   reportMadeUpTwins(ctx)
   for (const twin of state.choreography.madeUpTwins.values()) {
     if (twin.kind === 'settled') continue
-    const hint =
-      `the host re-sent the probed read ${twin.probeExchangeId} as a visitor without an account and got no usable answer ` +
-      `(${answerText(twin.answer)}), so the page may be open to anybody: the claim is unjudged, prove it again once the target answers`
+    const hint = unjudgedHint(twin.probeExchangeId, twin.answer)
     return rejectedSettlement(inferPathTemplate(input, state), 'refuter_unsent', hint, input.oracle)
   }
   return null

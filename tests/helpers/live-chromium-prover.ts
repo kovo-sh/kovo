@@ -1,7 +1,7 @@
 /**
  * The whole `browser_exec` chain over a loopback app, for tests: real Chromium, the engine's own round custody over one
  * real `RequestBroker` and its origin barrier, the real prove host and the untouched kernel. Two users, alice and bob,
- * each with a session cookie. The run fact log is the `sealedProveRun` test fill of the broker WireTap.
+ * each with a session cookie (or the same session as a bearer token). The run fact log is the `sealedProveRun` test fill of the broker WireTap.
  */
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
@@ -42,11 +42,19 @@ export function userOf(cookie: string | undefined): (typeof USERS)[number] | 'an
   return USERS.find(u => cookies.includes(`sid=${sessionOf(u)}`)) ?? 'anonymous'
 }
 
-const personaOf = (user: string, origin: string) =>
+/** Who a request's bearer token names. */
+export const bearerOf = (authorization: string | undefined) =>
+  USERS.find(u => authorization === `Bearer ${sessionOf(u)}`) ?? 'anonymous'
+
+type SignIn = 'cookie' | 'bearer'
+
+const personaOf = (user: string, origin: string, signIn: SignIn) =>
   ({
     ...{ id: user, handle: user, roleLabel: 'member', tenantRef: 'org-a', canaryMarkers: [] },
-    ...{ originAllowlist: [origin], authKind: 'cookie', headerName: 'Cookie' },
-    secret: `sid=${sessionOf(user)}`,
+    originAllowlist: [origin],
+    ...(signIn === 'cookie'
+      ? { authKind: 'cookie', headerName: 'Cookie', secret: `sid=${sessionOf(user)}` }
+      : { authKind: 'bearer', headerName: null, secret: sessionOf(user) }),
   }) as unknown as ResolvedPersona
 
 export interface LiveProverApp {
@@ -54,6 +62,8 @@ export interface LiveProverApp {
   readonly origin: string
   /** Body of the last write the app took: what a page's own write is sealed with. */
   readonly lastWrittenBody: () => string | null
+  /** How both users sign in (absent: with their cookie). */
+  readonly signIn?: SignIn
 }
 
 /** Registers the file's `before` / `after` hooks: one browser and broker for every test. */
@@ -80,11 +90,16 @@ export function liveChromiumProver(scratchPrefix: `kovo-${string}-`) {
     rmSync(storeDir, { recursive: true, force: true })
   })
 
-  const hostFor = ({ runId, origin, lastWrittenBody }: LiveProverApp) => {
+  const hostFor = ({ runId, origin, lastWrittenBody, signIn = 'cookie' }: LiveProverApp) => {
     const run = sealedProveRun(async (persona, req) => {
       const res = await fetch(req.url, {
         method: req.method,
-        headers: { ...req.headers, cookie: `sid=${sessionOf(persona)}` } as HeadersInit,
+        headers: {
+          ...req.headers,
+          ...(signIn === 'cookie'
+            ? { cookie: `sid=${sessionOf(persona)}` }
+            : { authorization: `Bearer ${sessionOf(persona)}` }),
+        } as HeadersInit,
         ...(typeof req.body === 'string' ? { body: req.body } : {}),
         redirect: 'manual',
       })
@@ -93,7 +108,7 @@ export function liveChromiumProver(scratchPrefix: `kovo-${string}-`) {
     })
     const grant = makeLabGrant(origin, {
       ...{ tier: 3, maxRpsPerOrigin: 1_000 },
-      personas: new Map(USERS.map(user => [user, personaOf(user, origin)])),
+      personas: new Map(USERS.map(user => [user, personaOf(user, origin, signIn)])),
       isStateChangeApproved: () => ({ kind: 'approved' }),
       // The run whose origin barrier admits the round's page hops.
       scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [origin], runId },

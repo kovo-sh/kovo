@@ -233,7 +233,9 @@ const plainSegments = (path: string, nonce: string): string =>
     .join('/')
 
 /** The URL the probe opened as its clean control opens it: `plain` where the payload was, secrets redacted. */
-function plainUrlOf(probe: BrowserAttestationRecord): string {
+export function plainUrlOf(
+  probe: Pick<BrowserAttestationRecord, 'committedUrls' | 'attestationNonce'>,
+): string {
   const { committedUrls, attestationNonce: nonce } = probe
   if (!URL.canParse(committedUrls[0])) return '<same page>'
   const { origin, pathname, search, hash } = new URL(committedUrls[0])

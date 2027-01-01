@@ -92,19 +92,19 @@ function planePointersLine(mode: TargetMode): string {
   )
 }
 
-/** A black-box run has no source to audit: its workers pull their next operation from the board's open rows. */
-function openWorkLines(mode: TargetMode): string[] {
-  if (mode.kind !== 'blackbox') return []
+/** Every target mode works one frontier: a prover drains its related leads, then pulls its next operation from the open rows. */
+function openWorkLines(): string[] {
   return [
     'Open work: kovo-board open lists every row nobody else holds, one per line for rg. OP: an operation with an ' +
       'outstanding proof family (answering personas and statuses, coverage; single_persona_2xx: nobody else was served there ' +
       'in the same state, so replay the same request as another persona, and as the served persona on an object of another ' +
       'tenant, owner or higher role: a lower-ranked persona being refused never shows the served one is authorized), a ' +
-      'method its server declared that nobody sent, or an object path only GET ' +
+      'method its server declared that nobody sent, or a path only GET ' +
       "was sent to (stateChangingSent=none). kovo-board claim 'METHOD /path' takes a row for one session; a stopped " +
       "worker's rows reopen by themselves.",
     'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +
-      'out. Spawn into an idle slot for an independent area, and claim a row yourself before you work on it.',
+      'out. A prover settles the related open leads first; an auditor claims no row. Spawn into an idle slot for an ' +
+      'independent area, and claim a row yourself before you work on it.',
   ]
 }
 
@@ -131,7 +131,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
       'The host starts no worker on a lead: pass it to spawn_worker, or settle it yourself; ' +
       'to add facts for a running worker, message_worker it.',
-    ...openWorkLines(f.targetMode),
+    ...openWorkLines(),
     'Negative notes: a "dead" or "skip" note counts only for the exact fixtures / object instances it lists. It never ' +
       'rules out an unsent_mutating_ops row while another fixture or instance is untested; ask for the list in each brief.',
     'Worker briefs: give each worker one cohesive module or directory (not a bundle of several) and concrete starting ' +

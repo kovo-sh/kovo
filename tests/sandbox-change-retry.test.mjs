@@ -135,7 +135,7 @@ for (const direction of DIRECTIONS) {
       const h = await installing(t, from)
       // What a call that dies there leaves: no job any more, and nothing saved.
       const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), ...h.clock }
-      assert.equal(await discardJob(h.home, 'runtime', port), 'ended')
+      assert.equal(await discardJob(h.home, 'runtime', port, 'by the test'), 'ended')
       if (stopped) h.sandboxes.delete(from)
       assertChanged(h, await h.run(change(to)), direction)
     }

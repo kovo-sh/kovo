@@ -76,7 +76,7 @@ export class FakeCdpBrowserPage {
         ) as T,
       context: () => fake.cdpContext(),
     }
-    return page as PlaywrightPage
+    return page
   }
 
   /** What `page.context()` returns: a Playwright context's `newCDPSession(page)` (none when `absent`). */

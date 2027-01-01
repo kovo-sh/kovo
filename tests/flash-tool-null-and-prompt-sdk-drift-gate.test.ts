@@ -11,7 +11,7 @@
  *    the `/kovo-shared/docs` topic pages (`prove-sdk-docs.ts`) or the `/kovo-sdk` tree (`KOVO_SDK_DOCS`).
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 
 import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
@@ -43,6 +43,7 @@ import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { promptRuntimes } from './helpers/real-never-casts.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Check 1 — JSON null on optional tool arguments
@@ -224,21 +225,14 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
 // Check 2 — every kovo.<verb> a prompt recommends is declared in kovo.d.ts and has a /kovo-sdk usage example
 // ---------------------------------------------------------------------------------------------------------------
 
-const TARGET = 'http://app.test'
+const TARGET = 'http://127.0.0.1:9'
 const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
 
-function promptRuntime(repo: boolean) {
-  return {
-    repo: repo ? { root: '/repo', readFile: async () => '', listFiles: async () => [] } : null,
-    allowedOrigins: [TARGET],
-    personas: [
-      { id: 'owner', authenticated: true, tenant: 't1', role: null },
-      { id: 'outsider', authenticated: true, tenant: 't2', role: null },
-    ],
-    telemetry: { recordCounter: () => {} },
-    kernel: { listOracles: () => ['bola', 'tenancy_canary', 'query_differential'] },
-  }
-}
+const RUNTIMES = await promptRuntimes(after, TARGET, {
+  owner: { tenant: 't1', headers: { authorization: 'Bearer promptOwnerToken42' } },
+  outsider: { tenant: 't2', headers: { authorization: 'Bearer promptOutsiderToken42' } },
+})
+const promptRuntime = (repo: boolean) => (repo ? RUNTIMES.whitebox : RUNTIMES.blackbox)
 
 /** Every model-visible prompt surface of a coding-swarm run, rendered exactly as the sessions receive it. */
 function renderedPromptSurfaces(): Readonly<Record<string, string>> {
@@ -246,7 +240,7 @@ function renderedPromptSurfaces(): Readonly<Record<string, string>> {
   for (const repo of [true, false])
     for (const kind of SESSION_KINDS)
       out[`system:${kind}:repo=${repo}`] = buildWorkerSystemPrompt(
-        promptRuntime(repo) as never,
+        promptRuntime(repo),
         TARGET,
         kind,
       )

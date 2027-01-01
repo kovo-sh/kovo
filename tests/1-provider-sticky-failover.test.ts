@@ -6,13 +6,17 @@
  *   3. the review pacer behind the real strain feed, then the real run close with a two-provider pool.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, test, type TestContext } from 'node:test'
 import { prepareCalls, serverResponseSink, writeSseReply } from '../scripts/lib/synth-llm/wire.ts'
 import type { FaultPlan } from '../scripts/lib/synth-llm/types.ts'
+import { composeRun } from '../src/server/app/compose/compose-run.ts'
+import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RUN_SHARED_COOLDOWN_POLICY } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createStallCreditedRunTimeHorizon } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
 import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
@@ -33,6 +37,8 @@ import {
 } from '../src/server/verify/policy-corroboration/attorney-burst-pacer.ts'
 import { ACQUITS, closeScan, onPath, REVOKE, stripped } from './helpers/close-scan.ts'
 import { close, liveBinder, SHELL } from './helpers/post-loop-close.ts'
+import { brokerOver, NO_NETWORK } from './helpers/real-never-casts.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
@@ -165,10 +171,7 @@ test('live driver: after two cut streams the next pinned session goes straight t
   const send = async (branchId: string, turn: number): Promise<readonly string[]> => {
     const from = provider.requests.length
     const request: Option7TurnRequest = {
-      asset: {
-        ...{ assetId: 'asset', title: 'asset', score: 1 },
-        ...{ routes: [], invariants: [], signals: [] },
-      } as never,
+      asset: { assetId: 'asset' },
       ...{ branchId, turn, toolNames: ['bash'] },
       messages: [
         { role: 'system', content: 'Verify the operation.' },
@@ -194,12 +197,23 @@ test('live driver: after two cut streams the next pinned session goes straight t
 describe('the review pacer behind the run circuit', () => {
   function pass(t: TestContext) {
     const clock = { t: 1_000_000 }
-    const run = { id: `run_p68_${t.name}` }
-    t.after(() => disposeRunScope(run.id))
-    const session = { run, graph: { runtime: { monotonicNow: () => clock.t } } }
+    const { store, addRun } = realRunStore(close => t.after(close))
+    const id = randomUUID()
+    addRun(id)
+    t.after(() => disposeRunScope(id))
+    const run = store.run(id)
+    const runtime = { ...liveHostRuntime, monotonicNow: () => clock.t }
+    const graph = composeRun(
+      {
+        ...{ storage: store, ...brokerOver(store, NO_NETWORK, { runtime }) },
+        ...{ personaAuth: new PersonaAuthManager(), profiles: [], permitted: () => true },
+        ...{ signal: new AbortController().signal, maxDurationMs: 60_000 },
+      },
+      run,
+    )
     const pacer = createAttorneyBurstPacer({
       affordable: 16,
-      onProviderStrain: providerStrainOf(session as never),
+      onProviderStrain: providerStrainOf({ run, graph }),
       signal: new AbortController().signal,
     })
     t.after(() => pacer.dispose())
@@ -286,9 +300,7 @@ test('real close: a primary cut after the fallback served does not narrow the re
       server.close()
     })
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
-    profiles.push(
-      synthProfile({ baseUrlFor: () => baseUrl } as never, id, id, 100 - profiles.length),
-    )
+    profiles.push(synthProfile({ baseUrlFor: () => baseUrl }, id, id, 100 - profiles.length))
   }
   t.after(() => local[Symbol.dispose]())
   await close(s, liveBinder(profiles), { wallMs: 60_000 })

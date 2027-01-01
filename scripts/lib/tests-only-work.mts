@@ -9,6 +9,11 @@
  * the gate stands is the pool shard that is furthest behind: the work it was handed over its slots, plus the time it waited
  * (`clockMs`). So a machine that hangs cannot keep the pool waiting: the wait itself uses up the room. Else all share.
  *
+ * A machine another gate holds counts from the time that gate says it will be free (`coming`, tests-only-board.mts). Until
+ * then the pool shards take its part last (`left`): the slowest files it may run, as many as it can finish from that time
+ * on, with time for a second run of the longest. But they do not stand idle for it, unless the gate would end in time
+ * without it too: it may come late, or never.
+ *
  * A file a machine leaves open runs again on a pool node, and nobody hears of it before the machine's run ends. So it
  * gets files only while the rest of the queue takes longer than
  *   - the machine needs for these files, plus
@@ -35,6 +40,12 @@ export interface Machine {
   readonly heldMs: number
 }
 
+/** A machine another gate still holds, and in how long it is predicted to be free. */
+export interface Coming {
+  readonly slots: number
+  readonly inMs: number
+}
+
 /** The queue of a gate now. */
 export interface QueueNow {
   readonly queued: readonly (readonly string[])[]
@@ -42,6 +53,7 @@ export interface QueueNow {
   readonly pool: readonly { readonly slots: number; readonly clockMs: number }[]
   /** Every machine that takes work, one that asks now included. */
   readonly machines: readonly Machine[]
+  readonly coming: readonly Coming[]
   /** What the machines may run. */
   readonly may: (file: string) => boolean
   readonly msOf: MsOf
@@ -61,11 +73,39 @@ export type PoolTurn =
 export interface QueueJudgment {
   /** The pool shards leave the files that pay on a machine to the machines. */
   readonly leaves: boolean
+  /** The files the pool shards take last, or not at all when it `leaves` them. */
+  readonly left: ReadonlySet<string>
+  /** How long the queue has work for the machines that take it, once they are done with what they run. */
+  readonly lastsMs: number
   /** Whether `files`, all of them queued and allowed there, pay on `machine`. */
   pays(machine: Machine, files: readonly string[]): boolean
-  /** The machines may run the file, and it pays on one of them. */
-  theirs(file: string): boolean
   poolTurn(): PoolTurn
+}
+
+/**
+ * The part of `order` (slowest first) that the machines can finish by `untilMs`, the longest twice. None of a file they
+ * would decline when they come, for the rest is too short for its second run (`QueueJudgment.pays`).
+ */
+function partInTime(
+  order: readonly { readonly f: string; readonly ms: number }[],
+  machines: readonly { readonly slots: number; readonly fromMs: number }[],
+  untilMs: number,
+): string[] {
+  const sum = sumOf(order.map(o => o.ms))
+  const slots = sumOf(machines.map(m => m.slots))
+  const from = order.findIndex(
+    o => (sum - o.ms) / slots > 2 * o.ms && machines.some(m => m.fromMs + 2 * o.ms <= untilMs),
+  )
+  if (from < 0) return []
+  const second = order[from].ms
+  let roomMs = sumOf(machines.map(m => m.slots * Math.max(0, untilMs - second - m.fromMs)))
+  const part: string[] = []
+  for (const { f, ms } of order.slice(from)) {
+    if (ms > roomMs) continue
+    roomMs -= ms
+    part.push(f)
+  }
+  return part
 }
 
 /** Where the gate stands: its pool shard that is furthest behind. */
@@ -116,21 +156,40 @@ export function judgeQueue(q: QueueNow): QueueJudgment {
       wallMs(sumOf(ifLeft.map(o => o.ms)), ifLeft[0]?.ms ?? 0, machineSlots) +
       (ifLeft[0]?.ms ?? 0) <=
       q.leaveUntilMs
-  const paying = new Set((leaves ? ifLeft : payingWhen(false)).map(o => o.f))
+  const paying = leaves ? ifLeft : payingWhen(false)
+  const clockMs = gateClockMs(q.pool)
+  const part = () =>
+    q.leaveUntilMs === null || q.pool.length === 0 || q.coming.length === 0
+      ? []
+      : partInTime(
+          allowed.order,
+          [
+            ...q.machines.map(m => ({ slots: m.slots, fromMs: clockMs })),
+            ...q.coming.map(c => ({ slots: c.slots, fromMs: clockMs + c.inMs })),
+          ],
+          q.leaveUntilMs,
+        )
+  const left = new Set(leaves ? paying.map(o => o.f) : part())
+  /** The pool shards alone would still end in time: until then they can wait for a machine that may never come. */
+  const spare = () =>
+    sumOf(q.pool.map(p => p.slots * p.clockMs)) + all.sum <= (q.leaveUntilMs ?? 0) * poolSlots
+  const theirMs = leaves ? sumOf(paying.map(o => o.ms)) : all.sum
   return {
     leaves,
+    left,
+    lastsMs: paying.length === 0 ? 0 : theirMs / (leaves ? machineSlots : poolSlots + machineSlots),
     pays: paysWhen(leaves),
-    theirs: f => paying.has(f),
     poolTurn() {
-      if (q.leaveUntilMs === null || q.pool.length === 0 || q.machines.length === 0)
-        return { kind: 'next' }
+      const nobody = q.machines.length + q.coming.length === 0
+      if (q.leaveUntilMs === null || q.pool.length === 0 || nobody) return { kind: 'next' }
       const firstOf = (own: (f: string) => boolean) =>
         (q.queued.find(b => b.some(own)) ?? []).filter(own)
       const kept = firstOf(f => !q.may(f))
       if (kept.length > 0) return { kind: 'these', files: kept }
-      if (!leaves) return { kind: 'next' }
-      const declined = firstOf(f => !paying.has(f))
-      return declined.length > 0 ? { kind: 'these', files: declined } : { kind: 'wait' }
+      if (left.size === 0) return { kind: 'next' }
+      const declined = firstOf(f => !left.has(f))
+      if (declined.length > 0) return { kind: 'these', files: declined }
+      return leaves || spare() ? { kind: 'wait' } : { kind: 'next' }
     },
   }
 }

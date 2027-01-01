@@ -70,7 +70,7 @@ import {
   showsMint,
 } from './probe-only-mints.ts'
 import { pathSegmentsOf } from './referent-names.ts'
-import { surelyBefore } from './state-pollution.ts'
+import { surelyBefore } from './recorded-window.ts'
 import { sentIdTieOf, type ObjectTie } from './wire-prior-run.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {

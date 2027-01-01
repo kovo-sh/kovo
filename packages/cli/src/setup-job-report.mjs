@@ -98,12 +98,10 @@ export function jobTurn(step, poll) {
 }
 
 /**
- * What a job is for, by its name. @param {string} home @param {string} name
- * @returns {{ step: JobStep, repo: string | null, isBoot: boolean } | null} null: it has no record; `isBoot`: `kovo lab boot` reads its end
+ * What a job is for. @param {import('./setup-jobs.mjs').JobTask} task
+ * @returns {{ step: JobStep, repo: string | null, isBoot: boolean }} `isBoot`: `kovo lab boot` reads its end
  */
-export function jobAim(home, name) {
-  const task = readJob(home, name)?.task
-  if (task === undefined) return null
+export function jobAim(task) {
   if (task.kind === 'start' || task.kind === 'runtime') return { step: task.kind, repo: null, isBoot: false }
   return { step: 'lab_boot', repo: task.repo, isBoot: task.kind === 'lab_boot' }
 }
@@ -185,10 +183,9 @@ function withLastLabStart(home, state) {
 
 /** "building web (step 3 of 7)" @param {JobProgress} progress */
 export function progressText(progress) {
-  if (progress.step < 1) return `${progress.label}`
-  return progress.total === null
-    ? `${progress.label} (step ${progress.step})`
-    : `${progress.label} (step ${progress.step} of ${progress.total})`
+  const of = progress.total === null ? '' : ` of ${progress.total}`
+  const stage = progress.step < 1 ? progress.label : `${progress.label} (step ${progress.step}${of})`
+  return 'database' in progress ? `${stage}; ${progress.database}` : stage
 }
 
 /** The background job of setup step `step`; null when it has none. @param {SetupState} state @param {string} step */
@@ -251,7 +248,7 @@ export function dropShownFailures(home, state, now) {
  * (e.g. after a reboot) is `crashed`, never `running`, so an agent polling status is sent back to `kovo setup`.
  * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} step @param {number} now
  * @returns {{ kind: 'running', message: string, job: ReturnType<typeof runningJobData> }
- *   | { kind: 'crashed', message: string, job: { kind: 'crashed' } } | null}
+ *   | { kind: 'crashed', message: string, reason: string, job: { kind: 'crashed' } } | null} `reason`: without the command of `message`
  */
 export function stepJobStatus(home, state, step, now) {
   const name = stepJobName(state, step)
@@ -261,7 +258,7 @@ export function stepJobStatus(home, state, step, now) {
   if (poll.kind === 'crashed') {
     const message = `${poll.reason} Run \`${SETUP_AGAIN}\` to continue setup.`
     // Why is in the message; an answer says each fact once.
-    return { kind: 'crashed', message, job: { kind: 'crashed' } }
+    return { kind: 'crashed', message, reason: poll.reason, job: { kind: 'crashed' } }
   }
   const job = runningJobData(poll)
   if (turn.kind === 'working' && turn.onUser) return { kind: 'running', message: `${turn.what}. ${UAC_THEN}`, job }
@@ -340,9 +337,14 @@ export function workNow(home, state, run, at) {
   return { kind: job.kind, message, data: { complete: false, job: job.job, next: { kind: 'running', step, command } } }
 }
 
-/** An amount as an agent reads it, with the percentage. @param {JobProgress} progress */
-const reportedProgress = progress =>
-  'amount' in progress ? { ...progress, amount: { ...progress.amount, percent: percentOf(progress.amount) } } : progress
+/**
+ * An amount as an agent reads it, with the percentage. The work on the database is in the message ({@link progressText}), and an answer
+ * says each fact once. @param {JobProgress} progress
+ */
+function reportedProgress(progress) {
+  if ('database' in progress) return { label: progress.label, step: progress.step, total: progress.total }
+  return 'amount' in progress ? { ...progress, amount: { ...progress.amount, percent: percentOf(progress.amount) } } : progress
+}
 
 /** The `job` envelope data of a job still running. @param {Extract<JobPoll, { kind: 'running' }>} poll */
 export const runningJobData = poll => ({

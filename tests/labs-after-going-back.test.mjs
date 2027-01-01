@@ -126,7 +126,9 @@ function readyForOlder(pc, said) {
 function namesHeld(pc, message) {
   for (const repo of [pc.desk, pc.swapped.repo]) {
     assert.match(message, new RegExp(`The lab of ${repo} stays off, because Kovo cannot tell`))
-    assert.ok(message.includes(`\`kovo lab boot --repo ${repo} --json\``), message)
+    // Kovo knows that the folder of the second is another one, so a boot of that asks nothing.
+    const boot = repo === pc.desk ? sameApp(repo) : `kovo lab boot --repo ${repo} --json`
+    assert.ok(message.includes(`\`${boot}\``), message)
   }
   for (const repo of [pc.shop, pc.rest.repo]) assert.ok(!message.includes(repo), message)
   assert.doesNotMatch(message, /lab down/)
@@ -488,6 +490,7 @@ for (const system of ['macOS', 'Windows'])
     const gone = await back(pc)
     assert.equal(gone.envelope.status, 'ok', gone.said)
     assert.match(gone.envelope.data.message, new RegExp(`The lab of ${pc.desk} stays off`))
+    assert.ok(gone.envelope.data.message.includes(`\`${sameApp(pc.desk)}\``), gone.said)
     assert.deepEqual(stands(pc, pc.deskProject), HELD)
   })
 

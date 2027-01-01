@@ -23,9 +23,9 @@ const PROVER_LINE = workerDutyLine('prover', 'black_box')
 const STEP_B = PROVER_LINE.slice(PROVER_LINE.indexOf('Step B,'))
 const ORIGIN = 'http://127.0.0.1:9'
 const POST_READBACK =
-  'When the readback of a mutation is a REST POST with a body (a search or query endpoint), send that exact request as ' +
-  'the same actor twice before the write, one after the other, and once after it, so the host sees a delta the request ' +
-  'itself neither caused nor sent. '
+  'For the readback of a mutation (a GET, or a REST POST with a body such as a search or query), send that exact request ' +
+  'as the same actor twice before the write, one after the other, and once after it, with no other write in between, so ' +
+  'the host sees a delta the request itself neither caused nor sent, even when the write sends no value the readback shows. '
 
 /** Asserts every phrase occurs in `text`, each one after the previous. */
 function assertInOrder(text: string, phrases: readonly string[]): void {
@@ -62,7 +62,7 @@ test('the brief agrees with the shared script API: same slots, host-sent anonymo
   assert.match(STEP_B, /The host sends the anonymous control itself/)
 })
 
-test('Step B asks for two ordered baselines and one repeat when the readback is a REST POST', () => {
+test('Step B asks for two ordered baselines and one repeat for every mutation readback, a REST POST included', () => {
   // The kernel refuses a single before/after pair (`composite-post-body-owner-read-readback.test.ts`).
   assert.ok(STEP_B.includes(POST_READBACK))
   assert.equal(PROVER_LINE.split(POST_READBACK).length, 2)

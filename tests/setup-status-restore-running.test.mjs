@@ -12,6 +12,8 @@ import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { imageDiskFull } from '../packages/cli/src/full-disk.mjs'
 import { cmdSetupStatus } from '../packages/cli/src/setup-status.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
+import { followWork } from '../packages/cli/src/server-refusal.mjs'
+import { waitForHealth } from '../packages/cli/src/stack.mjs'
 import { unhealthyError } from '../packages/cli/src/stack-back.mjs'
 import { resolveStackConfig } from '../packages/cli/src/stack-engine.mjs'
 import { writeState } from '../packages/cli/src/stack-files.mjs'
@@ -276,10 +278,39 @@ test('status names the update whose server refused to start, why, and what goes 
   )
 })
 
+test('right after a power cut in an update, status says that it is unfinished and what goes on with it', async t => {
+  const h = await finishedSetup(t)
+  Object.assign(h.world, { kovo: false, lab: 'down' })
+  const progress = { label: 'starting the Kovo server', step: 3, total: 3 }
+  const cut = { kind: 'running', pid: deadPid(), progress }
+  const before = { from: 7, byForm: {} }
+  const old = { kind: 'labeled', revision: null, version: 'v0.0.1' }
+  const states = [
+    [{ formerServers: before }, /^An update of Kovo is not finished[:.]/],
+    [
+      { formerServers: { ...before, from: null }, tag: 'v0.0.1', server: { running: old } },
+      /^An update of Kovo is not finished: its server is still v0\.0\.1/,
+    ],
+  ]
+  for (const [state, says] of states) {
+    writeState(h.home, state)
+    for (const isJob of [false, true]) {
+      if (isJob) h.publish('start', { ...cut, startedAt: Date.now() + 1 })
+      const { data, stdout } = await h.status()
+      assert.match(data.message, says, stdout)
+      assert.ok(data.message.includes(`\`${SETUP}\` goes on with it.`), stdout)
+      assert.equal(/stopped before it finished/.test(data.message), isJob)
+      assert.deepEqual(data.next, { kind: 'run', step: 'start', command: SETUP })
+    }
+    h.publish('start', { kind: 'finished', result: { kind: 'ready', origin: '', note: null } })
+  }
+})
+
 test('setup and status tell an update that is still at work on the database from one whose server was stopped', async t => {
   const h = await finishedSetup(t)
   Object.assign(h.world, { kovo: false, lab: 'down' })
   writeState(h.home, { formerServers: { from: 7, byForm: {} } })
+  let onWait = async () => {}
   const server = {
     isOn: true,
     log: '{"code":"DATABASE_CHANGE","stage":"change","step":2,"of":3}\n',
@@ -288,20 +319,27 @@ test('setup and status tell an update that is still at work on the database from
     const ok = (stdout, stderr = '') => ({ code: 0, stdout, stderr })
     if (args.includes('{{json .State}}'))
       return ok(`{"Running":${server.isOn},"Restarting":false,"StartedAt":"2026-12-31T00:00:00Z"}`)
+    if (args.includes('{{json .RestartCount}}')) return ok('0\n')
     if (args.includes('logs')) return ok('', server.log)
     if (args.includes('stop')) server.isOn = false
     if (args.at(-1) === 'look') return ok('{"kind":"database","form":8,"copy":null,"refusal":null}')
     return ok('')
   }
   h.setup.startStack = async ctx => {
-    const on = { ...ctx, stackRuntime: h.readyRuntime, runner }
-    throw await unhealthyError(
-      on,
-      resolveStackConfig(on, h.home),
-      { json: true },
-      'Too late',
-      'Look.',
-    )
+    let waited = 0
+    const on = {
+      ...{ ...ctx, stackRuntime: h.readyRuntime, runner },
+      pollMs: 1_000,
+      ...{ now: () => Date.now() + waited, request: async () => assert.fail('no server') },
+      sleep: async ms => {
+        waited += ms
+        await onWait(waited)
+      },
+    }
+    const config = resolveStackConfig(on, h.home)
+    const work = followWork(on, config, { json: true })
+    await waitForHealth(on, config, 180, async () => null, work)
+    throw await unhealthyError(on, config, 'up', { json: true }, 'Too late', 'Look.')
   }
   const status = async () => {
     let stdout = ''
@@ -312,19 +350,29 @@ test('setup and status tell an update that is still at work on the database from
     return JSON.parse(stdout)
   }
 
-  const waits = (await h.runSetup()).envelope
-  assert.equal(waits.status, 'error')
-  const said = JSON.stringify(waits)
-  assert.match(said, /still at work on Kovo's database, and it is at step 2 of 3 of the change/)
-  assert.match(said, /Run the same command again: it goes on waiting/)
-  assert.doesNotMatch(said, /--back|go back/)
+  const atWork = /still at work on Kovo's database, and it is at step 2 of 3 of the change/
+  // A call of `kovo up` has ended, and the server goes on.
+  const between = (await status()).data.message
+  assert.match(between, atWork)
   assert.match(
-    (await status()).data.message,
-    /^An update of Kovo is not finished: .* at step 2 of 3 of the change\. `kovo setup --json` goes on waiting for it\./,
+    between,
+    /^An update of Kovo is not finished: .* `kovo setup --json` goes on waiting/,
   )
 
-  server.log = ''
+  // The job of setup waits, also longer than the usual time, and every answer meanwhile says for what.
+  const meanwhile = []
+  onWait = async waited => {
+    if (waited !== 200_000) return
+    meanwhile.push(await status(), (await h.runSetup()).envelope)
+    server.log = ''
+  }
   const failed = JSON.stringify((await h.runSetup()).envelope)
+  assert.equal(meanwhile.length, 2, failed)
+  for (const { status: how, exitCode, data } of meanwhile) {
+    assert.deepEqual([how, exitCode], ['ok', 0])
+    assert.deepEqual(data.next, { kind: 'running', step: 'start', command: WAIT })
+    assert.match(data.message, atWork)
+  }
   assert.match(failed, /The update changed Kovo's database/)
   assert.match(failed, /Kovo stopped the new server/)
   assert.match(

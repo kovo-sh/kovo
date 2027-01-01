@@ -28,6 +28,18 @@ const POSTGRES = 'postgres:16-alpine'
 const FILL = `for (let i = 0; i < 6; i++)
   require('node:fs').appendFileSync('/tmp/big', require('node:crypto').randomBytes(1e8))`
 
+/** Counts the bytes of a copy's rows, which are more than one text can hold. */
+const COUNTED = `fetch('http://gate:7070/', { method: 'POST', body: JSON.stringify({ kind: 'read', copy: process.argv[1] }) })
+  .then(async answer => {
+    let [size, last] = [0, '']
+    for await (const piece of answer.body) {
+      size += piece.length
+      last = (last + Buffer.from(piece).toString('latin1')).slice(-100)
+    }
+    if (!last.endsWith('\\n{"kind":"rows","everyDatabase":true}')) throw new Error(last)
+    console.log(size)
+  })`
+
 describe('the lab copy gate at the limit of its memory', { skip }, () => {
   let rig: Rig
   let lab: Lab
@@ -142,7 +154,7 @@ describe('the lab copy gate at the limit of its memory', { skip }, () => {
     expectKind(await rig.ask({ kind: 'copy', frozen }), 'unknown_frozen')
   })
 
-  test('over one very large value, by itself: it can be counted and copied, and not read', async t => {
+  test('over one very large value, by itself: it can be counted, copied and read, and one twice as large cannot', async t => {
     const sql = (text: string): Promise<string> =>
       docker('exec', lab.db ?? '', 'psql', '--username=app', '--quiet', '--command', text)
     const mib = 128
@@ -150,9 +162,13 @@ describe('the lab copy gate at the limit of its memory', { skip }, () => {
     const { frozen } = expectKind(await freeze(), 'frozen')
     const { copy } = expectKind(await rig.ask({ kind: 'copy', frozen }), 'copied')
     t.diagnostic(`${mib} MiB in one value: at most ${await peakMiB()} MiB until the copy runs`)
-    await endsAlone(() =>
-      rig.runsOut(() => assert.rejects(rig.ask({ kind: 'read', copy }), 'the gate ended')),
-    )
+    // The value goes through the gate piece by piece.
+    const counted = await docker('exec', rig.server, 'node', '-e', COUNTED, copy)
+    assert.ok(Number(counted) > mib * 2 ** 20, counted)
+    assert.equal(await inspect(rig.gate, '{{.RestartCount}}'), String(starts - 1))
+    t.diagnostic(`and at most ${await peakMiB()} MiB until it was read`)
+    await sql('INSERT INTO large SELECT 2, body || body FROM large')
+    await endsAlone(() => rig.runsOut(() => assert.rejects(freeze(), 'the gate ended')))
     await sql('DROP TABLE large')
     // The same gate then copies the lab as ever.
     const next = expectKind(await freeze(), 'frozen')

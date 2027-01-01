@@ -24,7 +24,6 @@ import {
   priorGrantEpochsWellFormed,
   priorGrantEpochVeto,
 } from '../src/server/kernel/support/prior-grant-epoch.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   OriginStateEpochLedger,
@@ -46,6 +45,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-twin-freshness.ts'
 import { replayingKis } from './helpers/self-grant-kis-replay.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
 interface C59Pin {
@@ -122,9 +122,8 @@ describe('host ledger: ordered, cited prior-run grant epochs', () => {
     path: ['id'],
     value: 'u_alice',
   }
-  const fakeCore = () => ({ onCounter: () => undefined }) as unknown as ProveHostCore
   test('facts are in open order and keep the citation of the grant that first opened them', () => {
-    const core = fakeCore()
+    const core = testProveHostCore()
     principalEpochLedgerOf(originStateEpochLedgerOf(core), 'pat').invalidatePrincipalEpoch(
       { ...ANCHOR, value: 'u_pat' },
       ORIGIN,

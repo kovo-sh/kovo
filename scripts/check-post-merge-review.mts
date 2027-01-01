@@ -38,7 +38,11 @@
  *                                                                       one is judged joined with it, at the identical
  *                                                                       tree. One git cannot place still blocks
  *                                                                       (unknown_ancestry), and so do review errors, pending
- *                                                                       reviews and unparsable lines.
+ *                                                                       reviews and unparsable lines. So does a commit
+ *                                                                       of <sha> that landed on main and that no review
+ *                                                                       row holds (UNREVIEWED, post-merge-review-
+ *                                                                       coverage.mts); commits never on main are named
+ *                                                                       (NOT_LANDED) and do not block.
  *                                                                       (scripts/lib/post-merge-review-release-scope.mts)
  *   A P0 that only the coordinator's backlog names blocks --fail-on-open too, with --commit for every release, until it is
  *   done and names its fix. After that it blocks with --commit alone, each release that does not hold the fix. A `recall`
@@ -51,6 +55,24 @@
  *                                                                       the commits that brought it. The fix of a done
  *                                                                       row closes them at once. The ledger then judges
  *                                                                       each like one a review found
+ *   node scripts/check-post-merge-review.mts --prove-absent <id> --commit <release> --control <test name>
+ *       [--adapted-tests <patch>] [--dry-run] [--json]                  for a closed P0 that blocks as restored_by_revert:
+ *                                                                       runs the tests of its fix on the fault, the fix
+ *                                                                       and the release (pool machines) and asks an
+ *                                                                       independent reviewer. A proof is recorded, and
+ *                                                                       --fail-on-open --commit then excludes the P0 for
+ *                                                                       exactly that release and closing commit
+ *                                                                       (scripts/lib/post-merge-review-absence-proof.mts)
+ *   node scripts/check-post-merge-review.mts --except <id> --commit <full sha> --decision <tag> --by <name>
+ *       --reason <text> [--dry-run] [--json]                            record the owner's decision to ship exactly that
+ *                                                                       commit although this P0, open or closed by a fix
+ *                                                                       it lacks, blocks it. The finding stays as it is,
+ *                                                                       every other commit is judged as before. Every run of
+ *                                                                       --fail-on-open and --list-open names each
+ *                                                                       exception: EXCEPTED for its commit, EXCEPTION in
+ *                                                                       any other run. A P0 only the backlog names has
+ *                                                                       to be filed with --file first
+ *                                                                       (scripts/lib/post-merge-review-release-exception.mts)
  *   node scripts/check-post-merge-review.mts --close <id> --by <sha>    close a finding with its fix-forward commit
  *                                                                       (`--by` must resolve to a commit in --root)
  *   ... --close <id> --by <sha> --reason <text>                         close a closed finding again: its fix was reverted, and
@@ -86,14 +108,18 @@
  * A release cut runs `--fail-on-open`: with `--commit` it fails closed on every P0 that commit may hold, without it on
  * every open P0.
  * Exit: 0 ok, 1 open P0 / unresolved review error or pending review / malformed ledger / close or --commit rejected /
- * P0 left unowned / replay left errors / missing or unreadable ledger (--list-open, --fail-on-open), 2 usage error.
+ * P0 left unowned / replay left errors / no absence proof / exception refused / missing or unreadable ledger (--list-open, --fail-on-open), 2 usage error.
  * The dispatch / review / queue modules are imported lazily: the flip-gate backstop modes stay dependency-free.
  */
 import { spawn } from 'node:child_process'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import {
+  type AbsenceProofRecord,
+  absenceProofOf,
+} from './lib/post-merge-review-absence-proof-record.mts'
+import { type Opts, parseArgs } from './lib/post-merge-review-check-args.mts'
 import {
   type FoldedDeferral,
   type FoldedFinding,
@@ -106,10 +132,8 @@ import {
   findOrphanedReviews,
   foldLedger,
   isOpenP0,
-  ledgerPath,
   readLedger,
   readRequiredLedger,
-  resolveStateDir,
   reviewBlindness,
   reviewLogPath,
 } from './lib/post-merge-review-ledger.mts'
@@ -122,10 +146,22 @@ import {
 } from './lib/post-merge-review-backlog-p0.mts'
 import { backlogPathForLedger } from './lib/pmr-backlog-reconcile.mts'
 import {
+  type ReleaseExceptionRecord,
+  elsewhereLine,
+  exceptedLine,
+  exceptionsElsewhere,
+} from './lib/post-merge-review-release-exception-record.mts'
+import {
   type ReleaseScopeVerdict,
   judgeRelease,
   resolveCommit,
 } from './lib/post-merge-review-release-scope.mts'
+import {
+  coverageBlocks,
+  coverageLines,
+  type ReleaseCoverage,
+  releaseCoverage,
+} from './lib/post-merge-review-coverage.mts'
 import type { ReviewSpawnFailure, ScopeProbe } from './lib/post-merge-review-spawn.mts'
 import type { SpawnableReplay } from './lib/post-merge-review-replay-child.mts'
 import { replayStopNote, replayStops } from './lib/post-merge-review-replay-stop.mts'
@@ -136,96 +172,6 @@ import { type ChildExit, closeExit, exitStatus } from './lib/merge-infra-verdict
 const TAG = 'check-post-merge-review'
 /** --snapshot-pending-wait ledger poll interval; the wait itself ends at each review's own orphan backstop. */
 const SNAPSHOT_POLL_MS = 500
-
-interface Opts {
-  mode: 'list' | 'fail' | 'file' | 'close' | 'dispatch' | 'replay' | 'help'
-  json: boolean
-  /** --fail-on-open only: wait for the reviews pending at gate start, ignore reviews started later. */
-  snapshotPendingWait: boolean
-  /** --replay-errors, --file: print what would be done and write nothing. */
-  dryRun: boolean
-  concurrency: number
-  /** Merge-train queue file for --replay-errors ('' = merge-train-queue-store.mts queuePath(env)). */
-  queue: string
-  stateDir: string
-  ledger: string
-  root: string
-  /** The finding to close, or the backlog row to file. */
-  id: string
-  /** --file only: the JSON file with the findings. */
-  findings: string
-  by: string
-  /** --close only: why a closed finding whose fix was reverted no longer holds ('' = `by` is its fix). */
-  reason: string
-  /** --fail-on-open only: the release commit whose history decides which open P0s block ('' = every one does). */
-  commit: string
-}
-
-export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): Opts {
-  const o: Opts = {
-    mode: 'help',
-    json: false,
-    snapshotPendingWait: false,
-    dryRun: false,
-    concurrency: 2,
-    queue: '',
-    stateDir: resolveStateDir(env),
-    ledger: '',
-    root: process.cwd(),
-    id: '',
-    findings: '',
-    by: '',
-    reason: '',
-    commit: '',
-  }
-  for (let i = 0; i < argv.length; i += 1) {
-    const a = argv[i]!
-    const val = (): string => {
-      const v = argv[++i]
-      if (!v || v.startsWith('--')) throw new Error(`${a} requires a value`)
-      return v
-    }
-    if (a === '--list-open') o.mode = 'list'
-    else if (a === '--fail-on-open') o.mode = 'fail'
-    else if (a === '--dispatch-open') o.mode = 'dispatch'
-    else if (a === '--replay-errors') o.mode = 'replay'
-    else if (a === '--snapshot-pending-wait') o.snapshotPendingWait = true
-    else if (a === '--dry-run') o.dryRun = true
-    else if (a === '--queue') o.queue = resolve(val())
-    else if (a === '--concurrency') {
-      o.concurrency = Number(val())
-      if (!Number.isInteger(o.concurrency) || o.concurrency < 1)
-        throw new Error('--concurrency expects a positive integer')
-    } else if (a === '--close') [o.mode, o.id] = ['close', val()]
-    else if (a === '--file') [o.mode, o.id] = ['file', val()]
-    else if (a === '--findings') o.findings = resolve(val())
-    else if (a === '--by') o.by = val()
-    else if (a === '--reason') o.reason = val().trim()
-    else if (a === '--commit') o.commit = val()
-    else if (a === '--json') o.json = true
-    else if (a === '--state-dir') o.stateDir = resolve(val())
-    else if (a === '--ledger') o.ledger = resolve(val())
-    else if (a === '--root') o.root = resolve(val())
-    else if (a === '-h' || a === '--help') o.mode = 'help'
-    else throw new Error(`unknown argument: ${a}`)
-  }
-  if (o.snapshotPendingWait && o.mode !== 'fail')
-    throw new Error('--snapshot-pending-wait requires --fail-on-open')
-  if (o.commit && o.mode !== 'fail') throw new Error('--commit requires --fail-on-open')
-  if (o.dryRun && o.mode !== 'replay' && o.mode !== 'file')
-    throw new Error('--dry-run requires --replay-errors or --file')
-  if ((o.mode === 'file') !== (o.findings !== ''))
-    throw new Error('--file <backlog row id> and --findings <json file> go together')
-  if (o.mode === 'close' && !o.by) throw new Error('--close requires --by <fix-forward sha>')
-  if (argv.includes('--reason') && (o.mode !== 'close' || !o.reason))
-    throw new Error('--reason requires --close and a text')
-  if ((o.mode === 'dispatch' || o.mode === 'replay') && o.ledger)
-    throw new Error(
-      `${o.mode === 'dispatch' ? '--dispatch-open' : '--replay-errors'} uses --state-dir, not --ledger`,
-    )
-  o.ledger ||= ledgerPath(o.stateDir)
-  return o
-}
 
 const brief = (f: FoldedFinding, deferral: FoldedDeferral | null) => ({
   id: f.id,
@@ -280,11 +226,19 @@ export function scanLedger(
     backlogP0,
     backlogFixed: backlog.fixed,
     backlogMissedFindings: backlog.missedFindings,
+    /** Every recorded release exception that is not for the commit judged (here: none is). */
+    exceptionsElsewhere: exceptionsElsewhere(
+      read.releaseExceptions,
+      '',
+      new Set(openP0.map(f => f.id)),
+    ),
   }
 }
 
 type LedgerScan = ReturnType<typeof scanLedger>
 interface GateScan extends LedgerScan {
+  /** Present only with --commit: what landed in it without any review row. */
+  coverage?: ReleaseCoverage
   /** Present only with --commit. `blocking` also names the closed P0s whose fix the release lacks. */
   releaseScope?: {
     commit: string
@@ -292,12 +246,18 @@ interface GateScan extends LedgerScan {
     closedBlockingCount: number
     excludedCount: number
     excluded: LedgerScan['openP0']
+    /** The closed P0s that a recorded test run and review cleared, not git. */
+    provenAbsent: AbsenceProofRecord[]
+    /** The findings the owner decided to ship this very commit with. */
+    excepted: ReleaseExceptionRecord[]
   }
 }
 
 /**
  * The scan --fail-on-open judges: every open P0, or with --commit (resolved by `main`) those that commit may hold, plus
- * the closed P0s whose code it may hold without their fix.
+ * the closed P0s whose code it may hold without their fix. A closed P0 that only a revert may have brought back is out
+ * when its fault was proven absent from this very commit, for the commit that closes it now. A P0 with an exception for this
+ * very commit is out too, and stays so when it is closed later: the commit holds what the owner decided on.
  */
 function gateScan(o: Opts, env: NodeJS.ProcessEnv, read = readRequiredLedger(o.ledger)): GateScan {
   const scan = scanLedger(o.ledger, read, env)
@@ -310,13 +270,17 @@ function gateScan(o: Opts, env: NodeJS.ProcessEnv, read = readRequiredLedger(o.l
   })
   const blocking: NonNullable<GateScan['releaseScope']>['blocking'] = []
   const excluded: LedgerScan['openP0'] = []
+  const excepted = read.releaseExceptions.filter(e => e.release === o.commit)
+  const shipped = new Set(excepted.map(e => e.id))
   for (const p0 of scan.openP0) {
     const verdict = judged.open.get(p0.id)!
     if (verdict.kind === 'excluded') excluded.push(p0)
-    else blocking.push({ id: p0.id, ...verdict })
+    else if (!shipped.has(p0.id)) blocking.push({ id: p0.id, ...verdict })
   }
   let closedBlockingCount = 0
+  const provenAbsent: AbsenceProofRecord[] = []
   const fixed = new Map(scan.backlogFixed.map(row => [row.id, row]))
+  const closedBy = new Map(closedP0.map(f => [f.id, f.closedBy]))
   const backlogP0 = [...scan.backlogP0]
   for (const [id, verdict] of judged.closed) {
     if (verdict.kind === 'excluded') continue
@@ -326,25 +290,45 @@ function gateScan(o: Opts, env: NodeJS.ProcessEnv, read = readRequiredLedger(o.l
       backlogP0.push({ ...p0, reason: 'fix_not_in_release' })
       continue
     }
+    if (verdict.reason === 'restored_by_revert') {
+      const closing = () => resolveCommit(o.root, closedBy.get(id))
+      const proof = absenceProofOf(read.absenceProofs, { id, release: o.commit, closing })
+      if (proof) {
+        provenAbsent.push(proof)
+        continue
+      }
+    }
+    if (shipped.has(id)) continue
     closedBlockingCount += 1
     blocking.push({ id, ...verdict })
   }
-  const out = new Set(excluded.map(f => f.id))
+  const out = new Set([...excluded.map(f => f.id), ...shipped])
   const openP0 = scan.openP0.filter(f => !out.has(f.id))
   const { malformed, reviewErrors, pending } = scan
+  const coverage = releaseCoverage(o.root, o.commit, read.records)
   return {
     ...scan,
-    ok: blocking.length + malformed + reviewErrors.length + pending.length + backlogP0.length === 0,
+    coverage,
+    ok:
+      !coverageBlocks(coverage) &&
+      blocking.length + malformed + reviewErrors.length + pending.length + backlogP0.length === 0,
     openP0Count: openP0.length,
     openP0,
     backlogP0,
     open: scan.open.filter(f => !out.has(f.id)),
+    exceptionsElsewhere: exceptionsElsewhere(
+      read.releaseExceptions,
+      o.commit,
+      new Set(blocking.map(b => b.id)),
+    ),
     releaseScope: {
       commit: o.commit,
       blocking,
       closedBlockingCount,
       excludedCount: excluded.length,
       excluded,
+      provenAbsent,
+      excepted,
     },
   }
 }
@@ -373,6 +357,7 @@ async function snapshotPendingScan(o: Opts, env: NodeJS.ProcessEnv) {
     const blocking =
       scan.openP0Count > 0 ||
       (scan.releaseScope?.closedBlockingCount ?? 0) > 0 ||
+      coverageBlocks(scan.coverage) ||
       scan.reviewErrors.length > 0 ||
       scan.backlogP0.length > 0 ||
       scan.malformed > 0
@@ -660,7 +645,9 @@ export async function main(
   if (o.mode === 'help') {
     out(
       'usage: check-post-merge-review.mts --list-open | --fail-on-open [--snapshot-pending-wait] [--commit <sha>] ' +
-        '| --dispatch-open | --file <backlog row id> --findings <json file> [--dry-run] | --close <id> --by <sha> [--reason <text>] | --replay-errors [--concurrency N] [--dry-run] [--queue <file>] [--json]',
+        '| --dispatch-open | --file <backlog row id> --findings <json file> [--dry-run] | --close <id> --by <sha> [--reason <text>] | --replay-errors [--concurrency N] [--dry-run] [--queue <file>] ' +
+        '| --prove-absent <id> --commit <sha> --control <test name> [--adapted-tests <patch>] [--dry-run] [--json] ' +
+        '| --except <id> --commit <full sha> --decision <tag> --by <name> --reason <text> [--dry-run] [--json]',
     )
     return argv.length ? 0 : 2
   }
@@ -722,6 +709,10 @@ export async function main(
     const { defaultScopeProbe } = await import('./lib/post-merge-review-spawn.mts')
     return replayErrors(o, env, deps ?? { spawnChild: spawn, scopeProbe: defaultScopeProbe })
   }
+  if (o.mode === 'except') {
+    const { exceptFinding } = await import('./lib/post-merge-review-release-exception.mts')
+    return exceptFinding(o, env, { out, err })
+  }
   if (o.commit) {
     const release = resolveCommit(o.root, o.commit)
     if (!release) {
@@ -731,6 +722,10 @@ export async function main(
       return 1
     }
     o.commit = release
+  }
+  if (o.mode === 'prove') {
+    const { proveAbsent } = await import('./lib/post-merge-review-absence-proof-cli.mts')
+    return proveAbsent(o, env, { out, err })
   }
   let snap: Awaited<ReturnType<typeof snapshotPendingScan>> | null
   let scan: GateScan
@@ -755,6 +750,14 @@ export async function main(
     for (const b of scope?.blocking ?? []) out(`BLOCKING ${b.id} ${b.reason}: ${b.detail}`)
     for (const f of scope?.excluded ?? [])
       out(`EXCLUDED ${f.id} head=${f.head} not in release commit ${scope?.commit}`)
+    for (const p of scope?.provenAbsent ?? [])
+      out(
+        `EXCLUDED ${p.id} proven absent from release commit ${p.release} by ${p.tests.length} test(s) of its fix ` +
+          `${p.closing}, not by git (control ${JSON.stringify(p.control)}, review ${p.review.id} by ${p.review.model})`,
+      )
+    for (const e of scope?.excepted ?? []) out(exceptedLine(e))
+    for (const e of scan.exceptionsElsewhere) out(elsewhereLine(e))
+    if (scan.coverage) for (const line of coverageLines(scan.coverage, o)) out(line)
     for (const line of backlogP0Lines(scan.backlogP0, scan.backlogMissedFindings)) out(line)
     for (const r of scan.reviewErrors)
       out(
@@ -779,7 +782,9 @@ export async function main(
         `(${scan.backlogMissedFindings.length} missed finding(s) left out)` +
         (scope
           ? `, ${scope.excludedCount} open P0 excluded (not in ${scope.commit}), ` +
-            `${scope.closedBlockingCount} closed P0 without a proven fix in it`
+            `${scope.closedBlockingCount} closed P0 without a proven fix in it, ` +
+            `${scope.provenAbsent.length} closed P0 excluded by an absence proof, ` +
+            `${scope.excepted.length} P0 excepted by a decision`
           : ''),
     )
   }

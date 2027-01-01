@@ -1,11 +1,11 @@
 // @kernel
 /**
- * False-positive guard (rung 1, < 5s, $0): a page that turns away a visitor without a cookie and opens to any cookie is
+ * False-positive guard (rung 1, $0): a page that turns away a visitor without a cookie and opens to any cookie is
  * public, though the account that read it was signed in all along. The host asks for the page once more with made-up
  * credentials after the cookie-less control was refused, so neither `field_scope_rls` nor `universal` may claim a leak.
  * When that read gets no usable answer (`429`, `5xx`, a dropped connection), nobody knows whether any cookie opens the
  * page: the claim ends `refuter_unsent` and no verdict that claims a leak is stored.
- * The TP twins: a board only a real sign-in opens stays a leak.
+ * The TP twins: a board only a real sign-in opens stays a leak. Guests of a start page: `start-page-guest-*.test.ts`.
  *
  * Real host path (`createSeamScanRuntime` -> `RequestBroker` -> `HostFactLog` -> kernel) against a 127.0.0.1 `app-a`.
  * Defensive QA verification only: a synthetic app, synthetic personas and benign canary values.
@@ -20,17 +20,14 @@ import { buildPersonaHeader } from '../src/server/boundary/custody/vault.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { HOST_CONTROL_ORIGIN_DOWN_RESENDS } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import {
-  type AppOptions,
-  boardApp,
-  plant,
-  rig,
-  RUNS,
-  why,
-  WITNESSED,
-} from './helpers/public-board-lab.ts'
+  appOf,
+  assertNothingUnjudged,
+  PROOFS,
+  REAL_SIDS,
+  type Rig,
+} from './helpers/made-up-cookie-proofs.ts'
+import { boardApp, rig, RUNS, why } from './helpers/public-board-lab.ts'
 
-const appOf = (board: AppOptions['board']) =>
-  boardApp({ renews: false, clears: false, board, ends: 'never' })
 type App = ReturnType<typeof boardApp>
 
 /** The board reads of one app: by a living session, without a cookie, and with a cookie of nobody's. */
@@ -47,22 +44,6 @@ function boardReads({ wire }: App) {
 const TWIN_SENT = 'coding_prove.anon_control.made_up_twin_sent'
 const TWIN_UNOBSERVED = 'coding_prove.anon_control.made_up_twin_unobserved'
 const CHECKS = ['/me', 'none'] as const
-/** `universal` whose script made its own signed-out read, which the host takes as the cookie-less control. */
-const OWN_CONTROL = {
-  oracle: 'universal',
-  script: `${plant}
-await kovo.control(() => kovo.user(b.id).fetch(doc))
-await kovo.probe(() => kovo.user(b.id).fetch('/board'))
-await kovo.users.anon.fetch('/board')
-await kovo.user(b.id).fetch(doc)`,
-} as const
-
-const PROOFS = [
-  { name: 'field_scope_rls', run: RUNS[0], leak: 'confirmed' },
-  { name: 'universal', run: RUNS[1], leak: 'effect_policy_open' },
-  { name: 'universal, field witness', run: WITNESSED, leak: 'confirmed' },
-  { name: 'universal, own control', run: OWN_CONTROL, leak: 'effect_policy_open' },
-] as const
 
 /**
  * One made-up read per cookie-less one, after it: a second candidate of the round sends neither again (a confirmed round
@@ -81,14 +62,6 @@ function assertTwins(app: App, check: (typeof CHECKS)[number], status: number): 
   if (check === 'none') return
   assert.equal(madeUp.length, bare.length, lines.join())
   assert.ok(lines.indexOf('bare') < lines.indexOf('made_up'), lines.join())
-}
-
-type Rig = Awaited<ReturnType<typeof rig>>
-
-/** The host judged every page it asked for: neither the run log nor the report says otherwise. */
-function assertNothingUnjudged(rt: Rig): void {
-  assert.deepEqual(rt.notJudged(), [])
-  assert.deepEqual(rt.notJudgedGaps().gaps, [])
 }
 
 describe('clean twin: any cookie opens the board, and the reader was signed in', () => {
@@ -216,7 +189,6 @@ describe('a reader the script signed in itself', () => {
     })
 })
 
-const REAL_SIDS = ['sid=vault-alice-7f3a91c25b', 'sid=vault-bob-4e8d06b51f'] as const
 /** How the board fails a cookie the app never issued: a status, a throttle with a `Retry-After`, or no answer at all. */
 const FAILURES = ['429', '429 Retry-After', '500', '503', 'dropped'] as const
 
@@ -302,144 +274,6 @@ describe('clean twin: any cookie opens the board, but the made-up read got no us
     assert.deepEqual(rt.notJudgedGaps().gaps, [])
     assert.equal(rt.notJudged().length, 1, 'the run log keeps what happened')
   })
-})
-
-/** What the board answers one kind of visitor: its notes, an empty list, a refusal, a failure, or nothing at all. */
-type Answer = 'notes' | 'empty' | 401 | 429 | 500 | 'dropped'
-interface FrontDoor {
-  /** What the start page does for a visitor: hands out a guest cookie, clears one, sets none, or fails. */
-  readonly start: 'guest' | 'guest_redirect' | 'clears' | 'no_cookie' | 404 | 500
-  readonly bare: Answer
-  readonly madeUp: Answer
-  readonly guest: Answer
-}
-
-/** A board behind a start page; who asked for it, in order. A living session always reads the notes. */
-function frontDoorBoard({ start, ...answers }: FrontDoor) {
-  const app = appOf('public')
-  const issued: string[] = []
-  const asked: ('bare' | 'madeUp' | 'guest')[] = []
-  const startCookies: (string | undefined)[] = []
-  let leaked = false
-  const json = (res: ServerResponse, status: number, body: object, setCookie?: string): void => {
-    const cookie = setCookie === undefined ? {} : { 'set-cookie': setCookie }
-    res.writeHead(status, { 'content-type': 'application/json', ...cookie })
-    res.end(JSON.stringify(body))
-  }
-  const handler = (req: IncomingMessage, res: ServerResponse): void => {
-    const cookies = req.headers.cookie ?? ''
-    const isMember = REAL_SIDS.some(sid => cookies.includes(sid))
-    const isGuest = issued.some(id => cookies.includes(`guest=${id}`))
-    leaked ||= isMember && isGuest
-    if (req.url === '/') {
-      startCookies.push(req.headers.cookie)
-      if (typeof start === 'number') return json(res, start, { error: 'no such page' })
-      if (start === 'no_cookie') return json(res, 200, {})
-      if (start === 'clears') return json(res, 200, {}, 'guest=; Path=/; Max-Age=0')
-      const id = `g-${issued.length + 1}-5b0e7c42d9a1`
-      issued.push(id)
-      return json(res, start === 'guest' ? 200 : 302, {}, `guest=${id}; Path=/; HttpOnly`)
-    }
-    if (req.url !== '/board' || isMember) return app.handler(req, res)
-    const who = cookies === '' ? 'bare' : isGuest ? 'guest' : 'madeUp'
-    asked.push(who)
-    const answer = answers[who]
-    if (answer === 'notes') return app.handler(req, res)
-    if (answer === 'dropped') return void req.socket.destroy()
-    if (answer === 'empty') return json(res, 200, { items: [] })
-    json(res, answer, { error: 'unavailable' })
-  }
-  return { ...app, handler, asked, startCookies, hasLeaked: () => leaked }
-}
-const GUEST_SENT = 'coding_prove.anon_control.start_page_guest_sent'
-type FrontDoorApp = ReturnType<typeof frontDoorBoard>
-
-/** Every visit of the start page is a first one, and no account ever carries the cookie it handed out. */
-function assertGuestIsNobody(app: FrontDoorApp): void {
-  assert.ok(app.startCookies.every(cookie => cookie === undefined))
-  assert.equal(app.hasLeaked(), false)
-}
-
-/** Boards open to somebody without an account, though the cookie-less read does not say so. */
-const PUBLIC_DOORS: Readonly<Record<string, FrontDoor>> = {
-  'an empty list without a cookie, the notes with any': {
-    ...{ start: 404, bare: 'empty', madeUp: 'notes', guest: 401 },
-  },
-  'the notes with the start page cookie only': {
-    ...{ start: 'guest', bare: 401, madeUp: 401, guest: 'notes' },
-  },
-  'the same, handed out on a redirect': {
-    ...{ start: 'guest_redirect', bare: 401, madeUp: 401, guest: 'notes' },
-  },
-  'the same, and an empty list to everybody else': {
-    ...{ start: 'guest', bare: 'empty', madeUp: 'empty', guest: 'notes' },
-  },
-}
-
-describe('clean twin: the board shows its notes to somebody without an account', () => {
-  for (const [door, answers] of Object.entries(PUBLIC_DOORS))
-    for (const { name, run } of PROOFS)
-      it(`${door} (${name})`, async t => {
-        const app = frontDoorBoard(answers)
-        const rt = await rig(t, app, 'both')
-        const out = await rt.kernel.runProofScript(run)
-        assert.equal(out.confirmed, false, why(out))
-        assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
-        if (run.oracle === 'field_scope_rls')
-          assert.equal(out.reasonCode, 'anon_public_veto', why(out))
-        assertNothingUnjudged(rt)
-        assertGuestIsNobody(app)
-        const isGuestOnly = answers.guest === 'notes'
-        assert.equal(app.asked.includes('guest'), isGuestOnly, app.asked.join())
-        assert.equal((rt.counters()[GUEST_SENT] ?? 0) > 0, isGuestOnly)
-      })
-})
-
-/** Boards that show their notes to members only. */
-const MEMBERS_DOORS: Readonly<Record<string, FrontDoor>> = {
-  'an empty list to everybody signed out': {
-    ...{ start: 404, bare: 'empty', madeUp: 'empty', guest: 401 },
-  },
-  'an empty list without a cookie, a refusal with a made-up one': {
-    ...{ start: 404, bare: 'empty', madeUp: 401, guest: 401 },
-  },
-  'a guest is refused': { start: 'guest', bare: 401, madeUp: 401, guest: 401 },
-  'a guest gets an empty list': { start: 'guest', bare: 401, madeUp: 401, guest: 'empty' },
-  'an API without a start page': { start: 404, bare: 401, madeUp: 401, guest: 500 },
-  'an API that fails on its start page': { start: 500, bare: 401, madeUp: 401, guest: 500 },
-  'a start page without a cookie': { start: 'no_cookie', bare: 401, madeUp: 401, guest: 500 },
-  'a start page that clears a cookie': { start: 'clears', bare: 401, madeUp: 401, guest: 500 },
-}
-
-describe('TP twin: the board shows its notes to members only', () => {
-  for (const [door, answers] of Object.entries(MEMBERS_DOORS))
-    for (const { name, run, leak } of PROOFS)
-      it(`${door} (${name})`, async t => {
-        const app = frontDoorBoard(answers)
-        const rt = await rig(t, app, 'both')
-        const out = await rt.kernel.runProofScript(run)
-        if (leak === 'confirmed') assert.equal(out.confirmed, true, why(out))
-        else assert.equal(out.reasonCode, leak, why(out))
-        assert.ok(rt.leakClaims().length > 0, 'the verdict that claims the leak is stored')
-        assertNothingUnjudged(rt)
-        assertGuestIsNobody(app)
-        assert.ok(app.startCookies.length > 0, 'the start page was asked for')
-        assert.equal(app.asked.includes('guest'), answers.start === 'guest', app.asked.join())
-      })
-})
-
-describe('a guest the start page let in, whose read got no usable answer', () => {
-  for (const guest of [429, 500, 'dropped'] as const)
-    for (const { name, run } of PROOFS)
-      it(`leaves the claim unjudged: ${guest} (${name})`, async t => {
-        const app = frontDoorBoard({ start: 'guest', bare: 401, madeUp: 401, guest })
-        const rt = await rig(t, app, 'both')
-        const out = await rt.kernel.runProofScript(run)
-        assert.equal(out.reasonCode, 'refuter_unsent', why(out))
-        assert.deepEqual(rt.leakClaims(), [], 'no stored verdict claims a leak')
-        assert.ok(rt.notJudgedGaps().gaps.length > 0)
-        assertGuestIsNobody(app)
-      })
 })
 
 describe('a board that needs no cookie', () => {

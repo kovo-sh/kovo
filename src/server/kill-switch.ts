@@ -8,22 +8,10 @@
  *     external operators or sibling processes can trip it within < 50 ms.
  *  3. Supports either a global trip (`tenantId = null`) or a tenant-scoped trip.
  */
-import { randomBytes } from 'node:crypto'
-import {
-  chmodSync,
-  closeSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
-import { dirname } from 'node:path'
+import { readFileSync, statSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { KILL_SWITCH_POLL_BUDGETS } from './core/budgets/run-safety-budgets-kill-switch.ts'
+import { writeFileDurable } from './core/fs/durable-file.ts'
 import {
   decodeFileSnapshotPayload,
   mergeExternalSnapshots,
@@ -50,53 +38,6 @@ const STATE_UNREADABLE_REASON = 'state_unreadable'
 function errnoCode(err: unknown): string | undefined {
   if (!err || typeof err !== 'object' || !('code' in err)) return undefined
   return typeof err.code === 'string' ? err.code : undefined
-}
-
-/**
- * fsync a directory so a preceding rename inside it is durable. Some platforms/filesystems cannot open
- * or fsync a directory (Windows: EISDIR/EPERM on open; some FUSE/network filesystems: EINVAL on fsync).
- * Only those explicit "directory fsync unsupported" codes are tolerated; every other error propagates.
- */
-function fsyncDirectory(dirPath: string): void {
-  let fd: number
-  try {
-    fd = openSync(dirPath, 'r')
-  } catch (err) {
-    if (isUnsupportedDirFsync(err)) return
-    throw err
-  }
-  try {
-    fsyncSync(fd)
-  } catch (err) {
-    if (!isUnsupportedDirFsync(err)) throw err
-  } finally {
-    closeSync(fd)
-  }
-}
-
-function isUnsupportedDirFsync(err: unknown): boolean {
-  const code = errnoCode(err)
-  return code === 'EISDIR' || code === 'EINVAL' || code === 'EPERM'
-}
-
-/** Crash-safe replace: 0600 temp file -> fsync -> close -> rename into place -> fsync parent directory. */
-function writeFileDurably(filePath: string, contents: string): void {
-  const tmp = `${filePath}.${randomBytes(6).toString('hex')}.tmp`
-  const fd = openSync(tmp, 'wx', 0o600)
-  try {
-    try {
-      writeFileSync(fd, contents)
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
-    }
-    chmodSync(tmp, 0o600)
-    renameSync(tmp, filePath)
-  } catch (err) {
-    rmSync(tmp, { force: true })
-    throw err
-  }
-  fsyncDirectory(dirname(filePath))
 }
 
 export class GlobalKillSwitch {
@@ -268,14 +209,13 @@ export class GlobalKillSwitch {
         const effects = this.adoptMergedSnapshot(merged)
         this.applyTransitionEffects(effects)
       }
-      mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 })
       const payload = {
         ...this.globalState,
         generation: this.generation,
         globalGeneration: this.globalState.generation,
         tenants: Object.fromEntries(this.tenantStates),
       }
-      writeFileDurably(this.filePath, JSON.stringify(payload) + '\n')
+      writeFileDurable(this.filePath, JSON.stringify(payload) + '\n')
       this.lastFileStatKey = this.fileStatKey(statSync(this.filePath))
     }
     if (this.db) {

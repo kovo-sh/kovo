@@ -10,7 +10,7 @@ import { describe, test } from 'node:test'
 import type { CredentialTakeoverWitness } from '../src/server/core/ports/sealed-effect-witness.ts'
 import { seriousnessOf } from '../src/server/orchestration/judging-money.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { controlGapEffectOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { isLivePrgProbe } from '../src/server/verify/leads/lead-prg-probe.ts'
 import { stageEReadingOf } from '../src/server/verify/leads/stage-e-reading.ts'
@@ -212,9 +212,7 @@ describe('an attested takeover', () => {
     const snapshot = capsuleOf(await factsOf('flawed'))
     assert.deepEqual(effectOf(snapshot), WITNESS)
     assert.deepEqual(selectedOf(snapshot), ['control_gap'])
-    assert.deepEqual(controlGapEffectOf(snapshot, probeOf(snapshot)), {
-      kind: 'credential_takeover',
-    })
+    assert.equal(admissibleKindOf(snapshot, probeOf(snapshot)), 'credential_takeover')
     const intake = intakeOf(snapshot)
     assert.ok(intake.kind === 'review', JSON.stringify(intake))
     assert.deepEqual(intake.case.effect, WITNESS)
@@ -243,8 +241,8 @@ describe('an attested takeover', () => {
     assert.equal(sealedEffectAxisOf(WITNESS), 'state')
     // Two kinds of effect on one exchange are two questions.
     assert.notEqual(
-      canonicalSealedEffectKeyOf(LEAD, WITNESS),
-      canonicalSealedEffectKeyOf(LEAD, other),
+      canonicalSealedEffectKeyOf(LEAD, WITNESS, 'none'),
+      canonicalSealedEffectKeyOf(LEAD, other, 'none'),
     )
   })
 
