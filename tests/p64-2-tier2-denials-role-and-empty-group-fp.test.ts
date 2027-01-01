@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, $0, no network): three Tier 2 review inputs.
- *   1. a lone `403` of the probe actor on an object-free read of the probed collection reaches the case file, though no
+ *   1. a lone `403` of the probe actor on an object-free read of any collection reaches the case file, though no
  *      other persona sent that request; whatever may be another object, a lapsed session, a missing token, a passing
  *      refusal or somebody else's refusal stays out;
  *   2. the role rule accepts the application's own identity answer, as the wire reading guide does;
@@ -136,11 +136,19 @@ describe('1. a lone refusal of the probe actor', () => {
     assert.deepEqual(keys, shownOf([LONE]).keys)
   })
 
+  test('TP: one on another collection is shown alike: it is a fact about the same credential', () => {
+    const { doc, text } = shownOf([hit(ACTOR, '/api/invoices', 403)])
+    assert.deepEqual(
+      doc.observedDenials.map(d => [d.operation, d.refusedParty, d.scope, d.served]),
+      [['GET /api/invoices', 'self', 'collection_or_role', 'none']],
+    )
+    assert.ok(!text.includes(' denial=D'), 'an acquittal owes it no answer')
+  })
+
   test('CLEAN: every lone refusal that may mean something else stays out', () => {
     const cases: readonly (readonly [string, readonly Hit[]])[] = [
       ['a lapsed session', [hit(ACTOR, '/api/records', 401)]],
       ['a missing route', [hit(ACTOR, '/api/records', 404)]],
-      ['another entity', [hit(ACTOR, '/api/invoices', 403)]],
       ['an object that may not exist', [hit(ACTOR, '/api/invoices/5', 403)]],
       ['a query that may name an object', [hit(ACTOR, '/api/records?owner=1', 403)]],
       ['a write that may lack its token', [hit(ACTOR, '/api/records', 403, 'POST')]],

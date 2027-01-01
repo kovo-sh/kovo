@@ -55,6 +55,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -416,19 +417,23 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
       fronts: () => [],
       signal,
     })
-    const s0 = await freezeServerS0(PG_ADAPTER, io, { runId, spec, identities: [LIVE], signal })
-    const iso = await startForkIsolation(
-      io,
-      {
-        runId,
-        servers: [s0],
-        peers: [],
-        resolver: ENGINE,
-        ...noSiblings(LIVE_NET),
-        readyTimeoutMs: 2_000,
-        signal,
-      },
-      ledgers[tag],
+    const s0 = clonedOrThrow(
+      await freezeServerS0(PG_ADAPTER, io, { runId, spec, identities: [LIVE], signal }),
+    )
+    const iso = clonedOrThrow(
+      await startForkIsolation(
+        io,
+        {
+          runId,
+          servers: [s0],
+          peers: [],
+          resolver: ENGINE,
+          ...noSiblings(LIVE_NET),
+          readyTimeoutMs: 2_000,
+          signal,
+        },
+        ledgers[tag],
+      ),
     )
     return { s0, iso }
   }

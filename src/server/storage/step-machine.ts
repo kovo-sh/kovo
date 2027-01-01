@@ -31,6 +31,7 @@ export type OnStep = AnyOf<typeof OnStep>
 export const NoStep = {
   Ended: 'This follow-up is already closed.',
   RunEnded: 'This run has ended, so the model cannot get a follow-up.',
+  OutOfScope: 'The host of this follow-up is not in the approved scope. Approve it first.',
   NoModel: 'The model cannot get a follow-up: no model profile is ready. Add one in Settings.',
 } as const
 export type NoStep = (typeof NoStep)[keyof typeof NoStep]
