@@ -32,8 +32,8 @@ export type ReviewedOperation =
 /**
  * Whether a conviction may rest on a stated value:
  *   - `any_operation`: always;
- *   - `write_operation`: never beside a probe the host decoded as a read (a restriction on writing an entity says nothing
- *     about reading it);
+ *   - `write_operation`: only where the host attested what the request did (`WitnessedEffect`), and never beside a probe it
+ *     decoded as a read (a restriction on writing an entity says nothing about reading it);
  *   - `stored_sink_execution`: only on a review of a stored script the host saw run (`ReviewPremise.effectPlane`), where no
  *     other `restrictionBasis` convicts;
  *   - `gated_credential`: only where the wire shows a value the operation checks (`ReviewPremise.gatedCredential`);
@@ -260,6 +260,19 @@ const specOf = (key: SourceFactKey): AdjudicationFactSpec => ADJUDICATION_FACT_S
 /** What of a review's premise decides whether a stated value convicts. */
 type ConvictionPremise = Pick<ReviewPremise, 'operation' | 'effectPlane' | 'gatedCredential'>
 
+/** Whether the witness can back a claim that the request wrote: an answer that only served data never does. */
+function attestsWrite(witnessed: WitnessedEffect): boolean {
+  switch (witnessed) {
+    case 'disclosure':
+      return false
+    case 'state':
+    case 'stored_sink_execution':
+      return true
+    default:
+      return assertNever(witnessed, 'WitnessedEffect')
+  }
+}
+
 /** Whether a conviction under this premise may state `value` for `key` (the ONE host truth table every site reads). */
 export function valueConvicts(
   key: SourceFactKey,
@@ -270,6 +283,7 @@ export function valueConvicts(
   const row = Object.hasOwn(values, value) ? values[value] : undefined
   if (row === undefined) return false
   const isStoredExecution = effectPlane === 'stored_sink_execution'
+  const isRead = operation.kind === 'decoded' && operation.effect === 'read'
   // Who may run an operation says nothing about how a page escapes its input: no access-control basis answers that review.
   if (isStoredExecution && key === 'restrictionBasis')
     return row.convicts === 'stored_sink_execution'
@@ -282,7 +296,7 @@ export function valueConvicts(
       // A premise built before this fact existed (a recorded replay) attests nothing.
       return typeof gatedCredential === 'object'
     case 'write_operation':
-      return !(operation.kind === 'decoded' && operation.effect === 'read')
+      return attestsWrite(effectPlane) && !isRead
     case 'never':
       return false
     default:
@@ -440,11 +454,16 @@ export type AcquittalObligation = 'privilege_ceiling' | 'operation_grant'
  */
 export type GatedCredential = 'none' | { readonly spellings: readonly [string, ...string[]] }
 
+/**
+ * What the sealed live effect attests: data the probe's own answer served and no more; changed state, or access or data
+ * that only what the request did explains; or a stored script that ran in another user's browser.
+ */
+export type WitnessedEffect = 'disclosure' | 'state' | 'stored_sink_execution'
+
 /** What the host fixed about a review before the reviewer saw it. */
 export interface ReviewPremise {
   readonly operation: ReviewedOperation
-  /** What the sealed live effect shows: served data or changed state, or a stored script that ran in another user's browser. */
-  readonly effectPlane: 'state' | 'stored_sink_execution'
+  readonly effectPlane: WitnessedEffect
   readonly acquittalObligation: AcquittalObligation
   readonly gatedCredential: GatedCredential
   /** The recorded refusals an acquittal has to answer (`[]`: the case file shows none). */
