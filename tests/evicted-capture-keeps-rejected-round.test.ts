@@ -28,6 +28,7 @@ import {
   useAuthzLoopbackHost,
   type AppCopy,
 } from './helpers/authz-core-loopback.ts'
+import { testExecObserver } from './helpers/lab-exec-observer.ts'
 
 useAuthzLoopbackHost()
 
@@ -43,9 +44,7 @@ function lab(plane: Plane) {
   const port: LabExtPlaneCapturePort = {
     ...{ smtp, http, sensors },
     oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
-    execObserver: {
-      fence: async () => ({ kind: 'unavailable', reason: 'bpf_daemon_absent', detail: 'test' }),
-    },
+    execObserver: testExecObserver('bpf_daemon_absent'),
   }
   const send = (to: string, text: string): void => {
     if (plane === 'webhook') {
