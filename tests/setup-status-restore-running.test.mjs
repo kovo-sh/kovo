@@ -405,10 +405,14 @@ test('a lab of another app that stands still without its gate is named by status
     }
     return { ...engine, docker }
   }
-  const named = ({ envelope }) => envelope.warnings.filter(({ code }) => code === 'lab_stands_still')
+  const named = ({ envelope }) =>
+    envelope.warnings.filter(({ code }) => code === 'lab_stands_still')
   const [warning, ...more] = named(await h.status())
   assert.deepEqual(more, [])
-  assert.match(warning.message, /^The lab of \S+ stands still: .*`kovo setup --json` lets it go on\.$/)
+  assert.match(
+    warning.message,
+    /^The lab of \S+ stands still: .*`kovo setup --json` lets it go on\.$/,
+  )
   assert.equal(paused, true, 'status changes nothing')
   const done = await h.runSetup()
   assert.equal(paused, false)

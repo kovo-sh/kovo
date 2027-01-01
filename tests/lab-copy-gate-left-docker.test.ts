@@ -12,6 +12,7 @@ import { execFile } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { promisify } from 'node:util'
 import { COPY_LABEL, GATE_LABEL } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import {
   Rig,
@@ -34,11 +35,10 @@ const FILL = `for (let i = 0; i < 12; i++)
 
 /** Docker as the CLI calls it: an exit code, never a throw. */
 const cliDocker = (args: string[]): Promise<{ code: number; stdout: string; stderr: string }> =>
-  new Promise(resolve => {
-    execFile('docker', args, (err, stdout, stderr) =>
-      resolve({ code: err === null ? 0 : 1, stdout, stderr }),
-    )
-  })
+  promisify(execFile)('docker', args).then(
+    said => ({ code: 0, ...said }),
+    ({ stdout, stderr }: { stdout: string; stderr: string }) => ({ code: 1, stdout, stderr }),
+  )
 
 describe('what the lab copy gate leaves', { skip }, () => {
   let rig: Rig

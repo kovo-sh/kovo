@@ -16,6 +16,8 @@ export class LabStandstill {
   readonly #runId: string
   #heard = 0
   #since: number | null = null
+  /** The gate went away over the freeze, and no other one has answered since. */
+  #isGateAway = false
 
   constructor(runId: string) {
     this.#runId = runId
@@ -28,13 +30,22 @@ export class LabStandstill {
       this.#since = performance.now()
       standsStill.publish({ runId: this.#runId })
     }
-    if (this.#heard === 3) this.over('goes_on')
+    if (this.#heard === 3) this.over()
   }
 
-  /** No more comes. `not_known`: the gate is gone, and the lab may stand still yet. */
-  over(lab: 'goes_on' | 'not_known'): void {
+  gateAway(): void {
+    this.#isGateAway = true
+  }
+
+  /** A gate that runs again has let the lab go on before it takes a request. */
+  gateBack(): void {
+    this.#isGateAway = false
+  }
+
+  /** No more comes. While the gate is away, the lab may stand still yet. */
+  over(): void {
     if (this.#since === null) return
-    const stoodMs = lab === 'goes_on' ? Math.round(performance.now() - this.#since) : null
+    const stoodMs = this.#isGateAway ? null : Math.round(performance.now() - this.#since)
     this.#since = null
     stoodStill.publish({ runId: this.#runId, stoodMs })
   }

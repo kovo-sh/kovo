@@ -173,12 +173,19 @@ test('a scan that got no copy says why in the words of the refusal', async t => 
 })
 
 test('a report says how long the lab stood still in all, also when no copy came of it', async t => {
-  const end = async (how: Scan) => / While Kovo copied .*/.exec(linesOf((await scan(t, how)).report).join())?.[0]
+  const end = async (how: Scan) =>
+    / While Kovo copied .*/.exec(linesOf((await scan(t, how)).report).join())?.[0]
   const still = ' While Kovo copied its data, the app in the lab stood still'
   assert.equal(await end({ got: [1], stood: [61_200, 2_900] }), `${still}: 1 min 4 s in all.`)
-  assert.equal(await end({ refused: [OTHER_SERVICE], stood: [400] }), `${still}: less than a second in all.`)
+  assert.equal(
+    await end({ refused: [OTHER_SERVICE], stood: [400] }),
+    `${still}: less than a second in all.`,
+  )
   assert.equal(await end({ stood: [3_000] }), `${still}: 3 s in all.`)
-  assert.equal(await end({ got: [1], stood: [3_000, null] }), `${still}; Kovo does not know for how long.`)
+  assert.equal(
+    await end({ got: [1], stood: [3_000, null] }),
+    `${still}; Kovo does not know for how long.`,
+  )
   assert.equal(await end({ got: [1] }), undefined)
 })
 

@@ -472,8 +472,7 @@ test('a lab that stands still is named and let go on only once its gate is gone'
   assert.match(row.hint, /`kovo setup --json` lets it go on/)
   const [said] = await endStandstill(own.ctx, engineOf, own.home)
   assert.match(said, new RegExp(`Kovo let the lab of ${LAB} go on`))
-  for (const service of ['web', 'db'])
-    assert.equal(engine.state(`${LAB}-${service}-1`), 'running')
+  for (const service of ['web', 'db']) assert.equal(engine.state(`${LAB}-${service}-1`), 'running')
   assert.equal(engine.state('my-app-web-1'), 'paused', 'a container of the user stays as it is')
   assert.deepEqual(await rows(), [])
 
