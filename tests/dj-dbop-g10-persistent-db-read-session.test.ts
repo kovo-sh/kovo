@@ -225,7 +225,15 @@ describe('G10 persistent read session', () => {
           throw new Error(`Docker command failed: ${argv[at < 0 ? 2 : at]} absent (127)`)
         const res = spawnSync(process.execPath, argv.slice(at + 1), {
           encoding: 'utf8',
-          env: { PATH: process.env.PATH ?? '' },
+          env: {
+            ...Object.fromEntries(
+              argv
+                .slice(0, at)
+                .filter((_, i) => argv[i - 1] === '--env')
+                .map(kv => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]),
+            ),
+            PATH: process.env.PATH ?? '',
+          },
         })
         if (res.status !== 0) throw new Error(`Docker command failed: ${res.stderr}`)
         return res.stdout

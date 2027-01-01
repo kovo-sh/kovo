@@ -182,7 +182,8 @@ const NODE_SCRIPT = [
 const NODE_SESSION_SCRIPT = [
   "const fs = require('node:fs')",
   "const { DatabaseSync } = require('node:sqlite')",
-  'const f = process.env.KOVO_SQLITE_FILE || process.argv[1]',
+  'const { env, argv } = process',
+  'const f = env.KOVO_SQLITE_FILE || argv[1]',
   "if (!fs.statSync(f).isFile()) throw new Error('not a regular file: ' + f)",
   NODE_CELL,
   'const db = new DatabaseSync(f, { readOnly: true })',
@@ -201,7 +202,8 @@ const NODE_SESSION_SCRIPT = [
 /** Rung 3's probe: the module loads, and a value given by `--env` arrives (the scripts above take theirs that way). */
 const NODE_PROBE_SCRIPT = [
   "require('node:sqlite')",
-  "if (process.env.KOVO_SQLITE_PROBE !== 'ok') process.exit(1)",
+  'const { env } = process',
+  "if (env.KOVO_SQLITE_PROBE !== 'ok') process.exit(1)",
 ].join('\n')
 
 /** Helper probe: the file's owner `uid:gid` as the helper (sharing the app volumes) sees it. */

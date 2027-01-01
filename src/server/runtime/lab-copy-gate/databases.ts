@@ -518,7 +518,8 @@ const checked = file => {
   const each = tables.map(({ name }) => check(db, '("' + name.replaceAll('"', '""') + '")'))
   return each.includes('damaged') ? 'damaged' : 'not_checked'
 }
-console.log(checked(process.env.KOVO_SQLITE_FILE || process.argv[1]))`
+const { env, argv } = process
+console.log(checked(env.KOVO_SQLITE_FILE || argv[1]))`
 
 /** What SQLite says of the database at `file` in a reader container. */
 export async function sqliteCheckOf(
