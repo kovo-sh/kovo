@@ -132,7 +132,8 @@ function isAnswered(
   }
   // No served id bounds the other families: any verdict of the subject counts, on an input only one that tested the same.
   if (family !== 'input_execution') return accessJudgeOf(claims, [])(subject)
-  if (addressed.kind === 'unattributed') return false
+  // A checkpoint drops undeclared names: a round left with none names no input that an earlier one could have tested.
+  if (addressed.kind === 'unattributed' || addressed.params.length === 0) return false
   return addressed.params.every(({ plane, name }) => {
     const same = claims.filter(
       c =>
@@ -251,5 +252,27 @@ export function loopMetricsOf({
       declaredHops.length,
     ),
     clean_twin_fp: rateOf(falsePositives, falsePositives + cleared),
+  }
+}
+
+/** The rates of a sweep's clean twins alone. */
+export const cleanTwinMetricsOf = (cleanTwins: LoopMetricsInput['cleanTwins']): LoopMetrics =>
+  loopMetricsOf({
+    ...{ surface: { operations: [], mounts: [] }, openRows: [], declaredHops: [], cleanTwins },
+    provesRun: { authz: 0, nonAuthz: 0 },
+  })
+
+/** Several runs as one: each rate over the sum of their totals, so a run that measured nothing weighs nothing. */
+export function sumLoopMetrics(runs: readonly LoopMetrics[]): LoopMetrics {
+  const over = (rate: (m: LoopMetrics) => Rate): Rate => {
+    const measured = runs.map(rate).flatMap(r => (r.kind === 'measured' ? [r] : []))
+    return rateOf(sum(measured.map(r => r.hits)), sum(measured.map(r => r.total)))
+  }
+  return {
+    repeat_retry_rate: over(m => m.repeat_retry_rate),
+    authz_prove_share: over(m => m.authz_prove_share),
+    frontier: { sealed_still_open: over(m => m.frontier.sealed_still_open) },
+    chain_hops_completed: over(m => m.chain_hops_completed),
+    clean_twin_fp: over(m => m.clean_twin_fp),
   }
 }

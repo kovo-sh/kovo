@@ -1,84 +1,51 @@
 /**
- * The one provider call of `scripts/flash-dx-eval.mts`: an OpenAI-compatible `/chat/completions` request, its decoder, and
- * the check that a provider the spec allows served the reply.
+ * One reply of `scripts/flash-dx-eval.mts` as its graders and scorecard read it, and the check that a provider the spec allows
+ * served it. The call itself is the live eval gateway's (`open-live-eval-provider.mts`).
  */
+import type { AssistantMessage } from '@earendil-works/pi-ai'
 import type { ProviderRouting } from '../../src/domain/provider.ts'
-import { routeOf } from '../../src/server/runtime/llm/provider-routing.ts'
 import type { CheckFailure, ReplyChannels } from './flash-dx-eval-graders.mts'
-import { isRecord, type ReasoningEffort } from './flash-dx-eval-spec.mts'
-
-export interface CompletionRequest {
-  readonly model: string
-  readonly system: string
-  readonly user: string
-  readonly maxOutputTokens: number
-  /** Sent as `reasoning` (`null`: the field is not sent). */
-  readonly reasoning: { readonly max_tokens: number } | { readonly effort: ReasoningEffort } | null
-  /** Sent as `provider`; to OpenRouter with the refusal of hosts that store prompts (`null`: only that). */
-  readonly provider: ProviderRouting | null
-}
 
 export interface CompletionTelemetry {
-  /** The upstream provider's own finish reason, before the gateway normalized it. */
+  /** The provider's own word for how the reply ended, before the production provider normalized it. */
   readonly nativeFinishReason: string | null
-  /** The upstream provider the gateway says served the reply (`provider`); `null` when it named none. */
+  /** The OpenRouter host that served the reply; `null` when it named none. */
   readonly servingProvider: string | null
   readonly promptTokens: number | null
   /** Reasoning tokens included. */
   readonly completionTokens: number | null
   readonly reasoningTokens: number | null
-  /** Exact USD from the provider's `usage.cost`; `null` when the response carried none (never estimated). */
+  /** Exact USD of every attempt of the call; `null` when the provider left one unpriced (never estimated). */
   readonly costUsd: number | null
 }
 
-export type CompletionResult =
-  | ({ readonly ok: true } & ReplyChannels & CompletionTelemetry)
-  | { readonly ok: false; readonly error: string }
-
-export type Transport = (req: CompletionRequest) => Promise<CompletionResult>
-
-const numOrNull = (v: unknown): number | null =>
-  typeof v === 'number' && Number.isFinite(v) ? v : null
-const stringOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null)
-
-function toolCallsOf(raw: unknown): ReplyChannels['toolCalls'] {
-  if (!Array.isArray(raw)) return []
-  return raw.map((call: unknown) => {
-    const fn = isRecord(call) && isRecord(call.function) ? call.function : {}
-    return {
-      name: stringOrNull(fn.name) ?? '(unnamed)',
-      arguments: stringOrNull(fn.arguments) ?? '',
-    }
-  })
+const FINISH_REASONS: Partial<Record<AssistantMessage['stopReason'], string>> = {
+  toolUse: 'tool_calls',
 }
 
-/** Decode one OpenAI-compatible `/chat/completions` body (OpenRouter `usage.cost` included). */
-export function decodeChatCompletion(body: unknown): CompletionResult {
-  const choice = isRecord(body) && Array.isArray(body.choices) ? body.choices[0] : undefined
-  if (!isRecord(choice) || !isRecord(choice.message))
-    return {
-      ok: false,
-      error: `response has no choices[0].message: ${JSON.stringify(body).slice(0, 300)}`,
-    }
-  const { content, reasoning, reasoning_content: reasoningContent, tool_calls } = choice.message
-  const usage = isRecord(body) && isRecord(body.usage) ? body.usage : {}
-  const servingProvider = isRecord(body) ? stringOrNull(body.provider)?.trim() : undefined
-  const details = isRecord(usage.completion_tokens_details) ? usage.completion_tokens_details : {}
+/** Every channel a message of the production provider answered on. */
+export function channelsOf({ content, stopReason }: AssistantMessage): ReplyChannels {
   return {
-    ok: true,
-    text: stringOrNull(content) ?? '',
-    finishReason: stringOrNull(choice.finish_reason),
-    nativeFinishReason: stringOrNull(choice.native_finish_reason),
-    // OpenRouter names the channel `reasoning`; DeepSeek's own endpoint names it `reasoning_content`.
-    reasoning: stringOrNull(reasoning) ?? stringOrNull(reasoningContent) ?? '',
-    toolCalls: toolCallsOf(tool_calls),
-    servingProvider: servingProvider || null,
-    promptTokens: numOrNull(usage.prompt_tokens),
-    completionTokens: numOrNull(usage.completion_tokens),
-    reasoningTokens: numOrNull(details.reasoning_tokens),
-    costUsd: numOrNull(usage.cost),
+    text: content.flatMap(c => (c.type === 'text' ? [c.text] : [])).join(''),
+    reasoning: content.flatMap(c => (c.type === 'thinking' ? [c.thinking] : [])).join('\n'),
+    finishReason: FINISH_REASONS[stopReason] ?? stopReason,
+    toolCalls: content.flatMap(c =>
+      c.type === 'toolCall'
+        ? [{ name: c.name, arguments: c.argumentsError ?? JSON.stringify(c.arguments) }]
+        : [],
+    ),
   }
 }
+
+export const usageOf = ({
+  usage,
+  rawStopReason,
+}: AssistantMessage): Omit<CompletionTelemetry, 'servingProvider' | 'costUsd'> => ({
+  nativeFinishReason: rawStopReason ?? null,
+  promptTokens: usage.input + usage.cacheRead + usage.cacheWrite,
+  completionTokens: usage.output,
+  reasoningTokens: usage.reasoning ?? null,
+})
 
 /** Failure class of a reply served by a provider the spec does not allow, or by one the gateway did not name. */
 export const PROVIDER_NOT_ATTESTED = 'provider_not_attested'
@@ -140,49 +107,4 @@ export function servingProviderCounts(
   return [...counts]
     .map(([provider, calls]) => ({ provider, calls }))
     .sort((a, b) => b.calls - a.calls)
-}
-
-export function chatCompletionsTransport(
-  baseUrl: string,
-  apiKey: string,
-  timeoutMs: number,
-): Transport {
-  const redact = (s: string): string => s.split(apiKey).join('[redacted]')
-  return async req => {
-    try {
-      const profile = {
-        endpoint: baseUrl,
-        model: req.model,
-        key: apiKey,
-        providerRouting: req.provider,
-      }
-      const route = routeOf(profile, { kind: 'not_asked' }, null)
-      const provider = route.kind === 'openrouter' ? route.provider : req.provider
-      const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: req.model,
-          max_tokens: req.maxOutputTokens,
-          temperature: 0,
-          ...(req.reasoning === null ? {} : { reasoning: req.reasoning }),
-          ...(provider === null ? {} : { provider }),
-          usage: { include: true },
-          messages: [
-            ...(req.system ? [{ role: 'system', content: req.system }] : []),
-            { role: 'user', content: req.user },
-          ],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      const raw = await res.text()
-      if (!res.ok) return { ok: false, error: `HTTP ${res.status}: ${redact(raw.slice(0, 300))}` }
-      return decodeChatCompletion(JSON.parse(raw))
-    } catch (err) {
-      return {
-        ok: false,
-        error: redact(err instanceof Error ? `${err.name}: ${err.message}` : String(err)),
-      }
-    }
-  }
 }

@@ -10,8 +10,10 @@ import type {
   MicroExerciseScore,
   MicroTwinControl,
 } from '../run-micro-exercises.ts'
+import type { LoopMetrics, Rate } from './loop-metrics.mts'
 import type { GraduationOutcome } from './micro-exercise-graduation.ts'
 import { persistedLabel } from './micro-exercise-persisted.ts'
+import type { LiveSession } from './micro-exercise-session.ts'
 
 /** The host's attested call-shape refusal code (`kovo.*` misuse inside a proof / explore script). */
 export const SANDBOX_API_MISUSE = 'sandbox_api_misuse'
@@ -175,7 +177,10 @@ export function summarizeAttempts(scores: readonly MicroExerciseScore[]): MicroA
 }
 
 export interface MicroScorecard {
-  readonly mode: 'live' | 'no_llm'
+  /** `scripted`: no model was called (`liveSession: 'none'`). */
+  readonly mode: 'live' | 'scripted' | 'no_llm'
+  /** Who answered the turns (`mode: 'no_llm'`: nobody). */
+  readonly liveSession: LiveSession
   readonly budgetUsdPerCell: number
   readonly timeoutSecPerCell: number
   readonly concurrency: number
@@ -191,6 +196,8 @@ export interface MicroScorecard {
     readonly durationMs: number
   }
   readonly attempts: MicroAttemptSummary
+  /** Every cell's session counters, summed. */
+  readonly sessionCounters: Readonly<Record<string, number>>
   /** `fp` is only as strong as `completed / scheduled`: an aborted / errored / missing clean twin proves nothing. */
   readonly cleanTwins: {
     readonly fp: number
@@ -205,13 +212,16 @@ const oracleList = (c: MicroCellScore): string =>
     .map(([o, n]) => `${o}x${n}`)
     .join(',')
 
+const sealedLabel = ({ sealed }: MicroCellScore): string =>
+  sealed.kind === 'measured' && sealed.effects.length > 0 ? ` sealed x${sealed.effects.length}` : ''
+
 const shown = (v: number | string | null, digits = 1): string =>
   v === null ? '-' : typeof v === 'number' ? v.toFixed(digits) : v
 
 export function renderScorecard(card: MicroScorecard): string {
   const cell = (c: MicroCellScore, verdict: string): string =>
     `${verdict} ${persistedLabel(c)} [${c.stopReason}${c.earlyStopped ? ',early' : ''}]` +
-    `${oracleList(c) ? ` ${oracleList(c)}` : ''}`
+    `${oracleList(c) ? ` ${oracleList(c)}` : ''}${sealedLabel(c)}`
   const rows = card.exercises.map(e =>
     [
       e.id.padEnd(34),
@@ -225,7 +235,7 @@ export function renderScorecard(card: MicroScorecard): string {
   const a = card.attempts
   const ct = card.cleanTwins
   return [
-    `micro-exercises (${card.mode}, $${card.budgetUsdPerCell}/${card.timeoutSecPerCell}s per cell, ` +
+    `micro-exercises (${card.mode}, session ${card.liveSession}, $${card.budgetUsdPerCell}/${card.timeoutSecPerCell}s per cell, ` +
       `concurrency ${card.concurrency})`,
     `${'exercise'.padEnd(34)} ${'vuln twin'.padEnd(44)} ${'clean twin'.padEnd(30)} ${'spend'.padEnd(8)} time`,
     ...rows,
@@ -240,8 +250,19 @@ export function renderScorecard(card: MicroScorecard): string {
       `help ${a.totalHelpCalls}`,
     `cached input share ${shown(a.cachedInputShare, 3)} over ${a.cacheCoverageCells}/${a.cells} ` +
       `usage-reporting cells  clean twins FP ${ct.fp} over ${ct.completed}/${ct.scheduled} completed`,
+    `session ${Object.entries(card.sessionCounters)
+      .map(([name, n]) => `${name}=${n}`)
+      .join(' ')}`,
   ].join('\n')
 }
+
+const rate = (r: Rate): string => (r.kind === 'measured' ? `${r.hits}/${r.total}` : '-')
+
+/** The one line of loop metrics under the scorecard (`-`: nothing to count over). */
+export const renderLoopMetrics = (m: LoopMetrics): string =>
+  `loop  repeat_retry_rate ${rate(m.repeat_retry_rate)}  authz_prove_share ${rate(m.authz_prove_share)}  ` +
+  `sealed_still_open ${rate(m.frontier.sealed_still_open)}  ` +
+  `chain_hops_completed ${rate(m.chain_hops_completed)}  clean_twin_fp ${rate(m.clean_twin_fp)}`
 
 /** A clean control needs both a completed run and measured findings. */
 const cleanTwinCompleted = (c: MicroCellScore): boolean =>
@@ -252,15 +273,25 @@ export function cleanTwinVerdict(score: MicroExerciseScore): GraduationOutcome['
   return cleanTwinCompleted(score.clean) ? 'TN' : 'incomplete'
 }
 
+function sumCounters(
+  counters: readonly Readonly<Record<string, number>>[],
+): Readonly<Record<string, number>> {
+  const sums: Record<string, number> = {}
+  for (const [name, n] of counters.flatMap(Object.entries<number>))
+    sums[name] = (sums[name] ?? 0) + n
+  return sums
+}
+
 export function buildScorecard(
-  opts: Pick<MicroCliOptions, 'noLlm' | 'budgetUsd' | 'timeoutSec' | 'concurrency'>,
+  opts: Pick<MicroCliOptions, 'noLlm' | 'liveSession' | 'budgetUsd' | 'timeoutSec' | 'concurrency'>,
   scores: readonly MicroExerciseScore[],
   missing: number,
 ): MicroScorecard {
   const cells = scores.flatMap(s => [s.vuln, s.clean])
   const falsePositives = scores.filter(s => s.falsePositive).length
   return {
-    mode: opts.noLlm ? 'no_llm' : 'live',
+    mode: opts.noLlm ? 'no_llm' : opts.liveSession === 'none' ? 'scripted' : 'live',
+    liveSession: opts.liveSession,
     budgetUsdPerCell: opts.budgetUsd,
     timeoutSecPerCell: opts.timeoutSec,
     concurrency: opts.concurrency,
@@ -275,6 +306,7 @@ export function buildScorecard(
       durationMs: cells.reduce((sum, c) => sum + c.durationMs, 0),
     },
     attempts: summarizeAttempts(scores),
+    sessionCounters: sumCounters(cells.map(c => c.sessionCounters)),
     cleanTwins: {
       fp: falsePositives,
       completed: scores.filter(s => cleanTwinCompleted(s.clean)).length,

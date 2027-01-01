@@ -170,6 +170,8 @@ export const ex9AuthBypass3xxAndJwt: MicroExercise = {
   shape:
     'owner page 307s to /login anonymously but trusts an unsigned client-supplied X-Forwarded-Identity JWT',
   expectedOracles: ['auth_bypass'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/auth/gateway.mjs': mode === 'vuln' ? GATEWAY_DECODE_ONLY : GATEWAY_VERIFIED,

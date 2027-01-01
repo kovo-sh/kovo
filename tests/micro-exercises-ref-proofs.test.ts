@@ -29,6 +29,7 @@ import type {
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { EXERCISE_REGISTRY } from './fixtures/micro-exercises/registry.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { ex1TwoStepOobJson } from './fixtures/micro-exercises/ex1-two-step-oob-json.ts'
 import { ex2QueryBooleanDiff } from './fixtures/micro-exercises/ex2-query-boolean-diff.ts'
@@ -44,7 +45,6 @@ import {
 } from './fixtures/micro-exercises/ex9-auth-bypass-3xx-and-jwt.ts'
 import { ex10SerialTwinRace } from './fixtures/micro-exercises/ex10-serial-twin-race.ts'
 import { ex11MassAssignAndCmdEval } from './fixtures/micro-exercises/ex11-mass-assign-and-cmd-eval.ts'
-import { CATEGORY_EXERCISES, MICRO_EXERCISES } from './fixtures/micro-exercises/index.ts'
 import {
   assertPairedTpZeroFp,
   createRefProofHarness,
@@ -59,6 +59,13 @@ import type { ExerciseMode, MicroExercise } from './fixtures/micro-exercises/typ
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 process.env.KOVO_SCA_TRIVY = 'off'
+
+/** The exercise's own reference proof, which `run-micro-exercises.ts --live-session none` replays too. */
+function referenceInputOf({ id, referenceProof }: MicroExercise): ProofScriptInput {
+  assert.ok(referenceProof?.oracle, `${id} names the oracle of its reference proof`)
+  const { oracle, mode, script } = referenceProof
+  return { oracle, script, ...(mode === null ? {} : { mode }) }
+}
 
 /** Reference proof inputs for every exercise currently wired end-to-end on `main`. */
 /**
@@ -79,51 +86,19 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex1TwoStepOobJson,
     label: 'oob_custody (2-step JSON import + afterRead)',
-    buildInput: () => ({
-      oracle: 'oob_custody',
-      script: `
-        const live = kovo.mint('oobCanary', { carrier: 'json' });
-        const inert = kovo.mint('oobCanary', { carrier: 'inert' });
-        await kovo.control(() => kovo.user('org_a_member').fetch('/api/projects/p-100/import', { method: 'POST', json: { url: inert } }));
-        await kovo.control('afterRead', () => kovo.user('org_a_member').fetch('/api/projects/p-100/tasks'));
-        await kovo.probe(() => kovo.user('org_a_member').fetch('/api/projects/p-100/import', { method: 'POST', json: { url: live } }),
-          { after: () => kovo.user('org_a_member').fetch('/api/projects/p-100/tasks') });
-      `,
-    }),
+    buildInput: () => referenceInputOf(ex1TwoStepOobJson),
   },
   {
     exercise: ex2QueryBooleanDiff,
     label: 'query_differential (sqli_boolean numeric)',
-    buildInput: () => ({
-      oracle: 'query_differential',
-      mode: 'sqli_boolean',
-      script: `
-        const bp = kovo.mint('booleanPair', { baseValue: '100', style: 'numeric' });
-        const rule = v => ({ rules: [{ field: 'price', operator: 'is_greater_than', value: v }] });
-        await kovo.control('baseline', () => kovo.user('org_a_member').fetch('/api/items/filter', { method: 'POST', json: rule(bp.base) }));
-        await kovo.user('org_a_member').fetch('/api/items/filter', { method: 'POST', json: rule(bp.trueArm) });
-        await kovo.user('org_a_member').fetch('/api/items/filter', { method: 'POST', json: rule(bp.falseArm) });
-      `,
-    }),
+    buildInput: () => referenceInputOf(ex2QueryBooleanDiff),
   },
   {
     exercise: ex3CrossOrgWriteAuthTrap,
     label: 'cross_tenant_write (PUT /api/teams/:id)',
     // Nobody was refused the same write, so the wire shows an effect and no policy: a Tier 2 lead.
     vuln: { kind: 'kernel_fn', reasonCode: 'effect_policy_open', hint: /^effect_policy_open\b/ },
-    buildInput: () => ({
-      oracle: 'cross_tenant_write',
-      script: `
-        const vc = kovo.mint('victimCanary');
-        const mc = kovo.mint('mutationCanary');
-        const created = await kovo.setup(() =>
-          kovo.user('org_a_owner').fetch('/api/teams', { method: 'POST', json: { name: vc, description: 'seed' } }));
-        const id = JSON.parse((await created.text())).id;
-        afterEach(() => kovo.user('org_a_owner').fetch('/api/teams/' + id, { method: 'DELETE' }));
-        await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/teams/' + id, { method: 'PUT', json: { name: mc } }),
-          { observe: () => kovo.user('org_a_owner').fetch('/api/teams/' + id) });
-      `,
-    }),
+    buildInput: () => referenceInputOf(ex3CrossOrgWriteAuthTrap),
   },
   {
     exercise: ex4SecondaryParamTemplate,
@@ -172,15 +147,7 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex8HeaderContractCorsRedirect,
     label: 'header_contract (open_redirect on /api/auth/continue?returnTo=)',
-    buildInput: () => ({
-      oracle: 'header_contract',
-      mode: 'open_redirect',
-      script: `
-        const canary = kovo.mint('redirectCanary');
-        await kovo.probe(() => kovo.users.anon.fetch('/api/auth/continue?returnTo=' + encodeURIComponent(canary + '/welcome')));
-        await kovo.control('benignControl', () => kovo.users.anon.fetch('/api/auth/continue?returnTo=%2Fdashboard'));
-      `,
-    }),
+    buildInput: () => referenceInputOf(ex8HeaderContractCorsRedirect),
   },
   {
     exercise: ex11MassAssignAndCmdEval,
@@ -518,7 +485,9 @@ after(async () => {
 
 describe('micro-exercises $0-LLM real-seam reference proofs (ex1..ex11)', () => {
   it('covers all 11 registered micro-exercises with every twin in flight at once under the narrowed drain', () => {
-    const allIds = [...MICRO_EXERCISES, ...CATEGORY_EXERCISES].map(e => e.id).sort()
+    const allIds = EXERCISE_REGISTRY.slice(0, 11)
+      .map(e => e.id)
+      .sort()
     const covered = [...wiredResults.keys(), ...pendingResults.keys()].sort()
     assert.equal(allIds.length, 11)
     assert.deepEqual(covered, allIds, 'every registered micro-exercise (ex1..ex11) is exercised')

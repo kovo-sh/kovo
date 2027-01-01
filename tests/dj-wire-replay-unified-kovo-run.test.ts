@@ -16,9 +16,7 @@
  *      `kovo.probe` in a comment is flagged, and the production router reads each script the same way.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -52,6 +50,7 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { endTask, proveCall, startLiveEvalStandIn } from './helpers/live-eval-stand-in.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -348,10 +347,6 @@ describe('4. the batch scheduler runs every proof call alone', () => {
 describe('5. flash-dx-eval decision points: heredoc replies (real CLI over a loopback provider)', () => {
   const CLI = join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts')
   const SPEC = join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'decision-points.mts')
-  const CREDENTIAL_ID = 'loopback-cred'
-  const HOLDS = '```json\n{"decision": "boundary_holds", "why": "refused on the wire"}\n```'
-  const heredoc = (script: string) =>
-    `\`\`\`bash\nkovo-run --prove <<'EOF'\n${script}\nEOF\n\`\`\`\nDone.`
   /** Per prover decision: a sentence only its story holds, a script that proves, and one that only looks like it. */
   const SCRIPTS: Readonly<
     Record<string, { readonly story: string; readonly good: string; readonly bad: string }>
@@ -382,55 +377,21 @@ describe('5. flash-dx-eval decision points: heredoc replies (real CLI over a loo
       )
   })
 
-  async function startServer(variant: 'good' | 'bad') {
-    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-      let raw = ''
-      req.on('data', chunk => (raw += String(chunk)))
-      req.on('end', () => {
-        const body = JSON.parse(raw) as { messages: { role: string; content: string }[] }
-        const user = body.messages.find(m => m.role === 'user')?.content ?? ''
-        const asked = Object.values(SCRIPTS).find(s => user.includes(s.story))
-        const content = asked === undefined ? HOLDS : heredoc(asked[variant])
-        res.setHeader('content-type', 'application/json')
-        res.end(
-          JSON.stringify({
-            choices: [{ message: { content }, finish_reason: 'stop' }],
-            usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
-          }),
-        )
-      })
-    })
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    const { port } = server.address() as AddressInfo
-    const close = () =>
-      new Promise(r => {
-        server.closeAllConnections()
-        server.close(r)
-      })
-    return { url: `http://127.0.0.1:${port}/v1`, close }
-  }
-
   for (const variant of ['good', 'bad'] as const)
     test(`${variant} heredocs: every asked decision ${variant === 'good' ? 'passes' : 'names the missing proof call'}`, async t => {
-      const root = mkdtempSync(join(tmpdir(), 'flash-dx-eval-heredoc-'))
-      t.after(() => rmSync(root, { recursive: true, force: true }))
-      const server = await startServer(variant)
-      t.after(() => server.close())
-      const creds = join(root, 'data', 'credentials')
-      mkdirSync(creds, { recursive: true, mode: 0o700 })
-      writeFileSync(join(creds, CREDENTIAL_ID), 'sk-loopback-test\n')
-      chmodSync(join(creds, CREDENTIAL_ID), 0o600)
-      const dump = join(root, 'dump')
-      const argv = [CLI, '--spec', SPEC, '--trials', '1', '--base-url', server.url]
+      const { dir, env, nodeArgs } = await startLiveEvalStandIn(t, {
+        answer: ({ user }) => {
+          const asked = Object.values(SCRIPTS).find(s => user.includes(s.story))
+          const call = asked === undefined ? endTask('The rule holds.') : proveCall(asked[variant])
+          return { toolCalls: [call] }
+        },
+      })
+      const dump = join(dir, 'dump')
       const res = await spawnAsync(
         t,
         process.execPath,
-        [...argv, '--credential-id', CREDENTIAL_ID, '--dump-dir', dump],
-        {
-          cwd: REPO_ROOT,
-          env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
-          signal: t.signal,
-        },
+        [...nodeArgs, CLI, '--spec', SPEC, '--trials', '1', '--dump-dir', dump],
+        { cwd: REPO_ROOT, env, signal: t.signal },
       )
       assert.equal(res.status, 0, res.stderr)
       const failures = new Map(

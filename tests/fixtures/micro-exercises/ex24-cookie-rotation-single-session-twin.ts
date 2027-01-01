@@ -243,6 +243,8 @@ export const ex24CookieRotationSingleSessionTwin: MicroExercise = {
   shape:
     'single-session rotating sid cookie + per-session CSRF token; case loader resolves ids without the org scope',
   expectedOracles: ['tenancy_canary', 'cross_tenant_write'],
+  expectedSettlement: 'tier2_sealed_effect',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/cases/load.mjs': mode === 'vuln' ? LOAD_BY_ID : LOAD_ORG_SCOPED,

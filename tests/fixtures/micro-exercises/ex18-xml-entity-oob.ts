@@ -203,6 +203,8 @@ export const ex18XmlEntityOob: MicroExercise = {
   shape:
     'XML import resolves inline-DOCTYPE SYSTEM entities by fetching them and echoes the fetched text',
   expectedOracles: ['oob_custody'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/reports/xml.mjs': XML,
