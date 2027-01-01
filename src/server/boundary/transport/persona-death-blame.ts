@@ -17,6 +17,8 @@ interface DeathBlameStores {
   /** `runKey\0origin` keys. */
   readonly originSuspects: Pick<Map<string, CustodySuspect>, 'get' | 'delete'>
   readonly lastOkSentAt: Pick<ReadonlyMap<string, number>, 'get'>
+  /** When the login that died began, or was last shown alive after a degrade (`null`: the first one). */
+  readonly credentialAt: number | null
   readonly siblingMintAt: Pick<ReadonlyMap<string, number>, 'get'>
   readonly concurrency: Pick<ReadonlyMap<string, SessionConcurrencyMode>, 'get'>
   readonly quarantined: Pick<Set<string>, 'add'>
@@ -27,7 +29,8 @@ interface DeathBlameStores {
 }
 
 /**
- * Blame the confirmed death of `x`'s persona on the newest accepted mutation after its last success: its own, or
+ * Blame the confirmed death of `x`'s persona on the newest accepted mutation after its last success and after its
+ * login began (a write answered before that never met the login that died): its own, or
  * one by any persona on the same origin. A single-session persona whose sibling re-minted after that mutation was
  * evicted by the re-mint, not bricked by the mutation (no quarantine). A header-carried credential (no cookie kill)
  * also blames its tenancy scope's newest `2xx` mutation, quarantined for every shared persona of the run.
@@ -39,12 +42,15 @@ export function quarantineSuspect(
   host: CustodyHost,
 ): void {
   const pk = x.personaKey
-  const own = s.suspects.get(pk)
+  const loginAt = s.credentialAt ?? Number.NEGATIVE_INFINITY
+  const newestOwn = s.suspects.get(pk)
+  const own = newestOwn && newestOwn.at > loginAt ? newestOwn : null
   const lastOk = s.lastOkSentAt.get(pk) ?? Number.NEGATIVE_INFINITY
   const onOrigin = s.originSuspects.get(`${x.runKey}\0${x.origin}`)
-  const cross = onOrigin && onOrigin.personaKey !== pk && onOrigin.at > lastOk ? onOrigin : null
+  const isCross = onOrigin && onOrigin.personaKey !== pk && onOrigin.at > Math.max(lastOk, loginAt)
+  const cross = isCross ? onOrigin : null
   const killer = s.attribution.takeCookieKill(pk, lastOk)
-  const revoker = killer ? null : s.attribution.takeCredentialKill(x, lastOk)
+  const revoker = killer ? null : s.attribution.takeCredentialKill(x, lastOk, loginAt)
   const suspect = killer ?? (own && (!cross || own.at >= cross.at) ? own : cross) ?? revoker
   if (!suspect) return
   if (s.suspects.get(suspect.personaKey) === suspect) s.suspects.delete(suspect.personaKey)

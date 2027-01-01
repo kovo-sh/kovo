@@ -253,16 +253,17 @@ export class PersonaDeathAttribution {
 
   /**
    * The newest `2xx` mutation of a header-carried persona's tenancy scope sent after its last credential-dependent
-   * success (`null` for a cookie / bundle session, whose death the cookie-kill suspect explains).
+   * success and answered after its login began at `loginAt` (`null` for a cookie / bundle session, whose death the cookie-kill suspect explains).
    */
   takeCredentialKill(
     x: Pick<AttributedExchange, 'runKey' | 'personaKey' | 'persona'>,
     lastOkSentAt: number,
+    loginAt: number,
   ): CredentialKillSuspect | null {
     if (personaCredentialCarrier(x.persona)?.kind !== 'header') return null
     const scope = tenancyScope(x)
     const suspect = this.credentialKills.get(scope)
-    if (!suspect || suspect.at < lastOkSentAt) return null
+    if (!suspect || suspect.at < lastOkSentAt || suspect.at <= loginAt) return null
     this.credentialKills.delete(scope)
     return suspect
   }

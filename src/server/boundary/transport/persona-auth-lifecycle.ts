@@ -159,6 +159,15 @@ export class PersonaAuthLifecycle {
     return this.state(personaKey).generation
   }
 
+  /**
+   * The liveness page itself refused the shared session, so the same page serving it again shows it alive. No page
+   * refused the session of an account that only an isolated login degraded: serving it shows nothing.
+   */
+  isFoundDead(personaKey: string): boolean {
+    const state = this.state(personaKey)
+    return state.kind === 'degraded' && state.source === 'shared_session'
+  }
+
   noteAuthenticated(x: { readonly runKey: string; readonly handle: string }): void {
     this.authenticated.add(`${x.runKey}\0${x.handle}`)
   }

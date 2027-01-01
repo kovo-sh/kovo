@@ -474,7 +474,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
   /** Run-scoped session-end tripwire: dead jar generations + wire-attested session-end routes. */
   private readonly sessionEnds = new SessionEndTripwire()
 
-  /** Also syncs the run's shared-session state to every pool renewal, whoever asked for it (the timer included). */
+  /** Also syncs the run's shared-session state to every new login of the pool, whoever asked for it (the timer included). */
   override bindRunPersonaCustody(runId: string, binding: RunPersonaCustodyBinding): () => void {
     const runKey = normalizeRunKey(runId)
     const unbind = super.bindRunPersonaCustody(runId, binding)
@@ -491,7 +491,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     }
   }
 
-  /** ONE pool renewal: custody heals, the dead jar generation ends, and the jars drop the replaced login's cookies. */
+  /** ONE new pool login: custody heals, the dead jar generation ends, and the jars drop the replaced login's cookies. */
   private syncPoolRotation(runKey: string, rotation: PersonaPoolRotation): void {
     const { handle, generation, session, trigger } = rotation
     const personaKey = personaSessionKeeperKey(runKey, handle, null)
@@ -508,7 +508,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       `Persona "${handle}" credential rotated to generation ${generation}; custody and session jars synced.`,
       {
         ...{ persona: handle, generation, jars },
-        cause: trigger.kind === 'expiry' ? 'expiry' : trigger.reason,
+        cause: trigger.kind === 'forced_remint' ? trigger.reason : trigger.kind,
       },
     )
   }
