@@ -505,6 +505,33 @@ describe('the forks of a run', () => {
     await outcome.fork.dispose()
   })
 
+  test('whose clone never gave an answer are not handed out', async t => {
+    const flapping: App = nth => ({ status: nth % 2 === 0 ? 200 : 503 })
+    for (const live of [installed, flapping]) {
+      const r = await openRun(t, live, () => ({ status: 429 }))
+      const outcome = await r.port.fork(t.signal, 'prove', FRESH)
+      assert.equal(r.events[0]?.detail.compared, 0)
+      assert.ok(outcome.kind === 'unavailable', JSON.stringify(outcome))
+      assert.equal(outcome.reason, 'not_started')
+      assert.equal((await r.port.prewarm(t.signal)).kind, 'unavailable')
+      // Each caller had a copy of its own compared, and given back.
+      assert.deepEqual(r.counts, { forks: 2, disposed: 2 })
+    }
+  })
+
+  test('whose clone only limits the rate of its first reads are handed out after another try', async t => {
+    const r = await openRun(t, installed, nth => ({ status: nth === 0 ? 429 : 200 }))
+    assert.equal((await r.port.fork(t.signal, 'prove', FRESH)).kind, 'unavailable')
+    const outcome = await r.port.fork(t.signal, 'prove', FRESH)
+    assert.ok(outcome.kind === 'forked', JSON.stringify(outcome))
+    assert.equal(outcome.fork.forkId, 'kovo-fork-3')
+    await outcome.fork.dispose()
+    assert.deepEqual(
+      r.events.map(({ detail }) => detail.compared),
+      [0, 1],
+    )
+  })
+
   test('are still compared for the others when the caller that began gives up', async t => {
     const r = await openRun(t, installed, installed)
     const leaving = new AbortController()
