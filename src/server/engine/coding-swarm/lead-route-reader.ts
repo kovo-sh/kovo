@@ -198,13 +198,18 @@ function originMountsOf({
   operations,
   mounts,
 }: ReturnType<LeadRouteLedger['snapshot']>): ReadonlyMap<CanonicalOrigin, OriginMounts> {
-  const { prefixes, served } = observedMountsOf(operations, mounts.flatMap(mountShownBy))
+  const { prefixes, sourceMounts, served } = observedMountsOf(operations, mounts.flatMap(mountShownBy))
   const byOrigin = Map.groupBy(operations, (o: SurfaceOperationRecord) => o.identity.origin)
   return new Map(
     [...new Set([...byOrigin.keys(), ...prefixes.keys()])].map(origin => [
       origin,
       {
-        prefixes: [...(prefixes.get(origin) ?? [])],
+        prefixes: [
+          ...new Set([
+            ...(prefixes.get(origin) ?? []),
+            ...(sourceMounts.get(origin) ?? []).map(m => m.prefix),
+          ]),
+        ],
         operations: byOrigin.get(origin) ?? [],
         served: [...(served.get(origin) ?? [])],
         mounted: new Map(),

@@ -3,13 +3,14 @@
  * This is the one place a mount is inferred (`observedMountsOf`; guard `single-mount-inference`). A mount is what the app
  * itself said (the base path of a spec it serves, a redirect of its own that added one, or a path its root redirect or a
  * sign-in showed, once it answers beneath that very path), or the prefix two or more source routes share on the wire
- * (`sourceRouteMountsOf`). One shared suffix alone names no mount, and no ledger record is re-keyed.
+ * (`sourceRouteMountsOf`), which the open work takes for the routes of their handler file only (`isMountOf`). One shared
+ * suffix alone names no mount, and no ledger record is re-keyed.
  * An app may serve one path both at its root and under a mount. Those are two routes, so a spelling stands for the mounted
  * one only once the app said it is not served as spelled. The live target and each lab fork of it speak for the app, but
  * only for themselves: the answer on the spelling and the one on its mounted twin count as a pair within one universe.
  * A source route whose path nobody asked for needs no `404` there first: a live answer on its mounted path moves its open
- * work there. An operation already on record under the mount stands for it, and so may close it, only where two or more
- * source routes were served under that mount and no handler file says the two are separate routes (`isSameRoute`).
+ * work there. An operation already on record under the mount stands for it, and so may close it, only under a
+ * mount its own file shows, where no handler file says the two are separate routes (`isSameRoute`).
  */
 import { isQueryVariant, type ScopedOperationKey } from '../../core/coverage/operation-identity.ts'
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
@@ -190,12 +191,9 @@ const servesAsSpelled = (
     isMountRedirect(template, locationTemplate, numericMount)
   )
 
-/** Whether the handler files known for a source route and for an operation under a mount allow them to be one route. */
-function sharesHandlerFile(
-  source: SurfaceOperationRecord,
-  mounted: SurfaceOperationRecord,
-): boolean {
-  const [own, other] = [filesOf(source), filesOf(mounted)]
+/** Whether one file registers both operations, as far as the files of each are known. */
+function sharesHandlerFile(a: SurfaceOperationRecord, b: SurfaceOperationRecord): boolean {
+  const [own, other] = [filesOf(a), filesOf(b)]
   return own.length === 0 || other.length === 0 || other.some(f => own.includes(f))
 }
 
@@ -208,17 +206,24 @@ const isSameRoute = (source: SurfaceOperationRecord, mounted: SurfaceOperationRe
   sharesHandlerFile(source, mounted) &&
   (mounted.answers.length === 0 || mounted.answers.some(isLive))
 
-interface SourceMount {
+/** A prefix two or more source routes were answered under. */
+export interface SourceMount {
   readonly prefix: string
-  readonly isProven: boolean
+  /** The source routes that drew `2xx` there: a guard may refuse any path beneath it, a route or not. */
+  readonly served: readonly SurfaceOperationRecord[]
+}
+
+/** Whether two or more paths of the handler file of `o` were served under the mount. */
+const isMountOf = ({ served }: SourceMount, o: SurfaceOperationRecord): boolean => {
+  const own = served.filter(source => sharesHandlerFile(o, source))
+  return new Set(own.map(source => source.identity.operation.template)).size >= 2
 }
 
 /**
  * The mounts the source routes of one origin show: a prefix `P` under which two or more routes source spells, none of their
  * paths `served` as spelled, drew an answer but `404` at `P + template` with the same method. One origin may show several
  * (`/site-a` beside `/site-b`). `numericMount`, spelled `:id` in templates, is the one number a mount may hold. A live path that other files alone registered is their own route:
- * `/admin/users` is no mounted `/users` when source spells both. `isProven`: two or more of them drew `2xx`, for a guard may
- * refuse any path beneath it, a route or not.
+ * `/admin/users` is no mounted `/users` when source spells both.
  */
 function sourceRouteMountsOf(
   onOrigin: readonly SurfaceOperationRecord[],
@@ -238,7 +243,7 @@ function sourceRouteMountsOf(
     const isUnder = spelledMount.length > 0 && spelledMount.every((s, i) => s === prefix[i])
     return !prefix.slice(isUnder ? spelledMount.length : 0).some(s => s === ':id' || s === '*')
   }
-  const shown = new Map<string, { readonly live: Set<string>; readonly ok: Set<string> }>()
+  const shown = new Map<string, { live: Set<string>; served: SurfaceOperationRecord[] }>()
   for (const o of onOrigin) {
     const { method, template } = o.identity.operation
     const live = o.answers.filter(isLive)
@@ -251,14 +256,14 @@ function sourceRouteMountsOf(
       if (source === undefined || !isMount(segments.slice(0, cut))) continue
       if (!sharesHandlerFile(source, o)) continue
       const prefix = `/${segments.slice(0, cut).join('/')}`
-      const routes = shown.get(prefix) ?? { live: new Set(), ok: new Set() }
+      const routes = shown.get(prefix) ?? { live: new Set(), served: [] }
       routes.live.add(route)
-      if (isOk) routes.ok.add(route)
+      if (isOk) routes.served.push(source)
       shown.set(prefix, routes)
     }
   }
-  return [...shown].flatMap(([prefix, { live, ok }]) =>
-    live.size >= 2 ? [{ prefix, isProven: ok.size >= 2 }] : [],
+  return [...shown].flatMap(([prefix, { live, served: ok }]) =>
+    live.size >= 2 ? [{ prefix, served: ok }] : [],
   )
 }
 
@@ -291,12 +296,12 @@ export const withCollection = (template: string): string[] =>
 
 /** Where one run's app is mounted, as its own answers tell. */
 export interface ObservedMounts {
-  /** Every mount prefix observed on an origin, its number spelled `:id` as in the ledger's templates. */
+  /** Every mount prefix the app itself showed on an origin, its number spelled `:id` as in the ledger's templates. */
   readonly prefixes: ReadonlyMap<CanonicalOrigin, ReadonlySet<string>>
   /** Each operation the app redirected to its mounted twin (`redirectedRecordOf`). */
   readonly redirected: ReadonlyMap<SurfaceOperationRecord, SurfaceOperationRecord>
-  /** Of `prefixes`, the ones two or more source routes of the origin were served under (`SourceMount.isProven`). */
-  readonly provenBySource: ReadonlyMap<CanonicalOrigin, ReadonlySet<string>>
+  /** The ones the source routes of an origin show (`sourceRouteMountsOf`). */
+  readonly sourceMounts: ReadonlyMap<CanonicalOrigin, readonly SourceMount[]>
   /** The templates each origin answered as spelled (`servesAsSpelled`). */
   readonly served: ReadonlyMap<CanonicalOrigin, ReadonlySet<string>>
 }
@@ -342,7 +347,7 @@ export function observedMountsOf(
     observe(origin, operation.template.slice(0, -o.identity.operation.template.length))
   }
   const served = new Map<CanonicalOrigin, ReadonlySet<string>>()
-  const provenBySource = new Map<CanonicalOrigin, ReadonlySet<string>>()
+  const sourceMounts = new Map<CanonicalOrigin, readonly SourceMount[]>()
   for (const [origin, onOrigin] of Map.groupBy(operations, o => o.identity.origin)) {
     const numericMount = numericMounts.get(origin) ?? []
     const templates = onOrigin.flatMap(({ identity: { operation }, answers }) =>
@@ -351,16 +356,14 @@ export function observedMountsOf(
         : [],
     )
     served.set(origin, new Set(templates))
-    const shown = sourceRouteMountsOf(onOrigin, new Set(templates), numericMount)
-    for (const { prefix } of shown) observe(origin, prefix)
-    provenBySource.set(origin, new Set(shown.flatMap(m => (m.isProven ? [m.prefix] : []))))
+    sourceMounts.set(origin, sourceRouteMountsOf(onOrigin, new Set(templates), numericMount))
   }
-  return { prefixes, redirected, provenBySource, served }
+  return { prefixes, redirected, sourceMounts, served }
 }
 
 /**
  * Reads the mounted spellings of each operation: the one the app redirected it to, else, for a source spelling the app
- * does not serve as spelled, every operation an observed mount of its origin joins it to, where a
+ * does not serve as spelled, every operation an observed mount of its origin or of its handler file joins it to, where a
  * universe that was asked for the spelling (any universe, for a path nobody asked for) answered with any method. Each is
  * a route of its own: what was sent or proved under one mount says nothing of another. `[]`: it stands as spelled (no such
  * operation, or no word yet that the path is not served there).
@@ -391,7 +394,7 @@ export function mountedSpellingsOf(
           (isRedirect(a.status) && a.locationTemplate === joinMountPath(prefix, path)),
       ),
     )
-  const { prefixes, redirected, provenBySource } = observedMountsOf(operations, mounts)
+  const { prefixes, redirected, sourceMounts } = observedMountsOf(operations, mounts)
   return o => {
     const to = redirected.get(o)
     if (to !== undefined) return [{ operation: to.identity.operation, record: to }]
@@ -402,7 +405,10 @@ export function mountedSpellingsOf(
     const isUnasked = spelled.length === 0 && hasLiteral(operation.template)
     // Nested mounts (`/x`, `/x/api`) can join one spelling to the same operation: that is one match, not two.
     const matches = new Map<string, MountedSpelling>()
-    for (const prefix of prefixes.get(origin) ?? []) {
+    const ofFile = new Set(
+      (sourceMounts.get(origin) ?? []).flatMap(m => (isMountOf(m, o) ? [m.prefix] : [])),
+    )
+    for (const prefix of new Set([...(prefixes.get(origin) ?? []), ...ofFile])) {
       const variant = operation.dispatch === '' ? '' : `?${operation.dispatch}`
       const path = `${joinMountPath(prefix, operation.template)}${variant}`
       const at = surfaceOperationOf(operation.method, path, 'source')
@@ -411,10 +417,8 @@ export function mountedSpellingsOf(
       const record = byKey.get(placeOf(origin, at.key)) ?? null
       const mounted = answersOn(origin, at.template)
       // With no `404` on the bare path, a mounted operation on record may be another route: what was sent or proved there
-      // closes this one only under a mount two or more source routes were served under.
-      const isOneRoute =
-        record === null ||
-        (provenBySource.get(origin)?.has(prefix) === true && isSameRoute(o, record))
+      // closes this one only under a mount its own handler file shows.
+      const isOneRoute = record === null || (ofFile.has(prefix) && isSameRoute(o, record))
       const isProjected = isUnasked && mounted.some(isLive) && isOneRoute
       if (!isProjected && !isObservedPair(spelled, mounted)) continue
       if (!isOnlyUnder(origin, prefix, operation.template)) continue

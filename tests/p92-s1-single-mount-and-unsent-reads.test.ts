@@ -17,7 +17,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { tappedHop } from './helpers/route-hops.ts'
 
 const APP = 'http://app-a.test'
-const [ITEMS, TAGS, REPORTS] = ['src/items.ts:3', 'src/tags.ts:3', 'src/reports.ts:3']
+const [ITEMS, TAGS, REPORTS] = ['src/routes.ts:3', 'src/routes.ts:4', 'src/routes.ts:5']
 
 function app() {
   const ledger = new RunSurfaceLedger()
@@ -65,7 +65,7 @@ function mountedApp(status = 200) {
   return a
 }
 
-describe('a source route sent under the mount two source routes show', () => {
+describe('a source route sent under the mount two routes of its file show', () => {
   it('TP: is no longer unsent, and the read nobody sent is named', () => {
     const a = mountedApp()
     assert.deepEqual(a.unsent(), { reads: ['GET /reports'], writes: ['POST /api/items'] })
@@ -88,6 +88,15 @@ describe('a source route sent under the mount two source routes show', () => {
     a.source('GET /items', ITEMS)
     a.source('GET /tags', TAGS)
     a.send('GET /api/items', 200)
+    assert.deepEqual(a.unsent().reads, ['GET /items', 'GET /tags'])
+  })
+
+  it('clean twin: one route of each of two files shows no mount', () => {
+    const a = app()
+    a.source('GET /items', ITEMS)
+    a.source('GET /tags', 'src/tags.ts:3')
+    a.send('GET /api/items', 200)
+    a.send('GET /api/tags', 200)
     assert.deepEqual(a.unsent().reads, ['GET /items', 'GET /tags'])
   })
 
