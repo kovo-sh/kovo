@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import {
   computeFindingFingerprint,
   normalizeEndpointTemplate,
@@ -11,7 +11,7 @@ import {
   withOperationSuffix,
 } from '../protocol/operation-key.ts'
 import { decodeRows, sqlNullable, sqlText, type RowCodec } from './repos/decode-row.ts'
-import { readArtifactFileOnDisk, tenantBlobFile } from './store-session-files.ts'
+import { isOnDisk, readArtifactFileOnDisk, tenantBlobFile } from './store-session-files.ts'
 import type { MigrationContext, MigrationStep } from './store-session.ts'
 
 const isLowercaseWord = (v: string): boolean => [...v].every(ch => ch >= 'a' && ch <= 'z')
@@ -81,7 +81,10 @@ function formerTemplateOf(template: string): string {
   return withOperationSuffix(folded, opId)
 }
 
-/** Stored request body of one exchange, or `undefined` when it had none or its blob is gone. */
+/**
+ * Stored request body of one exchange, or `undefined` when it had none or its blob is gone. One that cannot be read is
+ * named and must not block the store open: without it the finding keeps its key, and the next open tries again.
+ */
 function requestBodyOf(
   directory: string,
   runId: string,
@@ -90,8 +93,17 @@ function requestBodyOf(
   const blobId = parseBlobRef(row.bodyId)
   if (blobId === null) return undefined
   const partitioned = tenantBlobFile(directory, row.tenantId, blobId)
-  if (existsSync(partitioned)) return readFileSync(partitioned, 'utf8')
-  return readArtifactFileOnDisk(directory, runId, blobId, 'blobs') ?? undefined
+  try {
+    if (isOnDisk(partitioned)) return readFileSync(partitioned, 'utf8')
+    return readArtifactFileOnDisk(directory, runId, blobId, 'blobs') ?? undefined
+  } catch (error) {
+    if (error instanceof TypeError) throw error
+    const { code } = error as NodeJS.ErrnoException
+    console.warn(
+      JSON.stringify({ type: 'storage.fingerprint.body_unreadable', runId, blobId, code }),
+    )
+    return undefined
+  }
 }
 
 /** Protocol opId a recorded exchange decodes to (the shared decoder confirmations use); `''` for REST. */
