@@ -82,15 +82,19 @@ const run = machineIn<Run, On>('src/server/storage/run-machine.ts', (table, { re
       if (!isIn(s.from, 'Running', 'Waiting')) return s.answer === 'refused'
       return s.answer === 'moved' && s.to.kind === 'Waiting'
     }),
+    everyStep('Only running work stops for a pause or for its budget', s => {
+      const isRunning = s.from.kind === 'Running'
+      if (s.event.kind !== 'Pause' && s.event.kind !== 'HitBudget') return true
+      if (isRunning) return s.to.kind === (s.event.kind === 'Pause' ? 'Paused' : 'OverBudget')
+      const isPaused = isIn(s.from, 'Paused', 'OverBudget')
+      return s.answer === (s.event.kind === 'Pause' && !isPaused ? 'refused' : 'ignored')
+    }),
     everyStep(
-      'Only running work stops for a pause or for its budget, and running work can be done',
+      'Only running work is completed: a run that waits, is paused or is over its budget refuses',
       s => {
-        const isRunning = s.from.kind === 'Running'
-        if (s.event.kind === 'Finish') return !isRunning || s.to.kind === 'Complete'
-        if (s.event.kind !== 'Pause' && s.event.kind !== 'HitBudget') return true
-        if (isRunning) return s.to.kind === (s.event.kind === 'Pause' ? 'Paused' : 'OverBudget')
-        const isPaused = isIn(s.from, 'Paused', 'OverBudget')
-        return s.answer === (s.event.kind === 'Pause' && !isPaused ? 'refused' : 'ignored')
+        if (s.event.kind !== 'Finish') return s.to.kind !== 'Complete' || s.from.kind === 'Complete'
+        if (s.from.kind === 'Running') return s.to.kind === 'Complete'
+        return s.answer === (isEnded(s.from) ? 'ignored' : 'refused')
       },
     ),
     everyStep(
@@ -110,7 +114,7 @@ const run = machineIn<Run, On>('src/server/storage/run-machine.ts', (table, { re
       return !isEnded(s.to) || (s.event.kind === 'Finish' && s.to.kind === 'Complete')
     }),
     neverIgnored('Enter', 'Approve', 'Ask', 'Resume', 'Stop'),
-    neverRefused('HitBudget', 'Fail', 'Finish'),
+    neverRefused('HitBudget', 'Fail'),
   ],
 }))
 
