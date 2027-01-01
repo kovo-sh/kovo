@@ -44,10 +44,15 @@ const CHECKED: PreEnqueueResult = {
 /** A branch that runs `count` suites, on a pool of `nodes`. */
 function rig(t: TestContext, count: number, nodes: readonly string[], probe = IDLE_PROBE) {
   const dir = mkdtempSync(join(tmpdir(), 'landing-first-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const [local, remote, state, bin] = ['local', 'remote', 'state', 'bin'].map(d => join(dir, d)) as [
-    ...[string, string, string, string],
-  ]
+  const callers: { suites: () => number[] }[] = []
+  // A suite that still runs, after a failed case or a killed landing, would look for its files for ever.
+  t.after(() => {
+    for (const pid of callers.flatMap(c => c.suites())) if (processAlive(pid)) process.kill(pid)
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const [local, remote, state, bin] = ['local', 'remote', 'state', 'bin'].map(d =>
+    join(dir, d),
+  ) as [...[string, string, string, string]]
   for (const d of [join(local, 'tests'), state, bin, join(dir, 'tmp')])
     mkdirSync(d, { recursive: true })
   const git = (cwd: string, ...args: string[]) => {
@@ -95,8 +100,12 @@ function rig(t: TestContext, count: number, nodes: readonly string[], probe = ID
     const suite = JSON.stringify(['sh', '-c', `at='${at}'; ${cmd}`])
     const env = { ...base, KOVO_GATE_STATE_DIR: at, KOVO_MERGE_DOCKER_SUITE_CMD: suite }
     const read = (file: string) =>
-      existsSync(join(at, file)) ? readFileSync(join(at, file), 'utf8').split('\n').slice(0, -1) : []
-    return { at, env, read, suites: () => read('pids').map(Number) }
+      existsSync(join(at, file))
+        ? readFileSync(join(at, file), 'utf8').split('\n').slice(0, -1)
+        : []
+    const c = { at, env, read, suites: () => read('pids').map(Number) }
+    callers.push(c)
+    return c
   }
   return {
     dir,
@@ -157,7 +166,7 @@ const until = async (t: TestContext, holds: () => boolean) => {
   while (!holds()) await delay(25, undefined, { signal: t.signal })
 }
 /** A suite that runs until it is told to end, and says both. */
-const HANGS = `trap 'echo yes >>"$at/ended"; exit 143' TERM; echo $$ >>"$at/pids"; sleep 1000 & wait`
+const HANGS = `trap 'kill "$!"; echo yes >>"$at/ended"; exit 143' TERM; echo $$ >>"$at/pids"; sleep 1000 & wait`
 /** One that runs until the test lets it end. */
 const HELD = `echo $$ >>"$at/pids"; until [ -e "$at/go" ]; do sleep 0.05; done`
 
@@ -251,7 +260,6 @@ describe('a landing and the checks in front of the queue', { concurrency: 3 }, (
     const { got, log } = await pool.check('exit 0').end
     assert.ok(got.ok && !got.skipped, `${JSON.stringify(got)}\n${log}`)
     assert.deepEqual(readdirSync(board), [])
-    writeFileSync(join(landing.at, 'go'), '') // what it ran on the node ends too
   })
 
   test('two landings never stop each other', async t => {
