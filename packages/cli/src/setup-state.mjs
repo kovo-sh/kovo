@@ -670,7 +670,7 @@ function notesIn(home) {
  * Leave setup's notes to the version before an update. With `isKeyGone` its server has no model key, so the key step is open again: it
  * would else say that Kovo is ready, and not save the key it is given. A failed sign-in goes when it names its provider, because a version
  * from before that field refuses the whole file. Everything else that is new it reads over.
- * @param {string} home @param {boolean} isKeyGone @returns {boolean} does setup ask for the key again?
+ * @param {string} home @param {boolean} isKeyGone @returns {boolean} does setup ask for the key, from this call or from one before it?
  */
 export function leaveNotesToEarlier(home, isKeyGone) {
   const state = notesIn(home)
@@ -680,7 +680,8 @@ export function leaveNotesToEarlier(home, isKeyGone) {
   const isReopened = isKeyGone && state.steps.model_key.status === 'done'
   const next = isReopened ? { ...reopenWithLab(readable, 'model_key'), modelKeyChoice: /** @type {const} */ ('ask') } : readable
   if (next !== state) saveSetupState(home, next)
-  return isReopened
+  const { start, model_key: key } = next.steps
+  return isKeyGone && isPassed(start) && !isPassed(key) && next.modelKeyChoice !== 'skip'
 }
 
 /**

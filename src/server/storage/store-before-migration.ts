@@ -84,7 +84,7 @@ type FreeBytes = (directory: string) => number
  */
 type Since = 'work' | 'served' | 'nothing' | 'unknown'
 
-/** Has a server with this database the key of an AI model that is switched on? `unknown`: the copy is damaged. */
+/** Is the key of an AI model there that this database names, also of one that is switched off? `unknown`: the database is damaged. */
 type ModelKey = 'there' | 'missing' | 'unknown'
 
 export interface StoreCopy {
@@ -96,8 +96,17 @@ export interface StoreCopy {
   readonly modelKey: ModelKey
 }
 
+/** A database of a later form that {@link goBack} left beside the one of now. */
+interface NewerStore {
+  readonly file: string
+  /** When the database that took its place was last written to, in milliseconds since 1970: for the user to read. */
+  readonly backAt: number
+  readonly modelKey: ModelKey
+}
+
 /**
  * `copy`: the one from right before the database got its form, read through; `older`: the one before that.
+ * `newer`: the last one that a way back took out of its place. It is there for as long as the user leaves it there.
  * `reads`: the form of this server's own, to which it changes an older one.
  * `files`: of those beside the database, can an older Kovo read each one, or is one `newer`?
  * `refusal`: the sentence with which a server of this version would refuse to start on the database; null when it opens it.
@@ -108,6 +117,7 @@ interface StoreDatabase {
   readonly reads: number
   readonly copy: StoreCopy | null
   readonly older: StoreCopy | null
+  readonly newer: NewerStore | null
   readonly modelKey: ModelKey
   readonly files: 'readable' | 'newer'
   readonly refusal: string | null
@@ -120,7 +130,6 @@ export type StoreBack =
       readonly kind: 'back'
       readonly form: number
       readonly kept: string
-      readonly modelKey: ModelKey
     }
   | { readonly kind: 'nothing_to_put_back' }
 
@@ -244,6 +253,8 @@ const copySize = (client: DatabaseSync): number =>
 
 const copyOf = (path: string, form: number): string => `${path}.form-${form}`
 
+const NEWER = `${STORE_FILE}.newer-form-`
+
 /**
  * Has SQLite's log finished work that may not be in the database file? A change under way, or one that was cut off, does not count.
  * NOOP only reads, so a connection that cannot write may ask too, beside a server; `log` is -1 for one that uses no log. When SQLite is
@@ -357,8 +368,8 @@ function modelKeyIn(client: DatabaseSync, directory: string): ModelKey {
     .prepare("SELECT 1 FROM pragma_table_info('model_profiles') WHERE name = 'provider_id'")
     .get()
   const keys = byProvider
-    ? 'SELECT credential_id AS id FROM model_providers WHERE id IN (SELECT provider_id FROM model_profiles WHERE enabled)'
-    : 'SELECT credential_id AS id FROM model_profiles WHERE enabled'
+    ? 'SELECT credential_id AS id FROM model_providers'
+    : 'SELECT credential_id AS id FROM model_profiles'
   // Whatever it is that is wrong with the file: the server with this database asks for the key again.
   const isThere = ({ id }: Record<string, unknown>): boolean =>
     isOk(
@@ -428,6 +439,22 @@ function olderCopies(client: DatabaseSync, path: string): Pick<StoreDatabase, 'c
     }
   }
   return { copy: look(last, 'all'), older: look(before, 'asked') }
+}
+
+/** {@link NewerStore} beside the database at `path`. The form and the time of each are in its name ({@link keepBeside}). */
+function newerBeside(client: DatabaseSync, path: string): NewerStore | null {
+  const last = readdirSync(dirname(path))
+    .filter(name => name.startsWith(NEWER))
+    .map(file => {
+      const [form, ...at] = file.slice(NEWER.length).split('.')
+      return { file, form: Number(form), at: at.join('.') }
+    })
+    .filter(({ form }) => form > readForm(client))
+    .toSorted((a, b) => a.at.localeCompare(b.at))
+    .at(-1)
+  if (last === undefined) return null
+  const read = readCopy(join(dirname(path), last.file), last.form, 'asked')
+  return { file: last.file, backAt: statSync(path).mtimeMs, modelKey: read?.modelKey ?? 'unknown' }
 }
 
 /** May somebody still need this copy? Once work was saved after it, the version that did that worked. Nobody can use a damaged one. */
@@ -575,6 +602,7 @@ export function lookAtStore(
       form,
       reads,
       ...olderCopies(client, path),
+      newer: newerBeside(client, path),
       modelKey: modelKeyIn(client, directory),
       files: hasNewerFiles(directory) ? 'newer' : 'readable',
       refusal: refusal?.message ?? null,
@@ -603,13 +631,12 @@ function settle(path: string): number {
 /** Give the database a second name, under which it stays. One that was killed right after this has done it already. */
 function keepBeside(path: string, form: number): string {
   const directory = dirname(path)
-  const prefix = `${STORE_FILE}.newer-form-`
   const { ino } = statSync(path)
   const given = readdirSync(directory).find(
-    name => name.startsWith(prefix) && statSync(join(directory, name)).ino === ino,
+    name => name.startsWith(NEWER) && statSync(join(directory, name)).ino === ino,
   )
   if (given !== undefined) return given
-  const name = `${prefix}${form}.${new Date().toISOString().replaceAll(':', '-')}`
+  const name = `${NEWER}${form}.${new Date().toISOString().replaceAll(':', '-')}`
   linkSync(path, join(directory, name))
   return name
 }
@@ -635,7 +662,7 @@ export function goBack(directory: string): StoreBack {
     const kept = keepBeside(path, form)
     renameSync(join(directory, copy.file), path)
     sync(directory)
-    return { kind: 'back', form: copy.form, kept, modelKey: copy.modelKey }
+    return { kind: 'back', form: copy.form, kept }
   } finally {
     releaseProcessLock(lock)
   }

@@ -26,10 +26,13 @@ import { installSource, serverPin } from './version.mjs'
  *   `reads`: the form of its own; `form`: the one that the database had right before that start. null: not known
  * @typedef {{ form: number, madeAt: number, since: 'work' | 'served' | 'nothing' | 'unknown', modelKey?: ModelKey }} Copy `madeAt`: only
  *   for the user to read; `since`: what came after it was made, see `store-before-migration.ts`; `unknown`: the copy is damaged
- * @typedef {'there' | 'missing' | 'unknown'} ModelKey has a server with this database the key of an AI model?
- * @typedef {{ kind: 'database', form: number, reads?: number, copy: Copy | null, older: Copy | null, modelKey?: ModelKey,
- *   files?: 'readable' | 'newer', refusal: string | null }} Database as the server's own program sees it; an older image does not say
- *   `reads`, `modelKey` and `files`. `newer`: this version left a file beside the database that an older one refuses
+ * @typedef {'there' | 'missing' | 'unknown'} ModelKey is the key of an AI model there that this database names?
+ * @typedef {{ file: string, backAt: number, modelKey: ModelKey }} Newer the database that a way back took out of its place; `backAt`: when
+ *   the one of now was last written to, only for the user to read
+ * @typedef {{ kind: 'database', form: number, reads?: number, copy: Copy | null, older: Copy | null, newer?: Newer | null,
+ *   modelKey?: ModelKey, files?: 'readable' | 'newer', refusal: string | null }} Database as the server's own program sees it; an older
+ *   image does not say `reads`, `newer`, `modelKey` and `files`. `files: 'newer'`: this version left a file beside the database that an
+ *   older one refuses
  */
 
 /** @param {string} home */

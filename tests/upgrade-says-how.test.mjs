@@ -9,7 +9,7 @@
  * fake, homes are temp dirs, and a request to anything but the local server fails the test.
  */
 import assert from 'node:assert/strict'
-import {
+import fs, {
   cpSync,
   existsSync,
   mkdirSync,
@@ -22,6 +22,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -43,6 +44,7 @@ import {
 } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { killedAtWrite } from './helpers/killed-at-write.ts'
+import { publishedVersions } from './helpers/published-kovo.ts'
 
 const CLI = join(import.meta.dirname, '..', 'packages', 'cli')
 const RAW = 'https://raw.githubusercontent.com/kovo-sh/kovo'
@@ -114,6 +116,10 @@ async function computer(
     ran: null,
     /** Before each of Docker's commands. */
     onCall: () => {},
+    /** Before Kovo's answer. */
+    onAnswer: () => {},
+    /** Docker does not list the containers. */
+    psFails: false,
     /** At which of its writes the next change of the database, or the next way back, is killed; null: at none. */
     killAt: null,
     /** Docker starts the server that was killed again by itself. */
@@ -182,6 +188,7 @@ async function computer(
     if (args[0] === 'version')
       return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
     if (args[0] === 'compose' && args.includes('version')) return ok('v2.40.0\n')
+    if (args[0] === 'ps' && docker.psFails) return { code: 1, stdout: '', stderr: 'no answer' }
     if (args[0] === 'ps') return ok(docker.serverUp || isAtWork() ? 'kovoid\n' : '')
     if (args.includes('ps')) return ok('kovoid\n')
     assert.ok(!args.includes('{{.SystemTime}}'), 'no answer about an update goes by a clock')
@@ -244,7 +251,10 @@ async function computer(
       readTextFile: path => {
         throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
       },
-      stdout: text => (stdout += text),
+      stdout: text => {
+        docker.onAnswer()
+        stdout += text
+      },
       stderr: text => (stderr += text),
     })
     if (overrides.onDatabaseWork) ctx.onDatabaseWork = overrides.onDatabaseWork
@@ -1153,6 +1163,236 @@ test('--back says before the yes that the key of the AI model has to be given ag
     assert.deepEqual([notes.app, notes.labBootedAt], [app, isGone ? at : undefined])
     assert.doesNotMatch(JSON.stringify([question, back]), /key-(before|since)/)
   }
+})
+
+const MODEL = {
+  ...{ requestId: 'r', name: 'x', endpoint: 'https://llm.test/v1', protocol: 'responses' },
+  ...{ model: 'm', priority: 100, enabled: true },
+}
+const AT = '2026-12-31T00:00:00.000Z'
+const COPY = `kovo.sqlite.form-${STORE_SCHEMA_VERSION - 1}`
+const AGAIN = /give Kovo the key of your AI model again/
+const [FIRST] = publishedVersions()
+
+async function withStore({ docker }, action) {
+  const store = new Store(docker.data)
+  await action(store)
+  store.close()
+}
+const saveKey = (pc, key, more = {}) =>
+  withStore(pc, store =>
+    saveModelProfile({ ...MODEL, key, ...more }, store, { skipConnectionCheck: true }),
+  )
+/** The version before has its database as it is now, and no copy of it. */
+function asBefore(pc) {
+  pc.sql(`PRAGMA user_version = ${STORE_SCHEMA_VERSION - 1}`)
+  rmSync(join(pc.docker.data, COPY), { force: true })
+}
+/** Setup is done, but for `more` of its notes. Gives what reads them. */
+async function setUp(pc, { model_key, ...more } = {}) {
+  const state = await pc.load('setup-state.mjs')
+  const done = state.SETUP_STEPS.map(step => [step, { status: 'done', at: AT, details: {} }])
+  const steps = { ...Object.fromEntries(done), ...(model_key ? { model_key } : {}) }
+  const app = { kind: 'repo', path: '/apps/a' }
+  state.saveSetupState(pc.home, { ...state.initialSetupState(0), app, steps, ...more })
+  return () => state.loadSetupState(pc.home, 0)
+}
+
+/**
+ * `action` is cut off right before its step number `at`: a command of Docker, a file that Kovo replaces in its home, or its answer. No
+ * later step gets there either. False when it ended before that one.
+ */
+async function cutOffAt({ home, docker }, at, action) {
+  let steps = 0
+  let isCut = false
+  const step = () => {
+    steps += isCut ? 0 : 1
+    isCut ||= steps === at
+    if (isCut) throw new Error('cut off')
+  }
+  const { renameSync } = fs
+  fs.renameSync = (from, to) => {
+    if (String(to).startsWith(home)) step()
+    renameSync(from, to)
+  }
+  syncBuiltinESMExports()
+  Object.assign(docker, { onCall: step, onAnswer: step })
+  try {
+    await action().catch(error => assert.ok(isCut, error))
+  } finally {
+    fs.renameSync = renameSync
+    syncBuiltinESMExports()
+    Object.assign(docker, { onCall: () => {}, onAnswer: () => {} })
+  }
+  return isCut
+}
+
+/** Everything that the way back leaves and says, without what differs between two computers and two times. */
+function leftBy({ home, homedir, docker }, answer) {
+  const { updatedAt: _at, ...state } = JSON.parse(readFileSync(join(home, 'kovo-cli.json'), 'utf8'))
+  const { telemetry: _took, ...said } = answer
+  const credentials = join(docker.data, 'credentials')
+  const session = readFileSync(join(credentials, 'persona-0.v3.session'), 'utf8')
+  const notes = JSON.parse(readFileSync(join(home, 'setup-state.json'), 'utf8'))
+  const data = [readdirSync(docker.data).toSorted(), readdirSync(credentials).length]
+  const text = JSON.stringify({ said, state, session, notes, data }, null, 2)
+  return text.replaceAll(homedir, '~').replace(/(newer-form-\d+)\.[\dTZ.-]+Z/g, '$1.at')
+}
+
+/**
+ * The key of the AI model before the update and since. `says`: where the answer sends the user to give it again; null: nowhere. `isSecond`:
+ * the copy of an earlier update is there too. `isAlone`: this update left the database as it was.
+ */
+const WAYS_BACK = {
+  'a key from before the update': { earlier: 'key-before', says: null, isSecond: true },
+  'a database that the update left alone': {
+    ...{ earlier: 'key-before', says: null, isSecond: true, isAlone: true },
+  },
+  'a key that setup got since': { since: 'key-since', says: 'setup' },
+  'a key that only the dashboard got since': {
+    ...{ since: 'key-since', says: 'dashboard', isSecond: true },
+    notes: {
+      model_key: { status: 'skipped', at: AT, reason: 'later', command: 'kovo setup' },
+      modelKeyChoice: 'skip',
+    },
+  },
+  'a key whose file is lost': { since: 'key-since', isLost: true, says: 'setup' },
+}
+for (const [about, way] of Object.entries(WAYS_BACK))
+  test(`--back is cut off before any of its steps, with ${about}: once more, it leaves the same files and gives the same answer as one that nothing cut off`, async t => {
+    const { earlier, since, notes, isLost, says, isSecond = false, isAlone = false } = way
+    const form = STORE_SCHEMA_VERSION - (isAlone ? 0 : 1)
+    const pc = await updated(t)
+    if (earlier) await saveKey(pc, earlier)
+    if (isSecond) {
+      olderCopy(t, pc, form)
+      const byForm = { [form - 1]: { kind: 'release', tag: 'v0.0.5' } }
+      pc.writeState(pc.home, { formerServers: { from: null, byForm } })
+    }
+    pc.sql("UPDATE workspaces SET name = 'before'")
+    if (!isAlone) asBefore(pc)
+    assert.equal((await pc.json()).data.kind, 'upgraded')
+    if (since) await saveKey(pc, since)
+    const credentials = join(pc.docker.data, 'credentials')
+    for (const name of isLost ? readdirSync(credentials) : [])
+      if (/^model-[0-9a-f-]+$/.test(name)) rmSync(join(credentials, name))
+    signedInHere(pc)
+    utimesSync(join(pc.docker.data, COPY), LONG_AGO, LONG_AGO)
+    const signInFailure = { stage: 'key_check', reason: 'no', at: AT, provider: 'deepinfra' }
+    await setUp(pc, { signInFailure, ...notes })
+    const before = mkdtempSync(join(tmpdir(), 'kovo-before-back-'))
+    t.after(() => rmSync(before, { recursive: true, force: true }))
+    const copyAll = (from, to) => cpSync(from, to, { recursive: true, preserveTimestamps: true })
+    const folders = { home: pc.home, data: pc.docker.data }
+    for (const [name, folder] of Object.entries(folders)) copyAll(folder, join(before, name))
+    const asUpdated = () => {
+      for (const [name, folder] of Object.entries(folders)) {
+        rmSync(folder, { recursive: true })
+        copyAll(join(before, name), folder)
+      }
+      pc.docker.on = true
+    }
+    const back = () => pc.json({ back: true, yes: true })
+    const { loadSetupState } = await FIRST.load('packages/cli/src/setup-state.mjs')
+    assert.throws(() => loadSetupState(pc.home, 0), /signInFailure/, 'else this tests nothing')
+    const answer = await back()
+    const left = leftBy(pc, answer)
+    const { message } = answer.data
+    assert.equal(answer.status, 'ok', message)
+    assert.match(
+      message,
+      isAlone ? /as it was before/ : /as it was on 2026-01-02 03:04 UTC, .* The newer/,
+    )
+    assert.equal(AGAIN.test(message), says !== null, message)
+    assert.equal(/`kovo setup` asks for it/.test(message), says === 'setup', message)
+    assert.equal(/in the dashboard, under/.test(message), says === 'dashboard', message)
+    assert.equal(commands(answer).includes('kovo setup --json'), says === 'setup')
+    assert.equal(/once more: it asks first/.test(message), isSecond, message)
+
+    let cuts = 0
+    for (let at = 1; ; at += 1) {
+      asUpdated()
+      if (!(await cutOffAt(pc, at, back))) break
+      cuts += 1
+      assert.equal(leftBy(pc, await back()), left, `cut off before step ${at}`)
+      assert.equal(pc.name(), 'before', `cut off before step ${at}`)
+      loadSetupState(pc.home, 0)
+    }
+    assert.ok(cuts > 10, `${cuts} steps`)
+  })
+
+test('Docker does not list the labs, so --back is asked for once more: that answer too says that the key is needed', async t => {
+  const pc = await updated(t)
+  assert.equal((await pc.json()).data.kind, 'upgraded')
+  await saveKey(pc, 'key-since')
+  const notes = await setUp(pc)
+  const isOpen = () => notes().steps.model_key.status === 'pending'
+  pc.docker.onCall = () => (pc.docker.psFails = isOpen())
+  const first = await pc.json({ back: true, yes: true })
+  assert.equal(first.status, 'error')
+  assert.match(first.data.message, /Go back once more/)
+  assert.deepEqual([pc.name(), isOpen()], ['before', true])
+  Object.assign(pc.docker, { onCall: () => {}, psFails: false })
+  const again = await pc.json({ back: true, yes: true })
+  assert.equal(again.status, 'ok', again.data.message)
+  assert.match(again.data.message, AGAIN)
+  assert.ok(commands(again).includes('kovo setup --json'), commands(again).join(' ; '))
+})
+
+test('a model that is switched off has its key all the same: --back does not say that it is gone, and stops no server for it', async t => {
+  for (const isOnSince of [false, true]) {
+    const pc = await updated(t)
+    await saveKey(pc, 'key-before', { enabled: false })
+    asBefore(pc)
+    assert.equal((await pc.json()).data.kind, 'upgraded')
+    if (isOnSince)
+      await withStore(pc, store => {
+        const [{ id }] = store.modelProfileRows.list()
+        return saveModelProfile({ ...MODEL, key: '', id }, store, { skipConnectionCheck: true })
+      })
+    const notes = await setUp(pc)
+    const question = await pc.json({ back: true })
+    const back = await pc.json({ back: true, yes: true })
+    assert.deepEqual([question.status, back.status], ['needs_human', 'ok'])
+    for (const { data } of [question, back]) assert.doesNotMatch(data.message, AGAIN)
+    assert.equal(notes().steps.model_key.status, 'done')
+  }
+  // An update that left the database alone.
+  const pc = await updated(t)
+  await saveKey(pc, 'key-before', { enabled: false })
+  rmSync(join(pc.docker.data, COPY))
+  assert.equal((await pc.json()).data.kind, 'upgraded')
+  await setUp(pc)
+  const back = await pc.json({ back: true })
+  assert.deepEqual([pc.docker.stops, pc.docker.on], [0, true], back.data.message)
+})
+
+test('a first install whose first start was cut off after Docker began the server is no update: --back says so, and changes nothing', async t => {
+  const pc = await computer(t, { folder: PLACED, version: RELEASE })
+  const data = mkdtempSync(join(tmpdir(), 'kovo-upgrade-data-'))
+  t.after(() => rmSync(data, { recursive: true, force: true }))
+  pc.docker.data = data
+  pc.docker.onCall = () => {
+    if (pc.docker.on) throw new Error('cut off')
+  }
+  await pc.upgrade({}, { up: true }).catch(() => {})
+  pc.docker.onCall = () => {}
+  assert.ok(existsSync(join(data, 'kovo.sqlite')), 'its server made the database')
+  assert.equal(pc.saved().server, undefined)
+  // When the next start fails, that is no failed update either.
+  pc.docker.sick = true
+  const { error } = await pc.upgrade({}, { up: true })
+  assert.doesNotMatch(error.message, /update|version before|--back/)
+  pc.docker.sick = false
+  assert.equal((await pc.upgrade({}, { up: true })).error, null)
+  const isNewer = signedInHere(pc)
+  const state = () => readFileSync(join(pc.home, 'kovo-cli.json'), 'utf8')
+  const before = state()
+  const { stdout } = await pc.upgrade({ json: true, back: true })
+  const { message } = JSON.parse(stdout).data
+  assert.match(message, /changed nothing\. Kovo has noted no version from before this one\.$/)
+  assert.deepEqual([pc.docker.stops, pc.docker.on, isNewer()], [0, true, true], message)
+  assert.equal(state(), before)
 })
 
 test('a changed database without a copy for the version before: nobody is sent to --back, and --back says why', async t => {

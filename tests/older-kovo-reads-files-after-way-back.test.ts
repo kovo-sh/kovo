@@ -221,7 +221,10 @@ for (const version of [published[0]!, published.at(-1)!])
       const went = goBack(dir)
       // With no newer form there is no older database, and the key that this version has is there.
       if (went.kind === 'nothing_to_put_back') return
-      assert.equal(went.modelKey, kind)
+      const now = lookAtStore(dir)
+      assert.ok(now.kind === 'database')
+      assert.deepEqual([now.modelKey, now.newer?.file], [kind, went.kept])
+      assert.equal(now.newer?.modelKey, 'there', 'the newer one still tells of its key')
       const back = new old.Store(dir)
       t.after(() => back.close())
       assert.equal(old.inspectModelProfileLoad(back).profiles.length, isGone ? 0 : 1)
