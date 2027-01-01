@@ -192,7 +192,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
         listSqliteFiles: noSqliteSearch,
         run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
       },
-      survey: async () => ({ kind: 'forkable' }),
+      survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
       keyOf: () => ({ id: 'template' }),
       gradeOf: () => 'independent_boot',
       sizing: testForkSizing(),

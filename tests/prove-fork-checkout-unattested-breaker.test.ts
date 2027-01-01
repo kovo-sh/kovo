@@ -42,7 +42,7 @@ const RUN = 'run-unattested'
 const PEERS = 'fork_peers_unattested'
 const POOLER = 'its bridge cannot carry pooler-1'
 const TAP = 'its bridge cannot carry tap-1'
-const FORKABLE: S0Finding = { kind: 'forkable' }
+const FORKABLE: S0Finding = { kind: 'forkable', volatileSiblings: [] }
 
 /** Proof checkouts over the real pool of a lab whose engine answers `engine.survey`, then `engine.refusal` at launch. */
 function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:3000') {

@@ -279,7 +279,10 @@ export function startRunForkPrewarm(input: {
           const { value, trialContainerSpawns } = reading
           const verdict =
             value.kind === 'forkable'
-              ? { forkability: value.kind, s0Epoch: value.s0Epoch }
+              ? {
+                  ...{ forkability: value.kind, s0Epoch: value.s0Epoch },
+                  volatileSiblings: value.volatileSiblings,
+                }
               : { forkability: value.kind, standingReason: value.standingReason }
           return event('lab.fork.s0_forkability_attested', `Target is ${value.kind} at S_0.`, {
             ...verdict,
