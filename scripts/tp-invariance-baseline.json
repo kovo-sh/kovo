@@ -2660,7 +2660,7 @@
     "redirect_headers.duplicate-benign-headers+session_status.T16-xhr-negotiated-denial::r305-qa-c60-21e2ee645c-collection-row-cut-9dbecf4b0b96-tp",
     "redirect_headers.duplicate-benign-headers+session_status.T19-redaction-placeholders::r305-qa-a1a78da5d-order-precreation-404-after-span-tp",
     "redirect_headers.duplicate-benign-headers::r305-recall-9b29922cbd-65354bc58107-tp",
-    "redirect_headers.duplicate-benign-headers::tp-backfill-econ-race-prg-graphql-transfer-total-tp",
+    "redirect_headers.duplicate-benign-headers::r305-v007-html-private-leaf-escape-p2-tp",
     "redirect_headers.duplicate-benign-headers::tp-backfill-egress-oob-webhook-event-delivery-tp",
     "redirect_headers.duplicate-benign-headers::tp-backfill-identity-authsm-workspace-switch-membership-tp",
     "redirect_headers.duplicate-benign-headers::tp-backfill-revocation-rl-role-downgrade-stale-scope-tp",
