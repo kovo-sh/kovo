@@ -96,7 +96,7 @@ export const lostRegion = (before = 'any', after) =>
  * and one that is off and was not in use says nothing of it.
  * @param {readonly SavedModel[]} saved @param {KeyState} state @returns {string[]}
  */
-function notedLimit(saved, state) {
+export function notedLimit(saved, state) {
   const last = placeInUse(state)
   if (last === null || last.region === 'any') return []
   return saved.some(({ id, enabled }) => enabled || id === knownProfile(state, last.provider)) ? [] : [last.region]

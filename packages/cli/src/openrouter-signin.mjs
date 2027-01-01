@@ -52,7 +52,7 @@ const LISTENER_START_MS = 10_000
  *   credit: import('./openrouter-auth.mjs').CreditStatus}} SavedProfile
  * @typedef {({kind:'waiting', pid:number, sink:SignInSink, url:string, expiresAt:number}
  *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile, said?:string[], setupId?:string|null}
- *   | {kind:'staged', pid:number, sink:'stage'}
+ *   | {kind:'staged', pid:number, sink:SignInSink}
  *   | ({kind:'needs_human', pid:number, sink:SignInSink, action:string, url:string|null} & SignInFailure)
  *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)) & {way: SignInWay, madeAt?: number}
  *   & import('./process-identity.mjs').ProcessMark} ListenerState `saved.setupId`: whose server got the key (`aboutNow`), null
@@ -455,6 +455,12 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
         profile: { source, profileId, profileName, model, credit },
         said,
       })
+    }
+    if (!saved.answered) {
+      // The server has said nothing against the key, and the user does not sign in twice: the next call of setup saves it.
+      if (!(await stageModel(ctx, home, prepared, isMine))) return replaced()
+      answer(connected())
+      return publish({ kind: 'staged' })
     }
     answer({ kind: 'failed', reason: saved.reason })
     return fail(saved)

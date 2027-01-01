@@ -1231,10 +1231,109 @@ for (const [what, change] of [
     saidFirst(h, /hosts in the United States/)
   })
 
-test('the same wish for the US again, while the server does not say which models it has, changes nothing', async t => {
+for (const [what, change] of [
+  ['is deleted', h => h.remove(h.own)],
+  [
+    'is deleted before a reinstall',
+    h => {
+      h.remove(h.own)
+      resetKeepingAnswers(h.home, Date.now(), false)
+    },
+  ],
+  ['has a refused key', h => h.loseKey(h.own)],
+])
+  test(`the user lifts the limit, the model ${what}, and the key comes in a later call: the limit stays lifted`, async t => {
+    for (const give of [
+      h => h.pipe(THIRD),
+      h => h.run(['--model-key'], { env: { TOGETHER_API_KEY: THIRD } }),
+      h => h.pipe(THIRD, ...TOGETHER),
+    ]) {
+      const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
+      change(h)
+      const asked = await h.run([...TOGETHER, '--model-region', 'any'])
+      assert.equal(asked.envelope.status, 'needs_human', asked.stdout)
+      const out = await give(h)
+      assert.deepEqual(regionsOn(h), ['any'], out.stdout)
+    }
+  })
+
+test('another provider and back without a word about the region is no wish to lift the limit', async t => {
   const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
-  h.answers.listModels = () => assert.fail('Busy.')
+  h.remove(h.own)
+  await h.run(['--model-provider', 'deepinfra'])
+  await h.run(TOGETHER)
+  await h.pipe(THIRD)
+  assert.deepEqual(regionsOn(h), ['us'])
+})
+
+for (const [what, port] of [
+  ['does not list its models', 'listModels'],
+  ['does not answer the save', 'saveModel'],
+])
+  test(`the server ${what} once when a browser sign-in ends: the key is kept, and the next call saves it`, async t => {
+    const h = await withModelServer(t)
+    await h.edit(h.own, { region: 'eu' })
+    h.loseKey(h.own)
+    assert.equal((await h.run([])).envelope.status, 'needs_human')
+    const answer = h.answers[port]
+    h.answers[port] = () => assert.fail('socket hang up')
+    const state = await h.signIn()
+    h.answers[port] = answer
+    assert.equal(state.kind, 'staged')
+    h.setup.browserSignIn = undefined
+    done(await h.run([]))
+    assert.deepEqual([regionsOn(h), h.find(h.own).enabled], [['eu'], false])
+    assert.equal(existsSync(pendingKeyFile(h.home)), false)
+  })
+
+test('a new key that is not saved, and a switch that fails: no word that Kovo uses the other provider now', async t => {
+  const h = await withModelServer(t, ['--model-provider', 'deepinfra'])
+  done(await h.pipe(SECOND, ...OPENROUTER))
+  await h.edit(h.on()[0].id, { region: 'eu' })
+  h.answers.toggleModelProfile = () => assert.fail('The server is busy.')
+  const back = await h.run(['--model-provider', 'deepinfra'])
+  h.answers.saveModel = () => assert.fail('HTTP 401: no such key')
+  const refused = await h.pipe(THIRD, ...TOGETHER)
+  for (const out of [back, refused]) {
+    assert.deepEqual([out.data.complete, regionsOn(h)], [false, ['eu']], out.stdout)
+    assert.doesNotMatch(out.data.message, /Kovo uses|from now on/)
+  }
+  assert.match(back.data.message, /Nothing was changed/)
+  assert.match(refused.data.message, /could not save/)
+})
+
+test('the region the user asks for cannot be compared while the server does not list its models: no silent success', async t => {
+  const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
+  const { listModels } = h.answers
+  for (const region of ['us', 'any']) {
+    await h.edit(h.own, { region })
+    h.answers.listModels = () => assert.fail('Busy.')
+    const out = await h.run(['--model-region', 'us'])
+    h.answers.listModels = listModels
+    assert.equal(out.envelope.status, 'error', out.stdout)
+    assert.equal(
+      out.envelope.remediation[0].command,
+      'kovo setup --json --model-region us',
+      out.stdout,
+    )
+  }
   done(await h.run(['--model-region', 'us']))
+  assert.deepEqual(regionsOn(h), ['us'])
+})
+
+test('the US model is deleted, and the sign-in page of an older Kovo saves a key without a limit: setup says so', async t => {
+  const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
+  h.remove(h.own)
+  assert.equal((await h.run(OPENROUTER)).envelope.status, 'needs_human')
+  const { saveModel } = h.answers
+  h.answers.saveModel = ({ region: _, ...data }) => saveModel(data)
+  const { said: _, ...older } = await h.signIn()
+  h.answers.saveModel = saveModel
+  writeFileSync(signInStatePath(h.home), JSON.stringify(older))
+  h.setup.browserSignIn = undefined
+  const out = await h.run([])
+  done(out)
+  assert.match(out.stdout, /is not limited to hosts in the United States,/)
 })
 
 test('a key that the sign-in page of an older Kovo saved without the limit in use: setup says so', async t => {

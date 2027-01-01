@@ -179,8 +179,8 @@ export const wantedPlace = state => state.modelProvider ?? placeInUse(state) ?? 
  */
 export function placeOfCall(flags, state) {
   const place = wantedPlace(state)
-  // `any` can be there without a word of the user; `us` cannot.
-  return flags['model-region'] !== undefined || state.modelProvider?.region === 'us' ? { ...place, isAsked: true } : place
+  const wish = state.modelProvider
+  return flags['model-region'] !== undefined || wish?.region === 'us' || wish?.isAsked ? { ...place, isAsked: true } : place
 }
 
 /** The title of the key step as setup stands now. @param {KeyState} state */
@@ -206,13 +206,14 @@ export function askedPlace(flags, state) {
   const known = MODEL_PROVIDERS.find(({ id }) => id === (named ?? before.provider))
   if (known === undefined)
     throw new CliError(`--model-provider takes one of ${MODEL_PROVIDERS.map(({ id }) => id).join(', ')}.`, { exitCode: 8 })
-  if (region === undefined) return { provider: known.id, region: before.provider === known.id ? before.region : 'any' }
+  if (region === undefined) return before.provider === known.id ? before : { provider: known.id, region: 'any' }
   if (region !== 'any' && region !== 'us') throw new CliError('--model-region takes us or any.', { exitCode: 8 })
   if (known.usEndpoint === null) {
     const those = MODEL_PROVIDERS.filter(({ usEndpoint }) => usEndpoint !== null).map(({ id }) => id).join(' or ')
     throw new CliError(`--model-region goes with --model-provider ${those}.`, { exitCode: 8 })
   }
-  return { provider: known.id, region }
+  // `any` is there without a word of the user too, `us` never: the key can come in a later call, which has to know.
+  return { provider: known.id, region, ...(region === 'any' ? { isAsked: true } : {}) }
 }
 
 /**

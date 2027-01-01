@@ -16,7 +16,7 @@ import {
   aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeInUse, placeOfCall, placeOfModel, placeRecord, providerAt,
   recordedPlace, regionOf, untestedNote, wantedPlace,
 } from './model-providers.mjs'
-import { lostRegion, modelAt, modelInUse, withUsedModel } from './model-region.mjs'
+import { lostRegion, modelAt, modelInUse, notedLimit, withUsedModel } from './model-region.mjs'
 import { keyPromptCommand, typedKeyRequest } from './openrouter-auth.mjs'
 import { dropPendingKey, pendingKeyPlace, pendingKeyRecord, readSignInState, signInNow } from './openrouter-signin.mjs'
 import { askedLater, settleReport, SIGN_IN } from './reports.mjs'
@@ -29,6 +29,7 @@ import {
 import { isPassed, loadSetupState, saveSetupState, stoppedData } from './setup-state.mjs'
 import { CliError } from './util.mjs'
 import { failedProvider } from './signin-failure.mjs'
+import { kovoCommand } from './user-command.mjs'
 
 /**
  * Check the key this call was given (typed or piped) with its provider, and keep it until the model_key step saves it. This needs
@@ -57,10 +58,10 @@ export async function keepGivenKey(ctx, home, state, flags, deps) {
 
 /** @typedef {import('./model-in-use.mjs').SavedModel} SavedModel */
 
-/** Kovo goes over to `next` as it is: the limit of region it does not keep. @param {SavedModel | undefined} used @param {SavedModel} next
- * @param {(text: string) => void} say */
-function sayLostLimit(used, next, say) {
-  const limit = lostRegion(regionOf(used ?? next), regionOf(next))
+/** Kovo goes over to `next` as it is: the limit of region it does not keep. @param {readonly SavedModel[]} before without `next`, when that is new
+ * @param {SavedModel} next @param {import('./setup-state.mjs').SetupState} state @param {(text: string) => void} say */
+function sayLostLimit(before, next, state, say) {
+  const limit = lostRegion(notedLimit(before, state)[0] ?? regionOf(modelInUse(before, state) ?? next), regionOf(next))
   if (limit !== null) say(`The AI model "${next.name}" is not limited to ${limit}, as the one before is.`)
 }
 
@@ -82,7 +83,7 @@ async function savedModelsIfSaid(ctx, home, deps) {
 async function sayLimitOfOlder(ctx, home, state, profileId, deps, say) {
   const saved = await savedModelsIfSaid(ctx, home, deps)
   const next = saved?.find(({ id }) => id === profileId)
-  if (next) sayLostLimit(modelInUse(saved.filter(model => model !== next), state), next, say)
+  if (next) sayLostLimit(saved.filter(model => model !== next), next, state, say)
   else say('Kovo could not check in which region the new AI model may run: see its settings in the dashboard.')
 }
 
@@ -109,7 +110,7 @@ export async function keptKeyOutcome(ctx, home, state, deps, say) {
     ...placeRecord(placeOfModel(other) ?? OPENROUTER_PLACE),
   }
   const details = same ? state.keptKey : added
-  if (!same) sayLostLimit(modelInUse(models, state), other, say)
+  if (!same) sayLostLimit(models, other, state, say)
   say(usesKey(recordedPlace(details), 'that an earlier install saved', details.credit))
   return completed({ ...details, source: 'kept' })
 }
@@ -266,7 +267,11 @@ export async function wantsOtherKey(ctx, home, state, flags, deps, notKnown) {
   if (flags['model-region'] !== undefined) {
     // The user can have changed it in the dashboard since setup noted it.
     const saved = await savedModelsIfSaid(ctx, home, deps)
-    const used = saved === null ? undefined : modelAt(saved, wantedPlace(state), state)
+    if (saved === null)
+      throw new CliError('Kovo cannot check in which region its AI model runs: its server does not list the models now.', {
+        remediation: [remediation('Try again', kovoCommand(['setup', '--json', '--model-region', String(flags['model-region'])]))],
+      })
+    const used = modelAt(saved, wantedPlace(state), state)
     if (used !== undefined && regionOf(used) !== flags['model-region']) return true
   }
   if (creditWarning(state) !== null && (flags['model-key'] || declined)) return true
