@@ -33,6 +33,7 @@ import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportR
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
 import { admitTeamRequest, teamAdmitsWithoutLocalSession } from './lib/serve-team-auth.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
+import { serverListens } from '../src/server/storage/store-before-migration.ts'
 import { resolveRunEventsTenant } from './lib/serve-run-events-tenant.ts'
 import { openWithoutToken, refuseSpentLink, sendBootstrapHandoff } from './lib/serve-bootstrap-hop.ts'
 import { signInLinkLifetimeMs, signInLinkPurpose, SignInLinks, type SignInLinkPurpose } from './lib/serve-sign-in-links.ts'
@@ -787,6 +788,7 @@ async function main() {
   local.server.once('error', onListenError)
   local.server.listen(port, listenHost, () => {
     local.server.off('error', onListenError)
+    serverListens(sharedStore.client)
     writeServeBootstrapUrl(servePaths, local.bootstrapUrl(localOrigin))
     console.log(`Kovo listening on http://${listenHost}:${port}`)
     console.log(bannerRef!())

@@ -10,11 +10,18 @@
  * - {@link lookAtStore} says what a start would meet, and changes nothing.
  * - {@link goBack} puts the copy in the place of the database and keeps the newer one beside it.
  *
- * Each copy is told with what came after it ({@link Since}), from what every server writes anyway, whoever watched it start. So a copy
- * goes only once work was saved after it: two updates in a row that never worked leave the way back to the version before both.
+ * No clock decides here, as one can be set back between two steps. The copies are in the order of their forms: before the form changes, the
+ * one that the database has is saved, and each copy of a later form is removed ({@link removeOthers}). Every start that changes the form
+ * does both, also when one before it was killed between the two. So of the copies of an older form than the database has, the one with the
+ * latest form is from right before the last change. What came after a copy ({@link Since}) is what the database has and the copy has
+ * not. So a copy goes only once work was saved after it: two updates in a row that never worked leave the way back to the version before
+ * both.
+ *
+ * Only the copy that a way back would take is checked. A fault in an older one beside it is in nobody's way.
  *
  * `kovo up` and `kovo upgrade` run this file in the server image (`packages/cli/src/stack-back.mjs`), with `look` or
- * `back`; it prints one line of JSON. SQLite's own number decides everywhere, in the copy too: never a version of Kovo.
+ * `back`; it prints one line of JSON. SQLite's own number decides everywhere, never a version of Kovo: a copy has it in its name, and only
+ * one that has the same number inside is put back.
  */
 import {
   chmodSync,
@@ -33,8 +40,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { runtimeConfigEnv } from '../core/config/index.ts'
-import { kovoServeStateDir, resolveKovoPaths } from '../core/config/kovo-paths.ts'
+import { readStoreSetting, writeStoreSetting } from './repos/telemetry-settings.ts'
 import { openReadOnlySqlite } from './sqlite-read-only.ts'
 import { acquireProcessLock, releaseProcessLock } from './store-facade-open.ts'
 import {
@@ -56,41 +62,45 @@ const LOG_FRAME_HEADER_BYTES = 24
 /** The index of the log (`-shm`) grows by one block for each so many pages; the first block also has its header (2.1 there). */
 const INDEX_BLOCK = { bytes: 32_768, pages: 4096, headerPages: 34 } as const
 
+/** The row of `store_settings` that counts how often a server began to listen with this database. */
+const LISTENED = 'servers_listened'
+/** An app and a scan stay; a plain action is forgotten after some days (`pruneOperations`). */
+const WORK =
+  'SELECT id FROM operations UNION ALL SELECT id FROM projects UNION ALL SELECT id FROM runs'
+
 /** Free bytes for this user on the disk of `directory`. */
 type FreeBytes = (directory: string) => number
 
 /**
  * What came after a copy was made. `work`: an action of a user, an app or a scan was saved, so a server worked, and the copy does not
  * have that; `served`: a server listened, and no such work is there (Kovo forgets plain actions after a while); `nothing`: no server got
- * so far as to listen.
+ * so far as to listen; `unknown`: the copy is damaged, so it is no way back.
  */
-type Since = 'work' | 'served' | 'nothing'
+type Since = 'work' | 'served' | 'nothing' | 'unknown'
 
 export interface StoreCopy {
   readonly form: number
   readonly file: string
-  /** When it was made, in milliseconds since 1970. */
+  /** When it was made, in milliseconds since 1970: for the user to read, and nothing goes by it. */
   readonly madeAt: number
   readonly since: Since
 }
 
 /**
- * `copy`: the newest one of an older form; `older`: the newest one before that.
- * `reads`: the form of this server's own, to which it changes an older one. `workedAt`: when the newest work in Kovo that is still known was
- * saved, in milliseconds since 1970 by the clock of the computer on which Docker runs, as `madeAt` of a copy; null when none is known.
+ * `copy`: the one from right before the database got its form, read through; `older`: the one before that.
+ * `reads`: the form of this server's own, to which it changes an older one.
  * `refusal`: the sentence with which a server of this version would refuse to start on the database; null when it opens it.
  */
-export type StoreLook =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'database'
-      readonly form: number
-      readonly reads: number
-      readonly workedAt: number | null
-      readonly copy: StoreCopy | null
-      readonly older: StoreCopy | null
-      readonly refusal: string | null
-    }
+interface StoreDatabase {
+  readonly kind: 'database'
+  readonly form: number
+  readonly reads: number
+  readonly copy: StoreCopy | null
+  readonly older: StoreCopy | null
+  readonly refusal: string | null
+}
+
+export type StoreLook = { readonly kind: 'none' } | StoreDatabase
 
 export type StoreBack =
   | { readonly kind: 'back'; readonly form: number; readonly kept: string }
@@ -226,7 +236,10 @@ function hasLog(client: DatabaseSync): boolean {
   return answer?.busy !== 0 || Number(answer.log) > 0
 }
 
-/** Is the copy of this form the database as it is now? {@link saveCopy} gives both files one time, and any later write another one. */
+/**
+ * Is the copy of this form the database as it is now? {@link saveCopy} marks both files with one time, and any later write takes the mark
+ * off the database. Only whether the marks are the same counts, never which one is later.
+ */
 function isCopied(client: DatabaseSync, path: string, form: number): boolean {
   const copy = copyOf(path, form)
   return existsSync(copy) && !hasLog(client) && statSync(copy).mtimeMs === statSync(path).mtimeMs
@@ -288,75 +301,101 @@ function sync(path: string): void {
   }
 }
 
-const copyNames = (path: string): string[] => {
+/** The forms of the copies beside the database. */
+const copiedForms = (path: string): number[] => {
   const prefix = `${basename(path)}.form-`
-  return readdirSync(dirname(path)).filter(
-    name => name.startsWith(prefix) && Number.isInteger(Number(name.slice(prefix.length))),
-  )
+  return readdirSync(dirname(path))
+    .filter(name => name.startsWith(prefix))
+    .map(name => Number(name.slice(prefix.length)))
+    .filter(form => Number.isInteger(form) && existsSync(copyOf(path, form)))
 }
 
-function readForm(path: string): number {
-  const client = openReadOnlySqlite(path)
+const readForm = (client: DatabaseSync): number => pragma(client, 'user_version')
+
+/** Each row has an id of its own, and no start of a server and no change of the form makes one in these tables. */
+const workIn = (client: DatabaseSync): unknown[] =>
+  client
+    .prepare(WORK)
+    .all()
+    .map(({ id }) => id)
+
+/** A server began to listen with this database, which it writes down for {@link sinceCopy}. */
+export const serverListens = (client: DatabaseSync): void =>
+  writeStoreSetting({ client }, LISTENED, String(timesListened(client) + 1))
+
+/** 0 for one that only an older Kovo used, which did not count. */
+const timesListened = (client: DatabaseSync): number =>
+  Number(readStoreSetting({ client }, LISTENED) ?? 0)
+
+/** What tells later what came after a copy: see {@link sinceCopy}. */
+interface InCopy {
+  readonly work: ReadonlySet<unknown>
+  readonly listened: number
+}
+
+/** Read the copy of `form` at `path`; null when it is damaged. `all`: also what is not asked for here has to be whole. */
+function readCopy(path: string, form: number, how: 'all' | 'asked'): InCopy | null {
   try {
-    return pragma(client, 'user_version')
-  } finally {
-    client.close()
+    const copy = openReadOnlySqlite(path)
+    try {
+      if (readForm(copy) !== form) return null
+      if (how === 'all' && copy.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok')
+        return null
+      return { work: new Set(workIn(copy)), listened: timesListened(copy) }
+    } finally {
+      copy.close()
+    }
+  } catch {
+    // SQLite cannot even read it. Each caller says what that means, and none fails on a copy that it may not need.
+    return null
   }
+}
+
+/** Has the database work that the copy has not? */
+const hasWorkSince = (client: DatabaseSync, { work }: InCopy): boolean =>
+  workIn(client).some(id => !work.has(id))
+
+function sinceCopy(client: DatabaseSync, copy: InCopy | null): Since {
+  if (copy === null) return 'unknown'
+  if (hasWorkSince(client, copy)) return 'work'
+  return timesListened(client) > copy.listened ? 'served' : 'nothing'
 }
 
 /**
- * When the newest work was saved. An app and a scan stay; a plain action is forgotten after some days (`pruneOperations`). No start of a
- * server writes into these tables. A database with a copy beside it has them: a Kovo that saves copies brought it to its form.
+ * The last two copies of an older form than the database has. Each form has one copy at most. Only the last one is what a way back takes,
+ * so only that one is read through.
  */
-function lastWorkAt(client: DatabaseSync): number | null {
-  const row = client
-    .prepare(
-      `SELECT max(created_at) AS at FROM (SELECT created_at FROM operations UNION ALL SELECT created_at FROM projects
-        UNION ALL SELECT created_at FROM runs)`,
-    )
-    .get()
-  return typeof row?.at === 'number' ? row.at : null
-}
-
-/** Was work saved after `at`? */
-const hasWorkSince = (client: DatabaseSync, at: number): boolean => (lastWorkAt(client) ?? 0) > at
-
-/** The copies of an older form than the database has, the newest first. */
-function olderCopies(client: DatabaseSync, path: string, serveState: string): readonly StoreCopy[] {
-  const form = pragma(client, 'user_version')
-  const listened = statSync(serveState, { throwIfNoEntry: false })?.mtimeMs ?? 0
-  return copyNames(path)
-    .map(file => {
-      const madeAt = statSync(join(dirname(path), file)).mtimeMs
-      const served = listened > madeAt ? 'served' : 'nothing'
-      const since: Since = hasWorkSince(client, madeAt) ? 'work' : served
-      return { file, madeAt, since, form: readForm(join(dirname(path), file)) }
-    })
-    .filter(copy => copy.form < form)
-    .toSorted((a, b) => b.madeAt - a.madeAt)
-}
-
-const serveStateOf = (directory: string): string =>
-  kovoServeStateDir(resolveKovoPaths(runtimeConfigEnv()).stateDir, directory)
-
-/** Is the copy whole? */
-function isWhole(copy: string): boolean {
-  const client = openReadOnlySqlite(copy)
-  try {
-    return client.prepare('PRAGMA quick_check(1)').get()?.quick_check === 'ok'
-  } catch {
-    // SQLite cannot even read it. The caller makes a new one.
-    return false
-  } finally {
-    client.close()
+function olderCopies(client: DatabaseSync, path: string): Pick<StoreDatabase, 'copy' | 'older'> {
+  const form = readForm(client)
+  const [last, before] = copiedForms(path)
+    .filter(copied => copied < form)
+    .toSorted((a, b) => b - a)
+  const look = (copied: number | undefined, how: 'all' | 'asked'): StoreCopy | null => {
+    if (copied === undefined) return null
+    const at = copyOf(path, copied)
+    const since = sinceCopy(client, readCopy(at, copied, how))
+    return { form: copied, file: basename(at), madeAt: statSync(at).mtimeMs, since }
   }
+  return { copy: look(last, 'all'), older: look(before, 'asked') }
 }
 
-/** May somebody still need this copy beside a new one of `form`? Once work was saved after it, the version that did that worked. */
-const isStillWayBack = (client: DatabaseSync, copy: string, form: number): boolean =>
-  isWhole(copy) && readForm(copy) < form && !hasWorkSince(client, statSync(copy).mtimeMs)
+/** May somebody still need this copy? Once work was saved after it, the version that did that worked. Nobody can use a damaged one. */
+function isStillWayBack(client: DatabaseSync, path: string, form: number): boolean {
+  const copy = readCopy(path, form, 'all')
+  return copy !== null && !hasWorkSince(client, copy)
+}
 
-/** Save the database as it is, unless the last start did: then the change failed, and the copy is there. */
+/** Beside the copy of `form`, which the database has, leave only those that somebody may still need. */
+function removeOthers(client: DatabaseSync, path: string, form: number): void {
+  for (const copied of copiedForms(path)) {
+    const other = copyOf(path, copied)
+    if (copied > form || (copied < form && !isStillWayBack(client, other, copied))) rmSync(other)
+  }
+  // Before the form changes: a power cut could else take the new copy away, or bring back one that is out of date.
+  sync(dirname(path))
+}
+
+/** Save the database as it is, unless an earlier start did: then the change failed, or never began, and the copy is there. */
 function saveCopy(client: DatabaseSync, path: string, form: number, freeBytes: FreeBytes): void {
   // Everything into the database file, so that its time tells of every later write.
   const missing = missingToGrow(client, path, freeBytes)
@@ -364,7 +403,7 @@ function saveCopy(client: DatabaseSync, path: string, form: number, freeBytes: F
   client.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   const copy = copyOf(path, form)
   if (isCopied(client, path, form)) {
-    if (isWhole(copy)) return
+    if (readCopy(copy, form, 'all') !== null) return
     rmSync(copy)
   }
   const room = roomFor(client, path, form, freeBytes)
@@ -390,11 +429,6 @@ function saveCopy(client: DatabaseSync, path: string, form: number, freeBytes: F
   utimesSync(partial, now, now)
   utimesSync(path, now, now)
   renameSync(partial, copy)
-  sync(dirname(path))
-  for (const name of copyNames(path)) {
-    const other = join(dirname(path), name)
-    if (name !== basename(copy) && !isStillWayBack(client, other, form)) rmSync(other)
-  }
 }
 
 /** The database file cannot grow to its new size. */
@@ -422,6 +456,7 @@ export function changeStoreForm(
   tell({ stage: 'copy' })
   try {
     saveCopy(client, path, form, freeBytes)
+    removeOthers(client, path, form)
     return changeForm(client, path, form, toldSteps(steps, form), freeBytes)
   } finally {
     tell({ stage: 'over' })
@@ -476,7 +511,6 @@ export function lookAtStore(
   directory: string,
   reads: number = STORE_SCHEMA_VERSION,
   freeBytes: FreeBytes = freeBytesOf,
-  serveState: string = serveStateOf(directory),
 ): StoreLook {
   const path = join(directory, STORE_FILE)
   if (!existsSync(path)) return { kind: 'none' }
@@ -485,16 +519,11 @@ export function lookAtStore(
     if (!hasContent(client)) return { kind: 'none' }
     const form = pragma(client, 'user_version')
     const refusal = refusalOf(client, path, form, reads, freeBytes)
-    const [copy = null, older = null] = olderCopies(client, path, serveState)
-    // A database from before the copies may not have these tables. One with a copy does: see {@link lastWorkAt}.
-    const workedAt = copyNames(path).length === 0 ? null : lastWorkAt(client)
     return {
       kind: 'database',
       form,
       reads,
-      workedAt,
-      copy,
-      older,
+      ...olderCopies(client, path),
       refusal: refusal?.message ?? null,
     }
   } finally {
@@ -518,6 +547,20 @@ function settle(path: string): number {
   return form
 }
 
+/** Give the database a second name, under which it stays. One that was killed right after this has done it already. */
+function keepBeside(path: string, form: number): string {
+  const directory = dirname(path)
+  const prefix = `${STORE_FILE}.newer-form-`
+  const { ino } = statSync(path)
+  const given = readdirSync(directory).find(
+    name => name.startsWith(prefix) && statSync(join(directory, name)).ino === ino,
+  )
+  if (given !== undefined) return given
+  const name = `${prefix}${form}.${new Date().toISOString().replaceAll(':', '-')}`
+  linkSync(path, join(directory, name))
+  return name
+}
+
 /**
  * Put the copy in the place of the database, which stays beside it. Only a copy of an older form: with the same form the
  * change never came about, and the database has what was done since. No moment is without a database at `path`.
@@ -529,10 +572,12 @@ export function goBack(directory: string): StoreBack {
     const look = lookAtStore(directory)
     if (look.kind === 'none' || look.copy === null) return { kind: 'nothing_to_put_back' }
     const { copy } = look
+    if (copy.since === 'unknown')
+      throw new Error(
+        'The copy from before the update is damaged, so Kovo left its database as it is.',
+      )
     const form = settle(path)
-    const at = new Date().toISOString().replaceAll(':', '-')
-    const kept = `${STORE_FILE}.newer-form-${form}.${at}`
-    linkSync(path, join(directory, kept))
+    const kept = keepBeside(path, form)
     renameSync(join(directory, copy.file), path)
     sync(directory)
     return { kind: 'back', form: copy.form, kept }
