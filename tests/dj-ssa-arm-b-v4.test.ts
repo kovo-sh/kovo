@@ -529,18 +529,28 @@ const showMount = (h: Harness, mount: string) => {
   )
 }
 
+/** One round in which the app answered `path` under `mount`, and `404` as spelled: its word that the two are one route. */
+const disclaim = (h: Harness, mount: string, path: string) =>
+  h.explore('w9', 'r0', ['olga', `GET ${path}`, 404], ['olga', `GET ${mount}${path}`, 403])
+
 describe('(c) a lead spelled without the mount of its app', () => {
-  it('is sealed by a proof on its mounted path, once that mount was observed', async t => {
+  it('is sealed by a proof on its mounted path, once that mount was observed and the bare path is no route', async t => {
     const { out, origin, why } = await proveMounted('none')
     assert.ok(attestedOperationOf(out)?.startsWith(`GET ${MOUNT}/records/`), why)
-    for (const isObserved of [false, true]) {
+    for (const [isObserved, isDisclaimed] of [
+      [false, false],
+      [false, true],
+      [true, false],
+      [true, true],
+    ]) {
       const h = harness(t, origin)
       if (isObserved) showMount(h, MOUNT)
+      if (isDisclaimed) disclaim(h, '/ctx/api', '/v1/records/7')
       h.lead('w1', RECORD, 'tenancy_canary')
       h.ok('w2', 'claim', '1')
       h.board.leads.observeProof('w2', ['p1'], out)
       h.stop('w2')
-      assert.deepEqual(h.states(), [isObserved ? SEALED : 'open'])
+      assert.deepEqual(h.states(), [isObserved && isDisclaimed ? SEALED : 'open'])
     }
   })
 
@@ -549,6 +559,7 @@ describe('(c) a lead spelled without the mount of its app', () => {
     const h = harness(t, origin)
     // The base path of a served spec is a mount by itself.
     h.ledger.recordMount({ kind: 'served_spec', origin, path: '/ctx/api' })
+    disclaim(h, '/ctx/api', '/v1/%72ecords/7')
     h.lead('w1', 'GET /v1/%72ecords/:recordId', 'cross_tenant_read')
     h.lead('w1', 'GET /v1/%72ecords/:recordId', null)
     h.lead('w1', 'GET /v1/invoices/:id', 'cross_tenant_read')
@@ -570,6 +581,7 @@ describe('(c) a lead spelled without the mount of its app', () => {
   it('is ruled out by a refusal on its mounted path, which its holder is shown', async t => {
     const h = harness(t)
     showMount(h, MOUNT)
+    disclaim(h, '/ctx/api', '/v1/records/7')
     h.lead('w1', RECORD, 'access_control')
     h.ok('w2', 'claim', '1')
     const boundary = freshTurnBoundary()
@@ -610,6 +622,7 @@ describe('(c) a lead spelled without the mount of its app', () => {
   it('matches under a language mount whose first segment is an id in source', t => {
     const h = harness(t)
     showMount(h, '/en')
+    disclaim(h, '/en', '/7/items/list')
     assert.ok(matches(h, 'GET /:id/items/list', 'GET /en/7/items/list'))
   })
 
@@ -617,6 +630,7 @@ describe('(c) a lead spelled without the mount of its app', () => {
     const h = harness(t)
     h.explore('w9', 'r1', ['olga', 'GET /en/users', 200])
     h.ledger.recordMount({ kind: 'root_redirect', origin: TARGET, path: '/en/' })
+    disclaim(h, '/en', '/users/7')
     assert.ok(matches(h, 'GET /users/:id', 'GET /en/users/7'))
   })
 
@@ -631,6 +645,8 @@ describe('(c) a lead spelled without the mount of its app', () => {
       const h = harness(t)
       h.ledger.recordMount({ kind, origin: TARGET, path })
       assert.equal(h.ledger.snapshot().mounts.length, 1)
+      const bare = route.slice('GET '.length).replace(':id', '7')
+      disclaim(h, sent.slice('GET '.length, -bare.length), bare)
       assert.equal(matches(h, route, sent), isMatch, `${kind} ${path}: ${route} <- ${sent}`)
     }
   })
@@ -670,6 +686,7 @@ describe('(c) a lead spelled without the mount of its app', () => {
   it('stops matching once the bare path answers', t => {
     const h = harness(t)
     showMount(h, '/api/v1')
+    disclaim(h, '/api/v1', '/users/7')
     assert.ok(matches(h, 'GET /users/:id', 'GET /api/v1/users/7'))
     h.explore('w9', 'r2', ['olga', 'GET /users/7', 200])
     const rows = h.readWire(0).rows.filter(r => r.roundId === 'r8')

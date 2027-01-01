@@ -482,6 +482,9 @@ function boardHarness(t: TestContext, target = TARGET) {
     })
     return roundId
   }
+  /** One round in which the app answered `path` under `mount`, and `404` as spelled: the two are one route. */
+  const disclaim = (mount: string, path: string) =>
+    explore([`GET ${path}`, 404], [`GET ${mount}${path}`, 403])
   /** Asks, each time it is called, whether one recorded answer on `op` is on the route of a lead spelled `route`. */
   const matcher = (route: string, op: string): (() => boolean) => {
     const { event } = board.postLead(
@@ -500,7 +503,7 @@ function boardHarness(t: TestContext, target = TARGET) {
     return () => board.leads.rowsOnRoute(rows, lead).length === 1
   }
   return {
-    ...{ board, ledger, run, explore, matcher },
+    ...{ board, ledger, run, explore, disclaim, matcher },
     ok: (...argv: string[]) => {
       const out = run(...argv)
       assert.equal(out.exitCode, 0, out.text)
@@ -526,6 +529,9 @@ describe('mounts shown by facts, not by their share of the traffic', () => {
       h.source('GET /projects', 'GET /teams/:id', 'GET /users/:id')
       for (const site of sites)
         h.explore([`GET ${site}/projects`, 200], [`GET ${site}/teams/7`, 403])
+      for (const site of sites)
+        assert.equal(h.matches('GET /users/:id', `GET ${site}/users/7`), false, 'bare path unasked')
+      for (const site of sites) h.disclaim(site, '/users/7')
       for (const site of sites) assert.ok(h.matches('GET /users/:id', `GET ${site}/users/7`), site)
     }
   })
@@ -534,6 +540,7 @@ describe('mounts shown by facts, not by their share of the traffic', () => {
     const h = boardHarness(t)
     const sites = SITES.slice(0, 2)
     for (const site of sites) h.explore([`GET ${site}/projects`, 200], [`GET ${site}/teams/7`, 403])
+    for (const site of sites) h.disclaim(site, '/users/7')
     const onSites = sites.map(site => h.matcher('GET /users/:id', `GET ${site}/users/7`))
     const read = () => onSites.map(isMatch => isMatch())
     assert.deepEqual(read(), [false, false])
@@ -552,6 +559,8 @@ describe('mounts shown by facts, not by their share of the traffic', () => {
     h.source('GET /projects', 'GET /teams')
     h.explore(['GET /admin/projects', 200], ['GET /admin/teams', 200])
     const isMatch = h.matcher('GET /users/:id', 'GET /admin/users/7')
+    assert.equal(isMatch(), false, 'nobody asked for the bare path yet')
+    h.disclaim('/admin', '/users/7')
     assert.equal(isMatch(), true)
     const handle = (path: string, at: string) =>
       h.ledger.recordSourceHandler({ origin: TARGET, method: 'GET', path }, at)
@@ -576,6 +585,7 @@ describe('mounts shown by facts, not by their share of the traffic', () => {
     h.source('GET /projects', 'GET /teams')
     for (const site of ['/api', '/site-b'])
       h.explore([`GET ${site}/projects`, 200], [`GET ${site}/teams`, 200])
+    for (const site of ['/api', '/site-b']) h.disclaim(site, '/reports/7')
     const lead = ['lead', 'src', '--route', 'GET /reports/:id', '--oracle'] as const
     h.ok(...lead, 'access_control', 'any member reads it')
     h.ok(...lead, 'tenancy_canary', 'any workspace reads it')

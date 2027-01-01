@@ -1,9 +1,10 @@
 /**
  * Which requests a lead is about, read against the run's surface ledger. Source spells a route as its handler file does
  * (`GET /v1/records/:id`), while the wire shows it under the app's mount (`GET /ctx/api/v1/records/:id`). A request on the
- * lead's own route always counts. One on its mounted twin counts only when the ledger observed that mount on the origin that
- * answered, the lead's path has a literal segment (`/:id` would fit anything), and that origin never answered the path
- * without the mount: an app that serves both `/users/:id` and `/api/v1/users/:id` has two routes, not one. An origin may
+ * lead's own route always counts. One on its mounted twin may be about the lead only when the ledger observed that mount on
+ * the origin that answered, the lead's path has a literal segment (`/:id` would fit anything), and that origin never answered
+ * the path without the mount: an app that serves both `/users/:id` and `/api/v1/users/:id` has two routes, not one. It settles
+ * the lead only once the app also said so (`isDisclaimedFor`): a path nobody asked for may be a route of its own. An origin may
  * have any number of mounts: each is shown by its own facts (`mountShownBy`, `observedMountsOf`, `sourceRouteMountsOf`), and
  * none by its share of the traffic.
  */
@@ -14,7 +15,11 @@ import type {
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { operationPartsOf, type CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  operationPartsOf,
+  surfaceOperationOf,
+  type CanonicalOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { isMountRedirect, joinMountPath } from '../../core/url/mount-prefix.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { serializeOperationKey } from '../../protocol/operation-key-serializer.ts'
@@ -22,10 +27,12 @@ import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
 import { leadRouteFor, type DeclaredVariants } from './lead-page-filter.ts'
 import {
   hasLiteral,
+  isObservedPair,
   isMountPrefix,
   isRedirect,
   observedMountsOf,
   sourceRouteMountsOf,
+  withCollection,
 } from './mounted-source-spelling.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute, type LeadAnchor } from './swarm-board.ts'
@@ -40,13 +47,22 @@ export interface SentOperation {
   readonly operationKey: CanonicalOperationKey
 }
 
+type LeadPlace = Pick<LeadAnchor, 'origin' | 'route' | 'routes'>
+
 interface OriginMounts {
   readonly prefixes: readonly string[]
+  readonly operations: readonly SurfaceOperationRecord[]
   /** The templates the origin answered as spelled. */
   readonly served: readonly string[]
   /** The mounted spellings of each lead route already asked for. */
   readonly mounted: Map<CanonicalOperationKey, readonly CanonicalOperationKey[]>
 }
+
+/**
+ * What a match is for. `settles`: the request closes the lead, so the app must have said its own path is no route.
+ * `may_contest`: the request only keeps the lead open, so an unasked path is enough.
+ */
+type MatchUse = 'settles' | 'may_contest'
 
 const NO_LEDGER: LeadRouteLedger = {
   declaredPairsOf: () => new Set(),
@@ -98,21 +114,37 @@ export class LeadRouteReader {
   }
 
   /** Whether a request was sent to an operation `at` names. */
-  isOnRoute(at: Pick<LeadAnchor, 'origin' | 'route' | 'routes'>, sent: SentOperation): boolean {
+  isOnRoute(at: LeadPlace, sent: SentOperation): boolean {
+    return this.matches(at, sent, 'settles')
+  }
+
+  /** Whether a request may have been sent to one, its mounted twin included while nobody asked for the path as spelled. */
+  mayBeOnRoute(at: LeadPlace, sent: SentOperation): boolean {
+    return this.matches(at, sent, 'may_contest')
+  }
+
+  private matches(at: LeadPlace, sent: SentOperation, use: MatchUse): boolean {
     return leadRoutesOf(at).some(named =>
-      operationMatchesLeadRoute({ origin: at.origin, route: this.routeFor(named, sent) }, sent),
+      operationMatchesLeadRoute(
+        { origin: at.origin, route: this.routeFor(named, sent, use) },
+        sent,
+      ),
     )
   }
 
   /** `lead` on each route it names, spelled as `sent` is matched to it. */
   asSentBy<L extends LeadAnchor>(lead: L, sent: SentOperation): readonly L[] {
     return leadOnEachRoute(lead).map(on =>
-      on.route === null ? on : { ...on, route: this.routeFor(on.route, sent) },
+      on.route === null ? on : { ...on, route: this.routeFor(on.route, sent, 'settles') },
     )
   }
 
   /** `route` as `sent` is matched to it: its mounted spelling when `sent` is on that one, else its own (`leadRouteFor`). */
-  private routeFor(route: CanonicalOperationKey, sent: SentOperation): CanonicalOperationKey {
+  private routeFor(
+    route: CanonicalOperationKey,
+    sent: SentOperation,
+    use: MatchUse,
+  ): CanonicalOperationKey {
     const { origin, operationKey } = sent
     const named = leadRouteFor(route, operationKey, this.ledger)
     const isSent = (key: CanonicalOperationKey): boolean =>
@@ -123,10 +155,8 @@ export class LeadRouteReader {
     const mounts = this.mountsOn(origin)
     const mounted = mounts === null ? undefined : mountedSpellingsOn(mounts, named).find(isSent)
     if (mounts === null || mounted === undefined) return named
-    const isServedAsSpelled = mounts.served.some(
-      t => t === template || matchesTemplate(template, t),
-    )
-    return isServedAsSpelled ? named : mounted
+    if (mounts.served.some(t => isAt(template, t))) return named
+    return use === 'may_contest' || isDisclaimedFor(mounts, named, mounted) ? mounted : named
   }
 
   /** What the ledger shows of `origin`'s mounts, read again only once an answer or a mount sighting was added. */
@@ -136,6 +166,35 @@ export class LeadRouteReader {
       this.read = { revision, byOrigin: originMountsOf(this.ledger.snapshot()) }
     return this.read.byOrigin.get(origin) ?? null
   }
+}
+
+/** Whether `recorded` is `template`, or a path of it. */
+const isAt = (template: string, recorded: string): boolean =>
+  recorded === template || matchesTemplate(template, recorded)
+
+/**
+ * Whether the app said `route` is served at `mounted` alone: one attested universe answered its method with `404`, or with a
+ * redirect to `mounted`, as spelled, and with anything but `404` at `mounted`. While the collection of an item is served as
+ * spelled, its `404` may hide a record, so it says nothing of the route.
+ */
+function isDisclaimedFor(
+  { operations, served }: OriginMounts,
+  route: CanonicalOperationKey,
+  mounted: CanonicalOperationKey,
+): boolean {
+  const spelled = operationPartsOf(route)
+  const target = operationPartsOf(mounted).template
+  // As the ledger spells it: a lead may name its parameter (`:recordId`).
+  const own = surfaceOperationOf(spelled.method, spelled.template, 'template')
+  if (own === null) return false
+  if (withCollection(own.template).some(path => served.some(t => isAt(path, t)))) return false
+  const answersAt = (template: string): SurfaceAnswer[] =>
+    operations.flatMap(({ identity: { operation }, answers }) =>
+      operation.method === spelled.method && isAt(template, operation.template) ? answers : [],
+    )
+  const disclaims = ({ status, locationTemplate: to }: SurfaceAnswer): boolean =>
+    status === 404 || (isRedirect(status) && to !== null && isAt(target, to))
+  return isObservedPair(answersAt(spelled.template).filter(disclaims), answersAt(target))
 }
 
 function mountedSpellingsOn(
@@ -191,7 +250,13 @@ function originMountsOf({
         ...sourceRouteMountsOf(onOrigin, isServed, numericMount),
       ])
       const served = onOrigin.filter(isServed).map(o => o.identity.operation.template)
-      return [origin, { prefixes: [...prefixes], served: [...new Set(served)], mounted: new Map() }]
+      return [
+        origin,
+        {
+          ...{ prefixes: [...prefixes], operations: onOrigin },
+          ...{ served: [...new Set(served)], mounted: new Map() },
+        },
+      ]
     }),
   )
 }
