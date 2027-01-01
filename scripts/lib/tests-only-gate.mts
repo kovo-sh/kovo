@@ -21,8 +21,8 @@
  *     proved, or two did, leaves the gate without a verdict.
  *
  * Never handed out (`openTestsOnlySide`): files that name Docker's or KVM's own switches or have a recorded second run
- * (`filesKeptOff`, as in the pre-queue check), files that read build/, and UI suites. Kernel tests are handed out like any
- * other, also when the diff touches the kernel. An entry marked `gateDisabled` never joins a gate.
+ * that did not skip the same cases (`testsOnlyRules`, as in the pre-queue check), files that read build/, and UI suites.
+ * Kernel tests are handed out like any other, also when the diff touches the kernel. An entry marked `gateDisabled` never joins a gate.
  *
  * What a machine printed stays in its own file beside the gate log. The gate log gets our words only (`shareLines`): the
  * readers of a gate log (blame, machine health, flake ledger, timings) must find nothing of it there.
@@ -46,7 +46,12 @@ import { loadPoolConfig } from './pool-registry.mts'
 import type { ShardHandle } from './remote-sharded-gate.mts'
 import { shardPickCapacity } from './pool-shard-floor-foreign.mts'
 import { shellQuote } from './shell-quote.mts'
-import { filesKeptOff, type OpenFile, openFiles, recordSecondRun } from './tests-only-failures.mts'
+import {
+  type OpenFile,
+  openFiles,
+  recordSecondRun,
+  testsOnlyRules,
+} from './tests-only-failures.mts'
 import { nodeTrust, quoteUntrusted, sshSession } from './tests-only-trust.mts'
 import { longestThatPays, paysNow } from './tests-only-work.mts'
 
@@ -356,7 +361,8 @@ export function shareLines(shares: readonly Share[]): { counts: string[]; files:
   }
 }
 
-/** Record every open file that a pool shard passed (`recordSecondRun`): it stays off these machines until it changes. */
+/** Record every open file that a pool shard passed (`recordSecondRun`): it stays off these machines until it changes,
+ *  for a gate log does not name the cases that were skipped. */
 export function recordOpenFiles(
   shares: readonly Share[],
   ran: readonly { readonly node: string; readonly output: string }[],
@@ -369,7 +375,7 @@ export function recordOpenFiles(
     for (const { node, files } of passed) {
       const suites = s.open
         .filter(o => files.has(o.file))
-        .map(o => ({ file: o.file, ok: true, skipped: null }))
+        .map(o => ({ file: o.file, ok: true, skipped: null, skippedNames: null }))
       if (suites.length === 0) continue
       recordSecondRun({
         ...{ repo: at.repo, tip: at.tip, merged: at.tip, env: process.env, say: at.say },
@@ -449,10 +455,8 @@ export async function openTestsOnlySide(
   const entries = gateMachines()
   if (entries.length === 0) return null
   const { repo, baseSha: main, tipSha: tip, baseRef } = req
-  const barred = new Set([
-    ...(selection.buildConsumers ?? []),
-    ...filesKeptOff({ repo, commit: tip, env: process.env, say }, selection.files),
-  ])
+  const rules = testsOnlyRules({ repo, commit: tip, env: process.env, say }, selection.files)
+  const barred = new Set([...(selection.buildConsumers ?? []), ...rules.keptOff])
   const [{ headroomPick, holdShardLease, preEnqueuePoolLibs, withCriticalWaitScope }, tree] =
     await Promise.all([shardRuns(), import('./pre-enqueue-tree-result.mts')])
   const lib = await preEnqueuePoolLibs()
@@ -511,7 +515,8 @@ export async function openTestsOnlySide(
       const known = new Set(handed)
       if (v.value.suites?.some(s => !known.has(s.file)))
         return unrun(handed, 'its receipt names a file it was not handed')
-      return openFiles(v.value, handed).map(o => ({ ...o, reason: quoteUntrusted(o.reason) }))
+      const open = openFiles(v.value, handed, rules.usual)
+      return open.map(o => ({ ...o, reason: quoteUntrusted(o.reason) }))
     },
   }
 }
