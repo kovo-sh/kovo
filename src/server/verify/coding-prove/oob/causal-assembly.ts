@@ -10,7 +10,6 @@
  */
 import { createHmac } from 'node:crypto'
 import type { CanaryReceiptKind } from '../../../boundary/transport/canary-broker-types.ts'
-import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import {
   LISTENER_DROPPED_RECEIPT_KIND,
@@ -21,8 +20,6 @@ import {
   type OobSentinelReceipt,
   type OobTriggerEvidence,
 } from '../../../kernel/support/oob-custody-trigger.ts'
-import type { FactBinaryCustody } from '../../../kernel/fact-graph/types.ts'
-import { type BodyScan, UNOBSERVABLE } from '../../../kernel/support/decoded-sentinel-scan.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   factEndMs,
@@ -462,20 +459,6 @@ export const requestText = (f: Readonly<HostExchangeFact>): string | null =>
 export interface OobReadbackBodies {
   readonly probeReadback?: OobProbeReadback | null
   readonly controlReadbackBody?: string | null
-}
-
-/**
- * One recorded response body as the decoded sentinel scan reads it: the bytes the broker held for a body that is no UTF-8
- * text, else the recorded text (an absent body is an empty one, as the kernel's sealed planes read it).
- */
-export function recordedBodyScan(
-  f: Readonly<HostExchangeFact>,
-  held: FactBinaryCustody | null,
-): BodyScan {
-  if (carriesBrokerCutMark(f.responseHeaders) || held?.truncated === true) return UNOBSERVABLE
-  return held === null
-    ? { kind: 'whole_text', text: f.rawResponseBody ?? '' }
-    : { kind: 'whole_bytes', bytes: Buffer.from(held.bodyBase64, 'base64') }
 }
 
 const combineResponseBodies = (primary: string, readback?: string | null): string =>

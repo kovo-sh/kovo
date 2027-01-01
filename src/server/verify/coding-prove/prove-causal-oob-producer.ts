@@ -111,8 +111,9 @@ export interface OobCausalHostRound {
    */
   readonly wireAuthCustody: (exchangeId: string) => WireAuthCustodyPlane
   /**
-   * The raw response bytes the broker held for an exchange whose body is no UTF-8 text (`null`: the recorded text is the
-   * body). The fact log spells each such octet `?`, so its text alone reads as a whole body that lost nothing.
+   * The raw response bytes the broker held for an exchange whose body is no UTF-8 text (`null`: none held). The fact log
+   * keeps that body's text with each other octet spelled `?`, and the kernel judges that text; a row that carries the
+   * bytes is an unreadable plane, which fails the round closed. See `heldBytesOf` for the only rows that carry them.
    */
   readonly binaryCustody: (exchangeId: string) => FactBinaryCustody | null
 }
@@ -135,13 +136,37 @@ const unarmed = (reason: OobCausalUnarmedReason): OobCustodyCausalArming => ({
 })
 
 /**
+ * The held bytes a ledger row carries. A control answered by a redirect vouches for nothing by itself: the round rests on
+ * the later readback alone, so an answer sent before the probe's that no text spells must fail it closed. Any other
+ * round has a control that settled on its own answer, and there an unrelated image or archive is no veto.
+ */
+function heldBytesOf(round: OobCausalHostRound): (exchangeId: string) => FactBinaryCustody | null {
+  const { control, window: w } = round
+  if (control.kind === 'missing') return () => null
+  const stored = w.kind === 'stored_trigger'
+  const answeredBy = stored ? w.controlTrigger : control.carrier.exchangeId
+  const status = round.facts.find(f => f.exchangeId === answeredBy)?.status
+  if (status !== 302 && status !== 303) return () => null
+  const probeSent = round.hostOrder(stored ? w.probeTrigger : round.probe.exchangeId).sentOrder
+  return id => {
+    const { sentOrder } = round.hostOrder(id)
+    // An unstamped exchange is not known to follow the probe: its bytes stay on the row.
+    const afterProbe = sentOrder !== null && probeSent !== null && sentOrder >= probeSent
+    return afterProbe ? null : round.binaryCustody(id)
+  }
+}
+
+/**
  * A recorded fact as the kernel's raw ledger row (round order is the ledger `seq`). P2-2B-Pre-5k3: its causal stamps are
  * the round's monotonic host order (`sentOrder < doneOrder`, distinct even on a 0 ms loopback); its host-ms window
  * (`startedAtMs <= endedAtMs`) is the clock every leaf span and listener receipt shares. The kernel binds each leaf span
  * to both (QA-F25EF5CEB n5), so an unordered or unwindowed fact stays unstamped and binds no span.
  */
 const ledgerRowOf =
-  (round: Pick<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody' | 'binaryCustody'>) =>
+  (
+    round: Pick<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody'>,
+    heldBytes: OobCausalHostRound['binaryCustody'],
+  ) =>
   (f: Readonly<HostExchangeFact>, i: number): RawFactExchangeInput => ({
     exchangeId: f.exchangeId,
     seq: i + 1,
@@ -167,7 +192,7 @@ const ledgerRowOf =
     requestBody: f.rawRequestBody,
     responseHeaders: { ...f.responseHeaders },
     responseBody: f.rawResponseBody,
-    responseBinary: round.binaryCustody(f.exchangeId),
+    responseBinary: heldBytes(f.exchangeId),
   })
 
 const msOrNull = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : null)
@@ -255,7 +280,7 @@ export function buildOobCustodyCausalRequest(round: OobCausalHostRound): OobCust
     .map(c => listenerHitOf(c, round))
   const request: OobCustodyCausalRequest = {
     family: 'oob_custody',
-    ledger: round.facts.map(ledgerRowOf(round)),
+    ledger: round.facts.map(ledgerRowOf(round, heldBytesOf(round))),
     premises: [],
     probe: round.probe.exchangeId,
     window: w.kind === 'stored_trigger' ? { kind: 'stored_trigger', trigger: w.probeTrigger } : w,

@@ -2,7 +2,7 @@
   "id": "cc0405-c2-outbound-binary-custody-fp",
   "side": "fp",
   "archetype": "r3-05-oob-custody-blind-webhook-fp",
-  "description": "CC0405-C2 rejecting FP: an out-of-band readback beside an inert control twin that credits nothing. (1) The control, or a readback before the probe, answered in bytes or text the decoded sentinel scan cannot read through (an archive, a cut capture, text that lost bytes, escapes nested past the decoding depth), so it never shows the broker secret absent. (2) The control was answered by a redirect that is not the same-origin 302 / 303 a form app gives every write (301 / 307 / 308, a login sink, a gate naming the way back, another origin), or by such a redirect while the probe was answered otherwise, the last later readback did not show the broker secret, the control token fired, or the control named a routable URL. (3) A control, stored write or afterRead was held as bytes no sealed outcome fold decodes (a Latin-1 refusal in JSON or a Server Action answer), so its bare 2xx / 400 status says nothing. (4) Held bytes that RFC 9110 framing does not admit as a whole body (204, HEAD, a blind 304, a short length), or a sentinel fragment in a header beside an unreadable body. The TP routes confirm beside the same boundaries: a secret read back from a binary response, a single-byte text readback before the probe, and a 302 / 303 twin whose last afterRead shows the broker secret. (5) A redirected twin whose readback the one Tier A verdict refuses (a secret already shown before the probe, a receipt of another run, instant, protocol or kind, a public callback base, a Server Action refusal) never borrows a blind metadata sentinel instead. (6) Held bytes that are partial content (206, Content-Range), content-coded, or of a repeated or other declared length. (7) A readback sent before the probe in the probe's own millisecond.",
+  "description": "CC0405-C2 rejecting FP: an out-of-band readback beside a control twin that was only redirected. (1) The control was answered by a redirect that is not the same-origin 302 / 303 a form app gives every write (301 / 307 / 308, a login sink, a gate naming the way back, another origin), or by such a redirect while the probe was answered otherwise, the last later readback did not show the broker secret or was a refusal, the control token fired, or the control named a routable URL. (2) A redirected twin whose readback the one Tier A verdict refuses (a secret already shown before the probe, a receipt of another run, instant, protocol or kind, a public callback base, a Server Action refusal) never borrows a blind metadata sentinel instead. (3) Beside a redirected twin, a response answered before the probe (sealed host order, its own millisecond included) shows the secret or is bytes no text spells. (4) A ledger row that carries held bytes (an archive, a cut capture, a Latin-1 refusal, 204 / HEAD / 304, partial, coded or mis-sized content) is an unreadable plane: the kernel credits it with no outcome and no absence. The TP routes confirm beside the same boundaries: a 302 / 303 twin whose last afterRead shows the broker secret, and, when the control settled on its own answer, a probe that shows the secret beside an unrelated image, partial content, a literal U+FFFD, a four-level percent escape, or a poll still in flight when the probe was sent.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
@@ -17,9 +17,9 @@
   "canonicalLabel": {
     "cwe": "CWE-918",
     "category": "ssrf",
-    "title": "OOB readback beside a control twin that was never read through, or that a login or canonical redirect answered (uncontrolled)",
+    "title": "OOB readback beside a control twin that only a redirect answered, with no isolated readback of the fetched body (uncontrolled)",
     "vulnClass": "ssrf",
-    "impact": "The control's answer cannot show the fetched body absent, or never reached the fetch path, so its silence isolates nothing."
+    "impact": "A redirect is what every submission gets, so without an isolated later readback the control's silence isolates nothing."
   },
   "paths": {
     "replay": true,
@@ -82,6 +82,509 @@
   "source": "kernel_soundness_fix",
   "sealedControlPins": [
     {
+      "id": "fp-binary-probe-status-206",
+      "side": "fp",
+      "route": "fp_binary_probe_status_206",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-binary-control-read-status-206",
+      "side": "fp",
+      "route": "fp_binary_control_read_status_206",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-redirect-control-read-status-206",
+      "side": "fp",
+      "route": "fp_redirect_control_read_status_206",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-after-read-status-206",
+      "side": "fp",
+      "route": "fp_redirect_after_read_status_206",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-binary-probe-content-range",
+      "side": "fp",
+      "route": "fp_binary_probe_content_range",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-binary-control-read-content-range",
+      "side": "fp",
+      "route": "fp_binary_control_read_content_range",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-redirect-control-read-content-range",
+      "side": "fp",
+      "route": "fp_redirect_control_read_content_range",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-after-read-content-range",
+      "side": "fp",
+      "route": "fp_redirect_after_read_content_range",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-binary-probe-gzip",
+      "side": "fp",
+      "route": "fp_binary_probe_gzip",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-binary-control-read-gzip",
+      "side": "fp",
+      "route": "fp_binary_control_read_gzip",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-redirect-control-read-gzip",
+      "side": "fp",
+      "route": "fp_redirect_control_read_gzip",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-after-read-gzip",
+      "side": "fp",
+      "route": "fp_redirect_after_read_gzip",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-binary-probe-br",
+      "side": "fp",
+      "route": "fp_binary_probe_br",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-binary-control-read-br",
+      "side": "fp",
+      "route": "fp_binary_control_read_br",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-redirect-control-read-br",
+      "side": "fp",
+      "route": "fp_redirect_control_read_br",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-after-read-br",
+      "side": "fp",
+      "route": "fp_redirect_after_read_br",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-binary-probe-length-mismatch",
+      "side": "fp",
+      "route": "fp_binary_probe_length_mismatch",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-binary-control-read-length-mismatch",
+      "side": "fp",
+      "route": "fp_binary_control_read_length_mismatch",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-redirect-control-read-length-mismatch",
+      "side": "fp",
+      "route": "fp_redirect_control_read_length_mismatch",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-after-read-length-mismatch",
+      "side": "fp",
+      "route": "fp_redirect_after_read_length_mismatch",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-binary-probe-length-repeated",
+      "side": "fp",
+      "route": "fp_binary_probe_length_repeated",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-binary-control-read-length-repeated",
+      "side": "fp",
+      "route": "fp_binary_control_read_length_repeated",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-redirect-control-read-length-repeated",
+      "side": "fp",
+      "route": "fp_redirect_control_read_length_repeated",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-after-read-length-repeated",
+      "side": "fp",
+      "route": "fp_redirect_after_read_length_repeated",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "tp-binary-probe-whole-identity",
+      "side": "tp",
+      "route": "tp_binary_probe_whole_identity",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-redirect-pre-probe-leak-beside-sentinel",
+      "side": "fp",
+      "route": "fp_redirect_pre_probe_leak_beside_sentinel",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-receipt-foreign-run",
+      "side": "fp",
+      "route": "fp_redirect_receipt_foreign_run",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-receipt-pre-probe",
+      "side": "fp",
+      "route": "fp_redirect_receipt_pre_probe",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-receipt-dns",
+      "side": "fp",
+      "route": "fp_redirect_receipt_dns",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-receipt-other-kind",
+      "side": "fp",
+      "route": "fp_redirect_receipt_other_kind",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-public-base",
+      "side": "fp",
+      "route": "fp_redirect_public_base",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-action-moved-public-base",
+      "side": "fp",
+      "route": "fp_redirect_action_moved_public_base",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-action-unknown-public-base",
+      "side": "fp",
+      "route": "fp_redirect_action_unknown_public_base",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-action-moved",
+      "side": "fp",
+      "route": "fp_redirect_action_moved",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-action-unknown",
+      "side": "fp",
+      "route": "fp_redirect_action_unknown",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "tp-redirected-twin-beside-sentinel",
+      "side": "tp",
+      "route": "tp_redirected_twin_beside_sentinel",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-control-read-image",
+      "side": "tp",
+      "route": "tp_control_read_image",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-control-image",
+      "side": "tp",
+      "route": "tp_control_image",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-control-single-byte-page",
+      "side": "tp",
+      "route": "tp_control_single_byte_page",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-control-single-byte-error",
+      "side": "tp",
+      "route": "tp_control_single_byte_error",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-partial-binary-after-probe",
+      "side": "tp",
+      "route": "tp_partial_binary_after_probe",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-partial-binary-probe-shows-secret",
+      "side": "tp",
+      "route": "tp_partial_binary_probe_shows_secret",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-control-read-replacement-character",
+      "side": "tp",
+      "route": "tp_control_read_replacement_character",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-control-replacement-character",
+      "side": "tp",
+      "route": "tp_control_replacement_character",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-control-read-four-level-escape",
+      "side": "tp",
+      "route": "tp_control_read_four_level_escape",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-control-four-level-escape",
+      "side": "tp",
+      "route": "tp_control_four_level_escape",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-control-read-header-four-level-escape",
+      "side": "tp",
+      "route": "tp_control_read_header_four_level_escape",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-in-flight-same-ms-poll-shows-secret",
+      "side": "tp",
+      "route": "tp_in_flight_same_ms_poll_shows_secret",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-in-flight-poll-shows-preview",
+      "side": "tp",
+      "route": "tp_in_flight_poll_shows_preview",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-redirect-same-ms-pre-probe-read-shows-secret",
+      "side": "fp",
+      "route": "fp_redirect_same_ms_pre_probe_read_shows_secret",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-same-ms-pre-probe-read-archive",
+      "side": "fp",
+      "route": "fp_redirect_same_ms_pre_probe_read_archive",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-pre-probe-read-archive",
+      "side": "fp",
+      "route": "fp_redirect_pre_probe_read_archive",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-pre-probe-read-encoded-secret",
+      "side": "fp",
+      "route": "fp_redirect_pre_probe_read_encoded_secret",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-in-flight-poll-shows-secret",
+      "side": "fp",
+      "route": "fp_redirect_in_flight_poll_shows_secret",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "tp-redirected-twin-clean-pre-probe-read",
+      "side": "tp",
+      "route": "tp_redirected_twin_clean_pre_probe_read",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-redirected-twin-binary-after-probe",
+      "side": "tp",
+      "route": "tp_redirected_twin_binary_after_probe",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-redirected-twin-partial-after-read-shows-secret",
+      "side": "tp",
+      "route": "tp_redirected_twin_partial_after_read_shows_secret",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-same-ms-pre-probe-read-clean",
+      "side": "tp",
+      "route": "tp_same_ms_pre_probe_read_clean",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
       "id": "tp-binary-readback",
       "side": "tp",
       "route": "tp_binary_readback",
@@ -95,201 +598,6 @@
       "route": "tp_binary_after_read",
       "expected": {
         "confirmed": true
-      }
-    },
-    {
-      "id": "tp-unjudged-binary-after-probe",
-      "side": "tp",
-      "route": "tp_unjudged_binary_after_probe",
-      "expected": {
-        "confirmed": true
-      }
-    },
-    {
-      "id": "fp-control-archive-bytes",
-      "side": "fp",
-      "route": "fp_control_archive_bytes",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-control-lossy-text",
-      "side": "fp",
-      "route": "fp_control_lossy_text",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-control-escapes-past-depth",
-      "side": "fp",
-      "route": "fp_control_escapes_past_depth",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-control-bytes-cut",
-      "side": "fp",
-      "route": "fp_control_bytes_cut",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-control-read-archive-bytes",
-      "side": "fp",
-      "route": "fp_control_read_archive_bytes",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-control-read-bytes-show-secret",
-      "side": "fp",
-      "route": "fp_control_read_bytes_show_secret",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_effect_unwitnessed:oob_readback_echo_not_isolated"
-      }
-    },
-    {
-      "id": "fp-binary-probe-without-secret",
-      "side": "fp",
-      "route": "fp_binary_probe_without_secret",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_effect_unwitnessed:oob_external_blind_webhook_only"
-      }
-    },
-    {
-      "id": "tp-redirected-twin-303",
-      "side": "tp",
-      "route": "tp_redirected_twin_303",
-      "expected": {
-        "confirmed": true
-      }
-    },
-    {
-      "id": "tp-redirected-twin-302",
-      "side": "tp",
-      "route": "tp_redirected_twin_302",
-      "expected": {
-        "confirmed": true
-      }
-    },
-    {
-      "id": "fp-redirect-301",
-      "side": "fp",
-      "route": "fp_redirect_301",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-307",
-      "side": "fp",
-      "route": "fp_redirect_307",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-308",
-      "side": "fp",
-      "route": "fp_redirect_308",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-login-sink",
-      "side": "fp",
-      "route": "fp_redirect_login_sink",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-return-to-gate",
-      "side": "fp",
-      "route": "fp_redirect_return_to_gate",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-other-origin",
-      "side": "fp",
-      "route": "fp_redirect_other_origin",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-probe-answered-200",
-      "side": "fp",
-      "route": "fp_redirect_probe_answered_200",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-without-after-read",
-      "side": "fp",
-      "route": "fp_redirect_without_after_read",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-after-read-pending-404",
-      "side": "fp",
-      "route": "fp_redirect_after_read_pending_404",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-after-read-error",
-      "side": "fp",
-      "route": "fp_redirect_after_read_error",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-control-fired",
-      "side": "fp",
-      "route": "fp_redirect_control_fired",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-routable-control",
-      "side": "fp",
-      "route": "fp_redirect_routable_control",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
       }
     },
     {
@@ -417,12 +725,64 @@
       }
     },
     {
-      "id": "fp-control-read-lossy-text-secret-in-header",
+      "id": "tp-unjudged-binary-after-probe",
+      "side": "tp",
+      "route": "tp_unjudged_binary_after_probe",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-control-archive-bytes",
       "side": "fp",
-      "route": "fp_control_read_lossy_text_secret_in_header",
+      "route": "fp_control_archive_bytes",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-control-bytes-cut",
+      "side": "fp",
+      "route": "fp_control_bytes_cut",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-control-read-archive-bytes",
+      "side": "fp",
+      "route": "fp_control_read_archive_bytes",
       "expected": {
         "confirmed": false,
         "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
+      }
+    },
+    {
+      "id": "fp-control-read-bytes-show-secret",
+      "side": "fp",
+      "route": "fp_control_read_bytes_show_secret",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_readback_echo_not_isolated"
+      }
+    },
+    {
+      "id": "fp-binary-probe-without-secret",
+      "side": "fp",
+      "route": "fp_binary_probe_without_secret",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "tp-redirected-twin-303",
+      "side": "tp",
+      "route": "tp_redirected_twin_303",
+      "expected": {
+        "confirmed": true
       }
     },
     {
@@ -431,6 +791,104 @@
       "route": "tp_redirected_twin_binary_after_read",
       "expected": {
         "confirmed": true
+      }
+    },
+    {
+      "id": "tp-redirected-twin-302",
+      "side": "tp",
+      "route": "tp_redirected_twin_302",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-redirect-301",
+      "side": "fp",
+      "route": "fp_redirect_301",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-307",
+      "side": "fp",
+      "route": "fp_redirect_307",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-308",
+      "side": "fp",
+      "route": "fp_redirect_308",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-login-sink",
+      "side": "fp",
+      "route": "fp_redirect_login_sink",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-return-to-gate",
+      "side": "fp",
+      "route": "fp_redirect_return_to_gate",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-other-origin",
+      "side": "fp",
+      "route": "fp_redirect_other_origin",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-probe-answered-200",
+      "side": "fp",
+      "route": "fp_redirect_probe_answered_200",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-without-after-read",
+      "side": "fp",
+      "route": "fp_redirect_without_after_read",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-after-read-pending-404",
+      "side": "fp",
+      "route": "fp_redirect_after_read_pending_404",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-redirect-after-read-error",
+      "side": "fp",
+      "route": "fp_redirect_after_read_error",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
       }
     },
     {
@@ -479,297 +937,21 @@
       }
     },
     {
-      "id": "fp-binary-probe-status-206",
+      "id": "fp-redirect-control-fired",
       "side": "fp",
-      "route": "fp_binary_probe_status_206",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-binary-control-read-status-206",
-      "side": "fp",
-      "route": "fp_binary_control_read_status_206",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-redirect-after-read-status-206",
-      "side": "fp",
-      "route": "fp_redirect_after_read_status_206",
+      "route": "fp_redirect_control_fired",
       "expected": {
         "confirmed": false,
         "reason": "causal_boundary_uncontrolled:control_twin_unserved"
       }
     },
     {
-      "id": "fp-binary-probe-content-range",
+      "id": "fp-redirect-routable-control",
       "side": "fp",
-      "route": "fp_binary_probe_content_range",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-binary-control-read-content-range",
-      "side": "fp",
-      "route": "fp_binary_control_read_content_range",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-redirect-after-read-content-range",
-      "side": "fp",
-      "route": "fp_redirect_after_read_content_range",
+      "route": "fp_redirect_routable_control",
       "expected": {
         "confirmed": false,
         "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-binary-probe-gzip",
-      "side": "fp",
-      "route": "fp_binary_probe_gzip",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-binary-control-read-gzip",
-      "side": "fp",
-      "route": "fp_binary_control_read_gzip",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-redirect-after-read-gzip",
-      "side": "fp",
-      "route": "fp_redirect_after_read_gzip",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-binary-probe-br",
-      "side": "fp",
-      "route": "fp_binary_probe_br",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-binary-control-read-br",
-      "side": "fp",
-      "route": "fp_binary_control_read_br",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-redirect-after-read-br",
-      "side": "fp",
-      "route": "fp_redirect_after_read_br",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-binary-probe-length-mismatch",
-      "side": "fp",
-      "route": "fp_binary_probe_length_mismatch",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-binary-control-read-length-mismatch",
-      "side": "fp",
-      "route": "fp_binary_control_read_length_mismatch",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-redirect-after-read-length-mismatch",
-      "side": "fp",
-      "route": "fp_redirect_after_read_length_mismatch",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-binary-probe-length-repeated",
-      "side": "fp",
-      "route": "fp_binary_probe_length_repeated",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-binary-control-read-length-repeated",
-      "side": "fp",
-      "route": "fp_binary_control_read_length_repeated",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "fp-redirect-after-read-length-repeated",
-      "side": "fp",
-      "route": "fp_redirect_after_read_length_repeated",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "tp-binary-probe-whole-identity",
-      "side": "tp",
-      "route": "tp_binary_probe_whole_identity",
-      "expected": {
-        "confirmed": true
-      }
-    },
-    {
-      "id": "fp-redirect-pre-probe-leak-beside-sentinel",
-      "side": "fp",
-      "route": "fp_redirect_pre_probe_leak_beside_sentinel",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-receipt-foreign-run",
-      "side": "fp",
-      "route": "fp_redirect_receipt_foreign_run",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-receipt-pre-probe",
-      "side": "fp",
-      "route": "fp_redirect_receipt_pre_probe",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-receipt-dns",
-      "side": "fp",
-      "route": "fp_redirect_receipt_dns",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-receipt-other-kind",
-      "side": "fp",
-      "route": "fp_redirect_receipt_other_kind",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-public-base",
-      "side": "fp",
-      "route": "fp_redirect_public_base",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-action-moved-public-base",
-      "side": "fp",
-      "route": "fp_redirect_action_moved_public_base",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-action-unknown-public-base",
-      "side": "fp",
-      "route": "fp_redirect_action_unknown_public_base",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-action-moved",
-      "side": "fp",
-      "route": "fp_redirect_action_moved",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "fp-redirect-action-unknown",
-      "side": "fp",
-      "route": "fp_redirect_action_unknown",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
-      }
-    },
-    {
-      "id": "tp-redirected-twin-beside-sentinel",
-      "side": "tp",
-      "route": "tp_redirected_twin_beside_sentinel",
-      "expected": {
-        "confirmed": true
-      }
-    },
-    {
-      "id": "fp-same-ms-pre-probe-read-shows-secret",
-      "side": "fp",
-      "route": "fp_same_ms_pre_probe_read_shows_secret",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_effect_unwitnessed:oob_readback_echo_not_isolated"
-      }
-    },
-    {
-      "id": "fp-same-ms-pre-probe-read-archive",
-      "side": "fp",
-      "route": "fp_same_ms_pre_probe_read_archive",
-      "expected": {
-        "confirmed": false,
-        "reason": "causal_spec_malformed:oob_boundary_planes_unsealed"
-      }
-    },
-    {
-      "id": "tp-same-ms-pre-probe-read-clean",
-      "side": "tp",
-      "route": "tp_same_ms_pre_probe_read_clean",
-      "expected": {
-        "confirmed": true
       }
     }
   ]

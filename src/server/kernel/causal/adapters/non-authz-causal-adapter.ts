@@ -254,7 +254,7 @@ const redirectsAfterWrite = (arm: CustodyArm): boolean =>
  * The inert twin's answer is the redirect a form app gives every submission. A redirect proves no acceptance (a refused
  * write bounces the same way), so it counts for no more than the `400` / `422` an inert twin may already draw, and only
  * when the probe was answered by such a redirect too, the last `afterRead` sent after the probe is a served same-origin
- * read that shows the broker's secret, and no listener receipt names the control token. Necessary, never sufficient:
+ * read that shows the broker's secret no earlier answer showed, and no listener receipt names the control token. Necessary, never sufficient:
  * `adaptOobCustody` also requires the derived tier to be that readback (`readbackTier`).
  */
 function twinRestsOnReadback(
@@ -272,8 +272,7 @@ function twinRestsOnReadback(
   const lastId = boundary.readback.afterRead.at(-1)
   const read = lastId === undefined ? null : sealedArmById(p, lastId)
   if (read === null || read.fact.origin !== twin.fact.origin) return false
-  if (p.view.order(probe.ref, read.ref) !== 'before') return false
-  return servedReadShows(p, read, boundary.readback)
+  return servedReadShows(p, probe, read, boundary.readback)
 }
 
 const twinUnserved = (): CausalAdapterFail =>

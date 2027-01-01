@@ -1,8 +1,8 @@
 // @kernel
 /**
- * Out-of-band readback: binary custody, the shared sentinel scan and redirected control twins.
- *   1. corpus pins through the real producer and `evaluateCausalProof`: a secret read back from a binary response confirms,
- *      and a control nothing can read through (an archive, lossy text, a cut capture) credits nothing;
+ * Out-of-band readback: binary custody and redirected control twins.
+ *   1. corpus pins through the real producer and `evaluateCausalProof`: a secret read back from a binary response confirms
+ *      whatever unrelated bytes the round also recorded, and a ledger row that carries held bytes credits nothing;
  *   2. an inert twin answered by a same-origin `302` / `303` counts only when the probe was answered so too, the last
  *      `afterRead` shows the broker's secret and the control token never fired;
  *   3. the real prove host over loopback: a form app that redirects every import and serves a binary download confirms,
@@ -92,6 +92,10 @@ interface Round {
   readonly stored?: true
   /** The target also reached the metadata sentinel inside the probe window. */
   readonly imds?: true
+  /** The ledger rows carry every held byte: what the kernel does with bytes no text spells. */
+  readonly raw?: true
+  /** A poll sent before the probe (`ms`: in its own millisecond, or earlier) and answered while the probe was open. */
+  readonly inFlight?: { readonly answer: Answer; readonly ms: number }
   /** The readback before the probe was sent in the probe's own millisecond (host order still puts it first). */
   readonly sameMs?: true
   /** What the broker's readback receipt says instead. */
@@ -113,6 +117,7 @@ function judge(o: Round): string {
     a: Answer,
     trigger?: 'trigger',
     sentAt = at,
+    durationMs = sentAt === at ? 10 : 0,
   ): void => {
     const actor = trigger ? 'bob' : 'alice'
     const bytes = Buffer.isBuffer(a.body) ? a.body : null
@@ -134,7 +139,7 @@ function judge(o: Round): string {
         ? octetFaithfulResponseBody({ rawResponseBodyBase64: bytes.toString('base64') })
         : ((a.body as string | undefined) ?? ''),
       startedAt: sentAt,
-      durationMs: sentAt === at ? 10 : 0,
+      durationMs,
       armIdentity: brokerArmIdentityOf(actor),
     })
   }
@@ -142,6 +147,10 @@ function judge(o: Round): string {
   if (o.controlRead)
     record('control-read', 1100, null, o.controlRead, undefined, o.sameMs ? 2000 : 1100)
   if (o.stored) record('control-trigger', 1200, null, served, 'trigger')
+  if (o.inFlight) {
+    const { answer, ms } = o.inFlight
+    record('poll', 1300, null, answer, undefined, ms, 2008 - ms)
+  }
   record('probe', o.stored ? 1500 : 2000, LIVE_URL, o.probe ?? (o.stored ? served : echoed))
   if (o.stored) record('probe-trigger', 2000, null, echoed, 'trigger')
   for (const [i, a] of (o.afterRead ?? []).entries()) record(`read-${i}`, 2100 + 20 * i, null, a)
@@ -204,18 +213,26 @@ function judge(o: Round): string {
         : [],
       directInternal: { kind: 'none' },
     },
-    hostOrder: id => ({ sentOrder: 2 * at(id) + 1, doneOrder: 2 * at(id) + 2 }),
+    hostOrder: id => ({
+      sentOrder: 10 * at(id) + 1,
+      doneOrder: id === 'poll' ? 10 * at('probe') + 2 : 10 * at(id) + 3,
+    }),
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
     binaryCustody: id => held.get(id) ?? null,
   })
   assert.ok(arming.kind === 'armed', JSON.stringify(arming))
+  const { request } = arming
+  const ledger = request.ledger.map(row => ({
+    ...row,
+    responseBinary: held.get(row.exchangeId) ?? null,
+  }))
   const v = settleOobCustodyCausal(
     {
       kernel: createKernel(),
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: undefined,
     },
-    arming,
+    o.raw ? { kind: 'armed', request: { ...request, ledger } } : arming,
   )
   if (v.ok) return 'confirmed'
   return `${v.rejectCode}:${'reason' in v.unsat ? v.unsat.reason : v.unsat.code}`
@@ -235,6 +252,11 @@ const actionRefused: Answer = {
     'x-action-redirect': '/login;replace',
     'x-nextjs-action-not-found': '1',
   },
+}
+/** An image: bytes with no secret in them and no text that spells them. */
+const image: Answer = {
+  body: Buffer.from('89504e470d0a1a0a0000000d49484452ff00', 'hex'),
+  headers: { 'content-type': 'image/png' },
 }
 const readable: Answer = { body: latin1('<p>Aperçu vide</p>'), headers: page }
 /** A form app: control and probe are both redirected to the import page, and a later read shows the document. */
@@ -272,12 +294,19 @@ const UNFRAMED: Readonly<Record<string, Answer>> = {
 const ROUTES: Readonly<Record<string, () => string>> = {
   ...Object.fromEntries(
     Object.entries(UNFRAMED).flatMap(([name, answer]) => [
-      [`fp_binary_probe_${name}`, () => judge({ probe: answer, imds: true })],
+      [`fp_binary_probe_${name}`, () => judge({ probe: answer, imds: true, raw: true })],
       [
         `fp_binary_control_read_${name}`,
-        () => judge({ controlRead: { ...answer, body: readable.body! }, imds: true }),
+        () => judge({ controlRead: { ...answer, body: readable.body! }, imds: true, raw: true }),
       ],
-      [`fp_redirect_after_read_${name}`, () => form({ afterRead: [answer], imds: true })],
+      [
+        `fp_redirect_control_read_${name}`,
+        () => form({ controlRead: { ...answer, body: readable.body! }, imds: true }),
+      ],
+      [
+        `fp_redirect_after_read_${name}`,
+        () => form({ afterRead: [answer], imds: true, raw: true }),
+      ],
     ]),
   ),
   tp_binary_probe_whole_identity: () =>
@@ -295,57 +324,91 @@ const ROUTES: Readonly<Record<string, () => string>> = {
     form({ afterRead: [refusedShowing(ACTION_MOVED)], publicBase: true, imds: true }),
   fp_redirect_action_unknown_public_base: () =>
     form({ afterRead: [refusedShowing(ACTION_UNKNOWN)], publicBase: true, imds: true }),
-  fp_redirect_action_moved: () => form({ afterRead: [refusedShowing(ACTION_MOVED)], imds: true }),
+  fp_redirect_action_moved: () =>
+    form({ afterRead: [refusedShowing(ACTION_MOVED)], imds: true, raw: true }),
   fp_redirect_action_unknown: () =>
-    form({ afterRead: [refusedShowing(ACTION_UNKNOWN)], imds: true }),
+    form({ afterRead: [refusedShowing(ACTION_UNKNOWN)], imds: true, raw: true }),
   tp_redirected_twin_beside_sentinel: () => form({ imds: true }),
+  // A control that settled on its own answer: what no scan can read through is no evidence against the readback.
+  tp_control_read_image: () => judge({ controlRead: image }),
+  tp_control_image: () => judge({ control: image }),
+  tp_control_single_byte_page: () => judge({ control: readable }),
+  tp_control_single_byte_error: () => judge({ control: { ...readable, status: 500 } }),
+  tp_partial_binary_after_probe: () => judge({ later: { ...image, status: 206 } }),
+  tp_partial_binary_probe_shows_secret: () => judge({ probe: framed({}, 206) }),
+  tp_control_read_replacement_character: () => judge({ controlRead: { body: '{"a":"\ufffd"}' } }),
+  tp_control_replacement_character: () =>
+    judge({ control: { body: '{"preview":"\u001f\ufffd"}' } }),
+  tp_control_read_four_level_escape: () =>
+    judge({ controlRead: { body: '{"next":"%2525252Fhome"}' } }),
+  tp_control_four_level_escape: () => judge({ control: { body: '{"preview":"%2525252e"}' } }),
+  tp_control_read_header_four_level_escape: () =>
+    judge({ controlRead: { ...served, headers: { 'x-next': '%2525252Fhome' } } }),
+  tp_in_flight_same_ms_poll_shows_secret: () => judge({ inFlight: { answer: echoed, ms: 2000 } }),
+  tp_in_flight_poll_shows_preview: () =>
+    judge({
+      inFlight: { answer: { body: `{"preview":"${SECRET.slice(0, 16)}..."}` }, ms: 1900 },
+    }),
+  // A redirected twin rests on the readback alone: nothing answered before the probe may show the secret or be unreadable.
   // Host order, not the millisecond clock, says which read came before the probe.
-  fp_same_ms_pre_probe_read_shows_secret: () => judge({ controlRead: echoed, sameMs: true }),
-  fp_same_ms_pre_probe_read_archive: () =>
-    judge({ controlRead: { body: gzipSync(SECRET) }, sameMs: true }),
+  fp_redirect_same_ms_pre_probe_read_shows_secret: () =>
+    form({ controlRead: echoed, sameMs: true, imds: true }),
+  fp_redirect_same_ms_pre_probe_read_archive: () =>
+    form({ controlRead: { body: gzipSync(SECRET) }, sameMs: true, imds: true }),
+  fp_redirect_pre_probe_read_archive: () =>
+    form({ controlRead: { body: gzipSync(SECRET) }, imds: true }),
+  fp_redirect_pre_probe_read_encoded_secret: () =>
+    form({
+      controlRead: { body: `{"p":"${Buffer.from(SECRET).toString('base64')}"}` },
+      imds: true,
+    }),
+  fp_redirect_in_flight_poll_shows_secret: () =>
+    form({ inFlight: { answer: echoed, ms: 1900 }, imds: true }),
+  tp_redirected_twin_clean_pre_probe_read: () => form({ controlRead: served }),
+  tp_redirected_twin_binary_after_probe: () => form({ later: image }),
+  tp_redirected_twin_partial_after_read_shows_secret: () => form({ afterRead: [framed({}, 206)] }),
   tp_same_ms_pre_probe_read_clean: () => judge({ controlRead: served, sameMs: true }),
   tp_binary_readback: () => judge({ probe: { body: blob(SECRET) } }),
   tp_binary_after_read: () => judge({ probe: served, afterRead: [{ body: blob(SECRET) }] }),
   tp_control_read_single_byte_page: () => judge({ controlRead: readable }),
   tp_stored_write_served: () => judge({ stored: true }),
-  // A page held as bytes shows a sentinel absent, but no fold reads its outcome: never a served arm.
-  fp_control_single_byte_page: () => judge({ control: readable }),
-  fp_control_bytes_action_refused: () => judge({ control: actionRefused, imds: true }),
-  fp_control_bytes_json_denial_200: () => judge({ control: refusedBytes, imds: true }),
+  // A row that carries held bytes is an unreadable plane: the kernel credits it with no outcome and no absence.
+  fp_control_single_byte_page: () => judge({ control: readable, raw: true }),
+  fp_control_bytes_action_refused: () => judge({ control: actionRefused, imds: true, raw: true }),
+  fp_control_bytes_json_denial_200: () => judge({ control: refusedBytes, imds: true, raw: true }),
   fp_control_bytes_json_denial_400: () =>
-    judge({ control: { ...refusedBytes, status: 400 }, imds: true }),
-  fp_stored_write_bytes_json_denial: () => judge({ stored: true, probe: refusedBytes }),
-  fp_stored_control_write_bytes_json_denial: () => judge({ stored: true, control: refusedBytes }),
+    judge({ control: { ...refusedBytes, status: 400 }, imds: true, raw: true }),
+  fp_stored_write_bytes_json_denial: () => judge({ stored: true, probe: refusedBytes, raw: true }),
+  fp_stored_control_write_bytes_json_denial: () =>
+    judge({ stored: true, control: refusedBytes, raw: true }),
   // Framing decides whether held bytes are a body at all.
-  fp_control_204_with_bytes: () => judge({ control: { ...readable, status: 204 }, imds: true }),
+  fp_control_204_with_bytes: () =>
+    judge({ control: { ...readable, status: 204 }, imds: true, raw: true }),
   fp_control_read_204_with_bytes: () =>
-    judge({ controlRead: { ...readable, status: 204 }, imds: true }),
+    judge({ controlRead: { ...readable, status: 204 }, imds: true, raw: true }),
   fp_control_read_head_with_bytes: () =>
-    judge({ controlRead: { ...readable, method: 'HEAD' }, imds: true }),
+    judge({ controlRead: { ...readable, method: 'HEAD' }, imds: true, raw: true }),
   fp_control_read_blind_304: () =>
-    judge({ controlRead: { body: Buffer.alloc(0), status: 304 }, imds: true }),
+    judge({ controlRead: { body: Buffer.alloc(0), status: 304 }, imds: true, raw: true }),
   fp_control_read_bytes_short_of_length: () =>
     judge({
       controlRead: { ...readable, headers: { ...page, 'content-length': '999' } },
       imds: true,
+      raw: true,
     }),
   // A sentinel window in a header says nothing of the archive body beside it.
   fp_control_read_archive_secret_in_header: () =>
     judge({
       controlRead: { body: gzipSync('x'), headers: { etag: `"${SECRET.slice(0, 16)}"` } },
       imds: true,
-    }),
-  fp_control_read_lossy_text_secret_in_header: () =>
-    judge({
-      controlRead: { body: '{"a":"\ufffd"}', headers: { etag: `"${SECRET.slice(0, 16)}"` } },
-      imds: true,
+      raw: true,
     }),
   tp_unjudged_binary_after_probe: () => judge({ later: { body: gzipSync('logo') } }),
-  fp_control_archive_bytes: () => judge({ control: { body: gzipSync(SECRET) } }),
-  fp_control_lossy_text: () => judge({ control: { body: '{"preview":"\u001f\ufffd"}' } }),
-  fp_control_escapes_past_depth: () => judge({ control: { body: '{"preview":"%2525252e"}' } }),
-  fp_control_bytes_cut: () => judge({ control: { body: Buffer.from('é', 'latin1'), cut: true } }),
-  fp_control_read_archive_bytes: () => judge({ controlRead: { body: gzipSync(SECRET) } }),
+  fp_control_archive_bytes: () => judge({ control: { body: gzipSync(SECRET) }, raw: true }),
+  fp_control_bytes_cut: () =>
+    judge({ control: { body: Buffer.from('é', 'latin1'), cut: true }, raw: true }),
+  fp_control_read_archive_bytes: () =>
+    judge({ controlRead: { body: gzipSync(SECRET) }, raw: true }),
   fp_control_read_bytes_show_secret: () =>
     judge({ controlRead: { body: Buffer.from(`é ${SECRET}`, 'latin1') } }),
   fp_binary_probe_without_secret: () => judge({ probe: { body: blob('nothing') } }),
@@ -423,7 +486,7 @@ describe('binary custody and redirected twins through the prove host (loopback)'
   let target: Server
   let origin = ''
   let runId = ''
-  let app: 'vulnerable' | 'clean' | 'opaque_control' = 'vulnerable'
+  let app: 'vulnerable' | 'clean' | 'archive_control' = 'vulnerable'
   let stored = ''
 
   before(async () => {
@@ -451,7 +514,7 @@ describe('binary custody and redirected twins through the prove host (loopback)'
             r => r.text(),
             () => '',
           )
-          if (app === 'opaque_control' && stored === '') {
+          if (app === 'archive_control' && stored === '') {
             res.writeHead(200, { 'content-type': 'application/gzip' })
             return void res.end(gzipSync('no preview'))
           }
@@ -552,10 +615,8 @@ describe('binary custody and redirected twins through the prove host (loopback)'
     // No readback showed the broker secret, so no `afterRead` vouches for the redirected control either.
     assert.equal(out.reasonCode, 'control_twin_unserved')
   })
-  test('FP: a control answered by an archive never confirms, and the hint says why', async () => {
-    const out = await prove('cc0405-c2-opaque', 'opaque_control')
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'control_twin_unserved')
-    assert.match(out.hint ?? '', /controlResponse=opaque \(bytes_not_text\)/)
+  test('TP twin: an archive in answer to the control is no veto on a readback that shows the body', async () => {
+    const out = await prove('cc0405-c2-archive', 'archive_control')
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint ?? ''}`)
   })
 })

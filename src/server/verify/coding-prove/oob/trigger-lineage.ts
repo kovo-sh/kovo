@@ -24,12 +24,6 @@ import type {
   OobTriggerEvidence,
   OobTriggerHopFact,
 } from '../../../kernel/support/oob-custody-trigger.ts'
-import type { FactBinaryCustody } from '../../../kernel/fact-graph/types.ts'
-import {
-  type DecodedSentinelScan,
-  scanDecodedSentinel,
-  sentinelForms,
-} from '../../../kernel/support/decoded-sentinel-scan.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { InternalSentinelPort, ProveOobMint } from '../prove-host-ports.ts'
 import {
@@ -38,7 +32,6 @@ import {
   type OobInertControlEligibility,
   type OobProbeReadback,
   type OobReadbackBodies,
-  recordedBodyScan,
   requestText,
 } from './causal-assembly.ts'
 import { factEndMs, factStartMs, OOB_CONFIRMING_PROTOCOLS } from './custody-snapshot.ts'
@@ -96,60 +89,6 @@ export function oobProbeReadbackOf(
   }
 }
 
-/** The round's readback exchanges by the arm each pairs to (the pairing rule of {@link afterReadBodies}). */
-function pairedReadbacks(
-  facts: readonly Readonly<HostExchangeFact>[],
-  readbackRefs: readonly string[],
-  probeId: string,
-  controlId: string | undefined,
-) {
-  const readbacks = new Set(readbackRefs)
-  const probe: Readonly<HostExchangeFact>[] = []
-  const control: Readonly<HostExchangeFact>[] = []
-  let arm: Readonly<HostExchangeFact>[] | null = null
-  for (const f of facts) {
-    if (f.exchangeId === probeId) arm = probe
-    else if (arm !== probe && controlId !== undefined && f.exchangeId === controlId) arm = control
-    else if (arm && readbacks.has(f.exchangeId) && f.rawResponseBody) arm.push(f)
-  }
-  return { probe, control }
-}
-
-/**
- * Whether the control arm's own answers (its response, then its readbacks) show the probe's readback secret: the first
- * that is not provably clean decides. Names why a round's control credits nothing; the kernel scans for itself.
- */
-export function controlAnswerScan(
-  a: {
-    readonly facts: readonly Readonly<HostExchangeFact>[]
-    readonly readbackRefs: readonly string[]
-    readonly binaryCustody: (exchangeId: string) => FactBinaryCustody | null
-  },
-  input: OobCustodyInput,
-): DecodedSentinelScan | null {
-  const controlId = input.inertControl?.exchangeId
-  const own = a.facts.find(f => f.exchangeId === controlId)
-  const secret = input.boundary?.readback?.responseSecret
-  if (own === undefined || secret === undefined) return null
-  const { control } = pairedReadbacks(a.facts, a.readbackRefs, input.probe.exchangeId, controlId)
-  const forms = sentinelForms(secret)
-  const scans = [own, ...control].map(f =>
-    scanDecodedSentinel(
-      recordedBodyScan(f, a.binaryCustody(f.exchangeId)),
-      f.responseHeaders,
-      forms,
-    ),
-  )
-  return scans.find(s => s.kind !== 'absent') ?? scans[0]!
-}
-
-/** The raw fact of a control answer nothing could read through (`''` for a readable one), never a verdict input. */
-export const opaqueControlFact = (scan: DecodedSentinelScan | null): string =>
-  scan?.kind === 'opaque'
-    ? `controlResponse=opaque (${scan.why}): the inert control's answer could not be read through, so it never ` +
-      'shows the fetched body absent. Send the control and the probe to an endpoint that answers in text. '
-    : ''
-
 /**
  * 2-step readback bodies in round order: every recorded `role: 'afterRead'` response starting after the probe pairs
  * to the probe (`probeReadback`), even past a later inert control (`probe -> control -> afterRead` is the probe's read);
@@ -162,8 +101,16 @@ export function afterReadBodies(
   probeId: string,
   controlId: string | undefined,
 ): OobReadbackBodies {
+  const readbacks = new Set(readbackRefs)
   const planes = facts.flatMap(requestPlanes)
-  const { probe, control } = pairedReadbacks(facts, readbackRefs, probeId, controlId)
+  const probe: Readonly<HostExchangeFact>[] = []
+  const control: Readonly<HostExchangeFact>[] = []
+  let arm: Readonly<HostExchangeFact>[] | null = null
+  for (const f of facts) {
+    if (f.exchangeId === probeId) arm = probe
+    else if (arm !== probe && controlId !== undefined && f.exchangeId === controlId) arm = control
+    else if (arm && readbacks.has(f.exchangeId) && f.rawResponseBody) arm.push(f)
+  }
   const bodies = (fs: readonly Readonly<HostExchangeFact>[]): string =>
     fs.map(f => scrubRelayedHex(f.rawResponseBody ?? '', planes)).join('\n')
   return {

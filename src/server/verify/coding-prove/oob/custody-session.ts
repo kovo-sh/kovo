@@ -49,14 +49,12 @@ import {
   afterReadBodies,
   bindStoredTriggerLineage,
   carriedMints,
-  controlAnswerScan,
   inertMintDiagnostic,
   externalOnlyHint,
   INTERNAL_CONTROL_OVERLAP_HINT,
   lineageCounter,
   noHitCallbackBaseDiagnostic,
   oobTriggerLineageFact,
-  opaqueControlFact,
   pendingControlWatchMs,
 } from './trigger-lineage.ts'
 import {
@@ -263,12 +261,6 @@ export async function attestRoundOobCustody(args: {
     args.onCounter?.(`coding_prove.oob.custody_rejected.${reasonCode}`)
     const diagnostic =
       oobTriggerLineageFact(settled.lineage) +
-      opaqueControlFact(
-        controlAnswerScan(
-          { facts, readbackRefs: args.readbackRefs, binaryCustody: args.binaryCustody },
-          settled.input,
-        ),
-      ) +
       (kernelCode === 'oob_control_missing'
         ? inertMintDiagnostic(args.mints, settled.inertControl)
         : kernelCode === 'control_twin_unordered'
