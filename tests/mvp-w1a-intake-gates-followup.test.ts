@@ -7,8 +7,9 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import {
   newRun,
   registerLabSignInProviderSchema,
@@ -30,7 +31,6 @@ import { Execution } from '../src/server/execution.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { Store } from '../src/server/store.ts'
 import { testPersonaAuth } from '../src/server/worker-session-reader.ts'
-import { createLabCa } from '../packages/cli/src/lab-ca.mjs'
 import { placeRun } from './helpers/place-run.ts'
 import { placeWorker } from './helpers/place-worker.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
@@ -42,6 +42,9 @@ import {
 import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
 
+const labCa = await import(
+  pathToFileURL(resolve(import.meta.dirname, '../packages/cli/src/lab-ca.mjs')).href
+)
 const LAB = 'http://127.0.0.1:9'
 const OUTSIDE = ['https://app-a.example', 'http://10.0.0.5:8080']
 const REFUSED = /only an app on this computer or in a local lab, not /
@@ -282,7 +285,6 @@ test('a test account outside the labs is refused before a sign-in or a request; 
   }
 })
 
-const LAB_CA = createLabCa('app-a', Date.now()).cert
 const PRIVATE = ['http://10.0.0.5:8080', 'http://192.168.1.10:3000']
 
 /** A lab project's persona; `origins` is what an older Kovo stored for it, which today's form refuses. */
@@ -403,7 +405,7 @@ test('a checkout signs in only to an app in a lab', async t => {
   for (const origin of [LAB, ...PRIVATE, 'https://app-a.example']) {
     const ids = storedPersona(store, 'login', [origin])
     const routes = {
-      ...{ kind: 'gate', proxy: { host: '127.0.0.1', port: 3128 }, caPem: LAB_CA },
+      ...{ kind: 'gate', proxy: { host: '127.0.0.1', port: 3128 }, caPem: labCa.createLabCa('app-a', Date.now()).cert },
       hosts: [{ host: 'checkout.stripe.com', vendor: 'stripe', label: 'Stripe' }],
     }
     registerLabVendorRoutes(
