@@ -13,6 +13,8 @@ import { assertNever } from '../../run-status.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
+import { lostNamedEntry } from '../policy-corroboration/collection-delta.ts'
+import { scalarsWithinCeiling } from '../policy-corroboration/settled-view.ts'
 import {
   attestsPostRead,
   type KisZeroMutationPostPlane,
@@ -27,8 +29,10 @@ import {
   isAuthenticatedActor,
   isHttp2xx,
   requestStringLeaves,
+  requestTargetsOf,
 } from './prove-request-targets.ts'
 import { responseShows } from './prove-tenancy-standing.ts'
+import { tryParseJson } from './support/json-leaves.ts'
 
 /** The recorded fields that name an exchange's operation, its sender and its answer. */
 interface AnsweredHop {
@@ -196,13 +200,28 @@ const readsProbedPath = (
 
 const isGone = (status: number): boolean => status === 404 || status === 410
 
-/** The second read shows the write: the object is gone, or a text the probe sent appears that the first read lacked. */
+/** A list of the first read lost, in the second, the one entry the probe named. */
+const losesProbedEntry = (
+  before: RecordedProveExchange,
+  after: RecordedProveExchange,
+  probe: RecordedProveExchange,
+): boolean => {
+  const [was, now] = [before, after].map(read => tryParseJson(read.responseBody))
+  if (scalarsWithinCeiling(was) === null || scalarsWithinCeiling(now) === null) return false
+  return lostNamedEntry(was, now, new Set(requestTargetsOf(probe).map(v => v.toLowerCase())))
+}
+
+/**
+ * The second read shows the write: the object is gone, a list lost the one entry the probe named, or a text the probe sent
+ * appears that the first read lacked.
+ */
 const showsWrite = (
   before: RecordedProveExchange,
   after: RecordedProveExchange,
   probe: RecordedProveExchange,
 ): boolean =>
   isGone(after.status) ||
+  losesProbedEntry(before, after, probe) ||
   requestStringLeaves(probe).some(
     sent => responseShows(after, sent) && !responseShows(before, sent),
   )
@@ -377,7 +396,8 @@ export function readbackAdviceLines(advice: ReadbackAdvice): string {
       return none('no exchange of this round is the probe; send the write inside kovo.probe(fn).')
     case 'readback_already_recorded':
       return none(
-        'another persona already read the written object before and after this write; only a second identical read before it can add to that.',
+        'another persona already read the written object before and after this write; only a second read before it, with no write in between, can add to that. ' +
+          'A list must keep another entry when the write removes one.',
       )
     case 'no_eligible_reader':
       return none('no configured persona is known to see the written object besides the prober.')
