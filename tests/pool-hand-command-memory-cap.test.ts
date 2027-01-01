@@ -123,7 +123,14 @@ function rig(t: TestContext, mode: Scope, result = 'success') {
     }
     return path === 'pool-exec'
       ? buildRemoteExecScript({ ...common, sha, commandShell: cmd, poolEnv })
-      : buildRemoteJobScript({ ...common, baseSha: sha, cmd, result: note, hasBundle: false, poolEnv })
+      : buildRemoteJobScript({
+          ...common,
+          baseSha: sha,
+          cmd,
+          result: note,
+          hasBundle: false,
+          poolEnv,
+        })
   }
   const run = async (text: string) => {
     const opts = { cwd: root, env, signal: t.signal }
