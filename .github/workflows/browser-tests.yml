@@ -1,7 +1,7 @@
 name: Browser tests
 
 # Runs the test files outside tests/ui/ that need a real Chromium. Merge gates and verify.yml hide the browser from them,
-# so they skip there and run only here: once a day, or by hand.
+# so they skip there and run only here: once a day, or by hand. Those that also need Docker have a job of their own.
 on:
   schedule:
     - cron: '23 11 * * *'
@@ -25,14 +25,15 @@ env:
 
 jobs:
   browser-tests:
-    name: Browser tests (part ${{ matrix.part }}/4)
+    name: Browser tests (${{ matrix.part == 'docker' && 'with Docker' || format('part {0}/4', matrix.part) }})
     runs-on: ubuntu-24.04
     # Stops a hang only: the runner prints its list of failing files at the end.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        # `docker`: the browser tests that also need Docker. They start whole labs, so they run beside the four parts.
+        part: [1, 2, 3, 4, docker]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -52,16 +53,40 @@ jobs:
         run: |
           set -euo pipefail
           all="$RUNNER_TEMP/browser-tests-all.txt"
+          docker="$RUNNER_TEMP/browser-tests-docker.txt"
           part="$RUNNER_TEMP/browser-tests-part.txt"
-          grep -rlE --include='*.test.ts' 'launchPlaywrightChromium|launchDefaultChromium|chromiumGap' tests \
+          # A test opens a browser when it names one of these functions, or a file in tests/helpers that opens one, itself or
+          # through another helper. A direct `chromium.launch(` counts in helpers only: test files outside tests/ui that
+          # contain it run in verify.yml (UI_TIER_PINNED in run-fast-tests.sh) or start no browser.
+          # `launchChromium` is left out: the tests that import its helpers use only their constants and fakes.
+          functions='launchPlaywrightChromium|launchDefaultChromium|chromiumGap'
+          helpers=''
+          quote="['\"]"
+          while :; do
+            found="$({ grep -rlE "$functions|chromium\.launch\($helpers" tests/helpers || true; } \
+              | sed 's:.*/::; s:\.:\\.:g' | LC_ALL=C sort -u | paste -sd '|')"
+            next="${found:+|/($found)$quote}"
+            if [[ "$next" == "$helpers" ]]; then break; fi
+            helpers="$next"
+          done
+          grep -rlE --include='*.test.ts' "$functions$helpers" tests \
             | { grep -v '^tests/ui/' || true; } | LC_ALL=C sort > "$all"
           if [[ -n "$ONLY" ]]; then
             grep -E -e "$ONLY" "$all" > "$all.only" || { echo '::error::`only` matches no browser test file, or is not a valid regex.'; exit 1; }
             mv "$all.only" "$all"
           fi
-          awk -v part="$PART" 'NR % 4 == part % 4' "$all" > "$part"
+          { xargs -r grep -l KOVO_REQUIRE_DOCKER_TESTS < "$all" || true; } > "$docker"
+          if [[ "$PART" == docker ]]; then
+            cp "$docker" "$part"
+          else
+            { grep -vxFf "$docker" "$all" || true; } | awk -v part="$PART" 'NR % 4 == part % 4' > "$part"
+          fi
           echo "$(wc -l < "$part") of $(wc -l < "$all") files:"
           cat "$part"
+          if [[ "$PART" == docker && ! -s "$part" ]]; then
+            echo "::notice::No browser test that needs Docker runs: this commit has none${ONLY:+, or \`only\` leaves it out}."
+            exit 0
+          fi
           if [[ ! -s "$part" && -z "$ONLY" ]]; then
             echo '::error::No browser test file was found for this part.'
             exit 1
@@ -107,6 +132,7 @@ jobs:
           await browser.close()
           JS
       - name: Run the browser tests of this part
+        if: matrix.part != 'docker'
         env:
           KOVO_FAST_TEST_ALLOW_CHROMIUM: '1'
         run: |
@@ -118,3 +144,25 @@ jobs:
             exit 0
           fi
           bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 "${args[@]}"
+      # A skipped case fails the job: there is an engine and a browser here, so nothing has a reason to skip. Without `--test`,
+      # which counts a file without cases as one passed test.
+      - name: Run the browser tests that need Docker
+        if: matrix.part == 'docker'
+        env:
+          KOVO_REQUIRE_DOCKER_TESTS: '1'
+        run: |
+          set -euo pipefail
+          tap="$RUNNER_TEMP/browser-tests-docker.tap"
+          failed=0
+          while IFS= read -r file; do
+            echo "== $file"
+            if ! node --test-reporter=spec --test-reporter-destination=stdout \
+              --test-reporter=tap --test-reporter-destination="$tap" "$file" < /dev/null; then
+              echo "::error::$file failed."
+              failed=1
+            elif ! { grep -qE '^# pass [1-9]' "$tap" && grep -qx '# skipped 0' "$tap" && grep -qx '# todo 0' "$tap"; }; then
+              echo "::error::$file skipped a case, or ran none."
+              failed=1
+            fi
+          done < "$RUNNER_TEMP/browser-tests-part.txt"
+          exit "$failed"
