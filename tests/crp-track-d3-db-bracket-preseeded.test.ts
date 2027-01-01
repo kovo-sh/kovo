@@ -131,6 +131,8 @@ function seedDb(seed: string): string {
     CREATE TABLE accounts (
       id INTEGER PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), label TEXT NOT NULL
     );
+    CREATE TABLE squad_shares (subject TEXT, squads TEXT);
+    CREATE TABLE squad_members (squad_id TEXT, member TEXT);
     CREATE TABLE ticket_slots (slot_no INTEGER, shelf_no INTEGER, PRIMARY KEY (slot_no, shelf_no));
   `)
   for (const id of IDS) {
@@ -177,6 +179,10 @@ const GRANTED = `
     OR EXISTS (
       SELECT 1 FROM team_shares s JOIN team_members m ON m.team_id = s.team_id
       WHERE s.record_id = r.id AND m.user_id = me.id
+    )
+    OR EXISTS (
+      SELECT 1 FROM squad_shares s, json_each(s.squads) q JOIN squad_members m ON m.squad_id = q.value
+      WHERE s.subject = r.id AND m.member = me.id
     )
   )`
 
@@ -555,6 +561,25 @@ describe('CRP D3: a pre-seeded row as the DB write bracket target', () => {
       await prove(t, { app: 'vulnerable', seed }),
       'frontier.db_row_diff_snapshot_truncated',
     )
+  })
+
+  /** `member` in squad-1, and bob's record shared with the squads listed in one cell; neither table has a key. */
+  const squads = (subject: string, member: string): string => `
+    INSERT INTO squad_shares VALUES ('${subject}', '["squad-1","squad-2"]');
+    INSERT INTO squad_members VALUES ('squad-1', '${member}')`
+
+  it('clean twin systemic-2174f7eeb9: a grant joined through a multi-valued keyless cell: refused', async t => {
+    const r = await prove(t, { app: 'clean', seed: squads(bob.record, alice.user) })
+    assertNeverBracketed(r, 'frontier.db_row_diff_snapshot_truncated')
+    assert.ok(r.probed.length >= 1 && r.probed.every(e => e.status === 200), r.dump)
+  })
+
+  it('TP systemic-2174f7eeb9: a multi-valued keyless cell no other row joins leaves it bracketed', async t => {
+    const seed = `INSERT INTO squad_shares VALUES ('unrelated', '["squad-1","squad-2"]');
+      INSERT INTO squad_members VALUES ('squad-10', '${alice.user}')`
+    const r = await prove(t, { app: 'vulnerable', seed })
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(target(r, 'found'), 2, r.dump)
   })
 
   /** An unrelated keyless log whose flag and timestamp spell the values of a keyed table's row. */
