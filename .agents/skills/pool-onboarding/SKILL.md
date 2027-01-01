@@ -27,6 +27,8 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
 
 ## 2. Track A — Headless Worker Onboarding (`kovo-worker-N`)
 
+Test-only machines skip this track: a `testsOnly: true` entry in `compute-pool.json` (the only kind that may be a Mac, `"os": "darwin"`) runs tests and checks, never coding jobs. `scripts/kovo-pool-sync.mjs` creates its checkout and never sends it credentials, state files, the worker image or foundry.
+
 ### Phase 0 — One-Time Root & OS Prerequisites (interactive `ssh -t <new-host>`)
 
 1. **Host floors:** Linux `x86_64` matching coordinator (cgroup v2, systemd, NTP); `>=56 GiB` RAM
