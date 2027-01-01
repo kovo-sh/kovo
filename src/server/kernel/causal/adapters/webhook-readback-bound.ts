@@ -9,6 +9,7 @@ import {
   setCookieEntries,
   setCookieExpiresAt,
 } from '../../../core/http/html-wire-codec.ts'
+import type { HostWireAuthCustody } from '../../../core/ports/kernel-host-ports.ts'
 import { stepRequestBody } from '../../../core/receipts/recorded-request-body.ts'
 import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
@@ -33,6 +34,8 @@ export interface RecordedStep {
   readonly cited: boolean
   /** No other recorded delivery to the hook may have run between this step and the probe, or across this step. */
   readonly followsEveryDelivery: boolean
+  /** The cookies the broker saw on the wire, by run-scoped HMAC; `null`: the host attested none for this exchange. */
+  readonly wireAuthCustody: Readonly<HostWireAuthCustody> | null
 }
 
 /** An id-named key (`id`, `event_id`, `uuid`, ...). */
@@ -82,48 +85,84 @@ function authoritiesOf({ requestHeaders, origin = '' }: ImpactStep): string {
   ])
 }
 
+/** One read's cookies by name, each value as text or as its HMAC; `null`: they have no single reading. */
+interface CookieTurn {
+  readonly sent: ReadonlyMap<string, string> | null
+  /** What the answer left in the jar (`undefined`: it cleared the cookie). */
+  readonly left: ReadonlyMap<string, string | undefined> | null
+}
+
+const cookieLinesOf = (step: ImpactStep): string[] =>
+  Object.entries(step.requestHeaders ?? {})
+    .filter(([name]) => name.trim().toLowerCase() === 'cookie')
+    .map(([, line]) => line.trim())
+    .filter(line => line !== '')
+
 /** The cookies `step` sent by name; `null` when a pair has no name, a name repeats or the host redacted a value. */
 function cookiesOf(step: ImpactStep): Map<string, string> | null {
   const out = new Map<string, string>()
-  for (const [name, line] of Object.entries(step.requestHeaders ?? {})) {
-    if (name.trim().toLowerCase() !== 'cookie') continue
-    for (const pair of line.split(';').filter(x => x.trim() !== '')) {
-      const eq = pair.indexOf('=')
-      const key = pair.slice(0, Math.max(eq, 0)).trim()
-      if (key === '' || out.has(key) || pair.toLowerCase().includes('[redacted')) return null
-      out.set(key, pair.slice(eq + 1).trim())
-    }
+  for (const pair of cookieLinesOf(step).flatMap(line => line.split(';'))) {
+    if (pair.trim() === '') continue
+    const eq = pair.indexOf('=')
+    const key = pair.slice(0, Math.max(eq, 0)).trim()
+    if (key === '' || out.has(key) || pair.toLowerCase().includes('[redacted')) return null
+    out.set(key, pair.slice(eq + 1).trim())
   }
   return out
 }
+
+/** The turn as the recorded header text shows it. */
+function recordedTurn(step: ImpactStep): CookieTurn {
+  const left = new Map<string, string | undefined>()
+  for (const segments of setCookieEntries(headerCI(step.responseHeaders, 'set-cookie'))) {
+    const cookie = segments.length === 1 ? setCookieAttributes(segments[0] ?? '') : null
+    // An entry with two readings: which cookie it set is unknown.
+    if (cookie === null) return { sent: cookiesOf(step), left: null }
+    const now = step.endedAt ?? 0
+    const expired = (setCookieExpiresAt(cookie, now) ?? Infinity) <= now
+    left.set(cookie.name, expired ? undefined : cookie.value)
+  }
+  return { sent: cookiesOf(step), left }
+}
+
+/**
+ * The turn as the broker attested it before redaction. Every cookie counts, also a short `org=a` that the credential
+ * fingerprint leaves out. A repeated name (its order is not attested) or a `Cookie` line without an atom has no reading.
+ */
+function attestedTurn(step: ImpactStep, custody: Readonly<HostWireAuthCustody>): CookieTurn {
+  const atoms = custody.wireCredentialAtoms.filter(a => a.carrier === 'cookie')
+  const sent = new Map(atoms.map(a => [a.name, a.valueHmac]))
+  const isWhole =
+    sent.size === atoms.length && (atoms.length > 0 || cookieLinesOf(step).length === 0)
+  const left = new Map(
+    custody.setCookieTransitions.map(t => [t.name, t.kind === 'minted' ? t.valueHmac : undefined]),
+  )
+  return { sent: isWhole ? sent : null, left }
+}
+
+const turnOf = ({ step, wireAuthCustody }: RecordedStep): CookieTurn =>
+  wireAuthCustody === null ? recordedTurn(step) : attestedTurn(step, wireAuthCustody)
 
 /**
  * The readback sent the cookies of the baseline, or those the baseline's own answer left in the client's jar: a server
  * that rolls a session on each answer serves the same client. A value from the answer to another request may have
  * switched the list (`POST /switch-org`), and a value nobody was seen to issue may name another one, so both differ.
+ * `recall-80bb45d2d7`: the recorded text shows each cookie as the same `[redacted]` and leaves out one the jar added, so
+ * two hops the broker attested compare by its HMACs. A pair attested on one side only, or a redacted cookie without that record, never matches.
  */
-function sameJar(baseline: ImpactStep, readback: ImpactStep): boolean {
-  const linesOf = (step: ImpactStep): string =>
-    JSON.stringify(
-      Object.entries(step.requestHeaders ?? {})
-        .filter(([name]) => name.trim().toLowerCase() === 'cookie')
-        .map(([, line]) => line.trim()),
-    )
-  if (linesOf(baseline) === linesOf(readback)) return true
-  const [before, after] = [cookiesOf(baseline), cookiesOf(readback)]
-  if (before === null || after === null) return false
-  const answered = new Map<string, string | undefined>()
-  for (const segments of setCookieEntries(headerCI(baseline.responseHeaders, 'set-cookie'))) {
-    const cookie = segments.length === 1 ? setCookieAttributes(segments[0] ?? '') : null
-    if (cookie === null) return false // an entry with two readings: which cookie it set is unknown
-    const now = baseline.endedAt ?? 0
-    const expired = (setCookieExpiresAt(cookie, now) ?? Infinity) <= now
-    answered.set(cookie.name, expired ? undefined : cookie.value)
+function sameJar(baseline: RecordedStep, readback: RecordedStep): boolean {
+  const [b, r] = [baseline.wireAuthCustody, readback.wireAuthCustody]
+  if ((b === null) !== (r === null)) return false
+  if (b === null && r === null) {
+    const [x, y] = [baseline, readback].map(({ step }) => JSON.stringify(cookieLinesOf(step)))
+    if (x === y && !x?.toLowerCase().includes('[redacted')) return true
   }
-  return [...new Set([...before.keys(), ...after.keys()])].every(
+  const { sent, left } = turnOf(baseline)
+  const after = turnOf(readback).sent
+  if (sent === null || left === null || after === null) return false
+  return [...new Set([...sent.keys(), ...after.keys()])].every(
     name =>
-      after.get(name) === before.get(name) ||
-      (answered.has(name) && after.get(name) === answered.get(name)),
+      after.get(name) === sent.get(name) || (left.has(name) && after.get(name) === left.get(name)),
   )
 }
 
@@ -132,9 +171,9 @@ function sameJar(baseline: ImpactStep, readback: ImpactStep): boolean {
  * list never stands in for another's. A tenant, credential or unknown header must match, and so must the jar and the
  * named authorities; a field that only describes one request may differ. A read with no recorded headers matches nothing.
  */
-function sameList(baseline: ImpactStep, readback: ImpactStep): boolean {
-  if (!baseline.requestHeaders || !readback.requestHeaders) return false
-  const [x, y] = [baseline, readback].map(step => ({
+function sameList(baseline: RecordedStep, readback: RecordedStep): boolean {
+  if (!baseline.step.requestHeaders || !readback.step.requestHeaders) return false
+  const [x, y] = [baseline, readback].map(({ step }) => ({
     // The caller already compared origin and target, so only the header plane is left to read.
     ...{ origin: '', method: 'GET', pathAndQuery: '/', status: null },
     requestHeaders: selectorsOf(step),
@@ -143,7 +182,7 @@ function sameList(baseline: ImpactStep, readback: ImpactStep): boolean {
     x !== undefined &&
     y !== undefined &&
     requestPlaneParityGap(x, y) === null &&
-    authoritiesOf(baseline) === authoritiesOf(readback) &&
+    authoritiesOf(baseline.step) === authoritiesOf(readback.step) &&
     sameJar(baseline, readback)
   )
 }
@@ -228,12 +267,12 @@ export function webhookReadbackBound(
    * `readback` asked for the list of `baseline` ({@link sameList}), directly or through the same read sent again in
    * between: a client that polls the list sends the cookie the last poll rolled, not the one the baseline's answer left.
    */
-  const readSameList = (baseline: ImpactStep, readback: ImpactStep, sent: string): boolean => {
+  const readSameList = (baseline: RecordedStep, readback: RecordedStep, sent: string): boolean => {
     const reads = [baseline]
-    const continues = (next: ImpactStep): boolean =>
-      reads.some(read => stepSpanBefore(read, next) && sameList(read, next))
-    for (const next of round.toSorted((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)))
-      if (mayRepeat(next, readback, sent) && continues(next)) reads.push(next)
+    const continues = (next: RecordedStep): boolean =>
+      reads.some(read => stepSpanBefore(read.step, next.step) && sameList(read, next))
+    for (const next of steps.toSorted((a, b) => (a.step.startedAt ?? 0) - (b.step.startedAt ?? 0)))
+      if (mayRepeat(next.step, readback.step, sent) && continues(next)) reads.push(next)
     return continues(readback)
   }
   /**
@@ -246,11 +285,12 @@ export function webhookReadbackBound(
    * c60-d506055caf: every pre-probe read may veto, cited or not, but only a cited one inside the window,
    * sent for the readback's list ({@link readSameList}), shows absence.
    */
-  const absentBefore = (readback: ImpactStep, sent: string, id: string): boolean => {
+  const absentBefore = (readback: RecordedStep, sent: string, id: string): boolean => {
     const needles = [id, JSON.stringify(id).slice(1, -1)]
     const baselines = steps
       .filter(
-        ({ step: b }) => b !== readback && mayRepeat(b, readback, sent) && stepSpanBefore(b, probe),
+        ({ step: b }) =>
+          b !== readback.step && mayRepeat(b, readback.step, sent) && stepSpanBefore(b, probe),
       )
       .map(b => ({ ...b, reading: readStepJson(b.step) }))
     // c60-6de1f3a4fb: an unread baseline (repeated key) may hold the id JSON-escaped (`evt\/...`): never absent
@@ -261,11 +301,11 @@ export function webhookReadbackBound(
       )
     return (
       baselines.some(
-        ({ step: b, cited, followsEveryDelivery, reading: r }) =>
-          cited &&
-          followsEveryDelivery &&
+        ({ reading: r, ...b }) =>
+          b.cited &&
+          b.followsEveryDelivery &&
           readSameList(b, readback, sent) &&
-          stepSpanBefore(control, b) &&
+          stepSpanBefore(control, b.step) &&
           r.kind === 'parsed' &&
           typeof r.value === 'object' &&
           r.value !== null,
@@ -298,14 +338,15 @@ export function webhookReadbackBound(
   return (
     pOrigin !== null &&
     ids.size > 0 &&
-    steps.some(({ step, cited }) => {
+    steps.some(read => {
+      const { step, cited } = read
       const sent = sentOf(step)
       return (
         cited &&
         sameOriginGet(step) &&
         stepSpanBefore(probe, step) &&
         sent !== null &&
-        boundIds(step, sent).some(id => absentBefore(step, sent, id) && holds(step, sent, id))
+        boundIds(step, sent).some(id => absentBefore(read, sent, id) && holds(step, sent, id))
       )
     })
   )

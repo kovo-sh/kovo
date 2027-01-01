@@ -61,6 +61,8 @@ export interface WebhookTranscriptEntry extends HostClockedEntry {
   readonly wireCredentialProvenance?: SignedUrlMintExchange['wireCredentialProvenance']
   /** The header the broker's CSRF binder filled on this hop (names only). */
   readonly csrfWireBinding?: { readonly headerName: string | null }
+  /** The cookies the broker attested on this hop (run-scoped HMACs). */
+  readonly wireAuthCustody?: RecordedStep['wireAuthCustody']
 }
 
 /** Whether the host drew the inline key one exchange sent (the caller verifies the stamp; an unverified one is unminted). */
@@ -600,7 +602,10 @@ function recordedSteps(
     const cited = citedExchangeIds.includes(e.exchangeId)
     const followsEveryDelivery =
       cited && strictlyBefore(e, probe) && [control, ...deliveries].every(d => strictlyBefore(d, e))
-    return { step: e.step, cited, followsEveryDelivery }
+    return {
+      ...{ step: e.step, cited, followsEveryDelivery },
+      wireAuthCustody: e.wireAuthCustody ?? null,
+    }
   })
 }
 

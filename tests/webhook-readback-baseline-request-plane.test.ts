@@ -1,4 +1,4 @@
-// @kernel @fixes c60-e573a75bad
+// @kernel @fixes c60-e573a75bad @fixes recall-80bb45d2d7
 /**
  * A receiver serves one delivery list per tenant header. The list of tenant B, or the list served without the header,
  * never held tenant A's delivery, so reading it before the probe says nothing about tenant A's list. The baseline shows
@@ -8,10 +8,18 @@
  */
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
-import { describe, test } from 'node:test'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { describe, test, type TestContext } from 'node:test'
+import type {
+  HostWireAuthCustody,
+  WireBindingHmac,
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
+import { redactHeaders } from '../src/server/redact.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { webhookReadbackBound } from '../src/server/kernel/causal/adapters/webhook-readback-bound.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { citedSteps } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
@@ -46,13 +54,17 @@ const PROBE = deliver('probe', 200, SIGNATURE)
 const STORED = [{ ...EVENT, status: 'processed' }]
 
 /** The verdict over `steps`, sent one after the other. */
-function judge(steps: readonly ImpactStep[]) {
+function judge(
+  steps: readonly ImpactStep[],
+  custody: Readonly<Record<string, HostWireAuthCustody>> = {},
+) {
   const entries = steps.map((s, i): ReceiptTranscriptEntry => {
     const clock = { startedAt: BASE_TS + i * 100, endedAt: BASE_TS + i * 100 + 50 }
     return {
       ...{ exchangeId: s.id, seq: i + 1, origin: ORIGIN },
       ...clock,
       step: { ...s, ...clock },
+      ...(custody[s.id] ? { wireAuthCustody: custody[s.id] } : {}),
     }
   })
   const receipt = {
@@ -235,4 +247,203 @@ describe('the baseline of a webhook readback reads the list of the readback', ()
     rejects('served', withEarlier(STORED))
     confirms('TP twin: it did not serve the id', withEarlier([]))
   })
+})
+
+const hmacOf = (value: string) =>
+  createHash('sha256').update(value).digest('hex') as WireBindingHmac
+/** What the broker attests for one hop: each cookie it sent and each one the answer set (`null`: cleared). */
+const attested = (
+  sent: readonly (readonly [string, string])[],
+  set: Readonly<Record<string, string | null>> = {},
+): HostWireAuthCustody => ({
+  wireCredentialAtoms: sent.map(([name, value]) => ({
+    ...{ carrier: 'cookie', name, valueHmac: hmacOf(value) },
+  })),
+  setCookieTransitions: Object.entries(set).map(([name, value]) =>
+    value === null ? { kind: 'cleared', name } : { kind: 'minted', name, valueHmac: hmacOf(value) },
+  ),
+  livenessAblatedAtomHmac: null,
+  hostPersonaBinding: { kind: 'unbound' },
+})
+
+describe('recall-80bb45d2d7: redacted cookies compare by what the broker attested', () => {
+  const HIDDEN: Record<string, string> = {
+    ...TENANT_A,
+    ...redactHeaders({ cookie: 'org=a' }, []),
+  }
+  type Sent = readonly (readonly [string, string])[]
+  const hidden = (before: Sent, after: Sent, set?: Readonly<Record<string, string | null>>) =>
+    judge(
+      [
+        CONTROL,
+        read('before', before.length > 0 ? HIDDEN : TENANT_A, []),
+        PROBE,
+        read('after', after.length > 0 ? HIDDEN : TENANT_A, STORED),
+      ],
+      { before: attested(before, set), after: attested(after) },
+    )
+
+  test('the real redaction leaves nothing to compare', () => {
+    assert.equal(HIDDEN['cookie'], '[redacted]')
+    assert.deepEqual(redactHeaders({ cookie: 'org=b' }, []), redactHeaders({ cookie: 'org=a' }, []))
+  })
+
+  test('the same cookies and those the baseline answer set confirm; any other value rejects', () => {
+    confirms('same', hidden([['org', 'a']], [['org', 'a']]))
+    confirms('first issued', hidden([], [['sid', 's1']], { sid: 's1' }))
+    confirms('rolled', hidden([['sid', 's1']], [['sid', 's2']], { sid: 's2' }))
+    confirms('cleared', hidden([['flash', '1']], [], { flash: null }))
+    rejects('switched', hidden([['org', 'b']], [['org', 'a']]))
+    rejects('never issued', hidden([], [['org', 'a']]))
+    rejects('another value than issued', hidden([], [['org', 'a']], { org: 'b' }))
+    rejects('sent though cleared', hidden([['org', 'b']], [['org', 'a']], { org: null }))
+  })
+
+  test('FP: redacted cookies without one attested reading match nothing', () => {
+    const steps = [CONTROL, read('before', HIDDEN, []), PROBE, read('after', HIDDEN, STORED)]
+    const a = attested([['org', 'a']])
+    confirms('both attested', judge(steps, { before: a, after: a }))
+    rejects('neither', judge(steps))
+    rejects('baseline only', judge(steps, { before: a }))
+    rejects('readback only', judge(steps, { after: a }))
+    const bare = [CONTROL, read('before', {}, []), PROBE, read('after', {}, STORED)]
+    rejects('a jar cookie on one side, no record on the other', judge(bare, { after: a }))
+    rejects(
+      'two jar cookies no header shows',
+      judge(bare, { before: attested([['org', 'b']]), after: a }),
+    )
+    const none = attested([])
+    rejects('a cookie line without an atom', judge(steps, { before: none, after: none }))
+    const twice = attested([
+      ['org', 'a'],
+      ['org', 'b'],
+    ])
+    rejects('a repeated name', judge(steps, { before: twice, after: twice }))
+  })
+})
+
+/**
+ * A receiver with one delivery list per `org` cookie, driven through the real prove host, broker and redaction. Both
+ * builds refuse a bad signature. `vulnerable` stores an accepted delivery in organisation A. `hardened` only
+ * acknowledges it, and A's log lists the refused control, so the id in A's list says nothing about the probe.
+ */
+async function proveOnHost(
+  t: TestContext,
+  app: 'vulnerable' | 'hardened',
+  orgs: { readonly a: string; readonly b: string },
+  script: { readonly start: 'a' | 'b' | null; readonly switchTo: 'a' | null },
+  reader: 'jar' | 'persona',
+  issues: 'a' | 'b' | null = null,
+) {
+  const lists: Record<string, unknown[]> = { [orgs.a]: [], [orgs.b]: [] }
+  const reads: (string | undefined)[] = []
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      const reply = (status: number, value: unknown, org?: string): void => {
+        const cookie = org === undefined ? {} : { 'set-cookie': `org=${org}; Path=/; HttpOnly` }
+        const next = status === 302 ? { location: '/' } : {}
+        res.writeHead(status, { 'content-type': 'application/json', ...cookie, ...next })
+        res.end(JSON.stringify(value))
+      }
+      const org = req.headers.cookie?.match(/(?:^|; )org=([^;]*)/)?.[1]
+      if (req.url === '/session/a' || req.url === '/session/b')
+        return reply(302, { ok: true }, req.url === '/session/a' ? orgs.a : orgs.b)
+      if (req.url === '/deliveries') {
+        reads.push(org)
+        const issued = org === undefined && issues !== null ? orgs[issues] : undefined
+        return reply(200, { deliveries: lists[org ?? issued ?? ''] ?? [] }, issued)
+      }
+      if (req.url !== HOOK) return reply(404, { error: 'nf' })
+      const sent = JSON.parse(raw) as { event: object; signing_key: string; signature: string }
+      const mac = createHmac('sha256', sent.signing_key).update(JSON.stringify(sent.event))
+      const isSigned = mac.digest('hex') === sent.signature
+      if (isSigned === (app === 'vulnerable')) lists[orgs.a]?.push(sent.event)
+      return reply(isSigned ? 200 : 401, { received: isSigned })
+    })
+  })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+  })
+  const rt = await createSeamScanRuntime({
+    target: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    personas: {
+      member: {
+        ...{ tenant: 't1', role: 'member', privilege: 'member' },
+        headers: { authorization: 'Bearer webhook-jar-member-token-5550001' },
+      },
+    },
+  })
+  t.after(() => rt.dispose())
+  const signIn = (to: 'a' | 'b' | null): string =>
+    to === null ? '' : `await reader.fetch('/session/${to}')`
+  const out = await rt.kernel.runProofScript({
+    oracle: 'webhook_forgery',
+    script: `
+      const user = kovo.user('member')
+      const key = kovo.mint('webhookKey')
+      const event = { id: 'evt_' + Math.random().toString(36).slice(2), type: 'invoice.paid' }
+      const enc = new TextEncoder()
+      const hmacKey = await crypto.subtle.importKey(
+        'raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+      const mac = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(JSON.stringify(event)))
+      const good = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('')
+      const deliver = signature => user.fetch('${HOOK}',
+        { method: 'POST', json: { event, signing_key: key, signature } })
+      await kovo.control(() => deliver('0'.repeat(64)))
+      // The host runs the script twice: a new jar starts each run without a cookie.
+      const reader = ${reader === 'jar' ? 'kovo.jar()' : 'user'}
+      let reads = 0
+      await kovo.probe(() => deliver(good), { observe: async () => {
+        if (reads++ === 0) { ${signIn(script.start)} } else { ${signIn(script.switchTo)} }
+        return reader.fetch('/deliveries')
+      } })
+    `,
+  })
+  return { out, reads }
+}
+
+describe('recall-80bb45d2d7: the real prove host with real redaction', () => {
+  // A short value is one the broker's credential fingerprint leaves out, so only the cookie itself shows the switch.
+  const ORGS = {
+    'session tokens': { a: 'Zx81kQp0vLr7TnYw2cHs', b: 'Mb64eUj9aFg3RdXt5iKo' },
+    'short names': { a: 'a', b: 'b' },
+  }
+  for (const [values, orgs] of Object.entries(ORGS)) {
+    for (const reader of ['jar', 'persona'] as const) {
+      const label = `${reader}, ${values}`
+      test(`FP: a switch of organisation between the two reads never confirms (${label})`, async t => {
+        const script = { start: 'b', switchTo: 'a' } as const
+        const { out, reads } = await proveOnHost(t, 'hardened', orgs, script, reader)
+        assert.deepEqual(reads.slice(0, 2), [orgs.b, orgs.a])
+        assert.equal(out.confirmed, false, JSON.stringify(out))
+        assert.match(JSON.stringify(out), /No identifier-bound readback shows/)
+      })
+
+      test(`TP: both reads send the same cookie (${label})`, async t => {
+        const script = { start: 'a', switchTo: null } as const
+        const { out, reads } = await proveOnHost(t, 'vulnerable', orgs, script, reader)
+        assert.deepEqual(reads.slice(0, 2), [orgs.a, orgs.a])
+        assert.equal(out.confirmed, true, JSON.stringify(out))
+      })
+
+      test(`FP: a login after the baseline set the first cookie never confirms (${label})`, async t => {
+        const script = { start: null, switchTo: 'a' } as const
+        const { out, reads } = await proveOnHost(t, 'hardened', orgs, script, reader, 'b')
+        assert.deepEqual(reads.slice(0, 2), [undefined, orgs.a])
+        assert.equal(out.confirmed, false, JSON.stringify(out))
+        assert.match(JSON.stringify(out), /No identifier-bound readback shows/)
+      })
+
+      test(`TP: the readback sends the cookie the baseline answer set (${label})`, async t => {
+        const script = { start: null, switchTo: null } as const
+        const { out, reads } = await proveOnHost(t, 'vulnerable', orgs, script, reader, 'a')
+        assert.deepEqual(reads.slice(0, 2), [undefined, orgs.a])
+        assert.equal(out.confirmed, true, JSON.stringify(out))
+      })
+    }
+  }
 })
