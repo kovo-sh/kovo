@@ -70,11 +70,23 @@ export const queryPairsWhere = (query: string, keep: (pair: string) => boolean):
       .filter(pair => pair !== '' && keep(pair)),
   )
 
-/** Whether a path names one script entry (`/`, `/index.php`) rather than a REST resource. */
+/** File formats that hold data and run nothing: a path ending in one names a document the app serves, not a script. */
+const DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
+  ...['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'epub'],
+  ...['txt', 'md', 'log', 'csv', 'tsv', 'json', 'jsonl', 'ndjson', 'xml', 'yaml', 'yml', 'ics', 'vcf'],
+  ...['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar'],
+])
+
+/**
+ * Whether a path names one script entry (`/`, `/index.php`) rather than a REST resource. A document download
+ * (`/reports/7.pdf`, `/export.csv`) is a resource. An extension of no known document stays a script: servers map any to one.
+ */
 export function isScriptEntry(pathname: string): boolean {
+  if (pathname === '/') return true
   const last = pathname.split('/').at(-1) ?? ''
   const dot = last.lastIndexOf('.')
-  return pathname === '/' || (dot > 0 && dot < last.length - 1)
+  const extension = last.slice(dot + 1).toLowerCase()
+  return dot > 0 && extension !== '' && !DOCUMENT_EXTENSIONS.has(extension)
 }
 
 /** The distinct `name=token` dispatch pairs (sorted) of a script entry's query; `[]` for any REST path. */
