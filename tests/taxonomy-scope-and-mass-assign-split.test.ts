@@ -156,20 +156,28 @@ describe('field-allowlist and request-token twins under a reviewer that always c
       })
 })
 
-test('kovo-board lead refuses no oracle and claims no review scope for it', () => {
+test('kovo-board lead takes an oracle that routes, or none, and claims no review scope for it', () => {
   const { board } = factBoundBoard()
   const host: BoardLeadHost = {
     repoRoot: () => null,
     readWire: cursor => ({ rows: [], cursor }),
     recordAcquittal: () => assert.fail('nothing is acquitted'),
   }
-  const lead = (...oracle: string[]) => {
+  const run = (...oracle: string[]) => {
     const argv = ['lead', 'src', '--route', 'PATCH /items/:id', ...oracle, `claim ${oracle[1]}`]
-    const out = runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink(), host)
-    assert.equal(out.exitCode, 0, out.text)
-    return out.text
+    return runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink(), host)
   }
-  const posted = [[], ...['nonsense', 'bola', 'mass_assignment'].map(id => ['--oracle', id])]
-  for (const [i, oracle] of posted.entries())
-    assert.equal(lead(...oracle), `posted lead #${i + 1} for area src`)
+  const ids = ['bola', 'authority_twin_mass_assign'].map(id => ['--oracle', id])
+  for (const [i, oracle] of [[], ...ids].entries())
+    assert.deepEqual(run(...oracle), { exitCode: 0, text: `posted lead #${i + 1} for area src` })
+  // `mass_assignment` is a class: the refusal names the route that settles it.
+  for (const [id, fix] of [
+    ['nonsense', /not a routable oracle/],
+    ['mass_assignment', /authority_twin_mass_assign/],
+  ] as const) {
+    const out = run('--oracle', id)
+    assert.equal(out.exitCode, 2, id)
+    assert.match(out.text, fix)
+  }
+  assert.equal(board.leads.rows().length, 3)
 })

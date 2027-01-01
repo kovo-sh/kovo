@@ -29,6 +29,8 @@ import {
   type AttorneyBrief,
   type AttorneyPort,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
+import type { DefenseCaseDoc } from '../src/server/verify/policy-corroboration/case-doc.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
@@ -76,6 +78,7 @@ import {
   createSeamScanSharedHost,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
+import { sealed, select, settledRound, type RoundShape } from './helpers/stored-execution-round.ts'
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
@@ -434,6 +437,68 @@ test('blindness: a sentinel in every withheld lead and capsule field leaves prom
     const seeded = JSON.stringify(briefOfCase(caseOf(hiddenLead, hiddenSnapshot), call))
     assert.equal(seeded, plain, c.id)
     assert.ok(!seeded.includes(SENTINEL), c.id)
+    compared += 1
+  }
+  assert.ok(compared > 100)
+})
+
+/** `doc` with every response of a cited exchange recorded under `type`. */
+const typedAs = (doc: DefenseCaseDoc, type: string | null): DefenseCaseDoc => ({
+  ...doc,
+  exchanges: doc.exchanges.map(r => ({ ...r, responseContentType: type })),
+})
+
+test('a stored-script case states each inline response type once, and a body named as a file is not typed twice', async () => {
+  const shape: RoundShape = { writer: { privilege: 'admin' }, viewer: { privilege: 'owner' } }
+  const { request } = await settledRound(shape)
+  const snapshot = await sealed(request as Parameters<typeof sealed>[0], shape)
+  const [lead] = select(snapshot).leads
+  assert.ok(lead)
+  const { doc } = caseOf(storedLeadOf('run-blind', lead), snapshot)
+  assert.notEqual(doc.storedExecution, 'none')
+  const probe = doc.exchanges.find(r => r.slot === 'probe')
+  assert.ok(probe?.response.kind === 'full')
+  const inline = JSON.stringify(probe.response.text)
+
+  const html = projectDefenseCaseFile(typedAs(doc, 'text/html; charset=utf-8'))
+  assert.ok(
+    html.split('\n').includes(`    response content_type="text/html; charset=utf-8": ${inline}`),
+  )
+  const untyped = projectDefenseCaseFile(typedAs(doc, null))
+  assert.ok(untyped.split('\n').includes(`    response content_type=(none recorded): ${inline}`))
+  // A header that holds line breaks forges no row.
+  const forged = projectDefenseCaseFile(typedAs(doc, 'text/html\n  step=#9 slot=probe'))
+  assert.equal(forged.split('\n').length, html.split('\n').length)
+
+  const long = 'p'.repeat(200_000)
+  const spilled = projectDefenseCaseFile({
+    ...typedAs(doc, 'text/html'),
+    exchanges: typedAs(doc, 'text/html').exchanges.map(r =>
+      r.slot === 'probe' ? { ...r, response: { kind: 'full', text: long } } : r,
+    ),
+  })
+  const [line, ...more] = spilled.split('\n').filter(l => l.includes(`bytes=${long.length}`))
+  assert.ok(line !== undefined && more.length === 0)
+  assert.match(line, /^ {4}response content_type="text\/html" bytes=\d+: file \/kovo-shared\//)
+  assert.equal(line.split('content_type=').length, 2)
+})
+
+test('an access-control case file is the same whatever type an inline response was recorded under', () => {
+  let compared = 0
+  for (const c of [...loadG4Cases(), ...loadG4WriteDecoys()]) {
+    const captured = g4SnapshotOf(c)
+    const snapshot = c.method === 'GET' ? withPeerRefusal(captured) : captured
+    const { doc } = caseOf(leadOf(c.id, snapshot), snapshot)
+    assert.equal(doc.storedExecution, 'none')
+    // A `prior` or `other` row states the type of a body it names as a file, as it always did.
+    const cited = doc.exchanges.filter(r => r.slot !== 'prior' && r.slot !== 'other')
+    const shown = (type: string | null) =>
+      projectDefenseCaseFile(typedAs({ ...doc, exchanges: cited }, type))
+    assert.equal(shown('text/html'), shown(null), c.id)
+    assert.ok(!shown('text/html').includes('response content_type='), c.id)
+    for (const { response } of cited)
+      if (response.kind === 'full')
+        assert.ok(shown('text/html').includes(`\n    response: ${JSON.stringify(response.text)}`))
     compared += 1
   }
   assert.ok(compared > 100)

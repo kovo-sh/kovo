@@ -50,6 +50,7 @@ export const BARE_PROBE: SpanClaimProbe = {
   provedFork: 'live_target',
   request: { kind: 'none' },
   response: { kind: 'none' },
+  responseContentType: null,
   timeline: [],
   probedObjectDenials: [],
   probedObjectNotFound: [],
