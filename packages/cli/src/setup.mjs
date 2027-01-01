@@ -473,10 +473,15 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     if (warnings.length === 0) return
     addNews(say => (status, message, data = {}, fixes = [], more = []) => say(status, message, data, fixes, [...warnings, ...more]))
   }
-  /** As `tellLabWarnings`, but asked when that answer is printed: until then a lab can have started. */
+  /**
+   * As `tellLabWarnings`, but asked when that answer is printed: until then a lab can have started. Each look of a command that waits adds
+   * it, and one answer says it once.
+   */
   const tellWaitingLabs = () =>
-    addNews(say => async (status, message, data = {}, fixes = [], more = []) =>
-      say(status, message, data, fixes, [...(await waitingWarnings(local, engineOf, home)), ...more]))
+    addNews(say => async (status, message, data = {}, fixes = [], more = []) => {
+      const isSaid = more.some(({ code }) => code === 'lab_waits')
+      return say(status, message, data, fixes, isSaid ? more : [...(await waitingWarnings(local, engineOf, home)), ...more])
+    })
   if ((flags['restart-now'] || flags['restart-later']) && !state.restartPending) {
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
   }
