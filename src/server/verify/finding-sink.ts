@@ -28,7 +28,11 @@ import {
   type MutationIdentity,
 } from '../core/dedup/finding-fingerprint.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
-import { projectRedactedPath, projectRedactedText } from '../core/redact/redact-path-projection.ts'
+import {
+  foldSecretSegments,
+  projectRedactedPath,
+  projectRedactedText,
+} from '../core/redact/redact-path-projection.ts'
 import { canonicalMethod } from '../core/http/method-semantics.ts'
 import {
   mintOperationKey,
@@ -348,9 +352,11 @@ function normalizeSecondaryEndpoints(
   return (anchors ?? []).map(a => ({
     origin: normalizeOrigin(a.origin),
     method: canonicalMethod(a.method),
-    endpoint: normalizeEndpointTemplate(projectRedactedPath(a.endpoint, secrets), {
-      preserveCase: true,
-    }),
+    // A registered secret keeps its own placeholder; a signed segment nobody registered reads `:id`.
+    endpoint: redact(
+      normalizeEndpointTemplate(foldSecretSegments(a.endpoint), { preserveCase: true }),
+      secrets,
+    ),
     role: a.role,
     exchangeId: a.exchangeId,
   }))
