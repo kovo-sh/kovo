@@ -165,7 +165,10 @@ describe('Root prove fan-out onto unproved served routes', () => {
 
   it('names the open rows and how a session takes one, with no worker count and no gate', () => {
     const line = lineOf()
-    assert.match(line, /kovo-board open lists every row nobody else holds/)
+    assert.match(
+      line,
+      /kovo-board open lists every row with work left and who holds it \(open, held_by_you, held_by:<worker>\)/,
+    )
     assert.match(
       line,
       /operation with an outstanding proof family \(answering personas and statuses, coverage;/,
@@ -192,12 +195,13 @@ describe('Root prove fan-out onto unproved served routes', () => {
       outstandingProofFamilies: ['authz'],
       untriedProofFamilies: ['authz'],
       params: { kind: 'undeclared' },
-      ...{ sibling2xxPersonas: [], siblingReadOwners: [], siblingWrites: [] },
+      ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },
       untestedPersonas: [],
     }
     const [item] = frontierItemsOf({
-      ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [], wireAnomalies: [] },
-      ...{ getOnlyPaths: [], unplacedGraphql: [], dirs: null, tracedSinks: [] },
+      ...{ open: [row], unsentMutating: [], unsentSourceReads: [], unsentAllowed: [] },
+      ...{ unsentForms: [], wireAnomalies: [], getOnlyPaths: [], unplacedGraphql: [] },
+      ...{ dirs: null, tracedSinks: [] },
       rankOf: () => null,
       paramsOf: () => ({ kind: 'undeclared' }),
     })

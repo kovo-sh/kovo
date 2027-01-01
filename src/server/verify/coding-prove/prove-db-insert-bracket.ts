@@ -53,6 +53,7 @@ import { snapshotPortOfRound } from './prove-db-universe-port.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ROUND_DIAL } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
+import { declaredPersonaRank } from './prove-persona-privilege.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -128,14 +129,23 @@ function roundRolesOf(state: RoundState, probe: RecordedProveExchange): RoundRol
   return { kind: 'roles', probe, control, readback, guard }
 }
 
-/** One authenticated persona whose tenant differs from the owner's (the outsider readback), or `null`. */
+/**
+ * The authenticated persona of the outsider readback, or `null`: one of another tenant than the owner's; when the target
+ * has none (a single tenant, or no attested tenants), the lowest-ranked other persona (an undeclared rank last), the one
+ * least likely to be entitled to the owner's read. A peer the app serves only makes the kernel veto.
+ */
 function outsiderOf(core: ProveHostCore, owner: string): string | null {
-  const ownerTenant = core.personaMap.get(owner)?.tenant ?? null
-  if (ownerTenant === null) return null
-  const outsiders = [...core.personaMap.values()].filter(
-    p => p.authenticated && p.id !== owner && p.tenant !== null && p.tenant !== ownerTenant,
+  const ownerInfo = core.personaMap.get(owner)
+  if (ownerInfo === undefined) return null
+  const others = [...core.personaMap.values()].filter(p => p.authenticated && p.id !== owner)
+  const foreign = others.find(
+    p => ownerInfo.tenant !== null && p.tenant !== null && p.tenant !== ownerInfo.tenant,
   )
-  return outsiders[0]?.id ?? null
+  if (foreign !== undefined) return foreign.id
+  const rankOf = (p: (typeof others)[number]) => declaredPersonaRank(p) ?? Number.MAX_SAFE_INTEGER
+  // A pool user is sendable only in the round that drew it.
+  const peers = others.filter(p => p.lifecycle !== 'round_owned_disposable')
+  return peers.sort((a, b) => rankOf(a) - rankOf(b))[0]?.id ?? null
 }
 
 type ScopeByPlant = Extract<DbScopeRead, { readonly kind: 'complete' }>['byPlant']

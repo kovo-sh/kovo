@@ -9,7 +9,7 @@ import { assertKnownRun, linkTerms, mintDashboardLink } from './dashboard-link.m
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import {
   compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, readContainerSessionToken, requireStack,
-  resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
+  onlyLooking, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError, whyNotStarted,
 } from './stack-engine.mjs'
 import { beforeNewServer, newServerWorks, orLabsAsBefore, unhealthyError } from './stack-back.mjs'
 import {
@@ -55,9 +55,9 @@ export {
 } from './stack-files.mjs'
 export {
   ManagedEngineError, UsersDockerDownError, compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, engineHome, isOwnEngine,
-  managedEngineError, nameStack, noUserSessionError, readContainerSessionToken, requireStack, resolveStackConfig, runCompose,
+  managedEngineError, nameStack, noUserSessionError, onlyLooking, readContainerSessionToken, requireStack, resolveStackConfig, runCompose,
   runStackDocker, stackDockerSocket, stackRuntime,
-  stoppedDistroError,
+  stoppedDistroError, whyNotStarted,
 } from './stack-engine.mjs'
 export {
   MIN_DOCKER_API_VERSION, assertChromiumSandbox, assertDockerPreflights, checkChromiumSandbox, checkDockerApiVersion,
@@ -373,18 +373,22 @@ export function parseComposePs(text) {
   }))
 }
 
-/** `kovo status --url <url>`: the stack and its health. @param {Emit | null} [emit] */
-export async function cmdStatus(ctx, flags, emit = null) {
+/** `kovo status --url <url>`: the stack and its health. It starts nothing. @param {Emit | null} [emit] */
+export async function cmdStatus(caller, flags, emit = null) {
+  const ctx = onlyLooking(caller)
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   let services = []
   let composeError = null
-  const off = await offSinceDown(ctx, home)
-  if (off) {
-    composeError = offText(ctx)
-  } else if (existsSync(stackPaths(home).compose)) {
-    const ps = await compose(ctx, config, ['ps', '--all', '--format', 'json'])
-    if (ps.code === 0) {
+  /** Why Docker was not asked, as a sentence. @type {string | null} */
+  let off = (await offSinceDown(ctx, home)) ? offText(ctx) : null
+  if (off === null && existsSync(stackPaths(home).compose)) {
+    const ps = await compose(ctx, config, ['ps', '--all', '--format', 'json']).catch(error => {
+      off = `${whyNotStarted(error)}.`
+      return null
+    })
+    if (ps === null) composeError = off
+    else if (ps.code === 0) {
       try {
         services = parseComposePs(ps.stdout)
       } catch {
@@ -394,14 +398,16 @@ export async function cmdStatus(ctx, flags, emit = null) {
       composeError = String(ps.stderr || '').trim().split('\n').at(-1) || `exit ${ps.code}`
     }
   } else {
-    composeError = `no stack in ${home} (run \`kovo up\`)`
+    composeError = off ?? `no stack in ${home} (run \`kovo up\`)`
   }
   const conn = flags.url ? { url: flags.url, origin: flags.url } : { url: config.url, origin: config.origin }
   const health = await checkHealth(ctx, conn)
   const result = { dir: home, project: config.project, url: conn.origin, tag: config.tag, services, composeError, health }
   if (emit !== null) {
-    const why = off ? { text: 'Start Kovo again', command: 'kovo up --json' } : { text: 'Find out why', command: 'kovo doctor --json' }
-    const message = `Health of ${conn.origin}: ${describeHealth(health)}.${off && !health.ok ? ` ${offText(ctx)}` : ''}`
+    const why = off === null
+      ? { text: 'Find out why', command: 'kovo doctor --json' }
+      : { text: 'Start Kovo again', command: 'kovo up --json' }
+    const message = `Health of ${conn.origin}: ${describeHealth(health)}.${off !== null && !health.ok ? ` ${off}` : ''}`
     return emit(health.ok ? 'ok' : 'error', message, result, health.ok ? [] : [why])
   }
   ctx.out(`Stack dir : ${home}`)

@@ -10,7 +10,8 @@
  *   - `exportTrigger`: the ONE non-read exchange the plant's persona sent strictly between the plant and those polls; when
  *     it sent none there, the export is a safe method (`GET /export`): the ONE exchange between its first read after the
  *     plant and those polls ({@link safeExportsOf});
- *   - `sourceReadBefore`: the ONE safe read the plant's persona sent strictly between the plant and the export;
+ *   - `sourceReadBefore`: the ONE safe request the plant's persona read strictly between the plant and the export; when it
+ *     repeated that request there, its latest read;
  *   - `sourceReadAfter`: the ONE exchange repeating that read's request strictly between the polls and the probe.
  * Any zero or several candidates is a typed gap (fail closed); the producer and the kernel judge everything else.
  */
@@ -90,8 +91,9 @@ export function repeatedReadsOf(
 
 /**
  * The export candidates of a round whose owner sent no write after the plant: every exchange after the owner's first read
- * (the source read) and before the job polls. `settledAt`: the first poll of the settle series; `null` when the script
- * looped plain hops, whose ONE repeated read then dates the polls (none or several: no candidate).
+ * (the source read, whose repeats are no candidate) and before the job polls. `settledAt`: the first poll of the settle
+ * series; `null` when the script looped plain hops, whose ONE repeated read then dates the polls (none or several: no
+ * candidate).
  */
 function safeExportsOf(
   exchanges: readonly RecordedProveExchange[],
@@ -103,7 +105,8 @@ function safeExportsOf(
   if (source === undefined) return []
   const jobs = settledAt === null ? repeatedReadsOf(exchanges, source, source.seq, probeSeq) : []
   const firstPoll = settledAt ?? (jobs.length === 1 ? jobs[0]![0]!.seq : null)
-  return firstPoll === null ? [] : owned.filter(e => e.seq > source.seq && e.seq < firstPoll)
+  if (firstPoll === null) return []
+  return owned.filter(e => e.seq > source.seq && e.seq < firstPoll && !sameRequest(e, source))
 }
 
 /** The derived arms of the round's single `kovo.prove({ setup, probe })` call (module doc). */
@@ -142,9 +145,11 @@ export function ledgerArmsOf(state: LedgerSource): LedgerArms {
   const [exportTrigger] = exports
   if (exportTrigger === undefined || exports.length > 1)
     return { kind: 'gap', role: 'exportTrigger', count: exports.length }
-  const reads = owned(plant.seq, exportTrigger.seq).filter(e => isReplaySafeReadMethod(e.method))
-  const [sourceReadBefore] = reads
-  if (sourceReadBefore === undefined || reads.length > 1)
+  const reads = owned(plant.seq, exportTrigger.seq)
+    .filter(e => isReplaySafeReadMethod(e.method))
+    .sort((a, b) => a.seq - b.seq)
+  const sourceReadBefore = reads.at(-1)
+  if (sourceReadBefore === undefined || !reads.every(e => sameRequest(e, sourceReadBefore)))
     return { kind: 'gap', role: 'sourceReadBefore', count: reads.length }
   const last = seqs === undefined ? exportTrigger.seq : Math.max(...seqs)
   const rereads = owned(last, probe.seq).filter(e => sameRequest(e, sourceReadBefore))

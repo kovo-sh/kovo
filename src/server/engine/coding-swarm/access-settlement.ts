@@ -1,6 +1,6 @@
 /**
- * Which access an access-control verdict settles ({@link AccessSettlementKey}): one persona's, for a signed-out request only
- * with the carriers the probe presented, and for an effect sealed for the policy review only on the claims the host sealed.
+ * Whose access an access-control verdict settles ({@link AccessSubject}): one persona's, and for a signed-out request only
+ * with the carriers the probe presented. An effect sealed for the policy review settles it as any other verdict does.
  */
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import {
@@ -12,27 +12,8 @@ import {
 } from '../../core/coverage/surface-ledger-types.ts'
 import { type ParamName, schemaParamNameOf } from '../../protocol/param-name.ts'
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
-import {
-  describeOracles,
-  proofFamiliesOf,
-  routesOfLabel,
-} from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { assertNever } from './seam-contracts.ts'
-
-declare const sealedAuthzSubClass: unique symbol
-/** One access-control claim, by the name its capsules are sealed under (`sealedAs`). Minted off the oracle registry alone. */
-export type SealedAuthzSubClass = string & { readonly [sealedAuthzSubClass]: true }
-
-/** The access-control claims `label` speaks for (`[]`: none). */
-const authzSubClassesOf = (label: string): SealedAuthzSubClass[] =>
-  routesOfLabel(label)
-    .filter(r => r.proofFamily === 'authz')
-    .map(r => r.spec.sealedAs as SealedAuthzSubClass)
-
-/** Every access-control claim the host can seal. */
-const AUTHZ_SUB_CLASSES: ReadonlySet<SealedAuthzSubClass> = new Set(
-  describeOracles().flatMap(r => authzSubClassesOf(r.canonical)),
-)
 
 /** What a request presented. `signed_in`: a persona's own session. `unrecorded`: signed out, and no record says. */
 type CarrierFootprint =
@@ -40,14 +21,11 @@ type CarrierFootprint =
   | { readonly kind: 'signed_in' }
   | { readonly kind: 'unrecorded' }
 
-export interface AccessSettlementKey {
+/** Whose access an answer or a verdict speaks of. A settling verdict closes all access control of its subject. */
+export interface AccessSubject {
   readonly persona: string
   readonly carrierFootprint: CarrierFootprint
-  readonly sealedClaimKind: 'all_authz' | SealedAuthzSubClass
 }
-
-/** Whose access an answer or a verdict speaks of. */
-type AccessSubject = Pick<AccessSettlementKey, 'persona' | 'carrierFootprint'>
 
 export function accessSubjectOf({
   persona: sentAs,
@@ -66,14 +44,12 @@ export const answeredFamiliesOf = ({
   ...new Set([oracle, ...sealedClaims].flatMap(proofFamiliesOf)),
 ]
 
-/** The keys a settling access-control verdict closes. A seal that names no claim (an older row) closes them all. */
-export function accessSettlementKeysOf(proof: SurfaceProof): readonly AccessSettlementKey[] {
-  const subject = accessSubjectOf(proof)
-  if (proof.verdict.kind !== 'policy_sealed' || proof.sealedClaims === undefined)
-    return [{ ...subject, sealedClaimKind: 'all_authz' }]
-  const claims = new Set(proof.sealedClaims.flatMap(authzSubClassesOf))
-  return [...claims].map(sealedClaimKind => ({ ...subject, sealedClaimKind }))
-}
+/**
+ * Whether a `policy_sealed` round settles access control for its subject: the host sealed an effect of it on any
+ * access-control claim, or named no claim (an older row). The policy review decides that effect, whatever claim names it.
+ */
+export const sealsAccess = ({ sealedClaims }: SurfaceProof): boolean =>
+  sealedClaims === undefined || sealedClaims.flatMap(proofFamiliesOf).includes('authz')
 
 /**
  * Whether a verdict on a request that presented `judged` speaks for one that presented `asked`: only the same carriers do.
@@ -133,33 +109,26 @@ function isAccessJudged(
   return left.size <= (varied.some(ids => ids.size === 0) ? 1 : 0)
 }
 
-/** One key a settling verdict closes, and what its round addressed. */
+/** One subject a settling verdict judged, and what its round addressed. */
 export interface AccessClaim {
-  readonly key: AccessSettlementKey
+  readonly subject: AccessSubject
   readonly addressed: ProbedInput
 }
 
-/**
- * Reads whether `claims` judge all of a subject's access to the objects `servedIdParams` name: by verdicts on access control
- * as a whole, or by one on each claim the host can seal.
- */
+/** Reads whether `claims` judge all of a subject's access to the objects `servedIdParams` name. */
 export function accessJudgeOf(
   claims: readonly AccessClaim[],
   servedIdParams: readonly string[],
 ): (subject: AccessSubject) => boolean {
-  return ({ persona, carrierFootprint }) => {
-    const own = claims.filter(
-      ({ key }) =>
-        key.persona === persona && isSameFootprint(key.carrierFootprint, carrierFootprint),
+  return ({ persona, carrierFootprint }) =>
+    isAccessJudged(
+      servedIdParams,
+      claims
+        .filter(
+          ({ subject }) =>
+            subject.persona === persona &&
+            isSameFootprint(subject.carrierFootprint, carrierFootprint),
+        )
+        .map(c => c.addressed),
     )
-    const isJudgedOn = (kinds: readonly AccessSettlementKey['sealedClaimKind'][]): boolean =>
-      isAccessJudged(
-        servedIdParams,
-        own.filter(c => kinds.includes(c.key.sealedClaimKind)).map(c => c.addressed),
-      )
-    return (
-      isJudgedOn(['all_authz']) ||
-      [...AUTHZ_SUB_CLASSES].every(claim => isJudgedOn(['all_authz', claim]))
-    )
-  }
 }
