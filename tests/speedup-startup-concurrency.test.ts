@@ -41,6 +41,7 @@ import { Store } from '../src/server/store.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
@@ -299,17 +300,17 @@ class TimedLoginManager extends PersonaAuthManager {
   peak = 0
   failHandle: string | null = null
   handles = new Map<string, string>()
-  override async authenticatePersona(_storage: Store, _projectId: string, personaId: string): Promise<AuthenticateResult> {
+  override async authenticatePersona(_storage: Store, _projectId: string, personaId: string) {
     const handle = this.handles.get(personaId) ?? personaId
     this.inFlight += 1
     this.peak = Math.max(this.peak, this.inFlight)
     await sleep(50)
     this.inFlight -= 1
     if (handle === this.failHandle) throw new Error(`login failed for ${handle}`)
-    return {
+    return ok<AuthenticateResult>({
       ...{ personaId, handle, adapterUsed: 'browser_session', headerType: 'cookie' },
       ...{ pageGets: [], accountAnswers: [], heldBack: [], unopenedPage: null },
-    }
+    })
   }
 }
 

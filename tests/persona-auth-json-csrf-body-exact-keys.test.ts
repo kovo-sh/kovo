@@ -13,6 +13,7 @@ import type {
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
 import { globalKillSwitch } from '../src/server/kill-switch.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ALLOWED = ['authenticity_token', 'email', 'password']
@@ -82,22 +83,26 @@ function strictDeps(formEncoded: boolean, seenKeys: string[][]): PersonaAuthStra
 
 async function strictLogin(formEncoded: boolean): Promise<string[]> {
   const seenKeys: string[][] = []
-  await jsonLoginStrategy(
-    strictDeps(formEncoded, seenKeys),
-    { id: 'p-strict', handle: 'strict', originAllowlist: [ORIGIN] } as unknown as ResolvedPersona,
-    {
-      adapter: 'json',
-      csrfPrefetchUrl: `${ORIGIN}/csrf`,
-      tokenJsonPath: 'access_token',
-      ...(formEncoded ? { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } } : {}),
-    } as unknown as PersonaLoginConfig,
-    'u@strict.example',
-    'pw-strict',
-    ORIGIN,
-    'https_only',
-    undefined,
-    null,
-    false,
+  succeeded(
+    await jsonLoginStrategy(
+      strictDeps(formEncoded, seenKeys),
+      { id: 'p-strict', handle: 'strict', originAllowlist: [ORIGIN] } as unknown as ResolvedPersona,
+      {
+        adapter: 'json',
+        csrfPrefetchUrl: `${ORIGIN}/csrf`,
+        tokenJsonPath: 'access_token',
+        ...(formEncoded
+          ? { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
+          : {}),
+      } as unknown as PersonaLoginConfig,
+      'u@strict.example',
+      'pw-strict',
+      ORIGIN,
+      'https_only',
+      undefined,
+      null,
+      false,
+    ),
   )
   assert.equal(seenKeys.length, 1)
   return [...(seenKeys[0] ?? [])].sort()

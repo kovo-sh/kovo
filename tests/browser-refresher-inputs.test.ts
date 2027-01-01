@@ -10,6 +10,7 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { runs } from '../src/server/storage/schema.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { APP, refresherInputsStore as setup } from './helpers/refresher-inputs-store.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 test('a write of an older active run bars its path from every refresh, before any browser opens', async t => {
   const { store, projectId, personaId, startRun, write, inputs } = setup(t)
@@ -26,7 +27,7 @@ test('a write of an older active run bars its path from every refresh, before an
   })
   for (const runId of [undefined, newer])
     await assert.rejects(
-      manager.authenticatePersona(store, projectId, personaId, undefined, runId),
+      manager.authenticatePersona(store, projectId, personaId, undefined, runId).then(succeeded),
       err =>
         err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
     )
@@ -53,7 +54,7 @@ test('a finished run, a refused write and a write elsewhere bar no refresh', asy
     resolveHost: async () => ['93.184.216.34'],
   })
   await assert.rejects(
-    manager.authenticatePersona(store, projectId, personaId, undefined, newer),
+    manager.authenticatePersona(store, projectId, personaId, undefined, newer).then(succeeded),
     /launch reached/,
   )
   assert.equal(launches, 1)

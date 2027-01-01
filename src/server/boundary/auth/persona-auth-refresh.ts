@@ -3,17 +3,19 @@
  * (see `persona-auth-pool.ts` for its single-flight refresh coordination).
  */
 
-import {
-  PersonaAuthError,
-  PersonaRateLimitedError,
-  PersonaUnreachableError,
-} from './persona-auth-types.ts'
+import { isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { PersonaAuthError } from './persona-auth-types.ts'
+import type { SignInFailure } from './sign-in-failure.ts'
+import { signInError } from './sign-in-failure-verdict.ts'
 import type {
   AuthenticateResult,
   AfterSignIn,
   PersonaAuthStore,
   PersonaSessionRegistration,
   RefreshTrigger,
+  Renewal,
+  RenewalError,
+  RenewedSession,
   RequestAsks,
   RunRefresherControllerEntry,
   RunRefresherStopScope,
@@ -56,7 +58,7 @@ export interface PersonaRunRefresherHost {
       readonly afterSignIn?: AfterSignIn
       readonly changeTurns?: ChangeTurns
     },
-  ): Promise<AuthenticateResult>
+  ): Promise<Result<AuthenticateResult, SignInFailure>>
   /** The turns of what a page of a sign-in changes while the run goes on; before the run's session there are none. */
   changeTurnsOf(runId: string, requestAsks: RequestAsks): ChangeTurns
   registerSession(handle: string, registration: PersonaSessionRegistration, runId?: string): void
@@ -70,6 +72,8 @@ const abortError = (signal: AbortSignal): Error =>
   signal.reason instanceof Error
     ? signal.reason
     : new PersonaAuthError('AUTH_FAILED', 'Run authentication aborted.')
+
+const textOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** The timeline's sign-in facts. */
 const loginDetail = (
@@ -201,7 +205,7 @@ export async function startPersonaRunRefreshers(
             const signIn = async (
               requestAsks: RequestAsks,
               watched: { readonly requestLog?: LoginRequestLog } = {},
-            ): Promise<AuthenticateResult> => {
+            ): Promise<Result<AuthenticateResult, SignInFailure>> => {
               const next = new AbortController()
               const until = next.signal
               runSignal.addEventListener('abort', () => next.abort(runSignal.reason), {
@@ -215,15 +219,20 @@ export async function startPersonaRunRefreshers(
                   changeTurns: host.changeTurnsOf(runId, requestAsks),
                 },
               )
+              if (isErr(signedIn)) return signedIn
               inUse.abort()
               inUse = next
-              renewer = signedIn.refresh
+              renewer = signedIn.value.refresh
               return signedIn
             }
             const result = await timeline.trace({
               atom: { kind: 'persona_login', handle: persona.handle },
               // The run begins with it: no request waits yet.
-              run: () => signIn(new AbortController().signal, { requestLog }),
+              run: async () =>
+                unwrapOrThrow(
+                  await signIn(new AbortController().signal, { requestLog }),
+                  signInError,
+                ),
               succeeded: signedIn => loginDetail(persona, signedIn, sentRequests()),
               failed: () => loginDetail(persona, null, sentRequests()),
               scrub,
@@ -246,19 +255,18 @@ export async function startPersonaRunRefreshers(
             }
             /** What was said of an address that cannot be reached: once until the session is renewed, not at each request. */
             let saidUnreachable: string | null = null
-            const onRefreshError = (err: unknown) => {
-              if (
-                err instanceof KillSwitchTrippedError ||
-                isPersonaRefreshCancellation(err, runController.signal)
-              )
-                return
-              if (err instanceof PersonaUnreachableError) {
-                if (saidUnreachable === err.message) return
-                saidUnreachable = err.message
+            const onRefreshError = (why: RenewalError) => {
+              if (runController.signal.aborted) return
+              if (why.kind === 'threw') {
+                const { error } = why
+                if (error instanceof KillSwitchTrippedError || isPersonaRefreshCancellation(error))
+                  return
+              } else if (why.kind === 'unreachable') {
+                if (saidUnreachable === why.message) return
+                saidUnreachable = why.message
               }
-              const safeMsg = sanitizeErrorText(err instanceof Error ? err.message : String(err), [
-                persona.secret,
-              ])
+              const said = why.kind === 'threw' ? textOf(why.error) : why.message
+              const safeMsg = sanitizeErrorText(said, [persona.secret])
               try {
                 storage.event(
                   runId,
@@ -275,35 +283,35 @@ export async function startPersonaRunRefreshers(
             const runRefresh = async (
               trigger: RefreshTrigger,
               requestAsks: RequestAsks,
-            ): Promise<MintedPersonaSession | 'unchanged' | null> => {
+            ): Promise<RenewedSession> => {
               host.killSwitch.assertAllowed(tenantId)
               throwIfRefreshAborted(runSignal, 'before it ran')
               const renew = renewer
-              if (!renew) await signIn(requestAsks)
-              else {
-                try {
-                  if ((await renew(runSignal, trigger)) === 'unchanged') return 'unchanged'
-                } catch (err) {
-                  // Kill-switch trips, cancellations and renewers that already ARE the login (`recovery: 'none'`)
-                  // propagate: the pool emits their single persona.refresh_failed without a duplicate attempt. So does a
-                  // throttled grant: the pool waits as long as it asked, and the password never reaches that server. And so does
-                  // an address that cannot be reached: the form needs it too.
-                  if (
-                    err instanceof KillSwitchTrippedError ||
-                    err instanceof PersonaRateLimitedError ||
-                    err instanceof PersonaUnreachableError ||
-                    isPersonaRefreshCancellation(err, runSignal) ||
-                    renew.recovery === 'none'
-                  )
-                    throw err
-                  // A rejected distinct grant (e.g. a revoked refresh token) is recorded with its cause BEFORE the
-                  // credential login fallback; a failed relogin then surfaces its own refresh_failed via the pool.
-                  onRefreshError(err)
-                  await signIn(requestAsks)
-                }
+              let renewed: Result<Renewal, SignInFailure> | null = null
+              try {
+                renewed = renew ? await renew(runSignal, trigger) : null
+              } catch (error) {
+                // Kill-switch trips, cancellations and renewers that already ARE the login (`recovery: 'none'`)
+                // propagate: the pool emits their single persona.refresh_failed without a duplicate attempt.
+                if (
+                  error instanceof KillSwitchTrippedError ||
+                  isPersonaRefreshCancellation(error, runSignal) ||
+                  renew?.recovery === 'none'
+                )
+                  throw error
+                // A rejected distinct grant (e.g. a revoked refresh token) is recorded with its cause BEFORE the
+                // credential login fallback; a failed relogin then surfaces its own refresh_failed via the pool.
+                onRefreshError({ kind: 'threw', error })
               }
+              const ended: Result<AuthenticateResult | Renewal, SignInFailure> =
+                renewed ?? (await signIn(requestAsks))
+              // No other sign-in is tried after a renewal that names its failure: the pool waits as long as a throttled grant
+              // asked, and the password never reaches that server; an address that cannot be reached is the form's too; and
+              // a credential refused here is the login itself.
+              if (isErr(ended)) return ended
+              if (ended.value === 'unchanged') return ok('unchanged')
               saidUnreachable = null
-              return reloadSession(true)
+              return ok(reloadSession(true))
             }
             const seeded = reloadSession() ?? result.session ?? null
             if (seeded) {
@@ -370,7 +378,7 @@ export async function startPersonaRunRefreshers(
                       stopOwn()
                       return
                     }
-                    onRefreshError(err)
+                    onRefreshError({ kind: 'threw', error: err })
                   })
               }
               /** Waits for the next renewal by an open page; undefined while one is under way. */

@@ -62,6 +62,7 @@ import {
 } from '../scripts/check-security-optional.ts'
 import { buildTestBrowserRefreshScopePolicy } from './helpers/browser-session-test-factory.ts'
 import { insertWorker } from './helpers/place-worker.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -230,7 +231,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
     })
     t.after(() => authManager.stopAll())
 
-    const res = await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id)
+    const res = succeeded(await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id))
     assert.equal(res.adapterUsed, 'browser_session')
     assert.equal(capture.launches, 1)
     assert.equal(capture.routeHandlers.length, 1, 'Expected production route guard to be installed')
@@ -287,7 +288,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
     }).run()
 
     await assert.rejects(
-      () => authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id),
+      () => authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id).then(succeeded),
       err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
     )
     assert.equal(capture.launches, 1, 'Browser must not relaunch once verifyPath is mutated by the active run')

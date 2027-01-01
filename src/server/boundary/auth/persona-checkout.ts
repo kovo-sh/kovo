@@ -15,13 +15,14 @@ import type { LabVendorRoutes, payPersonaCheckoutSchema } from '../../../domain.
 import { canonicalPersonaLoginAdapter, personaSignsInWith } from '../../../domain.ts'
 import { scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { redact } from '../../redact.ts'
 import { projectLabVendorRoutes } from '../custody/lab-vendor-routes.ts'
 import { isBrowserSessionConfig, personaSecrets, resolveRunPersonas } from '../custody/vault.ts'
 import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
 import type { PersonaAuthManager } from './persona-auth.ts'
-import { PersonaAuthError } from './persona-auth-types.ts'
+import { PersonaAuthError, type AfterSignIn } from './persona-auth-types.ts'
 import { personaSignInFailureError, sanitizedOriginPath } from './session-liveness-refusal.ts'
 import { navigationStatus } from './sign-in-observation.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
@@ -206,14 +207,16 @@ export async function payPersonaCheckout(
   const scrub = (message: string): string => redact(message, personaSecrets(resolved))
   let outcome: LabCheckoutOutcome | null = null
   try {
-    await personaAuth.authenticatePersona(storage, project.id, persona.id, undefined, undefined, {
-      afterSignIn: {
-        kind: 'use_page',
-        run: async page => {
-          outcome = await payLabCheckout(page, { startUrl: startUrl.href, routes, email })
-        },
+    const afterSignIn: AfterSignIn = {
+      kind: 'use_page',
+      run: async page => {
+        outcome = await payLabCheckout(page, { startUrl: startUrl.href, routes, email })
       },
-    })
+    }
+    const asked = [storage, project.id, persona.id, undefined, undefined] as const
+    const signedIn = await personaAuth.authenticatePersona(...asked, { afterSignIn })
+    // Whatever kept the account out, nothing was paid: the reason says which it was.
+    if (isErr(signedIn)) return { kind: 'sign_in_failed', reason: scrub(signedIn.error.message) }
   } catch (error) {
     if (error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError)

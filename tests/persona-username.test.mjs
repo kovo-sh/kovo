@@ -21,6 +21,7 @@ import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { scriptedSignInBrowser } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = name => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', name)).href)
@@ -211,7 +212,7 @@ test('the browser sign-in types a stored username, new or old, into the sign-in 
     const input = { ...base, requestId: randomUUID(), handle, loginConfig, secret: PASSWORD }
     const { id } = createProjectPersona(storage, createPersona.parse(input))
     assert.equal(stored(id)?.signInWith, kind.signInWith)
-    await manager.authenticatePersona(storage, projectId, id)
+    succeeded(await manager.authenticatePersona(storage, projectId, id))
     ids.push(id)
   }
   assert.deepEqual(typed, [

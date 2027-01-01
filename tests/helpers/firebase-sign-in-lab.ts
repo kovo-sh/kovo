@@ -49,6 +49,7 @@ import { connectGate } from './lab-idp-lab.ts'
 import { PLAIN_LIVE_PAGE } from './live-page-test-fakes.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
+import { succeeded } from './sign-in-result.ts'
 
 const cli = (file: string) =>
   import(pathToFileURL(resolve(import.meta.dirname, '../../packages/cli/src', file)).href)
@@ -290,7 +291,9 @@ export function kovoProject(
     })
     ids.set(handle, id)
     const options = { afterSignIn }
-    return await manager.authenticatePersona(store, projectId, id, undefined, undefined, options)
+    return succeeded(
+      await manager.authenticatePersona(store, projectId, id, undefined, undefined, options),
+    )
   }
   /** A new scan browser, and the grant of a run with every account that signed in. */
   const scanBrowser = async (handle: string | null) => {

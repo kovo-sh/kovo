@@ -50,6 +50,8 @@ import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { inFormField } from './helpers/auth-browser-driver-fake.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 /** c60-dcb4c49ebf: production steps always carry their recorded target (`HostFactLog.toImpactStep`). */
 const targeted = <T extends { readonly route?: string }>(steps: readonly T[]) =>
@@ -382,7 +384,7 @@ describe('v6-auth', () => {
       refresh: async () => {
         upstreamCalls += 1
         await new Promise(resolve => setTimeout(resolve, 25))
-        return refreshed
+        return ok(refreshed)
       },
     })
 
@@ -415,7 +417,7 @@ describe('v6-auth', () => {
       allowlist: [appOrigin],
       refresh: async () => {
         upstreamCalls += 1
-        return refreshed
+        return ok(refreshed)
       },
     })
     const a = pool.clone('bundle_user', 'worker-a')!
@@ -478,7 +480,7 @@ describe('v6-auth', () => {
       allowlist: [appOrigin, idpOrigin],
     })
     // Runtime authOrigins outside the existing allowlist are ignored by the traversal guard.
-    const result = await manager.authenticatePersona(storage, projectId, persona.id)
+    const result = succeeded(await manager.authenticatePersona(storage, projectId, persona.id))
     // The access token the app stored is its bearer beside the cookie: the page never sent another one.
     assert.equal(result.headerType, 'bearer')
     assert.equal(result.adapterUsed, 'browser_session')
@@ -535,7 +537,7 @@ describe('v6-auth', () => {
         cookies: [{ name: 'sid', value: 'script-only-cookie-value-123456', domain: 'app.example.com', path: '/' }],
       })
       const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
-      const result = await manager.authenticatePersona(storage, projectId, persona.id)
+      const result = succeeded(await manager.authenticatePersona(storage, projectId, persona.id))
       assert.equal(result.headerType, 'cookie')
       assert.ok(mock.filled.some(entry => entry.value === 'bundle@example.com'))
       for (const path of ['/api/turnstile-config', '/api/recaptcha/settings']) {
@@ -552,10 +554,10 @@ describe('v6-auth', () => {
       const mock = makeInteractiveBrowser({ finalUrl: loginUrl, challengeBlocksSubmit: true })
       const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
       await assert.rejects(
-        manager.authenticatePersona(storage, projectId, persona.id),
+        manager.authenticatePersona(storage, projectId, persona.id).then(succeeded),
         (err: unknown) =>
           // Nothing carried the password to the app, so the app refused nobody.
-          err instanceof PersonaAuthError && err.code === 'AUTH_FAILED' && /interactive challenge/.test(err.message)
+          err instanceof SignInFailed && err.kind === 'not_completed' && /interactive challenge/.test(err.message)
           && /refused nobody/.test(err.message),
       )
       assert.equal(resolvedPersona(storage, projectId, persona.id).session ?? null, null, 'no session is written')
@@ -573,7 +575,7 @@ describe('v6-auth', () => {
         cookies: [{ name: 'sid', value: 'default-login-cookie-value-123456', domain: 'app.example.com', path: '/' }],
       })
       const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
-      const result = await manager.authenticatePersona(storage, projectId, persona.id)
+      const result = succeeded(await manager.authenticatePersona(storage, projectId, persona.id))
       assert.equal(result.adapterUsed, 'browser_session')
       assert.deepEqual(mock.gotoUrls, [`${appOrigin}/`])
       assert.equal(mock.ssoClicked(), false)
@@ -588,8 +590,8 @@ describe('v6-auth', () => {
       const mock = makeInteractiveBrowser({ finalUrl: `${appOrigin}/signin`, noCredentialInputs: true })
       const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
       await assert.rejects(
-        manager.authenticatePersona(storage, projectId, persona.id),
-        (err: unknown) => err instanceof PersonaAuthError && err.code === 'AUTH_FAILED'
+        manager.authenticatePersona(storage, projectId, persona.id).then(succeeded),
+        (err: unknown) => err instanceof SignInFailed && err.kind === 'not_completed'
           && /Could not locate an email\/username or password input/.test(err.message),
       )
       assert.equal(mock.filled.length, 0, 'no credential is typed into a page without credential inputs')

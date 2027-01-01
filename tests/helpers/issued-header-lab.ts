@@ -24,6 +24,7 @@ import { Store } from '../../src/server/store.ts'
 import { listenDisposable } from './disposable.ts'
 import { ScriptedSignInManager, type PageScript } from './scripted-sign-in-browser.ts'
 import { withEnv } from './with-env.ts'
+import { succeeded } from './sign-in-result.ts'
 
 export const ADA = 'ada@app-a.test'
 export const BEA = 'bea@app-a.test'
@@ -130,18 +131,21 @@ export async function issuedHeaderLab(t: TestContext, app: IssuedHeaderApp) {
   }
   const personas = (handle = 'ada') => resolveRunPersonas(storage, projectId, [idOf(handle)])
   const persona = (handle = 'ada') => personas(handle).get(handle)!
+  /** One sign-in, as the manager tells it. */
+  const attempt = (
+    handle = 'ada',
+    options: { persist?: boolean; afterSignIn?: AfterSignIn; signal?: AbortSignal } = {},
+  ) => {
+    const { signal, ...rest } = options
+    return manager.authenticatePersona(storage, projectId, idOf(handle), signal, undefined, rest)
+  }
   return {
     ...{ origin, storage, projectId, manager, broker, killSwitch, requests, codes, idOf },
     ...{ personas, persona },
     /** Sign-in requests the app got in all. */
     signIns: () => count.all!,
-    signIn: (
-      handle = 'ada',
-      options: { persist?: boolean; afterSignIn?: AfterSignIn; signal?: AbortSignal } = {},
-    ) => {
-      const { signal, ...rest } = options
-      return manager.authenticatePersona(storage, projectId, idOf(handle), signal, undefined, rest)
-    },
+    signIn: (...args: Parameters<typeof attempt>) => attempt(...args).then(succeeded),
+    attempt,
     test: (path?: string) =>
       testPersonaAuth(
         ...([storage, broker] as const),

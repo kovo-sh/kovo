@@ -28,6 +28,7 @@ import {
 import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { insertWorker } from './helpers/place-worker.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const ORIGIN_A = 'https://app.alpha.example'
 const ORIGIN_B = 'https://api.beta.example'
@@ -187,16 +188,16 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
     })
     t.after(() => authManager.stopAll())
 
-    const first = await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id)
+    const first = succeeded(await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id))
     assert.equal(first.adapterUsed, 'browser_session')
-    const second = await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id)
+    const second = succeeded(await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id))
     assert.equal(second.adapterUsed, 'browser_session')
     assert.ok(capture.launches >= 1, 'refresh must proceed when "/" on the auth origin was never modified')
 
     // A real, successful same-origin write to "/" still blocks (stored-content guard preserved).
     insertExchange(ORIGIN_A, ORIGIN_A, 'POST', '/', 201)
     await assert.rejects(
-      () => authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id),
+      () => authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id).then(succeeded),
       err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
     )
   })

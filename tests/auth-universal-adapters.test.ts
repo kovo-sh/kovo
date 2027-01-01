@@ -42,6 +42,7 @@ import { createProjectPersona, updateProjectPersona } from '../src/server/bounda
 import { Store } from '../src/server/store.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const jwt = (claims: Record<string, unknown>) =>
@@ -266,13 +267,10 @@ test('browser_session: French login page logs in structurally; cookie provenance
     launchBrowser: async () => browser,
     resolveHost: async () => ['127.0.0.1'],
   })
-  const result = await manager.authenticatePersona(
-    storage,
-    projectId,
-    personaId,
-    undefined,
-    undefined,
-    { persist: false },
+  const result = succeeded(
+    await manager.authenticatePersona(storage, projectId, personaId, undefined, undefined, {
+      persist: false,
+    }),
   )
   assert.equal(result.adapterUsed, 'browser_session')
   assert.equal(result.headerType, 'cookie')
@@ -337,13 +335,10 @@ test('json: headless JSON API login against a loopback app', async t => {
     'pw-json-loopback',
   )
   const manager = new PersonaAuthManager()
-  const result = await manager.authenticatePersona(
-    storage,
-    projectId,
-    personaId,
-    undefined,
-    undefined,
-    { persist: false },
+  const result = succeeded(
+    await manager.authenticatePersona(storage, projectId, personaId, undefined, undefined, {
+      persist: false,
+    }),
   )
   assert.equal(result.adapterUsed, 'json')
   assert.equal(result.headerType, 'bearer')
@@ -356,13 +351,10 @@ test('imported: cookie/JWT custody, exp-scheduled refresh follows a re-import, e
   const manager = new PersonaAuthManager()
 
   const cookieId = persona({ adapter: 'imported' }, 'Cookie: sid=imp_7Gk2Lq9Xz4Vb8Nm3; theme=dark')
-  const cookie = await manager.authenticatePersona(
-    storage,
-    projectId,
-    cookieId,
-    undefined,
-    undefined,
-    { persist: false },
+  const cookie = succeeded(
+    await manager.authenticatePersona(storage, projectId, cookieId, undefined, undefined, {
+      persist: false,
+    }),
   )
   assert.equal(cookie.adapterUsed, 'imported')
   assert.equal(cookie.headerType, 'cookie')
@@ -372,13 +364,10 @@ test('imported: cookie/JWT custody, exp-scheduled refresh follows a re-import, e
   const before = manager.custodyTelemetry()
   const live = jwt({ iat: nowSec() - 60, exp: nowSec() + 3540 })
   const bearerId = persona({ adapter: 'imported' }, `Bearer ${live}`)
-  const bearer = await manager.authenticatePersona(
-    storage,
-    projectId,
-    bearerId,
-    undefined,
-    undefined,
-    { persist: false },
+  const bearer = succeeded(
+    await manager.authenticatePersona(storage, projectId, bearerId, undefined, undefined, {
+      persist: false,
+    }),
   )
   assert.equal(bearer.headerType, 'bearer')
   assert.equal(bearer.session?.value, live)
@@ -389,7 +378,7 @@ test('imported: cookie/JWT custody, exp-scheduled refresh follows a re-import, e
     String(bearer.refreshIntervalSec),
   )
   assert.ok(manager.custodyTelemetry().expRefreshScheduled > before.expRefreshScheduled)
-  await bearer.refresh!()
+  succeeded(await bearer.refresh!())
   // An operator re-import writes a new credential file (the old one is deleted); the next refresh reads it.
   updateProjectPersona(storage, {
     requestId: randomUUID(),
@@ -402,7 +391,7 @@ test('imported: cookie/JWT custody, exp-scheduled refresh follows a re-import, e
     secret: jwt({ iat: nowSec() - 7200, exp: nowSec() - 3600 }),
   })
   await assert.rejects(
-    bearer.refresh!(),
+    bearer.refresh!().then(succeeded),
     (err: unknown) =>
       err instanceof PersonaAuthError && err.code === 'AUTH_FAILED' && /expired/.test(err.message),
   )
@@ -410,19 +399,23 @@ test('imported: cookie/JWT custody, exp-scheduled refresh follows a re-import, e
   // A persisted legacy `clerk_client` row maps onto `imported`; a bare opaque value is not an importable credential.
   const legacyId = persona({ adapter: 'clerk_client' as never }, 'rawopaquevalue_0123456789abcdef')
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, legacyId, undefined, undefined, {
-      persist: false,
-    }),
-    (err: unknown) => err instanceof PersonaAuthError && err.code === 'INVALID_CREDENTIALS',
+    manager
+      .authenticatePersona(storage, projectId, legacyId, undefined, undefined, {
+        persist: false,
+      })
+      .then(succeeded),
+    (err: unknown) => err instanceof SignInFailed && err.kind === 'credentials_refused',
   )
   const expiredId = persona(
     { adapter: 'imported' },
     jwt({ iat: nowSec() - 7200, exp: nowSec() - 3600 }),
   )
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, expiredId, undefined, undefined, {
-      persist: false,
-    }),
+    manager
+      .authenticatePersona(storage, projectId, expiredId, undefined, undefined, {
+        persist: false,
+      })
+      .then(succeeded),
     (err: unknown) =>
       err instanceof PersonaAuthError && err.code === 'AUTH_FAILED' && /expired/.test(err.message),
   )

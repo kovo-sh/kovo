@@ -28,6 +28,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const RUN = 'run-token-place'
 const EMAIL = 'ada@app-a.test'
@@ -195,7 +196,7 @@ async function appA(t: TestContext, { parts, page, before }: AppA) {
     /** The sessions Kovo holds outside any run. */
     held: () => brokerRunStateCounts(broker, 'default').sessionJars,
     endSession: () => void (sessionIsDead = true),
-    signIn: () => manager.authenticatePersona(storage, projectId, personaId),
+    signIn: () => manager.authenticatePersona(storage, projectId, personaId).then(succeeded),
     check: (path: string) =>
       during(() => testPersonaAuth(storage, broker, { projectId, personaId, path }, manager)),
     /** One request of a scan as ada. */

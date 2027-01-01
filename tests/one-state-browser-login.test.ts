@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { browserCdpOf, elementOf, evaluateFieldOf } from './helpers/auth-browser-driver-fake.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import {
@@ -17,6 +16,7 @@ import {
   pageStandIn,
   standInEvents,
 } from './helpers/sign-in-browser-stand-in.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const APP = 'http://127.0.0.1:9'
@@ -143,7 +143,7 @@ test('a write and then the drop, in one browser: the sign-in does not start agai
 test('a drop after a write that left in a browser closed by now: nothing is opened again', async () => {
   const { log, error } = await signIn({ pressed: write }, { opens: drop })
   assert.deepEqual(log, ['launch 1', 'write 1', 'close 1', 'launch 2', 'drop 2', 'close 2'])
-  assert.ok(error instanceof PersonaAuthError, String(error))
+  assert.ok(error instanceof SignInFailed, String(error))
   assert.equal(error.observation?.cause.kind, 'network_changed', error.message)
 })
 
@@ -162,7 +162,7 @@ test('a write that leaves only while its browser closes does not count for the n
 test('a next browser that does not open: the failure tells what the closed one saw', async () => {
   const { log, error } = await signIn({}, { launch: 'fails' })
   assert.deepEqual(log, ['launch 1', 'close 1', 'launch 2'])
-  assert.ok(error instanceof PersonaAuthError, String(error))
+  assert.ok(error instanceof SignInFailed, String(error))
   assert.match(error.message, /no browser to be had/)
   assert.equal(error.observation?.url, `${APP}/login`)
 })
@@ -170,6 +170,6 @@ test('a next browser that does not open: the failure tells what the closed one s
 test('a first browser that does not open: there is no page to tell of', async () => {
   const { log, error } = await signIn({ launch: 'fails' })
   assert.deepEqual(log, ['launch 1'])
-  assert.ok(error instanceof Error && !(error instanceof PersonaAuthError))
+  assert.ok(error instanceof Error && !(error instanceof SignInFailed))
   assert.equal(error.message, 'no browser to be had')
 })

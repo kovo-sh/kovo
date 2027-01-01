@@ -30,6 +30,7 @@ import {
   type ProxyConfig,
 } from './helpers/persona-loopback-login-lab.ts'
 import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 /** `http://127.0.0.1:<port>` → the lab service origin `http://app:<port>` (resolved by the injected lab DNS). */
 const labOrigin = (loopback: string) => `http://app:${new URL(loopback).port}`
@@ -98,7 +99,9 @@ test('lab project + lab service origin over http: the JSON adapter signs in', as
   const dns = labResolver()
   const manager = new PersonaAuthManager({ timeoutMs: 2_000, resolveHost: dns.resolveHost })
   t.after(() => manager.stopAll())
-  const result = await manager.authenticatePersona(storage, projectId, personaId, t.signal)
+  const result = succeeded(
+    await manager.authenticatePersona(storage, projectId, personaId, t.signal),
+  )
   assert.equal(result.adapterUsed, 'json')
   assert.equal(result.headerType, 'bearer')
   assert.ok(dns.lookups.includes('app'))
@@ -133,7 +136,10 @@ test('lab project + lab service origin over http: the form-login proxy admits on
     launchBrowser: async () => browser,
     resolveHost: labResolver().resolveHost,
   })
-  await assert.rejects(manager.authenticatePersona(storage, projectId, personaId), /probe-complete/)
+  await assert.rejects(
+    manager.authenticatePersona(storage, projectId, personaId).then(succeeded),
+    /probe-complete/,
+  )
   assert.deepEqual(observed[0], { target: `${origin}/login`, status: 200, denied: undefined })
   for (const row of observed.slice(1)) {
     assert.equal(row.status, 403, row.target)
@@ -167,7 +173,7 @@ const refusedBeforeAnyCredential = async (
     resolveHost: dns.resolveHost,
   })
   await assert.rejects(
-    manager.authenticatePersona(storage, projectId, personaId),
+    manager.authenticatePersona(storage, projectId, personaId).then(succeeded),
     (err: unknown) =>
       err instanceof PersonaAuthError &&
       err.code === 'ORIGIN_REFUSED' &&

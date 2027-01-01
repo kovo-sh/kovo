@@ -21,6 +21,7 @@ import { Store, store } from '../src/server/store.ts'
 import { listenOnFreePort, spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 
@@ -268,7 +269,7 @@ test('H-22: PersonaSessionPool isolates identical persona handles across concurr
     allowlist: [origin],
     refresh: async () => {
       run1Refreshes += 1
-      return makeCookieSession('run1-token-v2', origin)
+      return ok(makeCookieSession('run1-token-v2', origin))
     },
   }, 'run-1')
 
@@ -277,7 +278,7 @@ test('H-22: PersonaSessionPool isolates identical persona handles across concurr
     allowlist: [origin],
     refresh: async () => {
       run2Refreshes += 1
-      return makeCookieSession('run2-token-v2', origin)
+      return ok(makeCookieSession('run2-token-v2', origin))
     },
   }, 'run-2')
 

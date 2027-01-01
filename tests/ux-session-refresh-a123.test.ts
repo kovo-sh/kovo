@@ -25,6 +25,7 @@ import { Store } from '../src/server/store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { placeWorker } from './helpers/place-worker.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -357,7 +358,7 @@ test('A1b: Execution.createBroker() wires reauth so a persona-bound 401 refreshe
     refresh: async () => {
       refreshCount += 1
       commitPersonaSessionSnapshot(resolved.sessionPath!, freshSession)
-      return freshSession
+      return ok(freshSession)
     },
   })
 

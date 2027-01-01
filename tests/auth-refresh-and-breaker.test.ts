@@ -20,6 +20,7 @@ import { refreshBrowserSessionForTest } from './helpers/browser-session-test-fac
 import { expiredAt, PERIODIC } from './helpers/refresh-trigger.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { observedOnRefresh } from './helpers/refresh-observed-headers.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const APP = requireCanonicalOrigin('https://app.example.test')
 const API = 'https://api.example.test'
@@ -194,7 +195,7 @@ function deadRefreshPool(now: () => number) {
   pool.register('alice', {
     session: session('tok_0'),
     allowlist: [APP],
-    refresh: async () => session(`tok_${++upstream}`),
+    refresh: async () => ok(session(`tok_${++upstream}`)),
   })
   return { pool, upstream: () => upstream }
 }
@@ -262,7 +263,7 @@ test('re-registering a handle replaces the renewer, tenant, and listener; never 
     session: bearer('tok_old_identity'),
     allowlist: [APP],
     tenantId: 'tenant-old',
-    refresh: async () => bearer('tok_old_identity_refreshed'),
+    refresh: async () => ok(bearer('tok_old_identity_refreshed')),
     onRefreshError: () =>
       assert.fail('the prior identity listener must not survive re-registration'),
   })
@@ -294,7 +295,7 @@ test('disposed clones and clones of an unregistered run fail closed (no credenti
   const pool = new PersonaSessionPool()
   pool.register(
     'alice',
-    { session: bearer('tok_run_a'), allowlist: [APP], refresh: async () => bearer('x') },
+    { session: bearer('tok_run_a'), allowlist: [APP], refresh: async () => ok(bearer('x')) },
     'run-a',
   )
   const worker = pool.clone('alice', 'w1', 'run-a')

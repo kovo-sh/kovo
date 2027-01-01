@@ -13,7 +13,6 @@ import type { AuthBrowserContext } from '../src/server/boundary/auth/auth-browse
 import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { SignInCustodyGate } from '../src/server/boundary/auth/form-login-write-guard.ts'
 import { installFormLoginRouteGuard } from '../src/server/boundary/auth/persona-auth-browser.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import { attachSignInCdpGate } from '../src/server/boundary/auth/sign-in-cdp-gate.ts'
 import { ListedHostGate } from '../src/server/boundary/auth/sign-in-listed-hosts.ts'
@@ -27,6 +26,7 @@ import { formPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { FORM, signInAt } from './helpers/form-login-driver.ts'
 import { blockedSignInReason, withCause } from './helpers/sign-in-cause.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const cli: any = await import(
@@ -259,7 +259,7 @@ async function signInLedTo(t: TestContext, to: (origin: string) => string) {
     'POST /login': () => ({ status: 303, headers: { location: to(app.origin) } }),
   })
   const failed = await signInAt(app.origin)
-  assert.ok(failed instanceof PersonaAuthError, String(failed))
+  assert.ok(failed instanceof SignInFailed, String(failed))
   return { failed, origin: app.origin }
 }
 

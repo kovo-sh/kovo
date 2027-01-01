@@ -60,6 +60,7 @@ import {
   refreshPolicy,
 } from './helpers/auth-origin-policy-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const APP = requireCanonicalOrigin('https://app.nk4.example')
 const API = requireCanonicalOrigin('https://api.nk4.example')
@@ -360,7 +361,7 @@ async function jsonLogin(
     },
   })
   t.after(() => manager.stopAll())
-  const result = await manager.authenticatePersona(storage, projectId, id)
+  const result = succeeded(await manager.authenticatePersona(storage, projectId, id))
   const persona = () => resolveRunPersonas(storage, projectId, [id]).get('principal_a')!
   return { result, headers: () => buildPersonaHeader(persona(), APP) }
 }
@@ -382,7 +383,7 @@ test('a token goes under the scheme the app challenges for, and stays there when
   })
   assert.equal(result.headerType, 'header')
   assert.deepEqual({ ...headers() }, { Authorization: `Token ${OPAQUE}` })
-  await result.refresh!()
+  succeeded(await result.refresh!())
   assert.deepEqual({ ...headers() }, { Authorization: `Token ${current}` })
   assert.notEqual(current, OPAQUE)
 })
@@ -399,7 +400,7 @@ test('a declared token header is replayed, stored and rotated bare in that heade
     },
   )
   assert.deepEqual({ ...headers() }, { 'x-app-token': OPAQUE })
-  await result.refresh!()
+  succeeded(await result.refresh!())
   assert.deepEqual({ ...headers() }, { 'x-app-token': `${OPAQUE}2` })
 })
 
@@ -428,7 +429,7 @@ test('a bearer issued in the Authorization response header is refreshed from tha
     const body = path === '/api/login' ? { refresh_token: 'refresh-1' } : { ok: true }
     return Response.json(body, { headers: { authorization: `Bearer ${issued}` } })
   })
-  await result.refresh!()
+  succeeded(await result.refresh!())
   assert.notEqual(issued, OPAQUE)
   assert.deepEqual({ ...headers() }, { Authorization: `Bearer ${issued}` })
 })
@@ -442,7 +443,10 @@ test('clean twin: a refresh without that header fails closed, whatever its body 
         )
       : Response.json({ access_token: 'Z3n8Wq1Lx6Rv0Tk5Hm2Yp7Jc' }),
   )
-  await assert.rejects(result.refresh!() as Promise<unknown>, /missing access token/)
+  await assert.rejects(
+    result.refresh!().then(succeeded) as Promise<unknown>,
+    /missing access token/,
+  )
   assert.deepEqual({ ...headers() }, { Authorization: `Bearer ${OPAQUE}` })
 })
 
@@ -459,7 +463,7 @@ test('a pasted Cookie header reaches every allowlisted origin and no other', asy
   })
   const manager = new PersonaAuthManager({ fetchImpl: async () => new Response('unused') })
   t.after(() => manager.stopAll())
-  await manager.authenticatePersona(storage, projectId, id)
+  succeeded(await manager.authenticatePersona(storage, projectId, id))
   const persona = resolveRunPersonas(storage, projectId, [id]).get('principal_a')!
   for (const origin of [APP, API])
     assert.equal(buildPersonaHeader(persona, origin)?.Cookie, `sid=${OPAQUE}; theme=dark`, origin)

@@ -8,12 +8,12 @@ import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import { signInErrorResponses } from '../src/server/boundary/auth/login-observation.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { signInRateLimit } from '../src/server/boundary/auth/sign-in-rate-limit.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap } from './helpers/real-sign-in-browser.ts'
 import { formPostIdp, signInFlowApp } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 const cli: any = await import(
@@ -75,7 +75,7 @@ test('a redirect of a control to https of the lab stays named after Kovo went ba
     }),
   })
   const failed = await signInAt(app.origin, { timeoutMs: 8_000 })
-  assert.ok(failed instanceof PersonaAuthError, String(failed))
+  assert.ok(failed instanceof SignInFailed, String(failed))
   assert.match(failed.message, /Kovo pressed 2 of its controls/)
   assert.ok(
     failed.message.includes(`the lab's address ${app.origin} answers only http`),
@@ -96,7 +96,7 @@ test('an app that drops the second opening of its page is no wrong sign-in addre
     },
   })
   const failed = await signInAt(app.origin, { vendorRoutes: idp.routes, provider: 'sso' })
-  assert.ok(failed instanceof PersonaAuthError, String(failed))
+  assert.ok(failed instanceof SignInFailed, String(failed))
   assert.match(failed.message, /^The app closed the connection before it answered GET /)
   assert.equal(failed.observation?.step, 'provider_control')
   const seen = cli.parseSignInObservation(JSON.parse(JSON.stringify(failed.observation)))

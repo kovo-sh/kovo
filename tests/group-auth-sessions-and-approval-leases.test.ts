@@ -61,6 +61,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { expiredAt, PERIODIC, reauthSucceeded } from './helpers/refresh-trigger.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 /** Await an event-driven promise, failing with `message` (instead of hanging) after `ms`. */
 async function raceDeadline<T>(promise: Promise<T>, message: string, ms = 5_000): Promise<T> {
@@ -1080,7 +1081,7 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
       refresh: async () => {
         upstreamCalls += 1
         if (shouldFail) throw new Error('upstream 503')
-        return makeSess(`tok_v${upstreamCalls + 1}`)
+        return ok(makeSess(`tok_v${upstreamCalls + 1}`))
       },
     }, 'run-seq')
 

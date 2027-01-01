@@ -15,13 +15,11 @@ import { after, before, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { personaLoginConfigSchema } from '../src/domain/persona.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import {
-  PersonaAuthError,
-  PersonaRateLimitedError,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
+import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 const EMAIL = 'member@app-a.example'
 const PASSWORD = 'fixture-password-7c1e'
@@ -113,7 +111,7 @@ async function signIn(t: TestContext, routes: Routes, config: Record<string, unk
   })
   const manager = new PersonaAuthManager({ timeoutMs: 2_000 })
   t.after(() => manager.stopAll())
-  const result = await manager.authenticatePersona(storage, projectId, id, t.signal)
+  const result = succeeded(await manager.authenticatePersona(storage, projectId, id, t.signal))
   const session = () => resolveRunPersonas(storage, projectId, [id]).get(handle)?.session
   const cookies = () =>
     Object.fromEntries((session()?.bundle?.cookies ?? []).map(c => [c.name, c.value]))
@@ -200,8 +198,8 @@ test('rfc6749_form sends the RFC 6749 form grant and merges the rotated cookies'
     },
   )
   assert.deepEqual(cookies(), { sid: 'session-cookie-1', old: 'stale-1' })
-  await result.refresh!(t.signal)
-  await result.refresh!(t.signal)
+  succeeded(await result.refresh!(t.signal))
+  succeeded(await result.refresh!(t.signal))
 
   const sent = requests('/auth/refresh')
   assert.equal(sent[0]?.headers['content-type'], 'application/x-www-form-urlencoded')
@@ -228,7 +226,7 @@ test('a refused refresh grant is sent once and never retried in another format',
       },
       { tokenJsonPath: 'access_token', ...(refreshGrantKind ? { refreshGrantKind } : {}) },
     )
-    await assert.rejects(result.refresh!(t.signal), /JSON refresh failed \(400\)/)
+    await assert.rejects(result.refresh!(t.signal).then(succeeded), /JSON refresh failed \(400\)/)
     assert.equal(requests('/auth/refresh').length, 1)
     assert.equal(session()?.value, 'access-token-1-3f9a')
   }
@@ -276,8 +274,8 @@ test('cookie_only renews a cookie session from its path-scoped cookies with no b
   )
   assert.equal(result.headerType, 'cookie')
   assert.equal(result.refreshIntervalSec, 600)
-  await result.refresh!(t.signal)
-  await result.refresh!(t.signal)
+  succeeded(await result.refresh!(t.signal))
+  succeeded(await result.refresh!(t.signal))
 
   const sent = requests('/auth/refresh')
   const sentCookies = sent.map(({ headers }) => (headers.cookie ?? '').split('; ').sort())
@@ -308,7 +306,7 @@ test('cookie_only fails closed when the answer rotates no cookie', async t => {
     { refreshGrantKind: 'cookie_only' },
   )
   const held = cookies()
-  await assert.rejects(result.refresh!(t.signal), /set no session cookie/)
+  await assert.rejects(result.refresh!(t.signal).then(succeeded), /set no session cookie/)
   assert.deepEqual(cookies(), held)
 })
 
@@ -326,9 +324,9 @@ test('a throttled refresh is the typed rate-limit error, with the wait asked for
     },
     { tokenJsonPath: 'access_token', refreshGrantKind: 'rfc6749_form' },
   )
-  await assert.rejects(result.refresh!(t.signal), (err: unknown) => {
-    assert.ok(err instanceof PersonaRateLimitedError)
-    assert.equal(err.code, 'RATE_LIMITED')
+  await assert.rejects(result.refresh!(t.signal).then(succeeded), (err: unknown) => {
+    assert.ok(err instanceof SignInFailed)
+    assert.equal(err.kind, 'rate_limited')
     assert.equal(err.retryAfterSec, 30)
     return true
   })
@@ -346,7 +344,7 @@ test('clean twin: Retry-After on an accepted refresh does not discard the rotate
     },
     { tokenJsonPath: 'access_token' },
   )
-  await result.refresh!(t.signal)
+  succeeded(await result.refresh!(t.signal))
   assert.equal(session()?.value, 'access-token-2-b21c')
 })
 
@@ -360,7 +358,7 @@ test('a redirected refresh fails closed and its target never sees the grant', as
     { tokenJsonPath: 'access_token', refreshGrantKind: 'rfc6749_form' },
   )
   await assert.rejects(
-    result.refresh!(t.signal),
+    result.refresh!(t.signal).then(succeeded),
     (err: unknown) => err instanceof PersonaAuthError && /unexpected 307/.test(err.message),
   )
   assert.equal(requests('/elsewhere').length, 0)

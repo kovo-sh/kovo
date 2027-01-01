@@ -17,10 +17,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { chromium } from 'playwright-core'
-import {
-  PersonaAuthError,
-  PersonaAuthManager,
-} from '../../src/server/boundary/auth/persona-auth.ts'
+import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import { crossSiteSeedCookies } from '../../src/server/boundary/browser/cross-site-browser-session.ts'
@@ -35,6 +32,7 @@ import type {
   PersonaCookieRecord,
   ResolvedPersona,
 } from '../../src/server/boundary/custody/vault.ts'
+import { SignInFailed, succeeded } from '../helpers/sign-in-result.ts'
 
 const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'cookie-custody-pass-7c1d'
@@ -106,33 +104,35 @@ async function signIn(next: SignInAnswer) {
     secret: PASSWORD,
     canaryMarkers: [],
   } as unknown as ResolvedPersona
-  const result = await runSignInPair(
-    manager.deps(),
-    {
-      persona,
-      config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/login` },
-      email: EMAIL,
-      password: PASSWORD,
-      targetOrigin: origin,
-      plaintext: 'local_lab',
-      signIn: {
-        idpOrigins: [],
-        assetOrigins: [],
-        listedOrigins: [],
-        emailCode: { kind: 'none' },
-        vendorRoutes: { kind: 'none' },
-        publicHeaders: [],
-        gateway: { kind: 'none' },
+  const result = succeeded(
+    await runSignInPair(
+      manager.deps(),
+      {
+        persona,
+        config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/login` },
+        email: EMAIL,
+        password: PASSWORD,
+        targetOrigin: origin,
+        plaintext: 'local_lab',
+        signIn: {
+          idpOrigins: [],
+          assetOrigins: [],
+          listedOrigins: [],
+          emailCode: { kind: 'none' },
+          vendorRoutes: { kind: 'none' },
+          publicHeaders: [],
+          gateway: { kind: 'none' },
+        },
+        afterSignIn: CLOSE_AFTER_SIGN_IN,
+        changeTurns: OUTSIDE_SCAN,
+        signal: undefined,
+        tenantId: null,
+        persist: false,
+        peerCredentials: () => new Set(),
       },
-      afterSignIn: CLOSE_AFTER_SIGN_IN,
-      changeTurns: OUTSIDE_SCAN,
-      signal: undefined,
-      tenantId: null,
-      persist: false,
-      peerCredentials: () => new Set(),
-    },
-    { kind: 'no_run' },
-    () => {},
+      { kind: 'no_run' },
+      () => {},
+    ),
   )
   assert.ok(result.session)
   return result.session
@@ -224,7 +224,7 @@ describe('browser sign-in in real Chromium', () => {
     if (chromiumMissing) return t.skip(chromiumMissing)
     await assert.rejects(
       signIn('rejected'),
-      (error: unknown) => error instanceof PersonaAuthError && error.code === 'INVALID_CREDENTIALS',
+      (error: unknown) => error instanceof SignInFailed && error.kind === 'credentials_refused',
     )
   })
 })

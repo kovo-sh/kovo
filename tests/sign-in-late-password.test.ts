@@ -6,11 +6,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { FormChoice } from '../src/server/boundary/auth/sign-in-seen.ts'
 import { ACCOUNT, signInAt, type DriveOptions } from './helpers/form-login-driver.ts'
 import { chromiumGap, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
 import { signInFlowApp, type FlowAnswer, type FlowRoute } from './helpers/sign-in-flow-app.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP = await chromiumGap()
@@ -60,8 +60,8 @@ function assertSignedIn({ ended }: Awaited<ReturnType<typeof signIn>>): void {
 }
 
 function assertNeverAsked({ ended, writes }: Awaited<ReturnType<typeof signIn>>): void {
-  assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-  assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+  assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+  assert.equal(ended.kind, 'not_completed', ended.message)
   assert.match(ended.message, /never asked for its password/)
   assert.equal(ended.observation?.cause.kind, 'no_secret_step')
   assert.deepEqual(writes, [])
@@ -252,7 +252,7 @@ describe('the password field of another form', { concurrency: 4 }, () => {
     const onePage = `<form method="post" action="/enter">${EMAIL}${PASSWORD}<button>Sign in</button></form>`
     for (const body of [onePage, JOIN + onePage]) {
       const { ended, writes } = await signIn(t, body, APP, { passwordField: 'secret' })
-      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+      assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
       assert.match(ended.message, /Declared login passwordField "secret" was not found/)
       assert.deepEqual(writes, [])
     }
@@ -289,7 +289,7 @@ describe('the password field of another form', { concurrency: 4 }, () => {
       { ...APP, 'GET /password': welcome },
       { timeoutMs: 3_000 },
     )
-    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+    assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
     assert.match(ended.message, /never asked for its password/)
     assert.deepEqual(writes, ['POST /start'])
   })
@@ -305,8 +305,8 @@ describe('the password field of another form', { concurrency: 4 }, () => {
     ]) {
       const routes = { ...APP, 'POST /enter': refuse }
       const { ended } = await signIn(t, body, routes, { timeoutMs: 3_000 })
-      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-      assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+      assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+      assert.equal(ended.kind, 'credentials_refused', ended.message)
     }
   })
 })
@@ -389,8 +389,8 @@ describe('a sign-in form beside one that makes an account', { concurrency: 4 }, 
 
   /** The refusal, and the forms it names. */
   function formsOf({ ended }: Awaited<ReturnType<typeof signIn>>): FormChoice {
-    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-    assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+    assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+    assert.equal(ended.kind, 'credentials_refused', ended.message)
     const forms = ended.observation?.forms
     assert.ok(forms, ended.message)
     return forms
@@ -559,8 +559,8 @@ describe('a sign-in form beside one that makes an account', { concurrency: 4 }, 
     const marked = JOIN.replace('type="password"', 'type="password" autocomplete="new-password"')
     for (const body of [OWN, marked + OWN]) {
       const { ended } = await signIn(t, body, { ...APP, 'POST /enter': back }, { timeoutMs: 3_000 })
-      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-      assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+      assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+      assert.equal(ended.kind, 'credentials_refused', ended.message)
       assert.equal(ended.observation?.forms, null)
       assert.doesNotMatch(ended.message, /could be the sign-in/)
     }

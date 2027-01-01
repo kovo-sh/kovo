@@ -42,6 +42,7 @@ import {
 } from './helpers/sign-in-browser-stand-in.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { err } from '../src/server/core/fx/result.ts'
 
 const labCa = await import(
   pathToFileURL(resolve(import.meta.dirname, '../packages/cli/src/lab-ca.mjs')).href
@@ -461,7 +462,8 @@ test('a checkout signs in only to an app in a lab', async t => {
     let signIns = 0
     const authenticatePersona = async () => {
       signIns += 1
-      throw new PersonaAuthError('INVALID_CREDENTIALS', 'this app accepts nobody')
+      const message = 'this app accepts nobody'
+      return err({ kind: 'credentials_refused' as const, message, observation: null })
     }
     const paid = await payPersonaCheckout(store, { authenticatePersona }, { ...ids, path: '/buy' })
     const isLab = origin === LAB

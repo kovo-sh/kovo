@@ -19,6 +19,7 @@ import {
 } from './fixtures/auth-stack-loopback.ts'
 import type { AuthStack } from './fixtures/auth-stack-loopback.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const cases: Array<[string, AuthStack]> = [
   ['NextAuth JSON requires CSRF in the body', { kind: 'nextauth', encoding: 'json' }],
@@ -91,7 +92,9 @@ test(
             ...(stack.kind === 'nextauth' ? { extraBodyFields: { json: true } } : {}),
           },
         })
-        const result = await manager.authenticatePersona(storage, projectId, id, t.signal)
+        const result = succeeded(
+          await manager.authenticatePersona(storage, projectId, id, t.signal),
+        )
         assert.equal(result.headerType, stack.kind === 'dual' ? 'bearer' : 'cookie')
 
         const savedSession = () => resolveRunPersonas(storage, projectId, [id]).get(handle)?.session

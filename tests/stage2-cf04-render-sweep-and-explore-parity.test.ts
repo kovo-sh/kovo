@@ -53,6 +53,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { storeAsPublicProject } from './helpers/legacy-lab-scope.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const RUN_ID = 'run-stage2-cf04'
 const HANDLE = '__KOVO_MINT_cf04__'
@@ -333,7 +334,7 @@ async function jsonSignIn(t: TestContext, labAtSignIn: boolean) {
   const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
   // The project's environment at sign-in time decides the plaintext grant.
   if (!labAtSignIn) storeAsPublicProject(storage, projectId)
-  return await manager.authenticatePersona(storage, projectId, persona.id)
+  return succeeded(await manager.authenticatePersona(storage, projectId, persona.id))
 }
 
 describe('(b) one Secure-cookie rule for sign-in custody and the broker jar on a plain-HTTP lab', () => {

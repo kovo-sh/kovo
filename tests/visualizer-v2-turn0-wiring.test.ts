@@ -35,6 +35,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 import { contextStandIn, standInEvents } from './helpers/sign-in-browser-stand-in.ts'
 import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PASSWORD = 'planted-Passw0rd-7f3a91'
@@ -408,25 +409,27 @@ test('each replay of issued headers records its purpose, and every negative cont
       return new Response(null, { status: signedIn ? 200 : 401 })
     },
   })
-  const proof = await proveSessionHeaders({
-    deps,
-    candidates: {
-      headers: new Map([...Object.entries(live), ['x-build', '7']]),
-      witnesses: [`${ORIGIN}/api/me`],
-      issuedBySignIn: true,
-      issuers: new Set(),
-    },
-    compared: {
-      kind: 'pair',
-      values: new Map([
-        ...[['x-session', `${TOKEN}-1`] as const, ['x-key', 'planted-second-part-1'] as const],
-        ...[['x-user', email] as const, ['x-build', '7'] as const],
-      ]),
-    },
-    ...{ identifier: email, verifyUrl: null, pages: [], cookieFor: () => 'theme=dark' },
-    ...{ scope: { allowlist: [ORIGIN], plaintext: 'local_lab' as const }, signal: undefined },
-    tenantId: null,
-  })
+  const proof = succeeded(
+    await proveSessionHeaders({
+      deps,
+      candidates: {
+        headers: new Map([...Object.entries(live), ['x-build', '7']]),
+        witnesses: [`${ORIGIN}/api/me`],
+        issuedBySignIn: true,
+        issuers: new Set(),
+      },
+      compared: {
+        kind: 'pair',
+        values: new Map([
+          ...[['x-session', `${TOKEN}-1`] as const, ['x-key', 'planted-second-part-1'] as const],
+          ...[['x-user', email] as const, ['x-build', '7'] as const],
+        ]),
+      },
+      ...{ identifier: email, verifyUrl: null, pages: [], cookieFor: () => 'theme=dark' },
+      ...{ scope: { allowlist: [ORIGIN], plaintext: 'local_lab' as const }, signal: undefined },
+      tenantId: null,
+    }),
+  )
   assert.equal(proof.kind, 'proven')
   const sent = log.close()
   assert.deepEqual(

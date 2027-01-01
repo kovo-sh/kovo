@@ -18,7 +18,6 @@ import {
   type SignInAnswer,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import type { SignInTimers } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-surface.ts'
@@ -28,6 +27,7 @@ import { ACCOUNT, SESSION, signInAt } from './helpers/form-login-driver.ts'
 import { inFormField, type FakeField } from './helpers/auth-browser-driver-fake.ts'
 import { cdpSessionStandIn, standInEvents } from './helpers/sign-in-browser-stand-in.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -196,7 +196,7 @@ describe('a sign-in page that posts for its configuration before it shows a form
     signInAt(origin, { timeoutMs, timers, launchBrowser: spaBrowser(origin, options) })
   async function refused(origin: string, options: SpaOptions) {
     const failed = await drive(origin, options, 100)
-    assert.ok(failed instanceof PersonaAuthError, String(failed))
+    assert.ok(failed instanceof SignInFailed, String(failed))
     const { observation } = failed
     assert.ok(observation)
     return { message: failed.message, observation }

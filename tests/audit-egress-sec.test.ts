@@ -76,6 +76,7 @@ import { WsConnectPermits } from '../src/server/boundary/browser/ws-connect-perm
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -949,7 +950,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       },
     })
 
-    await manager.authenticatePersona(storage, projectId, persona.id)
+    succeeded(await manager.authenticatePersona(storage, projectId, persona.id))
     const proxyCfg = seenContextOpts.proxy as { server?: string; username?: string; password?: string } | undefined
     assert.ok(proxyCfg?.server && proxyCfg.username && proxyCfg.password, 'browser login context MUST receive authenticated loopback proxy')
     assert.equal(proxy407Checked, true, 'browser login loopback proxy must reject unauthenticated clients with 407')
