@@ -47,7 +47,12 @@ const scan = async (f: AdvisoryFixture) => {
   return outcomes[0]!.result
 }
 
-for (const loginName of ['zk_login_7', 'zkwiener', 'zk.login@mail.example', 'zk7@lab-7.app-a.example'])
+for (const loginName of [
+  'zk_login_7',
+  'zkwiener',
+  'zk.login@mail.example',
+  'zk7@lab-7.app-a.example',
+])
   test(`a finding that mentions the sign-in name ${loginName} is exported without it`, async t => {
     const f = await runWithLogin(t, loginName, {
       title: `Note read by ${loginName}`,
@@ -59,7 +64,7 @@ for (const loginName of ['zk_login_7', 'zkwiener', 'zk.login@mail.example', 'zk7
     assert.equal(result.status, 'exported', JSON.stringify(result))
     assert.ok(result.status === 'exported')
     for (const file of readdirSync(result.bundleDir)) {
-      const text = readFileSync(join(result.bundleDir, file), 'utf8')
+      const text: string = readFileSync(join(result.bundleDir, file), 'utf8')
       // The start of the name too: a blinded host must not leave the local part of an email behind.
       assert.ok(!text.toLowerCase().includes(loginName.split('@')[0]!), file)
     }
