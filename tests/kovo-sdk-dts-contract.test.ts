@@ -22,6 +22,7 @@ import {
   kovoCrossSiteApi,
   type KovoCrossSiteDeps,
 } from '../src/server/verify/coding-prove/prove-cross-site.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import {
@@ -87,7 +88,7 @@ async function openLoopbackCrossSite() {
     },
     controller.signal,
   )
-  const deps = {
+  const deps: KovoCrossSiteDeps = {
     gate: <T>(op: () => Promise<T>) => op(),
     callScript: () => assert.fail('no script callback is passed'),
     onCounter: undefined,
@@ -95,6 +96,7 @@ async function openLoopbackCrossSite() {
       kind: 'bound',
       open: async () => ({
         kind: 'open',
+        dial: CANONICAL_DIAL,
         origin: server.origin,
         targetOrigin,
         setRoutes: server.setRoutes.bind(server),
@@ -126,7 +128,9 @@ async function openLoopbackCrossSite() {
     emitCounter: () => undefined,
     onOriginOpened: () => undefined,
     onPageOpened: () => undefined,
-  } as unknown as KovoCrossSiteDeps
+    uncoveredOrigins: new Set(),
+    sinkNonce: () => ({ kind: 'unarmed' }),
+  }
   const api = await kovoCrossSiteApi(deps)()
   const get = (path: string) =>
     new Promise<void>((resolve, reject) => {

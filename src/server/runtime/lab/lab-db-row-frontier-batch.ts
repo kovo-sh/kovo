@@ -22,6 +22,8 @@
  * finds it moved as no upkeep is answers `undeclared_grant_moved` (`upkeepStands`).
  * A row referencing the actor born after the first read moves the frame as a mid-bracket grant would, unless it only
  * restates one that read held: an app logging its actors' requests adds one inside the probe (`restatedActorRowsOf`).
+ * A row referencing the actor that meets the rest by the digits of a date kept as text alone is left out of the first
+ * read the same way, on watch (`coincidentActorRowsOf`).
  * Results are merged in located order exactly as the sequential walk did (the first thrown read error
  * or ceiling breach in located order wins), so the rows, links, custody and owner proofs are identical.
  */
@@ -49,12 +51,14 @@ import {
   type ObservedRowTarget,
   type RowFrontierRead,
 } from './lab-db-row-frontier.ts'
-import type {
-  LiveOwnershipProof,
-  LiveOwnershipResolution,
-  OwnedRowTarget,
+import {
+  observeRow,
+  type LiveOwnershipProof,
+  type LiveOwnershipResolution,
+  type OwnedRowTarget,
 } from './lab-db-row-ownership.ts'
 import { restatedActorRowsOf } from './lab-db-actor-activity.ts'
+import { coincidentActorRowsOf } from './lab-db-coincident-actor-rows.ts'
 import { upkeepRowsOf, upkeepStands, type UpkeepRow } from './lab-db-judged-dependents.ts'
 import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
 
@@ -95,11 +99,11 @@ export type Classified = {
   readonly omitted: readonly DbOmittedTable[]
   /** Rows naming the judged row with no FK declared for it that the bracket's first read did not hold (module doc). */
   readonly softLinksBorn: number
-  /** The rows this read left out as upkeep of its judged row (a bracket's first read alone; else none). */
+  /** The rows this read left out on watch: upkeep, and coincident rows of the actor (a bracket's first read; else none). */
   readonly upkeep: readonly UpkeepRow[]
 }
 
-/** A row the bracket's first read left out as upkeep moved as a grant would: this read holds no whole frontier. */
+/** A row the bracket's first read left out moved as a grant would: this read holds no whole frontier. */
 export interface UndeclaredGrantMoved {
   readonly kind: 'undeclared_grant_moved'
   readonly table: string
@@ -278,6 +282,13 @@ function actorRowsOf(focus: ReadFocus, resolution: LiveOwnershipResolution): DbR
   })
 }
 
+/** The located rows as read, each gone one as its bracket last saw it. */
+const locatedRowsOf = (graph: DbSchemaGraph, located: readonly Located[]): DbRowObservation[] =>
+  located.flatMap(({ target, columns, values }) => {
+    if (values === null) return 'lastPresent' in target ? [target.lastPresent] : []
+    return [observeRow(graph.tables.get(target.table)!, target, columns, values, U6)]
+  })
+
 /** The undeclared links a bracket's first read leaves out, by key: upkeep of its judged row (module doc). */
 async function upkeepAtOpening(
   plant: DbPlant,
@@ -354,10 +365,32 @@ export async function classifyLocated(
   const restated =
     opening === null
       ? new Set<string>()
-      : await restatedActorRowsOf(reads, graph, opening.links, held.value, Date.now(), signal)
+      : await restatedActorRowsOf(
+          reads,
+          graph,
+          [...opening.links, ...opening.upkeep.map(u => u.row)],
+          held.value,
+          Date.now(),
+          signal,
+        )
+  const stood = opening === null ? null : new Set(opening.links.map(rowKey))
+  // A row referencing the actor, or the actor itself, is no other row: reaching it reaches the actor.
+  const actorSide = new Set([...actorRows.map(rowKey), ...held.value.map(f => f.key)])
+  const standingSoft = soft.value.filter(f => stood === null || stood.has(f.key)).map(f => f.row)
+  const coincident = coincidentActorRowsOf(
+    graph,
+    focus.kind === 'every_row' ? [] : held.value.filter(f => !joins.has(f.key)),
+    locatedRowsOf(graph, located),
+    [...[...joins.values()].map(j => j.row), ...standingSoft].filter(
+      r => !actorSide.has(rowKey(r)),
+    ),
+    opening === null ? null : new Set(opening.upkeep.map(u => rowKey(u.row))),
+  )
   // A row the walks reached too refers to the judged row or an ancestor of it: always held.
-  for (const { key, row } of held.value)
-    if (joins.has(key) || !restated.has(key)) joins.set(key, joinLink(joins.get(key), row))
+  for (const { key, row } of held.value) {
+    const leftOut = restated.has(key) || coincident.has(key)
+    if (joins.has(key) || !leftOut) joins.set(key, joinLink(joins.get(key), row))
+  }
   const besideRows = [soft.value, held.value] as const
   const upkeep = await upkeepAtOpening(
     reads,
@@ -368,13 +401,12 @@ export async function classifyLocated(
     besideRows,
     signal,
   )
-  const stood = opening === null ? null : new Set(opening.links.map(rowKey))
-  const softRows = new Map(soft.value.map(f => [f.key, f.row] as const))
-  const moved = opening?.upkeep.find(u => !upkeepStands(u, softRows.get(rowKey(u.row))))
+  const now = new Map([...soft.value, ...held.value].map(f => [f.key, f.row] as const))
+  const moved = opening?.upkeep.find(u => !upkeepStands(u, now.get(rowKey(u.row))))
   if (moved !== undefined) return { kind: 'undeclared_grant_moved', table: moved.row.table }
   const bracketRows = new Set(located.map(l => rowKey(l.target)))
   let softLinksBorn = 0
-  for (const { key, row } of soft.value)
+  for (const { key, row } of soft.value.filter(f => !coincident.has(f.key)))
     if (stood === null ? !upkeep.has(key) : stood.has(key))
       joins.set(key, joinLink(joins.get(key), row))
     else if (stood !== null && !joins.has(key) && !bracketRows.has(key)) softLinksBorn += 1
@@ -389,6 +421,6 @@ export async function classifyLocated(
     ownerProofs,
     omitted: canonicalOmitted(omitted),
     softLinksBorn,
-    upkeep: [...upkeep.values()],
+    upkeep: opening === null ? [...upkeep.values(), ...coincident.values()] : [],
   }
 }

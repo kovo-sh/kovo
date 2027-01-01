@@ -77,6 +77,7 @@ export function scenario(
   /** The tests really run, each tree checked out in a directory of its own; only the way to a machine is a stand-in. */
   const runTests = poolTests(
     f.repo,
+    'absence-proof',
     env,
     () => {},
     (args, { cwd }) => {

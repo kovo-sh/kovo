@@ -6,14 +6,12 @@
 import assert from 'node:assert/strict'
 import { elementOf } from './helpers/auth-browser-driver-fake.ts'
 import { test, type TestContext } from 'node:test'
-import type {
-  AuthBrowserLocator,
-  AuthBrowserPage,
-} from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type { AuthBrowserLocator } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import { reachSignInForm } from '../src/server/boundary/auth/sign-in-form-control.ts'
 import { signInByHand } from '../src/server/boundary/auth/sign-in-proof.ts'
+import { locatorStandIn, pageStandIn } from './helpers/sign-in-browser-stand-in.ts'
 
 const APP = 'http://app-a-web:3000'
 const [EMAIL, PASSWORD] = ['#email', '#password']
@@ -73,9 +71,7 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm, windo
       const isField = [EMAIL, PASSWORD, `${EMAIL}, ${PASSWORD}`].includes(selector)
       const isButtons = selector.startsWith(':is(button:enabled')
       const elements = isField && formShown ? [field] : isButtons ? controls.map(control) : []
-      const self: Partial<AuthBrowserLocator> = {
-        first: () => self as AuthBrowserLocator,
-        filter: () => self as AuthBrowserLocator,
+      return locatorStandIn({
         count: async () => elements.length,
         waitFor: async () => (isButtons ? undefined : await form.promise),
         // Nothing lies over a control: the page finds no other element there.
@@ -92,12 +88,15 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm, windo
               form.resolve()
             },
           }),
-      }
-      return self as AuthBrowserLocator
+      })
     }
-    const page = { url: () => `${APP}/`, locator, waitForTimeout: pass, evaluate: async () => ({}) }
     return {
-      page: page as unknown as AuthBrowserPage,
+      page: pageStandIn({
+        ...{ url: () => `${APP}/`, locator, waitForTimeout: pass },
+        evaluate: async (): Promise<any> => ({}),
+        // No control of this page sends a request.
+        on: () => undefined,
+      }),
       context: { storageState: async () => ({ cookies: [], origins: [] }) },
       isApp: (origin: string) => origin === APP,
       activity: {

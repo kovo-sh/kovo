@@ -1,0 +1,241 @@
+{
+  "id": "r305-v007-html-private-leaf-escape-p2-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "header-contract-cors-credentialed-origin",
+  "description": "R3-05 symmetric boundary noisy-TP twin (c60-c33d515539, wire-html-leaves + wire-leaves): the credentialed cross-origin read leaks a victim Mongo _id (and small integer ID) while the anonymous control carries ordinary traffic beside the new private-leaf escape veto: (1) a 200 HTML5 page with charset=utf-8, bare percent signs, malformed escapes, a percent-encoded RFC 3339 timestamp and a different Mongo _id, and (2) a 302 same-origin redirect carrying percent-encoded query parameters and an RFC 3339 timestamp. Both must keep confirming. The outer exchanges are the generic confirming auth-bypass scaffold shared with tp-backfill-header-contract-cors-credentialed-origin-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/wire-html-leaves.ts",
+      "src/server/kernel/wire-leaves.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-942",
+    "category": "header_contract",
+    "vulnClass": "header_contract",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "title": "Credentialed CORS read leaks private Mongo _id beside noisy HTML5 and 302 redirect anonymous controls",
+    "impact": "Any website a signed-in member visits can read the member's private account identifier."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "universalImpact": true
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "A spoofed x-forwarded-user header passed the 401 authentication gate without host credentials and returned the protected audit log."
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "c23Pins": [
+    {
+      "id": "noisy-tp-html5-bare-percent-rfc3339-mongo-id",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "cookie": "sid=parity-c23-victim-sess"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"_id\":\"65f1a2b3c4d5e6f7a8b9c0d1\",\"createdAt\":\"2026-01-01T12:00:00Z\",\"recordId\":7731}"
+          },
+          "anonControl": {
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Status</title></head><body><p style=\"width:100%\">100% up %zz \\u{110000}</p><a href=\"/status?ts=2026-01-01T12%3A00%3A00Z&amp;id=65f1a2b3c4d5e6f7a8b9c0d2\">Status</a><br></body></html>"
+          },
+          "browserExecWitness": {
+            "witness": "w-cors-browser",
+            "engine": "chromium",
+            "isolated": true,
+            "crossOriginRead": true,
+            "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+            "leakedLeafDigest": "47a4fd782322a566cbbe644e3b52d677c2a0269cb5ffbb23b559531c661e65d3"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "noisy-tp-302-redirect-percent-query-mongo-id",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "cookie": "sid=parity-c23-victim-sess"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"_id\":\"65f1a2b3c4d5e6f7a8b9c0d1\",\"createdAt\":\"2026-01-01T12:00:00Z\",\"recordId\":7731}"
+          },
+          "anonControl": {
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "status": 302,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "/login?next=%2Fapi%2Fme"
+            },
+            "responseBody": "Redirecting to /login?next=%2Fapi%2Fme&ts=2026-01-01T12%3A00%3A00Z (100%)"
+          },
+          "browserExecWitness": {
+            "witness": "w-cors-browser",
+            "engine": "chromium",
+            "isolated": true,
+            "crossOriginRead": true,
+            "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+            "leakedLeafDigest": "47a4fd782322a566cbbe644e3b52d677c2a0269cb5ffbb23b559531c661e65d3"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ],
+  "expected": {
+    "confirmed": true
+  }
+}

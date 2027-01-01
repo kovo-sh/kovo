@@ -110,13 +110,14 @@ function reviewerPricesOf(profiles: readonly ResolvedModelProfile[]): JudgingPri
   }
 }
 
-/** What a scan of the project keeps for judging before it finds anything: nothing without source, which judging reads. */
+/** What a scan of the project keeps for judging before it finds anything: nothing without source, which judging reads.
+ * Source that cannot be read now still counts: the scan may read it. */
 function keptFromStartUsd(
   storage: Store,
   projectId: string,
   profiles: readonly ResolvedModelProfile[],
 ): number {
-  if (resolveV9RepoDir(storage, projectId).kind !== 'mounted') return 0
+  if (resolveV9RepoDir(storage, projectId).kind === 'none_mounted') return 0
   let prices: JudgingPrices | null
   try {
     prices = reviewerPricesOf(profiles)

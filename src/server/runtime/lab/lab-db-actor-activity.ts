@@ -41,6 +41,9 @@ function instantOf(t: DbTableSchema, { column, value }: DbCellObservation): numb
   return Date.parse(`${day}T${time}${offset}`)
 }
 
+/** `v` is a date and a time of day as the engines print them, and nothing else. */
+export const isInstantText = (v: string): boolean => INSTANT.test(v)
+
 const hasPassed = (t: DbTableSchema, c: DbCellObservation, nowMs: number): boolean =>
   instantOf(t, c) <= nowMs
 

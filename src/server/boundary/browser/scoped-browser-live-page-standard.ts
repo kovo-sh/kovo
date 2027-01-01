@@ -43,7 +43,7 @@ export interface LivePageStandardPorts {
 }
 
 export function livePageStandard(
-  page: Page,
+  page: Pick<Page, 'title' | 'goBack' | 'goForward' | 'consoleMessages' | 'pageErrors' | 'on'>,
   { guards: g, respond, onNavigate, onDialog }: LivePageStandardPorts,
 ): Pick<
   ScopedLivePage,

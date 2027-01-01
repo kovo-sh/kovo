@@ -386,7 +386,7 @@ export interface BrowserGuardRoute {
 
 /** Structural subset of a Playwright `BrowserContext` used by the guard. */
 export interface BrowserGuardContext {
-  addInitScript?(script: string): Promise<void>
+  addInitScript?(script: string): Promise<unknown>
   route?(pattern: string, handler: (route: BrowserGuardRoute) => Promise<void> | void): Promise<void>
   routeWebSocket?(pattern: string, handler: (ws: BrowserGuardWebSocketRoute) => Promise<void> | void): Promise<void>
 }

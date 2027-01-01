@@ -132,7 +132,10 @@ export interface ProbeSnapshotOptions {
 }
 
 /** In-page snapshot for isolated visits and session steps (postMessage canary, same-site fetch, selector probe). */
-export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSnapshotOptions) {
+export function captureProbeSnapshot(
+  page: Pick<PlaywrightPage, 'evaluate'>,
+  probeOptions: ProbeSnapshotOptions,
+) {
   return page.evaluate(async (opts: ProbeSnapshotOptions) => {
     const probe = (
       window as unknown as {

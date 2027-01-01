@@ -22,6 +22,7 @@ Constants:
 - **Daily rehearsal (`.github/workflows/release-rehearsal.yml`):** runs the release checks on the newest `main` commit green on both `Verify Kovo` and `Candidate Container Smoke`, and publishes nothing. Fix a red rehearsal before the next cut. It does not test whether npm accepts the publish.
 - **Approvers (GitHub accounts):** `wwwillchen`, `wwwillchen-root` or `RyanGroch` for a prerelease; only `wwwillchen` or `wwwillchen-root` for a final or a promotion. Agents never approve either.
 - Images: `ghcr.io/kovo-sh/kovo:<version>` and `ghcr.io/kovo-sh/kovo-worker:<version>`.
+- **Quiet machine:** release scans that need one run on a burst Azure VM; ask `@pino` for it. Never drain or exclude a pool worker for a release, and never ask another room to.
 
 ## Security hygiene (applies to every stage)
 

@@ -302,16 +302,16 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('review lineage: re-review only the delta since a prior BLOCK head'),
   ],
   [
-    'scripts/lib/pool-exec-remote.mts#shipBundleIfNeeded',
-    not('bundle shipping: the remote HEAD as an incremental prerequisite'),
-  ],
-  [
     'scripts/lib/pool-remote-script.mts#buildRemoteJobScript',
     not('bundle shipping: a thin out.bundle when the output descends from base'),
   ],
   [
     'scripts/lib/pool-remote-ship.mts#prepareAndShipBundle',
     not('bundle shipping: which prerequisites / extra refs the node already has'),
+  ],
+  [
+    'scripts/lib/pool-remote-ship.mts#remoteHeadPrerequisite',
+    not('bundle shipping: the remote HEAD as an incremental prerequisite'),
   ],
   [
     'scripts/release-resolve-candidate.sh#<top-level>',

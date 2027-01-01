@@ -34,7 +34,7 @@ import {
   type WireBodyFormat,
   type WireLeaf,
 } from './wire-body-dispatch.ts'
-import { htmlVetoText } from './wire-html-leaves.ts'
+import { htmlPrivateLeafVetoText } from './wire-html-leaves.ts'
 import {
   normalizeWireOrigin,
   type WireHeadersLike,
@@ -489,9 +489,13 @@ export function privateWireLeaves(
   const echoViews = requestEchoViews(auth)
   if (echoViews === null) return { reason: 'request_leaves_truncated', leaves: [] }
   const echo = echoViews.join('\n')
-  // Absence claims match the raw control body, every decoded control leaf and the control's HTML veto text (an escaped /
-  // entity / percent / markup-split form never hides a public copy); auth-side presence tolerates truncation.
-  const anonText = [anonBody, htmlVetoText(anonBody), ...c.leaves.map(l => l.value)].join('\n')
+  // Absence claims match the raw control body, every decoded control leaf and the control's private-leaf veto text (an
+  // escaped / entity / percent / markup-split form never hides a public copy); auth-side presence tolerates truncation.
+  const anonText = [
+    anonBody,
+    htmlPrivateLeafVetoText(anonBody),
+    ...c.leaves.map(l => l.value),
+  ].join('\n')
   const anonPaths = new Set(c.leaves.map(l => l.path))
   const out: WireLeaf[] = []
   for (const l of responseWireLeaves(auth).leaves) {
