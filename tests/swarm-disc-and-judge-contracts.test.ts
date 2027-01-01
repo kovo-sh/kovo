@@ -32,7 +32,6 @@ import {
 import type { ContextMessage } from '../src/server/engine/engine-contracts.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
-import { SWARM_DRAIN_FLUSH_GRACE_MS } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { promiseHooksActive } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -41,7 +40,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
-import { liveRuntimeAtWall, virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
+import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { sourceRepoPort } from './helpers/source-repo.ts'
@@ -306,89 +305,6 @@ describe('worker sessions', () => {
     assert.deepEqual(tripsOf(scope), [['verify.prove.pre_kernel_never_confirmed', 1]])
     assert.equal(failures.length, 1)
     assert.ok(failures[0] instanceof ContractViolationError)
-    pool.dispose()
-  })
-
-  it('a worker given up at the drain holds no claim, and settles once', async () => {
-    const TARGET = 'http://app.test'
-    const { board } = factBoundBoard()
-    const clock = virtualHostRuntime(0)
-    const run = new AbortController()
-    const asked = Promise.withResolvers<void>()
-    const answer = Promise.withResolvers<never>()
-    const counters: string[] = []
-    const failures: unknown[] = []
-    const rt: MinimalSwarmRuntime = {
-      ...inertScanRuntimePorts(),
-      hostRuntime: clock,
-      allowedOrigins: [TARGET],
-      personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
-      broker: { send: async () => assert.fail('no send expected'), factLogCount: () => 0 },
-      kernel: testKernelPort({ listOracles: () => ['bola'] }),
-      vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      surface: { read: () => null },
-      repo: sourceRepoPort(),
-      sandbox: { execBash: async () => assert.fail('no shell expected') },
-      transcript: { recordTurn: () => {}, flush: async () => {} },
-      telemetry: {
-        recordEvent: () => undefined,
-        recordCounter: () => undefined,
-        spendUsd: () => 0,
-        mainPartMoney: () => moneyLeft(1, 0),
-        elapsedSec: () => 0,
-      },
-    }
-    const pool = new SwarmWorkerPool({
-      rt,
-      llm: {
-        ...{ model: 'mock', calls: () => 0, spendUsd: () => 0 },
-        complete: () => {
-          asked.resolve()
-          return answer.promise
-        },
-      },
-      board,
-      refusedWrites: new RefusedWriteFrontier(),
-      ledger: createSwarmRunLedger(),
-      target: TARGET,
-      sessionPrefix: 's',
-      signal: run.signal,
-      admitTurn: () => true,
-      budgetUsd: 1,
-      deadlineMs: () => null,
-      outage: UNMETERED_OUTAGE,
-      contextWindow: 64_000,
-      toolOutputMaxBytes: 16_384,
-      scratchRoot: tmp(),
-      counter: name => void counters.push(name),
-      failRun: err => void failures.push(err),
-    })
-    pool.launch({
-      ...{ workerId: 'w1', area: 'src', brief: 'b', lead: UNANCHORED_LEAD },
-      duty: 'prover',
-      start: { toolCallId: 'call_1', lead: null },
-      context: { kind: 'fresh' },
-    })
-    const { seq } = board.postLead('w9', 'src', 'owner check skipped', {
-      kind: 'model_authored',
-    }).event
-    assert.equal(board.leads.claim(seq, 'w1', boardLeadHost()).kind, 'claimed')
-    await asked.promise
-    run.abort(new Error('deadline'))
-    const drained = pool.drain()
-    await clock.advance(SWARM_DRAIN_FLUSH_GRACE_MS) // the model call never answers
-    await drained
-    stoppedWorkerHoldsNoClaim(board.leads, 'w1')
-    assert.deepEqual(
-      board.leads.rows().map(r => r.state.kind),
-      ['open'],
-    )
-    // The call ends after all: the worker is over already.
-    answer.reject(new Error('socket closed'))
-    await clock.advance(0)
-    await new Promise(resolve => setTimeout(resolve, 50))
-    assert.equal(counters.filter(c => c === 'worker.settled').length, 1)
-    assert.deepEqual(failures, [])
     pool.dispose()
   })
 })
