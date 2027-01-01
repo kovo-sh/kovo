@@ -33,9 +33,12 @@ test('kovo scan finds the lab record lab boot wrote for the repo containing the 
 
 test('the waiting sign-in reason ends the URL before the next sentence', () => {
   const url = 'https://openrouter.ai/auth?callback_url=x&key_label=Kovo'
-  const { reason } = waitingResult(url, false)
-  assert.ok(reason.includes(`${url} `))
-  assert.match(reason, /[.)]$/)
+  const ctx = { env: {}, homedir: '/nonexistent', platform: 'linux' }
+  for (const way of ['callback', 'code']) {
+    const { reason } = waitingResult(ctx, { url, way }, false)
+    assert.ok(reason.includes(`${url} `))
+    assert.match(reason, /[.)]$/)
+  }
 })
 
 test('kovo --version names the Node it runs on', () => {

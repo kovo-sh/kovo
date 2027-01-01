@@ -151,6 +151,19 @@ test('a code when no sign-in waits, or its process is gone: the answer says so a
   assert.deepEqual(h.openRouter.seen.sent, [])
 })
 
+test('after the key step was skipped a code brings the key all the same', async t => {
+  const h = agentOverSsh(t)
+  await h.agent('--app-current', '--skip-model-key')
+  const asked = await h.agent('--model-key')
+  assert.equal(asked.data.next.command, 'kovo setup --json --model-key')
+  const wrong = await h.agent('--signin-code', 'never-given-out')
+  assert.match(wrong.data.message, /rejected the sign-in code/)
+  const code = h.openRouter.approve(wrong.data.signInUrl)
+  const done = await h.agent('--signin-code', code)
+  assert.equal(done.data.complete, true, done.stdout)
+  assert.deepEqual([h.saved, done.data.skipped], [[KEY], []])
+})
+
 test('a code comes through while another setup is at work, and two with the same code use it once', async t => {
   const h = agentOverSsh(t)
   const code = h.openRouter.approve((await h.agent('--app-current')).data.signInUrl)
