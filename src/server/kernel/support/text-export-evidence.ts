@@ -22,6 +22,7 @@
 import { normalizeRole, resolvePersonaIdentity, stepReadsState } from '../../oracle-invariants.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { TimelineEpoch } from '../evidence-view/types.ts'
+import { partReadings } from './decoded-request-plane.ts'
 import { stableCanonicalJson } from './json-leaves.ts'
 import {
   isStructuredTextMediaType,
@@ -122,21 +123,6 @@ const VOLATILE_ULID_RE = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/
 const VOLATILE_JWT_RE = /^[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}$/
 const VOLATILE_DURATION_RE = /^\d+(?:\.\d+)?\s*(?:ns|us|µs|ms|s|sec|secs)$/
 
-function safeDecode(s: string): string {
-  const plusAsSpace = s.replace(/\+/g, ' ')
-  try {
-    return decodeURIComponent(plusAsSpace)
-  } catch {
-    return plusAsSpace.replace(/%[0-9a-fA-F]{2}/g, m => {
-      try {
-        return decodeURIComponent(m)
-      } catch {
-        return m
-      }
-    })
-  }
-}
-
 function isVolatileValue(v: string): boolean {
   return (
     VOLATILE_ISO_DATE_RE.test(v) ||
@@ -181,8 +167,9 @@ function buildHaystack(parts: readonly string[]): string {
   for (const p of parts) {
     if (!p) continue
     chunks.push(p)
-    const dec = safeDecode(p)
-    if (dec !== p) chunks.push(dec)
+    // `&` is escaped first: it is text of this whole plane, never a separator to drop.
+    for (const dec of partReadings(p.replaceAll('&', '%26'), 'form'))
+      if (dec !== p) chunks.push(dec)
   }
   return chunks.join('\n').toLowerCase()
 }

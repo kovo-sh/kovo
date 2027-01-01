@@ -14,6 +14,7 @@ import { echoedCredit, requestCredit } from './credit-reading.ts'
 import { hostBefore, refIn, reqJsonOf, reqPlane, sealHost } from './transcript-host-view.ts'
 import { controlIdempotencyKeyOf, formBodyNamesId } from './batch-control-binding.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from './host-order.ts'
+import { partReadings } from './decoded-request-plane.ts'
 import { queryValues } from './resource-identity.ts'
 import { foldStatus, outcomeIsClientRejection, type TypedOutcome } from './typed-outcome.ts'
 import {
@@ -59,7 +60,6 @@ import {
   type OptStr,
   hasOwn,
   entryUrl,
-  tryDec,
 } from './hydrate-1.ts'
 import {
   deriveDualActorFromTranscript,
@@ -897,17 +897,10 @@ function pushJsonStringLiterals(raw: string, out: unknown[]): void {
 }
 function pushLooseKvPairs(raw: string, sep: string, out: unknown[]): void {
   for (const seg of raw.split(sep)) {
-    if (!seg) continue
     const eq = seg.indexOf('=')
-    if (eq < 0) {
-      const dec = tryDec(seg.replaceAll('+', ' ')).trim()
-      if (dec) out.push(dec)
-      continue
-    }
-    const k = tryDec(seg.slice(0, eq).replaceAll('+', ' ')).trim()
-    const v = tryDec(seg.slice(eq + 1).replaceAll('+', ' ')).trim()
-    if (k) out.push(k)
-    if (v) out.push(v)
+    for (const part of eq < 0 ? [seg] : [seg.slice(0, eq), seg.slice(eq + 1)])
+      for (const r of partReadings(part.replaceAll('+', ' '), 'literal'))
+        if (r.trim()) out.push(r.trim())
   }
 }
 /**
@@ -979,6 +972,7 @@ export function collectReflectedRequestTokens(
 ): Set<string> {
   const out = new Set<string>(),
     seen = new Set<object>(),
+    seenDecoded = new Set<string>(),
     stack: unknown[] = [...reqs]
   const addStr = (raw: string): void => {
     const s = normLow(raw)
@@ -998,8 +992,11 @@ export function collectReflectedRequestTokens(
       }
     }
     if (raw.includes('%')) {
-      const dec = tryDec(raw)
-      if (dec !== raw && dec.length < raw.length) stack.push(dec)
+      for (const dec of partReadings(raw.replaceAll('&', '%26'), 'literal'))
+        if (dec.length < raw.length && !seenDecoded.has(dec)) {
+          seenDecoded.add(dec)
+          stack.push(dec)
+        }
     }
     for (let i = 0; (i = s.indexOf('[', i)) >= 0;) {
       const j = s.indexOf(']', i + 1)
@@ -1046,7 +1043,7 @@ export function collectReflectedRequestTokens(
           if (k.trim()) addStr(k)
           if (v.trim()) addStr(v)
         }
-    if (hash && !hash.includes('=')) addStr(tryDec(hash))
+    if (hash && !hash.includes('=')) stack.push(...partReadings(hash, 'literal'))
   }
   while (stack.length) {
     const node = stack.pop()

@@ -24,6 +24,7 @@ import {
   type CustodyArm,
   type CustodyOf,
 } from './session-custody.ts'
+import { partReadings } from './decoded-request-plane.ts'
 import { evaluateOriginParity } from './v8-family-evidence.ts'
 
 type HEntry = HydratableEntry
@@ -41,6 +42,7 @@ export const ownEntries = (v: unknown): [string, unknown][] =>
   isObj(v) ? Object.entries(v).filter(([k]) => !PROTO_KEY_RE.test(k)) : []
 export const ownVal = (obj: Record<string, unknown>, k: string): unknown =>
   hasOwnSafe(obj, k) ? obj[k] : undefined
+/** Strict (a broken escape keeps the whole raw text): for a match that credits; a veto reads {@link targetReadings}. */
 export const tryDecodeSeg = (s: string): string => {
   if (!s.includes('%')) return s
   try {
@@ -54,6 +56,24 @@ export const splitPq = (raw: string | null | undefined): [string, string] => {
   const t = (raw ?? '').split('#', 1)[0]!,
     q = t.indexOf('?')
   return q < 0 ? [t, ''] : [t.slice(0, q), t.slice(q + 1)]
+}
+/**
+ * Every reading a server may give a target's path segments (whole, and without `;matrix` params) and query values: for
+ * a veto that must find a value the request sent, never for a match that credits.
+ */
+export function targetReadings(target: string): string[] {
+  const [p, q] = splitPq(target)
+  return [
+    ...p
+      .split('/')
+      .flatMap(s => [s, ...partReadings(s, 'literal')])
+      .flatMap(r => [r, r.split(';', 1)[0]!]),
+    ...new URLSearchParams(q).values(),
+    ...q.split('&').flatMap(pair => {
+      const eq = pair.indexOf('=')
+      return eq < 0 ? [] : partReadings(pair.slice(eq + 1), 'form')
+    }),
+  ].filter(r => r.trim() !== '')
 }
 export const stepPq = (e: HEntry): string => e.step.pathAndQuery ?? e.step.route ?? ''
 export const uwords = (s: string): ReadonlySet<string> =>

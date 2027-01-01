@@ -44,7 +44,6 @@ import {
   isReadEx,
   isCtrlArm,
   rawActor,
-  decSeg,
   isNum,
 } from './composite-terminal-1.ts'
 import {
@@ -90,6 +89,7 @@ import {
   type TranscriptView,
   requestBodyText,
 } from './composite-terminal-2.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 
 /** Authoritative terminal control-target binding primitive (R4-H-5). */
 export function matchesBoundTerminalControl(
@@ -639,7 +639,7 @@ const hasWrittenFieldDelta = (bl: Entry, rb: Entry, f: Fields): boolean =>
   })
 /**
  * BH84: the request carries any written value (case-insensitive): as text in the decoded args or raw body, or as an
- * exact token of a header value (credentials included) or, when `withPath`, of the decoded path.
+ * exact token of a header value (credentials included) or, when `withPath`, of the path in every decoded reading.
  */
 const requestCarries = (
   view: TranscriptView,
@@ -650,7 +650,7 @@ const requestCarries = (
   const txt = tl(JSON.stringify(decodeEntryRequest(w).args) + (requestBodyText(view, w) ?? '')),
     toks = [
       ...Object.values(w.step.requestHeaders ?? {}),
-      withPath ? decSeg(rawPath(w).split('?', 1)[0]!) : '',
+      ...(withPath ? partReadings(rawPath(w).split('?', 1)[0]!, 'literal') : []),
     ].flatMap(v => tl(v).split(/[\s/;=,&]/))
   return xs.some(x => txt.includes(tl(x)) || toks.includes(tl(x)))
 }

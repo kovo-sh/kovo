@@ -42,6 +42,7 @@ import {
   type ClockArm,
 } from '../support/host-order.ts'
 import { actorOfEntry as actorOf } from '../support/hydrate-1.ts'
+import { partReadings, type UrlencodedPlusReading } from '../support/decoded-request-plane.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import { hasVaultScrubbedRequestPlane } from '../../host-fact-log.ts'
 import {
@@ -131,14 +132,6 @@ function splitPathQuery(raw: string | undefined): { path: string; query: string 
     : { path: noHash, query: '' }
 }
 
-function safeDecode(raw: string, plusAsSpace = false): string {
-  try {
-    return decodeURIComponent(plusAsSpace ? raw.replace(/\+/g, ' ') : raw)
-  } catch {
-    return raw
-  }
-}
-
 function forEachKv(
   raw: string,
   sep: RegExp,
@@ -194,17 +187,16 @@ function hasQueryCredential(e: HostTranscriptEntry): boolean {
   const { query } = splitPathQuery(entryPath(e))
   return (
     Boolean(query) &&
-    forEachKv(query, /[&?]/, rawK => isCredQueryKey(safeDecode(rawK.trim()).trim()))
+    forEachKv(query, /[&?]/, rawK =>
+      partReadings(rawK.trim(), 'literal').some(k => isCredQueryKey(k.trim())),
+    )
   )
 }
 
 function hasUrlHighEntropyCredential(e: HostTranscriptEntry): boolean {
   const { path, query } = splitPathQuery(entryPath(e))
   for (const seg of path.split('/')) {
-    if (
-      seg &&
-      (isHighEntropyCredentialValue(seg, 10) || isHighEntropyCredentialValue(safeDecode(seg), 10))
-    )
+    if ([seg, ...partReadings(seg, 'literal')].some(r => isHighEntropyCredentialValue(r, 10)))
       return true
   }
   return (
@@ -213,8 +205,7 @@ function hasUrlHighEntropyCredential(e: HostTranscriptEntry): boolean {
       Boolean(
         hasEq &&
         rawV &&
-        (isHighEntropyCredentialValue(rawV, 12) ||
-          isHighEntropyCredentialValue(safeDecode(rawV, true), 12)),
+        [rawV, ...partReadings(rawV, 'form')].some(r => isHighEntropyCredentialValue(r, 12)),
       ),
     )
   )
@@ -297,11 +288,11 @@ function carriesCustodyCredential(e: HostTranscriptEntry): boolean {
   )
 }
 
-/** Percent-decodes each `&` piece on its own, so one malformed escape cannot keep a sibling piece encoded. */
+/** Every reading of each `&` piece on its own, so one malformed escape cannot keep a sibling piece encoded. */
 const decodeEachPiece = (raw: string): string =>
   raw
     .split('&')
-    .map(p => safeDecode(p, true))
+    .flatMap(p => partReadings(p, 'form'))
     .join('\n')
 
 /** A vault/broker-issued value anywhere in the request: the host scrub fact or a `[redacted:...]` placeholder in any plane. */
@@ -530,9 +521,10 @@ function hasRequestBodyCredential(rawBody: string): boolean {
   return forEachKv(trimmed, /[&\r\n]+/, (rk, rv, hasEq) => {
     const seg = rk.trim()
     if (!hasEq) return Boolean(seg && isHighEntropyCredentialValue(seg, 12))
-    const k = safeDecode(seg, true).trim(),
-      v = safeDecode(rv.trim(), true).trim()
-    return isCredQueryKey(k) || Boolean(v && isHighEntropyCredentialValue(v, 12))
+    return (
+      partReadings(seg, 'form').some(k => isCredQueryKey(k.trim())) ||
+      partReadings(rv.trim(), 'form').some(v => isHighEntropyCredentialValue(v, 12))
+    )
   })
 }
 
@@ -592,18 +584,14 @@ function collectUnauthRequestPrefixHashes(
       prefixHashes.add(sha256Prefix12(stripped))
     }
   }
-  const addPair = (s: string, plus = false): void => {
-    if (!s) return
-    addRaw(s)
-    const d = safeDecode(s, plus)
-    if (d !== s) addRaw(d)
-  }
+  const addPair = (s: string, plus: UrlencodedPlusReading): void =>
+    new Set([s, ...partReadings(s, plus)]).forEach(addRaw)
   const { path, query } = splitPathQuery(entryPath(entry))
-  for (const seg of path.split('/')) addPair(seg)
+  for (const seg of path.split('/')) addPair(seg, 'literal')
   if (query)
     forEachKv(query, /[&?]/, (rk, rv) => {
-      addPair(rk, true)
-      addPair(rv, true)
+      addPair(rk, 'form')
+      addPair(rv, 'form')
     })
   const walk = (node: unknown, depth: number): void => {
     if (overflow || node == null) return
@@ -634,8 +622,8 @@ function collectUnauthRequestPrefixHashes(
     addRaw(rb)
     forEachKv(rb, /[&\r\n]+/, (rk, rv, hasEq) => {
       if (hasEq) {
-        addPair(rk.trim(), true)
-        addPair(rv.trim(), true)
+        addPair(rk.trim(), 'form')
+        addPair(rv.trim(), 'form')
       } else addRaw(rk.trim())
     })
   }
