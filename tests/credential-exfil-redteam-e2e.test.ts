@@ -241,7 +241,6 @@ function seedStore(t: test.TestContext, origin: string) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'app-a',
-      environment: 'local-lab',
       seeds: [origin],
     }),
   )

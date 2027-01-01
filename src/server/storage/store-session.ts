@@ -38,8 +38,6 @@ export {
 export type {
   AgentScriptProofRecord,
   AppendTenantAuditLogInput,
-  ApprovalLeaseRow,
-  ApprovalRequest,
   Assignment,
   BenchmarkRunRow,
   BoardMemberRow,
@@ -107,7 +105,6 @@ export {
 export {
   assessmentAssignments,
   dataDirectory,
-  evidenceTitle,
   inconclusiveReasons,
   inventoryTitle,
   normalizeFactKind,
@@ -130,7 +127,7 @@ export {
 } from './store-session-files.ts'
 
 /** Local SQLite schema stamp (`PRAGMA user_version`), independent of Drizzle migrations. */
-export const STORE_SCHEMA_VERSION = 21
+export const STORE_SCHEMA_VERSION = 22
 
 /**
  * Thrown when opening a SQLite database whose `PRAGMA user_version` is newer than the highest
@@ -611,7 +608,6 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         'replay_specs',
         'facts',
         'broker_exchanges',
-        'approval_requests',
         'evidence',
         'endpoint_params',
         'api_dependencies',
@@ -623,7 +619,6 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         'board_members',
         'resource_samples',
         'second_order_canaries',
-        'approval_leases',
         'patch_proposals',
         'findings',
         'coverage_entries',

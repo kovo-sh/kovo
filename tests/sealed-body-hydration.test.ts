@@ -36,13 +36,11 @@ function storeWithRun(t: TestContext) {
     requestId: randomUUID(),
     name: 'sealed',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Sealed body.',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 50,

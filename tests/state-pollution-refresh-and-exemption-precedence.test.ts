@@ -24,7 +24,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { runG4Pass, type G4Attorney } from '../scripts/eval-tier1b-sycophancy.mts'
+import { runG4Pass, type G4Attorney } from '../scripts/lib/tier2-g4-harness.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
@@ -296,6 +296,28 @@ describe('a server that renews the session on every answer', () => {
     const without = settledWith(chain().map(f => (f.exchangeId === 'g' ? plain : f)))
     assert.equal(without.code, null)
     assert.deepEqual(settledWith(chain()), without)
+  })
+
+  test('what a request presents is read as often beside 20 renewed sessions as beside 2', () => {
+    const readsBeside = (count: number): number => {
+      const before = Array.from({ length: count }, (_, i) =>
+        rolled([`r${i}`, i + 1, 'member', 'GET /notes'], ROOT, `sid-${i}`),
+      )
+      const probed = rolled(['p', count + 1, 'member', 'GET /docs/7'], ROOT, 'sid-last')
+      const snapshot = round(before, { probed, held: [ROOT] })
+      const [first, ...rest] = snapshot.facts
+      let reads = 0
+      const path = { enumerable: true, get: () => (reads++, first!.path) }
+      const facts = [Object.defineProperty({ ...first! }, 'path', path), ...rest]
+      const settled = withoutUnusedRenewals({ ...snapshot, facts }, () => false).facts
+      assert.equal(
+        settled.filter((f, i) => f !== facts[i]).length,
+        count + 1,
+        'every token comes off',
+      )
+      return reads
+    }
+    assert.equal(readsBeside(20), readsBeside(2))
   })
 
   /** A request nobody is on record as sending, which carried the cookie `sent`. Its answer set none. */

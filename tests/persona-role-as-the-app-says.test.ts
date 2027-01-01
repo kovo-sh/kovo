@@ -64,7 +64,7 @@ async function personaTest(
   const storage = new Store(dir)
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'App A', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'App A', seeds: [origin] },
   })
   for (const [handle, { tenant, privilege }] of Object.entries(accounts))
     createProjectPersona(storage, {

@@ -63,8 +63,8 @@ test('a refresh for no run takes every active run’s scope; a refresh for one r
   const { store, startRun, inputs } = setup(t)
   const older = startRun(1_000)
   const newer = startRun(2_000)
-  store.setRouteDenylist(store.setEnvironmentMode(store.run(older), 'prod_readonly'), ['/billing'])
-  store.setRouteDenylist(store.setEnvironmentMode(store.run(newer), 'staging_isolated'), ['/admin'])
+  // The older run may change nothing; only the newer one is Tier 3.
+  store.updateRun(newer, { capabilityTier: 3 })
   const authOrigins = (id: string, origins: string[]) =>
     store.db.update(runs).set({ authOrigins: origins }).where(eq(runs.id, id)).run()
   authOrigins(older, ['https://idp-a.example'])
@@ -74,11 +74,9 @@ test('a refresh for no run takes every active run’s scope; a refresh for one r
   assert.equal(all.mode, 'prod_readonly')
   assert.deepEqual([...all.targetOrigins], [APP])
   assert.deepEqual([...all.authOrigins!].sort(), ['https://idp-a.example', 'https://idp-b.example'])
-  assert.deepEqual([...all.routeDenylist!].sort(), ['/admin', '/billing'])
 
   const { scopePolicy: own } = inputs(newer)
   assert.equal(own.runId, newer)
   assert.equal(own.mode, 'staging_isolated')
   assert.deepEqual([...own.authOrigins!], ['https://idp-b.example'])
-  assert.deepEqual([...own.routeDenylist!], ['/admin'])
 })

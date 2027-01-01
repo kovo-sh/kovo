@@ -20,14 +20,11 @@ test('a repeated suggestion never flips third-party, for suggested, operator-add
     requestId: randomUUID(),
     name: 'Reconcile',
     seeds: [SEED],
-    environment: 'public',
-    includeSubdomains: false,
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Assess the acme example app',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 5,
     budgetRequests: 0,
@@ -41,19 +38,12 @@ test('a repeated suggestion never flips third-party, for suggested, operator-add
     assert.ok(row, `expected project asset ${origin}`)
     return row
   }
-  const aliased = {
-    zone: 'acme.example',
-    recordTypes: ['CNAME' as const],
-    externalAliases: ['t.vendor.example'],
-  }
-
   const suggested = 'https://cdn.acme.example'
   assert.equal(
     store.suggestCandidateHost(store.run(runId), suggested, 'worker guess', false).added,
     true,
   )
   store.suggestCandidateHost(store.run(runId), suggested, 'worker guess', true)
-  store.suggestCandidateHost(store.run(runId), suggested, 'worker guess', true, aliased)
   assert.equal(assetOf(suggested).thirdParty, false)
   assert.equal(store.run(runId).candidates.find(c => c.origin === suggested)?.thirdParty, false)
 
@@ -65,7 +55,7 @@ test('a repeated suggestion never flips third-party, for suggested, operator-add
     source: 'Operator inventory',
     thirdParty: false,
   })
-  store.suggestCandidateHost(store.run(runId), manual, 'worker guess', true, aliased)
+  store.suggestCandidateHost(store.run(runId), manual, 'worker guess', true)
   assert.equal(assetOf(manual).thirdParty, false)
   assert.ok(
     store.project(projectId).defaultScope.includes(manual),

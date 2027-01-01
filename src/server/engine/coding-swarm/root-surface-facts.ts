@@ -25,7 +25,10 @@ import { isTracedRow } from './board-frontier.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import {
+  formatConfirmedFootholdsLine,
   formatPolicySealedFootholdsLine,
+  formatUnsentOpWithGuard,
+  guardNoteOf,
   probedUnservedOf,
   unsentNamesOf,
 } from './root-open-work-lines.ts'
@@ -64,7 +67,7 @@ export interface RootFrontier {
    * `GET /a (answered=ada:403 untested=anonymous,bob)`.
    */
   readonly probedUnservedOps: readonly string[]
-  /** Every operation an answered page's `<form>` submits to that no request reached (`MethodSiblings.unsentForms`). */
+  /** Every operation an answered page's `<form>` submits to that no request reached (`MethodSiblings.unsentForms`), with its guard note. */
   readonly unsentForms: readonly string[]
   /** Every method an `Allow` header declared that no request used on that path (`MethodSiblings.unsentAllowed`). */
   readonly unsentAllowed: readonly string[]
@@ -157,6 +160,7 @@ export function rootFooterFactsOf(
     uncollectedReports: host.uncollectedReports(),
     provesRun: host.provesRun(),
     confirmed: host.confirmed(),
+    confirmedFootholds: formatConfirmedFootholdsLine(board.leads.confirmations),
     policySealedFootholds: formatPolicySealedFootholdsLine(board.leads.sealedFootholds),
     transportErrorUnresolved: host.unresolvedTransportErrorProves(),
     rejectSplit: host.proveRejects().split,
@@ -197,6 +201,20 @@ function unprovedNonAuthzOf({
   )
 }
 
+/** Each form operation no request reached, with the guard note of the source route it names. */
+function unsentFormNamesOf({
+  unsentForms,
+  unsentMutating,
+}: RouteLedgerTally['siblings']): string[] {
+  const notes = new Map(
+    unsentMutating.map(w => [`${w.origin} ${w.op}`, guardNoteOf(w.guardNotes)] as const),
+  )
+  return unsentNamesOf(unsentForms).map((name, i) => {
+    const { origin, op } = unsentForms[i]!
+    return formatUnsentOpWithGuard(name, notes.get(`${origin} ${op}`) ?? null)
+  })
+}
+
 /** The named lists of one surface tally, unclipped. */
 export function rootFrontierOf({
   open,
@@ -221,7 +239,7 @@ export function rootFrontierOf({
     probedUnservedOps: [...probedUnservedOf(probedUnserved)].map(
       ([name, facts]) => `${name} (${facts})`,
     ),
-    unsentForms: unsentNamesOf(siblings.unsentForms),
+    unsentForms: unsentFormNamesOf(siblings),
     unsentAllowed: unsentNamesOf(
       siblings.unsentAllowed.flatMap(({ origin, path, methods }) =>
         methods.map(method => ({ op: `${method} ${path}`, origin })),

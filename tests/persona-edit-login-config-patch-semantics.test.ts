@@ -32,7 +32,6 @@ function openStore(t: test.TestContext): { store: Store; projectId: string } {
     requestId: randomUUID(),
     name: 'Persona edit patch',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   return { store, projectId }
 }

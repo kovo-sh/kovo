@@ -18,8 +18,6 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
         requestId: randomUUID(),
         name: 'Manual Add Project',
         seeds: ['https://app.gamma.example'],
-        environment: 'public',
-        includeSubdomains: false,
       })
       const firstParty = store.addProjectAsset({
         requestId: randomUUID(),
@@ -27,7 +25,6 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
         origin: 'https://academy.gamma.example',
         source: 'Manual entry',
         thirdParty: false,
-        includeSubdomains: false,
       })
       assert.equal(firstParty.approvedInDefaultScope, true)
       const thirdParty = store.addProjectAsset({
@@ -36,7 +33,6 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
         origin: 'https://cdn.vendor.example',
         source: 'Manual entry',
         thirdParty: true,
-        includeSubdomains: false,
       })
       assert.equal(thirdParty.approvedInDefaultScope, false)
       // Re-adding the same first-party host is idempotent (no duplicate scope entry).
@@ -46,7 +42,6 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
         origin: 'https://academy.gamma.example',
         source: 'Manual entry',
         thirdParty: false,
-        includeSubdomains: false,
       })
       assert.deepEqual(store.project(proj.id).defaultScope, [
         'https://app.gamma.example',
@@ -70,15 +65,11 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
         requestId: randomUUID(),
         name: 'Bulk Project A',
         seeds: ['https://app.alpha.example'],
-        environment: 'public',
-        includeSubdomains: false,
       })
       const projB = store.createProject({
         requestId: randomUUID(),
         name: 'Bulk Project B',
         seeds: ['https://app.beta.example'],
-        environment: 'public',
-        includeSubdomains: false,
       })
 
       // Discovered (not operator-added) hosts land via `saveCandidate` and start under Needs approval;
@@ -89,7 +80,6 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
           origin: `https://svc-${i}.alpha.example`,
           source: 'phase0_subdomain_discovery',
           thirdParty: i > 18,
-          includeSubdomains: false,
         })
         addedIdsA.push(res.id)
       }
@@ -104,7 +94,6 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
         origin: 'https://secret.beta.example',
         source: 'Manual entry',
         thirdParty: false,
-        includeSubdomains: false,
       })
 
       // 1. Bulk approve 20 hosts + 1 foreign ID in a single transaction
@@ -114,7 +103,6 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
         projectId: projA.id,
         assetIds: [...addedIdsA, foreignAssetB.id, 'non-existent-id'],
         approveInDefaultScope: true,
-        includeSubdomains: true,
       })
       assert.equal(approved.updatedCount, 20)
       assert.deepEqual(approved.ignoredIds.sort(), [foreignAssetB.id, 'non-existent-id'].sort())
@@ -126,20 +114,8 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
         projectId: projA.id,
         assetIds: [...addedIdsA, foreignAssetB.id, 'non-existent-id'],
         approveInDefaultScope: true,
-        includeSubdomains: true,
       })
       assert.deepEqual(approvedReplay, approved)
-
-      // Verify third-party assets did NOT get includeSubdomains=true while first-party assets did
-      const detailA = store.projectDetail(projA.id)
-      const firstPartyEnabled = detailA.assets.filter(
-        a => addedIdsA.includes(a.id) && !a.thirdParty && a.includeSubdomains,
-      )
-      const thirdPartyEnabled = detailA.assets.filter(
-        a => addedIdsA.includes(a.id) && a.thirdParty && a.includeSubdomains,
-      )
-      assert.equal(firstPartyEnabled.length, 18)
-      assert.equal(thirdPartyEnabled.length, 0)
 
       // Verify Project B was completely untouched
       // (secret.beta was approved at manual add time — Inventory → Add host auto-approves first-party

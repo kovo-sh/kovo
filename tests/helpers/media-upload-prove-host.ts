@@ -211,7 +211,17 @@ function persona({ id, tenant, role }: Seat, origin: string): ResolvedPersona {
   } as ResolvedPersona
 }
 
+/** The signed-in persona of a request (`null`: anonymous) and whether it is a member of workspace `w1`. */
+export function senderOf(req: IncomingMessage) {
+  const session = String(req.headers['x-session'] ?? '')
+  const actor = IDS.find(id => PERSONAS[id].token === session) ?? null
+  return { actor, isMember: actor !== null && PERSONAS[actor].workspace === 'w1' }
+}
+
 let fixtures = 0
+/** A fresh lab database file. */
+export const newLabFile = (): string => join(dir, `lab-${++fixtures}.sqlite`)
+
 /** The real prove host over the loopback media library and its real SQLite lab file. */
 export async function mediaUploadProveHost(
   t: TestContext,
@@ -220,9 +230,26 @@ export async function mediaUploadProveHost(
   setting: MediaUploadSetting = { roster: 'two_tenants', folderReply: 'created' },
 ) {
   const seats: readonly Seat[] = ROSTERS[setting.roster]
-  const file = join(dir, `lab-${++fixtures}.sqlite`)
+  const file = newLabFile()
   seedDb(file)
   const handler = app(file, variant, reply, setting.folderReply)
+  return loopbackProveHost(t, { file, handler, seats, isRolledBack: variant === 'rolled_back' })
+}
+
+/** A loopback app over one SQLite lab file. */
+export interface LoopbackApp {
+  readonly file: string
+  readonly handler: (req: IncomingMessage, res: ServerResponse, body: Buffer) => void
+  readonly seats: readonly Seat[]
+  readonly isRolledBack: boolean
+}
+export const TWO_TENANTS: readonly Seat[] = ROSTERS.two_tenants
+
+/** The real prove host over any loopback app and its real SQLite lab file. */
+export async function loopbackProveHost(
+  t: TestContext,
+  { file, handler, seats, isRolledBack }: LoopbackApp,
+) {
   const listener = await listenDisposable(t, (req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
@@ -243,7 +270,7 @@ export async function mediaUploadProveHost(
     ...lab,
     captureScope: async signal => {
       const read = await lab.captureScope(signal)
-      if (variant === 'rolled_back' && ++reads % 7 === 6) {
+      if (isRolledBack && ++reads % 7 === 6) {
         const db = new DatabaseSync(file)
         db.exec('DELETE FROM media WHERE id = (SELECT max(id) FROM media WHERE uploader IS NULL)')
         db.close()
@@ -273,7 +300,7 @@ export async function mediaUploadProveHost(
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     dbSnapshots,
-    runId: `run-p27-ku3-${variant}`,
+    runId: `run-p27-ku3-${fixtures}`,
     targetOrigin: origin,
     onCounter: (name: string, delta = 1) =>
       void counters.set(name, (counters.get(name) ?? 0) + delta),

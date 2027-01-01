@@ -139,10 +139,10 @@ async function seedMainWorkspace(dataDir: string): Promise<SeedIds> {
   const { createProjectPersona } = await import('../../src/server/boundary/custody/vault.ts')
   const s = new Store(dataDir)
   const mk = (name: string, seeds: string[]) =>
-    s.createProject({ requestId: randomUUID(), name, seeds, environment: 'public', includeSubdomains: false } as never)
+    s.createProject({ requestId: randomUUID(), name, seeds })
   const mkRun = (projectId: string, goal: string) =>
     s.createRun({
-      requestId: randomUUID(), projectId, goal, sourceMode: 'public', capabilityTier: 1, budgetUsd: 25,
+      requestId: randomUUID(), projectId, goal, capabilityTier: 1, budgetUsd: 25,
       budgetRequests: 0, maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 4,
     } as never)
   try {
@@ -186,7 +186,7 @@ async function seedMainWorkspace(dataDir: string): Promise<SeedIds> {
       status: 'stopped', phase: 'investigation', spentUsd: 0.5, spentRequests: 10,
       turnsUsed: 3, createdAt: now - 30_000,
     })
-    const addAsset = db.prepare('INSERT INTO project_assets (id, project_id, origin, source, third_party, include_subdomains) VALUES (?, ?, ?, ?, 0, 0)')
+    const addAsset = db.prepare('INSERT INTO project_assets (id, project_id, origin, source, third_party) VALUES (?, ?, ?, ?, 0)')
     db.exec('BEGIN')
     addAsset.run(randomUUID(), workbench.id, 'https://extra-31.dyad.sh', 'Manual entry')
     for (let i = 1; i <= 12; i += 1) addAsset.run(randomUUID(), zeroSeeds.id, `https://zero-${i}.example.com`, 'DNS export')
@@ -787,7 +787,7 @@ function defineSuite(): void {
 
         // Forced server failure: the error renders in the sticky footer, in view, and takes focus (A-057).
         await page.route('**/_serverFn/**', async route => {
-          if (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('sourceMode')) {
+          if (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('capabilityTier')) {
             await route.fulfill({ status: 500, contentType: 'text/plain', body: 'Simulated run creation failure' })
             return
           }

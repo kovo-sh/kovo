@@ -57,7 +57,6 @@ export function refresherInputsStore(t: TestContext) {
     requestId: randomUUID(),
     name: 'Refresher inputs',
     seeds: [APP],
-    environment: 'public',
   })
   const { id: personaId } = registerBrowserSessionPersonaFromAction(store, {
     requestId: randomUUID(),

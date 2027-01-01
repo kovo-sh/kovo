@@ -76,7 +76,6 @@ function vaultPersonas(
     requestId: randomUUID(),
     name: 'Declared static principal',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const ids = Object.entries(files).map(([handle, body]) => {
     const parsed = loadPersonaFile(personaFile(dir, handle, body), [origin], true)

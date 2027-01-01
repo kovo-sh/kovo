@@ -26,7 +26,6 @@ function setup(t: test.TestContext) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'app-a',
-      environment: 'public',
       seeds: ['https://app-a.example.test'],
     }),
   )

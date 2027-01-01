@@ -62,7 +62,7 @@ export async function checkRunGate(t: TestContext): Promise<void> {
 
   arrived.splice(0)
   assert.equal((await ask('anonymous', '/notes', 'POST')).status, 200)
-  run.stored.store.updateRun(run.run.id, { environmentMode: 'prod_readonly' })
-  await assert.rejects(ask('anonymous', '/notes', 'POST'), /readonly_environment/)
+  run.stored.store.updateRun(run.run.id, { capabilityTier: 2 })
+  await assert.rejects(ask('anonymous', '/notes', 'POST'), /approval required/i)
   assert.deepEqual(arrived, ['POST /notes'])
 }

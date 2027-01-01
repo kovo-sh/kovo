@@ -19,8 +19,9 @@ import { CliError } from './util.mjs'
  * @typedef {{ listSavedModels: typeof listSavedModels, listSavedKeys: typeof listSavedKeys, enableModel: typeof enableModel,
  *   moveModel: typeof moveModel }} ModelPorts
  * @typedef {Pick<ModelPorts, 'listSavedModels' | 'listSavedKeys'>} KeyPorts
- * @typedef {{ providerId: string, state: 'unreadable' | 'rejected' | 'no_credit', said: string }} KeyFault what the server says of a key,
- *   as it names it: `unreadable`: the server has lost it; `said`: the sentence for the user, never with a part of the key
+ * @typedef {{ providerId: string, state: 'unreadable' | 'rejected' | 'no_credit', at: number | undefined, said: string }} KeyFault what the
+ *   server says of a key, as it names it: `unreadable`: the server has lost it; `at`: when the provider refused the call; `said`: the
+ *   sentence for the user, never with a part of the key
  * @typedef {{ kind: 'none' } | { kind: 'some' | 'all', lost: KeyFault[], models: { id: string, isGone: boolean }[] }} LostKeys the keys in
  *   use that give no answers until there is another. `some`: another model that is switched on still works; `models`: those that do not;
  *   `isGone`: the server has lost its key
@@ -35,15 +36,16 @@ export const listSavedKeys = (ctx, conn) => rpcCall(ctx, conn, 'listProviders', 
 /** @param {object} ctx @param {any} conn @param {string} profileId @param {boolean} enabled @returns {Promise<unknown>} */
 export const enableModel = (ctx, conn, profileId, enabled) => rpcCall(ctx, conn, 'toggleModelProfile', { profileId, enabled })
 
+/** A model as the server has it, for a call about it: switched on, and with the key that is there. @param {SavedModel} saved */
+export function asSaved({ id, providerId, name, model, priority, contextWindow, maxTokens, thinkingLevel, roleAffinity }) {
+  return { id, providerId, name, model, priority, contextWindow, maxTokens, thinkingLevel, roleAffinity, enabled: true }
+}
+
 /**
  * Switch `saved` on in another region, with the key it has. The server makes a test call there first; it knows the price.
  * @param {object} ctx @param {any} conn @param {SavedModel} saved @param {ModelPlace['region']} region @returns {Promise<unknown>}
  */
-export function moveModel(ctx, conn, saved, region) {
-  const { id, providerId, name, model, priority, contextWindow, maxTokens, thinkingLevel, roleAffinity } = saved
-  const kept = { id, providerId, name, model, priority, contextWindow, maxTokens, thinkingLevel, roleAffinity }
-  return rpcCall(ctx, conn, 'saveModel', { ...kept, region, enabled: true })
-}
+export const moveModel = (ctx, conn, saved, region) => rpcCall(ctx, conn, 'saveModel', { ...asSaved(saved), region })
 
 /** @param {any} ctx @param {string} home @param {Pick<ModelPorts, 'listSavedModels'>} deps @returns {Promise<SavedModel[]>} */
 export async function savedModels(ctx, home, deps) {
@@ -54,9 +56,9 @@ export async function savedModels(ctx, home, deps) {
 /** @param {unknown} providers what {@link listSavedKeys} gives @returns {KeyFault[]} */
 const faultsOf = providers => (Array.isArray(providers) ? providers : [])
   .filter(({ keyHealth }) => typeof keyHealth?.error === 'string')
-  .map(({ id, name, keyHealth: { state, error } }) => {
+  .map(({ id, name, keyHealth: { state, error, at } }) => {
     const did = state === 'unreadable' ? '' : " refused Kovo's last call to the AI model"
-    return { providerId: id, state, said: `${redactText(name)}${did}: ${redactText(error)}` }
+    return { providerId: id, state, at, said: `${redactText(name)}${did}: ${redactText(error)}` }
   })
 
 /** The server has lost it. @param {KeyFault} fault */
@@ -87,6 +89,17 @@ async function keysInUse(ctx, conn, deps) {
   /** @type {SavedModel[]} */
   const used = Array.isArray(models) ? models.filter(model => model?.enabled === true) : []
   return { used, faults: faultsOf(providers).filter(({ providerId }) => used.some(model => model.providerId === providerId)) }
+}
+
+/**
+ * The model `id` and what is wrong with its key; null: it is not switched on, nothing is wrong, or the server does not say.
+ * @param {any} ctx @param {any} conn @param {unknown} id @param {KeyPorts} deps
+ */
+export async function faultOfModel(ctx, conn, id, deps) {
+  const { used, faults } = await keysInUse(ctx, conn, deps)
+  const model = used.find(one => one.id === id)
+  const fault = faults.find(({ providerId }) => providerId === model?.providerId)
+  return model === undefined || fault === undefined ? null : { model, fault }
 }
 
 /** @param {any} ctx @param {any} conn @param {KeyPorts} deps @returns {Promise<LostKeys>} `none` also when the server does not say */

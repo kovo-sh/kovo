@@ -140,34 +140,6 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(exchangeId, run.id, origin, 'GET', '/api/items', '{}', '{}', '{"ok":true}')
 
-  store.db.insert(tables.approvalRequests).values({
-    id: randomUUID(),
-    runId: run.id,
-    assignmentId,
-    scopeRevision: 1,
-    origin,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    rationale: 'Verify write path',
-    requestPreview: 'POST /api/items',
-    status: 'denied',
-    expiresAt: now + 60_000,
-    createdAt: now,
-  }).run()
-
-  store.db.insert(tables.approvalLeases).values({
-    id: randomUUID(),
-    runId: run.id,
-    scopeRevision: 1,
-    origin,
-    method: 'POST',
-    routePattern: '/api/items',
-    status: 'revoked',
-    createdBy: 'operator',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
   const evidenceId = randomUUID()
   store.db.insert(tables.evidence).values({
     id: evidenceId,
@@ -473,8 +445,6 @@ test('deleteRun cascades every SQLite run table, cleans disk files, and preserve
     requestId: randomUUID(),
     name: 'Acme Web',
     seeds: ['https://app.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const target = seedFullRunGraph(store, dir, project.id, 'https://app.example.com')
   const sibling = seedFullRunGraph(store, dir, project.id, 'https://app.example.com')
@@ -494,8 +464,7 @@ test('deleteRun cascades every SQLite run table, cleans disk files, and preserve
   // Every run-scoped table must have 0 rows for target.runId
   const runTables = [
     'runs', 'assignments', 'facts', 'graph_edges', 'threat_models',
-    'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'approval_requests',
-    'approval_leases', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
+    'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
     'evidence', 'findings', 'patch_proposals', 'reports',
     'messages', 'events', 'endpoints', 'endpoint_params', 'api_dependencies',
     'second_order_canaries', 'board_members', 'board_messages',
@@ -531,15 +500,11 @@ test('deleteProject cascades runs, specs, personas, 0600 credentials, and repo c
     requestId: randomUUID(),
     name: 'Project Alpha',
     seeds: ['https://alpha.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const projectB = store.createProject({
     requestId: randomUUID(),
     name: 'Project Beta',
     seeds: ['https://beta.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
 
   // Seed Project A: 2 runs, spec, persona + minted session file, repo cache dir
@@ -619,8 +584,6 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     requestId: randomUUID(),
     name: 'Active Target',
     seeds: ['https://active.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const run = store.createRun(newRun.parse({
     requestId: randomUUID(),

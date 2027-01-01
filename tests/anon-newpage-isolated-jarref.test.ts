@@ -251,7 +251,6 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
       const grant = realGrant(t, {
         environment: 'public',
         origins: [ORIGIN],
-        environmentMode: 'staging_isolated',
       }).grant
       await assert.rejects(
         openIsolatedLivePage(host, req, grant, controller.signal),

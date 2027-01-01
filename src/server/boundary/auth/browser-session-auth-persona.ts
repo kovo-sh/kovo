@@ -4,7 +4,7 @@
  * persist its login metadata (`verifyOrigin`, `verifyPath`, approved `idpOrigins`). Every origin is validated
  * for the project environment and admitted through the project scope before it is stored.
  */
-import { supportOriginForEnvironment } from '../../../domain.ts'
+import { supportOriginForProject } from '../../../domain.ts'
 import type { PersonaLoginConfig, PersonaPrivilege } from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -22,16 +22,15 @@ import { getCaptureEscrowStore } from './browser-session-auth-escrow.ts'
 import type { CaptureEscrowStore } from './browser-session-auth-escrow.ts'
 
 function validateBrowserPersonaOrigins(
-  environment: 'public' | 'local-lab',
+  project: { readonly seeds: readonly string[] },
   origins: readonly string[],
 ): string[] {
-  const validator = supportOriginForEnvironment(environment)
+  const validator = supportOriginForProject(project)
   return origins.map(origin => {
     const parsed = validator.safeParse(origin)
     if (!parsed.success) {
       throw new Error(
-        parsed.error.issues[0]?.message ??
-          `Origin "${origin}" is not allowed for this ${environment} project.`,
+        parsed.error.issues[0]?.message ?? `Origin "${origin}" is not allowed for this project.`,
       )
     }
     return parsed.data
@@ -71,7 +70,7 @@ function persistBrowserSessionLoginMeta(
   const currentCfg = (row.loginConfig ?? {}) as BrowserSessionLoginConfig
   if (!isBrowserSessionConfig(currentCfg)) return
 
-  const validator = supportOriginForEnvironment(project.environment)
+  const validator = supportOriginForProject(project)
   const nextCfg: Record<string, unknown> = {
     ...currentCfg,
     adapter: 'browser_session',
@@ -85,7 +84,7 @@ function persistBrowserSessionLoginMeta(
       if (!parsed.success) {
         throw new Error(
           parsed.error.issues[0]?.message ??
-            `verifyOrigin "${meta.verifyOrigin}" is not allowed for this ${project.environment} project.`,
+            `verifyOrigin "${meta.verifyOrigin}" is not allowed for this project.`,
         )
       }
       nextCfg.verifyOrigin = parsed.data
@@ -99,7 +98,7 @@ function persistBrowserSessionLoginMeta(
       const validated = [
         ...new Set(
           validateBrowserPersonaOrigins(
-            project.environment,
+            project,
             meta.idpOrigins.filter(o => typeof o === 'string' && o.trim().length > 0),
           ),
         ),
@@ -145,7 +144,7 @@ export function registerBrowserSessionPersonaFromAction(
   const originAllowlist = custodyVault.assertOriginsWithinProjectScope(
     db,
     data.projectId,
-    validateBrowserPersonaOrigins(project.environment, data.originAllowlist),
+    validateBrowserPersonaOrigins(project, data.originAllowlist),
   )
   const redeemed = data.captureToken
     ? escrow.redeemWithMetadata(data.captureToken, data.projectId)
@@ -170,7 +169,7 @@ export function registerBrowserSessionPersonaFromAction(
     observedHeaders: data.observedHeaders,
     verifyPath: effectiveVerifyPath,
     refreshUrl: data.refreshUrl,
-    idpOrigins: validateBrowserPersonaOrigins(project.environment, effectiveIdpOrigins ?? []),
+    idpOrigins: validateBrowserPersonaOrigins(project, effectiveIdpOrigins ?? []),
     refreshIntervalSec: data.refreshIntervalSec,
     canaryMarkers: data.canaryMarkers,
   })
@@ -221,7 +220,7 @@ export function updateBrowserSessionPersonaFromAction(
   const originAllowlist = custodyVault.assertOriginsWithinProjectScope(
     db,
     data.projectId,
-    validateBrowserPersonaOrigins(project.environment, data.originAllowlist),
+    validateBrowserPersonaOrigins(project, data.originAllowlist),
   )
   const priorMeta = readExistingBrowserSessionMeta(db, data.projectId, data.personaId)
   const redeemed = data.captureToken
@@ -251,7 +250,7 @@ export function updateBrowserSessionPersonaFromAction(
     refreshUrl: data.refreshUrl,
     ...(effectiveIdpOrigins !== undefined
       ? {
-          idpOrigins: validateBrowserPersonaOrigins(project.environment, effectiveIdpOrigins ?? []),
+          idpOrigins: validateBrowserPersonaOrigins(project, effectiveIdpOrigins ?? []),
         }
       : {}),
     refreshIntervalSec: data.refreshIntervalSec,

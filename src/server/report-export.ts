@@ -320,7 +320,7 @@ function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsVie
     '',
     body.goal,
     '',
-    reportEvidenceSource(run.sourceMode, body.selectedChecks, body.capabilityTier),
+    reportEvidenceSource(body.selectedChecks, body.capabilityTier),
     `Testing mode: ${capabilityTierLabel(body.capabilityTier)}`,
     `Scope revision ${body.scopeRevision} · Goal revision ${body.goalRevision}`,
     ...(plan ? [plan] : []),

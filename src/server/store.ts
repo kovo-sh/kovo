@@ -24,6 +24,7 @@ import { projectDetailWithRollups, workspaceSummaryWithRollups } from './storage
 import { BoundaryRowsRepository } from './storage/repos/boundary-rows.ts'
 import { ModelProfilesRepository } from './storage/repos/model-profiles.ts'
 import { ModelProvidersRepository } from './storage/repos/model-providers.ts'
+import { sweepPublicProjectFiles } from './storage/store-facade-migrations-mvp-cleanup.ts'
 import { sweepRetiredModelCredentials } from './storage/store-facade-migrations-providers.ts'
 import { TeamAuthRepository } from './storage/repos/team-auth.ts'
 import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.ts'
@@ -86,8 +87,6 @@ export {
   verificationClassForFinding,
   type AgentScriptProofRecord,
   type AppendTenantAuditLogInput,
-  type ApprovalLeaseRow,
-  type ApprovalRequest,
   type Assignment,
   type BenchmarkRunRow,
   type BoardMemberRow,
@@ -371,6 +370,8 @@ export class Store {
         listProjectPersonas: projectId => listStoredProjectPersonas(this, projectId),
         busyDeadlineMs: options.busyDeadlineMs,
       })
+      // v22 post-commit half: remove the files of the public projects that the committed migration deleted.
+      if (!this.readOnly) sweepPublicProjectFiles(this.session)
       this.projectsRepo = new ProjectsRepository(this.session)
       this.findingsRepo = new FindingsRepository(this.session)
       this.runsRepo = new RunsRepository(this.session, this.projectsRepo, this.findingsRepo)
@@ -493,9 +494,6 @@ export class Store {
   deleteLabContainer(...args: Parameters<RunsRepository['deleteLabContainer']>) { return this.runsRepo.deleteLabContainer(...args) }
   listOrphanedLabContainers() { return this.runsRepo.listOrphanedLabContainers() }
   scopePolicy(...args: Parameters<RunsRepository['scopePolicy']>) { return this.runsRepo.scopePolicy(...args) }
-  hasExplicitEnvironmentMode(...args: Parameters<RunsRepository['hasExplicitEnvironmentMode']>) { return this.runsRepo.hasExplicitEnvironmentMode(...args) }
-  setEnvironmentMode(...args: Parameters<RunsRepository['setEnvironmentMode']>) { return this.runsRepo.setEnvironmentMode(...args) }
-  setRouteDenylist(...args: Parameters<RunsRepository['setRouteDenylist']>) { return this.runsRepo.setRouteDenylist(...args) }
   setOriginRole(...args: Parameters<RunsRepository['setOriginRole']>) { return this.runsRepo.setOriginRole(...args) }
   boardMember(...args: Parameters<RunsRepository['boardMember']>) { return this.runsRepo.boardMember(...args) }
   listBoardMembers(...args: Parameters<RunsRepository['listBoardMembers']>) { return this.runsRepo.listBoardMembers(...args) }
@@ -531,21 +529,8 @@ export class Store {
   listChainSteps(...args: Parameters<RunsRepository['listChainSteps']>) { return this.runsRepo.listChainSteps(...args) }
   addChainStep(...args: Parameters<RunsRepository['addChainStep']>) { return this.runsRepo.addChainStep(...args) }
   sendStep(...args: Parameters<RunsRepository['sendStep']>) { return this.runsRepo.sendStep(...args) }
-  createApprovalRequest(...args: Parameters<RunsRepository['createApprovalRequest']>) { return this.runsRepo.createApprovalRequest(...args) }
   recordAutoApprovalDecision(...args: Parameters<RunsRepository['recordAutoApprovalDecision']>) { return this.runsRepo.recordAutoApprovalDecision(...args) }
-  getApprovalRequest(...args: Parameters<RunsRepository['getApprovalRequest']>) { return this.runsRepo.getApprovalRequest(...args) }
-  listApprovalRequests(...args: Parameters<RunsRepository['listApprovalRequests']>) { return this.runsRepo.listApprovalRequests(...args) }
-  grantApprovalLease(...args: Parameters<RunsRepository['grantApprovalLease']>) { return this.runsRepo.grantApprovalLease(...args) }
-  listApprovalLeases(...args: Parameters<RunsRepository['listApprovalLeases']>) { return this.runsRepo.listApprovalLeases(...args) }
-  revokeApprovalLease(...args: Parameters<RunsRepository['revokeApprovalLease']>) { return this.runsRepo.revokeApprovalLease(...args) }
-  extendApprovalLease(...args: Parameters<RunsRepository['extendApprovalLease']>) { return this.runsRepo.extendApprovalLease(...args) }
-  leaseAuthorizes(...args: Parameters<RunsRepository['leaseAuthorizes']>) { return this.runsRepo.leaseAuthorizes(...args) }
-  approvalLeaseAuthorizer(...args: Parameters<RunsRepository['approvalLeaseAuthorizer']>) { return this.runsRepo.approvalLeaseAuthorizer(...args) }
-  parkedWorkerCount(...args: Parameters<RunsRepository['parkedWorkerCount']>) { return this.runsRepo.parkedWorkerCount(...args) }
-  decideApproval(...args: Parameters<RunsRepository['decideApproval']>) { return this.runsRepo.decideApproval(...args) }
   setApprovalPolicy(...args: Parameters<RunsRepository['setApprovalPolicy']>) { return this.runsRepo.setApprovalPolicy(...args) }
-  approveSimilarEndpoint(...args: Parameters<RunsRepository['approveSimilarEndpoint']>) { return this.runsRepo.approveSimilarEndpoint(...args) }
-  approveAllPending(...args: Parameters<RunsRepository['approveAllPending']>) { return this.runsRepo.approveAllPending(...args) }
   reserveLlmSpend(...args: Parameters<RunsRepository['reserveLlmSpend']>) { return this.runsRepo.reserveLlmSpend(...args) }
   recordLlmSpend(...args: Parameters<RunsRepository['recordLlmSpend']>) { return this.runsRepo.recordLlmSpend(...args) }
   checkBudgetExceeded(...args: Parameters<RunsRepository['checkBudgetExceeded']>) { return this.runsRepo.checkBudgetExceeded(...args) }

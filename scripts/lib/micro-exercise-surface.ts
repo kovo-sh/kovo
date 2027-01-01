@@ -4,6 +4,7 @@
  */
 import type { RunCellResult } from '../../src/server/app/run-cell.ts'
 import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
+import { claimNamesOf } from '../../src/server/core/coverage/surface-ledger-types.ts'
 import { sealsAccess } from '../../src/server/engine/coding-swarm/access-settlement.ts'
 import type { SiblingPersona } from '../../src/server/engine/coding-swarm/method-sibling-frontier.ts'
 import { RunSurfaceAdapter } from '../../src/server/engine/coding-swarm/seam-surface-adapter.ts'
@@ -19,12 +20,16 @@ import type { MicroAttemptEvent } from './micro-exercise-scorecard.ts'
 
 const sealedEffectsOf = ({ operations }: RestorableSurface): SealedEffect[] =>
   operations.flatMap(o =>
-    o.proofs
-      .filter(p => p.verdict.kind === 'policy_sealed' && sealsAccess(p))
-      .map(p => ({
-        operation: o.identity.operation.key,
-        oracles: [...new Set([p.oracle, ...(p.sealedClaims ?? [])])],
-      })),
+    o.proofs.flatMap(({ oracle, verdict }) =>
+      verdict.kind === 'policy_sealed' && sealsAccess(verdict.sealed)
+        ? [
+            {
+              operation: o.identity.operation.key,
+              oracles: [...new Set([oracle, ...claimNamesOf(verdict.sealed)])],
+            },
+          ]
+        : [],
+    ),
   )
 
 /** The prove rounds that ran, split as the run's own round ledger splits them. */

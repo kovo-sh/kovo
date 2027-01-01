@@ -17,6 +17,8 @@ export interface SpawnResult {
   readonly status: number | null
   readonly stdout?: unknown
   readonly stderr?: unknown
+  /** The session itself exited 0, but its commits could not be put on the branch: why, and the ref that keeps them. */
+  readonly pullBackFault?: string
 }
 /**
  * Sourced by remote Claude sessions on a pool node (kovo-dispatch buildJobCommand shares it). A shell word expanded on
@@ -129,7 +131,37 @@ interface SessionJob {
 type RemoteSession = { readonly fellBack: string } | { readonly result: SpawnResult }
 
 /**
- * Fast-forward agents/<stream> (checked out in the local worktree) onto the pulled-back sha; null = done. The run's own
+ * Put the local worktree on the job's branch; null = it is. A resume detaches the worktree for its remote run, and the
+ * re-attach can be refused. A detached one is only moved when that loses nothing: no edits, and a HEAD the branch holds.
+ */
+function attachWorktree(job: SessionJob, port: RemoteSessionPort): string | null {
+  const git = (...args: string[]) => port.git(job.localWorktree, args)
+  const ref = `refs/heads/${job.branch}`
+  const on = git('symbolic-ref', '-q', 'HEAD')
+  if (outOf(on) === ref) return null
+  const notOn = `worktree ${job.localWorktree} is not on ${job.branch}`
+  // Exit 1 is git's answer for a detached HEAD; another branch or a fault is left alone.
+  if (on.kind !== 'exited' || on.code !== 1) return notOn
+  const status = git('status', '--porcelain')
+  if (status.kind !== 'exited' || status.code !== 0) return `${notOn}: git status failed`
+  if (status.stdout.trim()) return `${notOn}: detached with uncommitted edits`
+  const held = git('merge-base', '--is-ancestor', 'HEAD', ref)
+  if (held.kind !== 'exited' || held.code !== 0)
+    return `${notOn}: detached at a commit the branch does not hold`
+  const co = git('checkout', '-q', job.branch)
+  return co.kind === 'exited' && co.code === 0 ? null : `${notOn}: git checkout: ${whyOf(co)}`
+}
+
+/** What a failed git run said on stderr, without its hints (git ends a refusal with a bare `Aborting`), or its fault. */
+const whyOf = (r: GitRun): string => {
+  if (r.kind !== 'exited') return r.detail
+  const lines = r.stderr.split('\n').map(l => l.trim())
+  return lines.filter(l => l && !l.startsWith('hint:')).join(' | ') || `exit ${r.code}`
+}
+
+/**
+ * Fast-forward agents/<stream> (checked out in the local worktree) onto the pulled-back sha; null = done, also when the
+ * branch already holds that sha. The run's own
  * scratch ref is removed only while it still points at the fetched `sha` (compare-and-swap): a moved ref or a faulted
  * delete keeps it and logs one line, and a failed fast-forward keeps it as the recovery ref the error names.
  */
@@ -139,13 +171,14 @@ function fastForwardPulled(
   scratch: string,
   port: RemoteSessionPort,
 ): string | null {
-  const on = port.git(job.localWorktree, ['symbolic-ref', '-q', 'HEAD'])
-  if (outOf(on) !== `refs/heads/${job.branch}`)
-    return `worktree ${job.localWorktree} is not on ${job.branch} (kept on ${scratch})`
-  const ff = port.git(job.localWorktree, ['merge', '--ff-only', '--quiet', sha])
-  if (ff.kind !== 'exited' || ff.code !== 0) {
-    const why = ff.kind === 'exited' ? ff.stderr.trim().split('\n').pop() : ff.detail
-    return `git merge --ff-only ${sha.slice(0, 12)}: ${why} (kept on ${scratch})`
+  const ref = `refs/heads/${job.branch}`
+  const has = port.git(port.repoRoot, ['merge-base', '--is-ancestor', sha, ref])
+  if (has.kind !== 'exited' || has.code !== 0) {
+    const off = attachWorktree(job, port)
+    if (off !== null) return `${off} (kept on ${scratch})`
+    const ff = port.git(job.localWorktree, ['merge', '--ff-only', '--quiet', sha])
+    if (ff.kind !== 'exited' || ff.code !== 0)
+      return `git merge --ff-only ${sha.slice(0, 12)}: ${whyOf(ff)} (kept on ${scratch})`
   }
   const del = casDeleteBranch(args => port.git(port.repoRoot, args), scratch, sha)
   if (del.kind === 'moved')
@@ -204,5 +237,7 @@ export function runRemoteSession(
   const session = remoteSessionResult(r)
   if (ffError === null) return { result: session }
   const stderr = `${text(session.stderr)}\npull-back: ${ffError}`
-  return { result: { status: 1, stdout: session.stdout, stderr } }
+  const failed = { status: 1, stdout: session.stdout, stderr }
+  // Only a clean session is a pull-back failure; one that failed by itself stays a failed session.
+  return { result: session.status === 0 ? { ...failed, pullBackFault: ffError } : failed }
 }

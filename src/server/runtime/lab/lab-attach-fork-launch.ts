@@ -19,6 +19,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import type { ForkOriginBase } from './lab-fork-origin.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { mapResult } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { waitForHealthCheck } from '../../lab-proxy.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
@@ -27,6 +29,7 @@ import {
   createLabVolumeClone,
   labVolumeCloneLabels,
 } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
@@ -311,7 +314,7 @@ export async function createForkCloneVolume(
   input: { readonly runId: string; readonly into: LabPrimaryVolume },
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
-): Promise<string[]> {
+): Promise<Result<string[], VolumeCloneFault>> {
   const { docker, supervisor } = io
   const { runId, into } = input
   const labels = labVolumeCloneLabels(runId, {
@@ -320,8 +323,8 @@ export async function createForkCloneVolume(
   })
   supervisor.claimArtifact(runId, { kind: 'volume', name: into.volumeName, scope: 'fork' })
   clones.push({ volume: into })
-  await createLabVolumeClone(docker, { volumeName: into.volumeName, labels }, signal)
-  return labels
+  const made = await createLabVolumeClone(docker, { volumeName: into.volumeName, labels }, signal)
+  return mapResult(made, () => labels)
 }
 
 /** How often a booting fork's container liveness is read while its health check runs. */

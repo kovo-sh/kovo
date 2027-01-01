@@ -5,7 +5,7 @@
  *  - {@link coldRestartRound}: the script's call. It restarts only a fork this round owns, once, and records the host's own
  *    attestation on the round's fork ledger, stamped on the clock that stamps the round's requests. A template clone has no
  *    container to restart: the call raises what the round needs of its fork, and the runner replays the round on one that
- *    has (`prove-round-runner.ts` `outgrewClone`).
+ *    has (`prove-round-replay.ts` `independent_boot`).
  *  - {@link temporalRestartBoundaryOf}: the boundary the settlement cites for a restarted round. A round whose restart did
  *    not finish, or that lacks an arm of the boundary, is refused: it never settles as if no restart had happened.
  *

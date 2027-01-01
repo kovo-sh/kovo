@@ -75,7 +75,6 @@ export function loopbackLoginProject(t: TestContext, origin: string) {
     requestId: randomUUID(),
     name: 'Loopback browser login',
     seeds: ['http://app:3000'],
-    environment: 'local-lab',
   })
   storeLegacyLabScope(storage, projectId, origin)
   const loginConfig: PersonaLoginConfig = {

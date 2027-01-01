@@ -20,14 +20,11 @@ test('R2-H-5: setScope persists operator-declined hosts, blocks re-admission, an
       requestId: randomUUID(),
       name: 'Anchored Scope Project',
       seeds: ['https://app.corp.example'],
-      environment: 'public',
-      includeSubdomains: true,
     })
     const created = store.createRun({
       requestId: randomUUID(),
       projectId: proj.id,
       goal: 'Verify dynamic admission and declined set',
-      sourceMode: 'public',
       capabilityTier: 1,
       budgetUsd: 5,
       budgetRequests: 0,

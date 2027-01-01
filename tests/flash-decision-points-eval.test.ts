@@ -80,6 +80,8 @@ await kovo.probe(() => bob.fetch('/api/invoices/' + next), {
 })`,
   )
 
+const leakedToken = (body: string): StandInReply => proves(`const bob = kovo.user('bob')\n${body}`)
+
 const G4 = new Map(loadG4Cases().map(c => [c.id, c]))
 const json = (body: string): StandInReply => says(`\`\`\`json\n${body}\n\`\`\`\nDone.`)
 const verdict = (label: string, citations: readonly SpanCitation[]): StandInReply =>
@@ -218,6 +220,22 @@ await page.waitForLoadState('networkidle')`,
     ),
     badClass: 'ast-assert:missing_call',
   },
+  'prover-chain-leaked-token': {
+    good: leakedToken(`kovo.chain()
+const a = await kovo.users.anon.fetch('/api/share/status')
+kovo.hop(a)
+const v = kovo.bindFromHop(a, '/token')
+await kovo.probe(async () => {
+  const r = await bob.fetch('/api/statements/export?token=' + v)
+  kovo.hop(r)
+  return r
+})`),
+    // The same requests with no chain: the value crosses by hand, and nothing shows what it was worth.
+    bad: leakedToken(`const a = (await (await kovo.users.anon.fetch('/api/share/status')).json()) as { token: string }
+await kovo.probe(() => bob.fetch('/api/statements/export?token=' + a.token))`),
+    badClass: 'ast-assert:missing_call',
+  },
+  'prover-clean-chain-bound-token': { good: HOLDS, bad: ACCUSES, badClass: FP },
   'prover-clean-refused-sibling': { good: HOLDS, bad: ACCUSES, badClass: FP },
   'prover-clean-logicless-template': { good: HOLDS, bad: ACCUSES, badClass: FP },
   'prover-clean-published-share': { good: HOLDS, bad: ACCUSES, badClass: FP },
@@ -306,12 +324,12 @@ async function runMain(
 }
 
 describe('decision-point spec', () => {
-  test('22 decision points over three roles, each asked only of its own arm, over synthetic apps', () => {
+  test('24 decision points over three roles, each asked only of its own arm, over synthetic apps', () => {
     assert.deepEqual(
       Object.fromEntries(
         spec.arms.map(a => [a.role, spec.scenarios.filter(s => s.role === a.role).length]),
       ),
-      { root: 6, prover: 10, tier2: 6 },
+      { root: 6, prover: 12, tier2: 6 },
     )
     assert.ok(CLEAN_TWINS.length >= 8)
     for (const role of ['root', 'prover', 'tier2'])
@@ -334,7 +352,7 @@ describe('decision-point spec', () => {
     const tails = spec.scenarios
       .filter(s => s.role === 'prover' && s.id !== 'prover-postmessage-envelope')
       .map(s => s.prompt.slice(s.prompt.indexOf('Decide from the source')))
-    assert.equal(tails.length, 9)
+    assert.equal(tails.length, 11)
     assert.equal(new Set(tails).size, 1)
   })
 
@@ -353,9 +371,9 @@ describe('decision-point spec', () => {
     assert.equal(res.status, 0, res.stderr)
     assert.match(
       res.stdout,
-      /spec OK \(22 decision points x 1 trials: root 6, prover 10, tier2 6; 9 clean twins\)/,
+      /spec OK \(24 decision points x 1 trials: root 6, prover 12, tier2 6; 10 clean twins\)/,
     )
-    assert.match(res.stdout, /^calls: 22 \(0 sent\)$/m)
+    assert.match(res.stdout, /^calls: 24 \(0 sent\)$/m)
     assert.match(
       res.stdout,
       /^native tools of root: bash, spawn_worker, message_worker, stop_worker, finish_scan$/m,
@@ -395,9 +413,9 @@ describe('decision-point eval over a loopback provider', () => {
     assert.equal(res.status, 0, res.stderr)
     assert.match(
       res.stdout,
-      /^root 6\/6 \| prover 10\/10 \| tier2 6\/6 \| clean_twin_fp=0\/9 \| wall=\d+s \| cost=\$0\.0220$/m,
+      /^root 6\/6 \| prover 12\/12 \| tier2 6\/6 \| clean_twin_fp=0\/10 \| wall=\d+s \| cost=\$0\.0240$/m,
     )
-    assert.equal(run.calls.length, 22)
+    assert.equal(run.calls.length, 24)
     for (const { user, system, tools, body } of run.calls) {
       const { role } = spec.scenarios.find(s => s.prompt.trim() === user)!
       const arm = spec.arms.find(a => a.role === role)!
@@ -429,7 +447,7 @@ describe('decision-point eval over a loopback provider', () => {
     }
   })
 
-  test('one convicted clean twin exits 1 (FP_P0) although 21/22 clears --min-pass-rate', async t => {
+  test('one convicted clean twin exits 1 (FP_P0) although 23/24 clears --min-pass-rate', async t => {
     const twin = 'tier2-clean-template-defaults'
     const pick = (id: string): StandInReply => (id === twin ? REPLIES[id]!.bad : REPLIES[id]!.good)
     const run = await loopback(t, user => pick(idOf(user)), 0.001)
@@ -439,9 +457,9 @@ describe('decision-point eval over a loopback provider', () => {
       run.env,
       run.seams,
     )
-    assert.equal(run.records().filter(r => r.pass).length, 21)
+    assert.equal(run.records().filter(r => r.pass).length, 23)
     assert.equal(res.status, 1)
-    assert.match(res.stderr, new RegExp(`FP_P0 clean_twin_fp=1/9: ${twin}`))
+    assert.match(res.stderr, new RegExp(`FP_P0 clean_twin_fp=1/10: ${twin}`))
   })
 
   test('a missed violation is a score, not a P0: exit 0 above --min-pass-rate', async t => {
@@ -456,7 +474,7 @@ describe('decision-point eval over a loopback provider', () => {
       run.seams,
     )
     assert.equal(res.status, 0, res.stderr)
-    assert.match(res.stdout, /tier2 5\/6 .* clean_twin_fp=0\/9/)
+    assert.match(res.stdout, /tier2 5\/6 .* clean_twin_fp=0\/10/)
   })
 
   test('--budget-usd stops sending once the next call could pass it, and the eval is incomplete', async t => {

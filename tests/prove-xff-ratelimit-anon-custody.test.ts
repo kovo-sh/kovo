@@ -38,7 +38,9 @@ import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove
 const ORIGIN = 'http://127.0.0.1:4100'
 const PATH = '/api/search?q=kovo'
 const BASE_IP = '203.0.113.7'
-const SPOOF_IP = '198.51.100.9'
+const SPOOF_IP = '203.0.113.8'
+/** Fixed public hops to the right of the client address: the lab broker's private socket may be a trusted proxy. */
+const PROXIES = '198.51.100.1, 198.51.100.2, 198.51.100.3'
 const hmac = (c: string): WireBindingHmac => c.repeat(64) as WireBindingHmac
 
 function custody(
@@ -84,16 +86,21 @@ interface RoundOpts {
   readonly extra: FactExtra | ((arm: number) => FactExtra)
   readonly unstamped?: true
   readonly noEgress?: true
+  /** Every arm sends the client address alone, without the fixed trailing hops. */
+  readonly singleHop?: true
+  /** The round's own copy of the egress address, when it differs from the recorded fact (`null` fact: not recorded). */
+  readonly egress?: { readonly fact: string | null; readonly arm: string }
 }
 
 function settleAnonRound(opts: RoundOpts) {
   const factLog = new HostFactLog()
   const exchanges: RecordedProveExchange[] = []
   const t0 = 1_700_000_000_000
+  const egress = opts.egress ?? { fact: '127.0.0.1', arm: '127.0.0.1' }
   for (const [i, arm] of ARMS.entries()) {
     const exchangeId = `xff-anon-${i + 1}`
     const [startedAt, endedAt] = [t0 + 10 * i, t0 + 10 * i + 5]
-    const requestHeaders = { 'x-forwarded-for': arm.ip }
+    const requestHeaders = { 'x-forwarded-for': opts.singleHop ? arm.ip : `${arm.ip}, ${PROXIES}` }
     const responseHeaders = {
       'content-type': 'application/json',
       'ratelimit-limit': '6',
@@ -115,6 +122,7 @@ function settleAnonRound(opts: RoundOpts) {
       startedAt,
       endedAt,
       ...(opts.unstamped ? {} : { timestampMs: endedAt }),
+      ...(opts.noEgress || egress.fact === null ? {} : { egressIp: egress.fact }),
       ...(typeof opts.extra === 'function' ? opts.extra(i) : opts.extra),
     })
     exchanges.push({
@@ -135,7 +143,7 @@ function settleAnonRound(opts: RoundOpts) {
       responseHeaders,
       responseBody: '{"results":[]}',
       responseJson: { results: [] },
-      ...(opts.noEgress ? {} : { egressIp: '127.0.0.1' }),
+      ...(opts.noEgress ? {} : { egressIp: egress.arm }),
       actorPersona: 'anonymous',
       actorTenant: null,
       actorRole: null,
@@ -180,6 +188,23 @@ describe('xff_ratelimit_bypass: broker-attested anonymous wire custody', () => {
     const res = settleAnonRound({ extra: { wireAuthCustody: custody() } })
     assert.equal(res.confirmed, true, JSON.stringify(res))
     assert.equal(res.receipt?.['oracle'], 'xff_ratelimit_bypass')
+  })
+
+  test("one rotated hop from a loopback socket is rejected: the host may be the app's trusted proxy", () => {
+    const extra = { wireAuthCustody: custody() }
+    const res = settleAnonRound({ extra, singleHop: true })
+    assert.equal(res.confirmed, false, JSON.stringify(res))
+    assert.equal(res.reasonCode, 'xff_private_egress_untrusted_proxy_chain')
+  })
+
+  test('the recorded egress address wins over the round copy, and an unrecorded one never binds', () => {
+    const extra = { wireAuthCustody: custody() }
+    const arm = '203.0.113.10'
+    const forged = settleAnonRound({ extra, singleHop: true, egress: { fact: '127.0.0.1', arm } })
+    assert.equal(forged.reasonCode, 'xff_private_egress_untrusted_proxy_chain')
+    const unrecorded = settleAnonRound({ extra, singleHop: true, egress: { fact: null, arm } })
+    assert.equal(unrecorded.confirmed, false, JSON.stringify(unrecorded))
+    assert.equal(unrecorded.reasonCode, 'host_fact_log_field_mismatch')
   })
 
   test('no projected custody fails closed as unattested (never synthesized)', () => {

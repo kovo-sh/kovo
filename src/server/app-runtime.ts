@@ -25,7 +25,6 @@ import {
 import { composeRun, type RunComposeDeps } from './app/compose/compose-run.ts'
 import type { LiveRunGraph } from './engine/live-adapters.ts'
 import type { KovoConfig } from './app/config/index.ts'
-import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
 import { CanaryBroker } from './boundary/transport/canary-broker.ts'
 import {
   configureGlobalKillSwitch,
@@ -43,9 +42,7 @@ import {
   recordStoreStartupReclaimedContainers,
   type ReclaimedLabContainerRef,
 } from './lifecycle.ts'
-import { licenseAllows, readLicense, type LicenseOptions } from './license.ts'
 import { assertNever } from '../shared/run-status.ts'
-import { ProjectScheduler, type LaunchScan } from './scheduler/project-scheduler.ts'
 import { OobRelay } from './storage/oob-relay.ts'
 import { assertValidRunId, InvalidRunIdError, RunContext } from './run-context.ts'
 import type { RunContextOptions, RunDrainReport } from './run-context.ts'
@@ -84,10 +81,6 @@ export interface AppRuntimeOptions {
    * Default `true` so standalone/test runtimes recover pre-crash rows at Store open before seeding new runs.
    */
   autoRecoverStore?: boolean
-  /** Replaces the pinned license signing keys that unlock the project scheduler (tests). */
-  licensePublicKeys?: LicenseOptions['publicKeys']
-  /** Origin the dashboard is reached at, for links in outbound alerts. Default: the local port 8000. */
-  dashboardOrigin?: () => string
 }
 
 export interface AppRuntimeDisposeReport {
@@ -136,7 +129,6 @@ const NOTHING_TO_RECOVER: RecoveryReport = {
   requeuedAssignments: 0,
   canceledAssignments: 0,
   resetBoardMembers: 0,
-  expiredApprovals: 0,
   reclaimedContainers: [],
   changed: false,
 }
@@ -193,7 +185,6 @@ type OobSlot =
 interface Parts {
   readonly store: StoreSlot
   readonly oob: OobSlot
-  readonly scheduler: Lazy<ProjectScheduler>
   readonly recovery: Lazy<Promise<AppRuntimeStartupRecoveryReport>>
 }
 
@@ -222,10 +213,8 @@ export class AppRuntime {
   private readonly autoStartMaintenance: boolean
   private readonly autoRecoverStore: boolean
   private readonly maintenanceOptions: Omit<StorageMaintenanceOptions, 'store' | 'dataDir' | 'getActiveRunIds'>
-  private readonly licenseOptions: LicenseOptions
-  private readonly dashboardOrigin: () => string
   private readonly disposers = new Map<string, () => void | Promise<void>>()
-  private state: RuntimeState = { phase: 'live', store: NONE, oob: NONE, scheduler: NONE, recovery: NONE }
+  private state: RuntimeState = { phase: 'live', store: NONE, oob: NONE, recovery: NONE }
 
   constructor(options: AppRuntimeOptions = {}) {
     this.dataDir = resolve(options.dataDir ?? this.config.safety.dataDir)
@@ -236,8 +225,6 @@ export class AppRuntime {
     this.autoStartMaintenance = options.autoStartMaintenance ?? true
     this.autoRecoverStore = options.autoRecoverStore ?? true
     this.maintenanceOptions = options.maintenance || { ttlRetention: { kind: 'from_env' } }
-    this.licenseOptions = options.licensePublicKeys ? { publicKeys: options.licensePublicKeys } : {}
-    this.dashboardOrigin = options.dashboardOrigin ?? (() => 'http://127.0.0.1:8000')
     this.update({ oob: oobSlot(options.canaryBroker, options.oobRelay) })
 
     const ksOpts: KillSwitchOptions = {
@@ -334,31 +321,6 @@ export class AppRuntime {
         this.maintenanceOptions.onError?.(stage, error, health)
       },
     })
-  }
-
-  /**
-   * The per-project scan scheduler, started on the first call. The caller hands in `launchScan`, because starting a
-   * scan needs `Execution`, which sits above this module. `dispose()` stops the scheduler before the Store closes.
-   * The license is read on every check, so activating, renewing or losing one takes effect without a restart.
-   */
-  startProjectScheduler(launchScan: LaunchScan): ProjectScheduler {
-    const existing = this.open().scheduler
-    if (existing.kind === 'built') return existing.value
-    const scheduler = new ProjectScheduler({
-      client: () => this.store.client,
-      launchScan,
-      isSchedulerEnabled: () =>
-        !this.killSwitch.isActive() && licenseAllows(readLicense(this.store, this.licenseOptions), 'scheduler'),
-      dashboardOrigin: this.dashboardOrigin,
-      webhookPolicy: { allowLoopback: this.config.safety.allowLoopbackSlackWebhook },
-      redactionPolicy: run =>
-        loadExportRedactionPolicy(this.store, run, { zdr: undefined, extraSecrets: [], context: 'Slack alert' }),
-      now: Date.now,
-    })
-    this.registerDisposer('project-scheduler', () => scheduler.stop())
-    scheduler.start()
-    this.update({ scheduler: { kind: 'built', value: scheduler } })
-    return scheduler
   }
 
   /** Whether `store` has been materialized yet (useful for lazy-init assertions). */

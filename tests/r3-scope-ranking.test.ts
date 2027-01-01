@@ -34,7 +34,7 @@ test('a lab without a saved scope: every named first-party host is pre-selected,
     { id: 'api', origin: API, source: 'kovo lab address', thirdParty: false },
     { id: 'seed', origin: SEED, source: 'Project seed', thirdParty: false },
     // Rows an earlier version stored: R3-H-8 sibling tenants stay unchecked until the operator picks them.
-    { id: 'sibling', origin: 'https://tenant-b.saas.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'saas.example' } },
+    { id: 'sibling', origin: 'https://tenant-b.saas.example', source: 'subdomain_discovery', thirdParty: false },
   ]
   const project = { seeds: [SEED], defaultScope: [] }
   const fresh = computeServerScopeRanking({ scopeRevision: 0, approved: [], candidates }, project)
@@ -68,10 +68,10 @@ test('declared-surface source tier is an exact enum member, never a substring of
 test('approved Inventory hosts and bound persona starting hosts are always pre-selected (default + high-signal), never 3P persona hosts', () => {
   const candidates = [
     { id: 'seed', origin: 'https://app.dyad-like.example', source: 'Project seed', thirdParty: false },
-    { id: 'api', origin: 'https://api.dyad-like.example', source: 'phase0_ct_discovery', thirdParty: false, dnsSource: { zone: 'dyad-like.example' } },
-    { id: 'academy', origin: 'https://academy.dyad-like.example', source: 'phase0_ct_discovery', thirdParty: false, dnsSource: { zone: 'dyad-like.example' } },
-    { id: 'tasky', origin: 'https://tasky.dyad-like.example', source: 'phase0_ct_discovery', thirdParty: false, dnsSource: { zone: 'dyad-like.example' } },
-    { id: 'clerk', origin: 'https://clerk.dyad-like.example', source: 'phase0_ct_discovery', thirdParty: true, dnsSource: { zone: 'dyad-like.example' } },
+    { id: 'api', origin: 'https://api.dyad-like.example', source: 'phase0_ct_discovery', thirdParty: false },
+    { id: 'academy', origin: 'https://academy.dyad-like.example', source: 'phase0_ct_discovery', thirdParty: false },
+    { id: 'tasky', origin: 'https://tasky.dyad-like.example', source: 'phase0_ct_discovery', thirdParty: false },
+    { id: 'clerk', origin: 'https://clerk.dyad-like.example', source: 'phase0_ct_discovery', thirdParty: true },
   ]
   const run = { scopeRevision: 0, approved: [] as string[], candidates }
   const personaOrigins = personaScopeOrigins(
@@ -120,8 +120,6 @@ test('buildBoundedRunProjection pre-selects a bound persona starting host discov
     requestId: randomUUID(),
     name: 'Persona Scope',
     seeds: ['https://dyad-like.example'],
-    environment: 'public',
-    includeSubdomains: false,
   })
   createProjectPersona(db, {
     requestId: randomUUID(),
@@ -138,7 +136,6 @@ test('buildBoundedRunProjection pre-selects a bound persona starting host discov
     requestId: randomUUID(),
     projectId: proj.id,
     goal: 'Verify persona starting host pre-selection',
-    sourceMode: 'public',
     capabilityTier: 1,
     approvalPolicy: 'auto_review',
     budgetUsd: 5,

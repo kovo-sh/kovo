@@ -608,13 +608,11 @@ export function verifyTerminalImpactGate(
           'economic_conservation requires verified host-derived conservation oracle input.',
         )
   }
-  const hasDerivedProof =
-    contract === 'auth_or_logic' && hasTermCrypto && (effPostMut || foreignData)
   const ctrlHint =
     contract === 'auth_or_logic' || (!isEntryReadOperation(termEx) && !stepReadsState(termEx.step))
       ? MUT_CTRL_HINT
       : UNPROVEN_HINT
-  if (!shProofOk && !customOk && !effCleanCtrl && !hasDerivedProof) {
+  if (!shProofOk && !customOk && !effCleanCtrl) {
     const rejTxt =
       ctrlRejectReasons.length > 0 ? ` (${summarizeCtrlRejectReasons(ctrlRejectReasons)})` : ''
     return failUnproven(

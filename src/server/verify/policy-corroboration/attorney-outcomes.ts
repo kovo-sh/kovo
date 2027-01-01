@@ -78,6 +78,8 @@ export interface LeadFault {
 
 export type LeadJudgedOutcome =
   | { readonly kind: 'judged' }
+  /** Convicted, and the row of `reviewedAs` already stands for its root cause (`disclosure-root-cause.ts`). */
+  | { readonly kind: 'same_root_cause'; readonly reviewedAs: string }
   | { readonly kind: 'abstain'; readonly abstention: LeadAbstention }
   | {
       readonly kind: 'source_excluded'
@@ -110,6 +112,7 @@ export const settlementFaulted = (leadId: string, error: unknown): LeadJudgedOut
 export const outcomeKey = (o: LeadJudgedOutcome): string => {
   switch (o.kind) {
     case 'judged':
+    case 'same_root_cause':
       return o.kind
     case 'abstain':
       return `abstain.${o.abstention.assessment.reason}`
@@ -174,6 +177,7 @@ export function reviewEndOf(outcome: LeadJudgedOutcome, signal: AbortSignal): Re
   const settled = (result: SettledReview): ReviewEnd => ({ kind: 'settled', result })
   switch (outcome.kind) {
     case 'judged':
+    case 'same_root_cause':
       return settled({ kind: 'flaw_seen_live' })
     case 'abstain': {
       const { reason, detail } = outcome.abstention.assessment

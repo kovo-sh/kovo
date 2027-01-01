@@ -8,7 +8,6 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CapabilityTier } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { computeApprovalHeadersDigest } from '../../approval-pattern.ts'
-import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { evaluateScopeRequest } from '../../core/scope/policy.ts'
@@ -113,7 +112,7 @@ export interface AdmitPayloadContext extends AdmitCallerHeadersContext {
   readonly uploadBody: AdmittedUploadBody
 }
 
-/** Adds mutation classification, host risk floor, and durable-lease context (steps 7-9 setup). */
+/** Adds mutation classification, and host risk floor (steps 7-9 setup). */
 export interface AdmitClassifiedContext extends AdmitPayloadContext {
   readonly decisionHeaders: HeaderBag
   readonly confirmedGraphqlEndpoints: readonly string[] | undefined
@@ -121,8 +120,6 @@ export interface AdmitClassifiedContext extends AdmitPayloadContext {
   readonly evaluateConsuming: boolean
   readonly multipartKind: ReturnType<typeof detectMultipartRequest>
   readonly hostFloor: ReturnType<typeof computeHostApprovalRiskFloor>
-  readonly leaseMatchContext: LeaseMatchContext
-  readonly leaseEligibleForRequest: boolean
 }
 
 /** ScopePolicy contract outcome handed to the state-change approval gate. */
@@ -334,9 +331,6 @@ export function admitScopeContract(
     normalizedHeaders,
     confirmedGraphqlEndpoints,
     classification,
-    evaluateConsuming,
-    leaseMatchContext,
-    leaseEligibleForRequest,
   } = ctx
   let contractApproved = false
   let approvedReasonCode: AdmissionReasonCode = classification.isReadOnly
@@ -362,19 +356,6 @@ export function admitScopeContract(
       surface: request.surface ?? (kind === 'browser' ? 'browser' : 'broker'),
     })
     const contractApplies = effectiveScopePolicy.mode !== 'ephemeral_lab'
-    // R4-H-1: Single authoritative lease-eligibility predicate evaluated before calling
-    // `grant.approvalLeases`; any deterministic high-risk, GraphQL, JSON-RPC, or body-destructive
-    // classification is refused from lease bypass and routed to `isStateChangeApproved` / Judge.
-    const checkLease = (): boolean =>
-      leaseEligibleForRequest &&
-      grant.approvalLeases?.(
-        initialOrigin,
-        classification.effectiveMethod,
-        canonical,
-        request.personaHandle ?? null,
-        leaseMatchContext,
-      ) === true
-
     const sandboxPostAllowed =
       !classification.hasMultipart &&
       !classification.hasCompressedBody &&
@@ -402,70 +383,22 @@ export function admitScopeContract(
       } else if (approvalMeta.explicitEnvironmentMode) {
         // Method-override carriers, over-cap (>64 KiB) bodies, and unscannable bodies MUST escalate
         // through `isStateChangeApproved`, unless policy is explicitly `yolo`.
-        const allowExplicitContract =
+        contractApproved =
           contractApplies &&
           (!classification.hasOverrideRisk || approvalMeta.effectivePolicy === 'yolo')
-        contractApproved = allowExplicitContract || (evaluateConsuming && checkLease())
         if (contractApproved) {
-          approvedReasonCode = allowExplicitContract
-            ? 'allowed_environment_contract'
-            : 'allowed_approval_lease'
-          approvedRule = allowExplicitContract
-            ? `scope_policy:${effectiveScopePolicy.mode}`
-            : 'approval_lease'
+          approvedReasonCode = 'allowed_environment_contract'
+          approvedRule = `scope_policy:${effectiveScopePolicy.mode}`
         }
-      } else if (!contractApplies) {
-        contractApproved = evaluateConsuming && checkLease()
-        if (contractApproved) {
-          approvedReasonCode = 'allowed_approval_lease'
-          approvedRule = 'approval_lease'
-        }
-      } else if (approvalMeta.effectivePolicy === 'yolo') {
+      } else if (contractApplies && approvalMeta.effectivePolicy === 'yolo') {
         contractApproved = true
         approvedReasonCode = 'allowed_environment_contract'
         approvedRule = 'approval_policy:yolo'
-      } else if (approvalMeta.effectivePolicy === 'strict') {
-        contractApproved = evaluateConsuming && checkLease()
-        if (contractApproved) {
-          approvedReasonCode = 'allowed_approval_lease'
-          approvedRule = 'approval_lease'
-        }
-      } else {
-        // Every non-read-only mutation without an eligible durable operator lease routes through
-        // `isStateChangeApproved`.
-        contractApproved = evaluateConsuming && checkLease()
-        if (contractApproved) {
-          approvedReasonCode = 'allowed_approval_lease'
-          approvedRule = 'approval_lease'
-        }
       }
+      // Every other state-changing request goes through `isStateChangeApproved`.
     } else {
-      // R4-H-1: Approval leases NEVER override `readonly_environment` (`prod_readonly`).
-      const leaseEligible =
-        contractApplies &&
-        leaseEligibleForRequest &&
-        scopeDecision.code !== 'readonly_environment' &&
-        scopeDecision.code !== 'out_of_scope' &&
-        scopeDecision.code !== 'invalid_path' &&
-        scopeDecision.code !== 'auth_origin_active_probe' &&
-        scopeDecision.code !== 'asset_origin_active_probe'
-      const leased = leaseEligible && evaluateConsuming && checkLease()
-      if (leased) {
-        contractApproved = true
-        approvedReasonCode = 'allowed_approval_lease'
-        approvedRule = 'approval_lease:override'
-      } else if (scopeDecision.code === 'readonly_environment' && sandboxPostAllowed) {
-        // Tier-2 project sandboxWriteAllowlist explicitly authorizes this non-multipart POST.
-        contractApproved = false
-      } else if (
-        !evaluateConsuming &&
-        leaseEligible &&
-        typeof grant.approvalLeases === 'function'
-      ) {
-        // Defer lease evaluation to the consuming admission pass so static pre-flight
-        // doesn't reject a route that an active durable lease authorizes.
-        contractApproved = false
-      } else {
+      // Only a Tier-2 project `sandboxWriteAllowlist` lets a non-multipart POST past a read-only environment.
+      if (scopeDecision.code !== 'readonly_environment' || !sandboxPostAllowed) {
         return build(
           'deny',
           scopeDenialReasonCode(scopeDecision.code),

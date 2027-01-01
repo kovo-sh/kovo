@@ -300,48 +300,35 @@ test('RequestAdmissionEngine enforces Tier 0/1/2/3, sandboxWriteAllowlist, durab
   assert.equal(t3Unapproved.effectiveTier, 'autonomous')
   assert.ok(t3Unapproved.approvalContext?.bodyHash)
 
-  // R4-H-1: Durable leases NEVER override prod_readonly (readonly_environment), compressed bodies, or race bursts.
-  const prodLeasedGrant = makeGrant({
+  // R4-H-1: prod_readonly (readonly_environment) refuses a plain write, a compressed body and a race burst.
+  const prodGrant = makeGrant({
     tier: 3,
     scopePolicy: makeScope({ mode: 'prod_readonly' }),
     isStateChangeApproved: tier3ApprovalRequired,
-    approvalLeases: (o, m, p) => o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/'),
   })
-  const prodLeasedDenied = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, prodLeasedGrant)
-  assert.equal(prodLeasedDenied.outcome, 'deny')
-  assert.equal(prodLeasedDenied.reasonCode, 'readonly_environment')
+  const prodDenied = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, prodGrant)
+  assert.equal(prodDenied.outcome, 'deny')
+  assert.equal(prodDenied.reasonCode, 'readonly_environment')
 
-  const leasedCompressed = engine.admit({
+  const prodCompressed = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/items/42',
     headers: { 'Content-Encoding': 'gzip' },
     body: 'compressed',
-  }, prodLeasedGrant)
-  assert.equal(leasedCompressed.outcome, 'deny')
-  assert.equal(leasedCompressed.reasonCode, 'readonly_environment')
+  }, prodGrant)
+  assert.equal(prodCompressed.outcome, 'deny')
+  assert.equal(prodCompressed.reasonCode, 'readonly_environment')
 
-  const leasedRace = engine.admit({
+  const prodRace = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/items/42',
     body: '{"x":1}',
     isRaceBurst: true,
-  }, prodLeasedGrant)
-  assert.equal(leasedRace.outcome, 'deny')
-  assert.equal(leasedRace.reasonCode, 'readonly_environment')
-
-  // In ephemeral_lab, an eligible durable route lease still authorizes the leased non-high-risk route.
-  const labLeasedGrant = makeGrant({
-    tier: 3,
-    scopePolicy: makeScope({ mode: 'ephemeral_lab' }),
-    approvalPolicy: 'auto_review',
-    isStateChangeApproved: tier3ApprovalRequired,
-    approvalLeases: (o, m, p) => o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/'),
-  })
-  const leasedOk = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, labLeasedGrant)
-  assert.equal(leasedOk.outcome, 'allow')
-  assert.equal(leasedOk.reasonCode, 'allowed_approval_lease')
+  }, prodGrant)
+  assert.equal(prodRace.outcome, 'deny')
+  assert.equal(prodRace.reasonCode, 'readonly_environment')
 
   // Budget & rate-limit hooks run BEFORE consuming single-use approval grants
   let approvalCalls = 0

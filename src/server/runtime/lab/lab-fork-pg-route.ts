@@ -30,6 +30,8 @@ import { channel } from 'node:diagnostics_channel'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
 import { LAB_PROXY_IMAGE_ENV, LAB_RELAY_ROLES } from './lab-proxy-spec.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
@@ -52,6 +54,8 @@ import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
 import { lostServicesOf } from './lab-fork-netns-peers.ts'
 import { bridgePeersOf } from './lab-fork-pg-bridge.ts'
 import type { ForkBridgePeer } from './lab-fork-pg-bridge.ts'
+import { volumeCloneError } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { hasSharedPgMount, otherContainerMounts, overlaps } from './lab-fork-pg-mounts.ts'
 import type { LiveMountShare, OtherContainerMount } from './lab-fork-pg-mounts.ts'
 import { closeStack } from './lab-fork-stack-closure.ts'
@@ -152,7 +156,7 @@ export async function inspectForkServers(
 
 /**
  * Freeze each of `servers`, every member's identity attested to the freeze. A failure drops every `S_0` frozen so far
- * before it rejects.
+ * before it is answered or thrown.
  */
 export async function freezeClonedForkServers(
   io: ForkIo,
@@ -161,20 +165,26 @@ export async function freezeClonedForkServers(
     readonly servers: readonly LiveForkServer[]
     readonly signal: AbortSignal
   },
-): Promise<readonly ClonedServerS0[]> {
+): Promise<Result<readonly ClonedServerS0[], VolumeCloneFault>> {
   const { runId, signal } = input
-  const freeze = ({ adapter, spec, identities }: LiveForkServer): Promise<ClonedServerS0> =>
-    freezeServerS0(adapter, io, { runId, spec, identities, signal })
   const frozen: ClonedServerS0[] = []
-  try {
-    for (const server of input.servers) frozen.push(await freeze(server))
-  } catch (err) {
-    await dropClonedForkServers(io, runId, frozen).catch((dropErr: unknown) => {
-      throw new AggregateError([err, dropErr], 'lab fork: S_0 freeze and its drop both failed')
+  const dropAfter = (error: unknown): Promise<void> =>
+    dropClonedForkServers(io, runId, frozen).catch((dropErr: unknown) => {
+      throw new AggregateError([error, dropErr], 'lab fork: S_0 freeze and its drop both failed')
     })
-    throw err
+  for (const { adapter, spec, identities } of input.servers) {
+    const input = { runId, spec, identities, signal }
+    const one = await freezeServerS0(adapter, io, input).catch(async (error: unknown) => {
+      await dropAfter(error)
+      throw error
+    })
+    if (isErr(one)) {
+      await dropAfter(volumeCloneError(one.error))
+      return one
+    }
+    frozen.push(one.value)
   }
-  return frozen
+  return ok(frozen)
 }
 
 /** Remove every frozen `S_0` volume of a run (after its forks are gone), rejecting with every failure. */

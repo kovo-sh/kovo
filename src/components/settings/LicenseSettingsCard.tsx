@@ -16,8 +16,6 @@ type License = WorkspaceAccess['license']
 const FEATURE_LABELS = {
   team_auth: 'Team sign-in',
   audit_log: 'Audit log',
-  scheduler: 'Scheduled scans',
-  slack_alerts: 'Slack alerts',
 } as const
 
 /** True for whoever may manage the license and read the audit log. */
@@ -64,7 +62,7 @@ function describeLicense(license: License): {
           banner: {
             tone: 'danger',
             text:
-              'License expired — paste a renewed key. Scheduled scans, Slack alerts, invites and role changes are paused. ' +
+              'License expired — paste a renewed key. Invites and role changes are paused. ' +
               'Your data is kept and everyone can still sign in.',
           },
         }
@@ -134,7 +132,7 @@ export function LicenseSettingsCard({ access }: { access: WorkspaceAccess }) {
           <p className="m-0 text-[12.5px] leading-[18px] text-fg-muted">
             {claims
               ? `${claims.features.map(feature => FEATURE_LABELS[feature]).join(' · ')} · ${claims.email}`
-              : 'A Kovo Pro key adds team sign-in, an audit log, scheduled scans and Slack alerts. Kovo checks it on this machine, without contacting a server.'}
+              : 'A Kovo Pro key adds team sign-in and an audit log. Kovo checks it on this machine, without contacting a server.'}
           </p>
         </div>
         {ownsWorkspace(actor) ? (

@@ -260,10 +260,6 @@ interface SeededCrashRun {
   retestWorkerId?: string
   runningStepId: string
   parkedStepId: string
-  expiredApprovalId: string
-  liveApprovalId: string
-  expiredLeaseId: string
-  liveLeaseId: string
   runningContainerName: string
   orphanedContainerName: string
 }
@@ -281,7 +277,6 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
         const project = seedStore.createProject(newProject.parse({
           requestId: randomUUID(),
           name: 'Crash Matrix Project',
-          environment: 'local-lab',
           seeds: [ORIGIN],
         }))
 
@@ -290,7 +285,6 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
             requestId: randomUUID(),
             projectId: project.id,
             goal: `Crash recovery matrix for ${status}`,
-            sourceMode: 'public',
             capabilityTier: 2,
             budgetUsd: 20,
             budgetRequests: 500,
@@ -341,35 +335,6 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
             retestWorkerId = retestWorker.id
           }
 
-          const expiredApproval = seedStore.createApprovalRequest(run, unparkedWaitWorker, {
-            origin: ORIGIN,
-            method: 'POST',
-            pathAndQuery: `/api/${status}/expired`,
-            rationale: 'Expired before crash',
-            requestPreview: '{}',
-            expiresInMs: -5_000,
-          })
-          const liveApproval = seedStore.createApprovalRequest(run, parkedWorker, {
-            origin: ORIGIN,
-            method: 'POST',
-            pathAndQuery: `/api/${status}/live`,
-            rationale: 'Unexpired approval at crash',
-            requestPreview: '{}',
-            expiresInMs: 120_000,
-          })
-
-          // Seed one expired active lease and one unexpired active lease
-          const expiredLeaseId = randomUUID()
-          const liveLeaseId = randomUUID()
-          seedStore.client.prepare(
-            `INSERT INTO approval_leases (id, run_id, origin, method, route_pattern, scope_revision, lease_scope, status, max_uses, uses, cross_persona, expires_at, created_by, created_at, updated_at)
-             VALUES (?, ?, ?, 'POST', '/api/exp', ?, 'route', 'active', 3, 0, 0, ?, 'operator', ?, ?)`,
-          ).run(expiredLeaseId, runId, ORIGIN, run.scopeRevision, now - 5_000, now - 10_000, now - 10_000)
-          seedStore.client.prepare(
-            `INSERT INTO approval_leases (id, run_id, origin, method, route_pattern, scope_revision, lease_scope, status, max_uses, uses, cross_persona, expires_at, created_by, created_at, updated_at)
-             VALUES (?, ?, ?, 'POST', '/api/live', ?, 'route', 'active', 3, 0, 0, ?, 'operator', ?, ?)`,
-          ).run(liveLeaseId, runId, ORIGIN, run.scopeRevision, now + 120_000, now - 1_000, now - 1_000)
-
           const runningContainerName = `kovo-lab-run-${status}`
           const orphanedContainerName = `kovo-lab-orphan-${status}`
           seedStore.recordLabContainer({ runId, assignmentId: runningWorker.id, containerName: runningContainerName, imageName: 'lab:1', status: 'running' })
@@ -400,10 +365,6 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
             retestWorkerId,
             runningStepId: runningStep.id,
             parkedStepId: parkedStep.id,
-            expiredApprovalId: expiredApproval.id,
-            liveApprovalId: liveApproval.id,
-            expiredLeaseId,
-            liveLeaseId,
             runningContainerName,
             orphanedContainerName,
           })
@@ -455,12 +416,6 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
       // Permanently failed assignment is NEVER re-queued
       assert.equal(storeBeforeRecover.worker(fx.failedWorkerId).status, 'failed')
 
-      // Expired approval is always expired (or canceled if terminal closure ran first)
-      const expApp = storeBeforeRecover.getApprovalRequest(fx.runId, fx.expiredApprovalId)
-      const liveApp = storeBeforeRecover.getApprovalRequest(fx.runId, fx.liveApprovalId)
-      const expLease = storeBeforeRecover.listApprovalLeases(fx.runId).find(l => l.id === fx.expiredLeaseId)!
-      const liveLease = storeBeforeRecover.listApprovalLeases(fx.runId).find(l => l.id === fx.liveLeaseId)!
-
       const steps = storeBeforeRecover.listChainSteps(fx.runId, runAfter.goalRevision)
       const runStepAfter = steps.find(s => s.id === fx.runningStepId)!
       const parkStepAfter = steps.find(s => s.id === fx.parkedStepId)!
@@ -476,20 +431,12 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
         assert.equal(runStepAfter.status, 'canceled', `terminal "${status}" closes an open step`)
         assert.equal(parkStepAfter.status, 'canceled', `terminal "${status}" closes an open step beside a parked worker`)
         assert.equal(coord.state, 'retired', `terminal "${status}" retires working board member`)
-        assert.equal(expApp.status, 'canceled')
-        assert.equal(liveApp.status, 'canceled')
-        assert.equal(expLease.status, 'revoked')
-        assert.equal(liveLease.status, 'revoked')
       } else {
         assert.equal(storeBeforeRecover.worker(fx.runningWorkerId).status, 'canceled', `non-terminal "${status}" ends the running scan assignment, which nothing would start`)
         assert.equal(runStepAfter.status, 'ready', `non-terminal "${status}" keeps an open step for the resumed run`)
         assert.equal(parkStepAfter.status, 'ready')
         assert.equal(coord.state, 'waiting', `non-terminal "${status}" resets working board member to waiting`)
         assert.equal(coord.activeAssignmentId, null)
-        assert.equal(expApp.status, 'expired')
-        assert.equal(liveApp.status, 'pending')
-        assert.equal(expLease.status, 'expired')
-        assert.equal(liveLease.status, 'active')
         if (status === 'running' || status === 'paused' || status === 'budget_paused') {
           assert.equal(storeBeforeRecover.worker(fx.parkedWorkerId).status, 'waiting_approval', `non-terminal "${status}" preserves parked approval worker`)
           assert.equal(storeBeforeRecover.worker(fx.unparkedWaitWorkerId).status, 'queued', `non-terminal "${status}" requeues unparked approval worker`)
@@ -502,8 +449,6 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
         assignments: storeBeforeRecover.workerList(fx.runId),
         chainSteps: steps,
         boardMembers: storeBeforeRecover.listBoardMembers(fx.runId),
-        approvalRequests: storeBeforeRecover.listApprovalRequests(fx.runId),
-        approvalLeases: storeBeforeRecover.listApprovalLeases(fx.runId),
       })
       assert.deepEqual(violations, [], `recovered "${status}" run must have 0 liveness violations`)
     }
@@ -518,11 +463,11 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     const store = new Store(makeTempDir(t), { autoRecover: false })
     t.after(() => store.close())
     const project = store.createProject(newProject.parse({
-      requestId: randomUUID(), name: 'Recovery counts', environment: 'local-lab', seeds: [ORIGIN],
+      requestId: randomUUID(), name: 'Recovery counts', seeds: [ORIGIN],
     }))
     const { id: runId } = store.createRun(newRun.parse({
       requestId: randomUUID(), projectId: project.id, goal: 'Count the repair',
-      sourceMode: 'public', capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
+      capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
     }))
     store.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }))
     placeRun(store, runId, { status: 'running', phase: 'investigation' })
@@ -552,11 +497,11 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     {
       const seed = new Store(dir, { autoRecover: false })
       const project = seed.createProject(newProject.parse({
-        requestId: randomUUID(), name: 'Standalone', environment: 'local-lab', seeds: [ORIGIN],
+        requestId: randomUUID(), name: 'Standalone', seeds: [ORIGIN],
       }))
       runId = seed.createRun(newRun.parse({
         requestId: randomUUID(), projectId: project.id, goal: 'Test handoff',
-        sourceMode: 'public', capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
+        capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
       })).id
       seed.recordLabContainer({ runId, containerName: 'kovo-lab-stashed-1', status: 'running' })
       seed.close()
@@ -586,11 +531,11 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     {
       const seed = new Store(dir, { autoRecover: false })
       const project = seed.createProject(newProject.parse({
-        requestId: randomUUID(), name: 'ExecStart', environment: 'local-lab', seeds: [ORIGIN],
+        requestId: randomUUID(), name: 'ExecStart', seeds: [ORIGIN],
       }))
       crashedRunId = seed.createRun(newRun.parse({
         requestId: randomUUID(), projectId: project.id, goal: 'Web startup recovery',
-        sourceMode: 'public', capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
+        capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
       })).id
       placeRun(seed, crashedRunId, { status: 'running' })
       seed.recordLabContainer({ runId: crashedRunId, containerName: 'kovo-lab-web-orphan', status: 'running' })
@@ -600,11 +545,11 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     const runtime = new AppRuntime({ dataDir: dir, maintenance: false, autoStartMaintenance: false })
     // Store open recovers pre-crash run and stashes kovo-lab-web-orphan; now seed a brand new live run!
     const liveProject = runtime.store.createProject(newProject.parse({
-      requestId: randomUUID(), name: 'LiveAfterBoot', environment: 'local-lab', seeds: [ORIGIN],
+      requestId: randomUUID(), name: 'LiveAfterBoot', seeds: [ORIGIN],
     }))
     const liveRunId = runtime.store.createRun(newRun.parse({
       requestId: randomUUID(), projectId: liveProject.id, goal: 'Fresh live run',
-      sourceMode: 'public', capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
+      capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
     })).id
     placeRun(runtime.store, liveRunId, { status: 'running', phase: 'investigation' })
 
@@ -729,8 +674,6 @@ describe('Crash under an uncheckpointed WAL with a settlement mid-flight across 
         assignments: store.workerList(runId),
         chainSteps: store.listChainSteps(runId, run.goalRevision),
         boardMembers: store.listBoardMembers(runId),
-        approvalRequests: store.listApprovalRequests(runId),
-        approvalLeases: store.listApprovalLeases(runId),
       })
       assert.deepEqual(violations, [], `recovered run ${runId} has 0 liveness violations`)
     }

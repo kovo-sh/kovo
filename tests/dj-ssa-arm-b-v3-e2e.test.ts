@@ -373,7 +373,7 @@ describe('one scan through the production engine', () => {
     // 4. The first prover's leads, after it and every other worker ended.
     assert.match(stateOf(final, seq.report), /^confirmed /)
     assert.match(stateOf(final, seq.bulletin), /^sealed for policy review by proof w16:p2 /)
-    assert.equal(stateOf(final, seq.comments), 'acquitted by w16 (wire)')
+    assert.equal(stateOf(final, seq.comments), 'acquitted by w16 (wire): the target refused it')
     assert.equal(stateOf(final, seq.settings), 'open')
     assert.equal(stateOf(final, seq.role), 'open')
     assert.match(
@@ -407,7 +407,7 @@ describe('one scan through the production engine', () => {
     const final = seen.root.at(-1)!
     assert.match(seen.firstProver, /^why: stage \S+ reason probe_not_ok_or_empty_data /m)
     assert.equal(c('coding_swarm_minimal.confirmed'), 0)
-    assert.equal(stateOf(final, seq.report), 'acquitted by w16 (wire)')
+    assert.equal(stateOf(final, seq.report), 'acquitted by w16 (wire): the target refused it')
     assert.match(stateOf(final, seq.bulletin), /^sealed for policy review /)
   })
 })

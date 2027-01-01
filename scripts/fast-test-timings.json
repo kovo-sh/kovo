@@ -4914,7 +4914,6 @@
   "tests/replay-clean-twin-denominator.test.ts": 2000,
   "tests/replay-credential-and-secret-path-classifiers.test.ts": 100,
   "tests/replay-gate2-transcripts.test.ts": 11400,
-  "tests/replay-live-flash-trajectory.test.ts": 5100,
   "tests/replay-phase2-on-run.test.ts": 8500,
   "tests/replay-prove-retest-round-mints.test.ts": 2400,
   "tests/replay-retest-broker-cut-body-mark.test.ts": 1100,

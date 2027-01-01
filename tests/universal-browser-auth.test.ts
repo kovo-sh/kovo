@@ -276,7 +276,6 @@ test('refreshBrowserSession & PersonaAuthManager perform 100% generic zero-IdP-c
     requestId: randomUUID(),
     name: 'Universal Browser Auth SPA',
     seeds: [origin],
-    environment: 'local-lab',
   })
 
   const created = createBrowserSessionPersona(store, {
@@ -342,7 +341,6 @@ test('PersonaVault browser_session persists 0600 bundle, preserves state on meta
     requestId: randomUUID(),
     name: 'Vault Browser Project',
     seeds: ['https://app.vault-test.example'],
-    environment: 'public',
   })
 
   const stateV1: PlaywrightStorageState = {
@@ -587,7 +585,6 @@ test('Live interactive Chromium capture streams CDP screencast frames and script
     requestId: randomUUID(),
     name: 'Serve Capture Test',
     seeds: [targetOrigin],
-    environment: 'local-lab',
   })
 
   const local = createKovoLocalServer({

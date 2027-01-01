@@ -495,7 +495,7 @@ const phase0Frame = (over: Partial<Phase0Frame>): Phase0Frame => ({
 describe('rows seen on the wire before the session are baseline whatever their ID looks like', () => {
   const ledgerAfter = (frame: Partial<Phase0Frame>): RunDisposableObjectLedger => {
     const port = openRunDisposableObjects({
-      ...{ environment: 'local-lab', approvedOrigins: [LAB], personas: new Map() },
+      ...{ localLab: true, approvedOrigins: [LAB], personas: new Map() },
       phase0Frames: [phase0Frame(frame)],
     })
     assert.ok(port.kind === 'tracked')
@@ -584,11 +584,11 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
       personas: new Map(),
     }
     assert.equal(
-      openRunDisposableObjects({ ...seeds, environment: 'public' }),
+      openRunDisposableObjects({ ...seeds, localLab: false }),
       UNTRACKED_DISPOSABLE_OBJECTS,
     )
     const port = openRunDisposableObjects({
-      environment: 'local-lab',
+      localLab: true,
       approvedOrigins: [LAB],
       personas: new Map([
         [

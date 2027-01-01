@@ -86,7 +86,6 @@ async function signedInRun(
     requestId: randomUUID(),
     name: 'Imported Session Isolation Project',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -102,7 +101,6 @@ async function signedInRun(
     requestId: randomUUID(),
     projectId,
     goal: 'Verify imported session isolation',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [personaId],
     budgetUsd: 10,

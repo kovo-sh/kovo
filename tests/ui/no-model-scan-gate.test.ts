@@ -84,15 +84,12 @@ describe('MODEL_REQUIRED server guard (runsRpc)', () => {
       requestId: randomUUID(),
       name: 'No-model gate',
       seeds: ['http://127.0.0.1:9'],
-      environment: 'local-lab',
-      includeSubdomains: false,
     })
     mountSourceRepo(dir, project.id)
     const runInput = () => newRun.parse({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Verify the no-model scan gate',
-      sourceMode: 'public',
       capabilityTier: 1,
       approvalPolicy: 'auto_review',
       budgetUsd: 1,

@@ -27,14 +27,12 @@ function fixture(t: TestContext, capabilityTier: 2 | 3 = 2, seeds: string[] = [O
     requestId: randomUUID(),
     name: 'Run board posts',
     seeds,
-    environment: 'public',
   })
   const { id } = store.createRun(
     newRun.parse({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Post host facts to the run board',
-      sourceMode: 'public',
       capabilityTier,
       budgetUsd: 5,
       budgetRequests: 100,

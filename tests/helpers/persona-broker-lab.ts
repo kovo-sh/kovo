@@ -81,11 +81,10 @@ export function personaBrokerLab(
     requestId: randomUUID(),
     name: 'Persona broker lab',
     seeds: [LAB_ORIGIN],
-    environment: 'public',
   })
   mountSourceRepo(dir, projectId)
   const { id: runId } = storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'persona custody', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'persona custody' },
     ...{ capabilityTier: 3, budgetUsd: 1, budgetRequests: 1_000, maxRpsPerOrigin: 50 },
     ...{ workerConcurrency: 1, workerMaxTurns: 1 },
   })

@@ -11,7 +11,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Execution } from '../src/server/execution.ts'
-import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
 import { placeRun } from './helpers/place-run.ts'
@@ -38,7 +37,6 @@ function setup(t: TestContext) {
     requestId: randomUUID(),
     name: 'Wake per-run isolation',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   const repoDir = mountSourceRepo(dir, project.id)
   const makeRun = (label: string) => {
@@ -46,7 +44,6 @@ function setup(t: TestContext) {
       requestId: randomUUID(),
       projectId: project.id,
       goal: `Per-run isolation ${label}`,
-      sourceMode: 'public',
       capabilityTier: 1,
     } as Parameters<Store['createRun']>[0])
     placeRun(store, id, { phase: 'threat_model', status: 'running' })

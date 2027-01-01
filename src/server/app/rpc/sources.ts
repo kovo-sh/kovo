@@ -3,7 +3,7 @@
  * (`src/actions-sources.ts`). Repo-derived specs are named `<owner>/<repo>:<path>` and purged on unlink.
  */
 import { and, eq, ne } from 'drizzle-orm'
-import { assetOriginForEnvironment } from '../../../domain.ts'
+import { assetOriginForProject } from '../../../domain.ts'
 import { redact } from '../../redact.ts'
 import {
   listProjectMountedRepos,
@@ -77,7 +77,7 @@ export function updateProjectSpecInStore(
     const existing = db.getProjectSpec(project.id, input.specId)
     const rawOrigin = input.origin?.trim() ?? ''
     const normalizedOrigin = rawOrigin
-      ? assetOriginForEnvironment(project.environment).parse(rawOrigin)
+      ? assetOriginForProject(project).parse(rawOrigin)
       : null
     const cleanName = redact(input.name.trim())
     if (!cleanName) {

@@ -55,7 +55,6 @@ function setupRun(store: Store, name: string, approvedPersonaIds?: string[], pro
   const pid = projectId ?? store.createProject(newProject.parse({
     requestId: randomUUID(),
     name,
-    environment: 'public',
     seeds: [ORIGIN],
   })).id
   const created = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: pid, goal: `Assess ${name}`, capabilityTier: 2 }))
@@ -227,7 +226,7 @@ test('C8-S5 GC: evidence_pins protect pinned evidence from TTL; active runs are 
 
 test('C8-S5 redaction: keyring load fault throws RedactionUnavailableError; empty keyring exports', (t) => {
   const { dir, store } = makeTempStore(t)
-  const project = store.createProject(newProject.parse({ requestId: randomUUID(), name: 'Keyring', environment: 'public', seeds: [ORIGIN] }))
+  const project = store.createProject(newProject.parse({ requestId: randomUUID(), name: 'Keyring', seeds: [ORIGIN] }))
   const persona = createProjectPersona(store, createPersona.parse({
     requestId: randomUUID(),
     projectId: project.id,

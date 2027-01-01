@@ -218,7 +218,6 @@ function openStore(t: TestContext): { storage: Store; projectId: string } {
     requestId: randomUUID(),
     name: 'B3a',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   return { storage, projectId }
 }

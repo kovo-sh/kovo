@@ -7,7 +7,10 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
-import { proofSettlementStateOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
+import {
+  proofSettlementStateOf,
+  sealedClaimsOf,
+} from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { rejectHintOf } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import {
   liveIntakeHintOf,
@@ -153,8 +156,13 @@ async function openRound(round: AuthzLoopbackRound) {
   assert.equal(isSealed, (out.hint ?? '').includes(QUALIFIES), why)
   const stored = settled(capsule)
   // The surface ledger holds the round as sealed exactly when the review admits its capsule.
-  const verdict = stored.kind === 'live_effect' ? 'policy_sealed' : 'kernel_judged'
-  assert.deepEqual(proofSettlementStateOf(out), { kind: verdict, outcome: 'open' }, why)
+  const sealed = { kind: 'named', claims: sealedClaimsOf(out) }
+  const rounds = [out.timeline?.map(x => x.exchangeId)]
+  const verdict =
+    stored.kind === 'live_effect'
+      ? { kind: 'policy_sealed', outcome: 'open', sealed, rounds }
+      : { kind: 'kernel_judged', outcome: 'open' }
+  assert.deepEqual(proofSettlementStateOf(out), verdict, why)
   return { hint: out.hint ?? '', stored, count, why }
 }
 

@@ -97,6 +97,7 @@ import { roundCancelOf } from './seam-worker-identity.ts'
 import { createSeamRoundCustody } from './seam-round-custody.ts'
 import { seamLogsPort } from './seam-logs-port.ts'
 import { ForkBootMeter } from './fork-boot-meter.ts'
+import type { ForkWaitPort } from './fork-wait-stalls.ts'
 import { recordingForkUniverse } from './refused-write-lead.ts'
 import { madeUpTwinRecorder, persistSourceLead, recordSeamEvent } from './seam-run-events.ts'
 import { refusedExploreOutcome } from '../../verify/coding-prove/prove-explore-refused.ts'
@@ -185,6 +186,17 @@ export type SeamKernelPort = KovoScanRuntime['kernel'] & {
   liveCounters(): Readonly<Record<string, number>>
 }
 
+/** What the run makes of a final verdict: the engine's outage reading (`OriginLivenessMonitor.classifyProve`). */
+export type RelabelVerdict = (verdict: ProofScriptOutcome) => ProofScriptOutcome
+
+/** What the engine binds into the kernel rounds of its run. */
+export interface KernelBindings {
+  /** Where an agent's fork-checkout waits are credited (`fork-wait-stalls.ts`). */
+  readonly forkWaits: ForkWaitPort
+  /** Binds the last word on each proof's verdict, before the run records or returns it. */
+  readonly relabelVerdicts: (relabel: RelabelVerdict) => void
+}
+
 /** The bridge state the kernel port reads (run id, seam, counter sink). */
 export interface SeamKernelState {
   readonly runId: string
@@ -228,6 +240,7 @@ export function createSeamKernelPort(
   },
   /** Reads which operation a confirmed request names, off the run's surface ledger. */
   operationOf: OperationReader = UNDECLARED_OPERATIONS,
+  relabel: RelabelVerdict = verdict => verdict,
 ): SeamKernelPort {
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
@@ -445,9 +458,11 @@ export function createSeamKernelPort(
         ? 'kernel.confirmed'
         : `kernel.rejected.${settled.reasonCode ?? 'kernel_rejected'}`,
     )
-    onOutcome?.(settled, probeExchangeId)
+    // The events above keep the kernel's own reason; the run records what its caller is told.
+    const final = relabel(settled)
+    onOutcome?.(final, probeExchangeId)
     for (const c of additional) onOutcome?.(c.outcome, c.probeExchangeId)
-    return settled
+    return final
   }
 
   /**
@@ -629,6 +644,7 @@ export function createSeamKernelPort(
     }
     st.bump('kernel.script_host_receipt_persisted')
     const receiptId = persisted.ref.findingId
+    proveHost.recordConfirmedReceipt(receiptId, outcome)
     // The run's receipt capsule plane takes the persisted proof + its host calibration (`shared-plane-receipts.ts`).
     const artifact = persistProveArtifact(input, receiptId, outcome, artifacts)
     const mutation: MutationIdentity =

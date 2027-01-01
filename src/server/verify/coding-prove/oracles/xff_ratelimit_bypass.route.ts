@@ -16,13 +16,16 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'xff_ratelimit_bypass xff_bypass | +witness | baseline > spoofed > spoofedFollowUp postSpoofControl',
-      ex: `const search = ip => () => a.fetch('/fixture-a/search', { headers: { 'X-Forwarded-For': ip } })
+      ex: `const proxies = '198.51.100.1, 198.51.100.2, 198.51.100.3'
+const search = ip => () => a.fetch('/fixture-a/search', { headers: { 'X-Forwarded-For': \`\${ip}, \${proxies}\` } })
+// Keep those last three addresses the same on every arm and change only the first. An app may rightly trust the
+// nearest few proxies, or any private peer such as this lab; a bypass must come from an address further left.
 // A page that issues a cookie or CSRF token first? Fetch it before the first arm, outside every named control: the
 // anonymous arms then all send the cookies held at the first arm, even when each response sets new ones.
 // One request per call: each repeat of a named slot adds its own request.
 for (let i = 0; i < 3; i++) await kovo.control('baseline', search('203.0.113.7'))
-await kovo.control('spoofed', search('198.51.100.9'))
-await kovo.control('spoofedFollowUp', search('198.51.100.9'))
+await kovo.control('spoofed', search('203.0.113.8'))
+await kovo.control('spoofedFollowUp', search('203.0.113.8'))
 await kovo.control('postSpoofControl', search('203.0.113.7'))`,
     },
   ],

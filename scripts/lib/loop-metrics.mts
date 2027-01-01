@@ -200,7 +200,8 @@ const isHopProved = (o: SurfaceOperationRecord | undefined): boolean =>
   o?.proofs.some(
     p =>
       p.phase !== 'prior_run' &&
-      (p.verdict.kind === 'confirmed' || (p.verdict.kind === 'policy_sealed' && sealsAccess(p))),
+      (p.verdict.kind === 'confirmed' ||
+        (p.verdict.kind === 'policy_sealed' && sealsAccess(p.verdict.sealed))),
   ) === true
 
 export function loopMetricsOf({

@@ -36,7 +36,6 @@
       },
       "approvalBinders": {
         "grantBinders": [
-          "approvalLeases",
           "approvalPolicy",
           "audit",
           "canRead",
@@ -86,7 +85,6 @@
       },
       "approvalBinders": {
         "grantBinders": [
-          "approvalLeases",
           "approvalPolicy",
           "audit",
           "canRead",
@@ -136,7 +134,6 @@
       },
       "approvalBinders": {
         "grantBinders": [
-          "approvalLeases",
           "approvalPolicy",
           "audit",
           "canRead",

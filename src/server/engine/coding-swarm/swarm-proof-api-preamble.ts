@@ -3,13 +3,13 @@
  * (every session head embeds it verbatim: `swarm-prompt-doctrine.ts`).
  *
  * The engine-neutral, run-constant Script API core (byte-identical across runs, sessions and engines: KV-cache prefix
- * stable): only the rules the generated SDK cannot express, the core member and manifest-rendered mint lists, and ONE
- * proof path, the phase blocks `kovo.setup` / `kovo.control` / `kovo.probe` (no oracle menu, no slot names: a marked
- * probe settles through the one oracle its sealed facts admit), with their exact signature, one class-neutral syntax
- * shape (never a per-class recipe: those bias the hunt toward their class), the user lookup idiom and every typed witness kind inline, so the
- * target model never has to open the SDK docs to write a type-checking script. Signatures beyond it, the oracle catalog
- * and per-oracle choreography are read on demand from the generated SDK docs. Defensive QA framing:
- * every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
+ * stable): only the rules the generated SDK cannot express, the core member and manifest-rendered mint lists, and the
+ * phase blocks `kovo.setup` / `kovo.control` / `kovo.probe` (no oracle menu, no slot names: a marked probe settles through
+ * the one oracle its sealed facts admit), whose probe may be the last hop of a `kovo.chain()`, with their exact
+ * signature, one class-neutral syntax shape (never a per-class recipe: those bias the hunt toward their class), the user
+ * lookup idiom and every typed witness kind inline, so the target model never has to open the SDK docs to write a
+ * type-checking script. Signatures beyond it, the oracle catalog and per-oracle choreography are read on demand from the
+ * generated SDK docs. Defensive QA framing: every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import {
@@ -31,13 +31,14 @@ const mintKinds = (optsRequired: boolean): string =>
 
 /**
  * The 1-line host-primitive recipe `kovo-run --help` prints (`kovo-run-render.ts`): the multi-hop chain (`kovo.chain` /
- * `kovo.hop` / `kovo.bindFromHop`). The KV-shared session prompt carries only its compact `Recipes` pointer.
+ * `kovo.hop` / `kovo.bindFromHop`). The KV-shared session prompt carries the same composition (`Recipes`).
  */
 export const KOVO_SDK_RECIPE_LINES: readonly string[] = [
   'chain (multi-hop escalation): kovo.chain(); const a = await anon.fetch(url); kovo.hop(a); ' +
-    "const v = kovo.bindFromHop(a, '/token'); kovo.hop(await alice.fetch(url + v)) — the host sends a decoy-first " +
-    'ablation per carried value (anon hops included) and settles the composite under your oracle (bare --prove: ' +
-    'its settled candidate); hops act as anon / low personas or a user.loginAs external-flow persona',
+    "const v = kovo.bindFromHop(a, '/token'); await kovo.probe(async () => { const r = await alice.fetch(next + v); " +
+    'kovo.hop(r); return r }) — the host sends a decoy-first ablation per carried value (anon hops included) and ' +
+    'settles the composite under your oracle; a bare run needs the last hop in kovo.probe, which names its candidates; ' +
+    'hops act as anon / low personas or a user.loginAs external-flow persona',
 ]
 
 export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts, host sandbox):
@@ -55,7 +56,10 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
   Send kovo.mint values verbatim in the target slot (never wrap or invent them);
   keep other bytes identical across arms.
-- Recipes: multi-hop: kovo.chain(), kovo.hop(res), kovo.bindFromHop(res, '/pointer').
+- Recipes: when the probe must carry a token or id another response handed out, chain both (else the blocks below alone):
+  kovo.chain(); const a = await kovo.users.anon.fetch(url); kovo.hop(a); const v = kovo.bindFromHop(a, '/token')
+  await kovo.probe(async () => { const r = await alice.fetch(next + v); kovo.hop(r); return r })
+  The host first sends that probe with a decoy v: its refusal is the control.
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
 Proofs: mark the ONE probe once, in awaited blocks that run in this order, no oracle or slot names:

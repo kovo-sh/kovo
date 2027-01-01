@@ -80,6 +80,7 @@ import type { ProveCredentialVaultPort } from './prove-auth-handshake.ts'
 import type { ProveRedeemedTokenPort } from './prove-redeemed-token-custody.ts'
 import { tappedSettlementKernel } from './prove-settlement-tenancy-tap.ts'
 import type { RoundIsolation } from './prove-quiet-window.ts'
+import type { AttestedOutOfRootReadback } from './out-of-root-readback.ts'
 import type { ProveLogsPort } from './prove-logs.ts'
 export type {
   ProveBrowserBinding,
@@ -311,6 +312,8 @@ export interface ProveHostCore {
    * keyed only by configured authenticated personas, so bounded by the run's persona set.
    */
   readonly attestedCredentials: Map<string, string>
+  /** Persisted receipt id of this run -> the out-of-root readbacks it confirmed (`recordConfirmedReceipt`). */
+  readonly outOfRootReadbacks: Map<string, readonly AttestedOutOfRootReadback[]>
   readonly ws: ProveWebsocketPort
   readonly credentialVault: ProveCredentialVaultPort
   /** Run-scoped HMAC of a host-held credential value (`user.loginAs` fingerprints; never the value). */
@@ -386,6 +389,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,
     attestedCredentials: new Map(),
+    outOfRootReadbacks: new Map(),
     ws: opts.sendWebsocket,
     credentialVault: opts.credentialVault,
     bindWireValue: value => wireCustody.bind(opts.runId, value),

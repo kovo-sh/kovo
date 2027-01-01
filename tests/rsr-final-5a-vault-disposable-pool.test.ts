@@ -95,7 +95,6 @@ before(async () => {
     requestId: randomUUID(),
     name: 'Closed registration',
     seeds: [APP],
-    environment: 'public',
   })
   const ids: string[] = []
   for (const [handle, lifecycle] of [

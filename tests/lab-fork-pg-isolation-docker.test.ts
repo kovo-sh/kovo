@@ -61,6 +61,7 @@ import { labRunLabels } from './helpers/lab-run-labels.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 /** The engine's id of `network`, by which a closed stack names it. */
 const networkIdOf = async (docker: DockerRunner, network: string, signal: AbortSignal) =>
@@ -76,7 +77,7 @@ const inspectPgServerSpec = (
     readonly signal: AbortSignal
   },
 ) => inspectClonedServerSpec(PG_ADAPTER, exec, input)
-const freezePgServerS0 = (
+const freezePgServerS0 = async (
   io: ForkIo,
   input: {
     readonly runId: string
@@ -84,7 +85,7 @@ const freezePgServerS0 = (
     readonly identities: readonly PgLiveConnection[]
     readonly signal: AbortSignal
   },
-) => freezeServerS0(PG_ADAPTER, io, input)
+) => clonedOrThrow(await freezeServerS0(PG_ADAPTER, io, input))
 
 const execFileAsync = promisify(execFile)
 /** An isolated fork on the engine resolver (no run sinkhole). */
@@ -141,18 +142,20 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   })
   const s0 = await freezePgServerS0(io, { runId: 'run-topo', spec, identities: [live], signal })
   const ledger: ForkLedger = { runId: 'run-topo', created: [] }
-  const iso = await startForkIsolation(
-    io,
-    {
-      runId: 'run-topo',
-      servers: [s0],
-      peers: [],
-      resolver: ENGINE,
-      ...noSiblings(liveNet),
-      readyTimeoutMs: 1_000,
-      signal,
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      io,
+      {
+        runId: 'run-topo',
+        servers: [s0],
+        peers: [],
+        resolver: ENGINE,
+        ...noSiblings(liveNet),
+        readyTimeoutMs: 1_000,
+        signal,
+      },
+      ledger,
+    ),
   )
   const app = 'kovo-lab-fork-0011aabbccdd'
   const appHardening = [
@@ -381,18 +384,20 @@ test(
       [[sibling, ['cache']]],
     )
     const ledger: ForkLedger = { runId, created: [] }
-    const iso = await startForkIsolation(
-      io,
-      {
-        runId,
-        servers: [s0],
-        peers: survey.peers,
-        resolver: ENGINE,
-        ...noSiblings(networkId),
-        readyTimeoutMs: 60_000,
-        signal,
-      },
-      ledger,
+    const iso = clonedOrThrow(
+      await startForkIsolation(
+        io,
+        {
+          runId,
+          servers: [s0],
+          peers: survey.peers,
+          resolver: ENGINE,
+          ...noSiblings(networkId),
+          readyTimeoutMs: 60_000,
+          signal,
+        },
+        ledger,
+      ),
     )
     const dialCache = (): Promise<string> =>
       docker(
@@ -606,18 +611,20 @@ test(
     assert.equal(buffers.length, 1, rwSpec.passthroughArgs.join(' '))
     const rwS0 = await freezePgServerS0(io, { runId, spec: rwSpec, identities: [rw], signal })
     const rwLedger: ForkLedger = { runId, created: [] }
-    const rwIso = await startForkIsolation(
-      io,
-      {
-        runId,
-        servers: [rwS0],
-        peers: [],
-        resolver: ENGINE,
-        ...noSiblings(liveNet),
-        readyTimeoutMs: 60_000,
-        signal,
-      },
-      rwLedger,
+    const rwIso = clonedOrThrow(
+      await startForkIsolation(
+        io,
+        {
+          runId,
+          servers: [rwS0],
+          peers: [],
+          resolver: ENGINE,
+          ...noSiblings(liveNet),
+          readyTimeoutMs: 60_000,
+          signal,
+        },
+        rwLedger,
+      ),
     )
     assert.equal(
       await probe(

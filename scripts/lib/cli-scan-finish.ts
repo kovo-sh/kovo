@@ -1,7 +1,7 @@
 /**
  * The end of a `kovo scan`: its files are written as soon as the run is over, before anything is torn down. A teardown
  * that hangs, or is killed for hanging, then loses no finding. Whatever the teardown still changed (a stopped run's last
- * records, the seed restore) is written once it is over.
+ * records, what its last model calls cost, the seed restore) is written once it is over.
  */
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -38,8 +38,8 @@ type Advisories = Awaited<ReturnType<typeof autoCertifyAdvisoriesForRun>>
 
 export interface CliScanFinish {
   readonly storage: Store
-  /** The run row once the scan stopped waiting for it. */
-  readonly finalRun: ReturnType<Store['run']>
+  /** The run the scan stopped waiting for. Each export reads its row again: a review under way is still charged to it. */
+  readonly runId: string
   readonly opts: Pick<CliOptions, 'outputDir' | 'sarifPath' | 'failOn'>
   readonly diffScopes: readonly { repo: string; diffBase: string; changedFiles: string[] }[]
   readonly modelProfiles: CliModelProfileSource | null
@@ -66,8 +66,8 @@ export function cliSummarySpentUsd(run: { spentUsd?: unknown }): number | null {
 
 /** Exports, tears down, exports what changed, prints the summary, and returns the scan's exit code. */
 export async function finishCliScan(scan: CliScanFinish): Promise<CliScanVerdict['exitCode']> {
-  const { storage, finalRun, opts, emit, labSeed } = scan
-  const files = openCliExportFiles(storage, finalRun, {
+  const { storage, runId, opts, emit, labSeed } = scan
+  const files = openCliExportFiles(storage, storage.run(runId), {
     outputDir: opts.outputDir,
     sarifPath: opts.sarifPath,
   })
@@ -109,11 +109,11 @@ function recordingInto(
 }
 
 function exportFiles(
-  { storage, finalRun, opts, diffScopes, modelProfiles }: CliScanFinish,
+  { storage, runId, opts, diffScopes, modelProfiles }: CliScanFinish,
   files: CliExportFiles,
   { fixtureSnapshot, advisory }: TeardownFacts,
 ) {
-  const runId = finalRun.id
+  const finalRun = storage.run(runId)
   const latestReport = storage.runDetail(runId).reports[0]
   if (latestReport)
     files.write('markdown', () => {

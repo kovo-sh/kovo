@@ -77,7 +77,6 @@ export const reverifyLeadAction = createServerFn({ method: 'POST' })
     leadId: findingOrProposalId.optional(),
     title: leadText,
     origin: z.string().url().max(2000).optional(),
-    targetAssetId: id.optional(),
     missingFact: leadText.optional(),
     rejectCode: leadText.optional(),
     note: z.string().max(1000).optional(),

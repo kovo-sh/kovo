@@ -66,7 +66,6 @@ function project(t: TestContext) {
     requestId: randomUUID(),
     name: 'Platform scope ingress',
     seeds: [LAB_ORIGIN],
-    environment: 'local-lab',
   })
   return { storage, projectId }
 }

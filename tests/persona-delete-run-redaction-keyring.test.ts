@@ -38,7 +38,6 @@ function setup(t: test.TestContext) {
     requestId: randomUUID(),
     name: 'Keyring retention',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -55,7 +54,6 @@ function setup(t: test.TestContext) {
       requestId: randomUUID(),
       projectId,
       goal: 'Keyring retention run',
-      sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds,
       budgetUsd: 1,

@@ -40,16 +40,15 @@ function alignFindingForEvidence(
 
 /**
  * Returns true when this run has live runtime verification available (`kovo_verify` supported by
- * the active worker backend AND the run is NOT an offline / static-repo-only Tier 0 or `prepared`
- * audit). On live-target runtime runs, static AST pattern matches cannot distinguish hardened/decoy
+ * the active worker backend AND the run is NOT an offline / static-repo-only Tier 0 audit). On live-target runtime runs, static AST pattern matches cannot distinguish hardened/decoy
  * controls from runtime-confirmable contract violations and must be recorded as `code_audit_suspect`
  * facts + proved with `kovo_verify` rather than persisted as findings.
  */
 export function isLiveRuntimeVerificationRun(
-  run: Pick<Run, 'capabilityTier' | 'sourceMode'>,
+  run: Pick<Run, 'capabilityTier'>,
   supportsVerifyScript: boolean,
 ): boolean {
-  return supportsVerifyScript && run.capabilityTier > 0 && run.sourceMode !== 'prepared'
+  return supportsVerifyScript && run.capabilityTier > 0
 }
 
 /** D2: needs_review note when a replay's confirmed ProofReceipt class has no canonical taxonomy entry. */

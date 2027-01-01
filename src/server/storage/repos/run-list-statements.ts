@@ -39,22 +39,6 @@ const prepareBoardMembers = (db: Db) =>
     .orderBy(asc(tables.boardMembers.createdAt), asc(tables.boardMembers.handle))
     .prepare()
 
-const prepareApprovalRequests = (db: Db) =>
-  db
-    .select()
-    .from(tables.approvalRequests)
-    .where(eq(tables.approvalRequests.runId, runId))
-    .orderBy(desc(tables.approvalRequests.createdAt))
-    .prepare()
-
-const prepareApprovalLeases = (db: Db) =>
-  db
-    .select()
-    .from(tables.approvalLeases)
-    .where(eq(tables.approvalLeases.runId, runId))
-    .orderBy(desc(tables.approvalLeases.createdAt))
-    .prepare()
-
 const prepareRunningRuns = (db: Db) =>
   db
     .select()
@@ -82,7 +66,5 @@ export const runListStatements = (session: DbSession) => ({
   assignments: reused(session, prepareAssignments),
   goalChainSteps: reused(session, prepareGoalChainSteps),
   boardMembers: reused(session, prepareBoardMembers),
-  approvalRequests: reused(session, prepareApprovalRequests),
-  approvalLeases: reused(session, prepareApprovalLeases),
   runningRuns: reused(session, prepareRunningRuns),
 })

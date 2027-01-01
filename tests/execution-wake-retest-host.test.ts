@@ -28,13 +28,11 @@ function setup(
     requestId: randomUUID(),
     name: 'Wake retest host',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Retest host',
-    sourceMode: 'public',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
   // The actor is created once the run has ended, so it starts in the terminal state of that end.

@@ -411,6 +411,9 @@ instead. A host that stays blocked even then has a private address, or is a vend
 - A key that Kovo's server has lost (after a power cut) or that the provider refused: `kovo status --json` says so with
   `data.next.step` `model_key`, `kovo doctor` has a row for it, and `kovo setup --json` asks for a new one by itself. While
   another model still works, setup stays complete and a `model_key_lost` warning names the key and what to run.
+- The user repaired a refused key at its provider: run `kovo setup --json`. It tests the saved key once before it asks for
+  another one, and goes on when the key works. When the test gets no answer, or no money is left, it asks for nothing and a
+  `model_key_not_checked` warning says why; run it again later. Giving Kovo the same key again works, too.
 - A key can come at any time, also before Kovo runs, around a Windows restart, or while another setup is at work. Until
   Kovo has saved it, it waits in a file in `~/.kovo` that only the user can read (encrypted on Windows), then that file
   is deleted. A newer key replaces it; "later", a reset and an uninstall delete it.

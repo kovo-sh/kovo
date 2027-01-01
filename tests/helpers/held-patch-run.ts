@@ -101,7 +101,6 @@ export async function patchRunWithLab(t: TestContext, state: Pick<Run, 'status' 
     requestId: randomUUID(),
     name: 'Patch in flight',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const mounted = join(projectReposDir(dir, project.id), 'acme', 'api')
   mkdirSync(join(mounted, 'src'), { recursive: true })
@@ -110,7 +109,6 @@ export async function patchRunWithLab(t: TestContext, state: Pick<Run, 'status' 
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Patch in flight',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 50,

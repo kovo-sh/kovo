@@ -177,7 +177,6 @@ test('all 36 approved identity-provider origins are stored', t => {
     requestId: randomUUID(),
     name: 'Custody caps',
     seeds: [APP],
-    environment: 'public',
   })
   const idpOrigins = Array.from({ length: 36 }, (_, i) => `https://idp-${i}.example.com`)
   const persona = registerBrowserSessionPersonaFromAction(store, {
