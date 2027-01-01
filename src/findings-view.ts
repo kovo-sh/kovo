@@ -5,6 +5,7 @@
  * Includes canonical chain-finding deduplication and baseline HTTP security-header
  * collapse so no downstream consumer ever re-dedupes or re-filters after projection.
  */
+import { isFixTrial } from './domain.ts'
 import type { Finding, VerificationTier } from './domain.ts'
 import { ORIGIN_WIDE_CWE_KEYS } from './finding-keys.ts'
 
@@ -733,7 +734,7 @@ export function indexFindingFixStates(
     if (!prev || at >= prev.at) latest.set(r.findingId, { verdict: String(r.verdict ?? ''), at })
   }
   const active = (src.assignments ?? []).filter((a): a is NonNullable<typeof a> =>
-    Boolean(a && a.phase === 'retest' && (a.status === 'queued' || a.status === 'running')))
+    Boolean(a?.phase && isFixTrial(a.phase) && (a.status === 'queued' || a.status === 'running')))
   const specByFinding = new Map<string, string>()
   for (const s of src.replaySpecs ?? []) if (s && typeof s.findingId === 'string') specByFinding.set(s.findingId, s.id)
   // Objectives cite ids in free text: match whole id tokens so `f-1` never matches `f-12` (or "replay").

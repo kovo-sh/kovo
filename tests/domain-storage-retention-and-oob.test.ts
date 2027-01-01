@@ -37,6 +37,7 @@ import {
 import { withEnv } from './helpers/with-env.ts'
 import { canaryRelayCounters } from './helpers/broker-run-state.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 describe('store scale and data integrity (formerly v6-store-scale)', () => {
   /**
@@ -253,9 +254,9 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     const { store, runId, workerId, asset } = makeStore(t, 'recover')
     const run = store.run(runId)
     const failedWorker = store.makeWorker(run, 'verification', asset, 'Permanently failed', 'Fail once.')
-    store.updateWorker(failedWorker.id, { status: 'failed', attempt: 3, outcome: 'exhausted retries' })
+    placeWorker(store, failedWorker.id, { status: 'failed', attempt: 3, outcome: 'exhausted retries' })
     const approvalWorker = store.makeWorker(run, 'verification', asset, 'Needs approval', 'Wait for a lease.')
-    store.updateWorker(workerId, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
+    placeWorker(store, workerId, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
     store.updateBoardMemberState(runId, 'coordinator', { state: 'working', activeAssignmentId: workerId })
     const approval = store.createApprovalRequest(run, approvalWorker, {
       origin: ORIGIN, method: 'POST', pathAndQuery: '/api/orders',
@@ -268,14 +269,15 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     placeRun(store, runId, { status: 'running' })
     const report = store.recover()
     assert.equal(report.pausedRuns, 1)
-    assert.ok(report.requeuedAssignments >= 2, 'running + waiting_approval assignments are re-queued')
+    assert.equal(report.requeuedAssignments, 1, 'the review that waited is queued again')
+    assert.equal(report.canceledAssignments, 1, 'nothing starts a scan worker again, so it ends')
     assert.equal(report.resetBoardMembers, 1)
     assert.equal(report.expiredApprovals, 1)
     assert.equal(report.reclaimedContainers.length, 2)
     assert.equal(report.changed, true)
 
     assert.equal(store.run(runId).status, 'paused')
-    assert.equal(store.worker(workerId).status, 'queued')
+    assert.equal(store.worker(workerId).status, 'canceled')
     assert.equal(store.worker(approvalWorker.id).status, 'queued')
     assert.equal(store.worker(failedWorker.id).status, 'failed', 'permanently failed assignments are never re-queued')
     assert.equal(store.boardMember(runId, 'coordinator')?.state, 'waiting')
@@ -292,6 +294,7 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     assert.equal(second.changed, false)
     assert.equal(second.pausedRuns, 0)
     assert.equal(second.requeuedAssignments, 0)
+    assert.equal(second.canceledAssignments, 0)
     assert.equal(second.expiredApprovals, 0)
     assert.equal(second.reclaimedContainers.length, 0)
     assert.equal(recoveryNotes(), eventsBefore, 'second recovery emits no duplicate notes')

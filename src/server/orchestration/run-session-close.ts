@@ -19,6 +19,7 @@ import { releaseV9RunWorldState } from '../engine/run-world-state.ts'
 import { inSlices } from '../core/async/sliced-steps.ts'
 import type { RunCoverageSummary } from '../../domain.ts'
 import { savedReportCounts } from '../storage/repos/reviewed-leads.ts'
+import { OnWorker } from '../storage/assignment-machine.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
@@ -675,28 +676,15 @@ export function closeRunSession(
     : reviewAndFinalize(standing)
 }
 
-/** Settle the session's worker row (a terminal row only gains its turn count). */
+/** Ends the session's worker. One that had already ended keeps its end and only gains the turn count. */
 function settleWorkerRow(
   storage: LiveRunGraph['storage'],
   assignmentId: string,
   input: LiveRunSessionClose,
 ): void {
-  const existing = storage.worker(assignmentId)
-  const terminal =
-    existing !== undefined &&
-    (existing.status === 'complete' ||
-      existing.status === 'failed' ||
-      existing.status === 'canceled')
-  const turns = input.turnsUsed > 0 ? { turnsUsed: input.turnsUsed } : {}
-  if (!terminal)
-    storage.updateWorker(assignmentId, {
-      status: input.workerStatus,
-      lease: null,
-      leaseExpiresAt: null,
-      ...turns,
-      outcome: input.workerOutcome,
-    })
-  else if (input.turnsUsed > 0) storage.updateWorker(assignmentId, turns)
+  const end = input.workerStatus === 'complete' ? OnWorker.Finish() : OnWorker.Fail()
+  storage.sendWorker(assignmentId, end, { outcome: input.workerOutcome })
+  if (input.turnsUsed > 0) storage.updateWorker(assignmentId, { turnsUsed: input.turnsUsed })
 }
 
 /** Durable frontier rows this run persisted on the run DB (`RunGraph.frontierStore`); a throw is a guarded close step. */

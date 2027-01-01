@@ -354,13 +354,14 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
     columns: ['status', 'phase'],
     save: saveRun,
     load: loadRun,
-    born: RunState.Waiting({ phase: Phase.consent }),
+    born: [RunState.Waiting({ phase: Phase.consent })],
     deletable: ['Waiting', 'Paused', 'OverBudget', 'Stopped', 'Failed', 'Complete'],
     together: (id, from, to) => {
       if (from.kind === to.kind) return
       applyRunStatusCoTransitions(
         {
           client: this.session.client,
+          sendWorkers: (runId, event, outcome) => this.sendWorkers(runId, event, outcome),
           event: (runId, kind, message, detail) => this.session.event(runId, kind, message, detail),
           refreshReadyChainSteps: (runId, goalRevision) =>
             this.refreshReadyChainSteps(runId, goalRevision),

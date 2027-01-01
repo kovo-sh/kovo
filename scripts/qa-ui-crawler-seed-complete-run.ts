@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { Store } from '../src/server/store.ts'
 import { placeRun } from '../tests/helpers/place-run.ts'
+import { placeWorker } from '../tests/helpers/place-worker.ts'
 
 /** Seeds the complete run (step 4d of the stress fixture) and returns its run id. */
 export function seedCompleteRun(
@@ -61,7 +62,7 @@ export function seedCompleteRun(
     'Access Control & Source Audit',
     'Verify multi-tenant authorization boundaries and inspect linked repositories.',
   )
-  storage.updateWorker(doneWorker.id, { status: 'complete', turnsUsed: 14, requestsUsed: 142 })
+  placeWorker(storage, doneWorker.id, { status: 'complete', turnsUsed: 14, requestsUsed: 142 })
 
   const ex1 = storage.recordExchange({
     runId: doneRun.id,

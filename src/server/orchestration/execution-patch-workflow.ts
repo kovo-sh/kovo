@@ -128,7 +128,7 @@ type RetestSetup =
 
 /**
  * Gate 6: when a local-lab target exists, rebuild the patched lab and replay the finding's spec.
- * A temporary `retest` assignment supplies the scoped grant (no interactive worker needed).
+ * A temporary `patch_trial` assignment supplies the scoped grant (no interactive worker needed).
  */
 function setUpPatchRetest(
   host: PatchWorkflowHost,
@@ -147,7 +147,7 @@ function setUpPatchRetest(
     if (!specRow.sourceOrigins.every(o => approvedOrigins.has(o))) return { kind: 'none' }
     const retestWorker = host.storage.makeWorker(
       run,
-      'retest',
+      'patch_trial',
       run.candidates.find(c => c.id === findingRow.assetId),
       // kovo-cap: render:assignment-title-label (display-only title preview)
       `Patch Gate 6 retest · ${finding.title.slice(0, 70)}`,
