@@ -115,7 +115,7 @@ export function judge(line: Line, seenAt: (sha: string) => readonly Seen[]): Ans
     if (on === line && now !== 'fail')
       return nobody(`it ${now === 'pass' ? 'passes' : 'does not exist'} on ${short(head)}`)
     const passed = passBefore(points)
-    if (passed < 0 && stateOf(base, 1) === 'fail')
+    if (passed < 0 && stateOf(base, CI_ONLY_RERUNS) === 'fail')
       return nobody(`it fails on ${short(base)} already, before the first of these landings`)
 
     const suspects = landings.slice(Math.max(passed, 0))

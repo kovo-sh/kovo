@@ -5,12 +5,21 @@
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { readLeaseSnapshot } from '../scripts/lib/pool-leases.mjs'
 import { git as poolGit, NODE, OTHER_NODE, sandbox } from './helpers/docker-suite-rig.ts'
 import { fakeGh } from './helpers/fake-gh.ts'
 import { fakeTool } from './helpers/fake-tool.ts'
@@ -36,16 +45,20 @@ const DOCS = (name: string): Files => ({ [`docs/${name}.md`]: 'text\n' })
 /**
  * `$RIG_RUNS` gets a line per run; on a commit in `$RIG_SILENT` the runner is killed, or ends with `$RIG_EXIT`. In a test
  * `skip` skips all of it, `// also <dir>` is a case over one more directory, and `// needs <file>` fails without that file.
+ * On the commit `$RIG_FLAKE` the first run fails whatever it holds. With `$RIG_HANG` every runner adds its pid there and
+ * stays; told to end, it takes a moment.
  */
 const RUNNER = `files=()
 while [ $# -gt 0 ]; do case "$1" in --file) files+=("$2"); shift 2;; *) shift;; esac; done
 echo "$(git rev-parse HEAD) \${files[*]}" >> "$RIG_RUNS"
+if [ -n "$RIG_HANG" ]; then trap 'sleep 0.5; exit 143' TERM; echo $$ >> "$RIG_HANG"; sleep 60 & wait; fi
+flakes=false; if [ "$(git rev-parse HEAD)" = "$RIG_FLAKE" ] && mkdir "$RIG_RUNS.flaked" 2>/dev/null; then flakes=true; fi
 case " $RIG_SILENT " in *" $(git rev-parse HEAD) "*) [ -z "$RIG_EXIT" ] || exit "$RIG_EXIT"; kill -9 $$;; esac
 ok=true rows='' failed=''
 for f in "\${files[@]}"; do
   name="$(basename "$f" .test.ts)" pass=1 good=true
   if grep -q skip "$f"; then pass=0
-  elif grep -rqs broken "src/$name" $(sed -n 's|^// also ||p' "$f") ||
+  elif $flakes || grep -rqs broken "src/$name" $(sed -n 's|^// also ||p' "$f") ||
     ! ls $(sed -n 's|^// needs ||p' "$f") > /dev/null; then good=false ok=false pass=0 failed+="{\\"file\\":\\"$f\\"},"; fi
   rows+="{\\"file\\":\\"$f\\",\\"tests\\":1,\\"pass\\":$pass,\\"ok\\":$good},"
 done
@@ -77,7 +90,8 @@ function github(dir: string, green: string, head: string, jobs: Jobs) {
     createdAt: `2027-01-01T09:0${databaseId}:00Z`,
     url: `https://example.invalid/runs/${databaseId}`,
   })
-  const step = (job: string) => `Run ${job}`
+  const step = (job: string) =>
+    job === 'verify' ? 'Require every verification job and matrix shard to succeed' : `Run ${job}`
   const log = Object.entries(jobs).flatMap(([job, lines]) =>
     (typeof lines === 'string' ? [] : lines).map(
       l => `${job}\t${step(job)}\t2027-01-01T09:02:00Z ${l}\n`,
@@ -95,6 +109,8 @@ function github(dir: string, green: string, head: string, jobs: Jobs) {
   })
   return gh
 }
+/** The job that only repeats the results of the others. */
+const VERIFY = { verify: ['FAIL: one or more required jobs'] }
 const fast = (...files: readonly string[]) => ({
   fast: [
     ...files.map(f => `  FAIL ${f} (1 unlisted / 1 cases)`),
@@ -115,7 +131,7 @@ function rig(t: TestContext) {
     ...{ GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' },
     ...{ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
     ...{ KOVO_TMPDIR: join(dir, 'tmp'), KOVO_STATE_DIR: join(dir, 'state') },
-    ...{ RIG_RUNS: runsLog, RIG_SILENT: '' },
+    ...{ RIG_RUNS: runsLog, RIG_SILENT: '', RIG_EXIT: '', RIG_FLAKE: '', RIG_HANG: '' },
   }
   const git = (...args: string[]) => gitScript({ cwd: root, env }, 'exec git "$@"', ...args)
   const tests = ['a', 'b'].map(n => [`tests/${n}.test.ts`, testText(n)])
@@ -144,14 +160,14 @@ function rig(t: TestContext) {
     return merge(name)
   }
   /** The command on the red run of main as it is now; it leaves no trace in the repository. */
-  const find = async (jobs: Jobs, silent = '', since = green, exit = '') => {
+  const find = async (jobs: Jobs, since = green, more: NodeJS.ProcessEnv = {}) => {
     const gh = github(dir, since, git('rev-parse', 'main'), jobs)
     const state = () => git('for-each-ref') + git('status', '--porcelain') + git('worktree', 'list')
     git('fetch', '-q', 'origin', 'main')
     const before = state()
     const at = {
       cwd: root,
-      env: { ...env, KOVO_GH_BIN: gh.bin, RIG_SILENT: silent, RIG_EXIT: exit },
+      env: { ...env, KOVO_GH_BIN: gh.bin, ...more },
       signal: t.signal,
     }
     const r = await spawnAsync(
@@ -165,7 +181,41 @@ function rig(t: TestContext) {
     return { code: r.status, json, why: `${r.stdout}\n${r.stderr}`, at }
   }
   const ran = () => readFileSync(runsLog, 'utf8').trim().split('\n').filter(Boolean)
-  return { dir, root, green, git, commit, branch, merge, land, find, ran }
+  return { dir, root, env, green, git, commit, branch, merge, land, find, ran }
+}
+
+const isAlive = (pid: number) => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+/** Ctrl-C while `count` test runners hang; `watch` is asked again and again until the command has ended. */
+async function interrupted(
+  t: TestContext,
+  argv: readonly string[],
+  at: { cwd: string; env: NodeJS.ProcessEnv },
+  count: number,
+  watch: (isRunning: () => boolean) => void = () => {},
+) {
+  const pidFile = at.env.RIG_HANG!
+  const { child, output } = startForTest(t, process.execPath, argv, at)
+  const tick = () => delay(25, undefined, { signal: t.signal })
+  const runners = () =>
+    existsSync(pidFile) ? readFileSync(pidFile, 'utf8').split('\n').filter(Boolean).map(Number) : []
+  const isRunning = () => runners().some(isAlive)
+  while (runners().length < count) {
+    assert.equal(child.exitCode, null, output())
+    await tick()
+  }
+  t.after(() => runners().forEach(pid => isAlive(pid) && process.kill(pid, 'SIGKILL')))
+  process.kill(-child.pid!, 'SIGINT') // what a terminal sends
+  while (child.exitCode === null && child.signalCode === null) {
+    watch(isRunning)
+    await tick()
+  }
+  return { code: child.exitCode, isRunning: isRunning(), why: output() }
 }
 const named = (json: Json) =>
   json.files.map((f: Json) => [f.file, f.kind === 'named' ? f.branches : f.reason, f.commit])
@@ -178,7 +228,7 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     const b = sb.land('agents/breaks-b', BROKEN('b'))
     const jobs = { ...fast(A, B), typecheck: ['src/x.ts(1,7): error TS2322'] }
     const r = await sb.find(jobs)
-    assert.equal(r.code, 0, r.why)
+    assert.equal(r.code, 75, r.why) // no landing is searched for the type check
     assert.deepEqual(named(r.json), [
       [A, ['agents/breaks-a'], a],
       [B, ['agents/breaks-b'], b],
@@ -195,7 +245,7 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
       ...r.at,
       env,
     })
-    assert.equal(human.status, 0, human.stderr)
+    assert.equal(human.status, 75, human.stderr)
     const [, , rowA, rowB, job] = human.stdout.split('\n')
     assert.match(
       rowA!,
@@ -263,8 +313,45 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     sb.git('merge', '-q', '--no-ff', '-m', sync, 'main')
     sb.git('checkout', '-q', 'main')
     sb.git('merge', '-q', '--ff-only', 'agents/old')
-    const r = await sb.find(fast(A), '', green)
+    const r = await sb.find(fast(A), green)
     assert.deepEqual(named(r.json), [[A, ['agents/breaks-a'], broke]], r.why)
+  })
+
+  it('exit 0 is for a run whose every red job was searched', async t => {
+    const sb = rig(t)
+    const broke = sb.land('agents/breaks-a', BROKEN('a'))
+    const r = await sb.find({ ...fast(A), ...VERIFY })
+    assert.deepEqual([r.code, r.json.files[0].commit, r.json.notSearched], [0, broke, []], r.why)
+  })
+
+  it('one flaky fail on the green commit is not "it fails there already"', async t => {
+    const sb = rig(t)
+    sb.land('agents/breaks-a', BROKEN('a'))
+    const r = await sb.find(fast(A), sb.green, { RIG_FLAKE: sb.green })
+    const reason = `cannot be told: it both passes and fails on ${sb.green.slice(0, 12)}`
+    assert.deepEqual([r.code, r.json.files[0].reason], [0, reason], r.why)
+  })
+
+  it('the job that repeats the others is listed when it alone is red', async t => {
+    const line = "FAIL: needs entry 'new-job' is not in REQUIRED_JOBS; list it explicitly"
+    const r = await rig(t).find({ verify: [line] })
+    const notSearched = [{ job: 'verify', why: `also failed: ${line}` }]
+    assert.deepEqual([r.code, r.json.files, r.json.notSearched], [75, [], notSearched], r.why)
+  })
+
+  it('Ctrl-C ends the test run it started and leaves no checkout', async t => {
+    const sb = rig(t)
+    sb.land('agents/breaks-a', BROKEN('a'))
+    const gh = github(sb.dir, sb.green, sb.git('rev-parse', 'main'), fast(A))
+    const env = { ...sb.env, KOVO_GH_BIN: gh.bin, RIG_HANG: join(sb.dir, 'runner.pid') }
+    const argv = [CLI, '--root', sb.root, '--run', '2']
+    const r = await interrupted(t, argv, { cwd: sb.root, env }, 1)
+    assert.deepEqual([r.code, r.isRunning, sb.ran().length], [130, false, 1], r.why)
+    assert.equal(sb.git('worktree', 'list').split('\n').length, 1)
+    assert.deepEqual(
+      readdirSync(join(sb.dir, 'tmp')).filter(f => f.endsWith('.lock')),
+      [],
+    )
   })
 
   for (const others of [{}, fast(A)])
@@ -343,7 +430,7 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
       const sb = rig(t)
       const before = sb.land('agents/before', DOCS('1'))
       sb.land('agents/breaks-a', BROKEN('a'))
-      const r = await sb.find(fast(A), before, sb.green, exit)
+      const r = await sb.find(fast(A), sb.green, { RIG_SILENT: before, RIG_EXIT: exit })
       assert.equal(r.code, 75, r.why)
       const [file] = r.json.files
       assert.equal(file.kind, 'open')
@@ -377,7 +464,7 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     sb.commit({}, 'drop k')
     sb.git('checkout', '-q', 'main')
     sb.merge('agents/drops-k')
-    const r = await sb.find(fast(A), '', green)
+    const r = await sb.find(fast(A), green)
     assert.deepEqual([r.code, r.json.files[0].kind], [0, 'nobody'], r.why)
     assert.ok(r.json.files[0].reason.includes(`one candidate is ${first.slice(0, 12)} `), r.why)
     assert.match(
@@ -408,6 +495,16 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
       { job: 'docker suites', why: 'names no test file' },
     ],
     [
+      'an install that failed before any test',
+      { ...fast(A), 'fast-tests (5)': ['npm error code E503'] },
+      { job: 'fast-tests (5)', why: 'names no test file' },
+    ],
+    [
+      'tests in a job that does not say so',
+      { ...fast(A), 'docker-smoke': ['✖ tests/docker-boundary-fidelity.test.ts'] },
+      { job: 'docker-smoke', why: 'names no test file' },
+    ],
+    [
       'fewer names than failed files',
       { fast: [fast(A).fast[0]!, fast(A, B).fast[2]!] },
       { job: 'fast', why: 'names only 1 of its 2 failed files' },
@@ -416,7 +513,7 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     it(`a named landing does not hide what else failed: ${what}`, async t => {
       const sb = rig(t)
       const broke = sb.land('agents/breaks-a', BROKEN('a'))
-      const r = await sb.find(jobs)
+      const r = await sb.find({ ...jobs, ...VERIFY })
       assert.deepEqual([r.code, r.json.files[0].commit], [75, broke], r.why)
       assert.deepEqual(r.json.notSearched, [left])
     })
@@ -471,7 +568,7 @@ function poolRig(t: TestContext, nodes: readonly string[] = [NODE, OTHER_NODE]) 
   const at = (unreached: string) => {
     const own = {
       ...{ TMPDIR: scratch, KOVO_GH_BIN: gh.bin, KOVO_SSH_BIN: ssh, RIG_UNREACHED: unreached },
-      ...{ RIG_RUNS: join(dir, 'runs.log'), RIG_SILENT: '' },
+      ...{ RIG_RUNS: join(dir, 'runs.log'), RIG_SILENT: '', RIG_FLAKE: '', RIG_HANG: '' },
       KOVO_COMPUTE_POOL: JSON.stringify({ nodes: pool }),
       KOVO_POOL_PROBE_FIXTURE: probeFixture({ local: null, ...probes }),
     }
@@ -494,7 +591,15 @@ function poolRig(t: TestContext, nodes: readonly string[] = [NODE, OTHER_NODE]) 
   }
   const start = () => startForTest(t, process.execPath, argv, at('no such commit'))
   const ran = () => existsSync(join(dir, 'runs.log'))
-  return { green, before, bad, head, find, start, scheduler, ran }
+  /** Ctrl-C while two runs hang on their nodes; `watch` gets the leases there are, and then whether a run is alive. */
+  const interrupt = (watch: (leases: number, isRunning: boolean) => void) => {
+    const { cwd, env } = at('no such commit')
+    const own = { ...env, RIG_HANG: join(dir, 'runner.pid') }
+    const leases = () => readLeaseSnapshot({ env: own }).leases.length
+    const look = (isRunning: () => boolean) => watch(leases(), isRunning())
+    return interrupted(t, argv, { cwd, env: own }, 2, look).then(r => ({ ...r, leases: leases() }))
+  }
+  return { green, before, bad, head, find, start, scheduler, ran, interrupt }
 }
 
 describe('on the pool', { concurrency: 2 }, () => {
@@ -525,6 +630,13 @@ describe('on the pool', { concurrency: 2 }, () => {
       ],
       why,
     )
+  })
+
+  it('Ctrl-C ends the runs on the nodes, and only then gives the nodes back', async t => {
+    const r = await poolRig(t).interrupt((leases, isRunning) =>
+      assert.ok(leases > 0 || !isRunning, 'the nodes are free while a run is still there'),
+    )
+    assert.deepEqual([r.code, r.isRunning, r.leases], [130, false, 0], r.why)
   })
 
   it('while a landing holds the only node it waits in line, says so, and then gets its answer', async t => {

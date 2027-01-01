@@ -10,12 +10,12 @@
  * for a free node), then on the red head with the suspect taken out (lib/red-culprit-judge.mts says why). A landing is named
  * when the red commit passes without it; that is all it proves. When the same can come from a test case or a deleted file
  * that goes or comes back with it, the landing is only a candidate. For a named landing it also says whether `git revert` of
- * it applies to main now. What else failed in the run is listed as not searched; only the job that repeats the other jobs'
- * results is left out.
+ * it applies to main now. What else failed in the run is listed as not searched; the job that repeats the other jobs'
+ * results only when no other job is red.
  *
- * Exit: 0 every failure has an answer, which may be "nobody" with the reason, or is that of a check that runs no tests
- * (typecheck, lint: listed, and no landing is searched for it); 75 a failure has none: a run got no free node or was lost, a
- * job or a step has no result or no log, tests failed in a way that names no file, or GitHub or git gave no answer; 2 wrong use.
+ * Exit: 0 every red job was searched and each failure has an answer, which may be "nobody" with the reason; 75 not so: a job
+ * is listed as not searched (a type check or lint too), a run got no free node or was lost, or GitHub or git gave no answer; 2
+ * wrong use. Ctrl-C ends the test runs first, on the pool too.
  */
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -25,7 +25,6 @@ import {
   FAILED_CONCLUSIONS,
   isAggregatorJob,
   splitLogLine,
-  TEST_STEP_RE,
 } from './lib/ci-heal-local-verify.mts'
 import { classifyFailedLogRead } from './lib/ci-log-readability.mts'
 import { redact } from './lib/log-redact.mts'
@@ -101,7 +100,7 @@ const STOPPED_RE = /^##\[error\]The /
 /** What the test runner fails on beside test files: a stale quarantine entry, drift, a failed set-up. */
 const NO_FILE_RE = /^(?: *STALE |FAIL: )/
 
-/** The failing test files of a run, and its jobs with a failure beside theirs; `isPartial`: one of those has no answer. */
+/** The failing test files of a run, and its jobs with a failure beside theirs. */
 function failuresOf(runId: string) {
   const jobsJson = ghJson('view', runId, '--json', 'jobs')
   const logRes = gh('view', runId, '--log-failed')
@@ -112,18 +111,17 @@ function failuresOf(runId: string) {
   const files = new Set<string>()
   const notSearched: NotSearched[] = []
   const { jobs } = jobsJson as { jobs: readonly GhPart[] }
-  let isPartial = false
-  for (const { name: job, conclusion, steps = [] } of jobs.filter(j => !isFine(j))) {
+  const red = jobs.filter(j => !isFine(j))
+  for (const { name: job, conclusion, steps = [] } of red) {
     const failedSteps = steps.filter(s => !isFine(s)).map(s => s.name)
     const lines = said.get(job) ?? []
     const log = lines.map(l => l.msg)
     const named = new Set(log.flatMap(m => gateFailFile(m) ?? []))
-    if (isAggregatorJob({ failingTests: [...named], failedSteps })) continue
+    if (red.length > 1 && isAggregatorJob({ failingTests: [...named], failedSteps })) continue
     for (const f of named) files.add(f)
     const failed = log.reduce((n, m) => n + Number(GATE_SUMMARY_RE.exec(m)?.[1] ?? 0), 0)
     const namingSteps = new Set(lines.filter(l => gateFailFile(l.msg)).map(l => l.step))
-    const ranTests = failed + named.size > 0 || failedSteps.some(s => TEST_STEP_RE.test(s))
-    const others = log.filter(m => STOPPED_RE.test(m) || (ranTests && NO_FILE_RE.test(m)))
+    const others = log.filter(m => STOPPED_RE.test(m) || NO_FILE_RE.test(m))
     const why =
       conclusion !== 'failure'
         ? `has no result (${conclusion})`
@@ -136,11 +134,9 @@ function failuresOf(runId: string) {
               : namingSteps.size < Math.max(1, failedSteps.length)
                 ? `${named.size > 0 ? 'has a failed step that ' : ''}names no test file`
                 : null
-    if (why === null) continue
-    notSearched.push({ job, why })
-    isPartial ||= ranTests || conclusion !== 'failure' || log.length === 0 || others.length > 0
+    if (why !== null) notSearched.push({ job, why })
   }
-  return { files: [...files].sort(), notSearched, isPartial }
+  return { files: [...files].sort(), notSearched }
 }
 
 function redRun(runId: string): GhRun {
@@ -245,7 +241,7 @@ function table(rows: readonly (readonly string[])[]): string[] {
 
 async function find(runId: string, root: string) {
   const red = redRun(runId)
-  const { files, notSearched, isPartial } = failuresOf(runId)
+  const { files, notSearched } = failuresOf(runId)
   const { git, isAncestor, landings, nameOn, doubtOf, revertOn } = repository(defaultExec, root)
   const fetched = defaultExec('git', ['-C', root, 'fetch', '--quiet', 'origin', branch], {
     timeout: REMOTE_EXEC_TIMEOUT_MS,
@@ -279,7 +275,8 @@ async function find(runId: string, root: string) {
     const who = { commit, parent, subject, branches }
     return { file, kind: answer.kind, proven: PROVEN, ...who, revert, runs }
   })
-  const isOpen = isPartial || answers.some(a => a.kind === 'open')
+  const isOpen = (a: { kind: Answer['kind'] }) => a.kind === 'open'
+  const isDone = answers.length > 0 && notSearched.length === 0 && !answers.some(isOpen)
   const report = {
     run: { id: runId, url: red.url, headSha: red.headSha },
     lastGreen: green && { id: `${green.databaseId}`, headSha: green.headSha },
@@ -289,7 +286,7 @@ async function find(runId: string, root: string) {
     files: answers,
     notSearched,
   }
-  return { report, code: isOpen ? INFRA_FAULT_EXIT : 0 }
+  return { report, code: isDone ? 0 : INFRA_FAULT_EXIT }
 }
 type Report = Awaited<ReturnType<typeof find>>['report']
 
