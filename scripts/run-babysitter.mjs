@@ -28,10 +28,10 @@
  * masked in the console tee, run log, brief and report, stripped from diagnosis / fix sessions, and a coordinator must
  * never forward it into a target or sandbox. Only `--auto-fix` diagnoses such a run, after the abort.
  *
- * Layer 2 (pinned dispatch model, default `sol` = local gpt-6.2-sol, so triage never hits an Opus turn-1 exit 42):
+ * Layer 2 (pinned dispatch model, default `sol` = gpt-6.2-sol, so triage never hits an Opus turn-1 exit 42):
  * on the FIRST other anomaly (cells still running) a read-only diagnostic session is dispatched (`node
- * scripts/kovo-dispatch.mjs --stream babysit-<tag> --mode research --model sol --pool local --out <report>
- * --prompt-file <brief>`; `--babysit-cmd` replaces it in hermetic tests and gets
+ * scripts/kovo-dispatch.mjs --stream babysit-<tag> --mode research --model sol --pool auto --out <report>
+ * --prompt-file <brief> --attach <run-snapshot.log>`, so it also runs on a remote pool node; `--babysit-cmd` replaces it in hermetic tests and gets
  * KOVO_BABYSIT_BRIEF / KOVO_BABYSIT_OUT / KOVO_BABYSIT_TAG / KOVO_BABYSIT_TRIGGER). The brief carries structured
  * metadata only (tag, argv, nodes, log path, the redacted trigger line), with the `os.homedir()` prefix rewritten
  * to `$HOME` (scripts/check-worker-brief.mjs rejects host home paths). Its report must hold one JSON verdict:
@@ -70,7 +70,7 @@
 
 import { randomBytes } from 'node:crypto'
 import {
-  createWriteStream,
+  appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -83,7 +83,7 @@ import {
   sanitizeHomePaths,
   writeGeneratedBrief,
 } from './lib/log-redact.mts'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { formatWorkerBriefArgv } from './lib/worker-brief-argv.mts'
 import { loadKernelManifest } from './lib/kovo-dispatch-kernel-review-lane.mts'
@@ -95,6 +95,7 @@ import { sshExec } from './lib/pool-ssh-exec.mts'
 import { ProcessGroupSet, reapGroup } from './lib/process-group-reaper.mts'
 import { RUN_TAG_RE as TAG_RE, resolveSweepNodes } from './lib/pool-run-tag.mts'
 import { abortRun, SIGKILL_GRACE_MS } from './lib/run-babysitter-abort.mts'
+import { snapshotRunLog } from './lib/run-babysitter-log-snapshot.mts'
 import { DISPATCH_STREAM_RE } from './lib/merge-train-stream-key.mts'
 import { generatedRawFactsLine } from './lib/raw-facts-justification.mts'
 import {
@@ -254,7 +255,16 @@ function runAux(ctx, argv, env, onSpawn = () => {}) {
   })
 }
 
-export function buildBabysitBrief({ tag, command, nodes, logPath, event, model, aborted }) {
+export function buildBabysitBrief({
+  tag,
+  command,
+  nodes,
+  logPath,
+  snapshot,
+  event,
+  model,
+  aborted,
+}) {
   return sanitizeHomePaths(`# Run babysitter diagnosis: ${tag}
 
 A babysat long-running verification run hit its first structural anomaly. Diagnose it (read-only) and decide
@@ -268,7 +278,10 @@ whether the remaining cells are worth waiting for. ${
 - KOVO_RUN_TAG: \`${tag}\`
 ${formatWorkerBriefArgv(command.map(redactLine))}
 - Nodes: ${nodes.length ? nodes.map(n => `\`${n}\``).join(', ') : '(local only)'}
-- Run log (growing): \`${logPath}\`
+- Run log (growing): \`${logPath}\` (on the babysitter host only)
+- Run log copy for you: \`${basename(snapshot.path)}\`, taken at the anomaly${
+    snapshot.omittedBytes ? ` (its first ${snapshot.omittedBytes} bytes are left out)` : ''
+  }; its exact path is under "Attached Input Files"
 - Trigger kind: \`${event.kind}\` (\`${event.code}\`)
 - Trigger line: \`${redactLine(event.line).replace(/`/g, "'")}\`
 - Diagnostic model: ${model}
@@ -277,6 +290,8 @@ ${formatWorkerBriefArgv(command.map(redactLine))}
 - Inspect the log and any \`kovo.sqlite\` / report JSON only through short structured queries (grep for
   \`cell-done\`, counters, reason codes, \`top_rejected_attempts\` tuples). Never print raw HTTP bodies, probe
   strings, tokens, cookies, or keys. Do not edit, kill, or delete anything.
+- You may be on another node than the run: a \`kovo.sqlite\` / report path you cannot open is not an anomaly, so
+  decide from the attached log copy.
 - \`CONTINUE\`: an isolated flake (one transient cell, infra blip) that does not doom the remaining cells.
 - \`ABORT_SYSTEMIC\`: a shared root cause that will fail the remaining cells too (pipeline bug, misconfiguration,
   dead target, broken image). \`ABORT_TWIN_FP\`: a clean-twin false positive (0-FP invariant broken).
@@ -325,10 +340,10 @@ Do NOT touch any file outside this lease or any \`scripts/kernel-manifest.json\`
 }
 
 /**
- * Default diagnostic-session argv. Pinned to `--pool local`: the brief points at the host-local `run.log`
- * (and run workDir), which a remote pool node cannot read.
+ * Default diagnostic-session argv. Any pool node may run it (`--pool local` is refused where the registry parks
+ * `local`), so the host-local input files the brief names travel with the job as `--attach`.
  */
-export function babysitDispatchArgv({ tag, model, reportPath, briefPath }) {
+export function babysitDispatchArgv({ tag, model, reportPath, briefPath, attach }) {
   return [
     'node',
     join(REPO_ROOT, 'scripts/kovo-dispatch.mjs'),
@@ -339,11 +354,12 @@ export function babysitDispatchArgv({ tag, model, reportPath, briefPath }) {
     '--model',
     model,
     '--pool',
-    'local',
+    'auto',
     '--out',
     reportPath,
     '--prompt-file',
     briefPath,
+    ...attach.flatMap(path => ['--attach', path]),
   ]
 }
 
@@ -352,9 +368,15 @@ async function consultBabysitter(ctx, attempt, event, aborted) {
   const briefPath = join(attempt.workDir, 'babysit-brief.md')
   const reportPath = join(attempt.workDir, 'babysit-report.json')
   rmSync(reportPath, { force: true }) // a cancelled earlier consult of this attempt may have left one
+  const snapshot = snapshotRunLog(attempt.logPath, join(attempt.workDir, 'run-snapshot.log'))
+  if (snapshot.omittedBytes)
+    process.stderr.write(
+      `[run-babysitter] RUN_LOG_SNAPSHOT_TRUNCATED: first ${snapshot.omittedBytes} bytes left out of ${snapshot.path}\n`,
+    )
+  const { runTag: tag, logPath } = attempt
   writeGeneratedBrief(
     briefPath,
-    buildBabysitBrief({ ...ctx, tag: attempt.runTag, logPath: attempt.logPath, event, aborted }),
+    buildBabysitBrief({ ...ctx, tag, logPath, snapshot, event, aborted }),
   )
   const env = auxEnv({
     KOVO_BABYSIT_BRIEF: briefPath,
@@ -364,7 +386,13 @@ async function consultBabysitter(ctx, attempt, event, aborted) {
   })
   const argv = ctx.babysitCmd
     ? ['bash', '-c', ctx.babysitCmd]
-    : babysitDispatchArgv({ tag: attempt.runTag, model: ctx.model, reportPath, briefPath })
+    : babysitDispatchArgv({
+        tag,
+        model: ctx.model,
+        reportPath,
+        briefPath,
+        attach: [snapshot.path],
+      })
   process.stderr.write(
     `[run-babysitter] ANOMALY ${event.kind} (${event.code}) -> waking ${ctx.model} babysitter (${attempt.runTag})\n`,
   )
@@ -410,7 +438,7 @@ export async function superviseRun(ctx, runTag) {
   const started = Date.now()
   const workDir = createAttemptWorkDir(ctx.scratchDir, runTag, started)
   const logPath = join(workDir, 'run.log')
-  const log = createWriteStream(logPath, { flags: 'w' })
+  writeFileSync(logPath, '')
   const attempt = {
     runTag,
     workDir,
@@ -508,7 +536,7 @@ export async function superviseRun(ctx, runTag) {
     const tee = text => {
       if (!text) return
       sink.write(text)
-      log.write(text)
+      appendFileSync(logPath, text) // on disk before the line is classified: a diagnosis copies the log at once
     }
     stream.setEncoding('utf8')
     stream.on('data', chunk => {
@@ -545,7 +573,6 @@ export async function superviseRun(ctx, runTag) {
   // Only --auto-fix needs a root cause for a run that is already down; every other abort exits now.
   if (fatalEvent && ctx.autoFix && !ctx.interrupted)
     attempt.consult = await consultBabysitter(ctx, attempt, fatalEvent, true)
-  await new Promise(r => log.end(r))
   const verdict = attemptVerdict(attempt)
   return {
     runTag,
