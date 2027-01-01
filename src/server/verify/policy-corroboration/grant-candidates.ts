@@ -584,14 +584,22 @@ function withoutMadeIds(f: KisFact, requests: readonly KisFact[]): KisFact {
     const id = String(value).trim().toLowerCase()
     return !requests.some(r => mayRedeemBy(r, id))
   }
-  const strip = (node: unknown, keys: readonly string[]): unknown => {
-    if (node === null || typeof node !== 'object') return node
-    const kept = Object.entries(node)
-      .filter(([k, v]) => !isMadeId([...keys, k], v))
-      .map(([k, v]) => [k, strip(v, [...keys, k])] as const)
-    return Array.isArray(node) ? kept.map(([, v]) => v) : Object.fromEntries(kept)
+  const top: unknown[] = [parsed.value]
+  // Iterative: each container is copied without its made ids, then its kept children are.
+  const stack: { holder: object; at: string; node: unknown; keys: readonly string[] }[] = [
+    { holder: top, at: '0', node: parsed.value, keys: [] },
+  ]
+  for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+    const { holder, at, node, keys } = next
+    if (node === null || typeof node !== 'object') continue
+    const isList = Array.isArray(node)
+    const kept = Object.entries(node).filter(([k, v]) => !isMadeId([...keys, k], v))
+    const copy: object = isList ? kept.map(([, v]) => v) : Object.fromEntries(kept)
+    Reflect.set(holder, at, copy)
+    for (const [i, [k, v]] of kept.entries())
+      stack.push({ holder: copy, at: isList ? String(i) : k, node: v, keys: [...keys, k] })
   }
-  return { ...rest, responseJson: strip(parsed.value, []) }
+  return { ...rest, responseJson: top[0] }
 }
 
 /** How a write that reads as a grant by its words is tied to the probe. */

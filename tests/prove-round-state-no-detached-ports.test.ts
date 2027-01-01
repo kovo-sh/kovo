@@ -82,10 +82,13 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
     'scopes',
     'sentinels',
     'served',
+    'sibling',
     'universe',
   ])
   assert.deepEqual(fork.universe, { kind: 'uncommitted' })
   assert.deepEqual(fork.raceTwins, { kind: 'none' })
+  // Data, never a port: the round's place in a harmless-sibling replay (none until its settlement asks for one).
+  assert.deepEqual(fork.sibling, { kind: 'none' })
   // Data, never a port: what `kovo.coldRestart()` did to the round's fork.
   assert.deepEqual(fork.coldRestart, { kind: 'none' })
   // Data, never a port: whose callbacks are the dialed fork's own (none before a fork is dialed).

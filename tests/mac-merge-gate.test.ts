@@ -11,7 +11,12 @@ import { createBatchDispatch } from '../scripts/lib/gate-batch-dispatch.mts'
 import { gateLogHostRuns } from '../scripts/lib/gate-worker-health-evidence.mts'
 import { harvestShardFlakeRows } from '../scripts/lib/flake-ledger-sink.mts'
 import { failingTestFilesFromGateLog } from '../scripts/lib/merge-batch-main-red.mts'
-import { filesKeptOff, openFiles, type SuiteCases } from '../scripts/lib/tests-only-failures.mts'
+import {
+  openFiles,
+  recordSecondRun,
+  type SuiteCases,
+  testsOnlyRules,
+} from '../scripts/lib/tests-only-failures.mts'
 import { RESULT_MARKER } from '../scripts/lib/tests-only-trust.mts'
 import {
   BATCHES,
@@ -180,7 +185,7 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
   })
 
   const row = (file: string, over: Partial<SuiteCases> = {}): SuiteCases => ({
-    ...{ file, ok: true, tests: 2, pass: 2, skipped: 0, todo: 0, reason: '' },
+    ...{ file, ok: true, tests: 2, pass: 2, skipped: 0, todo: 0, skippedNames: null, reason: '' },
     ...over,
   })
   const forged: Readonly<Record<string, NodeScript>> = {
@@ -263,6 +268,35 @@ describe('who joins', { concurrency: 4 }, () => {
       assert.ok(ranOn(open.runs, MAC).includes(f), f)
       assert.ok(onPool(open.runs).includes(f), f)
     }
+  })
+
+  test('a file with the same skips on Linux by record is proven there; with another skip a pool node decides', async t => {
+    const rig = macGateRig(t)
+    const names = ['test: needs a browser']
+    const row = (skippedNames: string[]): SuiteCases => ({
+      ...{ file: M0, ok: true, tests: 2, pass: 1, skipped: 1, todo: 0, skippedNames, reason: '' },
+    })
+    recordSecondRun({
+      ...{ repo: rig.local, tip: rig.tip(), merged: rig.tip(), env: rig.env, say: () => {} },
+      first: { node: MAC, os: 'darwin' },
+      second: { node: LINUX, os: 'linux' },
+      open: openFiles({ ok: true, suites: [row(names)] }, [M0], new Map()),
+      suites: [row(names)],
+    })
+    const same = await rig.gate({ ...pool('mac-gone'), [MAC]: { rows: { [M0]: row(names) } } })
+    green(same)
+    assert.ok(provenIn(same).includes(M0), same.log)
+    assert.equal(rig.record().length, 1)
+
+    const other = { rows: { [M0]: row(['test: another']) } }
+    const open = await rig.gate({ ...pool('mac-gone'), [MAC]: other })
+    green(open)
+    assert.ok(onPool(open.runs).includes(M0), open.log)
+    const [, added] = rig.record()
+    assert.deepEqual([added?.file, added?.second.skipped, added?.names], [M0, null, undefined])
+    const off = await rig.gate(pool('mac-gone'))
+    green(off)
+    assert.ok(!ranOn(off.runs, MAC).includes(M0), 'a row without names keeps it off')
   })
 
   test('files that name Docker or KVM never go there', async t => {
@@ -429,12 +463,14 @@ test('the queue: the longest goes out without barred files, and what comes back 
 })
 
 test('openFiles: two rows for one file prove nothing', () => {
-  const ok = { file: 'a', ok: true, tests: 1, pass: 1, skipped: 0, todo: 0, reason: '' }
-  assert.deepEqual(openFiles({ ok: true, suites: [ok] }, ['a']), [])
-  assert.equal(openFiles({ ok: true, suites: [ok, ok] }, ['a'])[0]?.why, 'unrun')
+  const counts = { tests: 1, pass: 1, skipped: 0, todo: 0, skippedNames: [] }
+  const ok = { file: 'a', ok: true, ...counts, reason: '' }
+  const usual = new Map()
+  assert.deepEqual(openFiles({ ok: true, suites: [ok] }, ['a'], usual), [])
+  assert.equal(openFiles({ ok: true, suites: [ok, ok] }, ['a'], usual)[0]?.why, 'unrun')
 })
 
-test('filesKeptOff: files that name Docker or KVM, of the asked ones only; a git error throws', t => {
+test('testsOnlyRules: keeps off files that name Docker or KVM, of the asked ones only; a git error throws', t => {
   const rig = fanoutRig(t)
   const [ordinary = '', docker = '', header = '', kvm = '', other = ''] = FILES
   const before = rig.tip()
@@ -446,12 +482,15 @@ test('filesKeptOff: files that name Docker or KVM, of the asked ones only; a git
   })
   const at = { repo: rig.local, commit: rig.tip(), env: rig.env, say: assert.fail }
   const asked = [ordinary, docker, header, kvm]
-  assert.deepEqual([...filesKeptOff(at, asked)].sort(), [docker, header, kvm])
+  assert.deepEqual([...testsOnlyRules(at, asked).keptOff].sort(), [docker, header, kvm])
   assert.deepEqual(
-    [...filesKeptOff({ ...at, commit: before }, asked)],
+    [...testsOnlyRules({ ...at, commit: before }, asked).keptOff],
     [],
     'the checked commit counts',
   )
-  assert.throws(() => filesKeptOff({ ...at, commit: 'f'.repeat(40) }, asked), /git grep f{40}: \S/)
-  assert.throws(() => filesKeptOff({ ...at, repo: rig.dir }, asked), /git grep/)
+  assert.throws(
+    () => testsOnlyRules({ ...at, commit: 'f'.repeat(40) }, asked),
+    /git grep f{40}: \S/,
+  )
+  assert.throws(() => testsOnlyRules({ ...at, repo: rig.dir }, asked), /git grep/)
 })

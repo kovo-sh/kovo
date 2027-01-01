@@ -220,16 +220,21 @@ describe('needs a daemon', { skip: true }, () => { test('a', () => {}); test('b'
   const green = (await shard(t, 'cases', suites, [ok], [[part, block]])).only.result
   assert.ok(green.kind === 'conclusive' && green.value.ok, JSON.stringify(green))
   assert.deepEqual(
-    openFiles(green.value, [ok, part, block]).map(o => [o.file, o.why, o.reason]),
+    openFiles(green.value, [ok, part, block], new Map()).map(o => [o.file, o.why, o.reason]),
     [
       [part, 'skipped', '1 of 2 cases skipped'],
       [block, 'skipped', '1 of 2 cases skipped'],
     ],
   )
+  const named = new Map(green.value.suites?.map(s => [s.file, s.skippedNames]))
+  assert.deepEqual(
+    [ok, part, block].map(f => named.get(f)),
+    [[], ['test: needs a daemon'], ['describe: needs a daemon']],
+  )
   const failed = (await shard(t, 'cases-red', { ...suites, [red]: failing('boom') }, [red], [[ok]]))
     .only.result
   assert.ok(failed.kind === 'conclusive' && !failed.value.ok, JSON.stringify(failed))
-  const [open, ...others] = openFiles(failed.value, [red, ok])
+  const [open, ...others] = openFiles(failed.value, [red, ok], new Map())
   assert.deepEqual([open?.file, open?.why, others], [red, 'failed', []])
   assert.match(open?.reason ?? '', /boom/)
 })

@@ -253,7 +253,7 @@ export type CaseMintedCredential =
       readonly tokenClaims: string | 'opaque'
     }
 
-/** A read that the credential issued by the probe opened, in the case file's own tokens; the credential is never shown. */
+/** A request that the credential issued by the probe opened, in the case file's own tokens; the credential is never shown. */
 export interface CaseMintedReach {
   readonly probe: string
   readonly actor: CaseParty
@@ -265,6 +265,8 @@ export interface CaseMintedReach {
   readonly counterparty: CaseParty
   /** That persona's own read of the same address, only when the served data is its identity and no planted value. */
   readonly ownAccountRead?: CaseReadAnswer
+  /** Present only where `read` is a write: what one reader was answered before and after it. */
+  readonly changedRecord?: { readonly before: CaseReadAnswer; readonly after: CaseReadAnswer }
 }
 
 export interface CasePreWriteOwner {
@@ -658,6 +660,7 @@ function caseDocOf(
     control,
     counterparty: owner,
     ownAccountRead,
+    changedRecord,
   }: MintedReachRefs): CaseMintedReach => {
     const { exchangeId, party } = readAnswerOf(issuer)
     return {
@@ -665,6 +668,14 @@ function caseDocOf(
       refused: { ...answerOf(control.exchangeId), when: control.kind },
       counterparty: partyOfPersona(owner),
       ...(ownAccountRead === null ? {} : { ownAccountRead: answerOf(ownAccountRead) }),
+      ...(changedRecord === null
+        ? {}
+        : {
+            changedRecord: {
+              before: answerOf(changedRecord.before),
+              after: answerOf(changedRecord.after),
+            },
+          }),
     }
   }
   const { storedExecution: ran } = reviewed

@@ -3,7 +3,7 @@
 // `kovo`. Only when that rc file provably holds the block; otherwise the absolute path, which always works.
 import { isAbsolute, join, relative, sep } from 'node:path'
 
-/** install/install.sh MARK_BEGIN / MARK_END: the Kovo PATH block the installer writes into rc files. */
+/** Around the Kovo PATH block that an install writes into rc files (`install-layout.mjs`). */
 export const MARK_BEGIN = '# >>> kovo >>>'
 export const MARK_END = '# <<< kovo <<<'
 

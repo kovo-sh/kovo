@@ -171,15 +171,17 @@ export interface MintedCredentialRefs {
   readonly tokenClaims: string | null
 }
 
-/** The read that a credential issued by the probe opened, by exchange id, and the persona whose data it served. */
+/** The request that a credential issued by the probe opened, by exchange id, and the persona whose data it reached. */
 export interface MintedReachRefs {
   readonly probe: string
   readonly carrier: MintedReachCarrier
   readonly read: string
   readonly control: MintedReachControl
   readonly counterparty: ReviewerPersona
-  /** That persona's own read, which shows the same identity; `null`: the read served a value planted as the persona. */
+  /** That persona's own read, which shows the same identity; `null`: nothing rests on one. */
   readonly ownAccountRead: string | null
+  /** The two reads that show what `read`, then a write, changed of the persona's record; `null`: it was a read. */
+  readonly changedRecord: { readonly before: string; readonly after: string } | null
 }
 
 /** Everything of a sealed capsule the case-file renderer may read. */
@@ -391,6 +393,10 @@ function mintedReachOf(
     counterparty: { handle, tenantRef },
     ownAccountRead:
       counterparty.kind === 'attested_account_opened' ? counterparty.ownerMeExchangeId : null,
+    changedRecord:
+      counterparty.kind === 'record_changed'
+        ? { before: counterparty.beforeReadExchangeId, after: counterparty.afterReadExchangeId }
+        : null,
   }
 }
 
@@ -450,6 +456,7 @@ export function reviewerFactsOf(
           mintedReach.read,
           mintedReach.control.exchangeId,
           mintedReach.ownAccountRead ?? [],
+          Object.values(mintedReach.changedRecord ?? {}),
         ].flat()),
     ...(signedIn === null
       ? []

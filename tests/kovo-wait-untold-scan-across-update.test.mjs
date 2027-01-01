@@ -7,6 +7,7 @@ import test from 'node:test'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
 import { recordScan } from '../packages/cli/src/scan-record.mjs'
 import { initialSetupState, saveSetupState, SETUP_STEPS } from '../packages/cli/src/setup-state.mjs'
+import { forgetTold } from '../packages/cli/src/told.mjs'
 import { INSTALL_DIR } from '../packages/cli/src/version.mjs'
 import { encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -110,4 +111,17 @@ test('of a run without a record nobody may have noted the answer: only one that 
     assert.equal(data.export.kind, isNews ? 'written' : 'skipped')
     assert.equal(existsSync(report), isNews)
   }
+})
+
+test('an end that an earlier Kovo told, without a mark for the files, leaves the files to the user after the update', async t => {
+  const { h, wait, report } = world(t, updatedAt - MINUTE)
+  const sarif = join(h.repo, 'out.sarif')
+  cutOff(h, sarif)
+  await wait()
+  forgetTold(h.home, `scan_files:${RUN}`)
+  for (const file of [sarif, report]) writeFileSync(file, 'changed by the user')
+  const again = await wait(RUN)
+  assert.deepEqual([again.export.report, again.reports], [report, { sarif }])
+  for (const file of [sarif, report])
+    assert.equal(readFileSync(file, 'utf8'), 'changed by the user')
 })

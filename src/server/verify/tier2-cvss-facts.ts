@@ -18,7 +18,7 @@ import {
   type Tier2VerifiedCvss31,
 } from './cvss-v31.ts'
 import { settledClassOf } from './judged-lead-class.ts'
-import { firstDeltaOf } from './policy-corroboration/readback-delta.ts'
+import { firstDeltaOf, readbackDeltaOf } from './policy-corroboration/readback-delta.ts'
 import type { LiveEffectWitness } from './policy-corroboration/thin-wire-effect.ts'
 import {
   isAnonymousKisFact,
@@ -128,6 +128,21 @@ export interface JudgedAttempt {
   readonly snapshot: KernelInputSnapshotV1 | null
 }
 
+/**
+ * A disclosure changed nothing, whichever verb served it (a search or a query sent over `POST`). Neither did an issued
+ * credential that only a read rode, unless a readback shows that the request which issued it changed something itself.
+ */
+function changedNothing(
+  snapshot: KernelInputSnapshotV1 | null,
+  probe: KisFact | undefined,
+  effect: LiveEffectWitness,
+): boolean {
+  if (effect.kind === 'disclosure') return true
+  if (effect.kind !== 'minted_credential_reach') return false
+  if (effect.counterparty.kind === 'record_changed') return false
+  return snapshot === null || probe === undefined || readbackDeltaOf(snapshot, probe) === null
+}
+
 function tier2CvssFactsOf(
   { method, effect, effectDataClass, snapshot }: JudgedAttempt,
   vulnClass: string,
@@ -140,10 +155,7 @@ function tier2CvssFactsOf(
   const isAttested = snapshot !== null && probe !== undefined
   return {
     ...base,
-    // A disclosure changed nothing, whichever verb served it (a search or a query sent over `POST`); of an issued
-    // credential, too, only a read is witnessed.
-    method:
-      effect.kind === 'disclosure' || effect.kind === 'minted_credential_reach' ? 'GET' : method,
+    method: changedNothing(snapshot, probe, effect) ? 'GET' : method,
     actorTier: isAttested ? actorTierOf(snapshot, probe) : 'unattested',
     crossTenant: isAttested && isCrossTenant(snapshot, probe, effect),
   }

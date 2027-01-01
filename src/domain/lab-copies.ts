@@ -32,6 +32,11 @@ export type LabCopyRequest =
   | { readonly kind: 'copy'; readonly frozen: FrozenId }
   /** Every row a copy holds at one moment, its app standing still. There is no way to ask for a row of the live lab. */
   | { readonly kind: 'read'; readonly copy: CopyId }
+  /**
+   * Asked by a caller whose request got no answer because the gate ended: what became of the work on this lab. It is answered at
+   * once, by the gate that runs now, with `out_of_memory` or with `not_known`.
+   */
+  | { readonly kind: 'lost'; readonly lab: LabName }
   | { readonly kind: 'remove'; readonly what: LabCopyRemoval }
 
 /** One table of a copy. Every name and cell is the lab's own text: untrusted. */
@@ -99,6 +104,8 @@ export type LabCopyRefusalKind =
   | 'copy_did_not_start'
   | 'too_little_memory'
   | 'too_little_disk'
+  /** The gate itself ran out of its memory while it worked on this lab, by the engine's own word, and was started again. */
+  | 'out_of_memory'
   /** The engine did not make the copy's network as closed as it was told to. */
   | 'network_not_closed'
   | 'engine_error'
@@ -141,6 +148,8 @@ export type LabCopyAnswer =
       readonly everyDatabase: boolean
     }
   | { readonly kind: 'removed' }
+  /** To `lost`: the gate that runs now knows of no work on this lab that ended for want of memory. */
+  | { readonly kind: 'not_known' }
   | LabCopyRefusal
 
 export type LabCopyRequestRead =
@@ -181,8 +190,11 @@ function removalOf(value: unknown): LabCopyRemoval | null {
 }
 
 function requestOf(value: unknown): LabCopyRequest | null {
-  const freeze = exactly(value, ['kind', 'lab'])
-  if (freeze?.kind === 'freeze' && isLabName(freeze.lab)) return { kind: 'freeze', lab: freeze.lab }
+  const ofLab = exactly(value, ['kind', 'lab'])
+  if (ofLab !== null && isLabName(ofLab.lab)) {
+    if (ofLab.kind === 'freeze') return { kind: 'freeze', lab: ofLab.lab }
+    if (ofLab.kind === 'lost') return { kind: 'lost', lab: ofLab.lab }
+  }
   const copy = exactly(value, ['kind', 'frozen'])
   if (copy?.kind === 'copy' && isFrozenId(copy.frozen)) return { kind: 'copy', frozen: copy.frozen }
   const read = exactly(value, ['kind', 'copy'])
@@ -204,7 +216,7 @@ export function readLabCopyRequest(body: string): LabCopyRequestRead {
   const request = requestOf(value)
   return request === null
     ? malformed(
-        'The request is not one of freeze, copy, read or remove with exactly the fields each of them has.',
+        'The request is not one of freeze, copy, read, lost or remove with exactly the fields each of them has.',
       )
     : { kind: 'request', request }
 }

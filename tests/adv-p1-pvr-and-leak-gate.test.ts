@@ -307,10 +307,10 @@ test('RT-11: a template cannot close the tag its text stands in', () => {
 
 const BLINDING = buildRunBlindingMap(
   [
-    { handle: 'principal_a', roleLabel: '' },
-    { handle: 'member', roleLabel: 'Member' },
-    { handle: 'admin', roleLabel: 'Organization Admin' },
-    { handle: 'alice', roleLabel: 'Member' },
+    { handle: 'principal_a', roleLabel: '', loginConfig: null },
+    { handle: 'member', roleLabel: 'Member', loginConfig: null },
+    { handle: 'admin', roleLabel: 'Organization Admin', loginConfig: null },
+    { handle: 'alice', roleLabel: 'Member', loginConfig: null },
   ],
   ['http://127.0.0.1:4001', 'http://10.24.0.8:4001', 'http://app-a:8080'].map(
     requireCanonicalOrigin,

@@ -4,7 +4,8 @@
 services:
   lab-copy-gate:
     image: ${KOVO_COPIES_IMAGE}
-    command: ["node", "/app/src/server/runtime/lab-copy-gate/main.ts", "/given/settings.json"]
+    # Node's heap may take all of the memory below. By itself Node ends at about half of it, and the engine then knows no reason.
+    command: ["node", "--max-old-space-size=512", "/app/src/server/runtime/lab-copy-gate/main.ts", "/given/settings.json"]
     # A gate that died while a lab stood still lets that lab go on as soon as it runs again.
     restart: unless-stopped
     init: true
@@ -15,8 +16,10 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    # OPEN, for the product lead: a memory limit of the gate goes here (`mem_limit: ...`). It has none: a huge request or a
-    # copy with endless rows can use up the memory of Kovo's sandbox.
+    # Memory, and memory with swap: past it the engine ends the gate alone, and the restart above puts right what it left. The number
+    # is LAB_COPY_GATE_MEMORY_BYTES in `src/server/core/budgets/run-safety-budgets-lab.ts`, which has the reason.
+    mem_limit: 512m
+    memswap_limit: 512m
     environment:
       # New settings make a new gate.
       KOVO_COPIES_GIVEN: ${KOVO_COPIES_GIVEN}

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { runMark, runTurn } from './run-hold.mjs'
 import { lockHolder, lockRecord } from './setup-lock.mjs'
-import { isTold, toldMark } from './told.mjs'
+import { forgetTold, isTold, toldMark } from './told.mjs'
 import { INSTALL_DIR } from './version.mjs'
 
 /**
@@ -46,6 +46,8 @@ export const isScanAtWork = (home, runId) =>
 
 /** @param {string} runId */
 const scanThing = runId => `scan:${runId}`
+/** @param {string} runId */
+const filesThing = runId => `scan_files:${runId}`
 
 /**
  * How far that run is, once nothing goes on without the user. The server gives no time, so `forgetTold` tells a pause from the next.
@@ -70,6 +72,12 @@ export const lostScan = runId => ({ thing: scanThing(runId), mark: 'server_gone'
 /** When this Kovo was installed: an installer writes every file anew, but may keep the time of the release as their `mtime`. */
 const installedAt = () => statSync(join(INSTALL_DIR, 'package.json')).ctimeMs
 
+/** Whether that run has its last report from before this Kovo. @param {any} data its `runData` */
+function isOlderThanKovo(data) {
+  const reportedAt = data.reports?.[0]?.createdAt
+  return Number.isFinite(reportedAt) && reportedAt < installedAt()
+}
+
 /**
  * Whether the end of a run that is over is no news: an answer has told it. Of a run that `kovo scan` recorded, Kovo knows that, also after
  * an update. Of any other run without a mark nobody may have recorded it, so one that is older than this Kovo is no news either. The
@@ -79,10 +87,25 @@ const installedAt = () => statSync(join(INSTALL_DIR, 'package.json')).ctimeMs
 export function isOldEnd(home, runId, data) {
   if (isTold(home, scanEnd(runId, data))) return true
   const record = readScan(home, runId)
-  if (record !== null) return record.answered === true
-  const reportedAt = data.reports?.[0]?.createdAt
-  return Number.isFinite(reportedAt) && reportedAt < installedAt()
+  return record === null ? isOlderThanKovo(data) : record.answered === true
 }
+
+/**
+ * The answer about that end that also writes the files of the run. Apart from {@link scanEnd}: an answer about something else, or a scan
+ * that ran out of time, tells the end and writes none. @param {string} runId @param {any} data @returns {import('./told.mjs').End}
+ */
+export const scanFiles = (runId, data) => ({ thing: filesThing(runId), mark: scanEnd(runId, data).mark })
+
+/** That run is at work: its next end is another one, with files of its own. @param {string} home @param {string} runId */
+export const forgetScanEnd = (home, runId) => [scanThing(runId), filesThing(runId)].forEach(thing => forgetTold(home, thing))
+
+/**
+ * Whether the files of a run that is over are the user's by now: an answer has written them. An earlier Kovo may have told the end without
+ * a mark for the files, so those of an old end from before this Kovo count as written too; an end that nobody has told has none yet.
+ * @param {string} home @param {string} runId @param {any} data its `runData`
+ */
+export const hadFiles = (home, runId, data) =>
+  isTold(home, scanFiles(runId, data)) || (isOlderThanKovo(data) && isOldEnd(home, runId, data))
 
 /**
  * The runs that a `kovo scan` of this computer made at the server at `url`, without those whose last end has been told, and those whose
