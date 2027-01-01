@@ -168,7 +168,6 @@ export class SourceLeadEmitter {
         o.rt.telemetry.recordCounter('coding_swarm.board.route_ledger_row_unparsable'),
       )
     this.leadHost = {
-      repoRoot: () => o.rt.repo?.rootDir ?? null,
       readWire: this.readWire,
       recordAcquittal: a =>
         o.rt.telemetry.recordEvent(

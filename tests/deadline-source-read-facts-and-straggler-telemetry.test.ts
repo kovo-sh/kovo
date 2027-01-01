@@ -33,6 +33,7 @@ import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://app.test'
 const NOW = 1_000_000
@@ -108,7 +109,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
       }),
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      repo: null,
+      repo: sourceRepoPort(),
       sandbox: { execBash: async () => inlineSandboxExecResult({ stdout: 'ok\n' }) },
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {

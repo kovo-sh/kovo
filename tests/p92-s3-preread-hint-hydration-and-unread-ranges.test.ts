@@ -42,6 +42,7 @@ import { moneyLeft } from './helpers/main-part-money.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 useAuthzLoopbackHost()
 
@@ -115,7 +116,7 @@ describe('the readback hint asks for the reads the review credits', () => {
   })
 
   test("the prover's brief asks the same of every readback, a GET included", () => {
-    const line = workerDutyLine('prover', 'black_box')
+    const line = workerDutyLine('prover')
     assert.match(line, /readback of a mutation \(a GET, or a REST POST .*twice before the write/)
   })
 })
@@ -211,7 +212,7 @@ async function endedSession(t: TestContext, duty: SubWorkerDuty, commands: reado
     kernel: testKernelPort({}),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => {
         const r = spawnSync('bash', ['-c', command], { cwd: repoRoot, encoding: 'utf8' })

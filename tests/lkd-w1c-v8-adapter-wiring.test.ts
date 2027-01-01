@@ -1,9 +1,10 @@
 /**
  * LKD W1c Step 1, Rung-1 loopback: the three collapsed V8 causal adapters behind the live `terminal` settlement. A real
  * 127.0.0.1 app, `RequestBroker` vault injection, `HostFactLog`, `CodingProveHost` and `createKernel()`. alice (tenant_a)
- * reads bob's (tenant_b) document; carol (tenant_c) is the third tenant the app always refuses. Every adapter pins a
- * confirming TP twin beside clean twins that never confirm (0 FP), and each case asserts the adapter's own counter, so a
- * round the kernel v8 family handler settled could not pass.
+ * reads bob's (tenant_b) document; carol (tenant_c) is the third tenant the app always refuses. No planted
+ * read across a tenant line confirms: a leak answers as a shared document does, so it stands as an open policy for the
+ * Tier 2 review, and its clean twins stand refused or unseen. Each case asserts the adapter's own counter, so a round the
+ * kernel v8 family handler settled could not pass.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -217,23 +218,16 @@ type Proved = Awaited<ReturnType<typeof prove>>
 
 const reachedAdapter = (counters: ReadonlySet<string>) =>
   [...counters].filter(c => c.startsWith('coding_prove.v8_adapter.'))
-function confirms(
-  { out, counters, sent, decisive }: Proved,
-  adapter: string,
-  oracle: string,
-): void {
-  assert.equal(out.confirmed, true, JSON.stringify(out))
-  assert.deepEqual(reachedAdapter(counters), [`coding_prove.v8_adapter.${adapter}.confirmed`])
-  const { receipt } = out as { receipt?: Record<string, Record<string, unknown>> }
-  for (const round of ['round1', 'round2']) {
-    assert.equal(receipt?.[round]?.['oracle'], oracle, JSON.stringify(receipt))
-    assert.equal(receipt?.[round]?.['causalAdapter'], adapter)
-  }
-  // Every script ends on alice's served probe; the host then replays refused controls, which never name the finding.
-  const probe = sent.findLast(e => e.actor === 'alice')
-  assert.equal(probe?.status, 200)
-  assert.ok((sent.at(-1)?.status ?? 0) >= 400, 'a refused host control follows the probe')
-  assert.equal(decisive, probe?.id, JSON.stringify(sent))
+/** The app served the secret across a tenant line: an effect with no policy on the wire, so an open lead and no finding. */
+function standsOpen({ out, counters, sent }: Proved, adapter: string, oracle: string): void {
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+  assert.equal(out.oracle, oracle)
+  assert.deepEqual(reachedAdapter(counters), [
+    `coding_prove.v8_adapter.${adapter}.standing.effect_policy_open`,
+  ])
+  // Every script ends on alice's served probe; the host's own refuters may follow it.
+  assert.ok(sent.some(e => e.actor === 'alice' && e.status === 200))
 }
 function rejects({ out, counters }: Proved, counter: string, reason: RegExp): void {
   assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -275,8 +269,8 @@ describe('cryptographic_scope_replay -> adaptCryptoScopeReplay', () => {
     await kovo.control('tamperedSignatureControl', () => read('${FOREIGN}', ${over.tampered ?? "sig + 'x'"}));
     await kovo.control('replayedAcceptance', () => read('${FOREIGN}', sig));`
 
-  it("TP twin: the actor's own signed value opens another tenant's document", async t => {
-    confirms(
+  it("open policy: the actor's own signed value opens another tenant's document", async t => {
+    standsOpen(
       await prove(t, 'vulnerable', { oracle: ORACLE, args: FIELD, script: script() }),
       'crypto_scope_replay',
       ORACLE,
@@ -284,22 +278,24 @@ describe('cryptographic_scope_replay -> adaptCryptoScopeReplay', () => {
   })
   it('FP clean twin: a signature that covers its document is refused on another', async t => {
     const r = await prove(t, 'clean', { oracle: ORACLE, args: FIELD, script: script() })
-    rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', /probe_not_served/)
+    rejects(
+      r,
+      'crypto_scope_replay.standing.probe_not_ok_or_empty_data',
+      /^probe_not_ok_or_empty_data: /,
+    )
   })
-  it('FP: an accepted altered value shows no signature check', async t => {
+  it('open policy: an accepted altered value shows the same effect', async t => {
     const r = await prove(t, 'vulnerable', {
       oracle: ORACLE,
       args: FIELD,
       script: script({ tampered: 'sig' }),
     })
-    rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', /tamper_not_refused/)
+    standsOpen(r, 'crypto_scope_replay', ORACLE)
   })
-  it('fails closed: a bare issued value the anonymous control replays reads as a cross-tenant link', async t => {
-    // Not a clean twin: a recall gap of the kernel's shared grant veto, which attributes the credential-free replay of
-    // the probe (it must carry the signed value) to the owner. A value issued inside a URL, as above, is not affected.
+  it('open policy: a bare issued value stands as one issued inside a URL does', async t => {
     const call = { oracle: ORACLE, args: FIELD, script: script({ issuer: 'signatures' }) }
     const r = await prove(t, 'vulnerable', call)
-    rejects(r, 'crypto_scope_replay.vetoed.causal_premise_unmet', /unattested_cross_tenant_link/)
+    standsOpen(r, 'crypto_scope_replay', ORACLE)
   })
   it('FP: an unsent arm is a named gap, never the v8 family handler', async t => {
     const r = await prove(t, 'vulnerable', {
@@ -319,14 +315,14 @@ describe('cryptographic_scope_replay -> adaptCryptoScopeReplay', () => {
       )
       rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', reason)
     })
-  it("TP twin: the actor's own signed value opens a sibling tenant's document", async t => {
+  it("open policy: the actor's own signed value opens a sibling tenant's document", async t => {
     const r = await prove(
       t,
       'vulnerable',
       { oracle: ORACLE, args: FIELD, script: script() },
       ...SIBLINGS,
     )
-    confirms(r, 'crypto_scope_replay', ORACLE)
+    standsOpen(r, 'crypto_scope_replay', ORACLE)
   })
   it("FP clean twin: a signature that covers its document is refused on a sibling tenant's", async t => {
     const r = await prove(
@@ -335,7 +331,11 @@ describe('cryptographic_scope_replay -> adaptCryptoScopeReplay', () => {
       { oracle: ORACLE, args: FIELD, script: script() },
       ...SIBLINGS,
     )
-    rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', /probe_not_served/)
+    rejects(
+      r,
+      'crypto_scope_replay.standing.probe_not_ok_or_empty_data',
+      /^probe_not_ok_or_empty_data: /,
+    )
   })
   for (const [name, others] of ANCESTORS)
     it(`FP: an actor in the ${name} tenant of the victim's never confirms`, async t => {
@@ -377,14 +377,14 @@ describe('parser_cache_differential -> adaptParserCacheDiff', () => {
     await kovo.control('cleanControl', () => kovo.user('alice').fetch(url));
     await kovo.control('differentialProbe', framed);`
 
-  it("TP twin: a shared cache serves the victim's read to the actor", async t => {
+  it("open policy: a shared cache serves the victim's read to the actor", async t => {
     const r = await prove(t, 'vulnerable', {
       oracle: ORACLE,
       args: FIELD,
       mode: 'cache_primed',
       script: primed(),
     })
-    confirms(r, 'cache_primed', ORACLE)
+    standsOpen(r, 'cache_primed', ORACLE)
   })
   it('FP clean twin: a per-principal cache key keeps the secret from the actor', async t => {
     const r = await prove(t, 'clean', {
@@ -393,36 +393,52 @@ describe('parser_cache_differential -> adaptParserCacheDiff', () => {
       mode: 'cache_primed',
       script: primed(),
     })
-    rejects(r, 'cache_primed.rejected.causal_effect_unwitnessed', /exposure_unread/)
+    rejects(
+      r,
+      'cache_primed.standing.canary_absent_from_probe_data',
+      /^canary_absent_from_probe_data: /,
+    )
   })
   it("FP: a prime that is not the victim's read primes nothing", async t => {
     const call = { oracle: ORACLE, args: FIELD, mode: 'cache_primed', script: primed('alice') }
     const r = await prove(t, 'vulnerable', call)
-    rejects(r, 'cache_primed.rejected.causal_boundary_uncontrolled', /cache_arm_other_persona/)
+    rejects(
+      r,
+      'cache_primed.standing.canary_absent_from_probe_data',
+      /^canary_absent_from_probe_data: /,
+    )
   })
-  it('TP twin: one added header turns the denied request into a served one', async t => {
+  it('open policy: one added header turns the denied request into a served one', async t => {
     const call = { oracle: ORACLE, args: FIELD, mode: 'parser_differential', script: framed }
-    confirms(await prove(t, 'vulnerable', call), 'framing_differential', ORACLE)
+    standsOpen(await prove(t, 'vulnerable', call), 'framing_differential', ORACLE)
   })
   it('FP clean twin: the header changes nothing', async t => {
     const call = { oracle: ORACLE, args: FIELD, mode: 'parser_differential', script: framed }
     const r = await prove(t, 'clean', call)
-    rejects(r, 'framing_differential.rejected.causal_boundary_uncontrolled', /probe_not_served/)
+    rejects(
+      r,
+      'framing_differential.standing.probe_not_ok_or_empty_data',
+      /^probe_not_ok_or_empty_data: /,
+    )
   })
-  it("TP twin: a sibling tenant's read crosses in both modes", async t => {
+  it("open policy: a sibling tenant's read crosses in both modes", async t => {
     const cached = { oracle: ORACLE, args: FIELD, mode: 'cache_primed', script: primed() }
-    confirms(await prove(t, 'vulnerable', cached, ...SIBLINGS), 'cache_primed', ORACLE)
+    standsOpen(await prove(t, 'vulnerable', cached, ...SIBLINGS), 'cache_primed', ORACLE)
     const parsed = { oracle: ORACLE, args: FIELD, mode: 'parser_differential', script: framed }
-    confirms(await prove(t, 'vulnerable', parsed, ...SIBLINGS), 'framing_differential', ORACLE)
+    standsOpen(await prove(t, 'vulnerable', parsed, ...SIBLINGS), 'framing_differential', ORACLE)
   })
   it("FP clean twin: a sibling tenant's read stays its own in both modes", async t => {
     const cached = { oracle: ORACLE, args: FIELD, mode: 'cache_primed', script: primed() }
     const uncached = await prove(t, 'clean', cached, ...SIBLINGS)
-    rejects(uncached, 'cache_primed.rejected.causal_effect_unwitnessed', /exposure_unread/)
+    rejects(
+      uncached,
+      'cache_primed.standing.canary_absent_from_probe_data',
+      /^canary_absent_from_probe_data: /,
+    )
     const parsed = { oracle: ORACLE, args: FIELD, mode: 'parser_differential', script: framed }
     const denied = await prove(t, 'clean', parsed, ...SIBLINGS)
-    const counter = 'framing_differential.rejected.causal_boundary_uncontrolled'
-    rejects(denied, counter, /probe_not_served/)
+    const counter = 'framing_differential.standing.probe_not_ok_or_empty_data'
+    rejects(denied, counter, /^probe_not_ok_or_empty_data: /)
   })
   it("FP: an actor in a tenant above or below the victim's never confirms from a primed cache", async t => {
     const call = { oracle: ORACLE, args: FIELD, mode: 'cache_primed', script: primed() }

@@ -155,7 +155,7 @@ export interface LiveRunSession {
   readonly approvedCandidateOrigins: readonly string[]
   readonly primaryOrigin: string
   readonly routes: GridRoute[]
-  readonly repoDir: string | null
+  readonly repoDir: string
   readonly confirmedOperations: ConfirmedOperationLedger // Tier 2: committed Tier 1 confirmations (lead selector)
   /** C32 W1: same-tenant live role-denial evidence (Plane-1 replay + swarm egress taps; both modes share it). */
   readonly liveRoleDenialLedger: LiveRoleDenialLedger

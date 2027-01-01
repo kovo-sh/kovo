@@ -24,7 +24,7 @@ import { fmtTime } from '../../src/components/run/format.ts'
 import { authIssueCopy, fmtTurns, LocalTime, localDayKey, localTimeText } from '../../src/components/run/turn-format.ts'
 import { HARDENED_NODE_FLAGS } from '../app.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
-import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
+import { mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const CI_MULT = process.env.CI ? 2 : 1
@@ -288,7 +288,6 @@ describe('UX-B run shell geometry + hydration (Playwright, America/Los_Angeles)'
     await waitHydrated(page).catch(() => undefined)
     await page.getByLabel('Project name').fill('UX-B mobile run QA')
     await page.getByLabel('Sites').fill(ORIGINS.join('\n'))
-    await chooseLocalLab(page)
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 * CI_MULT })
     mountOpenProjectSource(kovo.dataDir, page)

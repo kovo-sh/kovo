@@ -28,7 +28,6 @@ const ANON: SwarmFloorPersona = { id: 'anonymous', authenticated: false, tenant:
 function workerRuntime(origin: string, personas: readonly SwarmFloorPersona[]) {
   const counters = new Map<string, number>()
   const rt: WorkerPromptRuntime = {
-    repo: null,
     allowedOrigins: [origin],
     personas,
     kernel: {

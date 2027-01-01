@@ -100,7 +100,7 @@ describe('what the workers are told', () => {
     for (const family of ['compute_expr', 'xss_stored', 'file_boundary'])
       assert.ok(head.includes(family), family)
     const said = [...Object.values(SESSION_STATIC_HEAD), KOVO_BOARD_USAGE, FORKED_PROVER_LINE]
-    for (const text of [...said, workerDutyLine('auditor', 'mounted')])
+    for (const text of [...said, workerDutyLine('auditor')])
       assert.doesNotMatch(text, /--impact|\[impact\]|\[high\]/)
   })
 

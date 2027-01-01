@@ -24,12 +24,10 @@ import { TelemetryConsentBanner } from '../components/shell/TelemetryConsentBann
 import { Badge } from '../components/ui/badge.tsx'
 import { Button, buttonVariants } from '../components/ui/button.tsx'
 import { Card } from '../components/ui/card.tsx'
-import { Checkbox } from '../components/ui/checkbox.tsx'
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog.tsx'
-import { Disclosure, DisclosureContent, DisclosureTrigger } from '../components/ui/disclosure.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu.tsx'
 import { EmptyState } from '../components/ui/empty-state.tsx'
-import { Input, NativeSelect, Textarea } from '../components/ui/input.tsx'
+import { Input, Textarea } from '../components/ui/input.tsx'
 import { HintTooltip } from '../components/ui/tooltip.tsx'
 import type { RunStatus } from '../domain.ts'
 import { cn } from '../lib/cn.ts'
@@ -65,8 +63,6 @@ function CreateProjectSheet({
   onPartialSync: (sync: PartialRepoSync) => void
 }) {
   const navigate = useNavigate()
-  const [environment, setEnvironment] = useState<'public' | 'local-lab'>('public')
-  const [includeSubdomains, setIncludeSubdomains] = useState(true)
   const [selectedRepos, setSelectedRepos] = useState<string[]>([])
   const [submitStatus, setSubmitStatus] = useState('')
   const action = useAction()
@@ -74,8 +70,6 @@ function CreateProjectSheet({
 
   useEffect(() => {
     if (!isModal || open) return
-    setEnvironment('public')
-    setIncludeSubdomains(true)
     setSelectedRepos([])
     setSubmitStatus('')
   }, [isModal, open])
@@ -87,7 +81,6 @@ function CreateProjectSheet({
         event.preventDefault()
         if (overSyncCap) return
         const form = new FormData(event.currentTarget)
-        const nextEnv = environment
         const projectName = String(form.get('name'))
         setSubmitStatus('Creating project…')
         void action.submit(async () => {
@@ -95,8 +88,8 @@ function CreateProjectSheet({
             requestId: crypto.randomUUID(),
             name: projectName,
             seeds: String(form.get('seeds')).split(/[\s,]+/).filter(Boolean),
-            environment: nextEnv,
-            includeSubdomains: nextEnv === 'public' ? includeSubdomains : false,
+            // Kovo scans only an app on this computer or in a local lab.
+            environment: 'local-lab',
           } })
           let syncError: string | undefined
           let failed: string[] = []
@@ -113,8 +106,6 @@ function CreateProjectSheet({
           return { project, syncError, failed }
         }, async ({ project, syncError, failed }) => {
           setSubmitStatus('')
-          setEnvironment('public')
-          setIncludeSubdomains(true)
           setSelectedRepos([])
           onClose()
           if (failed.length > 0) {
@@ -160,38 +151,11 @@ function CreateProjectSheet({
           <Input name="name" placeholder="Acme Web" required maxLength={160} autoFocus={isModal} />
         </label>
 
-        <div className="grid gap-[9px]">
-          <label className="grid gap-1.5 text-[12.5px] font-medium text-fg">
-            <span>Sites</span>
-            <Textarea
-              className="w-full"
-              name="seeds"
-              rows={2}
-              placeholder={'https://app.example.com'}
-              required
-            />
-          </label>
-
-          <label
-            className={cn(
-              'flex select-none flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] font-[450] text-fg-muted',
-              environment !== 'public' ? 'cursor-default opacity-50' : 'cursor-pointer',
-            )}
-          >
-            <Checkbox
-              name="includeSubdomains"
-              checked={environment === 'public' ? includeSubdomains : false}
-              disabled={environment !== 'public' || action.pending}
-              aria-label="Include subdomains"
-              onCheckedChange={checked => setIncludeSubdomains(Boolean(checked))}
-            />
-            {/* No min-w-0: the longest word sets the floor, so the *.domain chip wraps instead of overlapping. */}
-            <span className="flex-[1_1_0] whitespace-normal sm:flex-none" data-slot="include-subdomains-text">Include subdomains</span>
-            <code className="rounded-[5px] border border-line-2 bg-sunk px-1.5 py-px font-mono text-[11px] text-fg-subtle">
-              *.domain
-            </code>
-          </label>
-        </div>
+        <label className="grid gap-1.5 text-[12.5px] font-medium text-fg">
+          <span>Sites</span>
+          <Textarea className="w-full" name="seeds" rows={2} placeholder="http://localhost:3000" required />
+          <span className="text-[12px] font-normal text-fg-subtle">Where the app runs on this computer or in its local lab.</span>
+        </label>
 
         <CreateProjectGithubBlock
           initialPatStatus={githubPatStatus}
@@ -199,31 +163,6 @@ function CreateProjectSheet({
           onChangeSelectedRepos={setSelectedRepos}
           disabled={action.pending}
         />
-
-        <Disclosure className="border-t border-line pt-2.5">
-          <DisclosureTrigger className="h-auto w-auto max-w-full whitespace-normal rounded-sm bg-transparent px-0 py-0.5 text-[12px] font-medium text-fg-subtle shadow-none hover:bg-transparent hover:text-fg-muted">
-            <span>Advanced configuration</span>
-            {environment === 'local-lab' && <Badge variant="warn">Local Lab</Badge>}
-          </DisclosureTrigger>
-          <DisclosureContent className="mt-2.5 grid gap-2.5 rounded-lg border border-line bg-sunk px-3 py-[11px]">
-            <label className="grid gap-1.5 text-[12.5px] font-medium text-fg">
-              <span>Target environment</span>
-              <NativeSelect
-                name="environment"
-                value={environment}
-                onChange={e => {
-                  const next = e.target.value === 'local-lab' ? 'local-lab' : 'public'
-                  setEnvironment(next)
-                  if (next !== 'public') setIncludeSubdomains(false)
-                  else setIncludeSubdomains(true)
-                }}
-              >
-                <option value="public">Public website</option>
-                <option value="local-lab">Local lab (localhost / private staging)</option>
-              </NativeSelect>
-            </label>
-          </DisclosureContent>
-        </Disclosure>
 
         {overSyncCap && <p role="alert" className="m-0 text-[12px] text-danger">Select at most {GITHUB_SYNC_REPO_MAX} repos to sync.</p>}
         <FormError error={action.error} />
@@ -478,7 +417,6 @@ function ProjectRow({ project, now, active, rowIndex, disambiguator, onOpen, onF
     >
       <div role="cell" className="flex min-w-0 items-center gap-2">
         <ProjectNameLink project={project} disambiguator={disambiguator} />
-        {project.environment === 'local-lab' && <Badge variant="warn">Local Lab</Badge>}
       </div>
 
       <div
@@ -618,7 +556,6 @@ function Workspace() {
     if (!q) return projects
     return projects.filter(p =>
       p.name.toLowerCase().includes(q) ||
-      p.environment.toLowerCase().includes(q) ||
       p.seeds.some(s => host(s).toLowerCase().includes(q)),
     )
   }, [projects, filter])
@@ -726,7 +663,7 @@ function Workspace() {
         {visibleProjects.length === 0 ? (
           <EmptyState
             title="No matching projects"
-            description={`Nothing matches “${filter.trim()}” in project names, environments, or seed hosts.`}
+            description={`Nothing matches “${filter.trim()}” in project names or seed hosts.`}
             className="py-14"
             action={(
               <>

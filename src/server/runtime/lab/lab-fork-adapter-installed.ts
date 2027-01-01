@@ -31,7 +31,7 @@ import type {
   LabCopyRequest,
   LabName,
 } from '../../../domain/lab-copies.ts'
-import { err, isErr, isOk, ok } from '../../core/fx/result.ts'
+import { err, isErr, isOk, ok, unwrapOrThrow } from '../../core/fx/result.ts'
 import { independentBootOf } from '../../core/ports/fork-entropy.ts'
 import type { ForkNeed } from '../../core/ports/fork-entropy.ts'
 import { labCopyForkId } from '../../core/ports/universe-dial.ts'
@@ -744,7 +744,7 @@ export class InstalledLabCopies {
   }
 
   async disposeRun(runId: string): Promise<void> {
-    this.#runs.send(runId, On.End())
+    unwrapOrThrow(this.#runs.send(runId, On.End()), no => new Error(no))
     const end = await this.#runs.until(runId, s => s.kind !== 'Ending' && s.kind !== 'Leaving')
     if (end.kind === 'Left') throw end.failure.error
   }

@@ -3,18 +3,17 @@
  * the structural host floor, the local-lab rule, and the read-only refusal of every stored non-lab run.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import {
   computeHostApprovalRiskFloor,
   detectMultipartRequest,
-  evaluateTier3Approval,
   MAX_KEYWORD_SCAN_CHARS,
 } from '../src/server/boundary/transport/approval-judge.ts'
 import { classifyRequestMutation } from '../src/server/boundary/transport/request-admission.ts'
 import { canonicalJson } from '../src/server/core/json/canonical-json.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { environmentModes, evaluateScopeRequest } from '../src/server/core/scope/policy.ts'
-import { tier3ApprovalInput } from './helpers/tier3-approval-input.ts'
+import { newRunPostDecision } from './helpers/state-change-decision.ts'
 
 const LAB = requireCanonicalOrigin('http://localhost:3000')
 const PUBLIC = requireCanonicalOrigin('https://app.example.test')
@@ -67,37 +66,29 @@ describe('the structural host floor', () => {
   })
 })
 
-describe('the run-actor approval seam', () => {
-  const ask = (over: Partial<Parameters<typeof tier3ApprovalInput>[0]>) =>
-    evaluateTier3Approval(
-      tier3ApprovalInput({ policy: 'auto_review', origin: LAB, environment: 'local-lab', ...over }),
-    )
+describe('the grant of a worker', () => {
+  type Asked = Parameters<typeof newRunPostDecision>[1]
+  const ask = (t: TestContext, over: Partial<Asked>) =>
+    newRunPostDecision(t, {
+      ...{ origin: LAB, environment: 'local-lab', approvalPolicy: 'auto_review', ...over },
+    })
 
-  test('approves a lab address of a lab project', () => {
-    for (const policy of ['auto_review', 'yolo'] as const) {
-      const verdict = ask({ policy, isRceProof: true })
-      assert.equal(verdict.decision, 'approve')
-      assert.equal(verdict.decidedBy, 'auto-review:local-lab')
-      assert.equal(verdict.hostFloor, 'high')
-    }
+  test('approves a lab address of a lab project', t => {
+    for (const approvalPolicy of ['auto_review', 'yolo'] as const)
+      assert.equal(ask(t, { approvalPolicy }), 'approved')
   })
 
-  test('asks the operator about everything else, and no lease or policy answers for them', () => {
+  test('refuses everything else, and no policy answers for the operator', t => {
     for (const over of [
-      { policy: 'strict' },
+      { approvalPolicy: 'strict' },
       { environment: 'public' },
       { origin: PUBLIC },
-      { origin: PUBLIC, policy: 'yolo' },
-      { origin: PUBLIC, leaseAuthorizes: () => true },
+      { origin: PUBLIC, approvalPolicy: 'yolo' },
+      { origin: PUBLIC, environment: 'public' },
       { origin: requireCanonicalOrigin('http://169.254.169.254') },
       { origin: requireCanonicalOrigin('http://10.1.2.3:3000') },
-    ] as const) {
-      const verdict = ask(over)
-      assert.equal(verdict.decision, 'escalate_human', JSON.stringify(over))
-      assert.equal(verdict.decidedBy, 'operator')
-      assert.equal(verdict.riskLevel, 'medium')
-    }
-    assert.equal(ask({ policy: 'strict', isRceProof: true }).riskLevel, 'high')
+    ] as const)
+      assert.equal(ask(t, over), 'tier3_approval_required', JSON.stringify(over))
   })
 })
 

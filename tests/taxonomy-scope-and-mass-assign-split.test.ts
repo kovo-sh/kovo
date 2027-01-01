@@ -159,7 +159,6 @@ describe('field-allowlist and request-token twins under a reviewer that always c
 test('kovo-board lead takes an oracle that routes, or none, and claims no review scope for it', () => {
   const { board } = factBoundBoard()
   const host: BoardLeadHost = {
-    repoRoot: () => null,
     readWire: cursor => ({ rows: [], cursor }),
     recordAcquittal: () => assert.fail('nothing is acquitted'),
   }

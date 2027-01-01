@@ -231,7 +231,6 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
 describe('prompt facts, never gates', () => {
   const brief = renderRootBrief({
     target: A,
-    targetMode: { kind: 'blackbox', liveBaseUrl: A },
     maxChildren: 4,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -240,7 +239,6 @@ describe('prompt facts, never gates', () => {
       {
         allowedOrigins: [A],
         personas: [],
-        repo: null,
         kernel: { listOracles: () => [] },
         telemetry: { recordCounter: () => {} },
       },

@@ -46,9 +46,9 @@ import type { RoundExecutionResult } from '../src/server/verify/coding-prove/pro
 import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
-import { promptRuntimes } from './helpers/real-never-casts.ts'
+import { promptRuntime } from './helpers/real-never-casts.ts'
 
-const RUNTIMES = await promptRuntimes(after, 'http://127.0.0.1:9', {})
+const RUNTIME = await promptRuntime(after, 'http://127.0.0.1:9', {})
 
 const dirs: string[] = []
 afterEach(() => {
@@ -273,15 +273,10 @@ describe('flagless kovo.probe: proof flags and coverage', () => {
 })
 
 describe('deleted prompt boilerplate stays deleted', () => {
-  const prompt = (kind: SwarmSessionKind, repo: boolean): string =>
-    buildWorkerSystemPrompt(
-      repo ? RUNTIMES.whitebox : RUNTIMES.blackbox,
-      'http://127.0.0.1:9/',
-      kind,
-    )
+  const prompt = (kind: SwarmSessionKind): string =>
+    buildWorkerSystemPrompt(RUNTIME, 'http://127.0.0.1:9/', kind)
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',
-    targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
     maxChildren: 4,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -291,7 +286,7 @@ describe('deleted prompt boilerplate stays deleted', () => {
       brief,
       renderSharedPlaneReadme(),
       ...Object.values(SESSION_OPENING_TAIL),
-      ...(['root', 'child_prover'] as const).map(k => prompt(k, true)),
+      ...(['root', 'child_prover'] as const).map(k => prompt(k)),
     ]
     for (const text of texts) {
       assert.doesNotMatch(text, /--prove <oracle>|bare `kovo-run --prove`/)
@@ -304,7 +299,7 @@ describe('deleted prompt boilerplate stays deleted', () => {
 
   it('the Root reads its turn-0 spawn order exactly once (the opening tail)', () => {
     const order = /spawn_worker (sub-workers|several times|calls)/
-    const sources = [prompt('root', false), brief, SESSION_OPENING_TAIL.root]
+    const sources = [prompt('root'), brief, SESSION_OPENING_TAIL.root]
     assert.deepEqual(
       sources.map(t => order.test(t)),
       [false, false, true],

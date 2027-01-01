@@ -10,14 +10,13 @@ import type { IconName } from './icons.tsx'
 export { runLifecycleMeta, runLifecycleOf } from '../run-state.ts'
 export type { RunLifecycle, RunMode, RunPhaseInfo, RunPhaseKey } from '../run-state.ts'
 
-export const VIEW_IDS = ['overview', 'workflow', 'queue', 'findings', 'report', 'surface', 'exchanges', 'activity'] as const
+export const VIEW_IDS = ['overview', 'workflow', 'findings', 'report', 'surface', 'exchanges', 'activity'] as const
 export type ViewId = typeof VIEW_IDS[number]
 export type ViewGroup = 'investigation' | 'telemetry'
 
 export const VIEWS: { id: ViewId; label: string; key: string; icon: IconName; group: ViewGroup }[] = [
   { id: 'overview', label: 'Overview', key: 'o', icon: 'overview', group: 'investigation' },
   { id: 'workflow', label: 'Workflow', key: 'w', icon: 'workflow', group: 'investigation' },
-  { id: 'queue', label: 'Queue', key: 'q', icon: 'queue', group: 'investigation' },
   { id: 'findings', label: 'Findings', key: 'f', icon: 'findings', group: 'investigation' },
   { id: 'report', label: 'Report', key: 'r', icon: 'report', group: 'investigation' },
   { id: 'surface', label: 'Surface', key: 's', icon: 'surface', group: 'telemetry' },
@@ -60,9 +59,6 @@ export const ST_LABEL: Record<string, string> = {
   model_failure: 'Model failure',
 }
 export const stLabel = (s: string) => ST_LABEL[s] ?? (s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' '))
-
-/** Status label of an approval request: its `pending` is undecided, never a finding awaiting verification. */
-export const approvalLabel = (s: string) => (s === 'pending' ? 'Awaiting decision' : stLabel(s))
 
 /** Run status label for the run line, rail and palette: the canonical six-state lifecycle label. */
 export const runStatusLabel = (s: string) => runLifecycleLabel(s)

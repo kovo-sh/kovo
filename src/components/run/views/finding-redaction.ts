@@ -1,4 +1,4 @@
-// Shared credential redaction primitives for the Finding inspector, proof viewers, queue reads and the
+// Shared credential redaction primitives for the Finding inspector, proof viewers, Exchanges drawer and the
 // "Copy fix prompt" CTA. Pure, zero JSX: thin wrappers over the canonical redactor in `src/secret-redaction.ts`.
 import {
   isCredentialFieldName,

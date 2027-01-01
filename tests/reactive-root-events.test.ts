@@ -36,6 +36,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -152,7 +153,7 @@ function start(w: World) {
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => {
         await w.onShell?.(command)

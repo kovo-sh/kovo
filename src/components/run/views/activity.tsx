@@ -180,13 +180,6 @@ function EventInspector({ sel }: InspectorProps) {
   const fid = str(d.findingId)
   const f = fid ? model.findingById.get(fid) : undefined
   if (f) rel.push(<LinkRow key="f" glyph={<SevGlyph sev={f.severity} />} trailing="findings" onClick={() => links.finding(f.id)}><FindingTitle title={f.title} /></LinkRow>)
-  const apId = str(d.approvalId) ?? str(d.requestId)
-  const ap = apId ? model.approvalById.get(apId) : undefined
-  if (ap) {
-    rel.push(<LinkRow key="ap" icon="queue" title={`Approval ${ap.id}`} onClick={() => links.queueItem('ap:' + ap.id)}>
-      Approval: <span className="font-mono text-[12px]">{ap.method} {ap.pathAndQuery}</span>
-    </LinkRow>)
-  }
   for (const k of ['evidenceId', 'artifactId', 'analysisEvidenceId']) {
     const v = str(d[k])
     if (v && model.evidenceById.has(v)) rel.push(<LinkRow key={k} icon="fact" trailing="chevR" onClick={() => links.evidence(v)}>{model.evidenceById.get(v)!.title}</LinkRow>)

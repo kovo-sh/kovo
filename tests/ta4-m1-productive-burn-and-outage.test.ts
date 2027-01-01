@@ -34,6 +34,7 @@ import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const COOLDOWN_MS = FAILURE_POLICY.cooldown.transient.firstFailureMs
@@ -91,7 +92,7 @@ function runtimeOver(
       elapsedSec: () => clock.monotonicNow() / 1000,
     },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
   }
 }
 

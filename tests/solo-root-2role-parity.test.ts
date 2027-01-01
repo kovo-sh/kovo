@@ -190,7 +190,7 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   const cli = await scan()
   const report = [cli.stderr, ...engine.refusals, ...outputs, ...progress].join('\n')
 
-  assert.match(outputs[1] ?? '', /claimed #\d+ target_mode=whitebox /, report)
+  assert.match(outputs[1] ?? '', /claimed #\d+ observed_wire=/, report)
   assert.match(outputs[3] ?? '', /kovo-board acquit: acquit_source_disabled: /, report)
   const facts = progress.flatMap(line => /anchored_dirs=\S+/.exec(line)?.[0] ?? [])
   assert.deepEqual([...new Set(facts)], ['anchored_dirs=1/3'], report)

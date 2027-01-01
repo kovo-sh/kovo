@@ -217,7 +217,6 @@ describe('board acquittals', () => {
     sources.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
     const rows: LeadWireRow[] = []
     const host = boardLeadHost({
-      repoRoot: () => repoRoot,
       readWire: cursor => ({ rows: rows.slice(cursor), cursor: rows.length }),
     })
     const run = (workerId: string, ...argv: string[]) =>

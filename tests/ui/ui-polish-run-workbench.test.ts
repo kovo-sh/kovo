@@ -15,7 +15,7 @@ import type { Page } from '@playwright/test'
 import { fmtDur, fmtRel, fmtUsd, operatorErrorCopy } from '../../src/components/run/format.ts'
 import { buildRunModel, buildVerdict, normalizeRunDetail } from '../../src/components/run/model.ts'
 import type { Detail } from '../../src/components/run/model.ts'
-import { RW, runBtn, runDdItem, runIconBtn, runStamp } from '../../src/components/run/tw.ts'
+import { RW, runBtn, runDdItem, runIconBtn } from '../../src/components/run/tw.ts'
 import {
   CI_MULT, COMBOS, comboName, geometryOffenders, stressViewOffenders, useRunWorkbenchHarness,
 } from '../helpers/run-workbench-harness.ts'
@@ -123,7 +123,6 @@ function allPrimitiveClassStrings(): Array<[string, string]> {
   for (const variant of variants) for (const size of sizes) out.push([`runBtn(${variant},${size})`, runBtn({ variant, size })])
   for (const size of ['default', 'sm', 'xs'] as const) for (const tone of ['default', 'ok', 'danger'] as const) out.push([`runIconBtn(${size},${tone})`, runIconBtn({ size, tone })])
   for (const active of [true, false]) for (const danger of [true, false]) out.push([`runDdItem(${active},${danger})`, runDdItem({ active, danger })])
-  for (const tone of ['ok', 'no', 'fp', 'acc'] as const) out.push([`runStamp(${tone})`, runStamp({ tone })])
   for (const [k, v] of Object.entries(RW)) out.push([`RW.${k}`, v])
   return out
 }

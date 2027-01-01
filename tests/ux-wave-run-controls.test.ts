@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript-v6'
+import { defaultScopeAssetIds } from '../src/components/run/views/start-model.ts'
 import { newRun, runCommand } from '../src/domain.ts'
 import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
 import { Store } from '../src/server/store.ts'
@@ -12,10 +13,6 @@ import { placeRun } from './helpers/place-run.ts'
 import { placeWorker } from './helpers/place-worker.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
-// The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
-const CONSENT_SPLIT_PATHS = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
-  .map(f => join(REPO_ROOT, 'src', 'components', 'run', 'views', f))
-const readConsentSources = (): string => CONSENT_SPLIT_PATHS.map(p => readFileSync(p, 'utf8')).join('\n')
 
 function makeStore(t: { after(fn: () => void): void }): Store {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-ux-run-controls-'))
@@ -250,16 +247,6 @@ test('Operator board_post defaults sourceOrigins to approved origins and refuses
 // ---------------------------------------------------------------------------
 
 test('defaultScopeAssetIds lets project defaultScope override !thirdParty so approved 3P hosts stay checked', () => {
-  type DefaultScopeFn = (
-    run: { scopeRevision: number; approved: readonly string[]; candidates: readonly { id: string }[] },
-    serverRecommendedIds: readonly string[],
-  ) => string[]
-
-  const defaultScopeAssetIds = loadExportedTsxFn<DefaultScopeFn>(
-    'src/components/run/views/consent-scope-model.ts',
-    'defaultScopeAssetIds',
-  )
-
   const candidates = [
     { id: 'c-first', origin: 'https://app.example.test', thirdParty: false, dnsSource: null },
     { id: 'c-sub', origin: 'https://api.example.test', thirdParty: false, dnsSource: { source: 'ct' } },
@@ -290,41 +277,30 @@ test('defaultScopeAssetIds lets project defaultScope override !thirdParty so app
   )
 })
 
-test('Header BudgetPopover RPS cap and RPS-only command builder work cleanly for public vs local-lab', () => {
-  const effectiveRpsCap = loadExportedTsxFn<(env: string) => number>(
-    'src/components/run/header-popovers.tsx',
-    'effectiveRpsCap',
-    { maxRpsPerOriginCeiling: 100, PUBLIC_MAX_RPS_CAP: 20 },
-  )
-  assert.equal(effectiveRpsCap('public'), 20)
-  assert.equal(effectiveRpsCap('local-lab'), 100)
-
+test('Header BudgetPopover RPS cap and RPS-only command builder work cleanly', () => {
   type BuildBudgetFn = (
     run: { status: string; budgetUsd: number; spentUsd: number; budgetRequests: number; spentRequests: number; maxRpsPerOrigin: number },
     draft: { usd: number; unlimited: boolean; cap: number; rps: number },
-    rpsMax: number,
   ) => Record<string, unknown> | null
 
   const buildBudgetCommand = loadExportedTsxFn<BuildBudgetFn>(
     'src/components/run/header-popovers.tsx',
     'buildBudgetCommand',
-    { maxBudgetRequests: 250_000 },
+    { maxBudgetRequests: 250_000, maxRpsPerOriginCeiling: 100 },
   )
 
-  // Near budget cap ($24.97 / $25.00): RPS-only edit omits budgetUsd and budgetRequests and clamps public RPS to 20
+  // Near budget cap ($24.97 / $25.00): RPS-only edit omits budgetUsd and budgetRequests and clamps RPS to 100
   const rpsOnly = buildBudgetCommand(
     { status: 'running', budgetUsd: 25, spentUsd: 24.97, budgetRequests: 1000, spentRequests: 999, maxRpsPerOrigin: 5 },
-    { usd: 25, unlimited: false, cap: 1000, rps: 35 },
-    20,
+    { usd: 25, unlimited: false, cap: 1000, rps: 350 },
   )
-  assert.deepEqual(rpsOnly, { action: 'raise_budget', resume: false, maxRpsPerOrigin: 20 })
+  assert.deepEqual(rpsOnly, { action: 'raise_budget', resume: false, maxRpsPerOrigin: 100 })
 
   // No-op when nothing changed on a running run
   assert.equal(
     buildBudgetCommand(
       { status: 'running', budgetUsd: 25, spentUsd: 10, budgetRequests: 0, spentRequests: 100, maxRpsPerOrigin: 5 },
       { usd: 25, unlimited: true, cap: 2500, rps: 5 },
-      20,
     ),
     null,
   )
@@ -333,7 +309,6 @@ test('Header BudgetPopover RPS cap and RPS-only command builder work cleanly for
   const resumeBudget = buildBudgetCommand(
     { status: 'budget_paused', budgetUsd: 25, spentUsd: 25, budgetRequests: 0, spentRequests: 100, maxRpsPerOrigin: 5 },
     { usd: 35, unlimited: true, cap: 2500, rps: 5 },
-    20,
   )
   assert.deepEqual(resumeBudget, { action: 'raise_budget', resume: true, budgetUsd: 35 })
 })
@@ -395,7 +370,7 @@ test('Overview live strip emits Authenticating test accounts… during threat_mo
   assert.equal(staticOnlyMsg, 'Mapping')
 })
 
-test('Header and Consent/ScopeOverlay structural invariants hold cleanly', () => {
+test('Header and start sheet structural invariants hold cleanly', () => {
   const headerSrc = readFileSync(join(REPO_ROOT, 'src/components/run/header.tsx'), 'utf8')
   assert.doesNotMatch(headerSrc, /startRunLabAction|stopRunLabAction|checkRunLabHealthAction/, 'duplicate Local Lab actions must be removed from header')
   assert.doesNotMatch(headerSrc, /approve_all_pending/, 'redundant Approve all pending item removed from header menu')
@@ -403,15 +378,6 @@ test('Header and Consent/ScopeOverlay structural invariants hold cleanly', () =>
   assert.match(headerSrc, /hasRunningLab/)
   assert.match(headerSrc, /Stop lab & delete run/)
 
-  const consentSrc = readConsentSources()
-  assert.doesNotMatch(consentSrc, /workerMaxTurns|workerConcurrency/, 'ScopeCard KV must omit Workers / Max turns')
-  assert.match(consentSrc, /\{!discovery && <button[\s\S]*?\{editing \? 'Reset hosts' : 'Edit scope'\}/, 'Edit scope button must be hidden during phase === consent')
-  assert.match(consentSrc, /<ScopeCard[\s\S]*?inDialog[\s\S]*?scopeOnly/, 'ScopeOverlay must render scopeOnly (hosts + personas + tier only)')
-  assert.match(consentSrc, /await send\(command\)[\s\S]*?overlays\.closeScope\(\)/, 'ScopeOverlay must commit BEFORE closing modal')
-  assert.match(consentSrc, /Reload latest scope/, 'ScopeOverlay must offer inline 1-click Reload latest scope on revision conflict')
-  assert.match(consentSrc, /<select[\s\S]*?value=\{scanMode\}[\s\S]*?aria-label="Scan mode"/, 'ScopeCard Scan mode must render as a compact <select> dropdown')
-  assert.match(consentSrc, /label:\s*'Passive Scan'[\s\S]*?label:\s*'Supervised Scan'[\s\S]*?label:\s*'Autonomous Scan'/, 'ScopeCard Scan mode options must include Passive Scan, Supervised Scan, and Autonomous Scan')
-  assert.doesNotMatch(consentSrc, /role="group"\s+aria-label="Scan mode"/, 'ScopeCard Scan mode must not use the old segmented button group')
-  assert.doesNotMatch(consentSrc, /Safe checks auto-approve; deletes, uploads, and execution proofs ask first\./, 'Scope Review must not render redundant per-mode Scan Mode helper line')
-  assert.doesNotMatch(consentSrc, /q\.decide\(ck,\s*'scope'/, 'Approve & start must execute immediately via send(command), without delayed undo toast')
+  const consentSrc = readFileSync(join(REPO_ROOT, 'src/components/run/views/consent.tsx'), 'utf8')
+  assert.doesNotMatch(consentSrc, /workerMaxTurns|workerConcurrency/, 'the start sheet must omit Workers / Max turns')
 })

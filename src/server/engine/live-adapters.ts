@@ -338,7 +338,7 @@ export function buildV9LiveSeam(
         backend: host.backend,
         assignmentId: assignment.id,
         runId: run.id,
-        reposDir: v9RepoDir ?? null,
+        reposDir: v9RepoDir,
         // One lazily-opened warm slot per agent the Root topology can run (operator env override still wins).
         capacity: resolveLiveSandboxReplCapacity(),
         onCloseFailed: err =>
@@ -547,10 +547,10 @@ export function buildV9LiveSeam(
         factLog,
         secrets,
       }),
-      mountedRepos:
-        v9RepoDir === null
-          ? []
-          : phase0MountedRepos(projectReposDir(host.storage.directory, run.projectId), undefined),
+      mountedRepos: phase0MountedRepos(
+        projectReposDir(host.storage.directory, run.projectId),
+        undefined,
+      ),
     },
     principals,
     signal: host.signal,

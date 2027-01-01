@@ -69,7 +69,6 @@ export function useNow(intervalMs = 60_000): number {
 export interface ShellProjectItem {
   id: string
   name: string
-  environment: 'public' | 'local-lab'
   seeds: string[]
   runCount: number
   hostCount: number
@@ -207,17 +206,6 @@ function Highlight({ text, q }: { text: string; q: string }) {
   return <>{parts.map((p, i) => (i % 2 ? <mark key={i} className="bg-transparent font-medium text-accent">{p}</mark> : p))}</>
 }
 
-/** Neutral server glyph for local-lab projects (a lock would read as "private"). */
-function LabServerIcon() {
-  return (
-    <svg className="ico" viewBox="0 0 16 16" aria-hidden="true">
-      <rect x="2.75" y="2.75" width="10.5" height="4.5" rx="1.25" />
-      <rect x="2.75" y="8.75" width="10.5" height="4.5" rx="1.25" />
-      <path d="M5.25 5h.5M5.25 11h.5" />
-    </svg>
-  )
-}
-
 function poolHealthText(health: PoolHealth): string {
   if (health === 'healthy') return 'Healthy'
   if (health === 'degraded') return 'Degraded'
@@ -292,8 +280,8 @@ export function GlobalPalette({
         id: 'proj.' + p.id,
         section: 'Projects',
         label: p.name,
-        sub: `${seedHosts.join(' ')} ${p.environment}`,
-        icon: p.environment === 'local-lab' ? <LabServerIcon /> : 'globe',
+        sub: seedHosts.join(' '),
+        icon: 'globe',
         right: rightHint,
         rightMono: Boolean(primaryHost),
         run: () => { void navigate({ to: '/projects/$projectId', params: { projectId: p.id } }) },

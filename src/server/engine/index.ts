@@ -160,7 +160,8 @@ export interface V9Option7ExecutionSeam {
   readonly onEvent:
     | ((kind: string, message: string, detail: Record<string, unknown>) => void)
     | null
-  readonly v9RepoDir?: string | null
+  /** The run's readable source checkout: no run starts without one. */
+  readonly v9RepoDir: string
   readonly routes?: readonly GridRoute[]
   readonly allowedOrigins?: readonly string[]
   readonly principals?: readonly GridPrincipal[]

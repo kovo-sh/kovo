@@ -77,7 +77,7 @@ import {
   terminalDisposition,
 } from './run-stop-gate.ts'
 import { servedLeadRowsOf } from './served-lead-rows.ts'
-import { assertNever, type TargetMode } from './seam-contracts.ts'
+import { assertNever } from './seam-contracts.ts'
 import {
   countWireIndexFrames,
   planePath,
@@ -126,12 +126,6 @@ export type CoordinatorEngineResult = KovoEngineResult &
 
 type Counter = (name: string, delta?: number) => void
 
-function targetModeOf(rt: MinimalSwarmRuntime, target: string): TargetMode {
-  return rt.repo
-    ? { kind: 'whitebox', repoRoot: rt.repo.rootDir, liveBaseUrl: target }
-    : { kind: 'blackbox', liveBaseUrl: target }
-}
-
 interface AgenticContext {
   readonly srt: MinimalSwarmRuntime
   readonly cfg: KovoEngineConfig
@@ -169,8 +163,8 @@ interface RootBriefInput {
 }
 
 /**
- * The Root's brief (BB + WB parity): target mode, sub-worker topology and the run-shared plane file pointers, rendered
- * ONCE here, so every checkpoint reset re-delivers it verbatim. F3: a white-box run whose advisory `/surface/` projection
+ * The Root's brief: source mount, sub-worker topology and the run-shared plane file pointers, rendered
+ * ONCE here, so every checkpoint reset re-delivers it verbatim. F3: a run whose advisory `/surface/` projection
  * holds zero templates is a degraded advisory stage (`session.advisory_stage.degraded`).
  */
 function renderRootBriefFor(i: RootBriefInput): string {
@@ -183,7 +177,7 @@ function renderRootBriefFor(i: RootBriefInput): string {
     run: () => srt.surface.read(),
     succeeded: () => ({ kind: 'surface_snapshot_read' }),
   })
-  if (srt.repo && (projection?.templates ?? []).length === 0)
+  if ((projection?.templates ?? []).length === 0)
     srt.telemetry.recordCounter('session.advisory_stage.degraded', 1)
   const repoTree = projection?.repoTree ?? null
   if (repoTree !== null)
@@ -198,7 +192,6 @@ function renderRootBriefFor(i: RootBriefInput): string {
     })
   const facts: RootBriefFacts = {
     target: cfg.target,
-    targetMode: targetModeOf(srt, cfg.target),
     maxChildren: i.maxChildren,
     wireIndex: { path: planePath(plane, WIRE_INDEX_FILE) },
     ...(cfg.focusReport ? { focusReport: cfg.focusReport } : {}),
@@ -228,12 +221,19 @@ interface AgenticOutcome {
   readonly rootExit: MinimalWorkerStopReason | null
 }
 
+/** The run's source checkout, or a throw: no agent starts without one. */
+function sourceRootOf({ repo }: MinimalSwarmRuntime): string {
+  if (repo === null) throw new Error('coding swarm: the run has no source checkout')
+  return repo.rootDir
+}
+
 /**
  * Agentic phase: ONE Universal Root Agent from Turn 0 (the shared worker loop, role `root`) over the run's
  * `RootOrchestrator` + sub-worker pool, inside a run-scoped scratch root. Returns the Root's disposition + exit.
  */
 async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
   const { srt, cfg, llm, gate, counter } = ctx
+  const repoRoot = sourceRootOf(srt)
   const contextWindow = resolveProfileContextWindow({
     model: llm.model,
     ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
@@ -262,7 +262,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     })
     const { routeLedger, refusedWrites } = ctx
     const { sourceRoutes } = ctx.ledger
-    const liveSourceDirs = readLiveSourceDirs(srt.repo?.rootDir ?? null, counter)
+    const liveSourceDirs = readLiveSourceDirs(repoRoot, counter)
     const rounds = new RunRoundLedger({
       srt,
       liveness: ctx.liveness,
@@ -388,7 +388,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       })
     const scratch = new WorkerScratch(scratchDir, workspace, hostPlane)
     wireIndexFile = sharedWireIndexFile(scratch.shared)
-    const repoRoot = srt.repo?.rootDir ?? null
     const spillRouteCoverage = () => orchestrator.spillRouteCoverage()
     timeline.workspace.trace({
       ...PLAIN_STEP,

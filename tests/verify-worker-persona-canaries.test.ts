@@ -56,7 +56,6 @@ function promptFor(
 ) {
   const counters = new Map<string, number>()
   const rt: WorkerPromptRuntime = {
-    repo: null,
     allowedOrigins: ['https://app.test'],
     personas,
     kernel: { listOracles: () => ['cross_tenant_read'] },

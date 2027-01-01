@@ -195,7 +195,6 @@ describe('tool surface and run facts name kovo-graph', () => {
     const runtime = (repo: boolean): WorkerPromptRuntime => ({
       allowedOrigins: ['http://127.0.0.1:9'],
       personas: [],
-      repo: (repo ? {} : undefined) as WorkerPromptRuntime['repo'],
       kernel: { listOracles: () => [] },
       telemetry: { recordCounter: () => {} },
     })

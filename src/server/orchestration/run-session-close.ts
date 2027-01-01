@@ -238,7 +238,7 @@ export function startPostLoopReview(
 ): Promise<void> | null {
   const open = openLeadsToReview(session, reviewed)
   const { repoDir } = session
-  if (repoDir === null || open === null) return null
+  if (open === null) return null
   return (async () => {
     const intake = await reviewed.timeline.pinning(() => pinIntake(repoDir))
     try {
@@ -677,12 +677,7 @@ function settleWorkerRow(
 
 /** Durable frontier rows this run persisted on the run DB (`RunGraph.frontierStore`); a throw is a guarded close step. */
 function countPersistedFrontier(graph: LiveRunGraph): number {
-  const store = new FrontierStore(graph.frontierStore)
-  try {
-    return store.count()
-  } finally {
-    store.close()
-  }
+  return new FrontierStore(graph.frontierStore).count()
 }
 
 /**

@@ -29,10 +29,11 @@ type LiveRound = Pick<RoundState, 'exchanges' | 'session' | 'fork'>
 
 /** The attestation a live round of a target that can never fork carries (`null`: any other round). */
 export function liveWitnessOf({
-  fork: { universe, explore, scopes },
+  fork: { universe, scopes },
 }: Pick<RoundState, 'fork'>): LiveUniverse['unforkable'] | null {
-  if (universe.kind !== 'live' || explore.kind !== 'shared_recon_readonly') return null
-  return scopes.length === 0 ? explore.unforkable : null
+  const { plan } = universe
+  if (universe.kind !== 'live' || plan.kind !== 'shared_recon_readonly') return null
+  return scopes.length === 0 ? plan.unforkable : null
 }
 
 /** The broker's mutation epochs over the whole round, unless a dispatch the round never made overlaps it. */

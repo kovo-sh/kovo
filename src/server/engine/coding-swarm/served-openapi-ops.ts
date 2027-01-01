@@ -205,7 +205,7 @@ interface ProjectSpecOpenapiStore {
 
 /**
  * The project's stored OpenAPI / Swagger references as `openapi-routes.jsonl` rows (`seedSharedPlane` writes them
- * before turn 1, black-box included). Each document reads through the ONE declared-spec codec (`extractDeclaredRouteIR`
+ * before turn 1). Each document reads through the ONE declared-spec codec (`extractDeclaredRouteIR`
  * + `openapiRouteRow`, as the repo walk and `servedSpecRoutesOf`), so a reference that repeats a repo spec yields the
  * repo walk's exact `opKey` (declared param names kept) and dedupes against it. It attaches to the origins Phase-0
  * persists it on (`declaredReferenceScope`); a row on another origin than `origins[0]` keeps that origin on its

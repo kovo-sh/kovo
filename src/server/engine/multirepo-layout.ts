@@ -2,7 +2,7 @@ import { resolveWhiteBoxRepoRoot } from '../core/fs/white-box-repo-root.ts'
 import { projectReposDir } from '../remediation/github-connector.ts'
 import type { Store } from '../store.ts'
 
-/** The run's white-box checkout: a failed read never reads as "no repo mounted" (a black-box run). */
+/** The run's white-box checkout: a failed read never reads as "no repo mounted". */
 export type V9RepoDirReading =
   /** The single mounted repo directly, else the multi-repo `<owner>/<repo>` parent. */
   | { readonly kind: 'mounted'; readonly dir: string }

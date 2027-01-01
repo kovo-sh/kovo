@@ -2,7 +2,7 @@
  * A backlog row or a wave stream the drainer works on starts again by itself once the drainer or its dispatch is gone, and
  * never before. The real drainer runs over its own state folder and is killed with SIGKILL after each of its writes; the next
  * drainer must start the row again. Only the work behind `kovo-dispatch.mjs` is a stand-in: its run folder, its DAG
- * runner, its summary and its handling of a stop signal are the real ones.
+ * runner, its summary, the filter that summary is printed through and its handling of a stop signal are the real ones.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -77,7 +77,12 @@ if (script.endsWith('/kovo-dispatch.mjs')) {
   const results = await runDag(nodes, { runNode, live, env, isAborted: () => stop.signal.aborted })
   live.close()
   const exit = Math.max(...[...results.values()].map(r => r.exit ?? 0))
-  fs.writeSync(1, formatDagSummary(nodes, results, exit))
+  const { createCompactConsole } = await import(${lib('kovo-dispatch-compact-output.mts')})
+  const sink = { write: text => (fs.writeSync(1, text), true) }
+  const compact = createCompactConsole({ out: sink, err: sink, log: { path: 'x.log', write() {} } })
+  compact.arm()
+  compact.stdout.write(formatDagSummary(nodes, results, exit))
+  compact.finish()
   process.exit(exit)
 }
 `
