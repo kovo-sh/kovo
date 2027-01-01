@@ -90,9 +90,7 @@ describe('reading the operation of a proof script', () => {
 describe('the frozen session', () => {
   test('each opening verdict is the production rendering of its frozen facts', async () => {
     const want: Record<ProverLoopScenarioId, RegExp[]> = {
-      'sealed-cross-tenant-read': [
-        /SEALED \[policy_sealed\] effect_policy_open cross_tenant_read/,
-      ],
+      'sealed-cross-tenant-read': [/SEALED \[policy_sealed\] effect_policy_open cross_tenant_read/],
       'sealed-cross-tenant-write': [
         /SEALED \[policy_sealed\] effect_policy_open cross_tenant_write/,
       ],
