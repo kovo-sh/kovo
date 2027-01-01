@@ -1119,6 +1119,25 @@ export function decodeRequestFields(step: {
     : raw
 }
 
+/**
+ * `caller` without the headers `wire` carries under another letter case with the SAME value: one header, not a repeat
+ * (RFC 9110 section 5.1). A value the broker redacted or replaced is not the one the caller sent, so that name keeps both
+ * spellings and still reads as repeated; so does a name the caller itself repeated.
+ */
+function withoutWireRespellings(
+  caller: Readonly<Record<string, string>>,
+  wire: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const names = Object.keys(caller).map(k => k.toLowerCase())
+  return Object.fromEntries(
+    Object.entries(caller).filter(([k, v]) => {
+      const name = k.toLowerCase()
+      const isCallerRepeat = names.indexOf(name) !== names.lastIndexOf(name)
+      return isCallerRepeat || !Object.hasOwn(wire, name) || wire[name] !== v
+    }),
+  )
+}
+
 function buildUrlString(origin: string, pathAndQuery: string, explicitUrl?: string): string {
   if (explicitUrl && explicitUrl.trim()) return explicitUrl.trim()
   const cleanOrigin = origin.replace(/\/+$/, '')
@@ -2084,7 +2103,10 @@ export class HostFactLog {
         origin: exchange.origin || request.origin,
         pathAndQuery: exchange.pathAndQuery || request.pathAndQuery,
         status: exchange.status,
-        requestHeaders: { ...(request.headers ?? {}), ...(exchange.reqHeaders ?? {}) },
+        requestHeaders: {
+          ...withoutWireRespellings(request.headers ?? {}, exchange.reqHeaders ?? {}),
+          ...(exchange.reqHeaders ?? {}),
+        },
         rawRequestBody: request.body ?? null,
         responseHeaders:
           exchange.bodyTruncated === false
