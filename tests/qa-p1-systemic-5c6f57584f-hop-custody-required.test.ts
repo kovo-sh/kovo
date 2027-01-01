@@ -8,26 +8,23 @@
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { describe, it } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { describe, it, type TestContext } from 'node:test'
 import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import type {
   HopCustody,
   ProveHopRequest,
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
-import {
-  createSeamSend,
-  type SeamBridgeState,
-} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { acquireSurfaceCsrfForControl } from '../src/server/verify/coding-prove/choreography/csrf-surface-custody.ts'
 import { openRoundAuthHandshake } from '../src/server/verify/coding-prove/prove-auth-handshake-round.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
+import { createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 const TARGET = 'http://app.lab.test'
 
@@ -156,29 +153,19 @@ describe('csrf warm-up hops carry their round custody', () => {
 })
 
 describe('createSeamSend: a prove hop forwards its own custody, never a default', () => {
-  function seam() {
+  function seamSends(t: TestContext) {
     const wires: V9EngineHttpRequest[] = []
-    const counters = new Map<string, number>()
     const transport = async (wire: V9EngineHttpRequest) => {
       wires.push(wire)
-      return { status: 200, headers: {}, bodyText: '' }
+      return { status: 200, exchangeId: `x-${wires.length}`, headers: {}, bodyText: '' }
     }
-    const st: SeamBridgeState = {
-      runId: `seam-${randomUUID()}`,
-      seam: {
-        hostRuntime: liveHostRuntime,
-        v9Transport: transport,
-      } as unknown as V9Option7ExecutionSeam,
-      counters,
-      refusals: new Map(),
-      visited: new Set(),
-      bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-    }
-    return { wires, sends: createSeamSend(st, new Set(), () => {}, st.seam.v9Transport!) }
+    const { seam, run } = realScanSeam(t, { origins: [new URL(TARGET).origin] })
+    const st = createTestSeamBridgeState(run.id, { ...seam, v9Transport: transport })
+    return { wires, sends: createSeamSend(st, new Set(), () => {}, transport) }
   }
 
-  it('stamps exactly the hop custody; the agent shared send is shared_explore', async () => {
-    const { wires, sends } = seam()
+  it('stamps exactly the hop custody; the agent shared send is shared_explore', async t => {
+    const { wires, sends } = seamSends(t)
     const signal = AbortSignal.timeout(2_000)
     const url = `${TARGET}/api/items/1`
     for (const hopCustody of ['shared_explore', 'isolated_prove', 'isolated_fork_explore'] as const)

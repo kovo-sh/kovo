@@ -876,10 +876,8 @@ test('bridge close aborts a code-graph build in flight, after the run telemetry 
     writeFileSync(file, source.repeat(2_500))
   }
   const abortedAt: Record<string, number | undefined> = {}
-  const bridge = whiteBoxBridge({
+  const bridge = whiteBoxBridge(t, {
     repoDir,
-    transcriptDir: tempDir(t),
-    runScratchDir: tempDir(t),
     onEvent: kind => {
       abortedAt[kind] = bridge.snapshot().counters['surface.code_graph.build_aborted'] ?? 0
     },
