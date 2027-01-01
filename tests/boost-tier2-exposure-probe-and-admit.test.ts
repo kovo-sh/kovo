@@ -130,6 +130,7 @@ async function rejectedRound(t: TestContext, c: Case, anonymousCard: AnonymousCa
       return { ...insert, id: `kis-${kept.length}`, attemptIndex: kept.length, createdAt: '' }
     },
     event: () => {},
+    recordProofAttempt: () => {},
     run: (id: string) => ({ id, approvedPersonaIds: [] }),
   })
   const swarmRuntime = {

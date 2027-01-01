@@ -73,7 +73,7 @@ const CIRCUIT_REFUSAL_REASON_CODES: Readonly<Record<string, true>> = {
 const HOST_STORE_FAULT_CODE = 'ERR_SQLITE_ERROR'
 
 /** A brokered-send `code` without its `kovo.ws` channel prefix (`ws_` = the same failure over `kovo.ws`). */
-const sendCodeOf = (code: string): string => (code.startsWith('ws_') ? code.slice(3) : code)
+export const sendCodeOf = (code: string): string => (code.startsWith('ws_') ? code.slice(3) : code)
 
 /**
  * Wire phase of a socket loss, keyed by the structural `code` the node / undici transport raised (never message
@@ -338,7 +338,9 @@ function denialWitnessReadingOf(outcome: ProveOutcomeEvidence): DenialWitnessRea
 }
 
 /** The typed fact a rejection's witness carries, its fields unread (`null`: none). */
-function witnessFactOf(outcome: ProveOutcomeEvidence): Readonly<Record<string, unknown>> | null {
+export function witnessFactOf(
+  outcome: ProveOutcomeEvidence,
+): Readonly<Record<string, unknown>> | null {
   const witness: unknown = outcome.rejectionFacts?.witness
   if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return null
   const { fact } = witness

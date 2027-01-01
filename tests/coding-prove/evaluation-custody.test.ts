@@ -45,6 +45,7 @@ function run(idOf: (nth: number) => string | null = nth => `kis-${nth}`) {
       return { ...insert, id, attemptIndex: inserts, createdAt: '' }
     },
     event: () => {},
+    recordProofAttempt: () => {},
     run: (id: string) => ({ id, approvedPersonaIds: [] }),
   })
   const persistSwarmLead = () => assert.fail('the KIS tap never persists a swarm lead')
