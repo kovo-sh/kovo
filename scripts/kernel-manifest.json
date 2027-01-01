@@ -332,6 +332,7 @@
     "src/server/kernel/support/conversion-guards.ts",
     "src/server/kernel/support/created-location-id.ts",
     "src/server/kernel/support/credential-redemption-own-value.ts",
+    "src/server/kernel/support/credit-reading.ts",
     "src/server/kernel/support/csrf-browser-delivery.ts",
     "src/server/kernel/support/custody-channels.ts",
     "src/server/kernel/support/custody-reject-map.ts",
@@ -5064,6 +5065,14 @@
       "reachableFrom": [
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/credit-reading.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/csrf-browser-delivery.ts",
