@@ -101,6 +101,7 @@ function unarmedReasonLabel(r: SensitiveDisclosureUnarmedReason): string {
     case 'secret_mint_ambiguous':
     case 'outranked_peer_denial_missing':
     case 'withheld_pair_untagged':
+    case 'viewer_named_in_foreign_write':
     case 'anon_control_missing':
       return r.kind
     default: {
@@ -147,6 +148,7 @@ export function unarmedRejectCodeOf(
     case 'outranked_peer_denial_missing':
     case 'withheld_pair_untagged':
     case 'victim_tenancy_unattested':
+    case 'viewer_named_in_foreign_write':
       return anonymousRefusedEveryExposure(round)
         ? 'causal_disclosure_custody_blocked'
         : 'causal_disclosure_unarmed'
@@ -178,6 +180,7 @@ export function unarmedControlGapOf(
     case 'secret_mint_unbound':
     case 'secret_mint_ambiguous':
     case 'victim_tenancy_unattested':
+    case 'viewer_named_in_foreign_write':
       return null
     default:
       return assertNever(reason, 'SensitiveDisclosureUnarmedReason')

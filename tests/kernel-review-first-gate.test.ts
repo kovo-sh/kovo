@@ -151,14 +151,15 @@ const agy = (node: string, geminiRemainingPct: number): AgyNodeRecord => ({
   updatedAt: '2026-01-01T00:00:00Z',
 })
 
-test('one reviewer setting: Neon High, with Opus only when Neon is unavailable', () => {
-  assert.equal(KERNEL_REVIEWER_SETTING, 'neon')
-  const unread = () => assert.fail('an Opus pin never reads the AgY registry')
+test('one reviewer setting: Opus; set to Neon, Opus stands in only when Neon is unavailable', () => {
+  assert.equal(KERNEL_REVIEWER_SETTING, 'opus')
+  const unread = () => assert.fail('an Opus reviewer never reads the AgY registry')
+  assert.equal(selectKernelReviewer(undefined, unread).model, 'claude-opus-5-6')
   assert.equal(selectKernelReviewer('opus', unread).model, 'claude-opus-5-6')
 
   assert.equal(settingReviewer('neon', () => []).model, 'claude-opus-5-6')
   const nodes = [agy('w1', 80)]
-  const neon = selectKernelReviewer(undefined, () => nodes)
+  const neon = selectKernelReviewer(undefined, () => nodes, 'neon')
   assert.deepEqual([neon.kind, neon.model, neon.node], ['neon', 'gemini-4-neon-high', 'w1'])
 
   for (const gone of [{ online: false }, { signedIn: false }, { agyVersion: null }])

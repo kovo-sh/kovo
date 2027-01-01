@@ -59,7 +59,7 @@ describe('(d) shared-recon destructive refusal -> open frontier obligation', () 
   const origin = 'http://127.0.0.1:4013'
 
   test('the refusal records one frontier row (method + routeShape), deduplicated, and no board lead', () => {
-    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+    const board = new SwarmBoard()
     const counters: string[] = []
     const frontier = new RefusedWriteFrontier()
     const caller = callerOf(board, counters, frontier)
@@ -76,7 +76,7 @@ describe('(d) shared-recon destructive refusal -> open frontier obligation', () 
   })
 
   test('any other refusal or a non-worker caller records nothing', () => {
-    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+    const board = new SwarmBoard()
     const caller = callerOf(board, [])
     recordSharedReconRefusal(
       new SeamBrokerRefusal('BROKER_DENIED', origin, 'forbidden_header'),

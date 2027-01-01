@@ -42,6 +42,7 @@ import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { ranOnForeignFork, stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
 import { exchangesOfGain, type AuthorityGain } from './authority-gain.ts'
 import { probeMintOf } from './minted-credential.ts'
+import { unfetchedListingOf } from './case-unfetched-listing.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { replayHeadersOf, type RecordedHeader } from './replay-provenance.ts'
 import { decodedRequestOf, isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
@@ -224,6 +225,8 @@ export type ReviewerFacts = {
   readonly mintedCredential: MintedCredentialRefs | null
   /** `null`: no read that a credential issued by the probe opened is under review. */
   readonly mintedReach: MintedReachRefs | null
+  /** The route template of the parent collection the host chose not to read as the actor (`null`: none). */
+  readonly unfetchedListing: string | null
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
@@ -506,5 +509,6 @@ export function reviewerFactsOf(
     credentialSignIn: signedIn,
     mintedCredential,
     mintedReach,
+    unfetchedListing: unfetchedListingOf(snapshot),
   }
 }

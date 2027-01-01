@@ -368,8 +368,10 @@ function sanitizeOriginPattern(raw: unknown): string | null {
   }
 }
 
+/** Throws when rules were given but none is readable: a bundle without rules is sent to every allowlisted origin. */
 function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
-  if (!Array.isArray(input)) return []
+  if (input === undefined || input === null) return []
+  if (!Array.isArray(input)) throw new Error('Persona session origin rules are not a list.')
   const out: PersonaOriginAttachment[] = []
   const seen = new Set<string>()
   for (const entry of input) {
@@ -400,6 +402,8 @@ function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
         : {}),
     })
   }
+  if (input.length > 0 && out.length === 0)
+    throw new Error('Persona session origin rules name no readable origin.')
   return out
 }
 

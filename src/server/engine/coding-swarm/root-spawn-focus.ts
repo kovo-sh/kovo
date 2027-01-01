@@ -5,8 +5,8 @@
  * (board seqs start at 1) and an empty or single-attempt `attempt` (`{}`, `k <= 1`) mean omitted,
  * like `null`; any other seq that is not a board lead is a raw `[host facts]` refusal naming the plain-spawn recovery
  * and the board's lead seqs. The duty (`worker-mode.ts`) is required: an omitted or `null` one is a usage string, never a default.
- * `fork_from` names the auditor whose context a prover opens on
- * (`worker-context-fork.ts`); whether that auditor has one is the orchestrator's to say.
+ * `fork_from` names the auditor or prover whose context a prover opens on
+ * (`worker-context-fork.ts`); whether that worker has one is the orchestrator's to say.
  */
 import { renderAnchorPacket, type LeadPacketReader } from './anchor-packet-attach.ts'
 import { renderWorkerFocusLines } from './coordinator-prompts.ts'
@@ -33,7 +33,7 @@ export interface SpawnFocus {
   readonly duty: SubWorkerDuty
   readonly source: WorkerSource
   readonly attempt: AttemptGroup | null
-  /** The auditor whose context the prover was asked to open on (`null`: whoever posted its lead). */
+  /** The worker whose context the prover was asked to open on (`null`: the auditor that posted its lead, if one did). */
   readonly forkFrom: string | null
   /** The followed `kovo-board lead` event. */
   readonly lead: Extract<
@@ -47,7 +47,7 @@ export interface SpawnFocus {
 const USAGE =
   'spawn_worker: lead (an existing kovo-board lead seq >= 1) and attempt ({ group: non-empty string, k: integer >= 2 }) ' +
   `are optional: omit both for an area spawn; duty is required, ${SUB_WORKER_DUTIES.join(' or ')} (a lead, an attempt or a ` +
-  'fork_from always goes to a prover); fork_from is the worker id of an auditor (w3); there is no mode argument'
+  'fork_from always goes to a prover); fork_from is the worker id of an auditor or prover (w3); there is no mode argument'
 
 /** Parse the focus arguments against the board (`string` = the refusal text to return as the tool output). */
 export function parseSpawnFocus(
@@ -110,7 +110,7 @@ export const focusedWorkerBrief = (
   brief: string,
 ): string => briefOn(workerDutyLine(f.duty, f.source), f, lease, brief)
 
-/** The same for a prover whose history already holds its auditor's source reading: no step of it reads that again. */
+/** The same for a prover whose history already holds the source reading of the worker it forks: no step of it reads that again. */
 export const forkedProverBrief = (
   f: SpawnFocus,
   lease: AttemptLease | null,

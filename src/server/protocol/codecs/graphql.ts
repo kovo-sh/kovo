@@ -8,6 +8,8 @@
  * Pure, synchronous, zero I/O; documents go through the ONE spec lexer/parser (`core/graphql/lexer.ts`), never a path
  * guess: invalid documents are not GraphQL, over-budget or ambiguous ones fail closed as truncated mutation slots.
  */
+import { createHash } from 'node:crypto'
+
 import type {
   ArgSlot,
   CodecRequestMatch,
@@ -73,6 +75,11 @@ export interface GraphqlSlotInfo {
    * It has no root selections and no `persistedHash`, so the public-route veto keys its overlap token on this name.
    */
   readonly persistedName: string | null
+  /**
+   * The sha256 an automatic persisted query registration sends beside its document, when it is the hash of that document
+   * and the document holds one operation: only then does the hash alone name what ran. `null` otherwise.
+   */
+  readonly registeredHash: string | null
   readonly canonicalSignature: string
   /** {@link canonicalSignature} of the document without its field aliases: equal to it exactly when no field has one. */
   readonly aliasFreeSignature: string
@@ -113,6 +120,7 @@ type PersistedId =
   | { readonly kind: 'named'; readonly name: string }
 
 const { maxBatchItems } = PROTOCOL_DECODE_BUDGETS
+const sha256Hex = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 const SHA256_RE = /^[0-9a-f]{64}$/
 
 /** A record given inline or as a JSON-encoded string (GET query params); `undefined` otherwise. */
@@ -441,6 +449,16 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
       rootSelections: op ? op.rootSelections : [],
       persistedHash,
       persistedName: p.kind === 'named' ? p.name : null,
+      registeredHash:
+        p.kind === 'sha256' &&
+        op !== null &&
+        op.rootSelections.length > 0 &&
+        !multiOp &&
+        !truncated &&
+        env.query !== undefined &&
+        sha256Hex(env.query) === p.id
+          ? p.id
+          : null,
       canonicalSignature: signatureOf(querySignature ?? unparsed),
       aliasFreeSignature: signatureOf(aliasFreeQuery ?? unparsed),
       truncated,
@@ -460,6 +478,13 @@ function persistedOverlapToken(slot: GraphqlSlotInfo): string | null {
     ? persistedSegment({ kind: 'named', name: slot.persistedName })
     : null
 }
+
+/** The `typed` token of a whole document by its hash: never a `<operation type>:<field>` token, so it meets only itself. */
+const documentToken = (hash: string): string => `persisted:${hash}`
+
+/** Own-property substantive check so prototype keys (`toString`, `valueOf`, `constructor`) omitted from `data` stay absent. */
+const hasSubstantiveKey = (data: Record<string, unknown>, key: string): boolean =>
+  Object.hasOwn(data, key) && isSubstantive(data[key])
 
 /** Extract canonical GraphQL root-field / persisted-id overlap tokens for public-route veto checks. */
 export function graphqlOverlapSets(
@@ -483,7 +508,7 @@ export function graphqlOverlapSets(
     if (side === 'public_candidate') {
       if (dataSubsKeys.length === 0) continue
       for (const sel of slot.rootSelections) {
-        if (isSubstantive(data![sel.responseKey])) {
+        if (hasSubstantiveKey(data!, sel.responseKey)) {
           typed.add(`${slot.type}:${sel.field}`)
           anyField.add(sel.field)
         }
@@ -492,11 +517,18 @@ export function graphqlOverlapSets(
         for (const k of dataSubsKeys) anyField.add(k)
         if (persistedToken !== null) persisted.add(persistedToken)
       }
+      // systemic-24cc60a9db: a hash-only probe runs the document an anonymous caller registered. It is public only when
+      // that caller was served every root field. Never a `persisted` token: one there also matches fields by bare name.
+      if (
+        slot.registeredHash !== null &&
+        slot.rootSelections.every(sel => hasSubstantiveKey(data!, sel.responseKey))
+      )
+        typed.add(documentToken(slot.registeredHash))
     } else {
       let addedData = false
       if (data) {
         for (const sel of slot.rootSelections) {
-          if (isSubstantive(data[sel.responseKey])) {
+          if (hasSubstantiveKey(data, sel.responseKey)) {
             typed.add(`${slot.type}:${sel.field}`)
             anyField.add(sel.field)
             addedData = true
@@ -514,6 +546,8 @@ export function graphqlOverlapSets(
           anyField.add(sel.field)
         }
       if (persistedToken !== null) persisted.add(persistedToken)
+      if (slot.type === 'persisted' && slot.persistedHash !== null)
+        typed.add(documentToken(slot.persistedHash))
     }
   }
   return { typed, anyField, persisted }
@@ -675,7 +709,7 @@ function decodeOne(result: unknown, status: number): OneDecode {
           : undefined
       // Dismiss a message-only denial only when it names a root field with substantive data; pathless denials fail closed.
       const targetEmpty =
-        data === undefined || (root !== undefined ? !isSubstantive(data[root]) : true)
+        data === undefined || (root !== undefined ? !hasSubstantiveKey(data, root) : true)
       if (!targetEmpty) continue
     }
     hits.push(hitFacts(hit))

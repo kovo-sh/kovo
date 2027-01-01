@@ -219,7 +219,7 @@ describe('(d) Root footer delta', () => {
 
 describe('(e) browser coverage leads', () => {
   test('unexplored_template is handed off once; a lead on its route anchors a spawn on any area', () => {
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     for (const [id, area] of [
       ['w1', 'src/api'],
       ['w2', WHOLE_TARGET_LEASE_AREA],
@@ -297,7 +297,7 @@ function scripted(reply: (req: SwarmLlmRequest) => Reply): SwarmLlmPort {
 
 describe('(f) a child that only talks reads the board on its next turn', () => {
   async function runChild(duringFirstReply: (board: SwarmBoard) => void) {
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const transcripts: string[] = []
     const llm = scripted(req => {
       transcripts.push(req.messages.map(m => m.content ?? '').join('\n'))

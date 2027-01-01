@@ -1,6 +1,7 @@
 /**
  * C-26 live producer (Rung 1, `$0`, untouched kernel): a create whose server-minted numeric id also occurs as digits
  * inside a hex value of its own request (the host's mint, or any other hash) still arms the `created_by_plant` baseline.
+ * Nobody refused the viewer, so the armed round stands as an open policy (AKS-M4-READ-IDOR), never a confirmation.
  * The producer reads the id as the kernel's freshness check does: a numeral the request names, never a digit run. An id
  * the client itself chose, in any numeral spelling, stays unarmed, and an owner-only note never confirms.
  */
@@ -93,14 +94,16 @@ describe('created_by_plant: a numeric id whose digits sit inside the plant reque
 
   test('TP twin: the digits occur inside a hex digest the create sent', async t => {
     const { out, count } = await proveRead(t, { idOf: counted, extra: digest, readers: leaky })
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-    assert.ok(count('confirmed') > 0)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint))
+    assert.equal(count('unarmed.viewer_baseline_missing'), 0)
   })
 
   test('TP twin: the digits occur inside the host mint itself', async t => {
     const { out, count } = await proveRead(t, { idOf: insideMint, readers: leaky })
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-    assert.ok(count('confirmed') > 0)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint))
+    assert.equal(count('unarmed.viewer_baseline_missing'), 0)
   })
 
   test('FP: an owner-only note never confirms', async t => {

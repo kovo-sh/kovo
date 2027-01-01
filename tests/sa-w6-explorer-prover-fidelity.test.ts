@@ -89,8 +89,7 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
   const sourceRoutes = new SourceRouteSink()
   const plane = { hostDir, mountedAt: '/kovo-shared' }
   sourceRoutes.bind({ repoRoot, plane, routeLedger: ledger, spillRouteCoverage: () => {} })
-  const cuts: number[] = []
-  const board = new SwarmBoard(n => void cuts.push(n))
+  const board = new SwarmBoard()
   const emitter = new SourceLeadEmitter({
     rt: { kernel: { postSourceLead } } as unknown as MinimalSwarmRuntime,
     board,
@@ -111,7 +110,7 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
       .split('\n')
       .map(l => JSON.parse(l) as { method: string; pathTemplate: string })
       .map(r => `${r.method} ${r.pathTemplate}`)
-  return { board, cuts, run, rows, ledger, sourceRoutes }
+  return { board, run, rows, ledger, sourceRoutes }
 }
 
 describe('F-14: a durable lead is uncut', () => {
@@ -155,7 +154,6 @@ describe('F-14: a durable lead is uncut', () => {
       events.map(e => (e.kind === 'note' ? e.text : e.kind)),
       ['tail-1', 'tail-2'].map(tail => `${body}${tail} ${secret} end`),
     )
-    assert.deepEqual(h.cuts, [])
     assert.deepEqual(
       store.listBoardLeads(runId).map(l => l.text),
       ['tail-1', 'tail-2'].map(tail => `${body}${tail} [persona:a:token] end`),
@@ -209,7 +207,7 @@ async function childSession(
       ...turns[served++],
     }),
   }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const dir = tempDir(t)
   const result = await runMinimalCodingWorker({
     role: { kind: 'subworker', duty: 'prover', brief: '' },

@@ -8,8 +8,9 @@
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isBindingLeafToken } from '../../kernel/receipts/composite-receipt-1.ts'
 
-/** RFC 6901 reference token escaping. */
-const pointerToken = (key: string): string => key.replace(/~/g, '~0').replace(/\//g, '~1')
+/** RFC 6901 reference token escaping; a key that is itself a binding token (a map keyed by id) is a value: `*`. */
+const pointerToken = (key: string): string =>
+  isBindingLeafToken(key) ? '*' : key.replace(/~/g, '~0').replace(/\//g, '~1')
 
 /** JSON pointers of every string leaf of `body` passing `isBindingLeafToken` (iterative walk; values never kept). */
 export function bindingLeafPointersOf(body: string | null): string[] {
