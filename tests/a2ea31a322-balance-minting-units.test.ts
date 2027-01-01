@@ -206,9 +206,36 @@ Object.assign(MINTED, {
       { balance: 65432109.87 },
     ),
   ],
+  'a balance map whose last transfer names another currency in each read': [
+    { balances: { w1: 100, w2: 50 }, last_transfer: { amount: 20, currency: 'EUR' } },
+    { balances: { w1: 100, w2: 100 }, last_transfer: { amount: 50, currency: 'USD' } },
+  ],
+  'a wallet whose last transfer names another currency in each read': [
+    wallets({ balance: 100, last: null }, { balance: 50, last: { currency: 'EUR' } }),
+    wallets({ balance: 100, last: null }, { balance: 100, last: { currency: 'USD' } }),
+  ],
+  'a partial debit, the last transfer names another currency in each read': [
+    wallets({ balance: 100, last: { currency: 'EUR' } }, { balance: 50, last: null }),
+    wallets(
+      { balance: 90, last: { currency: 'USD' } },
+      { balance: 100, last: { currency: 'USD' } },
+    ),
+  ],
 } satisfies typeof MINTED)
 
 const CONSERVED: Record<string, [unknown, unknown]> = {
+  'a conserved transfer, the last transfer names another currency in each read': [
+    { balances: { w1: 100, w2: 50 }, last_transfer: { amount: 20, currency: 'EUR' } },
+    { balances: { w1: 50, w2: 100 }, last_transfer: { amount: 50, currency: 'USD' } },
+  ],
+  'every wallet redenominated by its own label': [
+    wallets({ balance: 100, currency: 'USD' }, { balance: 50, currency: 'USD' }),
+    wallets({ balance: 7500, currency: 'JPY' }, { balance: 15000, currency: 'JPY' }),
+  ],
+  'an exchange beside an older last transfer in another currency': [
+    wallets({ balance: 100 }, { balance: 1000, last: { currency: 'EUR' } }),
+    wallets({ balance: 90 }, { balance: 2500, last: { currency: 'JPY' } }),
+  ],
   'a debit in major units, a credit in cents': [
     wallets({ balance: 100 }, { balance_cents: 50000 }),
     wallets({ balance: 50 }, { balance_cents: 55000 }),

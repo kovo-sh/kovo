@@ -45,6 +45,7 @@ import {
   uniqueBalance,
   unitLabelOf,
   type SettledOrderOperands,
+  type UnitLabel,
 } from './v8-family-evidence.ts'
 import {
   isReadMethod,
@@ -176,11 +177,11 @@ const addNoisy = (was: NoisySum | undefined, v: number, noise = 0): NoisySum => 
   }
 }
 /** One balance read, per account (a ledger: per unit): its currency label, money kind, amount in that kind, amount as listed. */
-type UnitTotals = Map<string, { label: string; kind: string; amount: NoisySum; listed: number }>
+type UnitTotals = Map<string, { label: UnitLabel; kind: string; amount: NoisySum; listed: number }>
 /** A `_cents` field holds hundredths of the major unit every other money field holds; `credits` may hold points. */
-const addToUnit = (units: UnitTotals, label: string, key: string, v: number, acct?: string) => {
+const addToUnit = (units: UnitTotals, label: UnitLabel, key: string, v: number, acct?: string) => {
   const kind = key === 'credits' ? key : 'major',
-    slot = acct ?? canonicalJson([label, kind]),
+    slot = acct ?? canonicalJson([label.own || label.nested, kind]),
     was = units.get(slot)
   const amount = addNoisy(was?.amount, isCents(key) ? v / 100 : v)
   units.set(slot, { label, kind, amount, listed: (was?.listed ?? 0) + v })
@@ -188,8 +189,9 @@ const addToUnit = (units: UnitTotals, label: string, key: string, v: number, acc
 /**
  * c60-a2ea31a322: two balance sums compare unless one unit's total fell while another's rose (that may be an exchange
  * that conserves value), or the listed sum rose where no unit did (50 out of `balance`, 5000 into `balance_cents`).
- * An account labelled in one read only keeps that label in both: a label that first shows up in a later transaction
- * never moves its balance to another unit.
+ * Only a label of its own moves an account to another unit between the reads. One labelled in one read only keeps that
+ * label in both, and a nested label (`last_transfer: { currency }`) that changes names another transfer, so the later
+ * one counts for both reads.
  */
 function unitsCompare(baseRec: HRec | undefined, finRec: HRec | undefined): boolean {
   const before: UnitTotals = new Map(),
@@ -203,7 +205,9 @@ function unitsCompare(baseRec: HRec | undefined, finRec: HRec | undefined): bool
     [after, before, 1],
   ] as const)
     for (const [slot, u] of read) {
-      const unit = canonicalJson([u.label || (other.get(slot)?.label ?? ''), u.kind])
+      const own = u.label.own || other.get(slot)?.label.own,
+        nested = after.get(slot)?.label.nested || before.get(slot)?.label.nested,
+        unit = canonicalJson([own || nested || '', u.kind])
       moved.set(unit, addNoisy(moved.get(unit), sign * u.amount.sum, u.amount.noise))
       listed += sign * u.listed
     }
@@ -240,7 +244,9 @@ export function extractBalanceMap(
         if (!acct || FORBIDDEN_KEYS.has(acct) || bal === undefined || pairs.has(acct))
           return undefined
         pairs.set(acct, bal.value)
-        const label = envelope || unitLabelOf(item as StrRec, bal.holder, LEDGER_CURRENCY_KEYS)
+        const label = envelope
+          ? { own: envelope, nested: '' }
+          : unitLabelOf(item as StrRec, bal.holder, LEDGER_CURRENCY_KEYS)
         addToUnit(units, label, bal.key, bal.value, acct)
       }
       return Object.fromEntries(pairs)

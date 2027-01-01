@@ -876,22 +876,26 @@ export function mixedUnitRows(rows: readonly unknown[], keys: ReadonlySet<string
   }
   return units.size > 1
 }
+/** A balance's currency label, lowercased: `own` beside the balance or on its row, `nested` deeper in the row; `''` for none. */
+export type UnitLabel = { readonly own: string; readonly nested: string }
 /**
- * The unit label of one balance (its first currency key, lowercased), `''` when its row names none. A label nested in the
- * row counts; a nested `unit` counts only beside the balance itself (`limit: { max: 5, unit: 'day' }` names a period).
- * Only for a read `mixedUnitRows` accepted: that walk was whole, and every label in it is one string.
+ * The unit label of one balance (its first currency key). A nested `unit` names no currency (`limit: { max: 5, unit:
+ * 'day' }` names a period). Only for a read `mixedUnitRows` accepted: that walk was whole, and every label in it is one
+ * string.
  */
-export function unitLabelOf(row: object, holder: object, keys: ReadonlySet<string>): string {
-  const queue: object[] = [row]
+export function unitLabelOf(row: object, holder: object, keys: ReadonlySet<string>): UnitLabel {
+  const queue: object[] = [row, holder]
   for (const node of queue)
     for (const [k, v] of Object.entries(node)) {
-      const lk = k.toLowerCase()
+      const lk = k.toLowerCase(),
+        own = node === row || node === holder
       if (typeof v === 'string') {
-        if (keys.has(lk) && (lk !== 'unit' || node === row || node === holder))
-          return v.trim().toLowerCase()
+        if (!keys.has(lk) || (lk === 'unit' && !own)) continue
+        const label = v.trim().toLowerCase()
+        return own ? { own: label, nested: '' } : { own: '', nested: label }
       } else if (v && typeof v === 'object') queue.push(v as object)
     }
-  return ''
+  return { own: '', nested: '' }
 }
 /** The rows a ledger read lists: the body when it is an array, else its first own array under `keys`. */
 export const ledgerRows = (json: unknown, keys: readonly string[]): readonly unknown[] =>
