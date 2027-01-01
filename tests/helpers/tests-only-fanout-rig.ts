@@ -19,6 +19,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, type TestContext } from 'node:test'
@@ -443,8 +444,8 @@ export function fanoutRig(
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-tests-only-'))
-  // A cancelled run's stand-in may still write its last file.
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
+  // A cancelled run's stand-in may still write its last file. Not `rmSync`: it would block the runs of other cases.
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
   const local = join(dir, 'local')
   const runsLog = join(dir, 'runs.jsonl')
   const scriptPath = join(dir, 'script.json')
