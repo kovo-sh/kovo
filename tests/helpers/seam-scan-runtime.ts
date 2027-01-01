@@ -82,6 +82,8 @@ export interface SeamScanRuntimeOptions {
   readonly personas?: Readonly<Record<string, SeamScanPersonaWire>>
   /** The source checkout, CoW-mounted under the run's `/repos` root; absent => `SOURCE_REPO_DIR`. */
   readonly repoDir?: string
+  /** `true`: the operator gave the run no source to read (only for a case about exactly that). */
+  readonly withoutSource?: true
   readonly fsSentinel?: SeamFsSentinelBinding
   /** `host_process`: the target is a plain process of this host (no lab forks it); absent => the cell's `unattested`. */
   readonly targetHosting?: InProcessExecutionSeamOptions['targetHosting']
@@ -297,7 +299,9 @@ async function bindSeamScanRuntime(
     cell = await withSeeds(storage, opts.siblingOrigins ?? [], () =>
       createInProcessExecutionSeam({
         storage,
-        repo: { kind: 'whitebox', repoDir: opts.repoDir ?? SOURCE_REPO_DIR },
+        repo: opts.withoutSource
+          ? { kind: 'blackbox' }
+          : { kind: 'whitebox', repoDir: opts.repoDir ?? SOURCE_REPO_DIR },
         services: {
           broker,
           personaAuth,

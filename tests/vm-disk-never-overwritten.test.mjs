@@ -45,6 +45,42 @@ test('no disk: one is created, and the record is there once Docker answers', asy
   assert.equal(pc.world.launches, 2)
 })
 
+// As a boot loader draws on the serial console: it clears the screen, goes to each place, and draws again at every second.
+const MENU = [
+  '\x1b[2J\x1b[H\x1b[3;34H\x1b[36mLimine 9.6\x1b[37m\r\n\r\n',
+  '\x1b[6;4H\x1b[47m\x1b[30mAlpine Linux\x1b[0m\r\n    Arrow keys select\r\n',
+  ...[3, 2, 1].map(
+    n => `\x1b[22;20H\x1b[32mBooting automatically in ${n}\x1b[0m, press any key\x1b[K\r\n`,
+  ),
+].join('')
+
+test('a start that fails says what its serial log has of this start, without the boot menu and control characters', async t => {
+  const pc = computer(t)
+  const why = async serial => {
+    Object.assign(pc.world, { boots: false, serial })
+    const { kind, reason } = await pc.start()
+    assert.equal(kind, 'failed')
+    assert.doesNotMatch(
+      reason.replaceAll('\n', ''),
+      /\p{Cc}|Limine|Booting automatically|Arrow keys/u,
+    )
+    pc.powerOff()
+    return reason
+  }
+  // A program that asks for the size of the screen draws nothing; a login prompt clears it.
+  const kernel =
+    '[    1.204113] EXT4-fs (vda2): mounted\r\n\x1b7\x1b[32766;32766H\x1b[6n\x1b8 * Starting sshd ...\r\n' +
+    '\x1b[31;1m * ERROR: sshd failed to start\x1b[0m\r\n\x1b[H\x1b[JWelcome to Alpine\r\n'
+  const log = `Serial log ${pc.p.serialLog}:\n`
+  const said =
+    '[    1.204113] EXT4-fs (vda2): mounted\n * Starting sshd ...\n * ERROR: sshd failed to start\nWelcome to Alpine'
+  assert.ok((await why(`${MENU}${kernel}`)).endsWith(`${log}${said}`))
+  assert.ok((await why(`${MENU}\x1b[2J\x1b[H${kernel}`)).endsWith(`${log}${said}`))
+  // Nothing of the start before.
+  const nothing = `The serial log of this start has nothing more: ${pc.p.serialLog}`
+  for (const serial of [MENU, '']) assert.ok((await why(serial)).endsWith(nothing))
+})
+
 const LOST = {
   'the record is gone': ['provisioned'],
   'the instance file is gone': ['instance'],

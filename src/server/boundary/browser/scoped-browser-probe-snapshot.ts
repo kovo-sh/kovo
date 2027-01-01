@@ -354,7 +354,7 @@ function redactHandlerPreview(
 
 /** Live per-visit (or per-session-step) collectors and identity feeding {@link assembleProbeVisitResult}. */
 export interface ProbeVisitResultInput {
-  page: PlaywrightPage
+  page: Pick<PlaywrightPage, 'url' | 'title'>
   snapshot: ProbeSnapshot
   runtimeSecrets: NamedSecret[]
   origin: string

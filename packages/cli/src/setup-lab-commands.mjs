@@ -2,7 +2,7 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { WAIT_UNTIL_OVER } from './agent-wait.mjs'
-import { dropRead, isStop, JOB_POLL_MS, markRead, peekJob, readJob } from './background-job.mjs'
+import { dropRead, isStop, JOB_POLL_MS, markRead, peekJob, readJob, seeJob, seenStop } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { failed, notCoveredNote } from './lab-boot-result.mjs'
@@ -46,7 +46,10 @@ import { kovoCommand } from './user-command.mjs'
 import { CliError, isQuestion } from './util.mjs'
 import { setupDeps } from './setup-deps.mjs'
 
-/** @typedef {Extract<import('./setup-jobs.mjs').LabJobResult, { kind: 'ready' }>} ReadyLab */
+/**
+ * @typedef {import('./setup-jobs.mjs').LabJobResult} LabJobResult
+ * @typedef {Extract<LabJobResult, { kind: 'ready' }>} ReadyLab
+ */
 
 /**
  * The addresses the app's pages may call that this computer's browser cannot use: the lab's Supabase gateway and sign-in
@@ -131,6 +134,16 @@ export async function cmdLabBoot(host, given, overrides = {}) {
         [...warnings, ...more.map(text => ({ code: 'lab_stopped', message: text }))])
     }
     const refuse = (reason, fixes) => emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
+    /** The answer when somebody has stopped the start that this call goes by: it starts nothing then. Else null. */
+    const answerStopped = () => {
+      const result = /** @type {LabJobResult | null} */ (seenStop(ctx, home, labJobName(repo)))
+      if (result === null) return null
+      if (watch.kind === 'watched') watch.end('stopped')
+      const data = { ...labData(result), source: bootSource(home, repo, ctx.now(), { kind: 'finished', result }) }
+      const { reason, fixes } = labOutcome(result, data, ctx)
+      return emit('ok', reason, data, fixes)
+    }
+    if (!flags.plan) seeJob(ctx, home, labJobName(repo))
     /** The restore of this lab at work, else null. */
     const restoring = () => {
       const job = peekJob(home, labJobName(repo), ctx.now())
@@ -146,6 +159,8 @@ export async function cmdLabBoot(host, given, overrides = {}) {
         await ctx.sleep(JOB_POLL_MS)
         return job
       }, job => job !== null)
+      const stopped = answerStopped()
+      if (stopped !== null) return stopped
     }
     const question = flags.plan ? null : readQuestion(ctx, home, labJobName(repo))
     // It says what that job stopped, too. With a yes there is nothing left to ask.
@@ -229,6 +244,8 @@ export async function cmdLabBoot(host, given, overrides = {}) {
       const message = `${resolve(repo, composeFile)} is not there. The lab file of this app is ${instead}. Nothing was started or changed.`
       return emit('usage', message, { labFile: { kind: 'missing' } }, [remediation(`Boot the lab with ${instead}`, LAB_BOOT)])
     }
+    const stopped = answerStopped()
+    if (stopped !== null) return stopped
     // The user wants the lab again, however this boot ends: after a failure setup and status tell that one, and not the stop before it.
     clearStoppedByUser(home, labProjectName(repo))
     if (isAboutJob() || filePlace === null) labFile = lab.labFile
@@ -249,7 +266,9 @@ export async function cmdLabBoot(host, given, overrides = {}) {
     const anew = flags.force || task.learnBuildHosts || unrecorded || place !== null || (await offSinceDown(ctx, home))
     if (place?.kind === 'back') {
       // What the last start left is the other app: its containers. With Kovo off nothing runs.
-      const stop = (await offSinceDown(ctx, home)) ? null : await restLab(ctx, deps.labEngine(ctx, home), home, project, 'end')
+      const stop = (await offSinceDown(ctx, home)) ? null : await restLab(ctx, deps.labEngine(ctx, home), home, project, {
+        stopped: 'The lab was stopped: another `kovo lab boot` starts it anew.',
+      })
       if (stop?.kind === 'failed') {
         const reason = `Kovo did not start the lab of ${repo}, because it could not stop what the last start left of it, with the app in ` +
           `${place.then}: ${redactText(stop.reason)}.`
@@ -327,7 +346,7 @@ export async function cmdLabStop(caller, flags, overrides = {}) {
     if (lost.length > 0) ctx.err(`Stopping the lab of ${repo} loses ${lost.join(' and ')}.`)
     const { result, offAgain, warnings } = await leavingMachineAsFound(ctx, home, async () => {
       if (wasStarted(home, project)) markStoppedByUser(home, project)
-      const stop = await restLab(ctx, deps.labEngine(ctx, home), home, project, 'end')
+      const stop = await restLab(ctx, deps.labEngine(ctx, home), home, project, { stopped: 'The lab was stopped with `kovo lab stop`.' })
       // Its first boot was under way, and may have got further meanwhile.
       if (stop.kind === 'stopped') markStoppedByUser(home, project)
       await dropEndedStarts(ctx, home, project)

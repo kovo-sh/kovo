@@ -20,7 +20,6 @@ import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { uniqueProbeValueLeaf } from '../src/server/kernel/causal/small-domain-diff.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
@@ -39,15 +38,18 @@ import { createKernel, type CausalProofFacadeResult } from '../src/server/kernel
 import { FRESH_TENANTS_UNATTESTED } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { isKisCausalCapsule } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  boundKernelSnapshotTestPort,
+  sealedRoundEvidence,
+  testProveHostCore,
+} from './helpers/prove-host-test-ports.ts'
+import { recordedDenials } from './helpers/real-prove-host-b.ts'
 
 /** The declared tenancy write call whose armed anonymous-control gate the settlement's replay rides. */
 const TENANCY_WRITE_CALL = { oracle: 'cross_tenant_write', mode: 'write' } as const
@@ -557,20 +559,6 @@ async function settleHost(t: HostTwin = {}) {
   ]
   // Gap 2A H1: the peer's own served write (`session_capability` custody) closes the host ledger.
   const exchanges = withPeerSelfSuccess(steps.map((s, i) => hostExchange(s, i + 1, personas)))
-  const log = new HostFactLog()
-  for (const ex of exchanges)
-    log.recordExchange({
-      exchangeId: ex.exchangeId,
-      method: ex.method,
-      origin: ex.origin,
-      pathAndQuery: ex.pathAndQuery,
-      status: ex.status,
-      requestHeaders: ex.requestHeaders,
-      rawRequestBody: ex.requestBody ?? null,
-      responseHeaders: ex.responseHeaders,
-      rawResponseBody: ex.responseBody,
-      actor: ex.actorPersona,
-    })
   const state = {
     exchanges,
     ...newRoundExecLedgers(),
@@ -579,17 +567,15 @@ async function settleHost(t: HostTwin = {}) {
   } as unknown as RoundState
   const captured: CausalProofRequest[] = []
   const counters: string[] = []
-  const core = {
-    personaMap: new Map(personas.map(p => [p.id, p])),
-    evidence: { kind: 'recorded', factLog: log, recordedIds: new Set() },
-    roleWitnesses: { kind: 'bound', witnesses: () => [], dispatchOrderOf: () => null },
-    kernel: createKernel(),
-    kernelSnapshots: {
-      kind: 'bound',
-      onCausalProofEvaluated: (req: CausalProofRequest) => captured.push(req),
-    },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    personas,
+    evidence: sealedRoundEvidence(exchanges),
+    getRoleDenialWitnesses: recordedDenials(),
+    kernelSnapshots: boundKernelSnapshotTestPort({
+      onCausalProofEvaluated: req => captured.push(req),
+    }),
+    onCounter: name => counters.push(name),
+  })
   const probe = exchanges.find(e => e.exchangeId === 'probe')!
   const settled = await settleCanarylessCausalWrite(
     core,

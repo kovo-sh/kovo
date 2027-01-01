@@ -124,6 +124,7 @@ function harness() {
     bind: () => {},
     view: r => Object.freeze({ id: r.exchangeId, status: r.status }),
     isOwnerCanary: () => false,
+    isSinkHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},

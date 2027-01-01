@@ -40,7 +40,8 @@
  *   - `credential_takeover`: an access-control write that no check refused, and with whose value a fresh session then signed
  *     in to another principal's account (`credential-takeover-effect.ts`). It lifts no refusal;
  *   - `minted_credential_reach`: an access-control probe that only answered, with a credential that then opened another
- *     principal's data (`minted-reach-effect.ts`). It lifts no refusal, and a sensor's no-op never refutes it;
+ *     principal's data (`minted-reach-effect.ts`), or with a handle that
+ *     did (`issued-handle-reach.ts`). It lifts no refusal, and a sensor's no-op never refutes it;
  *   - a `disclosure` whose carrier is a `sealed_delivery`: an access-control probe that only answered a success status,
  *     and that alone had another principal's mint mailed or posted to an address the prober supplied;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
@@ -56,14 +57,11 @@
  * deleted what a signed-in principal reads, `anonymous-write-effect.ts`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   settleDbEffect,
   type CredentialTakeoverWitness,
   type DbEffectBearing,
   type DbEffectSettlement,
-  type DisclosureBearing,
-  type MintCarrier,
   type MintedCredentialReachWitness,
   type SealedDbEffectPort,
   type SealedDeliveryPort,
@@ -81,7 +79,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { isPublicObjectOf } from './anon-crossing-proof.ts'
 import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
-import type { AuthorityGain } from './authority-gain.ts'
+import { changesAuthorityOn, type AuthorityGain } from './authority-gain.ts'
 import { counterpartyDeletionOf } from './counterparty-deletion.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { dbRowEffectOf } from './db-row-effect.ts'
@@ -91,20 +89,17 @@ import {
   withCredentialTakeover,
   withMintedCredentialReach,
 } from './effect-upgrade.ts'
-import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
-import { sentTextOf, showsMint } from './probe-only-mints.ts'
-import { anchorAddressingOf } from './prober-recipient.ts'
+import { attestedDeletionOf } from './probe-reachability.ts'
+import { landedOnReadback, readbackDeltaOf } from './readback-delta.ts'
 import {
-  carriesCounterpartyMint,
-  counterpartyMintsOf,
-  landedOnReadback,
-  readbackDeltaOf,
-  readWindowsOf,
-  stateLeavesOf,
-  type ReadWindow,
-} from './readback-delta.ts'
-import { redirectAcknowledgesWrite } from './redirect-acknowledgement.ts'
-import { replaysEarlierAnswer } from './replay-provenance.ts'
+  acknowledgesProbe,
+  anchorNamesProber,
+  disclosureAttestationOf,
+  disclosureOf,
+  leakedMintOf,
+  writeInducedDisclosureOf,
+  type DisclosureWitness,
+} from './served-disclosure.ts'
 import {
   NO_RUN_AUTHORITY,
   statePollutionOf,
@@ -114,12 +109,9 @@ import {
 import { factScopeOf, type FactScope } from './verdict-facts-shared.ts'
 import {
   decodedRequestOf,
-  leafCarries,
-  mintsOf,
   outcomeExchangeOf,
   ownDataHandlesOf,
   publicServeRefutes,
-  responseLeavesOf,
 } from './wire-facts.ts'
 
 export type ThinWireRefusalReason =
@@ -130,8 +122,6 @@ export type ThinWireRefusalReason =
   | 'own_object_disclosed'
   | 'wire_read_lacks_counterparty_data'
   | 'db_sensor_confirmed_noop'
-
-type DisclosureWitness = Extract<SealedEffectWitness, { kind: 'disclosure' }>
 
 /** What an access-control claim's probe obtained of another principal's: `served_only` and an own-mint read are not assignable. */
 type AccessEffect =
@@ -252,128 +242,6 @@ const probeOf = (snapshot: KernelInputSnapshotV1): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
 
 /**
- * The whole served body of a `2xx` as a disclosure; `null`: cut, without a leaf, or undecodable bytes in which nothing
- * attests another principal's data. A claim outside the anonymous veto never rests on whose object was served, so the mints
- * its decoded leaves carry are not classified.
- */
-function disclosureOf(snapshot: KernelInputSnapshotV1, probe: KisFact): DisclosureWitness | null {
-  if (!outcomeIsOk(foldStatus(probe.status)) || carriesBrokerCutMark(probe.responseHeaders))
-    return null
-  const witness = (mint: DisclosureBearing['mint'], carrier: MintCarrier): DisclosureWitness => ({
-    kind: 'disclosure',
-    probeExchangeId: probe.exchangeId,
-    bearing: { kind: 'principal', mint },
-    carrier,
-  })
-  const projected = responseLeavesOf(probe)
-  const leaves = projected.kind === 'json' || projected.kind === 'markup' ? projected.leaves : null
-  const decoded =
-    leaves === null || leaves.size === 0
-      ? null
-      : witness(publicServeRefutes(snapshot) ? disclosedMintOf(snapshot, probe, leaves) : 'none', {
-          kind: 'decoded_leaves',
-          leafCount: leaves.size,
-        })
-  if (decoded?.bearing.mint === 'counterparty') return decoded
-  // The text projection of a binary body may show no mint, or only the actor's own, beside bytes that hold another's.
-  const opaque = opaqueMintCarrierOf(snapshot, probe)
-  return opaque === null ? decoded : witness('counterparty', opaque)
-}
-
-/** Whose host mint the body carries. */
-function disclosedMintOf(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-  leaves: ReadonlyMap<string, string>,
-): DisclosureBearing['mint'] {
-  if (carriesCounterpartyMint(snapshot, probe, leaves)) return 'counterparty'
-  const isOwn = [...mintsOf(snapshot, probe)].some(
-    ([v, c]) => c === 'own' && leafCarries(leaves, v),
-  )
-  return isOwn ? 'own' : 'none'
-}
-
-/** Whether the owner's anchor write settles that the object was addressed to the prober; a serial match is the reviewer's. */
-function anchorNamesProber(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
-  const addressing = anchorAddressingOf(snapshot, probe)
-  switch (addressing.kind) {
-    case 'addressed':
-      return true
-    case 'ambiguous_serial':
-    case 'unaddressed':
-      return false
-    default:
-      return assertNever(addressing, 'AnchorAddressing')
-  }
-}
-
-/**
- * The answer of a non-read (a `POST` search, an RPC call) as a disclosure, only where it carries another principal's host
- * mint the request never sent. An answer addressed to the prober stays a bare acknowledgement: being named never vetoes
- * a write (`isAddressedToProber`). So does the stored answer of another principal's earlier write (`replaysEarlierAnswer`):
- * this request ran nothing.
- */
-function leakedMintOf(snapshot: KernelInputSnapshotV1, probe: KisFact): DisclosureWitness | null {
-  const answered = disclosureOf(snapshot, probe)
-  return answered?.bearing.mint === 'counterparty' &&
-    !anchorNamesProber(snapshot, probe) &&
-    !replaysEarlierAnswer(snapshot, probe)
-    ? answered
-    : null
-}
-
-/** The leaves `after` shows, when it carries a counterparty mint only the probe can have brought there; else `null`. */
-function inducedLeavesOf(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-  { befores, before, after, between, precedes }: ReadWindow,
-): ReadonlyMap<string, string> | null {
-  if (between.length > 0 || after.actorPersona !== probe.actorPersona) return null
-  const isWholeText = (f: KisFact): boolean =>
-    outcomeIsOk(foldStatus(f.status)) && f.responseBinary === undefined && stateLeavesOf(f) !== null
-  if (!isWholeText(before) || !isWholeText(after)) return null
-  const shown = responseLeavesOf(after)
-  if (shown.kind !== 'json' && shown.kind !== 'markup') return null
-  const own = ownDataHandlesOf(snapshot, probe)
-  // Whatever the prober sent before it read the mint back; a request that cannot be read whole may have held it.
-  const sent = snapshot.facts
-    .filter(f => f === probe || (own.has(f.actorPersona ?? '') && !precedes(after, f)))
-    .map(sentTextOf)
-  const isFresh = (mint: string): boolean => {
-    const folded = mint.toLowerCase()
-    return (
-      !befores.some(f => showsMint(f, folded)) &&
-      sent.every(text => text !== null && !text.includes(folded))
-    )
-  }
-  return counterpartyMintsOf(snapshot, after, shown.leaves).some(isFresh) ? shown.leaves : null
-}
-
-/**
- * Another principal's data that a write brought into the prober's own view (an import of a file that is not its own): its
- * read of one target shows a counterparty mint after the write that no earlier read of it showed and the prober never
- * sent. Any other write between the two reads, or an answer the write itself may not have earned, is `null`.
- */
-function writeInducedDisclosureOf(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-): DisclosureWitness | null {
-  if (!publicServeRefutes(snapshot) || !acknowledgesProbe(probe)) return null
-  if (anchorNamesProber(snapshot, probe) || replaysEarlierAnswer(snapshot, probe)) return null
-  for (const window of readWindowsOf(snapshot, probe)) {
-    const leaves = inducedLeavesOf(snapshot, probe, window)
-    if (leaves !== null)
-      return {
-        kind: 'disclosure',
-        probeExchangeId: probe.exchangeId,
-        bearing: { kind: 'principal', mint: 'counterparty' },
-        carrier: { kind: 'later_read_leaves', leafCount: leaves.size },
-      }
-  }
-  return null
-}
-
-/**
  * What the recorded wire alone shows the probe obtained (`null`: it was refused, or answered nothing). A `served_only`
  * redirect may have landed; `obtainedEffectOf` settles whether it stands. A read, or a write answered as refused, is
  * credited with one change alone: an attested deletion of another principal's object (`counterparty-deletion.ts`).
@@ -398,13 +266,6 @@ export function wireEffectOf(
   if (deleted !== null) return deleted
   return isReadOperation && isOk ? (disclosureOf(snapshot, probe) ?? served) : null
 }
-
-/**
- * The status alone may stand for a landed probe: a `2xx`, or the redirect of a landed form write (`redirectAcknowledgesWrite`).
- * Any other redirect (a cross-origin hop, a canonical-path move answered before routing) needs a readback or a sensor's mutation.
- */
-const acknowledgesProbe = (probe: KisFact): boolean =>
-  outcomeIsOk(foldStatus(probe.status)) || redirectAcknowledgesWrite(probe)
 
 /**
  * A write whose effect on another principal nothing shows may still have landed: the prober's own readback says so. It
@@ -476,6 +337,75 @@ function withSealedDelivery(
     bearing: settled.bearing,
   }
 }
+
+/**
+ * A live effect the capsule alone attests, before the run around it is read: what opens a Tier 2 lead on an attempt that
+ * only lacks a control. The run settles who caused an `authority_gain`, so here it names its probe alone.
+ */
+export type AdmissibleLiveEffect =
+  | Exclude<AccessEffect, AuthorityGain>
+  | { readonly kind: 'authority_gain'; readonly probeExchangeId: string }
+
+/** No sensor of the run is asked: the capsule's own DB bracket still speaks. */
+const CAPSULE_ALONE: SealedEffectSource = { runId: '', port: { kind: 'wire_only' } }
+
+/**
+ * THE effect an access-control claim on state is admitted on, settled as {@link settleWitnessEffect} settles it. Two refusals
+ * are left to others: the selector vetoes a public object itself (`operation_anon_2xx`), and only the run shows a pollution.
+ */
+export function admissibleLiveEffectOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): AdmissibleLiveEffect | null {
+  const axes = claimAxesOf(snapshot)
+  if (axes.scope !== 'access_control' || axes.plane !== 'state') return null
+  const answered = probeEffectOf(snapshot, probe, CAPSULE_ALONE)
+  const signedIn = withCredentialTakeover(snapshot, answered, probe, axes)
+  const settled = withMintedCredentialReach(snapshot, signedIn, probe, axes)
+  switch (settled.kind) {
+    case 'refused':
+      return null
+    case 'source_only':
+      return changesAuthorityOn(snapshot, probe)
+        ? { kind: 'authority_gain', probeExchangeId: probe.exchangeId }
+        : null
+    case 'obtained': {
+      const { effect } = settled
+      switch (effect.kind) {
+        case 'disclosure': {
+          const { bearing, carrier } = effect
+          const isMintKnown = bearing.kind === 'principal' && bearing.mint === 'counterparty'
+          if (carrier.kind === 'later_read_leaves') return effect
+          const attested = disclosureAttestationOf(snapshot, probe, isMintKnown)
+          if (attested === null) return null
+          const mint = attested === 'mint' ? 'counterparty' : 'none'
+          return { ...effect, bearing: { kind: 'principal', mint } }
+        }
+        case 'state_delta':
+          return isDeletionInDoubt(snapshot, probe) ? null : effect
+        case 'credential_takeover':
+        case 'minted_credential_reach':
+          return effect
+        case 'authority_gain':
+        case 'stored_sink_execution':
+          return null
+        default:
+          return assertNever(effect, 'AccessEffect')
+      }
+    }
+    default:
+      return assertNever(settled, 'ObtainedSettlement')
+  }
+}
+
+/**
+ * A read, or a write answered as refused, is credited with a deletion alone. A lead on one needs more than the review does:
+ * the capsule's own row bracket, or a reader the host attests as another account that the prober does not outrank.
+ */
+const isDeletionInDoubt = (snapshot: KernelInputSnapshotV1, probe: KisFact): boolean =>
+  (decodedRequestOf(probe).isReadOperation || !mayHaveLandedWrite(outcomeExchangeOf(probe))) &&
+  dbRowEffectOf(snapshot) === null &&
+  attestedDeletionOf(snapshot, probe) === null
 
 /** The wire settlement of a capsule read on its own, with no run recorded around it (offline replays). */
 export const thinWireEffectOf = (
@@ -629,6 +559,15 @@ function obtainedEffectOf(
       'anonymous_public_object',
       'an anonymous caller was served the probed object: it is public',
     )
+  return probeEffectOf(snapshot, probe, effects)
+}
+
+/** The same of an object that is not public, or whose publicity another veto settles. */
+function probeEffectOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  effects: SealedEffectSource,
+): ObtainedSettlement {
   const notServed = (): ObtainedSettlement =>
     refuse('probe_not_served', `${probe.method} probe was answered ${probe.status}`)
   const witness = wireEffectOf(snapshot, probe)

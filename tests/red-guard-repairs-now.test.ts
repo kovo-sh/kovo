@@ -84,7 +84,7 @@ test('a guard whose suite fails again cancels the review and the hanging check',
 })
 
 test('a cancelled check leaves no process, checkout, lease or verdict row', async t => {
-  const rig = kernelStepsRig(t, { check: [{ after: FOREVER, leases: true }] })
+  const rig = kernelStepsRig(t, { check: [{ after: FOREVER, leases: true, diesInMs: 500 }] })
   const { repo: repoRoot, env } = rig
   const job = { stream: 'feat', branch: BRANCH, localWorktree: repoRoot }
   const check = startPreEnqueueCheck(job, { repoRoot, git: defaultGit, env, say })

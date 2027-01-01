@@ -39,6 +39,7 @@ import type {
   SlotVarianceGapFacts,
   StoredRenderGapFacts,
   StoredTwinParityDrift,
+  TwinHydrationUnsettledFacts,
 } from './prove-reject-facts-differential.ts'
 import type {
   ControlOrBudgetGapFacts,
@@ -74,6 +75,7 @@ export type RoundRejectFacts =
   | SeedCustodyFacts
   | StoredRenderGapFacts
   | StoredTwinParityDrift
+  | TwinHydrationUnsettledFacts
   | FalseArmResponseFacts
   | SlotVarianceGapFacts
   | CleanTwinFiredGapFacts

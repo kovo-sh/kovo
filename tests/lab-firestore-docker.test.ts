@@ -304,7 +304,7 @@ async function startLab(t: TestContext) {
   }
   const stops = {
     'kovo down': () => stopLab(clock, engine, home, project, repo),
-    'kovo lab stop': () => restLab(clock, engine, home, project, 'end'),
+    'kovo lab stop': () => restLab(clock, engine, home, project, { stopped: 'by the test' }),
   }
   return {
     ...{ home, project, stages, boot, down, stops, restore, container, inside, writeRules, revise },

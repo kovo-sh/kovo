@@ -50,7 +50,7 @@ describe('RBAC reject hint facts', () => {
     wireEffectSealed: false,
   })
   const headOf = (probe: RecordedProveExchange, g: RolePremiseGapFacts | null) =>
-    rbacRejectHintHead('why', g, probe, '/api/teams/{id}', probeServedFactOf(probe))
+    rbacRejectHintHead('why', g, probe, '/api/teams/{id}', probeServedFactOf(probe, []))
 
   it('a refused probe leads with its own outcome', () => {
     const head = headOf(recorded('patch', 403, '{"error":"forbidden"}'), gap(0))

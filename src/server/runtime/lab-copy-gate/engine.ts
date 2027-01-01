@@ -68,13 +68,16 @@ async function bodyOf(stream: Readable): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
+/** Takes a piece of a command's output. The next one is read once what it returns has settled. */
+export type TakePiece = (piece: Buffer) => void | Promise<void>
+
 /**
  * Splits an exec's one stream into its output and its errors, piece by piece as they come: 8-byte frame headers (stream, 3
  * zero bytes, length), which the stream may cut anywhere.
  */
 async function demultiplexed(
   stream: Readable,
-  take: Readonly<Record<'stdout' | 'stderr', (piece: Buffer) => void>>,
+  take: Readonly<Record<'stdout' | 'stderr', TakePiece>>,
 ): Promise<void> {
   let header = Buffer.alloc(0)
   let left = 0
@@ -84,7 +87,8 @@ async function demultiplexed(
       rest = rest.subarray(part.length)
       if (left > 0) {
         left -= part.length
-        take[header[0] === 2 ? 'stderr' : 'stdout'](part)
+        const taken = take[header[0] === 2 ? 'stderr' : 'stdout'](part)
+        if (taken !== undefined) await taken
       } else {
         header = Buffer.concat([header, part])
         if (header.length === 8) left = header.readUInt32BE(4)
@@ -215,7 +219,7 @@ export class Engine {
   async run(
     container: string,
     command: Command,
-    take: (piece: Buffer) => void,
+    take: TakePiece,
     signal: AbortSignal,
   ): Promise<Omit<ExecResult, 'stdout'>> {
     const { Id } = (await this.post(['containers', container, 'exec'], {
@@ -225,7 +229,7 @@ export class Engine {
     const path = ['exec', Id, 'start']
     const errors: Buffer[] = []
     const stream = await this.#open({ method: 'POST', path, json: start, signal })
-    await demultiplexed(stream, { stdout: take, stderr: piece => errors.push(piece) })
+    await demultiplexed(stream, { stdout: take, stderr: piece => void errors.push(piece) })
     // This answer names no length, so one that the caller cut off ends like a whole one.
     signal.throwIfAborted()
     const { ExitCode } = (await this.get(['exec', Id, 'json'])) as { readonly ExitCode: unknown }
@@ -236,7 +240,7 @@ export class Engine {
   /** {@link run}, with the whole output as text. */
   async exec(container: string, command: Command, signal: AbortSignal): Promise<ExecResult> {
     const output: Buffer[] = []
-    const ended = await this.run(container, command, piece => output.push(piece), signal)
+    const ended = await this.run(container, command, piece => void output.push(piece), signal)
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
     return { ...ended, stdout: text.decode(Buffer.concat(output)) }
   }

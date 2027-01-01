@@ -7,9 +7,11 @@
  * a memory limit (`LAB_COPY_GATE_MEMORY_BYTES`); Node's heap must be allowed all of it (`--max-old-space-size`), or Node ends itself
  * first and the engine knows of no lack of memory.
  */
+import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { LabCopyGate } from './gate.ts'
+import type { Send } from './row-sums.ts'
 import { readSettings } from './settings.ts'
 
 const [settingsFile = ''] = process.argv.slice(2)
@@ -20,6 +22,7 @@ async function answered(
   request: IncomingMessage,
   gone: AbortSignal,
   begins: () => void,
+  send: Send,
 ): Promise<Buffer> {
   if (request.method !== 'POST' || request.url !== '/')
     return Buffer.from(
@@ -27,7 +30,7 @@ async function answered(
     )
   const chunks: Buffer[] = []
   for await (const chunk of request) chunks.push(chunk as Buffer)
-  return gate.answer(Buffer.concat(chunks).toString('utf8'), gone, begins)
+  return gate.answer(Buffer.concat(chunks).toString('utf8'), gone, begins, send)
 }
 
 async function serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -35,8 +38,13 @@ async function serve(request: IncomingMessage, response: ServerResponse): Promis
   response.on('close', () => {
     if (!response.writableFinished) gone.abort(new Error('the caller hung up'))
   })
-  const answer = await answered(request, gone.signal, () => response.writeProcessing())
+  /** No faster than the caller takes it: what it did not take yet would stand in this program's memory. */
+  const send: Send = async piece => {
+    gone.signal.throwIfAborted()
+    if (!response.write(piece)) await once(response, 'drain', { signal: gone.signal })
+  }
   response.setHeader('content-type', 'application/json')
+  const answer = await answered(request, gone.signal, () => response.writeProcessing(), send)
   response.end(answer)
 }
 

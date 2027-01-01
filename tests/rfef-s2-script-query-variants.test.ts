@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { OperationTemplateIndex } from '../src/server/core/coverage/operation-identity.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { dispatchQueryOf } from '../src/server/core/http/request-dispatch-identity.ts'
@@ -28,8 +28,8 @@ import { confirmedSubjectOf } from '../src/server/engine/coding-swarm/prove-reje
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { operationMatchesLeadRoute } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { variantIdentityOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
+import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { tapExchanges, tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
@@ -258,6 +258,9 @@ describe('open work named by a script URL', () => {
   })
 })
 
+/** One run for every lead case: none reads back what it stores. */
+const { rt } = await realSwarmRuntime({ after })
+
 /** One run board behind the real lead verbs, whose wire is the route ledger file the real hop tap and fold wrote. */
 function leadHarness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'rfef-s2-leads-'))
@@ -279,11 +282,6 @@ function leadHarness(t: TestContext) {
     routeLedger: adapter,
     spillRouteCoverage: () => {},
   })
-  const rt = {
-    kernel: { postSourceLead: () => {} },
-    repo: null,
-    telemetry: { recordCounter: () => {}, recordEvent: () => {} },
-  } as unknown as MinimalSwarmRuntime
   const emitter = new SourceLeadEmitter({
     ...{ rt, board, workerId: 'w1', area: 'src', plane },
     role: { kind: 'subworker', duty: 'prover', brief: 'verify leads' },

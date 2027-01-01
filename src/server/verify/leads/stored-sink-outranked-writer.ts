@@ -132,6 +132,14 @@ function isAdmittedOnReplay(s: KernelInputSnapshotV1, round: StoredRound): boole
 }
 
 /**
+ * Whether the broker attests that no account is bound to a view that names no persona. Without this, a signed-in viewer whose
+ * handle went unrecorded would pass for the public; the kernel replay then requires that the view carried no credential.
+ */
+const isUnboundVisitor = ({ wireAuthCustody }: KisFact): boolean =>
+  wireAuthCustody?.kind === 'projected' &&
+  wireAuthCustody.custody.hostPersonaBinding.kind === 'unbound'
+
+/**
  * The stored execution Tier 1 refuses for its writer's privilege, its clean twin's page or both (`null`: any other round):
  * the script ran in the browser of another principal, whom a privileged or undeclared writer does not outrank.
  */
@@ -141,10 +149,12 @@ export function crossPrincipalStoredExecutionOf(
   const round = storedRoundOf(s)
   if (round === null) return null
   const { request, writer, write, view } = round
-  // Its own script in its own browser harms nobody, and an unrecorded writer or viewer may be the same one. An `anon`
-  // writer has no handle to record: the kernel itself attests that its write carried no credential.
+  // Its own script in its own browser harms nobody, and an unrecorded writer or viewer may be the same one. A visitor
+  // without an account is another principal than a `low` persona writer, never than an `anon` one. An `anon` writer has
+  // no handle to record: the kernel itself attests that its write carried no credential.
   const [author, reader] = [write.actorPersona, view.actorPersona]
-  if (reader === null || author === reader || (author === null && writer !== 'anon')) return null
+  if (reader === null && !(writer === 'low' && isUnboundVisitor(view))) return null
+  if (author === reader || (author === null && writer !== 'anon')) return null
   return isAdmittedOnReplay(s, round)
     ? { write: request.write, probe: request.probe, control: request.controlTwin }
     : null

@@ -36,6 +36,8 @@ interface NodeLeaseFold {
   cpuFloorJobs: number
   mergeGates: number
   trainChecks: number
+  /** One of them has the node to itself (pool-scheduler pick `alone`). */
+  alone?: true
 }
 
 /** Weight of an in-flight job's predicted cost at `ageMs` (full, then fading to INFLIGHT_RESIDUAL). */
@@ -122,6 +124,7 @@ export function leaseInflight(
     foldGateCoreLease(acc, l.jobKind, cost.cores, launch)
     acc.ramGb += cost.ramGb * inflightWeight(age)
     acc.jobs++
+    if (l.alone === true) acc.alone = true
     if (GATE_JOB_KINDS.includes(l.jobKind)) acc.gates++
     if (JOB_PROFILES[l.jobKind]?.cpuFloor) acc.cpuFloorJobs++
     if (l.jobKind === 'merge-gate') acc.mergeGates++

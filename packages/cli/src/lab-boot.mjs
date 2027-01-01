@@ -76,7 +76,7 @@ import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
 import { clerkWebhookProblem, forgottenClerkUsers, noteNewData } from './lab-clerk-events.mjs'
-import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn, tellClerkOrigin } from './lab-clerk.mjs'
+import { clerkSignIn, noteClerkStart, noteClerkStarted, registerLabSignIn, tellClerkOrigin } from './lab-clerk.mjs'
 import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { forgetEndedSessions } from './lab-down.mjs'
@@ -102,6 +102,7 @@ import {
 import { readLabRecord, readUntoldUsers, writeLabRecord } from './lab-record.mjs'
 import { changedProjectWarnings, registerLabProject } from './lab-register.mjs'
 import {
+  bootSecrets,
   checkLabSourcesCommittable,
   labCompose,
   LAB_ENV_FILES,
@@ -114,7 +115,6 @@ import {
   scrubLabSecrets,
   withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
-import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { awaitLabelledOneShots, labelledOneShots } from './lab-oneshot.mjs'
 import { onceSeedProblem, settleOnceSeeds } from './lab-seed-once.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
@@ -222,7 +222,7 @@ export async function labBoot(ctx, input) {
 /** @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>} */
 async function bootAndReport(ctx, input) {
   /** @type {LabBootSecrets} */
-  const secrets = { lab: [], clerk: [], clerkFrom: KOVO_CLERK_KEYS }
+  const secrets = { lab: [], clerk: [] }
   /** @type {BootSink} */
   const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' }, begun: false,
     wrongNames: async () => '' }
@@ -253,7 +253,7 @@ async function bootAndReport(ctx, input) {
     result.kind === 'ready'
       ? { ...result, ...egressed, warnings: [...result.warnings, ...warnings, ...(wrong === '' ? [] : [wrongNameWarning(wrong)])] }
       : { ...result, ...egressed, hint: result.hint + note }
-  const scrubbed = scrubLabSecrets(scrubLabSecrets(reported, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
+  const scrubbed = scrubLabSecrets(reported, bootSecrets(secrets))
   // Not scrubbed: it holds the lab's own names alone, and `.kovo/.env` can have the wrong one as a value.
   return scrubbed.kind === 'failed' && wrong !== '' ? { ...scrubbed, hint: `${scrubbed.hint} ${wrong}` } : scrubbed
 }
@@ -513,6 +513,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const begun = await beginStart(engine, input.home, project, repo, shown, here.place)
   if (begun.kind === 'failed') return failed('start', 'kovo', [], redactText(begun.reason))
   egress.begun = true
+  noteClerkStart(input.home, project, clerk)
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
   const again = startAgain(input.home, project, full.model, mounts, input.force)
   const sayWaiting = what => input.onProgress({ ...starting, label: `${starting.label}: ${what}` })
@@ -554,6 +555,7 @@ async function bootLab(ctx, input, secrets, egress) {
     return saved === null && refusedMount(up, mounted.services) ? refuse(result) : result
   }
 
+  noteClerkStarted(input.home, project, clerk)
   recordLabMounts(input.home, project, mounts)
 
   stage('connecting Kovo to the lab')

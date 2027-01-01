@@ -11,6 +11,7 @@ import { rememberedLabFolders } from './lab-folders.mjs'
 import { bootedLabs } from './lab-record.mjs'
 import { elsewhereAfterUninstall } from './kovo-elsewhere.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
+import { UNINSTALLED } from './lab-stop.mjs'
 import { osProcessPort, stopSignInListener } from './openrouter-signin.mjs'
 import { retireSandbox, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
 import { usersDockerLeft } from './sandbox-left.mjs'
@@ -417,7 +418,7 @@ export const keepsSandbox = async ctx => (await hasOwnedRuntime(ctx)) || hasKept
  */
 export function stopBackgroundProcesses(home, port = osProcessPort) {
   const signIn = stopSignInListener(home, port)
-  const jobs = stopAllJobs(home, port)
+  const jobs = stopAllJobs(home, port, UNINSTALLED)
   const stopped = [...(signIn ? ['the OpenRouter sign-in listener'] : []), ...jobs.map(name => `job ${name}`)]
   return stopped.length
     ? { kind: 'done', detail: `Stopped ${stopped.join(', ')}.` }

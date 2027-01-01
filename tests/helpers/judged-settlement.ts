@@ -74,6 +74,7 @@ export async function settleProveIntraTenantRbac(
   const { hostOrder, wireAuthCustodyOf, armIdentityOf, kernelSnapshots, universe, ...ports } = stubs
   const planes = { hostOrder, wireAuthCustodyOf, armIdentityOf }
   const deps: ProveRbacSettlementDeps = {
+    mountsOn: () => [],
     ...ports,
     sealEnvelope: () => ({
       ...stubRoundEnvelope(exchanges, planes),
@@ -86,7 +87,8 @@ export async function settleProveIntraTenantRbac(
   return result
 }
 
-type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope'> &
+type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope' | 'mountsOn'> &
+  Partial<Pick<ProveRbacSettlementDeps, 'mountsOn'>> &
   Pick<JudgePort, 'kernelSnapshots'> &
   EnvelopeStubs & {
     /** The state universe the run log attests every hop on (absent: unattested, so no deletion is ever credited). */

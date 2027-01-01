@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { after, afterEach, describe, it } from 'node:test'
 
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
@@ -46,6 +46,9 @@ import type { RoundExecutionResult } from '../src/server/verify/coding-prove/pro
 import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
+import { promptRuntimes } from './helpers/real-never-casts.ts'
+
+const RUNTIMES = await promptRuntimes(after, 'http://127.0.0.1:9', {})
 
 const dirs: string[] = []
 afterEach(() => {
@@ -272,13 +275,7 @@ describe('flagless kovo.probe: proof flags and coverage', () => {
 describe('deleted prompt boilerplate stays deleted', () => {
   const prompt = (kind: SwarmSessionKind, repo: boolean): string =>
     buildWorkerSystemPrompt(
-      {
-        allowedOrigins: ['http://127.0.0.1:9'],
-        personas: [],
-        repo: (repo ? { rootDir: '/repos', readSlice: async () => '' } : null) as never,
-        kernel: { listOracles: () => [] },
-        telemetry: { recordCounter: () => {} },
-      },
+      repo ? RUNTIMES.whitebox : RUNTIMES.blackbox,
       'http://127.0.0.1:9/',
       kind,
     )

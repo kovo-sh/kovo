@@ -58,7 +58,7 @@ describe('1. standby depth of a heavy fork set', () => {
     return ledger
   }
   const busy = {
-    ...{ armed: true, waiting: 0, activeNonIdle: 2, arrivalsInFastestBootWindow: 1 },
+    ...{ armed: true, waiting: 0, arrivalsInSlowBootWindow: 2 },
     ...{ stocked: 0, launching: 0, hostCpus: 8, forkCpus: 1 },
   }
 

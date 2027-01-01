@@ -34,6 +34,7 @@ import type {
   RbacPremiseQuery,
   RbacPremiseQueryResult,
 } from '../../../../core/ports/kovo-scan-runtime.ts'
+import { type SignInMountReader, signInMountsOf } from '../../../../core/http/prg-write-redirect.ts'
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import type { BoundKernel } from '../../../../kernel/index.ts'
 import { assessPeerTier } from '../../../../kernel/oracles/tenancy-peer-unauth.ts'
@@ -51,7 +52,7 @@ import {
 } from '../../prove-causal-authz-settlement.ts'
 import { roundRoleWitnessesOf, type RoundForkLedger } from '../../prove-fork-round-ledger.ts'
 import { personaInfoOf, priorRunGrantsOf, type ProveHostCore } from '../../prove-host-core.ts'
-import type { ProveRoleWitnessPort } from '../../prove-host-ports.ts'
+import { evidenceFactLog, type ProveRoleWitnessPort } from '../../prove-host-ports.ts'
 import { tenancyRouteForOperation } from '../../prove-oracle-routing.ts'
 import { priorRunGrantEpochFacts, roundEpochLedgerOf } from '../../prove-origin-state-epoch.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from '../../prove-prior-run-grants.ts'
@@ -144,6 +145,8 @@ export interface ProveRbacSettlementDeps {
   readonly onCounter: (name: string, delta?: number) => void
   readonly kernel: BoundKernel
   readonly ensureAnonControl: (probe: RecordedProveExchange) => Promise<void>
+  /** The base paths the run's own sign-ins were served under: a write sent to a sign-in page there was not carried out. */
+  readonly mountsOn: SignInMountReader
   /**
    * C47 W1-S3b: origin quiescence over the proof window (privileged control / readbacks / probe) off the run fact log. The
    * host fails a minted proof closed with the tenancy window-soundness rule.
@@ -351,7 +354,7 @@ export async function settleProveIntraTenantRbac(
     : null
   if (probeRtd?.kind === 'confirmed') return () => refusedThenDoneConfirmed(probeRtd)
   // Only what no kernel confirmed is left to policy review: an attested deletion never pre-empts the kernel above.
-  const served = probeServedFactOf(probe)
+  const served = probeServedFactOf(probe, deps.mountsOn(probe.origin))
   const deletion = served.served
     ? null
     : rbacDeletionOf(
@@ -500,6 +503,13 @@ export type RbacSettlementOutcome =
       readonly retarget: PeerTenancyRetarget
     }
 
+/** The mounts the run's observed sign-in routes show (an unbound log or unobserved custody shows none). */
+function custodyMountsOf({ evidence }: Pick<ProveHostCore, 'evidence'>): SignInMountReader {
+  const custody = evidenceFactLog(evidence)?.authCustody()
+  const targets = custody?.kind === 'observed' ? custody.facts.verifiedLoginTargets : []
+  return signInMountsOf(targets.map(({ origin, path }) => ({ kind: 'auth_path', origin, path })))
+}
+
 async function settleTenantWideRbac(
   buffer: JudgeBuffer,
   core: ProveHostCore,
@@ -511,6 +521,7 @@ async function settleTenantWideRbac(
     kernel: core.kernel,
     ensureAnonControl: (probe: RecordedProveExchange) =>
       armPlannedAnonReplay(core, state, input, probe),
+    mountsOn: custodyMountsOf(core),
     originQuiesce: (window: readonly RecordedProveExchange[], mode: string) =>
       roundQuiesceWindowOf(core, state, window, mode, 'rbac', []),
     sealEnvelope: (onCounter: ProveHostCore['onCounter']) =>

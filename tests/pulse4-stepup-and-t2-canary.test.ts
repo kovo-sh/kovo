@@ -31,6 +31,8 @@ import type {
   KisCanary,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { recordedFacts } from './helpers/real-prove-host-b.ts'
 
 // ---------------------------------------------------------------- 1. step-up cross-op wrongFactor routing
 
@@ -66,28 +68,15 @@ function recorded(arms: readonly Arm[]): RecordedProveExchange[] {
 
 /** A sealed fact log over the recorded round: every exchange has its own host row. */
 const coreOf = (exchanges: readonly RecordedProveExchange[]): ProveHostCore =>
-  ({
-    evidence: {
-      kind: 'recorded',
-      factLog: {
-        getExchange: (id: string) => {
-          const ex = exchanges.find(e => e.exchangeId === id)
-          return ex === undefined
-            ? undefined
-            : {
-                exchangeId: id,
-                method: ex.method,
-                pathAndQuery: ex.pathAndQuery,
-                requestHeaders: ex.requestHeaders,
-                rawRequestBody: ex.rawRequestBody,
-                status: ex.status,
-              }
-        },
-      },
-    },
-    personaMap: new Map(),
-    attestedCredentials: new Map(),
-  }) as unknown as ProveHostCore
+  testProveHostCore({
+    evidence: recordedFacts(
+      exchanges.map(ex => ({
+        ...{ exchangeId: ex.exchangeId, origin: ex.origin, method: ex.method },
+        ...{ pathAndQuery: ex.pathAndQuery, status: ex.status, actor: ex.actorPersona },
+        ...{ requestHeaders: ex.requestHeaders, rawRequestBody: ex.rawRequestBody ?? null },
+      })),
+    ),
+  })
 
 /** wrongFactor refused on the session-verify op; the factorless probe removes the factor on another op. */
 const CROSS_OP_ROUND: readonly Arm[] = [

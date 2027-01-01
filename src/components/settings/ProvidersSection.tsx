@@ -42,6 +42,8 @@ export function providerKeyStatus(provider: Pick<PublicModelProvider, 'keyHealth
   switch (health.state) {
     case 'ok':
       return { label: 'Key saved', tone: 'ok', detail: '' }
+    case 'unreadable':
+      return { label: 'Key missing', tone: 'danger', detail: health.error }
     case 'rejected':
       return { label: 'Key rejected', tone: 'danger', detail: health.error }
     case 'no_credit':

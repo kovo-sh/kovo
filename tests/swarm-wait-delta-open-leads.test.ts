@@ -5,23 +5,20 @@
  * lead is reported once.
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
-import {
-  createSwarmRunLedger,
-  type MinimalSwarmRuntime,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
+import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 /** An idle pool (no running child) over a fresh board. */
-function idlePool() {
+async function idlePool(t: TestContext) {
   const controller = new AbortController()
   const board = new SwarmBoard(() => {})
   const counters: string[] = []
@@ -31,11 +28,7 @@ function idlePool() {
     spendUsd: () => 0,
     complete: () => new Promise(() => {}),
   }
-  const rt = {
-    hostRuntime: liveRuntimeAtWall(() => 0),
-    telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
-    workspaces: HOST_ONLY_TEST_WORKSPACES,
-  } as unknown as MinimalSwarmRuntime
+  const { rt } = await realSwarmRuntime(t, { clock: liveRuntimeAtWall(() => 0) })
   const pool = new SwarmWorkerPool({
     rt,
     llm,
@@ -66,8 +59,8 @@ function idlePool() {
 }
 
 describe('delta-only open leads', () => {
-  it('reports each newly posted lead once, with the running total', () => {
-    const { pool, board, counters, close } = idlePool()
+  it('reports each newly posted lead once, with the running total', async t => {
+    const { pool, board, counters, close } = await idlePool(t)
     try {
       board.postLead('w9', 'billing', 'billing lead', { kind: 'model_authored' })
       board.postLead('w9', 'web', 'web lead', { kind: 'model_authored' })
@@ -111,8 +104,8 @@ describe('delta-only open leads', () => {
     }
   })
 
-  it('has no count cap: every newly opened lead is reported once', () => {
-    const { pool, board, close } = idlePool()
+  it('has no count cap: every newly opened lead is reported once', async t => {
+    const { pool, board, close } = await idlePool(t)
     try {
       for (let i = 0; i < 15; i++)
         board.postLead('w9', `area${i}`, `lead ${i}`, { kind: 'model_authored' })

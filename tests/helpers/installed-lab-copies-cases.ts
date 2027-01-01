@@ -94,8 +94,12 @@ function besideAGate() {
     ])
   }
 
-  const wallets = async (lab: Lab, db: keyof typeof DATABASES): Promise<string> => {
-    const sql = 'SELECT count(*) FROM wallet'
+  const wallets = async (
+    lab: Lab,
+    db: keyof typeof DATABASES,
+    which: 'all' | 'spent from' = 'all',
+  ): Promise<string> => {
+    const sql = `SELECT count(*) FROM wallet${which === 'all' ? '' : ' WHERE balance < 20'}`
     return db === 'postgres'
       ? docker('exec', lab.db ?? '', 'psql', '--username=app', '-tAc', sql)
       : docker('exec', lab.db ?? '', 'mysql', '-uroot', '-N', '-e', sql, 'app')
@@ -219,7 +223,7 @@ export function serverDies(): void {
 
 export function gateDies(): void {
   const { theRig, shop, server, wallets, over } = besideAGate()
-  test('a gate that runs out of memory in the middle of a proof: nothing false, the run goes on and hears why', async t => {
+  test('a gate that runs out of memory in the middle of a proof: nothing false, the run goes on on the lab and hears why', async t => {
     const { lab, origin } = await shop('starved', 'postgres', ['SHOP=repaired'])
     const kovo = server(t, lab, origin)
     assert.equal((await kovo.ready()).kind, 'forkable')
@@ -239,7 +243,14 @@ export function gateDies(): void {
       says.join(),
     )
     assert.deepEqual(await named(lost), [], 'the gate took its copies away when it started')
-    assert.equal(await wallets(lab, 'postgres'), '0', 'the lab itself took no order')
+    // The later proof began on the lab. It is one of a race, which only copies can show, so it sent no order there.
+    const after = await kovo.ready()
+    assert.deepEqual(
+      [after.kind, after.standingReason],
+      ['permanently_unforkable', 'run_has_no_lab'],
+    )
+    assert.match(again.detail, /no private copies of the lab any more/)
+    assert.equal(await wallets(lab, 'postgres', 'spent from'), '0', 'the lab itself took no order')
     await over(lab, kovo)
   })
 

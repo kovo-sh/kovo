@@ -202,10 +202,12 @@ async function answer(ctx, flags, overrides, emit, home, { over, faults, going, 
   const waitForScan = ({ runId }) => remediation('The answer about that scan', kovoCommand(['wait', runId, '--json']))
   if (first?.runData && scans.length === over.length) {
     const conn = connect(ctx, flags)
+    const signInUrl = going.find(one => one.link !== null)?.link
+    const linkData = signInUrl === undefined ? {} : { signInUrl }
     const said = `${[...others.map(one => one.said), ...open].map(text => ` ${text}`).join('')}${rest}`
     const say = (status, message, data, fixes = [], more = []) => {
       nameAll()
-      return emit(status, message, { ...data, stillGoingOn: goingData(going) }, [
+      return emit(status, message, { ...data, ...linkData, stillGoingOn: goingData(going) }, [
         ...fixes, ...others.map(waitForScan), ...restFixes(going),
       ], more)
     }

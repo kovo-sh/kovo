@@ -51,7 +51,7 @@ const UNPROVED_LEAD_LINE =
 /** Every head: the sink picks the proving family; the AuthZ oracles are no default. */
 const PROVING_FAMILIES_LINE =
   'The sink you read picks the oracle: tenancy_canary / intra_tenant_rbac is no default. Equal proving paths beside AuthZ ' +
-  `(host oracle name in parentheses where it differs): ${NON_AUTHZ_PROVING_PATHS}.`
+  `(host oracle names): ${NON_AUTHZ_PROVING_PATHS}.`
 
 /** Which open lead goes first: a flaw one request can confirm is no lesser one than a cross-tenant read. */
 const LEAD_PRIORITY_LINE =

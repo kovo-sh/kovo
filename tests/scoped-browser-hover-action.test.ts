@@ -8,7 +8,7 @@
  * Hermetic: in-memory ports and page fakes; no Chromium, no network, well under 5s.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
@@ -20,7 +20,7 @@ import type {
   PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { validateVisitActions } from '../src/server/boundary/browser/scoped-browser-visit-validation.ts'
-import { BrokerDenied, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
@@ -30,15 +30,13 @@ import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION, QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
+import { realGrant } from './helpers/real-grant.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const APP = 'http://127.0.0.1:9'
 
-const grant = {
-  canRead: (origin: string) => origin === APP,
-  audit: () => undefined,
-  scopePolicy: undefined,
-  secrets: [],
-} as unknown as Grant
+const grant = (t: TestContext) => realGrant(t, { origins: [APP] }).grant
 
 function emptyVisit(url: string): RuntimeBrowserVisitResult {
   return {
@@ -117,7 +115,7 @@ describe('page.locator(selector).hover()', () => {
 })
 
 describe('scoped browser grant hover action', () => {
-  test('a hover step maps to the hover interactive action and echoes kind `hover`', async () => {
+  test('a hover step maps to the hover interactive action and echoes kind `hover`', async t => {
     const seen: BrowserInteractiveAction[] = []
     const port = createBrowserPort({
       openBrowser: async () => ({
@@ -140,7 +138,12 @@ describe('scoped browser grant hover action', () => {
         close: async () => undefined,
       }),
     })
-    const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
+    const runtime = bindScopedBrowserGrant({
+      port,
+      grant: grant(t),
+      allowedOrigins: [APP],
+      maxConcurrent: 1,
+    })
     const r = await runtime.runSession(
       'alice',
       `${APP}/`,
@@ -160,10 +163,10 @@ describe('scoped browser grant hover action', () => {
     )
   })
 
-  test('the safe-selector screen admits a CSS hover selector and denies an empty one', () => {
-    validateVisitActions([{ type: 'hover', selector: '#menu .item' }], APP, grant, () => false)
+  test('the safe-selector screen admits a CSS hover selector and denies an empty one', t => {
+    validateVisitActions([{ type: 'hover', selector: '#menu .item' }], APP, grant(t), () => false)
     assert.throws(
-      () => validateVisitActions([{ type: 'hover', selector: '  ' }], APP, grant, () => false),
+      () => validateVisitActions([{ type: 'hover', selector: '  ' }], APP, grant(t), () => false),
       BrokerDenied,
     )
   })

@@ -10,7 +10,7 @@ import { existsSync, lstatSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { labClerkWiring, prepareLabClerk, TYPE_CLERK_KEYS } from './lab-clerk.mjs'
+import { labClerkSecrets, labClerkWiring, prepareLabClerk, TYPE_CLERK_KEYS } from './lab-clerk.mjs'
 import { LAB_COMPOSE_FILE, labHosts, labProjectName } from './lab-engine.mjs'
 import { labFilePlace, rememberLabFolder } from './lab-folders.mjs'
 import { mintSignInClients, readLabSignIn } from './lab-idp.mjs'
@@ -92,7 +92,7 @@ const refused = (fixBy, hint, fixes = []) => ({ kind: 'refused', fixBy, hint, fi
  * Check the lab file is there, then write and read back the repo's lab config. The engine is not touched.
  * @param {import('./lab-boot.mjs').LabCtx} ctx @param {import('./lab-boot.mjs').LabBootInput} input
  * @param {import('./lab-boot.mjs').LabBootSecrets} secrets filled with the `.kovo/.env` values once read (`lab`) and the
- *   Clerk keys compose gets as process env
+ *   Clerk keys compose gets as process env, after those the lab may run on now
  * @returns {Promise<LabFiles>}
  */
 export async function writeLabFiles(ctx, input, secrets) {
@@ -128,6 +128,8 @@ export async function writeLabFiles(ctx, input, secrets) {
   const prepared = await prepareLabRepo(repoDir, git)
   if (prepared.kind === 'refused') return refused(prepared.fixBy, redactText(prepared.hint))
   secrets.lab.push(...labSecretsToHide(repoDir))
+  // What runs of the lab goes on with its own keys until this boot gets to its containers.
+  secrets.clerk.push(...labClerkSecrets(input.home, project, repoDir))
   const settled = await settleLabVendors(repoDir, git)
   if (settled.kind === 'invalid') return refused('compose_file', settled.reason)
   if (settled.kind === 'ask') return { kind: 'vendor_choice', reason: settled.reason, questions: settled.questions }
@@ -142,7 +144,6 @@ export async function writeLabFiles(ctx, input, secrets) {
   }
   const clerked = labClerkWiring(clerk, vendors, prepared.externalServices)
   secrets.clerk.push(...clerked.secrets)
-  secrets.clerkFrom = clerked.from
   return {
     kind: 'written', repoDir, composePath, shown, project, naming, git, signInFile, supabase, signInServices, prepared, vendors, clerk,
     clerked,
