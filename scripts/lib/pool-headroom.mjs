@@ -372,18 +372,22 @@ export function selectShardFloorNode(
  * A pre-queue check's floor pick (pre-enqueue-shard-run `floorPick`): the gate pick's admission, then the node of
  * the lowest `placementTier`, then the one running the fewest checks (`checksByNode`, pool-shard-floor-foreign `countChecks`), ties to the least loaded, among those one
  * more shard keeps at or under one runnable task per core. None left: a `checks_over_capacity` wait (`overCapacity`).
+ * `shardCores`: what that shard is billed. The last try of a sharded gate picks here too, billed one task
+ * (remote-sharded-gate `placeCalmNode`).
  */
 export function selectCheckFloorNode(
   nodes,
   inflightByNode,
-  { lastPlacedAt, cleanHeldShards, checksByNode },
+  { lastPlacedAt, cleanHeldShards, checksByNode, shardCores },
 ) {
   requireHeldCounts('selectCheckFloorNode', { cleanHeldShards })
+  if (!(shardCores > 0))
+    throw new TypeError('selectCheckFloorNode: shardCores must be billed cores')
   const { rows, rejected, floorChecks } = floorRows(nodes, inflightByNode, {
     lastPlacedAt,
     cleanHeldShards,
   })
-  const judged = rows.map(r => ({ ...r, check: checkFloorRow(r, checksByNode) }))
+  const judged = rows.map(r => ({ ...r, check: checkFloorRow(r, checksByNode, shardCores) }))
   const { fit, over } = rankCheckFloor(judged)
   for (const c of over) rejected.push({ node: c.node, reason: CHECKS_OVER_CAPACITY_REASON })
   const extra = { floorChecks, overCapacity: over }
@@ -394,8 +398,8 @@ export function selectCheckFloorNode(
   return floorPlace(fit[0], rejected, { ...extra, foreignLoad, check: fit[0].check })
 }
 
-/** One admitted node's whole load for one billed check shard (`checkFloorLoad`). */
-function checkFloorRow({ node, h, inflight, launchCores }, checksByNode) {
+/** One admitted node's whole load once work billed `shardCores` joins it (`checkFloorLoad`). */
+function checkFloorRow({ node, h, inflight, launchCores }, checksByNode, shardCores) {
   const sampled = measuredBusyCores(node) !== null || finite(node.load1) !== null
   return checkFloorLoad({
     node: node.name,
@@ -404,7 +408,7 @@ function checkFloorRow({ node, h, inflight, launchCores }, checksByNode) {
     liveCores: sampled ? leasedCpuLoad(node, inflight) : null,
     launchCores,
     running: checksByNode.get(node.name),
-    shardCores: JOB_PROFILES['pre-enqueue-check'].cores,
+    shardCores,
   })
 }
 
