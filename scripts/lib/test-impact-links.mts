@@ -5,20 +5,17 @@
  *   - what imports it, also by a name put together at run time below a known folder, and code that finds it beside itself
  *     (`new URL('./x.mjs', import.meta.url)`);
  *   - the shell scripts that run or source it;
- *   - what names its path: test code, and code that starts programs. Whether it starts the file it names, or only reads or
- *     mentions it, cannot be told for certain, so every such name counts. A file nobody can import (shell, YAML, JSON, a
- *     Dockerfile, text, a deleted file) has only its name, so there any code counts;
- *   - the tests for which the repo rule scan (`test-impact-repo-guards.mts`) bounded a path to it. That scan is why such a
- *     test does not always run, so each of its paths is a link here;
- *   - and, from the changed file itself, what names a folder above it.
- * For the search some more links are `possible`, too weak to run a test before landing: a name in any other code, a bare
- * top-level folder (`'scripts'` is mostly a part of a path), and the npm commands.
+ *   - what names its exact path. Code that names a file and does not import it starts or reads it, itself or through a
+ *     helper it hands the path to, so the name counts. A name that is only compared counts for the changed file itself;
+ *   - the tests for which the repo rule scan (`test-impact-repo-guards.mts`) bounded a path to it;
+ *   - and, from the changed file itself, the tests that name a folder above it, or that list one by that scan. A file nobody
+ *     can import (shell, YAML, JSON, a Dockerfile, text, a deleted file) may be found through its folder alone, so there any
+ *     code counts.
+ * For the search some more links are `possible`, too weak to run a test before landing: a folder named in any other code,
+ * a bare top-level folder (`'scripts'` is mostly a part of a path), and the npm commands.
  */
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { dataFileRoute } from './test-impact-data-routes.mts'
 import { buildReverseEdges, isCodeFile, type ImportGraph } from './test-impact-graph.ts'
-import { TEST_FILE_RE } from './test-impact-kernel-edit.mts'
 import { NPM_ENTRY } from './test-impact-shell-entries.ts'
 
 /**
@@ -39,46 +36,29 @@ export interface ChangeLinks {
   readonly possible: LinksOf
 }
 
-/** Code that can start a program it names. */
-const STARTS_PROGRAMS_RE = /['"](?:node:)?(?:child_process|worker_threads)['"]/
-
-/** The links of the tree at `root`. `runs`: its `shellRuns`. */
+/** The links between the files of `graph`. `runs`: the `shellRuns` of the same tree. */
 export function changeLinks(
-  root: string,
   graph: ImportGraph,
   runs: ReadonlyMap<string, readonly string[]>,
 ): ChangeLinks {
   const { reverse, reverseIndirect, reverseImport } = buildReverseEdges(graph)
-  const starters = new Map<string, boolean>()
-  const startsPrograms = (file: string): boolean => {
-    let starts = starters.get(file)
-    if (starts === undefined) {
-      starts = STARTS_PROGRAMS_RE.test(readFileSync(resolve(root, file), 'utf8'))
-      starters.set(file, starts)
-    }
-    return starts
-  }
   const byNpm = (file: string): boolean => walkLinks(f => runs.get(f) ?? [], [file]).has(NPM_ENTRY)
   const linksOf =
     (possible: boolean): LinksOf =>
     (file, changed) => {
       const onlyNamed = !isCodeFile(file) || !graph.forward.has(file)
-      // The text of a test that only uses the change is the same, so other code that names the test sees no difference.
-      const anyName = onlyNamed || (possible && (changed || !TEST_FILE_RE.test(file)))
-      const counts = (by: string): boolean => anyName || by.startsWith('tests/')
       const out = [
         ...(reverseImport.get(file) ?? []),
         ...(runs.get(file) ?? []).filter(by => by !== NPM_ENTRY),
-        ...((changed ? reverse : reverseIndirect).get(file) ?? []).filter(
-          by => counts(by) || startsPrograms(by),
-        ),
+        ...((changed ? reverse : reverseIndirect).get(file) ?? []),
       ]
       if (!changed) return out
+      const counts = (by: string): boolean => onlyNamed || possible || by.startsWith('tests/')
       const topCounts = possible && dataFileRoute(file)?.mode !== 'referrers'
       for (let i = file.lastIndexOf('/'); i > 0; i = file.lastIndexOf('/', i - 1)) {
         const dir = file.slice(0, i)
         if (topCounts || dir.includes('/'))
-          for (const refs of [graph.dirRefs, graph.runtimeDirRefs])
+          for (const refs of [graph.dirRefs, graph.preciseDirRefs, graph.runtimeDirRefs])
             out.push(...[...(refs.get(dir) ?? [])].filter(counts))
       }
       if (onlyNamed) out.push(...dataReaders(graph, reverse, file))

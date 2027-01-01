@@ -1,6 +1,6 @@
 /**
- * Test-10x C1 (`scripts/lib/test-impact-opaque.mts` + the URL folder's temp-dir roots): a reached test is a sink for
- * `path` edges, `mkdtemp(tmpdir())` imports are external (never
+ * Test-10x C1 (`scripts/lib/test-impact-opaque.mts` + the URL folder's temp-dir roots): what names a
+ * program or a test is reached with it, `mkdtemp(tmpdir())` imports are external (never
  * an opaque repo wildcard), the reviewed dynamic-import registry narrows run-static-checks (to the gate registry's
  * static_check sites) / serve edges, and the real
  * selector CLI keeps a non-kernel fixture edit on the spine (live-repo bounds: test-impact-kernel-closure.test.ts).
@@ -42,7 +42,7 @@ import { ALWAYS_ON, makeFixture, T, write } from './helpers/test-impact-fixture.
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-test('reach: a reached test is a path-edge sink; a changed test keeps its path readers', t => {
+test('reach: a script that imports the change, and one that names a test of it, lead to their tests', t => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-ti-sink-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const [file, text] of [
@@ -56,17 +56,19 @@ test('reach: a reached test is a path-edge sink; a changed test keeps its path r
   ] as const)
     write(root, file, text)
   const suites = ['a', 'b', 'spawner', 'census'].map(name => `tests/${name}.test.ts`)
-  const { possible } = changeLinks(root, buildImportGraph(root, suites), new Map())
+  const { possible } = changeLinks(buildImportGraph(root, suites), new Map())
   assert.deepEqual(
     [...walkLinks(possible, ['src/lib.ts']).keys()].sort(),
     [
+      'scripts/census.ts',
       'scripts/runner.ts',
       'src/lib.ts',
       'tests/a.test.ts',
       'tests/b.test.ts',
+      // As `add-parity-pin.mts` runs the code of `kernel-parity-pin.test.ts`, with all it imports.
+      'tests/census.test.ts',
       'tests/spawner.test.ts',
     ],
-    'a spawned script keeps its path referrers; a reached test only its importers',
   )
   const own = walkLinks(possible, ['tests/a.test.ts'])
   assert.ok(own.has('tests/census.test.ts'), 'a changed test text reaches the census reading it')
@@ -206,7 +208,7 @@ for (const { loader, suite, files } of loadedByReviewedImports())
         only.forward.set(from, new Map([...tos].filter(([to]) => !files.includes(to))))
     for (const file of files) {
       assert.equal(graph.forward.get(loader)?.get(file), 'import', `${loader} -> ${file}`)
-      const { sure } = changeLinks(ROOT, only, new Map())
+      const { sure } = changeLinks(only, new Map())
       assert.ok(walkLinks(sure, [file]).has(suite), `${file} does not pick ${suite}`)
     }
   })
@@ -238,7 +240,7 @@ test('registry: a key makes no edge; a deleted one still selects this suite, a r
   assert.equal(live.forward.get('scripts/flash-dx-eval.mts')?.get(key), 'import')
   const gone = buildImportGraph(ROOT, [suite], new Set([key]))
   assert.equal(gone.forward.get(REGISTRY)?.get(key), 'path')
-  const { sure } = changeLinks(ROOT, gone, new Map())
+  const { sure } = changeLinks(gone, new Map())
   assert.ok(walkLinks(sure, [key], NEAR_IMPORT_STEPS).has(suite))
 })
 

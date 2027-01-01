@@ -3,8 +3,8 @@
  *   - the lane of a critical landing (`portsInCheckout` + `planFastImpactGate`): an edited kernel test, also one that loses
  *     its tag, and kernel data take the full merge gate;
  *   - the search for the branch that broke a batch (`testReaches` + `attributeFailingTests`): a kernel edit is linked to a
- *     test that reads the kernel's files through their manifest, and a module to a test that starts its program through a
- *     shell script.
+ *     test that reads the kernel's files through their manifest, a module to a test that starts its program through a
+ *     shell script, and a case file to a test whose helper lists the folder.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -147,6 +147,34 @@ test('a module of a program that only a shell script runs reaches the test that 
   })
   assertGuiltyNotCleared(t, f, SMOKE, {
     guilty: ['src/mounts.ts', 'export const mounts = 1\n'],
+    innocent: ['src/parse.ts', 'export const parse = 2\n'],
+  })
+})
+
+// As tests/fixtures/c111-open-by-design/g4-corpus.mts loads its cases.
+test('a case file reaches the test whose helper lists its folder', t => {
+  const PRICES = 'tests/price-cases.test.ts'
+  const CASE = 'tests/fixtures/prices/cases/a.json'
+  const f = gateLaneFixture(t, {
+    [CASE]: '{"ok":true}\n',
+    // Another test names the file, so the search does not call its readers unknown.
+    'tests/price-a.test.ts':
+      "import { readFileSync } from 'node:fs'\nimport { join } from 'node:path'\n" +
+      "const ROOT = join(import.meta.dirname, '..')\n" +
+      `readFileSync(join(ROOT, '${CASE}'), 'utf8')\n`,
+    'tests/fixtures/prices/load.mts':
+      "import { readdirSync, readFileSync } from 'node:fs'\nimport { join, resolve } from 'node:path'\n" +
+      'export const DIR = resolve(import.meta.dirname)\n' +
+      'export function load(root: string = DIR): { ok: boolean }[] {\n' +
+      "  const dir = join(root, 'cases')\n" +
+      "  return readdirSync(dir).map(n => JSON.parse(readFileSync(join(dir, n), 'utf8')))\n}\n",
+    'src/parse.ts': 'export const parse = 1\n',
+    [PRICES]:
+      "import { load } from './fixtures/prices/load.mts'\nimport { parse } from '../src/parse.ts'\nvoid parse\n" +
+      "if (load().some(c => !c.ok)) throw new Error('price case')\n",
+  })
+  assertGuiltyNotCleared(t, f, PRICES, {
+    guilty: [CASE, '{"ok":false}\n'],
     innocent: ['src/parse.ts', 'export const parse = 2\n'],
   })
 })

@@ -3,9 +3,9 @@
  *
  *  1. Every changed or new test.
  *  2. Every test at most `NEAR_IMPORT_STEPS` steps from a changed file, and none farther away.
- *  3. Starting a program is a step like importing it: a test that names a file's path, code that can start it, and a shell
- *     script that runs it are one step from it. A path that other code names is no link, except for a changed file nobody can
- *     import. The search for a guilty change knows every link that the picker knows.
+ *  3. Starting a program is a step like importing it: code that names a file's exact path and a shell script that runs it
+ *     are one step from it. A folder that only product code names is no link, except for a changed file nobody can import.
+ *     The search for a guilty change knows every link that the picker knows.
  *  4. The repo rule tests (`test-impact-repo-guards.mts`) and a small fixed set always run.
  *  5. A change to a kernel file, or to one that kernel code imports, runs every kernel test and the near ones, not the rest.
  *  6. Only a file that can change how every test runs, or an error, runs every test.
@@ -139,7 +139,7 @@ describe('the tests near a change', () => {
     assertPicks(root, ['src/hub.ts'], users)
   })
 
-  test('a product change runs the tests that name its file, none that covers only the script naming it', t => {
+  test('a product change runs the tests that name its file, and those of a script that names it', t => {
     const root = repo(t, {
       'src/view.ts': 'export const view = 1\n',
       'tests/view.test.ts': USES('../src/view.ts'),
@@ -147,7 +147,11 @@ describe('the tests near a change', () => {
       'scripts/check-view.mts': "export const subject = 'src/view.ts'\n",
       'tests/check-view.test.ts': USES('../scripts/check-view.mts'),
     })
-    assertPicks(root, ['src/view.ts'], ['tests/census.test.ts', 'tests/view.test.ts'])
+    assertPicks(
+      root,
+      ['src/view.ts'],
+      ['tests/census.test.ts', 'tests/check-view.test.ts', 'tests/view.test.ts'],
+    )
   })
 
   test('starting a program is a step like importing it, also through a test helper or a shell script', t => {
@@ -176,13 +180,15 @@ describe('the tests near a change', () => {
 
   test('a program that another program starts, a module chosen at run time, and a folder that a test names', t => {
     const root = repo(t, {
+      // The caller hands over the function that starts it, as `query.ts` does for `sql-child.ts`.
       'src/outer.ts':
-        "import { spawn } from 'node:child_process'\nexport const run = () => spawn('node', ['src/inner.ts'])\n",
+        "export const run = (start: (file: string) => void) => start('src/inner.ts')\n",
       'src/inner.ts': "import './deep.ts'\n",
       'src/deep.ts': '',
       'tests/outer.test.ts': USES('../src/outer.ts'),
-      'src/list.ts': "export const all = ['src/inner.ts', 'src/inside.ts']\n",
-      'tests/list.test.ts': USES('../src/list.ts'),
+      // Product code that names a folder is mostly about its path.
+      'src/walks.ts': "export const parts = 'src/parts'\n",
+      'tests/walks.test.ts': USES('../src/walks.ts'),
       // Read and run in a container.
       'src/sends.ts':
         "import { readFileSync } from 'node:fs'\n" +
@@ -233,7 +239,7 @@ describe('the tests near a change', () => {
       assertPicks(root, [file], readers)
     })
 
-  test('a changed file under scripts/ or .github/ runs the tests that name it, not what names it elsewhere', t => {
+  test('a changed file under scripts/ or .github/ runs the tests that name it, and those of a list that names it', t => {
     const root = repo(t, {
       'scripts/tool.mts': 'export const tool = 1\n',
       '.github/scripts/post.mjs': 'export const post = 1\n',
@@ -244,7 +250,7 @@ describe('the tests near a change', () => {
       'tests/reads-flow.test.ts': NAMES('.github/workflows/verify.yml'),
       'tests/list.test.ts': USES('../scripts/list.mts'),
     })
-    assertPicks(root, ['scripts/tool.mts'], ['tests/starts-tool.test.ts'])
+    assertPicks(root, ['scripts/tool.mts'], ['tests/list.test.ts', 'tests/starts-tool.test.ts'])
     assertPicks(root, ['.github/scripts/post.mjs'], ['tests/starts-post.test.ts'])
     assertPicks(root, ['.github/workflows/verify.yml'], ['tests/reads-flow.test.ts'])
   })
@@ -939,6 +945,20 @@ describe('real repo: one set of links', () => {
     ['scripts/stale-script-sweep.mts', 'tests/stale-script-sweep.test.ts'],
     // A shell part runs it, and the test names only the script that sources the part.
     ['scripts/lib/merge-stream-sweep-mark.mts', 'tests/r3-01-main-guard.test.ts'],
+    // A test helper lists its folder.
+    [
+      'tests/fixtures/c111-open-by-design/cases/billing-delete-invoice.json',
+      'tests/tier2-wire-corroboration-gate.test.ts',
+    ],
+    // Product code starts it: with a function that its caller hands over, and through a pool.
+    [
+      'src/server/discovery/code-graph/sql-child.ts',
+      'tests/query-code-graph-sql-ceiling.test.ts',
+    ],
+    [
+      'src/server/verify/coding-prove/prove-ts-preflight-worker.ts',
+      'tests/prove-ts-strip-and-leaf-preflight.test.ts',
+    ],
   ] as const)
     test(`an edit to ${file} runs ${own}`, () => {
       const { closureTests, reason } = computeImpactedTests(REPO_ROOT, [file], { env: {}, graphs })

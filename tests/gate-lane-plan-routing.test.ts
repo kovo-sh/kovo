@@ -171,7 +171,7 @@ describe('gate lane plan routing', { concurrency: true }, () => {
       'tests/self-check.test.ts': STARTS('../scripts/self-check.sh'),
     })
     put('scripts/lib/self-check-run.mts', 'console.log(2)\n')
-    assertRuns(await plan(), ['tests/self-check.test.ts'], ['tests/phases.test.ts'])
+    assertRuns(await plan(), ['tests/self-check.test.ts', 'tests/phases.test.ts'])
   })
 
   // As merge-stream.sh -> lib/merge-stream-sweep.sh -> lib/merge-stream-sweep-mark.mts; tests name merge-stream.sh alone.

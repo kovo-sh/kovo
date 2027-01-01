@@ -60,7 +60,7 @@ export function createImportGraphSession(
       const graph = disk.graph(root, args, () =>
         buildImportGraph(root, from, ghosts, true, bounded),
       )
-      built = changeLinks(root, graph, runs)
+      built = changeLinks(graph, runs)
       memo.set(key, built)
     }
     return built
