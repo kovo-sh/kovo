@@ -5,16 +5,22 @@
  * only substitutes its own operands into the caller's syntax, so the `compute_expr` kernel adjudicates the same
  * `(expr, factors, operator, expected)` custody.
  */
+import type { HostMintedExpressionChallenge } from '../../core/receipts/receipt-records.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 const MATH_TEMPLATE_SLOTS = ['{a}', '{b}'] as const
 
-export const MATH_TEMPLATE_USAGE =
-  'kovo.mint("mathChallenge", { template?: string; openDelim?: string; closeDelim?: string; mode? }): ' +
-  '`template` is the whole expression with exactly one host operand slot `{a}` and one `{b}` ' +
-  '(e.g. a helper call over both slots); it replaces openDelim/closeDelim'
+/** The arithmetic a host challenge asks for: a product (the default) or a sum. */
+export type MathChallengeOperator = HostMintedExpressionChallenge['operator']
 
-/** The host-rendered expression shape: `template === null` keeps the default `${openDelim}a*b${closeDelim}`. */
+export const MATH_TEMPLATE_USAGE =
+  'kovo.mint("mathChallenge", { template?: string; openDelim?: string; closeDelim?: string; ' +
+  'operator?: "*" | "+"; mode? }): ' +
+  '`template` is the whole expression with exactly one host operand slot `{a}` and one `{b}` ' +
+  '(e.g. a helper call over both slots); it replaces openDelim/closeDelim; ' +
+  '`operator` is the arithmetic the target runs on them (default "*"; "+" when its syntax only adds)'
+
+/** The host-rendered expression shape: `template === null` keeps the default infix `${openDelim}a*b${closeDelim}`. */
 export interface MathExprShape {
   readonly template: string | null
   readonly openDelim: string
@@ -41,11 +47,21 @@ export function mathTemplateOptOf(
   return template
 }
 
+/** Validated `operator` mint option (`'*'` when absent); any other value fails closed as sandbox misuse. */
+export function mathOperatorOptOf(
+  mintOpts: Readonly<Record<string, unknown>> | undefined,
+): MathChallengeOperator {
+  const operator = mintOpts?.operator
+  if (operator === undefined) return '*'
+  if (operator === '*' || operator === '+') return operator
+  throw misuse('opts.operator must be "*" or "+"')
+}
+
 /** The host-stamped challenge operands and operator a rendered expression carries. */
 interface MathExprOperands {
   readonly operandA: number
   readonly operandB: number
-  readonly operator: '*' | '+'
+  readonly operator: MathChallengeOperator
 }
 
 /** Substitute the host-minted operands into `shape` (template slots, else the default delimited infix operator). */

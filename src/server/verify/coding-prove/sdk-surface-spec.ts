@@ -94,15 +94,18 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: 'Attacker-written value; a later readback carrying it proves the mutation landed (`format`: as victimCanary).',
   },
   mathChallenge: {
-    opts: '{ openDelim?: string; closeDelim?: string; template?: string; mode?: KovoProveMode }',
+    opts:
+      "{ openDelim?: string; closeDelim?: string; template?: string; operator?: '*' | '+'; " +
+      'mode?: KovoProveMode }',
     optsRequired: false,
     returns:
       '{ readonly id: string; readonly challengeId: string; readonly expr: KovoMintHandle; ' +
       'readonly benign: KovoMintHandle }',
     doc:
-      'Arithmetic expression whose evaluated product appearing in the response proves server-side evaluation.\n' +
+      'Arithmetic expression whose evaluated result appearing in the response proves server-side evaluation.\n' +
       '`template` (replaces the delimiters): the whole expression in the target syntax with exactly one `{a}` and ' +
-      'one `{b}` slot; the host substitutes its own factors (default shape: `openDelim a*b closeDelim`).',
+      'one `{b}` slot; the host substitutes its own factors (default shape: `openDelim a*b closeDelim`).\n' +
+      "`operator` (default `'*'`): the arithmetic the expression runs; pass `'+'` when the target syntax only adds.",
   },
   booleanPair: {
     opts:
