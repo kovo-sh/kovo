@@ -167,9 +167,11 @@ function buildHaystack(parts: readonly string[]): string {
   for (const p of parts) {
     if (!p) continue
     chunks.push(p)
-    // `&` is escaped first: it is text of this whole plane, never a separator to drop.
-    for (const dec of partReadings(p.replaceAll('&', '%26'), 'form'))
-      if (dec !== p) chunks.push(dec)
+    // `&` is escaped first: it is text of this whole plane, never a separator to drop. The escaped text is no reading:
+    // nobody sent the `26` in it, and a page size of 26 is no value the attacker obtained.
+    const escaped = p.replaceAll('&', '%26')
+    for (const dec of partReadings(escaped, 'form'))
+      if (dec !== p && dec !== escaped) chunks.push(dec)
   }
   return chunks.join('\n').toLowerCase()
 }

@@ -117,12 +117,13 @@ function choseName(p: FactEvidenceProjection, arm: CustodyArm, name: string): bo
     ...Object.values(arm.fact.requestHeaders),
     body,
     ...(json.kind === 'json' ? json.strings : []),
-  ].some(text =>
-    // `&` is escaped first: it is text of this whole plane, never a separator to drop.
-    [text, ...partReadings(text.replaceAll('&', '%26'), 'literal')].some(t =>
+  ].some(text => {
+    // `&` is escaped first: it is text of this whole plane, never a separator to drop. The escaped text is no reading.
+    const escaped = text.replaceAll('&', '%26')
+    return [text, ...partReadings(escaped, 'literal').filter(r => r !== escaped)].some(t =>
       carriesToken(t, name),
-    ),
-  )
+    )
+  })
 }
 /** A character that continues a URL path (`NaN`, a text edge, does not); a non-ASCII unit always does. */
 const isPathChar = (c: number): boolean =>

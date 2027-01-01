@@ -183,11 +183,14 @@ function isHighEntropyCredentialValue(raw: string, minMixedLen = 16): boolean {
   return false
 }
 
-/** Every reading of one path segment: `&` is escaped first, as in a path it is text, never a separator to drop. */
-const segmentReadings = (seg: string): readonly string[] => [
-  seg,
-  ...partReadings(seg.replaceAll('&', '%26'), 'literal'),
-]
+/**
+ * Every reading of one path segment: `&` is escaped first, as in a path it is text, never a separator to drop. The
+ * escaped text itself is no reading: the digits of a `%26` nobody sent would make a file name look like a secret.
+ */
+const segmentReadings = (seg: string): readonly string[] => {
+  const escaped = seg.replaceAll('&', '%26')
+  return [seg, ...partReadings(escaped, 'literal').filter(r => r !== escaped)]
+}
 
 function hasQueryCredential(e: HostTranscriptEntry): boolean {
   const { query } = splitPathQuery(entryPath(e))
