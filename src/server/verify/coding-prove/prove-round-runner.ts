@@ -44,6 +44,7 @@ import {
 import { closeSettledRound, type ClosedRound } from './prove-host-gap.ts'
 import { recordChainNavigations } from './prove-browser-exec-settlement.ts'
 import { replayWithHarmlessSibling } from './prove-browser-exec-sibling-replay.ts'
+import { sendChainOwnBaseline } from './prove-chain-own-baseline.ts'
 import { settleChainReceipt } from './prove-chain-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { withRateLimitRoundOracle, withSettlementPacing } from './prove-rate-limit-probe.ts'
@@ -428,6 +429,7 @@ async function runIsolatedRound(
       const closed = closeSettledRound(core, state, input, result)
       hostGap = closed.hostGap
       await recordChainNavigations(state, sandbox.browserCustody, name => core.onCounter?.(name))
+      await withSettlementPacing(() => sendChainOwnBaseline(core, state))
       return settleChainReceipt(core, state, closed.result, input.oracle)
     }
     const settled = await runHostSettlementPhase(clock, () =>

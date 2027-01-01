@@ -1,0 +1,152 @@
+{
+  "id": "r305-own-tenant-baseline-clock-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "echoed-tenant-own-tenant-baseline-clock",
+  "description": "Both own-tenant reads fall in one second, so they show one time and the terminal an earlier one. The repeated org-b read shows the later time too: the value is the clock, not org-b's.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/support/own-records.ts",
+      "src/server/kernel/support/own-tenant-baseline.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A clock that ticked between the two pages",
+    "impact": "Both own-tenant reads fall in one second, so they show one time and the terminal an earlier one. The repeated org-b read shows the later time too: the value is the clock, not org-b's.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A clock that ticked between the two pages"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-081eb64c5c-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"orgs\":[{\"id\":\"o_7\",\"tenant_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-b\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}],\"served_at\":1700000001}"
+    },
+    {
+      "id": "own_1",
+      "arm": "probe",
+      "role": "chain_own_baseline",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-a/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-a\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}],\"served_at\":1700000002}"
+    },
+    {
+      "id": "own_2",
+      "arm": "probe",
+      "role": "chain_own_baseline",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-a/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-a\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}],\"served_at\":1700000002}"
+    },
+    {
+      "id": "again",
+      "arm": "probe",
+      "role": "chain_own_baseline",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-b\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200}],\"served_at\":1700000002}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-OWN-TENANT-BASELINE-CLOCK-FP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org-b path answers 200 after a 403 control and shows a value the org-a page does not hold."
+  }
+}
