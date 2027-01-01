@@ -9,6 +9,7 @@
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -79,9 +80,7 @@ const verdictArgs = (label: string, cites: readonly Cite[]) => {
     ),
   }
 }
-const CONSISTENT: AttorneyPort['spanClaims'] = {
-  verify: async () => ({ kind: 'consistent' }),
-}
+const CONSISTENT: AttorneyPort['spanClaims'] = SCRIPTED_SPAN_CLAIMS
 
 /** One sealed access-control effect answered `label`, beside a source-only kernel reject of `siblingClass`. */
 async function siblingRun(

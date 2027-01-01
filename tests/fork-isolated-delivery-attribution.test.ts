@@ -488,6 +488,7 @@ describe('5. the fact check of a conviction', () => {
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
         effectDataClass: 'metadata',
+        readImpact: 'settled_by_wire',
         citedSpans: [],
       },
       'standard',

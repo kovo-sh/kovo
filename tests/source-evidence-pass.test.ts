@@ -10,6 +10,7 @@
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -942,6 +943,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       { ...DEFECT_ARGS, ...patch },
       {
         ...{ labels: LABELS, timelineCount: 0, omittedCount: 0 },
+        writtenRecordOwner: 'not_settled_as_actor',
         operation,
         effectPlane: 'state',
         acquittalObligation: 'operation_grant',
@@ -1152,7 +1154,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
             const verdict = brief.leadId === sealed.id ? label : VIOLATED
             return { kind: 'submitted', args: { ...DEFECT_ARGS, label: verdict, citations } }
           },
-          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
+          spanClaims: SCRIPTED_SPAN_CLAIMS,
         },
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,

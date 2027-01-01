@@ -71,6 +71,7 @@ const inputOf = (probe: SpanClaimProbe, cited = 'handler()\n'): SpanClaimCheckIn
   requirementBasis: 'executable_production_code',
   kind: 'conviction',
   effectDataClass: 'metadata',
+  readImpact: 'settled_by_wire',
   citedSpans: [{ path: 'a.js', startLine: 1, endLine: 1, role: 'unguarded_path', text: cited }],
 })
 
