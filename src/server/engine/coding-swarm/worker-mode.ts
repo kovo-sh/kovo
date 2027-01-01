@@ -3,7 +3,8 @@
  *
  *   - `auditor` reads source and posts leads. It never sends a request, so the host refuses it `kovo-run` and the verbs that
  *     hold or settle a lead ({@link dutyRefusal}: the one place a duty is refused anything);
- *   - `prover` takes a lead, proves or acquits it live, then drains the related open ones in the same warm session.
+ *   - `prover` takes a lead, proves or acquits it live, then drains the related open ones and claims open
+ *     operations (`kovo-board open`) in the same warm session, with or without mounted source.
  *
  * Every worker of a duty opens on the byte-identical `messages[0..1]`; its duty line is part of its own brief
  * (`messages[2]`). Both end only by `end_task`.
@@ -101,12 +102,17 @@ const PROVE_LEAD_STEPS = `${PROVE_STEP_A_SOURCE}Step B, ${PROVE_STEP_B_LIVE}`
 const OWN_FLAW_LINE =
   'A flaw you find on the way is a lead of its own: post it with `kovo-board lead`, claim it and prove it here too.'
 
+/** Where every prover finds its next work once its area's leads are settled, with or without mounted source. */
+const AREA_COVERED_LINE =
+  'Area covered: `kovo-board open` lists the operations with proofs left that nobody else holds; ' +
+  "`kovo-board claim 'METHOD /path'` takes one."
+
 const PROVER_LINE =
   '[prover] Settle the lead this brief names; without one, take the gravest open one of your area ' +
   '(`kovo-board leads --open`), or post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that ' +
   'has it) and settle it in two steps. ' +
   PROVE_LEAD_STEPS +
-  OWN_FLAW_LINE
+  `${OWN_FLAW_LINE} ${AREA_COVERED_LINE}`
 
 /** The duty line of a prover forked from its auditor: that source is read, so only the live proof is left. */
 export const FORKED_PROVER_LINE =
@@ -114,7 +120,7 @@ export const FORKED_PROVER_LINE =
   'post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that has it) ' +
   'and settle it by ' +
   PROVE_STEP_B_LIVE +
-  OWN_FLAW_LINE
+  `${OWN_FLAW_LINE} ${AREA_COVERED_LINE}`
 
 const BLACK_BOX_PROVER_LINE =
   '[prover] Black-box run: explore the live surface of your area, and post each concrete suspected flaw the moment you see ' +
@@ -123,8 +129,7 @@ const BLACK_BOX_PROVER_LINE =
   'lead right away in this same session, and a lead this brief names before any other. Take each with ' +
   '`kovo-board claim <lead#>` (a refusal names the session that has it) and settle it in two steps. ' +
   PROVE_LEAD_STEPS +
-  'Area covered: `kovo-board open` lists the operations with proofs left that nobody else holds; ' +
-  "`kovo-board claim 'METHOD /path'` takes one."
+  AREA_COVERED_LINE
 
 /** The line that opens a sub-worker's brief. */
 export function workerDutyLine(duty: SubWorkerDuty, source: WorkerSource): string {
