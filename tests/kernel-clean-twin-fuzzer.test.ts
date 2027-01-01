@@ -834,7 +834,9 @@ describe('persisted replay and the two polarities', () => {
   }
 
   test('a mutant only its stored copy confirms is a counterexample the in-memory lane misses', () => {
-    const { report, persisted } = fuzzOne(noiseSeedOf(storedOnly.caseId, storedOnly.pin).capture())
+    const { report, persisted } = fuzzOne(
+      noiseSeedOf(storedOnly.caseId, storedOnly.pin).capture().subject,
+    )
     assert.deepEqual(report.counterexamples, [])
     assert.deepEqual([persisted.capsules, persisted.mutants], [1, 1])
     assert.deepEqual(persisted.counterexamples, [

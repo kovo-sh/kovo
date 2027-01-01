@@ -80,6 +80,9 @@ export interface LiveExecution {
   readonly clientRoute: string | null
 }
 
+/** The calls made on a window of a lease; the host's CDP session of it is opened through its context. */
+type WitnessedPage = Pick<Page, 'isClosed' | 'url' | 'content'> & { context(): unknown }
+
 /** One armed window while the lease is open. */
 interface OpenWindow {
   readonly windowId: BrandedWindowId
@@ -87,7 +90,7 @@ interface OpenWindow {
   readonly documents: () => readonly DocumentNavigationFact[]
   readonly committed: CommittedDocumentUrl[]
   /** `null` until Playwright reports the popup. */
-  page: Page | null
+  page: WitnessedPage | null
 }
 
 /** One script-surface channel that carried (or could rewrite requests to carry) an armed nonce into the lease. */
@@ -210,11 +213,11 @@ export class LiveExecAttestation {
    * Arm the lease with the latest nonce minted so far, once: install the host binding on the root page (before its first
    * document) and watch its context for popups. No nonce, or a failed install, leaves the lease unarmed for good.
    */
-  attach(page: Page): Promise<void> {
+  attach(page: WitnessedPage): Promise<void> {
     return (this.#attached ??= this.#arm(page))
   }
 
-  async #arm(page: Page): Promise<void> {
+  async #arm(page: WitnessedPage): Promise<void> {
     const nonce = this.#nonces().at(-1)
     if (nonce === undefined) {
       this.#unarmed = { reason: 'no_minted_nonce' }
@@ -260,7 +263,7 @@ export class LiveExecAttestation {
    * Playwright reported a window of the lease: settles once its install did, and lets the seal read its markup. A popup
    * whose install failed stays unwitnessed: it can never attest a callback.
    */
-  async bindWindow(page: Page): Promise<void> {
+  async bindWindow(page: WitnessedPage): Promise<void> {
     const popup = await this.#popups?.popupOf(page).catch((err: unknown) => {
       console.warn(`C-8 live window unreadable: ${custodyErrorDetail(err)}`)
       return null

@@ -42,6 +42,7 @@ import { runRunSession } from './orchestration/run-session.ts'
 import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
+import { mapResult, unwrapOr } from './core/fx/result.ts'
 import type { KovoEngine } from './core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from './engine/coding-swarm/coordinator-engine.ts'
 import { openV9RunWorldState, releaseV9RunWorldState } from './engine/run-world-state.ts'
@@ -109,6 +110,7 @@ import {
   grantStateChangeApprover,
   permitted,
   projectReposMount,
+  readReposMount,
 } from './orchestration/execution-grants.ts'
 import { drainPendingOob, driveVerification, scheduleFinalReport } from './orchestration/execution-scheduling.ts'
 import { wakeExecution } from './orchestration/execution-wake.ts'
@@ -281,7 +283,7 @@ export class Execution {
     this.engine = options.engine ?? codingSwarmEngine
     this.wallClock = new RunWallClockBudgets({
       storage, approvedHostCount: run => approvedOriginsSet(run).size,
-      mountedRepoCount: projectId => this.projectReposMount(projectId).mountedRepos.length,
+      mountedRepoCount: projectId => mapResult(readReposMount(this, projectId), mount => mount.mountedRepos.length),
       event: (id, k, m, d) => this.safeEvent(id, k, m, d),
     }, options.maxDurationMs, options.requestedMaxDurationMs)
     if (options.turnTimeouts) this.turnTimeouts = { ...options.turnTimeouts }
@@ -340,7 +342,7 @@ export class Execution {
     })
     this.reconPlanner = new ExecReconPlanner({
       ...core, active: this.active, coordinator: this.coordinator,
-      buildGrant, projectReposMount: reposMount, completeWorker,
+      buildGrant, readReposMount: projectId => readReposMount(this, projectId), completeWorker,
       authorize: job => authorize(this, job),
       currentCoordinator: (runId, task) => currentCoordinator(this, runId, task),
       spawnRunTask: (runId, label, fn, opts) => this.spawnRunTask(runId, label, fn, opts),
@@ -585,7 +587,8 @@ export class Execution {
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
         const concurrency = {
           approvedHosts: () => approvedOriginsSet(run).size,
-          mountedRepos: () => this.projectReposMount(run.projectId).mountedRepos.length,
+          // A folder that cannot be read adds no work: the session says so and goes on without source.
+          mountedRepos: () => unwrapOr(readReposMount(this, run.projectId), { mountedRepos: [] }).mountedRepos.length,
           explicitOverride: this.workerConcurrencyOverride,
         }
         // ONE composition root per run (`RunGraph`) + ONE shared `RunSession`; the mode is only the `TurnSource`.

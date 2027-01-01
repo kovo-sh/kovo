@@ -17,7 +17,7 @@ import type {
   FuzzVerdict,
 } from './clean-twin-mutator.mts'
 import type { CorpusPin } from './clean-twin-corpus-seeds.mts'
-import { noiseSeedOf } from './clean-twin-noise-lane.mts'
+import { type CapturedSeed, noiseSeedOf } from './clean-twin-noise-lane.mts'
 import {
   describeObservation,
   jointVerdict,
@@ -140,15 +140,16 @@ export function persistedPins(pins: readonly CorpusPin[]): PersistedReport {
   const uncapturable: string[] = []
   const drift: PersistedDrift[] = []
   for (const pin of pins) {
-    let subject: FuzzSubject
+    let captured: CapturedSeed
     try {
-      subject = noiseSeedOf(pin.caseId, pin.pin).capture()
+      captured = noiseSeedOf(pin.caseId, pin.pin).capture()
     } catch (err) {
       uncapturable.push(`${pin.fixture}: ${err instanceof Error ? err.message : String(err)}`)
       continue
     }
     capsules++
-    const live = jointVerdict(observeCapsule(subject))
+    const { subject, causalProof } = captured
+    const live = jointVerdict(observeCapsule(subject, causalProof))
     const stored = observePersisted(subject)
     // Unless the capsule had no live verdict to begin with, one the store cannot replay raises like any other.
     if (live.kind !== 'none') judgedStore(stored, pin.fixture)

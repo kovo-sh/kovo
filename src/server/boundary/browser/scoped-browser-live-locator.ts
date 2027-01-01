@@ -201,7 +201,7 @@ export async function waitForAppResponse(
 
 /** Playwright `page.waitForRequest` over a live page: every request a matcher or the script sees is a scrubbed view. */
 export async function liveWaitForRequest(
-  page: Page,
+  page: Pick<Page, 'waitForRequest'>,
   matcher: LiveRequestMatcher,
   options: LiveTimeoutOptions | undefined,
   g: LivePageGuards,
@@ -297,8 +297,20 @@ function nativeOptions(o: LiveLocatorOptions | undefined): Parameters<Locator['f
   }
 }
 
+/** The locator factories of a Playwright page. */
+type PageLocators = Pick<
+  Page,
+  | 'locator'
+  | 'getByRole'
+  | 'getByText'
+  | 'getByLabel'
+  | 'getByPlaceholder'
+  | 'getByTestId'
+  | 'frameLocator'
+>
+
 function liveFactory(
-  target: Page | Locator | FrameLocator,
+  target: PageLocators | Locator | FrameLocator,
   g: LivePageGuards,
   click: LocatorClickDispatch,
 ): ScopedLiveLocatorFactory {
@@ -322,7 +334,7 @@ function liveFactory(
 
 /** The page's own locator factories (`page.locator(...)`, `page.getByRole(...)`, `page.frameLocator(...)`). */
 export function livePageLocators(
-  page: Page,
+  page: PageLocators,
   g: LivePageGuards,
   click: LocatorClickDispatch,
 ): ScopedLiveLocatorFactory {

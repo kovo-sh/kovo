@@ -3,16 +3,18 @@
  * acted on still owe a verdict, where a stored marker was shown, how much of each route file was read, and what no
  * request or anchor reached yet.
  * This is the one place these lists are rendered. Facts, never a reason to hold a `finish_scan` (Harness Law 3), so
- * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards. The two that grow
- * with an app's whole schema are stated by count and by the `route-coverage.json` field that holds every row.
+ * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards. The one that
+ * grows with an app's whole schema is stated by count and by the `route-coverage.json` field that holds every row.
  */
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { TracedSink } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
+import type { UnsentMutatingRow } from './method-sibling-frontier.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
+import { ownerCellsOf, siblingReadOwnerCells, type OpenWorkRow } from './open-work-rows.ts'
 import { rangesText } from './source-read-ranges.ts'
 import type { RouteFileRow, RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
 import {
@@ -104,7 +106,7 @@ const OPEN_WORK_SPELLING: Readonly<Record<RootOpenWorkKey, OpenWorkSpelling>> = 
   route_files: { kind: 'named' },
   unsent_mutating_ops: { kind: 'named' },
   unvisited_source_dirs: { kind: 'named' },
-  unsent_source_reads: { kind: 'counted', field: 'unsent_source_reads' },
+  unsent_source_reads: { kind: 'named' },
   unplaced_graphql_ops: { kind: 'counted', field: 'unplaced_graphql_operations' },
 }
 
@@ -124,14 +126,15 @@ const untestedAnonymousOf = ({ answeringPersonas }: OpenOperationRow): string =>
 
 /**
  * Every acted write, then every acted read, whoever was served it. A row is one operation with the served-id parameters it
- * was sent with, and shows all its claim classes still open (a verdict on one hides no other) and whether anyone signed
- * out has asked for it.
+ * was sent with, and shows all its claim classes still open (a verdict on one hides no other), whose objects the host saw
+ * served on its path (the cells `kovo-board open` prints) and whether anyone signed out has asked for it.
  */
 function unprovedServedClaimsOf(open: RouteLedgerTally['open']): NamedRows {
   const reads = openActedOf(open).filter(r => !isStateChangingMethod(r.method))
   const rows = namedOpenRowsOf([...openActedWritesOf(open), ...reads])
-  const factsOf = (r: OpenOperationRow): string =>
-    `(${r.outstandingProofFamilies.join(',')})${untestedAnonymousOf(r)}`
+  const factsOf = (r: OpenWorkRow): string =>
+    [`(${r.outstandingProofFamilies.join(',')})`, ...ownerCellsOf(r)].join(' ') +
+    untestedAnonymousOf(r)
   return new Map(opNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!)]))
 }
 
@@ -150,11 +153,14 @@ function readOf({ read }: RouteFileRow): string {
   return `${rangesText(read.ranges)}/${read.totalLines}`
 }
 
-/** Each unsent write, with the personas another operation on its path answered `2xx`. */
+/** Each unsent write, with who another operation on its path answered `2xx` and whose objects a read there served. */
 function unsentWritesOf(rows: RouteLedgerTally['siblings']['unsentMutating']): NamedRows {
-  const factsOf = (personas: readonly string[]): string =>
-    personas.length === 0 ? '' : `(sibling_2xx=${personas.join(',')})`
-  return new Map(unsentNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!.sibling2xxPersonas)]))
+  const factsOf = ({ sibling2xxPersonas: personas, siblingReadOwners }: UnsentMutatingRow) =>
+    [
+      ...(personas.length === 0 ? [] : [`(sibling_2xx=${personas.join(',')})`]),
+      ...siblingReadOwnerCells(siblingReadOwners),
+    ].join(' ')
+  return new Map(unsentNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!)]))
 }
 
 /** `unvisitedDirs`: `unvisitedSourceDirsOf` (`null`, no file in the checkout, names no directory). */

@@ -6,7 +6,9 @@
  *   - the job polls: the ONE sealed `kovo.settle` series (`RoundState.settleSeries`) whose every read the plant's persona
  *     sent strictly between the plant and the probe; or, when the script looped plain hops instead, the ONE read the
  *     plant's persona repeated between the export and the re-read ({@link repeatedReadsOf});
- *   - `exportTrigger`: the ONE non-read exchange the plant's persona sent strictly between the plant and those polls;
+ *   - `exportTrigger`: the ONE non-read exchange the plant's persona sent strictly between the plant and those polls; when
+ *     it sent none there, the export is a safe method (`GET /export`): the ONE exchange between its first read after the
+ *     plant and those polls ({@link safeExportsOf});
  *   - `sourceReadBefore`: the ONE safe read the plant's persona sent strictly between the plant and the export;
  *   - `sourceReadAfter`: the ONE exchange repeating that read's request strictly between the polls and the probe.
  * Any zero or several candidates is a typed gap (fail closed); the producer and the kernel judge everything else.
@@ -63,6 +65,24 @@ export function repeatedReadsOf(
   return groups.filter(g => g.length > 1)
 }
 
+/**
+ * The export candidates of a round whose owner sent no write after the plant: every exchange after the owner's first read
+ * (the source read) and before the job polls. `settledAt`: the first poll of the settle series; `null` when the script
+ * looped plain hops, whose ONE repeated read then dates the polls (none or several: no candidate).
+ */
+function safeExportsOf(
+  exchanges: readonly RecordedProveExchange[],
+  owned: readonly RecordedProveExchange[],
+  settledAt: number | null,
+  probeSeq: number,
+): readonly RecordedProveExchange[] {
+  const source = owned.toSorted((a, b) => a.seq - b.seq)[0]
+  if (source === undefined) return []
+  const jobs = settledAt === null ? repeatedReadsOf(exchanges, source, source.seq, probeSeq) : []
+  const firstPoll = settledAt ?? (jobs.length === 1 ? jobs[0]![0]!.seq : null)
+  return firstPoll === null ? [] : owned.filter(e => e.seq > source.seq && e.seq < firstPoll)
+}
+
 /** The derived arms of the round's single `kovo.prove({ setup, probe })` call (module doc). */
 export function ledgerArmsOf(state: LedgerSource): LedgerArms {
   const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
@@ -88,9 +108,14 @@ export function ledgerArmsOf(state: LedgerSource): LedgerArms {
   const [polls] = series
   if (series.length > 1) return { kind: 'gap', role: 'settleSeries', count: series.length }
   const seqs = polls?.exchangeIds.map(id => byId.get(id)!.seq)
-  // Without a settle series the ONE owner write between plant and probe is the export, and the re-read follows it.
+  // Without a settle series the ONE owner export between plant and probe is followed by the polls and the re-read.
   const first = seqs === undefined ? probe.seq : Math.min(...seqs)
-  const exports = owned(plant.seq, first).filter(e => !isReplaySafeReadMethod(e.method))
+  const sent = owned(plant.seq, first)
+  const writes = sent.filter(e => !isReplaySafeReadMethod(e.method))
+  const exports =
+    writes.length > 0
+      ? writes
+      : safeExportsOf(state.exchanges, sent, seqs === undefined ? null : first, probe.seq)
   const [exportTrigger] = exports
   if (exportTrigger === undefined || exports.length > 1)
     return { kind: 'gap', role: 'exportTrigger', count: exports.length }

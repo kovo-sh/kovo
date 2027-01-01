@@ -7,7 +7,8 @@
  * another. The VM snapshot path adds one event per captured template, per served clone, per clone that failed alone, and one when the
  * run falls back to cold Docker boots, each under its channel's own name.
  *
- * Each freeze of an installed lab adds one event with how long the lab stood still.
+ * Each freeze of an installed lab adds one event when the lab begins to stand still and one with how long it did, also when no copy
+ * comes of it, and one with what was copied.
  *
  * An installed lab that lost its private copies for the rest of the run adds one event with the same words as the next one.
  *
@@ -20,6 +21,7 @@ import {
   LAB_COPIES_LOST,
   LAB_COPIES_REFUSED,
 } from '../runtime/lab/lab-fork-adapter-installed.ts'
+import { LAB_STANDS_STILL, LAB_STOOD_STILL } from '../runtime/lab/lab-copy-standstill.ts'
 import {
   FORK_LAUNCH_SETTLED,
   type ForkLaunchSettled,
@@ -80,6 +82,8 @@ type LabCopiesFrozen = {
   readonly pausedMs: number
   readonly copiedBytes: number
 }
+type LabStandsStill = { readonly runId: string }
+type LabStoodStill = { readonly runId: string; readonly stoodMs: number | null }
 type SnapshotColdDockerOnly = { readonly runId: string; readonly detail: string }
 
 /** Record `runId`'s launches and VM snapshot steps until the answered function is called. */
@@ -143,6 +147,18 @@ export function recordRunForkLaunches(
       LAB_COPIES_FROZEN,
       'Installed lab frozen for its private copies.',
       ({ pausedMs, copiedBytes }) => ({ pausedMs, copiedBytes }),
+    ),
+    record<LabStandsStill>(
+      LAB_STANDS_STILL,
+      LAB_STANDS_STILL,
+      'The lab stands still while its data is copied.',
+      () => ({}),
+    ),
+    record<LabStoodStill>(
+      LAB_STOOD_STILL,
+      LAB_STOOD_STILL,
+      'The lab stood still while its data was copied.',
+      ({ stoodMs }) => ({ stoodMs }),
     ),
     record<OpaqueS0Frozen>(
       OPAQUE_S0_FROZEN,

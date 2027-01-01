@@ -7,8 +7,9 @@
  * Only a lossless, operation-bearing, target-origin exchange is committed; everything else is counted, never committed:
  *   - an exchange whose URL origin is not the round's target origin (the virtual cross-site origin `xs.origin` serving
  *     the page itself, a third party) stays out: the ledger is the target's wire;
- *   - a passive static sub-resource (Chromium's own resource type: image, stylesheet, font, media, script, manifest,
- *     text track) stays out, exactly as the Mode 1 page ledger keeps it out (`STATIC_RESOURCE_TYPES`);
+ *   - a static sub-resource (a bundle file, or an image / media file served as is) stays out, exactly as the Mode 1
+ *     page ledger keeps it out (`BrowserResourceSurface`); an image or media a route produced is
+ *     committed in an explore round only;
  *   - an unsealed CDP record, a truncated header plane or request entity, or a query with a repeated key (no
  *     single-value projection) stays out: the ledger never holds a guessed fact. An unread response entity (a redirect
  *     hop's, never delivered; an unreadable or over-ceiling body) is committed body-less under the ledger's one
@@ -30,7 +31,10 @@
  */
 import type { CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
-import { isStaticResourceType } from '../../boundary/browser/wire-tap-resource-types.ts'
+import {
+  answeredSurfaceOf,
+  carriesOperation,
+} from '../../boundary/browser/wire-tap-resource-types.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
 import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
@@ -58,6 +62,7 @@ const ENROLLED_PAGES = new WeakSet<CrossSitePageRecord>()
 type EnrolSkip =
   | 'foreign_origin'
   | 'static_resource'
+  | 'proof_media'
   | 'unsealed'
   | 'truncated_plane'
   | 'repeated_query_key'
@@ -93,10 +98,17 @@ type Enrolable =
       readonly responseText: string | null
     }
 
-function enrolableOf(ex: CrossSiteWireExchange, targetOrigin: string): Enrolable {
+function enrolableOf(
+  ex: CrossSiteWireExchange,
+  targetOrigin: string,
+  isExplore: boolean,
+): Enrolable {
   const url = URL.parse(ex.url)
   if (url === null || url.origin !== targetOrigin) return { kind: 'skip', why: 'foreign_origin' }
-  if (isStaticResourceType(ex.resourceType)) return { kind: 'skip', why: 'static_resource' }
+  const answered = ex.responseHeaders.kind === 'lossless' ? ex.responseHeaders.lines : []
+  const surface = answeredSurfaceOf(ex.resourceType, url, foldedLinesOf(answered))
+  if (!carriesOperation(surface)) return { kind: 'skip', why: 'static_resource' }
+  if (surface.kind === 'dynamic_media' && !isExplore) return { kind: 'skip', why: 'proof_media' }
   if (!ex.sealed) return { kind: 'skip', why: 'unsealed' }
   const [reqH, reqE, resH, resE] = [
     ex.requestHeaders,
@@ -141,7 +153,7 @@ export async function enrolCrossSitePageExchanges(
     if (log.kind !== 'lossless') core.onCounter?.(`${WIRE_LOG_GAP}.${log.kind}`)
     for (const { exchange } of log.exchanges) {
       if (exchange.sealed) core.onCounter?.(HOP_SEALED)
-      const e = enrolableOf(exchange, page.targetOrigin)
+      const e = enrolableOf(exchange, page.targetOrigin, state.explore)
       if (e.kind === 'skip') {
         core.onCounter?.(`${SKIPPED}.${e.why}`)
         continue

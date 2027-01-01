@@ -22,7 +22,7 @@ Cron `0 6 * * *` (or on demand); every heavy step is delegated, read-only by def
    Every check prints structured JSON classified `green` or `red` (drift = red); 0 samples is `NO_DATA`, never green ([A2](playbooks.md#a2-health-thresholds-all-must-hold-for-green)).
    - **ALL of A–G green → silent.** Append the 6-line retro log to `~/.config/kovo/priorities.md` ([A3](playbooks.md#a3-green-night-all-of-ag-green-silent)) and post nothing to chat.
    - **Any red → ONE morning card + fixes:** fold every red playbook into one `<pino-action>` card (A4 step 3) and dispatch its playbook fix path (or mark `queued behind P0` when busy); red playbooks join one 06:00 deep fan-out batch.
-3. **Golden-arch drift scorecard (`$0`):** run `node scripts/golden-arch-scorecard.mts [--json] [--dry-run]` to track week-over-week tenet 1–8 drift (tenet 9 is reviewed per diff, never scored) ([`AGENTS.md`](../../../AGENTS.md#golden-architecture)); the scorecard files one deduped `coord-backlog` row per regressing tenet.
+3. **Golden-arch drift scorecard (`$0`):** run `node scripts/golden-arch-scorecard.mts [--json] [--dry-run]` to track week-over-week tenet 1–8 drift (tenet 9 is reviewed per diff, never scored) ([`AGENTS.md`](../../../AGENTS.md#golden-architecture)); the scorecard files one deduped p2 `coord-backlog` row per regressing tenet; p2 rows do not start by themselves.
 
 ## Playbook Index (full scripts & lens contracts in [`playbooks.md`](playbooks.md))
 

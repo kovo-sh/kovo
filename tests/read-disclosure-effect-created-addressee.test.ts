@@ -148,7 +148,7 @@ test('@kernel a constant member of every body names nobody only when the refused
 test('@kernel TP twin: benign envelope noise on every served body keeps the confirming rounds', () => {
   for (const seed of kisSeedsOf([corpus, spelled]).filter(s => s.side === 'tp'))
     for (const m of CLEAN_TWIN_MUTATORS_NOISE) {
-      const r = m.mutate(seed.capture())
+      const r = m.mutate(seed.capture().subject)
       assert.ok(r.applied, `${m.name} applies to ${seed.id}`)
       assert.equal(evaluateFuzzSubject(r.mutated).confirmed, true, `${m.name} ${seed.id}`)
     }
@@ -182,7 +182,7 @@ test('@kernel every Family BM variant applies to the confirming rounds and rejec
   assert.ok(seeds.length > 0)
   for (const seed of seeds)
     for (const m of family) {
-      const subject = seed.capture()
+      const { subject } = seed.capture()
       assert.equal(evaluateFuzzSubject(subject).confirmed, true, seed.id)
       const r = m.mutate(subject)
       assert.ok(r.applied, `${m.variant} applies to ${seed.id}`)

@@ -16,7 +16,7 @@ import type { RoundState } from './prove-round-state.ts'
 
 const OTHER_VIEW: StoredSinkView = Object.freeze({ kind: 'credentialed_or_unattested' })
 
-/** Who opened the sealed round's judged view, read off its ledger: `bare` only beside a write a persona's credential rode. */
+/** Who opened the sealed round's judged view, read off its ledger, and whether a persona's credential rode the write. */
 export function storedSinkViewOf(sealed: SealedBrowserExecRound): StoredSinkView {
   if (sealed.kind !== 'armed' || sealed.request.delivery !== 'authorized_stored_write')
     return OTHER_VIEW
@@ -33,8 +33,11 @@ export function storedSinkViewOf(sealed: SealedBrowserExecRound): StoredSinkView
   if (viewer === null || canonicalPersonaId(viewer) === ANONYMOUS_PERSONA) return OTHER_VIEW
   if (!attestedBare(custodyOf(probe)) || !URL.canParse(twinUrl) || probeUrl === undefined)
     return OTHER_VIEW
-  if (custodyOf(write)?.hostPersonaBinding.kind !== 'persona') return OTHER_VIEW
-  return { kind: 'bare', probeUrl, twinUrl }
+  const binding = custodyOf(write)?.hostPersonaBinding.kind
+  if (binding === 'persona') return { kind: 'bare', probeUrl, twinUrl }
+  return binding === 'unbound'
+    ? { kind: 'bare_beside_unbound_write', probeUrl, twinUrl }
+    : OTHER_VIEW
 }
 
 /** `view` as `persona` sees it: its own pre-write render of the clean page, and the written page opened now. */

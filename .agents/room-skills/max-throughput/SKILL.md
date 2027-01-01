@@ -27,7 +27,7 @@ Follow the canonical 4-rung ladder in [`.agents/rules/test-ladder.md`](../../rul
 
 ## 3. Continuous Backlog Drainer
 
-- **Standing policy (locked):** feed continuously through the coord backlog: `node scripts/coord-backlog.mts add` queues work, and the drainer daemon (`scripts/coord-backlog-drainer.mts --daemon`, user unit `kovo-coord-backlog-drainer`) dispatches it as live pool headroom allows; no wave barriers ([`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md#sprint-velocity-defaults) item 5); queue checks and the 4 standing velocity primitives: [`reference.md` §2](reference.md#2-the-4-standing-velocity-primitives).
+- **Standing policy (locked):** feed continuously through the coord backlog: `node scripts/coord-backlog.mts add` queues work, and the drainer daemon (`scripts/coord-backlog-drainer.mts --daemon`, user unit `kovo-coord-backlog-drainer`) dispatches its `p0` and `p1` rows as live pool headroom allows ([which rows start by themselves](../room-manager/rules/cross-room-handoffs.md)); no wave barriers ([`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md#sprint-velocity-defaults) item 5); queue checks and the 4 standing velocity primitives: [`reference.md` §2](reference.md#2-the-4-standing-velocity-primitives).
 
 ## 4. Autonomous Opus bug-hunt & `kovo.sqlite` forensics factory
 

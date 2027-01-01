@@ -149,6 +149,7 @@ describe('raw Law-3 live worker facts', () => {
                 ? [
                     {
                       relation: 'foreign_canary' as const,
+                      carrier: 'body' as const,
                       source: 'round_mint' as const,
                       persona: 'bob',
                       offset: 0,

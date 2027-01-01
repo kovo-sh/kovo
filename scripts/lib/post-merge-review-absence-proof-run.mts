@@ -1,6 +1,7 @@
 /**
- * Runs the test files of an absence proof on one commit, in a fresh checkout on a pool machine
- * (post-job-remote-offload.mts, `pool-scheduler.mjs remote-exec`), and reads what each single test did.
+ * Runs test files on one commit, in a fresh checkout on a pool machine (post-job-remote-offload.mts,
+ * `pool-scheduler.mjs remote-exec`), and reads what each single test did: for an absence proof, and for a review that
+ * proves its bugs (prove-review.mts).
  *
  * Each file runs in its own `node --test`, so a test belongs to the file this host asked for. The reporter travels in
  * the command: the commit can be older than this module.
@@ -99,13 +100,13 @@ function readRun(stdout: string, files: readonly string[]): TreeRun {
   return { tests, broken }
 }
 
-const LABEL = 'absence-proof'
 /** Test files as the landing checks run them (pool-test.mts). */
 const JOB_KIND = 'merge-train-check'
 
-/** Tests on a pool machine; a full pool is waited out, and a run without an answer is no proof. */
+/** Tests on a pool machine, in a job called `label`; a full pool is waited out, and a run without an answer is no proof. */
 export function poolTests(
   root: string,
+  label: string,
   env: NodeJS.ProcessEnv,
   say: (line: string) => void,
   scheduler: SchedulerSpawn = spawnPoolScheduler,
@@ -115,7 +116,7 @@ export function poolTests(
   return (commit, files) => {
     const argv = framedRemoteArgv(testCommand(files))
     const wait = {
-      label: LABEL,
+      label,
       cwd: root,
       env,
       jobKind: JOB_KIND,
@@ -125,7 +126,7 @@ export function poolTests(
     }
     const out = offloadWithCapacityWait(wait, held =>
       runOnPoolNodeAtRef({
-        ...{ label: LABEL, cwd: root, baseRef: commit, argv, writes: [], jobKind: JOB_KIND },
+        ...{ label, cwd: root, baseRef: commit, argv, writes: [], jobKind: JOB_KIND },
         ...{ requiredCap: null, wait: held, jobId, timeoutMs: PRE_ENQUEUE_REMOTE_TIMEOUT_MS },
         // The routing line names the job, not the whole command.
         ...{ env, scheduler, say: line => say(line.replace(/ cmd=".*" reason=/, ' reason=')) },
@@ -135,7 +136,7 @@ export function poolTests(
       throw new NoAbsenceProofError(
         `the tests did not run: ${out.where === 'unplaced' ? out.reason : 'no pool machine'}`,
       )
-    const run = unframe(out.result, LABEL)
+    const run = unframe(out.result, label)
     if (run.status !== 0)
       throw new NoAbsenceProofError(
         `the tests did not run on ${out.node} (exit ${run.status ?? 'none'}): ${run.stderr.trim().split('\n').slice(-3).join(' | ')}`,

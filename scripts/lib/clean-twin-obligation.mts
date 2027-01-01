@@ -185,18 +185,24 @@ function replayOf(
     : refusal(stage, v.rejectedBy ?? 'unknown')
 }
 
+/** What `kernel.evaluateCausalProof` answered for `snapshot`'s request, as its observation. */
+export const causalProofObservation = (
+  r: ReturnType<typeof kernel.evaluateCausalProof>,
+  snapshot: KernelInputSnapshotV1,
+): Observation =>
+  r.ok
+    ? { kind: 'confirmed', citations: citationsOf(snapshot) }
+    : refusal('evaluateCausalProof', r.rejectCode)
+
 /** `kernel.evaluateCausalProof` on a causal capsule's exact request. */
 export function observeCausalProof(subject: FuzzSubject): Observation {
   const snapshot = snapshotOf(subject)
   if (snapshot === null) return NOT_KIS
   const { causal } = snapshot
   if (causal === undefined) return { kind: 'unsupported', reason: 'not_a_causal_capsule' }
-  return observe('evaluateCausalProof', () => {
-    const r = kernel.evaluateCausalProof(causal)
-    return r.ok
-      ? { kind: 'confirmed', citations: citationsOf(snapshot) }
-      : refusal('evaluateCausalProof', r.rejectCode)
-  })
+  return observe('evaluateCausalProof', () =>
+    causalProofObservation(kernel.evaluateCausalProof(causal), snapshot),
+  )
 }
 
 /** `evaluateSnapshot` on the capsule as captured. */
@@ -238,11 +244,17 @@ export function observePersisted(subject: FuzzSubject): Observation {
   })
 }
 
-/** What each in-memory kernel entrypoint does with a capsule: a causal one is judged by both. */
-export const observeCapsule = (subject: FuzzSubject): readonly Observation[] =>
+/**
+ * What each in-memory kernel entrypoint does with a capsule: a causal one is judged by both. `causalProof` is the first
+ * one's answer when the capture of this very capsule already asked for it (the kernel is pure); a mutant has none.
+ */
+export const observeCapsule = (
+  subject: FuzzSubject,
+  causalProof: Observation | null = null,
+): readonly Observation[] =>
   snapshotOf(subject)?.causal === undefined
     ? [observeSnapshot(subject)]
-    : [observeCausalProof(subject), observeSnapshot(subject)]
+    : [causalProof ?? observeCausalProof(subject), observeSnapshot(subject)]
 
 /** One observation as a `must_reject` verdict; an entrypoint that reached none raises, never credited as a rejection. */
 export function verdictOf(o: Observation): FuzzVerdict {

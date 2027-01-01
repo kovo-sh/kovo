@@ -13,6 +13,7 @@ import type {
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { OpenOperationRow } from './unproved-operations.ts'
+import type { OpenWorkRow } from './open-work-rows.ts'
 import type { TracedSink } from './board-frontier.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import type {
@@ -141,8 +142,8 @@ export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
 
 /** Raw surface counts (the footer's `siblings`, `open_work`, and `route_ledger` through `unanchored_sibling_files`) and the route files. */
 export interface RouteLedgerTally {
-  /** Every operation with a proof family still open (`openOperationsOf`). */
-  readonly open: readonly OpenOperationRow[]
+  /** Every operation with a proof family still open, beside its path's others (`openWorkRowsOf`). */
+  readonly open: readonly OpenWorkRow[]
   /** Distinct operations something named. */
   readonly discovered: number
   /** Distinct operations a request reached. */
