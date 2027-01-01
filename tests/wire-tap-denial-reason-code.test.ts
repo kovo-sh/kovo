@@ -304,28 +304,37 @@ describe('a declared request body is empty only when Chromium says so', () => {
     })()
   </script>`
 
-  test('empty typed writes reach the app as the persona; an unreadable upload is refused (0 FP)', async t => {
-    const app = await loopbackLivePages(t, (hit, res) => {
-      if (hit.path === '/')
-        return void res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE)
-      res.writeHead(hit.cookie.includes(VAULT_COOKIE) ? 204 : 401).end()
+  // A delete may destroy seeded state, so the shared lab refuses it; a round on its own lab copy sends it.
+  for (const [custody, deleted] of [
+    ['isolated_prove', '204'],
+    ['shared_explore', 'refused'],
+  ] as const)
+    test(`${custody}: empty typed writes reach the app as the persona; an unreadable upload is refused (0 FP)`, async t => {
+      const app = await loopbackLivePages(t, (hit, res) => {
+        if (hit.path === '/')
+          return void res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE)
+        res.writeHead(hit.cookie.includes(VAULT_COOKIE) ? 204 : 401).end()
+      })
+      if (app === null) return
+      const live = await app.open({ jar: 'lease' }, custody)
+      try {
+        await live.goto(app.origin)
+        await live.locator('body[data-done]').waitFor()
+        assert.equal(
+          await live.locator('#out').textContent(),
+          `204,204,204,${deleted},204,204,204,refused`,
+        )
+      } finally {
+        await live.close()
+      }
+      assert.deepEqual(
+        app.hits.slice(1).map(h => `${h.method} ${h.path} ${h.body}`.trim()),
+        [
+          ...['POST /empty', 'PUT /empty', 'PATCH /empty'],
+          ...(deleted === '204' ? ['DELETE /empty'] : []),
+          ...['POST /empty', 'POST /empty', 'POST /text {"a":1}'],
+        ],
+        'a refused write never reaches the app, not even body-less',
+      )
     })
-    if (app === null) return
-    const live = await app.open()
-    try {
-      await live.goto(app.origin)
-      await live.locator('body[data-done]').waitFor()
-      assert.equal(await live.locator('#out').textContent(), '204,204,204,204,204,204,204,refused')
-    } finally {
-      await live.close()
-    }
-    assert.deepEqual(
-      app.hits.slice(1).map(h => `${h.method} ${h.path} ${h.body}`.trim()),
-      [
-        ...['POST /empty', 'PUT /empty', 'PATCH /empty', 'DELETE /empty'],
-        ...['POST /empty', 'POST /empty', 'POST /text {"a":1}'],
-      ],
-      'the unreadable upload never reaches the app, not even body-less',
-    )
-  })
 })

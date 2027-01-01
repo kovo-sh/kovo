@@ -31,6 +31,7 @@ import {
   findContainer,
   findProductionCallers,
 } from './deliverable-production-caller.mts'
+import { exitCommandExecutable, exitCommandOutputReport } from './exit-command-report.mts'
 import { liveLlmEvalWhy } from './live-llm-eval-fence.mts'
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './pre-enqueue-remote-budget.mts'
 import { assertNever } from './merge-infra-verdict.mts'
@@ -572,8 +573,8 @@ function describeExitCommand(rule: ExitCommandRule): string {
 }
 
 /**
- * The default runner: `spawnSync` without a shell in `<repo>/<cwd>`, bounded by `deliverableTimeoutMs` (a timeout is
- * SIGKILL + a failed rule naming it); fails closed on any doubt.
+ * The default runner: `spawnSync` without a shell in `<repo>/<cwd>` (a bare `node` is this process's own node binary),
+ * bounded by `deliverableTimeoutMs` (a timeout is SIGKILL + a failed rule naming it); fails closed on any doubt.
  */
 export const localCommandRunner: ExitCommandRunner = (rule, repo) => {
   const fail = (code: DeliverableFailureCode, detail: string): DeliverableFailure => ({
@@ -587,7 +588,7 @@ export const localCommandRunner: ExitCommandRunner = (rule, repo) => {
   if (!existsSync(cwd) || !statSync(cwd).isDirectory())
     return notRuled('DELIVERABLE_ANCHOR_MISSING', `cwd ${rule.cwd} is not a directory`)
   const timeoutMs = deliverableTimeoutMs(process.env)
-  const r = spawnSync(rule.cmd[0], rule.cmd.slice(1), {
+  const r = spawnSync(exitCommandExecutable(rule.cmd[0]), rule.cmd.slice(1), {
     cwd,
     shell: false,
     encoding: 'utf8',
@@ -596,7 +597,6 @@ export const localCommandRunner: ExitCommandRunner = (rule, repo) => {
     timeout: timeoutMs,
     killSignal: 'SIGKILL',
   })
-  const tail = (s: string | null) => (s ?? '').trim().split('\n').slice(-3).join(' | ')
   if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
     return notRuled('DELIVERABLE_EXIT_COMMAND_FAILED', `timed out after ${timeoutMs}ms (killed)`)
   if (r.error)
@@ -606,7 +606,8 @@ export const localCommandRunner: ExitCommandRunner = (rule, repo) => {
     const ruled = r.status !== null && r.status < POSIX_NOT_RUN_EXIT
     return (ruled ? fail : notRuled)(
       'DELIVERABLE_EXIT_COMMAND_FAILED',
-      `exit ${r.status} (want ${rule.expectExit}); stderr: ${tail(r.stderr) || '-'}; stdout: ${tail(r.stdout) || '-'}`,
+      `exit ${r.status} (want ${rule.expectExit}); stderr: ${exitCommandOutputReport(r.stderr)}; ` +
+        `stdout: ${exitCommandOutputReport(r.stdout)}`,
     )
   }
   const bad = stdoutProblem(rule.stdout, r.stdout ?? '')
