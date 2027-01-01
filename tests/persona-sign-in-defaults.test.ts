@@ -99,7 +99,6 @@ test('persona test reports credentials the sign-in refused as rejected, with the
     requestId: randomUUID(),
     name: 'Rejected',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -156,7 +155,6 @@ test('persona test reports a throttled sign-in and a throttled page as rate_limi
     requestId: randomUUID(),
     name: 'Throttled',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const check = async (handle: string, adapter: 'json' | 'imported') => {
     const { id: personaId } = createProjectPersona(storage, {
@@ -200,7 +198,6 @@ test('a header persona is checked on its stored verify path; one user behind two
     requestId: randomUUID(),
     name: 'Header accounts',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const base = {
@@ -253,7 +250,6 @@ test('persona test opens the verify path saved with the persona; --verify-path a
     requestId: randomUUID(),
     name: 'Verify path',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   const issued: string[] = []
   const add = (handle: string, saved: { verifyPath?: string; verifyOrigin?: string }) => {

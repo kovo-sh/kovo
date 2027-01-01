@@ -333,7 +333,6 @@ test('token accounts are confirmed by distinct user ids, also when the API wraps
     requestId: randomUUID(),
     name: 'Tokens',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const users = { 'token-ada-1': 1, 'token-ada-2': 1, 'token-bob-1': 2 }
   const broker = new RequestBroker({

@@ -245,7 +245,6 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'CF-11', seeds: [live.origin] },
-    environment: 'local-lab',
   })
   const personaIds = HANDLES.map(
     handle =>
@@ -260,7 +259,7 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
       }).id,
   )
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'fork sessions', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'fork sessions' },
     ...{ capabilityTier: 3, approvedPersonaIds: personaIds, budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 1_000, workerConcurrency: 1, workerMaxTurns: 1 },
   })

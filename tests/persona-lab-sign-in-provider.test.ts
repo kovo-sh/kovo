@@ -145,7 +145,7 @@ async function kovoServer(): Promise<{ url: string; calls: string[]; close: () =
 
 function labProject(name: string, environment: 'local-lab' | 'public' = 'local-lab'): string {
   const seed = environment === 'local-lab' ? LAB_ORIGIN : 'https://app-a.example'
-  return store().createProject({ requestId: randomUUID(), name, seeds: [seed], environment }).id
+  return store().createProject({ requestId: randomUUID(), name, seeds: [seed] }).id
 }
 
 /** A repo whose lab runs Clerk in test mode on a development app Kovo created, booted into `projectId`. */

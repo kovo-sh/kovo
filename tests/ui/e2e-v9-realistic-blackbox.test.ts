@@ -476,21 +476,19 @@ test(
     )
 
     const approvedOrigins = [app, waf, tarpit, api]
-    // Supervised mode (tier 3 + auto_review) under an operator-locked read-only production contract: the
-    // broker (not the model, not the test) must refuse the mutating POST. A bare local-lab run would default to
-    // `ephemeral_lab`, which admits lab mutations by design.
+    // A Tier 2 run changes no state: the broker (not the model, not the test) must refuse the mutating POST, which a
+    // Tier 3 run of a lab admits by design.
     const setup = await setupApprovedRun(storage, {
       environment: 'local-lab',
       seeds: approvedOrigins,
-      tier: 3,
+      tier: 2,
       budgetUsd: 5,
       budgetRequests: 400,
     })
     const runId = setup.runId
-    storage.setEnvironmentMode(storage.run(runId), 'prod_readonly')
     const before = storage.run(runId)
     assert.equal(before.approvalPolicy, 'auto_review')
-    assert.equal(before.capabilityTier, 3)
+    assert.equal(before.capabilityTier, 2)
     assert.equal(before.approvedPersonaIds.length, 0, 'black-box: 0 personas')
     assert.equal(
       storage.listProjectSpecsFull(before.projectId).length,

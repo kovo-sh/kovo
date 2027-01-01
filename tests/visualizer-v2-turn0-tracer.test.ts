@@ -34,7 +34,6 @@ function runWithPersonas(t: TestContext) {
     requestId: randomUUID(),
     name: 'app-a',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const base = { projectId, roleLabel: 'Member', originAllowlist: [ORIGIN], canaryMarkers: [] }
   const login = (handle: string) =>
@@ -66,7 +65,6 @@ function runWithPersonas(t: TestContext) {
     requestId: randomUUID(),
     projectId,
     goal: 'timeline',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: personaIds,
     budgetUsd: 5,

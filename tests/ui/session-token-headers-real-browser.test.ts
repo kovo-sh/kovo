@@ -121,7 +121,6 @@ test('a persona of an app that reads only its own token headers tests ok, twice,
     requestId: randomUUID(),
     name: 'Token headers',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     requestId: randomUUID(),

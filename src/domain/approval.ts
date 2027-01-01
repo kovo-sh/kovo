@@ -285,7 +285,7 @@ function decodedPathname(pathAndQuery: string): string | null {
 }
 
 /**
- * Browser-safe normalization mirroring `normalizeApprovalPathPattern(..., { source: 'card_path' })`:
+ * Browser-safe normalization of a request path to its route:
  * collapses concrete ID segments to `*`, escapes worker `*`/`**` segments to `%2a`/`%2a%2a`, and
  * lowercases literal segments so Queue deduping and blast-radius previews match server leases 1:1.
  */

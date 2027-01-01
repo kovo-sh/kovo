@@ -157,15 +157,18 @@ function world(f: F, s: Scenario) {
 
 test('a lost lab record reuses the oldest local-lab project seeded with the origin; never a public one', async t => {
   const f = fixture(t)
-  const seeded = (id: string, createdAt: number, environment = 'local-lab') => ({
+  const seeded = (id: string, createdAt: number, ...others: string[]) => ({
     id,
     createdAt,
-    environment,
-    seeds: [f.origin('web', 3000)],
+    seeds: [f.origin('web', 3000), ...others],
   })
   const reuse = world(f, {
     model: model(f, { web: web(f) }),
-    projects: [seeded('dup-later', 20), seeded('public-one', 1, 'public'), seeded('first', 10)],
+    projects: [
+      seeded('dup-later', 20),
+      seeded('public-one', 1, 'https://app-a.example'),
+      seeded('first', 10),
+    ],
   })
   const ready = await reuse.boot()
   assert.equal(ready.kind, 'ready')

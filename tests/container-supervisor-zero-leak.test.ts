@@ -183,7 +183,6 @@ function storeWithRun(t: TestContext): { store: Store; runId: string } {
   const project = store.createProject({
     requestId: randomUUID(),
     name: `zero-leak ${randomUUID().slice(0, 6)}`,
-    environment: 'public',
     seeds: ['https://lab.zero-leak.example'],
   })
   const run = store.createRun(

@@ -141,7 +141,6 @@ function lab(
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Token headers', seeds: origins },
-    environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },

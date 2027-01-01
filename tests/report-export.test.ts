@@ -49,13 +49,11 @@ function makeRun(storage: Store) {
     requestId: randomUUID(),
     name: 'Export contracts',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   const created = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Composite export contracts',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 50,
@@ -546,7 +544,6 @@ async function verifySignIn(
     requestId: randomUUID(),
     name: 'Sign-in',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),

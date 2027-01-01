@@ -329,7 +329,6 @@ function openStore(t: TestContext) {
     requestId: randomUUID(),
     name: 'NK4',
     seeds: [APP, API],
-    environment: 'public',
   })
   return { storage, projectId }
 }

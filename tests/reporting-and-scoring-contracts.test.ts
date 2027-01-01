@@ -790,10 +790,10 @@ describe('structural dedupe key', () => {
       t.after(() => storage.close())
 
       const { id: projectId } = storage.createProject({
-        requestId: randomUUID(), name: 'dedupe', seeds: [origin], environment: 'public',
+        requestId: randomUUID(), name: 'dedupe', seeds: [origin], 
       })
       const { id: runId } = storage.createRun({
-        requestId: randomUUID(), projectId, goal: 'dedupe', sourceMode: 'public',
+        requestId: randomUUID(), projectId, goal: 'dedupe', 
         capabilityTier: 2, budgetUsd: 1, budgetRequests: 10, maxRpsPerOrigin: 10, workerConcurrency: 1, workerMaxTurns: 5,
       })
       storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })

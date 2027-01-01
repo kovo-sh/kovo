@@ -69,7 +69,7 @@ function fixture(t: TestContext, options: { status?: string; secondRun?: boolean
   const data = join(source, 'data')
   const store = new Store(data)
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const persona = createProjectPersona(store, {
     ...{ requestId: randomUUID(), projectId, handle: 'owner_a', roleLabel: 'Owner' },
@@ -77,7 +77,7 @@ function fixture(t: TestContext, options: { status?: string; secondRun?: boolean
   })
   const createRun = () =>
     store.createRun({
-      ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+      ...{ requestId: randomUUID(), projectId, goal: 'Check app-a' },
       ...{ capabilityTier: 2, approvedPersonaIds: [persona.id], budgetUsd: 1, budgetRequests: 0 },
       ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
     }).id

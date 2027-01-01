@@ -150,7 +150,6 @@ async function createStoreWithApprovedRun() {
   const project = store.createProject(newProject.parse({
     name: 'Workflow Terminal Guard Project',
     seeds: ['https://app.workflow-test.example'],
-    environment: 'public',
     requestId: randomUUID(),
   }))
   const created = store.createRun(newRun.parse({

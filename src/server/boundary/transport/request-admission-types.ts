@@ -3,7 +3,7 @@
  */
 import type { ApprovalPolicy, CapabilityTier } from '../../../domain.ts'
 import type { AuthMutation } from '../../../replay-spec.ts'
-import type { EnvironmentMode, ScopeSurface } from '../../core/scope/policy.ts'
+import type { ScopePolicy, ScopeSurface } from '../../core/scope/policy.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { AdmissionGrant } from './request-admission.ts'
@@ -32,7 +32,6 @@ export type AdmissionReasonCode =
   | 'allowed_read_only'
   | 'allowed_graphql_readonly'
   | 'allowed_environment_contract'
-  | 'allowed_approval_lease'
   | 'allowed_sandbox_allowlist'
   | 'allowed_state_change_approved'
   | 'allowed_local_lab'
@@ -246,7 +245,7 @@ export interface GrantApprovalDegradation {
 
 export interface GrantApprovalContext {
   effectivePolicy: ApprovalPolicy | undefined
-  liveEnvironmentMode: EnvironmentMode | undefined
+  liveEnvironmentMode: ScopePolicy['mode'] | undefined
   explicitEnvironmentMode: boolean
   degradation?: GrantApprovalDegradation
 }

@@ -1,7 +1,6 @@
 /**
  * `ProjectsRepository` layer: bulk inventory scope/removal.
  */
-import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, type SQL } from 'drizzle-orm'
 import * as tables from './schema.ts'
 import { ProjectsRepositoryAssets } from './store-projects-assets.ts'
@@ -38,7 +37,6 @@ export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAsse
     requestId: string
     projectId: string
     assetIds: string[]
-    includeSubdomains?: boolean
     approveInDefaultScope?: boolean
   }) {
     return this.session.operate(input, () => {
@@ -51,29 +49,6 @@ export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAsse
           updatedIds: [] as string[],
           ignoredIds,
           defaultScope: [...project.defaultScope],
-        }
-      }
-
-      if (input.includeSubdomains !== undefined) {
-        const nextFlag = Boolean(input.includeSubdomains)
-        const idsToEnable =
-          nextFlag && project.environment === 'public'
-            ? matched.filter(a => !a.thirdParty).map(a => a.id)
-            : []
-        const idsToDisable = nextFlag
-          ? matched.filter(a => a.thirdParty || project.environment !== 'public').map(a => a.id)
-          : matched.map(a => a.id)
-        for (const [includeSubdomains, ids] of [
-          [true, idsToEnable],
-          [false, idsToDisable],
-        ] as const) {
-          for (const where of this.assetIdBatches(project.id, ids)) {
-            this.session.db
-              .update(tables.projectAssets)
-              .set({ includeSubdomains })
-              .where(where)
-              .run()
-          }
         }
       }
 
@@ -107,9 +82,6 @@ export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAsse
           ignoredCount: ignoredIds.length,
           ...(input.approveInDefaultScope !== undefined
             ? { approveInDefaultScope: input.approveInDefaultScope }
-            : {}),
-          ...(input.includeSubdomains !== undefined
-            ? { includeSubdomains: input.includeSubdomains }
             : {}),
         },
       )

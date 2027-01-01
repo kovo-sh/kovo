@@ -156,7 +156,7 @@ describe("the lab's public keys", () => {
     await assert.rejects(register(projectId, 'http://app-b-supabase:8000'), /own origins/)
     const seeds = ['https://app-a.example']
     const live = store().createProject({
-      ...{ requestId: randomUUID(), name: 'live', seeds, environment: 'public' },
+      ...{ requestId: randomUUID(), name: 'live', seeds },
     })
     await assert.rejects(register(live.id, GATEWAY), /Only a local-lab project/)
   })

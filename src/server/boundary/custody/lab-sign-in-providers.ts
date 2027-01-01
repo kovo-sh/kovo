@@ -15,6 +15,7 @@
  * - Listed hosts: the outside hosts the lab file names (`externalServices`), which every boot registers with the lab's
  *   routes. They are asset origins too, under the narrower rule of `sign-in-listed-hosts.ts`.
  */
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import type {
   LabGateway,
   LabPublicHeader,
@@ -149,7 +150,7 @@ export function registerLabSignInProvider(
 ): { id: string; origin: string } {
   return storage.operate(input, () => {
     const project = storage.project(input.projectId)
-    if (project.environment !== 'local-lab') {
+    if (!isLabProject(project)) {
       throw new Error(
         'Only a local-lab project (the project kovo lab boot registers) has lab sign-in providers.',
       )
@@ -226,7 +227,7 @@ export function withAdmittedSignInOrigins<
   config: Config,
   requested: readonly string[] | undefined,
 ): Config {
-  if (isMailSignIn(config.signInVia) && storage.project(projectId).environment !== 'local-lab')
+  if (isMailSignIn(config.signInVia) && !isLabProject(storage.project(projectId)))
     throw new Error(
       'Only an account of a lab Kovo booted can sign in by a mailed link or code: Kovo reads that mail from the ' +
         "lab's own catcher, never from a real mailbox.",
@@ -252,7 +253,7 @@ export function personaSignIn(
   config: PersonaLoginConfig,
   email: string,
 ): PersonaSignIn {
-  if (storage.project(projectId).environment !== 'local-lab') return NO_PERSONA_SIGN_IN
+  if (!isLabProject(storage.project(projectId))) return NO_PERSONA_SIGN_IN
   const wanted = new Set(config.idpOrigins ?? [])
   const providers = storage.boundaryRows
     .projectLabSignInProviders(projectId)

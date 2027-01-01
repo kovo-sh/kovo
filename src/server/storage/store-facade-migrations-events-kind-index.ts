@@ -1,6 +1,6 @@
 /**
- * Migration v18: an index for reading the events of one kind in a run. Without it `hasExplicitEnvironmentMode`, asked on
- * every request a run sends, read every event of the run.
+ * Migration v18: an index for reading the events of one kind in a run. Without it a lookup of
+ * one kind (`eventsOfKinds`) reads every event of the run.
  */
 import type { MigrationStep } from './store-session.ts'
 

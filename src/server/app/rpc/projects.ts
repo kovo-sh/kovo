@@ -1,6 +1,6 @@
 /** RPC handlers for workspace/project settings, scope assets, imports, and specs (`src/actions.ts`). */
 import type { z } from 'zod'
-import { assetOriginForEnvironment, isLocalLabEnvEnabled } from '../../../domain.ts'
+import { assetOriginForProject, isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { importProjectSpec } from '../../../domain.ts'
 import { listProjectPersonas } from '../../boundary/custody/vault.ts'
 import { personaAccessMatrix } from '../../persona-privilege.ts'
@@ -124,7 +124,7 @@ function importSpec({ store }: ActionContext, data: z.output<typeof importProjec
   const db = store()
   if (data.origin) {
     const project = db.project(data.projectId)
-    const origin = assetOriginForEnvironment(project.environment).parse(data.origin)
+    const origin = assetOriginForProject(project).parse(data.origin)
     return db.importProjectSpec({ ...data, origin })
   }
   return db.importProjectSpec(data)

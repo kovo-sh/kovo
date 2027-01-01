@@ -11,8 +11,10 @@ import { readLicenseKeyConfig } from './core/config/index.ts'
 import { readStoreSetting, writeStoreSetting } from './storage/repos/telemetry-settings.ts'
 import type { StoreSettingsClient } from './storage/repos/telemetry-settings.ts'
 
-export const LICENSE_FEATURES = ['team_auth', 'audit_log', 'scheduler', 'slack_alerts'] as const
+const LICENSE_FEATURES = ['team_auth', 'audit_log'] as const
 export type LicenseFeature = (typeof LICENSE_FEATURES)[number]
+/** Features Kovo no longer has. Keys already issued still name them: such a key stays valid, and the name unlocks nothing. */
+const RETIRED_LICENSE_FEATURES = ['scheduler', 'slack_alerts'] as const
 
 const PREFIX = 'kovo_lic_v1'
 const LICENSE_SETTING = 'pro_license_key'
@@ -34,7 +36,9 @@ const claimsSchema = z
     org: z.string().trim().min(1),
     email: z.string().min(1),
     plan: z.enum(['pro', 'enterprise']),
-    features: z.array(z.enum(LICENSE_FEATURES)),
+    features: z
+      .array(z.enum([...LICENSE_FEATURES, ...RETIRED_LICENSE_FEATURES]))
+      .transform(named => LICENSE_FEATURES.filter(feature => named.includes(feature))),
     iat: z.number().int().nonnegative(),
     exp: z.number().int().positive(),
   })

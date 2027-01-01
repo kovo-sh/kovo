@@ -10,6 +10,7 @@
  * engine) or `createNullTurnSource` (`$0`-LLM matrix sweep + host confirmation kernel). `RunSession.close` settles
  * the worker, coverage, seeded steps and run status for both, and `runRunSession` always drains `graph.scope`.
  */
+import { isLabProject } from '../../domain/project-inputs.ts'
 import { defineContract, invariant, withContractScope } from '../core/contracts/index.ts'
 import type { ProveStatementJournalPort } from '../verify/coding-prove/prove-statement-probe.ts'
 import { join } from 'node:path'
@@ -424,7 +425,7 @@ export function openRunSession(
   })
   // P24-BS1b: run-created disposable objects; every pre-session world ID (seeds, Phase-0 wire) is baseline.
   const disposableObjects = openRunDisposableObjects({
-    environment: storage.project(run.projectId).environment,
+    localLab: isLabProject(storage.project(run.projectId)),
     approvedOrigins,
     personas,
     phase0Frames: graph.capturedWireVault.listReplayable(),

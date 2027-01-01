@@ -40,10 +40,10 @@ function storedPosts(t: TestContext, leads: readonly RuntimeSourceLead[]) {
   const store = new Store(dir)
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Read board posts.', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Read board posts.' },
     ...{ capabilityTier: 2, budgetUsd: 5, budgetRequests: 200, maxRpsPerOrigin: 30 },
     ...{ workerConcurrency: 2, workerMaxTurns: 20 },
   })

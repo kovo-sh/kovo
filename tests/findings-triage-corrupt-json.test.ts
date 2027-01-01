@@ -25,7 +25,6 @@ function seedFinding(t: test.TestContext) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'app-a',
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   )

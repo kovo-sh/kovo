@@ -1,4 +1,5 @@
 // Every live scan parses proof scripts: load the compiler (`verify/coding-prove/ts-compiler.ts`) before the first round.
+import { isLabProject } from '../domain/project-inputs.ts'
 import 'typescript-v6'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
@@ -471,7 +472,7 @@ export class Execution {
     )
     const secrets = mergeRunSecretsWithCustody([], personaSecrets(personas), custody)
     const currentSecrets = () => mergeRunSecretsWithCustody(secrets, personaSecrets(personas), custody)
-    const allowLocalLab = project.environment === 'local-lab', storage = this.storage
+    const allowLocalLab = isLabProject(project), storage = this.storage
     const readLiveMaxRpsPerOrigin = (): number => {
       try {
         return this.storage.run(run.id)?.maxRpsPerOrigin ?? run.maxRpsPerOrigin
@@ -504,17 +505,9 @@ export class Execution {
       storage: this.storage,
       canaryBroker: this.canaryBroker,
       scopeRevision: run.scopeRevision,
-      // v6 Layer-1: every request is evaluated against the run's 3-tier origin policy, and an
-      // explicit operator lease (never a body-hash token) authorizes an otherwise-refused route.
+      // v6 Layer-1: every request is evaluated against the run's 3-tier origin policy.
       scopePolicy: this.storage.scopePolicy(run),
       approvalPolicy: run.approvalPolicy,
-      // Explicit operator leases authorize otherwise-refused routes for long-lived engagements.
-      // Ephemeral local labs keep the exact single-use fingerprint ledger authoritative, so a
-      // consumed instance can never be replayed.
-      approvalLeases: (origin, method, pathAndQuery, personaHandle) => {
-        if (project.environment === 'local-lab') return false
-        return this.storage.approvalLeaseAuthorizer(run.id)(origin, method, pathAndQuery, personaHandle)
-      },
       mintCanary: (purpose, origin) => {
         const minted = this.canaryBroker.mintCanary(run.id, purpose, origin, {
           storage: this.storage,

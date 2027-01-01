@@ -146,7 +146,7 @@ function openVault(t: TestContext) {
     rmSync(dir, { recursive: true, force: true })
   })
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'Custody', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Custody', seeds: [origin] },
   })
   const register = (storageState: unknown): string =>
     createBrowserSessionPersona(store, {

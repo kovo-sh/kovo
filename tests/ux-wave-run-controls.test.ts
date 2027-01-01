@@ -33,13 +33,11 @@ function setupApprovedRun(
     requestId: randomUUID(),
     name: `Run Controls ${randomUUID().slice(0, 6)}`,
     seeds: [origins[0]!.origin],
-    environment: 'public',
   })
   const { id: runId } = store.createRun(newRun.parse({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify run controls, resume semantics, and board wakeups',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 25,
     budgetRequests: 2000,
@@ -248,26 +246,26 @@ test('Operator board_post defaults sourceOrigins to approved origins and refuses
 
 test('defaultScopeAssetIds lets project defaultScope override !thirdParty so approved 3P hosts stay checked', () => {
   const candidates = [
-    { id: 'c-first', origin: 'https://app.example.test', thirdParty: false, dnsSource: null },
-    { id: 'c-sub', origin: 'https://api.example.test', thirdParty: false, dnsSource: { source: 'ct' } },
-    { id: 'c-3p-approved', origin: 'https://docs.example.test', thirdParty: true, dnsSource: { externalAliases: ['hosting.gitbook.io'] } },
-    { id: 'c-3p-unapproved', origin: 'https://status.example.test', thirdParty: true, dnsSource: { externalAliases: ['statuspage.io'] } },
+    { id: 'c-first', origin: 'http://app-a.localhost:3000', thirdParty: false },
+    { id: 'c-sub', origin: 'https://api.example.test', thirdParty: false },
+    { id: 'c-3p-approved', origin: 'https://docs.example.test', thirdParty: true },
+    { id: 'c-3p-unapproved', origin: 'https://status.example.test', thirdParty: true },
   ]
   const pendingRun = { scopeRevision: 0, approved: [], candidates }
   // Ranking is server-authoritative; the client filters the server ids to live candidates.
   const serverRecommended = (defaultScope: readonly string[]): string[] =>
     computeServerScopeRanking(
       pendingRun,
-      { seeds: ['https://app.example.test'], defaultScope },
+      { seeds: ['http://app-a.localhost:3000'], defaultScope },
     ).recommendedScopeAssetIds
 
   // Saved project defaultScope includes a third-party host -> MUST stay checked!
   assert.deepEqual(
-    defaultScopeAssetIds(pendingRun, serverRecommended(['https://app.example.test', 'https://docs.example.test'])),
+    defaultScopeAssetIds(pendingRun, serverRecommended(['http://app-a.localhost:3000', 'https://docs.example.test'])),
     ['c-first', 'c-3p-approved'],
   )
 
-  // Empty project defaultScope -> falls back to first-party non-DNS seeds only
+  // Empty project defaultScope -> falls back to the first-party hosts of the lab
   assert.deepEqual(defaultScopeAssetIds(pendingRun, serverRecommended([])), ['c-first'])
 
   // Existing scopeRevision > 0 -> always honors run.approved verbatim

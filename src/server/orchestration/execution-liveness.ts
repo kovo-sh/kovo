@@ -13,8 +13,6 @@ export type RunLivenessViolationCode =
   | 'terminal_run_active_assignment'
   | 'terminal_run_open_step'
   | 'terminal_run_working_board_member'
-  | 'terminal_run_pending_approval'
-  | 'terminal_run_active_lease'
   | 'paused_run_running_assignment'
   | 'running_assignment_expired_lease'
   | 'working_board_member_idle'
@@ -56,14 +54,6 @@ export interface RunLivenessSnapshot {
     activeAssignmentId?: string | null
     updatedAt?: number | null
   }>
-  approvalRequests?: ReadonlyArray<{
-    id: string
-    status: string
-  }>
-  approvalLeases?: ReadonlyArray<{
-    id: string
-    status: string
-  }>
   activeAssignmentIds?: ReadonlySet<string>
   now?: number
   /** Override for `BOARD_MEMBER_IDLE_GRACE_MS` (tests); `0` disables the in-flight grace. */
@@ -75,8 +65,6 @@ function collectTerminalRunViolations(
   assignments: RunLivenessSnapshot['assignments'],
   chainSteps: RunLivenessSnapshot['chainSteps'],
   boardMembers: NonNullable<RunLivenessSnapshot['boardMembers']>,
-  approvalRequests: NonNullable<RunLivenessSnapshot['approvalRequests']>,
-  approvalLeases: NonNullable<RunLivenessSnapshot['approvalLeases']>,
   violations: RunLivenessViolation[],
 ): void {
   for (const a of assignments) {
@@ -126,28 +114,6 @@ function collectTerminalRunViolations(
       })
     }
   }
-  for (const req of approvalRequests) {
-    if (req.status === 'pending') {
-      violations.push({
-        code: 'terminal_run_pending_approval',
-        runId: run.id,
-        entityId: req.id,
-        message: `Terminal run ${run.id} (${run.status}) still has pending approval request ${req.id}.`,
-        detail: { runStatus: run.status, approvalId: req.id },
-      })
-    }
-  }
-  for (const lease of approvalLeases) {
-    if (lease.status === 'active') {
-      violations.push({
-        code: 'terminal_run_active_lease',
-        runId: run.id,
-        entityId: lease.id,
-        message: `Terminal run ${run.id} (${run.status}) still has active approval lease ${lease.id}.`,
-        detail: { runStatus: run.status, leaseId: lease.id },
-      })
-    }
-  }
 }
 
 /**
@@ -158,8 +124,6 @@ export function checkRunLiveness(snapshot: RunLivenessSnapshot): RunLivenessViol
   const violations: RunLivenessViolation[] = []
   const { run, assignments, chainSteps } = snapshot
   const boardMembers = snapshot.boardMembers ?? []
-  const approvalRequests = snapshot.approvalRequests ?? []
-  const approvalLeases = snapshot.approvalLeases ?? []
   const activeAssignmentIds = snapshot.activeAssignmentIds
   const now = snapshot.now ?? Date.now()
   const workerById = new Map(assignments.map(a => [a.id, a]))
@@ -174,15 +138,7 @@ export function checkRunLiveness(snapshot: RunLivenessSnapshot): RunLivenessViol
   }
 
   if (isTerminalRunStatus(run.status)) {
-    collectTerminalRunViolations(
-      run,
-      assignments,
-      chainSteps,
-      boardMembers,
-      approvalRequests,
-      approvalLeases,
-      violations,
-    )
+    collectTerminalRunViolations(run, assignments, chainSteps, boardMembers, violations)
     return violations
   }
 
@@ -251,8 +207,6 @@ export interface EmitRunLivenessStore {
   workerList: (runId: string) => RunLivenessSnapshot['assignments']
   listChainSteps: (runId: string, goalRevision?: number) => RunLivenessSnapshot['chainSteps']
   listBoardMembers: (runId: string) => NonNullable<RunLivenessSnapshot['boardMembers']>
-  listApprovalRequests: (runId: string) => NonNullable<RunLivenessSnapshot['approvalRequests']>
-  listApprovalLeases: (runId: string) => NonNullable<RunLivenessSnapshot['approvalLeases']>
 }
 
 /** Codes whose first observation is debounced by `BOARD_MEMBER_IDLE_GRACE_MS` (transient in-flight races). */
@@ -260,8 +214,6 @@ const DEBOUNCED_LIVENESS_CODES: Readonly<Record<RunLivenessViolationCode, boolea
   terminal_run_active_assignment: false,
   terminal_run_open_step: false,
   terminal_run_working_board_member: false,
-  terminal_run_pending_approval: false,
-  terminal_run_active_lease: false,
   paused_run_running_assignment: false,
   running_assignment_expired_lease: false,
   working_board_member_idle: true,
@@ -299,8 +251,6 @@ export function emitRunLivenessViolations(
     assignments: storage.workerList(run.id),
     chainSteps: storage.listChainSteps(run.id, run.goalRevision),
     boardMembers: storage.listBoardMembers(run.id),
-    approvalRequests: storage.listApprovalRequests(run.id),
-    approvalLeases: storage.listApprovalLeases(run.id),
     activeAssignmentIds,
     now,
   })

@@ -18,9 +18,8 @@ type BoundaryDb = ReturnType<typeof drizzle>
 /** Project-row fields boundary code reads (scope anchors, environment, tenant, id). */
 interface BoundaryProjectRow {
   readonly id: string
-  readonly seeds: readonly string[] | null
+  readonly seeds: readonly string[]
   readonly defaultScope: readonly string[] | null
-  readonly environment: 'public' | 'local-lab'
   readonly tenantId?: string | null
 }
 

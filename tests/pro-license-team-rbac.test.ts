@@ -99,6 +99,15 @@ describe('license keys', () => {
     assert.equal(verifyLicenseKey(mint(), { nowSec: NOW }).kind, 'invalid')
   })
 
+  test('a key issued with the retired scheduler and Slack features stays valid, and they unlock nothing', () => {
+    const license = verifyLicenseKey(
+      mint({ features: ['team_auth', 'scheduler', 'slack_alerts'] }),
+      at(NOW),
+    )
+    assert.equal(license.kind, 'active')
+    assert.deepEqual(license.kind === 'active' ? license.claims.features : null, ['team_auth'])
+  })
+
   test('a bad or expired key never replaces a working one, and a renewal does', t => {
     const db = tempStore(t)
     assert.deepEqual(readLicense(db, at(NOW)), { kind: 'oss' })
@@ -108,9 +117,9 @@ describe('license keys', () => {
     assert.equal(readLicense(db, at(NOW)).kind, 'active')
     const lapsed = readLicense(db, at(NOW + 31 * DAY))
     assert.equal(lapsed.kind, 'expired')
-    assert.equal(licenseAllows(lapsed, 'scheduler'), false)
+    assert.equal(licenseAllows(lapsed, 'audit_log'), false)
     activateLicense(db, mint({ exp: NOW + 90 * DAY }), at(NOW + 31 * DAY))
-    assert.equal(licenseAllows(readLicense(db, at(NOW + 31 * DAY)), 'scheduler'), true)
+    assert.equal(licenseAllows(readLicense(db, at(NOW + 31 * DAY)), 'audit_log'), true)
   })
 })
 
@@ -764,8 +773,6 @@ describe('team workspace through the local server', () => {
       requestId: randomUUID(),
       name: 'app-a',
       seeds: ['https://app-a.example.com'],
-      environment: 'public',
-      includeSubdomains: false,
     })
     const run = store.createRun(
       newRun.parse({

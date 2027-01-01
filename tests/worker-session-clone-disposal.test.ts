@@ -34,7 +34,6 @@ function createRunWithLoginPersona(store: Store, label: string): string {
     requestId: randomUUID(),
     name: `Clone ${label}`,
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   const persona = createProjectPersona(store, {
     requestId: randomUUID(),
@@ -57,7 +56,6 @@ function createRunWithLoginPersona(store: Store, label: string): string {
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify per-run clone disposal',
-    sourceMode: 'public',
     capabilityTier: 2,
   } as Parameters<Store['createRun']>[0])
   store.command(

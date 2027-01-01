@@ -223,7 +223,6 @@ describe('lab service user precedence', () => {
     const project = store.createProject({
       requestId: randomUUID(),
       name: 'app-a prebuilt image',
-      environment: 'public',
       seeds: ['https://app-a.example.test'],
     })
     const { id: runId } = store.createRun(

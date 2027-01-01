@@ -165,13 +165,11 @@ function liveSeam(recordEvent: (kind: string, detail: unknown) => void): {
     requestId: randomUUID(),
     name: 'app-a',
     seeds: ['https://app-a.example.test'],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Replay gate 2 KIS tap',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 0,

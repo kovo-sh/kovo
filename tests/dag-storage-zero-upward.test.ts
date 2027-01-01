@@ -133,7 +133,6 @@ describe('moved primitives keep their behavior', () => {
       requestId: randomUUID(),
       name: 'DAG persona projection',
       seeds: [ORIGIN],
-      environment: 'public',
     })
     const created = vault.createProjectPersona(store, {
       requestId: randomUUID(),
@@ -167,7 +166,6 @@ describe('moved primitives keep their behavior', () => {
       requestId: randomUUID(),
       name: 'claim port',
       seeds: [LAB_ORIGIN],
-      environment: 'local-lab',
     })
     const { id: runId } = store.createRun(
       newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'g' }),

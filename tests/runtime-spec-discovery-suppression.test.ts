@@ -75,7 +75,6 @@ async function discover(
     requestId: randomUUID(),
     name: 'served documents',
     seeds: ['https://app-a.example.test'],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun(
     newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'served documents' }),

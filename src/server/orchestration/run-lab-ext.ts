@@ -4,6 +4,7 @@
  * lab runner already bound a host (a benchmark hand-off, `--seed-manifest`) keeps that one. Without a lease the run goes
  * on unbound: its mail and sign-in proofs report the missing plane, and the app keeps using the lab's own service.
  */
+import { isLabProject } from '../../domain/project-inputs.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS } from '../run-safety-budgets.ts'
 import type { LiveRunGraph } from '../engine/live-bootstrap.ts'
 import { getSharedLabRunner, peekSharedLabRunner } from '../lab-runner.ts'
@@ -20,7 +21,7 @@ export async function borrowRunLabExt(
   run: Pick<Run, 'id' | 'projectId'>,
 ): Promise<ReleaseRunLabExt> {
   const { storage, signal, runtime } = graph
-  if (storage.project(run.projectId).environment !== 'local-lab') return NOTHING_BORROWED
+  if (!isLabProject(storage.project(run.projectId))) return NOTHING_BORROWED
   if (peekSharedLabRunner()?.extPlaneCapturesFor(run.id).kind === 'bound') return NOTHING_BORROWED
   const event = (message: string, detail: Record<string, unknown>): void => {
     storage.event(run.id, 'lab.ext_services.lease', message, detail)

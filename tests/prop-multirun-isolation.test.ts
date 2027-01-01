@@ -93,7 +93,6 @@ function createLocalLabRun(
     requestId: randomUUID(),
     projectId,
     goal: opts.goal ?? 'Multi-run concurrency isolation property check',
-    sourceMode: 'public',
     capabilityTier: opts.tier ?? 2,
     ...(opts.maxRpsPerOrigin !== undefined ? { maxRpsPerOrigin: opts.maxRpsPerOrigin } : {}),
   } as Parameters<Store['createRun']>[0])
@@ -194,7 +193,6 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
     requestId: randomUUID(),
     name: 'Prop1 MultiRun Scope',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const runA = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80 })
   const runB = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80 })
@@ -388,7 +386,6 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
     requestId: randomUUID(),
     name: 'Prop2 Live Rotation',
     seeds: [origin],
-    environment: 'local-lab',
   })
 
   // Create three distinct login personas: imported cookie, Bearer token, and browser-login session cookie
@@ -624,7 +621,6 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
     requestId: randomUUID(),
     name: 'Prop3 SingleFlight Reauth',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const personaA = createProjectPersona(store, createPersona.parse({
     requestId: randomUUID(),
@@ -843,13 +839,11 @@ test('Prop 4: updating run.maxRpsPerOrigin mid-run changes the live rate observe
     requestId: randomUUID(),
     name: 'Prop4 RunA',
     seeds: [originA],
-    environment: 'local-lab',
   })
   const projectB = store.createProject({
     requestId: randomUUID(),
     name: 'Prop4 RunB',
     seeds: [originB],
-    environment: 'local-lab',
   })
 
   // Start runA throttled at 3 RPS and runB fast at 50 RPS
@@ -971,7 +965,6 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
     requestId: randomUUID(),
     name: 'Prop5 Concurrent Deletion',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const runA = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80, goal: 'Run A to be deleted mid-flight' })
   const runB = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80, goal: 'Run B active writer' })

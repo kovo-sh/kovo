@@ -39,13 +39,10 @@ describe('inline verifier has one path per helper', () => {
       assert.equal(member in facade.ExecVerifier.prototype, false, `${member} must stay retired`)
   })
 
-  test('live-runtime classification excludes prepared runs', () => {
-    const live = { capabilityTier: 1, sourceMode: 'public' } as const
-    assert.equal(identity.isLiveRuntimeVerificationRun(live, true), true)
-    assert.equal(
-      identity.isLiveRuntimeVerificationRun({ ...live, sourceMode: 'prepared' }, true),
-      false,
-    )
+  test('live-runtime classification excludes Tier 0 runs and a backend without verify scripts', () => {
+    const live = (capabilityTier: 0 | 1, supported = true) =>
+      identity.isLiveRuntimeVerificationRun({ capabilityTier }, supported)
+    assert.deepEqual([live(1), live(0), live(1, false)], [true, false, false])
   })
 })
 

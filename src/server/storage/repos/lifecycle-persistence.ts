@@ -44,19 +44,8 @@ export interface RunCoTransitionContext {
 }
 
 /**
- * Explicit `approval_leases` presence probe: legacy schemas may predate the table, but once present every
- * lease UPDATE fault (lock, constraint, trigger, corruption) must propagate instead of reporting `0` rows.
- */
-function approvalLeasesTablePresent(client: DatabaseSync): boolean {
-  const row = client.prepare(
-    `SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'approval_leases'`,
-  ).get() as { present?: number } | undefined
-  return row?.present === 1
-}
-
-/**
- * End-of-run closure, shared by the run's owner and crash recovery: ends its workers, open steps, pending approvals and
- * active leases, and retires its board members. Returns how many rows changed.
+ * End-of-run closure, shared by the run's owner and crash recovery: ends its workers and open steps, and retires its
+ * board members. Returns how many rows changed.
  */
 function settleTerminalRunEntities(
   { client, sendWorkers, endSteps }: Pick<RunCoTransitionContext, 'client' | 'sendWorkers' | 'endSteps'>,
@@ -75,27 +64,12 @@ function settleTerminalRunEntities(
      WHERE run_id = ? AND state != 'retired'`,
   ).run(now, runId)
 
-  const approvalChanges = client.prepare(
-    `UPDATE approval_requests
-     SET status = 'canceled', decided_at = ?
-     WHERE run_id = ? AND status = 'pending'`,
-  ).run(now, runId)
-
-  let total = workers.canceled + steps
-  for (const { changes } of [boardChanges, approvalChanges]) total += Number(changes)
-  if (approvalLeasesTablePresent(client)) {
-    total += Number(client.prepare(
-      `UPDATE approval_leases
-       SET status = 'revoked', updated_at = ?
-       WHERE run_id = ? AND status = 'active'`,
-    ).run(now, runId).changes)
-  }
+  const total = workers.canceled + steps + Number(boardChanges.changes)
   return { total, boardMembers: Number(boardChanges.changes) }
 }
 
 /**
- * Apply authoritative co-transitions across `assignments`, `chain_steps`, `board_members`,
- * `approval_requests`, and `approval_leases` when `run` transitions to `nextStatus`.
+ * Apply authoritative co-transitions across `assignments`, `chain_steps` and `board_members` when `run` transitions to `nextStatus`.
  */
 export function applyRunStatusCoTransitions(
   ctx: RunCoTransitionContext,
@@ -155,8 +129,6 @@ export interface CrashRecoveryReport {
   canceledAssignments: number
   closedTerminalRuns: number
   resetBoardMembers: number
-  expiredApprovals: number
-  expiredLeases: number
   reclaimedContainers: Array<{ runId: string; containerName: string }>
   changed: boolean
 }
@@ -236,8 +208,7 @@ function recoverSingleRunRow(
  *    members. A `running` run is then paused, with an `interrupted` event.
  *  - `stopped` / `failed` / `complete`: closes what the end of the run should have closed. A fix trial of a `complete` run
  *    outlives that end, so it hears of the restart too.
- *  - Workspace-wide: expires past-due `approval_requests` and `approval_leases`, and reclaims this
- *    workspace's `running` and `orphaned` `lab_containers` rows (returning them for `LabRunner.ensureStartupRecovery`).
+ *  - Workspace-wide: reclaims this workspace's `running` and `orphaned` `lab_containers` rows (returning them for `LabRunner.ensureStartupRecovery`).
  */
 export function reconcilePersistedCrashRecovery(
   ctx: CrashRecoveryContext,
@@ -249,8 +220,6 @@ export function reconcilePersistedCrashRecovery(
     canceledAssignments: 0,
     closedTerminalRuns: 0,
     resetBoardMembers: 0,
-    expiredApprovals: 0,
-    expiredLeases: 0,
     reclaimedContainers: [],
     changed: false,
   }
@@ -266,25 +235,6 @@ export function reconcilePersistedCrashRecovery(
   for (const runId of interruptedRunIds) {
     ctx.pause(runId)
     ctx.sendWorkers(runId, OnWorker.KovoRestarted(), 'Cut off when Kovo restarted.')
-  }
-
-  const expiredApprovals = ctx.client.prepare(
-    `UPDATE approval_requests
-     SET status = 'expired', decided_at = ?,
-         policy_note = coalesce(policy_note, 'Expired approval lease cleared during crash recovery.')
-     WHERE status = 'pending' AND expires_at < ?
-       AND run_id IN (SELECT id FROM runs WHERE workspace_id = ?)`,
-  ).run(now, now, ctx.workspaceId) as { changes?: number }
-  report.expiredApprovals = Number(expiredApprovals.changes ?? 0)
-
-  if (approvalLeasesTablePresent(ctx.client)) {
-    const expiredLeases = ctx.client.prepare(
-      `UPDATE approval_leases
-       SET status = 'expired', updated_at = ?
-       WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at < ?
-         AND run_id IN (SELECT id FROM runs WHERE workspace_id = ?)`,
-    ).run(now, now, ctx.workspaceId) as { changes?: number }
-    report.expiredLeases = Number(expiredLeases.changes ?? 0)
   }
 
   // Reclaim running/orphaned lab_containers strictly for runs in THIS workspace (any RunStatus); other
@@ -309,20 +259,16 @@ export function reconcilePersistedCrashRecovery(
     || report.canceledAssignments > 0
     || report.closedTerminalRuns > 0
     || report.resetBoardMembers > 0
-    || report.expiredApprovals > 0
-    || report.expiredLeases > 0
     || report.reclaimedContainers.length > 0
   )
 
-  if (report.reclaimedContainers.length > 0 || report.expiredApprovals > 0 || report.closedTerminalRuns > 0) {
+  if (report.reclaimedContainers.length > 0 || report.closedTerminalRuns > 0) {
     ctx.event(null, 'recovery.completed', 'Crash recovery reclaimed runtime state.', {
       pausedRuns: report.pausedRuns,
       requeuedAssignments: report.requeuedAssignments,
       canceledAssignments: report.canceledAssignments,
       closedTerminalRuns: report.closedTerminalRuns,
       resetBoardMembers: report.resetBoardMembers,
-      expiredApprovals: report.expiredApprovals,
-      expiredLeases: report.expiredLeases,
       reclaimedContainers: report.reclaimedContainers.map(row => row.containerName).slice(0, 50), // kovo-cap: render:event-detail preview (full list stays in the returned report)
     })
   }
