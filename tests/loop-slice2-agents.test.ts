@@ -41,6 +41,7 @@ import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { codeGraphSettled, withoutCodeGraphState } from './helpers/code-graph-settled.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const SECRET = 'planted-session-token-9b77aa10'
@@ -87,7 +88,7 @@ async function runAgents(
   const { seam, run } = cell.cell
   const store = seam.storage as Store
   const pool = createWorkerShellPool({
-    ...{ assignmentId: 'a1', runId: run.id, reposDir: null, capacity: 6 },
+    ...{ assignmentId: 'a1', runId: run.id, reposDir: SOURCE_REPO_DIR, capacity: 6 },
     onCloseFailed: error => assert.fail(String(error)),
     onSlowStart: () => undefined,
     backend: {

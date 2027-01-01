@@ -34,6 +34,7 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -184,7 +185,7 @@ function workerRuntime(
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => {
         await sleep(delays[command] ?? 0)

@@ -31,6 +31,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const NOW = 1_000_000
 const ORIGIN = 'http://127.0.0.1:9'
@@ -178,7 +179,7 @@ async function runEngine(cfg: KovoEngineConfig, script: (n: number) => SwarmLlmR
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => inlineSandboxExecResult({ stdout: `body of ${command}` }),
     },

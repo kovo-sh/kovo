@@ -96,7 +96,7 @@ export function projectReposMount(
 /** Why a run may not start. The message is for the user, whole. */
 export class RunIntakeRefusedError extends Error {
   override readonly name = 'RunIntakeRefusedError'
-  readonly code: 'target_not_local_lab' | 'source_missing' | 'source_unreadable'
+  readonly code: 'target_missing' | 'target_not_local_lab' | 'source_missing' | 'source_unreadable'
 
   constructor(code: RunIntakeRefusedError['code'], message: string) {
     super(message)
@@ -147,9 +147,19 @@ function requireScanTargets(origins: Iterable<string>): void {
   if (refusal !== null) throw new RunIntakeRefusedError('target_not_local_lab', refusal)
 }
 
-/** What a project needs before a run of it is created, so a refused one leaves no run behind: lab seeds and source. */
+/**
+ * What a project needs before a run of it is created, so a refused one leaves no run behind: at least one seed, readable
+ * source, and only lab addresses among its seeds and the hosts its default scope approves for every run.
+ */
 export function requireProjectIntake(storage: Store, projectId: string): void {
-  requireScanTargets(storage.project(projectId).seeds)
+  const { seeds, defaultScope } = storage.project(projectId)
+  if (seeds.length === 0)
+    throw new RunIntakeRefusedError(
+      'target_missing',
+      'Not started: this project has no address to scan. Start the app with `kovo lab boot`, add its address to the ' +
+        'project, then start a new scan.',
+    )
+  requireScanTargets([...seeds, ...defaultScope])
   requireRunSource(storage, projectId)
 }
 

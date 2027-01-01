@@ -20,7 +20,6 @@ const oracleNames = ORACLE_SPEC_REGISTRY.map(s => s.canonicalName)
 const rt: WorkerPromptRuntime = {
   allowedOrigins: ['http://127.0.0.1:9'],
   personas: [{ id: 'first', authenticated: true, tenant: 'tenant-a', role: 'member' }],
-  repo: null,
   // One kernel gap so the verify prompt renders a run-facts oracle line.
   kernel: { listOracles: () => oracleNames.slice(1) },
   telemetry: { recordCounter: () => {} },

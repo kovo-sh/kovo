@@ -54,7 +54,7 @@ type Counters = Record<string, number>
 
 /** Seed a plane from `repoRoot`; the seed resolves beside the build, so `drain` or `codeGraphSettled` ends it. */
 async function seed(
-  repoRoot: string | null,
+  repoRoot: string,
   sharedDir: string,
 ): Promise<{ counters: Counters; drain: () => Promise<void> }> {
   const counters: Counters = {}
@@ -153,14 +153,6 @@ describe('code graph on the run-shared plane', () => {
     assert.equal(c['surface.code_graph.build_aborted'], 1, 'drainCodeGraph ended the live build')
     assert.equal(c['surface.code_graph.build_failed'], undefined, 'an abort is not a failure')
     assert.ok(!existsSync(join(aborted, CODE_GRAPH_SUMMARY_FILE)), 'nothing was published')
-  })
-
-  it('a black-box run stages no graph', async () => {
-    const bb = tmp('kovo-cg-bb-')
-    const c = (await seed(null, bb)).counters
-    assert.equal(c['surface.code_graph.built'], undefined)
-    assert.equal(c['surface.code_graph.build_failed'], undefined)
-    assert.equal(codeGraphOpeningLine({ hostDir: bb, mountedAt: '/kovo-shared' }), '')
   })
 
   it('the standalone builtin answers read-only queries and refuses --db / build', async () => {

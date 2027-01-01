@@ -238,7 +238,7 @@ export function startPostLoopReview(
 ): Promise<void> | null {
   const open = openLeadsToReview(session, reviewed)
   const { repoDir } = session
-  if (repoDir === null || open === null) return null
+  if (open === null) return null
   return (async () => {
     const intake = await reviewed.timeline.pinning(() => pinIntake(repoDir))
     try {

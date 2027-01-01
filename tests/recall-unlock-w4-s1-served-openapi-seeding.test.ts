@@ -33,6 +33,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { discoveredOps, discoveredRoutes, placedOps } from './helpers/route-coverage.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -324,11 +325,7 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
     ])
   })
 
-  const seed = async (
-    repoRoot: string | null,
-    rows: readonly OpenapiRouteRow[],
-    shared: string,
-  ) => {
+  const seed = async (repoRoot: string, rows: readonly OpenapiRouteRow[], shared: string) => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
       timeline: UNRECORDED_TURN0,
@@ -346,10 +343,11 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
     return counters
   }
 
-  it('a black-box run publishes the project spec rows, and the ledger seed reads them', async () => {
+  it('a repo without a spec publishes the project spec rows, and the ledger seed reads them', async () => {
     const shared = join(tmp(), 'shared')
     const rows = projectSpecOpenapiRowsOf(store, RUN, [TARGET])
-    const counters = await seed(null, rows, shared)
+    mkdirSync(shared)
+    const counters = await seed(SOURCE_REPO_DIR, rows, shared)
     assert.deepEqual(planeOpenapiRoutesOf(shared), rows)
     assert.equal(counters['surface.openapi_routes.runtime_spec_rows'], 3)
     const h = harness()
