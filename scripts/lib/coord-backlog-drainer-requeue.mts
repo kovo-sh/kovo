@@ -64,6 +64,7 @@ const QUEUE_WAIT_TIMEOUT_DETAILS: ReadonlySet<string> = new Set([
   'exclusive-wait-timeout',
 ])
 const DAG_DONE_PREFIX = '[kovo-dispatch] DAG_DONE exit='
+const DAG_HEADER_PREFIX = 'ID | KIND | '
 const SUMMARY_SEPARATOR = ' | '
 
 export interface RequeueEntry {
@@ -125,8 +126,8 @@ export function parseDagSummary(stdout: string): Map<string, DagSummaryRow> | nu
   const start = lines.findLastIndex(l => l.startsWith(DAG_DONE_PREFIX))
   if (start < 0) return null
   const rows = new Map<string, DagSummaryRow>()
-  // start + 1 is the `ID | KIND | STATUS | EXIT | REPAIRED | DETAIL` header.
-  for (const line of lines.slice(start + 2)) {
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith(DAG_HEADER_PREFIX)) continue // the dispatcher's compact output leaves it out
     const cells = line.split(SUMMARY_SEPARATOR)
     if (cells.length < 6) break
     const [id, , status, exit, , ...detail] = cells
