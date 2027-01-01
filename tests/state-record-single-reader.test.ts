@@ -39,8 +39,6 @@ import { acquireSubsystemLock, transferSubsystemLock } from '../scripts/lib/subs
 import { readLivenessStatus } from '../scripts/merge-train-liveness.mts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
-const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }
 
 function scratch(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-state-record-'))
@@ -86,7 +84,6 @@ test('readStateRecord: absent, empty, torn, malformed and parsed records are typ
 
 test(
   'judgeUnreadableOwner: the record text first, then the hint; no writer is unjudgeable',
-  onLinux,
   () => {
     const none = { kind: 'none' } as const
     const salvage = (pid: number, owner: object | null) => JSON.stringify({ pid, owner })
@@ -454,7 +451,6 @@ function housekeepingFixture(t: TestContext, jobs: Record<string, string>) {
 
 test(
   'housekeeping: a torn dispatch-job record holds only its own branch; a dead writer holds nothing',
-  onLinux,
   t => {
     const malformed = (pid: number) =>
       JSON.stringify({ pid, owner: bootIdentity(pid), state: { kind: 'running' } }) // no branch / worktreePath

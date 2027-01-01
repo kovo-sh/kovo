@@ -23,7 +23,7 @@
  * reclaimed by atomic rename (only one reclaimer wins; a lock re-created meanwhile is put back), and
  * release only unlinks a lock still holding our own token. Writes go through temp-file + rename.
  * Liveness (pruned on every read, `leaseOwnerTreeAlive` in scripts/lib/lease-hang-policy.mts): `expiresAt > now`
- * (decided first: no probe keeps an expired lease) AND the owner tree is alive: the owner PID with a matching /proc
+ * (decided first: no probe keeps an expired lease) AND the owner tree is alive: the owner PID with a matching
  * start time (PID reuse cannot resurrect a lease; a lease without one trusts its live PID until TTL), or any live member
  * of the lease's process group `pgid` (detached job trees outlive the wrapper that placed them). Long jobs renew via
  * `renewPlacementLease` (heartbeat), so a >15m job never expires while its owner still heartbeats.
@@ -44,7 +44,7 @@ import {
   parseBootIdentity,
   processGroupAlive,
 } from './boot-safe-lock.mts'
-import { withFileLockSync } from './file-lock.mts'
+import { pidStartTime, withFileLockSync } from './file-lock.mts'
 import { resolveLocalPath } from './kovo-paths.mts'
 import { appendPoolEvent } from './pool-events.mjs'
 import {
@@ -127,18 +127,6 @@ export function createMemoryLeaseStore() {
 function leaseOwnerProbes(lease) {
   const owner = parseBootIdentity(lease.owner)
   return { signalable: t => (t > 0 ? ownerAlive(t, owner) : processGroupAlive(-t)), pidStartTime }
-}
-
-/** Linux /proc start time (clock ticks since boot) of `pid`, or null when unavailable. */
-function pidStartTime(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return null
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-    return fields[19] ?? null // field 22 overall; fields[0] is field 3 (state)
-  } catch {
-    return null // no /proc (macOS) or the PID just exited: the kill(0) probe decides
-  }
 }
 
 /** Keep only `{ [node]: finite epochMs }` entries so a hand-edited ledger cannot poison LRP ordering. */

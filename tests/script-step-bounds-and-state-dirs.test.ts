@@ -364,7 +364,6 @@ describe('sync-remote-main step bounds', () => {
  * judged by the PID probe alone; a stale heartbeat is stolen even from a matching live holder.
  */
 describe('sync-remote-main host lock (real process)', () => {
-  const onLinux = existsSync('/proc/self/stat') && existsSync('/proc/sys/kernel/random/boot_id')
   const HOST = 'h1'
   const fixture = () => {
     const dir = tmp('host-lock')
@@ -451,11 +450,11 @@ describe('sync-remote-main host lock (real process)', () => {
     assertBusy(fx, text)
   })
 
-  it('a recycled PID (live, other start time) is a dead holder: stolen', { skip: !onLinux }, t => {
+  it('a recycled PID (live, other start time) is a dead holder: stolen', t => {
     const fx = fixture()
     const pid = liveHolder(t)
     const id = bootIdentity(pid)
-    assert.ok(id.pidStart !== null && id.bootId !== null, 'identity readable on Linux')
+    assert.ok(id.pidStart !== null && id.bootId !== null, 'identity readable')
     writeFileSync(
       fx.lockPath,
       `${pid} ${Date.now()} oldnonce ${id.bootId} ${Number(id.pidStart) + 1}\n`,
@@ -465,7 +464,6 @@ describe('sync-remote-main host lock (real process)', () => {
 
   it(
     'a holder recorded on another boot is dead even when its PID is live',
-    { skip: !onLinux },
     t => {
       const fx = fixture()
       const pid = liveHolder(t)

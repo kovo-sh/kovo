@@ -17,8 +17,6 @@ import { classifyMergeResult } from '../scripts/lib/kovo-dispatch-merge-failure.
 import { autoSalvageLogLine } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 import { liveLeaseHolders, planAttemptSalvage } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 
-const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
-const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }
 
 function tmp(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-drainer-live-dag-'))
@@ -64,7 +62,7 @@ function liveRun(runs: string): string {
   return id
 }
 
-test('an abandoned run folder with no meta.json is skipped, not thrown on', onLinux, t => {
+test('an abandoned run folder with no meta.json is skipped, not thrown on', t => {
   const runs = tmp(t)
   liveRun(runs)
   const dead = runId(deadPid(), 'bb')
@@ -81,7 +79,6 @@ test('an abandoned run folder with no meta.json is skipped, not thrown on', onLi
 
 test(
   'an abandoned run folder with a garbled meta.json naming a dead owner is skipped',
-  onLinux,
   t => {
     const runs = tmp(t)
     liveRun(runs)
@@ -99,7 +96,7 @@ test(
   },
 )
 
-test('an unreadable run folder whose writer may be live fails closed', onLinux, t => {
+test('an unreadable run folder whose writer may be live fails closed', t => {
   const runs = tmp(t)
   const noMeta = runId(livePid(), 'dd')
   mkdirSync(join(runs, noMeta))
@@ -115,7 +112,6 @@ test('an unreadable run folder whose writer may be live fails closed', onLinux, 
 
 test(
   'an unreadable folder not named like a run id cannot be judged and fails closed',
-  onLinux,
   t => {
     const runs = tmp(t)
     mkdirSync(join(runs, 'not-a-run-id'))
@@ -125,7 +121,6 @@ test(
 
 test(
   'readDagRuns: one typed entry per folder; dot and pruned folders are never yielded',
-  onLinux,
   t => {
     const runs = tmp(t)
     const live = liveRun(runs)
@@ -162,7 +157,6 @@ async function salvage(state: string): Promise<string[]> {
 
 test(
   'repair-claim: an abandoned folder never refuses salvage; a live-owner one does',
-  onLinux,
   async t => {
     const state = tmp(t)
     const runs = join(state, 'dag-runs')

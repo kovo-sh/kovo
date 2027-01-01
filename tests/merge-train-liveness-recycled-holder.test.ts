@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -18,7 +18,6 @@ import { livenessStatusLine, readLivenessStatus } from '../scripts/merge-train-l
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SCRIPT = join(ROOT, 'scripts/merge-train-liveness.mts')
-const LINUX_PROC = existsSync('/proc/self/stat') && existsSync('/proc/sys/kernel/random/boot_id')
 
 interface Sandbox {
   readonly repo: string
@@ -86,7 +85,6 @@ function tick(s: Sandbox) {
 
 test(
   'real process: a recycled-PID merge-lock holder (other start time) is no holder',
-  { skip: !LINUX_PROC },
   t => {
     const id = bootIdentity(process.pid)
     assert.ok(id.pidStart !== null)
@@ -99,7 +97,6 @@ test(
 
 test(
   'real process: a merge-lock holder from another boot of this host is no holder',
-  { skip: !LINUX_PROC },
   t => {
     const id = bootIdentity(process.pid)
     const otherBoot = { ...id, bootId: '00000000-0000-0000-0000-000000000000' }
@@ -111,7 +108,6 @@ test(
 
 test(
   'real process: the same live PID with its true boot identity is a progressing holder',
-  { skip: !LINUX_PROC },
   t => {
     const out = tick(sandbox(t, ownerJson(process.pid, bootIdentity(process.pid))))
     assert.equal(out.state.kind, 'progressing')
@@ -121,7 +117,6 @@ test(
 
 test(
   'real process: live tickets whose merge-lock owner pid is dead escalate (ledger row, streak, backlog), never stay no_holder',
-  { skip: !LINUX_PROC },
   t => {
     const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
       encoding: 'utf8',

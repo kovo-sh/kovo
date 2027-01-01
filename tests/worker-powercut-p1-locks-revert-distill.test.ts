@@ -1,7 +1,7 @@
 /**
  * Power-cut recovery P1: red-revert infra faults are transient with a bounded backoff (G8), PID ownership is
  * boot-safe across locks, claims and worker rows (G9), and Proof-GT distill writes are atomic and re-validated on
- * resume (G11). Real git repos, real live / exited processes, the real CLI scripts, real `/proc` facts.
+ * resume (G11). Real git repos, real live / exited processes, the real CLI scripts, the facts of this host.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -68,8 +68,6 @@ import {
 } from '../scripts/lib/queue-parked-redispatch.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
-const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }
 const q = {
   ...(await import(
     pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
@@ -269,7 +267,7 @@ test('G8: a node_lost probe during the bisect backs off and is re-attempted, nev
 
 // ── G9: boot-safe ownership ────────────────────────────────────────────────────────────────────────────────────
 
-test('G9: ownerAlive proves a reused PID / another boot / a gone PID dead', onLinux, t => {
+test('G9: ownerAlive proves a reused PID / another boot / a gone PID dead', t => {
   const peer = livePeer()
   const id = bootIdentity(peer.pid)
   assert.equal(id.host, hostname())
@@ -287,7 +285,7 @@ test('G9: ownerAlive proves a reused PID / another boot / a gone PID dead', onLi
   assert.equal(ownerAlive('42', id), false)
 })
 
-test('G9: dag-run readers drop a run whose owner PID was recorded on another boot', onLinux, t => {
+test('G9: dag-run readers drop a run whose owner PID was recorded on another boot', t => {
   const runs = tmp(t, 'dag-readers')
   const peer = livePeer()
   const id = bootIdentity(peer.pid)
@@ -340,7 +338,6 @@ test('G9: dag-run readers drop a run whose owner PID was recorded on another boo
 
 test(
   'the straggler scan skips an abandoned DAG-run folder; a live-owner unreadable one fails closed',
-  onLinux,
   t => {
     const runs = tmp(t, 'straggler-unreadable')
     const at = (pid: number) => join(runs, `20261221T120000-${pid}-ab12`)
@@ -367,7 +364,6 @@ test(
 
 test(
   'G9: fleet snapshot, registry reaper and pool leases drop owners from another boot',
-  onLinux,
   t => {
     const state = tmp(t, 'fleet-owners')
     const peer = livePeer()
@@ -435,7 +431,6 @@ test(
 
 test(
   'G9: merge-lock CLI reaps an owner whose live PID was recorded on another boot',
-  onLinux,
   t => {
     const dir = tmp(t, 'merge-lock')
     const lockDir = join(dir, 'kovo-dispatch-merge.lock')
@@ -464,7 +459,6 @@ test(
 
 test(
   'G9: holds-queue CLI judges the queue lock owner by its recorded boot identity, not its PID alone',
-  onLinux,
   t => {
     const lockPath = join(tmp(t, 'queue-lock'), 'merge-queue.lock')
     const held = q.acquireQueueLock(lockPath, 0)
@@ -496,7 +490,7 @@ test(
   },
 )
 
-test('G9: a worker row whose PID was recycled after a reboot is a stale ghost row', onLinux, t => {
+test('G9: a worker row whose PID was recycled after a reboot is a stale ghost row', t => {
   const peer = livePeer()
   const now = Date.now()
   const row = (owner: unknown) => ({
@@ -523,7 +517,7 @@ test('G9: a worker row whose PID was recycled after a reboot is a stale ghost ro
   assert.equal(out.reused.status, 'exited (stale pid)')
 })
 
-test('G9: a queue claim held by a PID reused after a reboot is reclaimed', onLinux, t => {
+test('G9: a queue claim held by a PID reused after a reboot is reclaimed', t => {
   const file = join(tmp(t, 'queue'), 'merge-train-queue.json')
   const peer = livePeer()
   const branch = 'agents/powercut-claim'
@@ -548,7 +542,6 @@ test('G9: a queue claim held by a PID reused after a reboot is reclaimed', onLin
 
 test(
   'G9: a live PID with another start time is a dead holder in every pid-record writer',
-  onLinux,
   async t => {
     const dir = tmp(t, 'holders')
     const peer = livePeer()
@@ -669,7 +662,6 @@ test(
 
 test(
   'G9: a dag run whose dispatcher PID was reused after a reboot takes no append and is pruned',
-  onLinux,
   t => {
     const dir = tmp(t, 'dag-runs')
     const env = { KOVO_STATE_DIR: dir }
@@ -779,7 +771,6 @@ test(
 
 test(
   'G9: the lease scan prunes a dag run whose dispatcher PID was reused after a reboot',
-  onLinux,
   async t => {
     const runs = tmp(t, 'lease-scan')
     const peer = livePeer()
@@ -811,7 +802,6 @@ test(
 
 test(
   'G9: a test-slot head claim held by a PID reused after a reboot defers no runner',
-  onLinux,
   t => {
     const dir = tmp(t, 'slot-head')
     const peer = livePeer()
@@ -836,7 +826,6 @@ test(
 
 test(
   'G9: a critical waiter whose PID was reused after a reboot is pruned off the file board',
-  onLinux,
   t => {
     const dir = tmp(t, 'waiters')
     const peer = livePeer()
@@ -955,7 +944,6 @@ test('G9: a heartbeat that finds the run lock reclaimed raises the lease lost si
 
 test(
   'G9: post-land-orchestrator reclaims a pre-reboot / past-TTL run lock end to end',
-  onLinux,
   async t => {
     const root = tmp(t, 'orchestrator')
     const repo = join(root, 'repo')
@@ -1044,7 +1032,6 @@ test('G11: a torn / zero-byte registry file is re-distilled and published by tem
 
 test(
   'S5: a steer target whose dispatcher PID was recorded on another boot is exited',
-  onLinux,
   t => {
     const env = { ...process.env, KOVO_STATE_DIR: tmp(t, 's5-steer') }
     const logDir = join(env.KOVO_STATE_DIR, 'logs')
@@ -1078,7 +1065,6 @@ test(
 
 test(
   'S5: a parked re-dispatch entry whose live PID was reused is pruned, a live owner holds',
-  onLinux,
   t => {
     const stateDir = tmp(t, 's5-parked')
     const peer = livePeer().pid
@@ -1104,7 +1090,6 @@ test(
 
 test(
   'G9 S2: owner records and tmp-name tags judge live, dead, recycled and torn owners',
-  onLinux,
   () => {
     const me = currentOwner()
     const rec = parseOwnerRecord(JSON.stringify({ pid: process.pid, owner: me, nonce: 'n' }))
@@ -1135,7 +1120,6 @@ test(
 
 test(
   'G9 S2: a live legacy (older checkout) bundle creator keeps its pid:nonce lock and bare-pid tmp',
-  onLinux,
   async t => {
     const cacheDir = tmp(t, 'bundle-legacy')
     const sha = 'b'.repeat(40)
@@ -1179,7 +1163,6 @@ test(
 
 test(
   "G9 S2: a recycled-PID bundle lock is reclaimed and dead creators' tmp files pruned",
-  onLinux,
   async t => {
     const cacheDir = tmp(t, 'bundle')
     const sha = 'a'.repeat(40)

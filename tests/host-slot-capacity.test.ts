@@ -40,7 +40,8 @@ const fast = (await import('../scripts/run-fast-tests.mjs' as string)) as {
   createHostTestSlotPool(env: NodeJS.ProcessEnv): TestSlotCustody | null
 }
 const ROOT = resolve(import.meta.dirname, '..')
-const onLinux = { skip: existsSync('/proc/self/stat') ? false : 'needs procfs' }
+/** For the one case that reads `/proc/stat` itself. */
+const onLinux = { skip: existsSync('/proc/stat') ? false : 'needs /proc/stat' }
 
 /** The recorded gate node: 32 CPUs under a 27-core quota, 29 busy, all 21 slots held. */
 const CORES = 27
@@ -318,7 +319,7 @@ test('the outranked slices are metered from the first sample, across a slice tha
   assert.equal(createOutrankedCpu({ kind: 'none' }).ticks(), 0)
 })
 
-test('a merge gate says which rule its capacity followed; other runs say nothing', onLinux, () => {
+test('a merge gate says which rule its capacity followed; other runs say nothing', () => {
   const env = () => ({ KOVO_CACHE_DIR: tempDir(), KOVO_MERGE_GATE: '1' })
   const tree = cgroupTree(GATE_SCOPE_CPU_WEIGHT.landing)
   const landing = hostTestSlots(env(), tree.rank())
@@ -361,7 +362,7 @@ test('a merge gate says which rule its capacity followed; other runs say nothing
   assert.equal(line(null), formatTestSlotStats(stats))
 })
 
-test('procTreeTicks counts each process once, for its nearest root', onLinux, () => {
+test('procTreeTicks counts each process once, for its nearest root', () => {
   const me = process.pid
   const own = (roots: number[]) => procTreeTicks(new Set(roots)).get(me) ?? 0
   const before = own([me])
@@ -403,9 +404,8 @@ test('the CLI prints the live host pool; KOVO_TEST_SLOTS fixes it', onLinux, asy
 
 test(
   'dead slot claims (runners killed before release) hold no slot and never discount the host load',
-  onLinux,
   () => {
-    const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22): no live process can hold it
+    const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22) and macOS PID_MAX (99999): no live process can hold it
     const dir = join(tempDir(), 'test-slots')
     mkdirSync(dir)
     const claims = 1024 // far above any load average, so counting them as holders would zero the outside load

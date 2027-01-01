@@ -2,11 +2,11 @@
  * Structural PID liveness S4: post-merge P0 owner rows, the ci-auto-heal owned fix and flaky-test dispatch attempts
  * are judged by their boot-safe owner identity (`ownerAlive`), never a bare `kill(pid, 0)`. A live PID whose recorded
  * identity names another process (reused after a reboot / on this boot) is a dead owner; the matching identity and a
- * legacy row without one (PID probe only) stay live. Real live / exited processes, real `/proc` facts.
+ * legacy row without one (PID probe only) stay live. Real live / exited processes, the facts of this host.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -26,8 +26,6 @@ import { settleFlakyStarts } from '../scripts/lib/flaky-test-dispatch.mts'
 import { collectP0Status } from '../scripts/lib/post-merge-p0-status.mts'
 import { appendLedger, ledgerPath, readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
 
-const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
-const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }
 
 function tmp(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-pid-s4-'))
@@ -84,14 +82,13 @@ function seedP0(stateDir: string, pid: number, owner: BootIdentity | null, legac
   )
 }
 
-test('currentOwner is this process boot identity', onLinux, () => {
+test('currentOwner is this process boot identity', () => {
   assert.deepEqual(currentOwner(), bootIdentity(process.pid))
   assert.equal(currentOwner().host, hostname())
 })
 
 test(
   'P0 status: a live pid whose owner identity names another process is a dead claim',
-  onLinux,
   t => {
     const peer = livePeer()
     const cases: Array<[string, BootIdentity | null, boolean, string]> = [
@@ -114,7 +111,6 @@ test(
 
 test(
   'ci-heal owned fix: a reused owner pid escalates; the live owner and another host never do',
-  onLinux,
   () => {
     const peer = livePeer()
     const fix = (owner: BootIdentity | null, host = hostname()): OwnedFix => ({
@@ -135,7 +131,6 @@ test(
 
 test(
   'flaky start check: a pending attempt whose dispatcher pid was reused is failed, not pending',
-  onLinux,
   t => {
     const peer = livePeer()
     const say = (_: string) => undefined

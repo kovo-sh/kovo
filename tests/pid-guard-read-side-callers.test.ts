@@ -17,11 +17,10 @@ const pulseUrl = pathToFileURL(
 ).href
 const { computeLeaseLiveness, computeUnderutilizedAlert } = await import(pulseUrl)
 
-const onLinux = { skip: process.platform !== 'linux' && 'needs /proc start times' }
 const live = bootIdentity(process.pid)
 const recycled = { ...live, pidStart: '1' } // this PID, recorded for a process that started at another tick
 
-test('liveDagLeases skips a dag run whose recorded PID was recycled', onLinux, t => {
+test('liveDagLeases skips a dag run whose recorded PID was recycled', t => {
   const state = mkdtempSync(join(tmpdir(), 'pid-read-side-'))
   t.after(() => rmSync(state, { recursive: true, force: true }))
   const env = { ...process.env, KOVO_STATE_DIR: state }
@@ -57,7 +56,6 @@ test('liveDagLeases skips a dag run whose recorded PID was recycled', onLinux, t
 
 test(
   'computeLeaseLiveness counts only worker rows still owned by the recorded process',
-  onLinux,
   t => {
     const state = mkdtempSync(join(tmpdir(), 'pid-read-side-'))
     t.after(() => rmSync(state, { recursive: true, force: true }))

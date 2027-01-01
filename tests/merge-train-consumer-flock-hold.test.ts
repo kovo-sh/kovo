@@ -92,7 +92,7 @@ test('a recycled owner PID (live, start time changed since capture) never acquir
   const f = fixture(t)
   const owner = liveOwner(t)
   const captured = bootIdentity(owner.pid)
-  if (captured.pidStart === null) return t.skip('no /proc start time on this host')
+  assert.ok(captured.pidStart !== null, 'the owner has a readable start time')
   const recycled = { ...captured, pidStart: `${captured.pidStart}-recycled` }
   assert.equal(
     await settlesWhileOwnerAlive(hold(f.state, owner.pid, recycled, f.ready, 5), owner),
@@ -106,7 +106,7 @@ test('a held flock is released once the owner PID stops matching its captured id
   const f = fixture(t)
   const owner = liveOwner(t)
   const captured = bootIdentity(owner.pid)
-  if (captured.pidStart === null) return t.skip('no /proc start time on this host')
+  assert.ok(captured.pidStart !== null, 'the owner has a readable start time')
   const id: { host: string; bootId: string | null; pidStart: string | null } = { ...captured }
   let settled = false
   const run = hold(f.state, owner.pid, id, f.ready, 5).finally(() => (settled = true))

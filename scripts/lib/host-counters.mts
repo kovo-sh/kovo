@@ -111,12 +111,18 @@ function psTicks(text: string): number | null {
   return sec * TICKS_PER_SEC + hundredths!
 }
 
-/** Stdout of a macOS tool that ended with one of `okCodes`; any other end throws with its stderr. */
-function macRun(bin: string, args: readonly string[], okCodes: readonly number[] = [0]): string {
+/**
+ * Stdout of a macOS tool that ended with one of `okCodes`; any other end throws with its stderr. Locale and time zone are
+ * fixed, so the same fact always prints the same text.
+ */
+export function macRun(bin: string, args: readonly string[], okCodes: readonly number[] = [0]): string {
   try {
     return execFileSync(bin, args, {
       encoding: 'utf8',
-      env: { ...process.env, LC_ALL: 'C', PATH: `${process.env.PATH ?? ''}:${MAC_SYSTEM_PATH}` },
+      env: {
+        ...process.env,
+        ...{ LC_ALL: 'C', TZ: 'UTC', PATH: `${process.env.PATH ?? ''}:${MAC_SYSTEM_PATH}` },
+      },
       cwd: '/',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: Infinity,

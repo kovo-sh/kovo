@@ -30,17 +30,8 @@ import { makeFixtureRepo } from './helpers/git-fixture-template.ts'
 const PREFIX = 'kovo-merge-manifest-'
 const OWNER_TAG = 'kovo-temp-worktree owner pid='
 
-/** A pid with no live process (searched down from the kernel's pid_max). */
-function deadPid(): number {
-  for (let pid = Number(readFileSync('/proc/sys/kernel/pid_max', 'utf8')) - 1; pid > 1; pid--) {
-    try {
-      process.kill(pid, 0)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ESRCH') return pid
-    }
-  }
-  throw new Error('no free pid')
-}
+/** No process ever has this pid: it is above the highest one of Linux (2^22) and of macOS (99999). */
+const DEAD_PID = 0x3fffffff
 
 /** Rewrite the worktree's git lock reason (`$GIT_DIR/worktrees/<id>/locked`) as a killed process would leave it. */
 function setLock(wt: string, reason: string): void {
@@ -91,7 +82,7 @@ test('a dead owner is swept, an "initializing" orphan is removed, a live owner i
     const env = { ...process.env, KOVO_TMPDIR: join(root, 'tmp') }
 
     const [killed, orphan, live] = [open(repo, env), open(repo, env), open(repo, env)]
-    setLock(killed, `${OWNER_TAG}${deadPid()}`)
+    setLock(killed, `${OWNER_TAG}${DEAD_PID}`)
     setLock(orphan, 'initializing') // `live` keeps this (live) test process as owner
     assert.ok([killed, orphan, live].every(existsSync))
 
