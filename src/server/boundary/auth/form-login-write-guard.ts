@@ -62,8 +62,8 @@
  *    browser already had and says so in no answer: one write of the next step.
  * 2. After an identity provider that gave nothing the gate saw, the first write to the app is taken for the hand-off,
  *    whatever it is: one write per visit to the provider.
- * 3. After a page that hid its proof of the password where the gate reads none (a path, a field's name, a cookie of its script, a read) in or
- *    before a write that only names the account: one write that names the account too, or carries a value that write gave.
+ * 3. After a page that hid its proof of the password where the gate reads none (a path, a field's name, a cookie of its
+ *    script, a read) in or before a write that only names the account: one write that names the account too, or carries a value that write gave.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -626,7 +626,9 @@ export class SignInCustodyGate {
   #judge(
     request: SignInRequest,
     step: HostStep,
-  ): Extract<RequestRole, { kind: 'commit' | 'uncommitted' | 'opening' | 'names_user' }> | SignInRefusal {
+  ):
+    | Extract<RequestRole, { kind: 'commit' | 'uncommitted' | 'opening' | 'names_user' }>
+    | SignInRefusal {
     // The link signs in, and no write of the page it is opened from does.
     if (step.intent.kind === 'mailed_link')
       return this.#refuse(null, 'only the mailed link signs this account in')

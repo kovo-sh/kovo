@@ -73,8 +73,11 @@ function typed(): SignInCustodyGate {
   gate.beforeTyping()
   return gate
 }
-const step = (gate: SignInCustodyGate, run: () => Promise<void>, intent = SECRET) =>
-  gate.withSubmit(intent, 5, run)
+const step = (
+  gate: SignInCustodyGate,
+  run: () => Promise<void>,
+  intent: SignInStepIntent = SECRET,
+) => gate.withSubmit(intent, 5, run)
 const SECOND = /another write had already left/
 const UNBOUND = /neither named it nor carried/
 
