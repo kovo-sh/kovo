@@ -129,24 +129,30 @@ export function createVmRuntime(ports) {
      * @param {VmHost} host @returns {Promise<VmReady | import('./docker-answer.mjs').NotStarted>}
      */
     async look(host) {
+      const isOn = async () => {
+        const status = await ports.vmStatus(vmCtx(host))
+        switch (status.kind) {
+          case 'absent':
+          case 'stopped':
+            return false
+          case 'running':
+          case 'degraded':
+            return true
+          default:
+            return assertNever(status)
+        }
+      }
+      const off = notStarted("Kovo's virtual machine is off")
+      if (!(await isOn())) return off
       const found = ready(host)
       const [command, ...args] = found.dockerArgv([...ENGINE_VERSION_ARGS])
       const answers = async () => engineAnswer(await run(host, command, args, engineEnv(host, found.dockerHost))).kind === 'answers'
       if (await answers()) return found
       const canAsk = await programRuns(host, 'kovo_docker', 'docker')
       if (canAsk && (await ports.reconnect(vmCtx(host))) && (await answers())) return found
-      // Only now: a command that had the turn may have stopped it.
-      const status = await ports.vmStatus(vmCtx(host))
-      switch (status.kind) {
-        case 'absent':
-        case 'stopped':
-          return notStarted("Kovo's virtual machine is off")
-        case 'running':
-        case 'degraded':
-          return notStarted(`Kovo's virtual machine is on, and ${canAsk ? 'its Docker does not answer' : NO_CLIENT}`)
-        default:
-          return assertNever(status)
-      }
+      // A command that had the turn may have stopped it.
+      if (!(await isOn())) return off
+      return notStarted(`Kovo's virtual machine is on, and ${canAsk ? 'its Docker does not answer' : NO_CLIENT}`)
     },
     /**
      * Start the installed VM when it is stopped (e.g. after a host reboot) or attach to the running one (clock resync,
