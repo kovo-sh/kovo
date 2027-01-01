@@ -162,7 +162,7 @@ interface PlacedOperation {
 const anomalyKeyOf = (kind: WireAnomalyKind, at: PlacedOperation): string =>
   `${kind} ${at.origin} ${at.route}`
 
-/** Whether two placed operations are one: origin, method, dispatch and protocol op exact, templates matching. */
+/** Whether two placed operations are one: origin, method, template, dispatch and protocol op exact. */
 function sameOperation(a: PlacedOperation, b: PlacedOperation): boolean {
   // A verdict's operation names no REST action (`?command=`), so it answers every action on its path, as a lead's does.
   const [x, y] = [a.route, b.route].map(parseCanonicalOperationKey)
