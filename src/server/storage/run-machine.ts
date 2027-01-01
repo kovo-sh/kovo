@@ -10,7 +10,16 @@ import {
   readUnfinishedChecks,
   type UnfinishedChecks,
 } from '../../shared/unfinished-checks.ts'
-import { type AnyOf, events, type Field, ignore, machine, oneOf, states, words } from '../interlock/machine.ts'
+import {
+  type AnyOf,
+  events,
+  type Field,
+  ignore,
+  machine,
+  oneOf,
+  states,
+  words,
+} from '../interlock/machine.ts'
 
 export const Phase = words({
   consent: 'Consent',

@@ -352,7 +352,9 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
         covLine,
       ].filter(Boolean).join(' · ')}
     </p>
-    {detail.unfinishedNote && <p data-report-unfinished="" className="m-0 mt-1.5 text-pretty text-[13px] leading-5 text-fg">{detail.unfinishedNote}</p>}
+    {detail.unfinishedNote && <p data-report-unfinished="" className="m-0 mt-1.5 text-pretty text-[13px] leading-5 text-fg">
+      {detail.unfinishedNote}
+    </p>}
     <TriageCounts counts={triaged.counts} />
 
     {priority && <div className={cn(CALLOUT, 'mb-3 mt-4 items-start')}>

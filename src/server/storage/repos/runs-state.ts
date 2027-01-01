@@ -382,7 +382,8 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
   recordProofAttempt(runId: string, disposition: AttemptDisposition): void {
     const lost = LOSS_OF[disposition]
     const column = tables.runs.proofAttempts
-    const plus = (name: string, by: number) => sql`${`$.${name}`}, json_extract(${column}, ${`$.${name}`}) + ${by}`
+    const plus = (name: string, by: number) =>
+      sql`${`$.${name}`}, json_extract(${column}, ${`$.${name}`}) + ${by}`
     const counts = sql.join([plus('checks', 1), ...(lost === null ? [] : [plus(lost, 1)])], sql`, `)
     this.session.db
       .update(tables.runs)

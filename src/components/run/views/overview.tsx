@@ -236,7 +236,9 @@ function RunOverview() {
         {worst.origin && <span className="min-w-0 max-w-[38%] shrink truncate font-mono text-[12px] text-fg-subtle" title={worst.origin}><HostLabel host={host(worst.origin)} quiet max={28} /></span>}
       </p>}
       {v.dek && <p className="m-0 mt-1 flex min-w-0 items-center gap-2 text-[13px] leading-5 text-fg-muted"><span>{v.dek}</span></p>}
-      {detail.unfinishedNote && <p data-ov-unfinished="" className="m-0 mt-1 max-w-[820px] text-pretty text-[13px] leading-5 text-fg">{detail.unfinishedNote}</p>}
+      {detail.unfinishedNote && <p data-ov-unfinished="" className="m-0 mt-1 max-w-[820px] text-pretty text-[13px] leading-5 text-fg">
+        {detail.unfinishedNote}
+      </p>}
 
       <div className="mt-[18px] grid grid-cols-[1.15fr_1fr_1fr] border-y border-line max-[1180px]:grid-cols-2">
         <div className="min-w-0 pb-3.5 pr-[18px] pt-3 max-[1180px]:col-span-full max-[1180px]:border-b max-[1180px]:border-line max-[1180px]:pr-0">

@@ -26,7 +26,6 @@ import { openPrimedStore } from '../helpers/store-template.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { ensureUiBuilt, resolveSharedChromium } from './shared-browser-fixture.ts'
-import { placeRun } from '../helpers/place-run.ts'
 import { placeWorker } from '../helpers/place-worker.ts'
 
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
@@ -40,6 +39,8 @@ const GRADE = {
 } as const
 const CASE = 'Only an editor may change a note, but this route changes any note.'
 const FINDING_TITLE = 'Any member can read every invoice'
+const LOST =
+  '38 of 117 checks could not be finished because the target stopped answering. Results for these parts may be missing.'
 const OLD_WORDS =
   /Option 7|v9_sweep|crown-jewel|Threat model ranking|Low-risk surface|Verification pending|Check details unavailable|Verified steps|multi-step chain|· chain|Verified patch/
 
@@ -141,7 +142,9 @@ async function seedFinishedRun(store: Store): Promise<string> {
   const threat = [{ origin: APP, riskTier: 'low' as const, surfaceTags: [], rationale: 'Listed.' }]
   store.saveThreatModel(store.run(run.id), threat, 'Saved.')
   placeWorker(store, worker.id, { status: 'complete', turnsUsed: 75, outcome: 'Finished.' })
-  placeRun(store, run.id, { status: 'complete', phase: 'complete' })
+  for (let i = 0; i < 117; i += 1)
+    store.recordProofAttempt(run.id, i < 79 ? 'settled' : 'origin_outage')
+  store.finishRun(run.id)
   store.writeReport(store.run(run.id), false, { coverageSummary: SUMMARY })
   return run.id
 }
@@ -199,7 +202,12 @@ test('a finished run in the browser: report, surface, endpoints, leads and workf
   const report = await open('view=report', '[data-slot="judged-title"]')
   assert.doesNotMatch(report, OLD_WORDS)
   assert.match(report, /Kovo found 4 routes and requested 3\. A proof attempt reached a result/)
+  assert.ok(report.includes(LOST), report)
   await checkLayout(page, 'report')
+
+  const overview = await open('view=overview', '[data-ov-unfinished]')
+  assert.ok(overview.includes(LOST), overview)
+  await checkLayout(page, 'overview')
 
   const surface = await open('view=surface', '[data-slot="surface-leads"] [role="button"]')
   assert.doesNotMatch(surface, OLD_WORDS)

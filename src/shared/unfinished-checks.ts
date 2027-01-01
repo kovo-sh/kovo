@@ -16,8 +16,12 @@ const CAUSES = ['originOutage', 'throttled', 'envFailure'] as const satisfies re
 type Counts = { readonly checks: number } & Readonly<Record<LossCause, number>>
 /** `not_recorded`: the run began in an older version. It never means that nothing was lost. */
 export type UnfinishedChecks =
-  { readonly kind: 'not_recorded' } | { readonly kind: 'none' } | ({ readonly kind: 'some' } & Counts)
-export type ProofAttempts = { readonly kind: 'not_recorded' } | ({ readonly kind: 'counted' } & Counts)
+  | { readonly kind: 'not_recorded' }
+  | { readonly kind: 'none' }
+  | ({ readonly kind: 'some' } & Counts)
+export type ProofAttempts =
+  | { readonly kind: 'not_recorded' }
+  | ({ readonly kind: 'counted' } & Counts)
 
 export const NOT_RECORDED = { kind: 'not_recorded' } as const
 export const NO_ATTEMPTS: ProofAttempts = {
@@ -60,7 +64,8 @@ export function readUnfinishedChecks(raw: unknown): UnfinishedChecks {
 
 /** `completed` is the word of an older version. */
 type EndedRun = { readonly status: string; readonly unfinishedChecks: UnfinishedChecks }
-const isComplete = ({ status }: EndedRun): boolean => status === 'complete' || status === 'completed'
+const isComplete = ({ status }: EndedRun): boolean =>
+  status === 'complete' || status === 'completed'
 
 /** The account for an export. Only a complete run has one. */
 export const exportedAccountOf = (run: EndedRun): { unfinishedChecks?: UnfinishedChecks } =>

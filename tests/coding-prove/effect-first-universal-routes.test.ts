@@ -151,7 +151,11 @@ async function proveThroughSink(
         onEvent: (kind, _message, detail) => {
           if (kind === 'v9.option7.verify_result') verdicts.push(detail)
         },
-        storage: { event: () => {}, recordProofAttempt: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
+        storage: {
+          event: () => {},
+          recordProofAttempt: () => {},
+          run: id => ({ id, approvedPersonaIds: [] }),
+        },
         swarmRuntime: {
           persistSwarmLead: () => {},
           factLog,
