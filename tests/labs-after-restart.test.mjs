@@ -6,26 +6,40 @@
  * The real commands and the real jobs run on the stand-in computer of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, renameSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { publishJob, readJob } from '../packages/cli/src/background-job.mjs'
+import { JOB_POLL_MS, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { halfLabChecks } from '../packages/cli/src/doctor-checks.mjs'
 import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
-import { giveTurn, recordStart } from '../packages/cli/src/lab-folders.mjs'
+import { giveTurn, hasTurn, recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { LABS_JOB } from '../packages/cli/src/lab-held-files.mjs'
 import { labRunning } from '../packages/cli/src/lab-helpers.mjs'
 import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
-import { beginStart, isStartingLabs, runningLabJobs } from '../packages/cli/src/lab-stop.mjs'
-import { beginTurns, waitingLabs } from '../packages/cli/src/labs-after-restart.mjs'
+import {
+  beginStart,
+  isStartingLabs,
+  letStart,
+  runningLabJobs,
+} from '../packages/cli/src/lab-stop.mjs'
+import { beginTurns, startInTurn, waitingLabs } from '../packages/cli/src/labs-after-restart.mjs'
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { jobDeps, labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { waitSources } from '../packages/cli/src/wait-sources.mjs'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
-import { atWork, jobOf, restoreOf, RUNNING, withJobs } from './helpers/lab-jobs.mjs'
+import { atWork, GONE, jobOf, restoreOf, RUNNING, withJobs } from './helpers/lab-jobs.mjs'
 import { withJobProcesses } from './helpers/lab-job-process.mjs'
 import { drawOrders } from './helpers/lab-orders.mjs'
 import { contextOf } from './helpers/two-dockers.mjs'
@@ -428,7 +442,7 @@ test('a lab that waits for its turn stays off when the memory was not enough for
   }
   const labRestore = async () => {
     giveTurn(pc.home, pc.project(pc.zoo))
-    await beginTurns(ctx, pc.home, deps.spawnJob(ctx, deps))
+    await beginTurns(ctx, () => pc.labs.engine, pc.home, deps.spawnJob(ctx, deps))
     assert.deepEqual(waitingLabs(ctx, pc.home), [{ kind: 'waits', repo: pc.zoo, before: pc.app }])
     return full
   }
@@ -451,12 +465,109 @@ async function nested(t) {
   return { pc, mono, web }
 }
 
-/** {@link nested} after `kovo down` and `kovo up`: the restore of `shop` does not end by itself, and `app`, `zoo` and `mono` wait. */
-async function waiting(t) {
+const isRoot = process.platform === 'win32' || process.getuid() === 0
+/** What the log says of the labs that wait. */
+const turnLines = pc => {
+  const log = join(pc.home, 'logs', 'setup.log')
+  const lines = existsSync(log) ? readFileSync(log, 'utf8').split('\n') : []
+  return lines.filter(line => line.includes(' lab_turn='))
+}
+
+/**
+ * The job that starts labs in turn, with `app` and `zoo` in line after `kovo down`. `repair` is called after 40 pauses, and also when the
+ * job has looked at the clock far more often than it does in so many rounds.
+ */
+async function inTurn(pc, repair = () => {}) {
+  const started = []
+  let [pauses, looks] = [0, 0]
+  const sleep = async ms => {
+    assert.equal(ms, JOB_POLL_MS)
+    if (++pauses === 40) repair()
+    if (pauses > 80) throw new Error('the labs wait for ever')
+  }
+  const now = () => {
+    if (++looks === 5_000) repair()
+    return Date.now()
+  }
+  const spawnJob = async (_home, _name, { repo }) => {
+    started.push(repo)
+    return GONE
+  }
+  const engineOf = () => pc.labs.engine
+  await startInTurn({ ...contextOf(pc), sleep, now }, engineOf, pc.home, Date.now(), spawnJob)
+  return { started, pauses }
+}
+
+test('a file that this user may not read keeps its own lab off and no other one, and the log has each failure once', async t => {
+  if (isRoot) return t.skip('root reads everything')
+  const pc = await computer(t)
+  assert.equal((await pc.cli('down')).code, 0)
+  const inRun = name => join(pc.home, 'run', `${name}.json`)
+  const line = () => [pc.app, pc.zoo].forEach(repo => giveTurn(pc.home, pc.project(repo)))
+  const labs = join(pc.home, 'labs')
+  const owner = `the user with the number ${statSync(labs).uid}`
+  // As `sudo kovo lab boot` leaves them: of an app that is not in line, and of one that is.
+  const closed = [inRun(labJobName(join(pc.homedir, 'fresh'))), inRun(labJobName(pc.app))]
+  for (const path of closed) writeFileSync(path, '{}\n', { mode: 0 })
+  writeFileSync(join(labs, 'kovo-lab-fresh.stopped-by-down'), pc.desk, { mode: 0 })
+
+  // And one that is about every lab: no lab can start until it can be read.
+  line()
+  chmodSync(labs, 0)
+  const held = await inTurn(pc, () => chmodSync(labs, 0o700))
+  assert.deepEqual(held, { started: [pc.zoo], pauses: 42 })
+  const [all, one, ...more] = turnLines(pc)
+  assert.match(all, /lab_turn=error reason="EACCES: permission denied, scandir '\S+labs'"/)
+  assert.ok(one.includes(`may not read ${closed[1]}, which belongs to ${owner}.`), one)
+  assert.deepEqual(more, [])
+
+  const { envelope, said } = await pc.cli('status', '--json')
+  const about = envelope.warnings.filter(({ message }) => message.includes(pc.app))
+  assert.equal(about.length, 1, said)
+  assert.equal(about[0].code, 'lab_stays_off')
+  assert.ok(one.includes(about[0].message), about[0].message)
+  const first = await up(pc)
+  assert.deepEqual(first.envelope.data.labs, [pc.shop, pc.zoo], first.said)
+  assert.ok(first.said.includes(closed[1]), first.said)
+  for (const path of closed) rmSync(path)
+  assert.deepEqual((await up(pc)).envelope.data.labs, [pc.app])
+  assert.deepEqual(await pc.stands(), WHOLE)
+})
+
+test('at its turn Kovo starts no lab that runs as a whole already, and stops one whose folder is another one now', async t => {
+  const pc = await computer(t)
+  assert.equal((await pc.cli('down')).code, 0)
+  for (const repo of [pc.app, pc.zoo]) giveTurn(pc.home, pc.project(repo))
+  // Starts of both have begun and were cut off. Since then all of the one runs, and of the other what Docker starts by itself.
+  for (const repo of [pc.app, pc.zoo]) await letStart(pc.labs.engine, pc.home, pc.project(repo))
+  pc.labs.up(pc.project(pc.app))
+  pc.labs.boot()
+  assert.deepEqual(await pc.stands(), ['off', 'whole', 'part_off'])
+  renameSync(pc.zoo, `${pc.zoo}-before`)
+  mkdirSync(pc.zoo)
+  assert.deepEqual(await inTurn(pc), { started: [], pauses: 2 })
+  assert.deepEqual(await pc.stands(), ['off', 'whole', 'off'])
+  assert.deepEqual([pc.app, pc.zoo].map(pc.isMarked), [false, true])
+  assert.match(
+    turnLines(pc).join('\n'),
+    /^\S+ lab_turn=stays_off reason="The folder at \S+zoo is not the one /,
+  )
+  // With its folder back it comes back.
+  rmSync(pc.zoo, { recursive: true })
+  renameSync(`${pc.zoo}-before`, pc.zoo)
+  await up(pc)
+  assert.deepEqual(await pc.stands(), WHOLE)
+})
+
+/**
+ * {@link nested} after `kovo down`, or `stop`, and `kovo up`: the restore of `shop` does not end by itself, and `app`, `zoo` and `mono`
+ * wait.
+ */
+async function waiting(t, stop = async pc => assert.equal((await pc.cli('down')).code, 0)) {
   const { pc, mono, web } = await nested(t)
   let jobs = 0
   withJobProcesses(t, pc, () => (jobs++ === 0 ? 600_000 : 0))
-  assert.equal((await pc.cli('down')).code, 0)
+  await stop(pc)
   const { envelope, said } = await up(pc)
   assert.deepEqual(envelope.data.labs, [pc.shop, pc.app, pc.zoo, mono], said)
   const isOn = repo => pc.labs.runs(pc.project(repo))
@@ -531,6 +642,29 @@ test('kovo down ends the wait, and of two labs in one folder the one that ran la
   assert.deepEqual([pc.shop, pc.app, pc.zoo, mono, web].map(isOn), [true, true, true, false, true])
 })
 
+test('a lab that waits is told as running without what Kovo runs beside it when Docker started its app with the computer', async t => {
+  const { pc, mono, isOn, warnings } = await waiting(t, async ({ labs }) => labs.restart())
+  const waits = async () =>
+    (await warnings()).filter(({ code }) => code === 'lab_waits').map(({ message }) => message)
+  const runs = repo =>
+    `The lab of ${repo} runs without kovo-egress, kovo-ext, which Kovo runs beside its app, until its turn: it waits until the lab of ` +
+    `${pc.shop} has started. Kovo starts it as a whole by itself then. Before that, its calls to stand-ins and to allowed hosts fail.`
+  assert.deepEqual([pc.app, pc.zoo, mono].map(isOn), [true, true, true])
+  assert.deepEqual(await waits(), [pc.app, pc.zoo, mono].map(runs))
+  pc.labs.stop(pc.project(pc.app))
+  const { docker } = pc.labs.engine
+  const isOfZoo = args => args.join(' ').includes(`${pc.project(pc.zoo)}`)
+  pc.labs.engine.docker = async args =>
+    isOfZoo(args) ? { code: 1, stdout: '', stderr: 'no answer' } : docker(args)
+  const [app, zoo, last] = await waits()
+  assert.match(app, /app has not started yet: it waits until/)
+  assert.match(
+    zoo,
+    /zoo still has to come back: .* Docker did not say what runs of it now: no answer\.$/,
+  )
+  assert.equal(last, runs(mono))
+})
+
 test('after a restart of the computer the labs that still waited come back with the next start of Kovo', async t => {
   const { pc, mono, isOn, kill, warnings } = await waiting(t)
   for (const name of [LABS_JOB, labJobName(pc.shop)]) kill(name)
@@ -544,9 +678,24 @@ test('after a restart of the computer the labs that still waited come back with 
         `The lab of ${repo} still has to come back. The next \`kovo setup --json\` starts it.`,
     ),
   )
-  await setup(pc)
+  // But not one whose folder is another one by then, and no answer says both.
+  renameSync(pc.zoo, `${pc.zoo}-before`)
+  mkdirSync(pc.zoo)
+  const isSaid = async list => {
+    const about = list.map(({ message }) => message).filter(message => message.includes(pc.zoo))
+    assert.equal(about.length, 1, about.join('\n'))
+    assert.match(
+      about[0],
+      /is not the one the lab was started with, so Kovo did not start it by itself/,
+    )
+  }
+  await isSaid(await warnings())
+  const { envelope } = await setup(pc)
+  assert.equal(hasTurn(pc.home, pc.project(pc.zoo)), false)
+  await isSaid([...envelope.warnings, envelope.data])
   await settled(pc)
-  assert.deepEqual([pc.shop, pc.app, pc.zoo, mono].map(isOn), [true, true, true, true])
+  assert.equal(readJob(pc.home, labJobName(pc.zoo)), null)
+  assert.deepEqual([pc.shop, pc.app, pc.zoo, mono].map(isOn), [true, true, false, true])
 })
 
 test('a lab that somebody stopped with docker stop stays off after kovo up', async t => {
@@ -567,7 +716,7 @@ const wide = async (t, seed, steps) => {
 
 test("so it is with labs in each other's folders, with commands while others wait, and when the computer restarts then", async t => {
   // More of them: `DRAW_SEEDS=1-300 node --test tests/labs-after-restart.test.mjs`.
-  const [from, to = from] = (process.env.DRAW_SEEDS ?? '347').split('-').map(Number)
+  const [from, to = from] = (process.env.DRAW_SEEDS ?? '16').split('-').map(Number)
   for (let seed = from; seed <= to; seed++)
     t.diagnostic(`seed ${seed}: ${JSON.stringify(await wide(t, seed, 8))}`)
 })

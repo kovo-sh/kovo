@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { LAB_COMPOSE_FILE, labProjectName } from '../../packages/cli/src/lab-boot.mjs'
+import { LABS_JOB } from '../../packages/cli/src/lab-held-files.mjs'
 import { readLabRecord } from '../../packages/cli/src/lab-record.mjs'
 import { beginStart } from '../../packages/cli/src/lab-stop.mjs'
 import { startApart } from '../../packages/cli/src/nested-labs.mjs'
@@ -18,8 +19,12 @@ import { startForTest } from './spawn-async.ts'
 
 const ENTRY = fileURLToPath(import.meta.url)
 
-/** @param {any} pc a computer of `lab-computer.mjs` with jobs (`withJobs`) @param {() => number} tookMs how long the next start takes */
-export function withJobProcesses(t, pc, tookMs) {
+/**
+ * @param {any} pc a computer of `lab-computer.mjs` with jobs (`withJobs`) @param {() => number} tookMs how long the next start takes
+ * @param {(did: { ms: number, rounds: number, docker: number }) => void} [onPause] hears of each pause of the job that starts labs in turn:
+ *   how long it was to be, and what that job did since the one before: its looks at the jobs, and what it asked Docker
+ */
+export function withJobProcesses(t, pc, tookMs, onPause = () => {}) {
   const { world, labs } = pc
   const isOn = () => world.on && world.engine
   const off = { code: 1, stdout: '', stderr: 'no Docker answers' }
@@ -35,6 +40,7 @@ export function withJobProcesses(t, pc, tookMs) {
       if (readLabRecord(pc.home, labProjectName(repo)) === null) recordLab(pc.home, repo)
     },
     spawn: (...job) => spawnJob(...job),
+    pause: onPause,
   }
   const spawnJob = async (home, name, task, startedAt) => {
     const { homedir, platform } = pc
@@ -71,9 +77,21 @@ async function main({ home, name, task, startedAt, homedir, platform, tookMs }) 
         waiting.set(++asked, resolve)
         process.stdout.write(`${JSON.stringify({ id: asked, what, call })}\n`)
       })
-  const sleep = () => delay(5)
+  /** The looks at the clock, one or more at each round of a loop, and the questions to Docker since the last pause. */
+  let did = { rounds: 0, docker: 0 }
+  const sleep = async ms => {
+    if (name === LABS_JOB) await ask('pause')({ ms, ...did })
+    did = { rounds: 0, docker: 0 }
+    await delay(5)
+  }
+  const docker =
+    what =>
+    (...call) => {
+      did.docker += Number(['ps', 'container'].includes(call[0][0]))
+      return ask(what)(...call)
+    }
   const engine = {
-    ...{ kovoProject: 'kovo', docker: ask('docker'), compose: ask('compose') },
+    ...{ kovoProject: 'kovo', docker: docker('docker'), compose: docker('compose') },
     sandbox: { now: Date.now, sleep, homedir, env: {}, err: () => {}, runner: ask('sandbox') },
   }
   const begin = async repo => {
@@ -97,6 +115,7 @@ async function main({ home, name, task, startedAt, homedir, platform, tookMs }) 
     ...{ env: { PATH: `${homedir}/no-programs` }, homedir, cwd: homedir, platform, sleep },
     ...{ runner: ask('runner'), stdout: () => {}, stderr: () => {} },
     request: async () => ({ status: 200, text: '{"status":"ok"}' }),
+    now: () => (did.rounds++, Date.now()),
   })
   const ports = { ...jobDeps, ...portsOf(ask('runs')), labBoot: start, labRestore: start }
   const deps = { ...ports, labEngine: () => engine, spawnJob: () => ask('spawn') }

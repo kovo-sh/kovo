@@ -41,6 +41,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { readLabRecord, recordedLabs, recordPath, writeLabRecord } from './lab-record.mjs'
 import { canonicalPath, linksOn, pathWithin } from './path-containment.mjs'
+import { firstUnreadable } from './private-file.mjs'
 import { isUpdateOpen } from './server-worked.mjs'
 
 const FOLDER = '.folder'
@@ -65,15 +66,19 @@ const file = (home, name) => join(home, 'labs', name)
 
 /**
  * The labs that have a file with this ending: project and content. One that another process removes meanwhile has none any more.
- * @param {string} home @param {string} ending @returns {{ project: string, repo: string }[]}
+ * @param {string} home @param {string} ending
+ * @param {(project: string) => string} [unread] what to take for the content of one that this user may not read; without it that throws
+ * @returns {{ project: string, repo: string }[]}
  */
-function marked(home, ending) {
+function marked(home, ending, unread) {
   if (!existsSync(join(home, 'labs'))) return []
   return readdirSync(join(home, 'labs')).filter(name => name.endsWith(ending)).sort().flatMap(name => {
+    const project = name.slice(0, -ending.length)
     try {
-      return [{ project: name.slice(0, -ending.length), repo: readFileSync(file(home, name), 'utf8') }]
+      return [{ project, repo: readFileSync(file(home, name), 'utf8') }]
     } catch (error) {
       if (error?.code === 'ENOENT') return []
+      if (unread !== undefined && firstUnreadable([file(home, name)]) !== null) return [{ project, repo: unread(project) }]
       throw error
     }
   })
@@ -180,11 +185,25 @@ export const keptLabBootedAt = (home, project) =>
   (isKeptByUninstall(home, project) && readFileSync(file(home, `${project}${KEPT}`), 'utf8')) || null
 
 /**
- * The labs that have to come back and that Kovo can bring back: one that `kovo lab down` removed since has no record any more.
+ * What this user may not read of that which says how the lab comes back, and with which folder. @param {string} home @param {string} project
+ */
+export const unreadableLab = (home, project) =>
+  firstUnreadable([STOPPED, STARTED_IN].map(ending => file(home, `${project}${ending}`)).concat(recordPath(home, project)))
+
+/** @param {string} home @param {string} project @returns {string} its app folder; '' when Kovo does not know it */
+function rememberedFolder(home, project) {
+  const path = file(home, `${project}${FOLDER}`)
+  return existsSync(path) && firstUnreadable([path]) === null ? readFileSync(path, 'utf8') : ''
+}
+
+/**
+ * The labs that have to come back and that Kovo can bring back: one that `kovo lab down` removed since has no record any more. Also those
+ * of which this user may not read everything ({@link unreadableLab}), as far as Kovo knows their folder: of these it says why they stay off.
  * @param {string} home @returns {{ project: string, repo: string }[]}
  */
 export const labsToBringBack = home =>
-  marked(home, STOPPED).filter(({ project, repo }) => repo !== '' && isRestorable(home, project) && !isStoppedByUser(home, project))
+  marked(home, STOPPED, project => rememberedFolder(home, project)).filter(({ project, repo }) =>
+    repo !== '' && (unreadableLab(home, project) !== null || isRestorable(home, project)) && !isStoppedByUser(home, project))
 
 /** Those of them that wait for their turn now. @param {string} home */
 export const labsInLine = home => labsToBringBack(home).filter(({ project }) => hasTurn(home, project))

@@ -59,6 +59,8 @@ export const portsOf = runs => ({
  */
 export function withJobs(pc) {
   const jobs = []
+  /** Those of labs that this process runs, and that have not ended. */
+  const here = new Set()
   const spawnJob = (ctx, deps) => async (home, name, task, startedAt) => {
     jobs.push(task)
     if (task.repo === undefined && task.kind !== 'labs') {
@@ -83,9 +85,12 @@ export function withJobs(pc) {
       return READY
     }
     const ports = { ...deps, labBoot: start, labRestore: start }
-    const { pauses } = runUntilItWaits(ctx, name, own =>
+    if (task.repo !== undefined) here.add(name)
+    const { ends, pauses } = runUntilItWaits(ctx, name, own =>
       runJobTask(own, home, name, task, ports, startedAt),
     )
+    const over = () => here.delete(name)
+    ends.then(over, over)
     if ((await Promise.race([pauses, isKilled])) === 'killed')
       publishJob(home, name, jobOf(task, { ...RUNNING, startedAt }))
     return process.pid
@@ -99,8 +104,8 @@ export function withJobs(pc) {
   pc.cli = async (...args) => {
     const answer = await cli(...args)
     const now = Date.now
-    while (isStartingLabs(pc.home, now()) && runningLabJobs(pc.home, now()).length === 0)
-      await delay(5)
+    const isOurTurn = () => runningLabJobs(pc.home, now()).every(name => here.has(name))
+    while (isStartingLabs(pc.home, now()) && isOurTurn()) await delay(5)
     return answer
   }
   return jobs

@@ -646,7 +646,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     const { off } = await startStoppedLabs(local, home, deps, app, 'untried')
     const others = tellOff(local, home, othersOff(home, off, app))
     tellLabWarnings(others.map(message => ({ code: 'lab_stays_off', message })))
-    tellLabWarnings(waitingWarnings(local, home))
+    tellLabWarnings(await waitingWarnings(local, engineOf, home))
     tellLabWarnings(await labsLeftOffWarnings(local, engineOf, home, app))
     areOthersBack = true
   }

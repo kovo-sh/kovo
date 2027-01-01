@@ -26,7 +26,7 @@ import { join } from 'node:path'
 import { startDetachedNode } from './detached-process.mjs'
 import { fullDiskNow } from './full-disk.mjs'
 import { runDir } from './openrouter-signin.mjs'
-import { MUST_LAND_MS, readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
+import { firstUnreadable, MUST_LAND_MS, readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { HOST_PROCESSES, identityOf, isSameProcess } from './process-identity.mjs'
 import { acquireLockFile, lockHolder, lockRecord } from './setup-lock.mjs'
 import { aboutNow } from './setup-state.mjs'
@@ -347,13 +347,15 @@ export function takeJob(home, name, task, startedAt) {
 }
 
 /**
- * Whether the next job of this name can be recorded: nothing is there any more (call under the job's claim).
+ * Whether the next job of this name can be recorded: nothing is there any more (call under the job's claim). A file that says nothing goes
+ * too, as the computer went off while it was written: nobody else writes it now, and with it there every look would find no job, and start
+ * one more.
  * @param {string} home @param {string} name
  */
 function makeRoom(home, name) {
   const stored = storedJob(home, name)
   if (stored !== null && !isTold(stored.record)) return false
-  if (stored !== null) retryWhileOpen(() => rmSync(jobPath(home, name), { force: true }))
+  retryWhileOpen(() => rmSync(jobPath(home, name), { force: true }))
   return true
 }
 
@@ -543,8 +545,17 @@ function jobNames(home) {
   return entries.filter(f => f.endsWith('.json')).map(f => f.slice(0, -'.json'.length)).filter(isJobName)
 }
 
+/** What of job `name` this user may not read: its record, or who starts it now. @param {string} home @param {string} name */
+export const unreadableJob = (home, name) => firstUnreadable([jobPath(home, name), claimPath(home, name)])
+
+/**
+ * The jobs whose record this user may read. Of another one only its own name is known, and that says nothing of all the others: whoever is
+ * about to start that very job asks {@link unreadableJob}. @param {string} home
+ */
+const readableJobs = home => jobNames(home).filter(name => firstUnreadable([jobPath(home, name)]) === null)
+
 /** The jobs at work now. @param {string} home @param {number} now @returns {string[]} */
-export const runningJobs = (home, now) => jobNames(home).filter(name => viewJob(home, name).kind === 'running')
+export const runningJobs = (home, now) => readableJobs(home).filter(name => viewJob(home, name).kind === 'running')
 
 /**
  * The jobs that have ended, and how. @param {string} home
@@ -552,7 +563,7 @@ export const runningJobs = (home, now) => jobNames(home).filter(name => viewJob(
  *   `isStopped`: on purpose, which has been said: it is only for who has waited for that job
  */
 export const endedJobs = home =>
-  jobNames(home).flatMap(name => {
+  readableJobs(home).flatMap(name => {
     const view = viewJob(home, name)
     if (view.kind !== 'finished' && view.kind !== 'crashed' && view.kind !== 'stopped') return []
     const { record } = view
