@@ -32,8 +32,8 @@ async function nobodyListens(ctx, config, { status, error }) {
 }
 
 /**
- * Does the Kovo server surely not run? Only when nobody listens at its address and its container does not run. A server that is slow,
- * or that says it is not well, runs.
+ * Does the Kovo server surely not run? Only when nobody listens at its address and its container does not run, or ended and waits for
+ * Docker to start it again. A server that is slow, or that says it is not well, runs.
  * @param {object} ctx @param {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} config
  * @param {{ url: string, origin: string }} conn @returns {Promise<boolean>}
  */

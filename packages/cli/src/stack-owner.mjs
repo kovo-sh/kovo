@@ -20,7 +20,8 @@ import { splitForCommandLine } from './windows-command-line.mjs'
  * @typedef {(args: string[], options?: { timeoutMs?: number }) => Promise<{ code: number, stdout: string, stderr: string }>} Docker
  * @typedef {Record<string, string>} Labels
  * @typedef {{ id: string, name: string, image: string, ref: string, labels: Labels, created: string, volumes: string[],
- *   networks: string[] }} Container `image`: the image id; `ref`: the image as the container was asked to run it
+ *   networks: string[], restarting: boolean }} Container `image`: the image id; `ref`: the image as the container was asked to run it;
+ *   `restarting`: its program ended, and Docker waits to start it again
  * @typedef {{ name: string, labels: Labels, created: string }} Volume
  * @typedef {{ name: string, labels: Labels }} Network
  * @typedef {{ containers: Container[], volumes: Volume[], networks: Network[] }} EngineState
@@ -75,7 +76,8 @@ export async function inspected(docker, what, list, inspect) {
 /** Only what is needed: a container's environment holds secrets. */
 const CONTAINER_FORMAT =
   '{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"Ref":{{json .Config.Image}},' +
-  '"Labels":{{json .Config.Labels}},"Created":{{json .Created}},"Mounts":{{json .Mounts}},"Networks":{{json .NetworkSettings.Networks}}}'
+  '"Labels":{{json .Config.Labels}},"Created":{{json .Created}},"Restarting":{{json .State.Restarting}},' +
+  '"Mounts":{{json .Mounts}},"Networks":{{json .NetworkSettings.Networks}}}'
 
 /** @param {Docker} docker @param {string[]} which options of `docker ps` @returns {Promise<Container[]>} */
 async function readContainers(docker, which) {
@@ -89,6 +91,7 @@ async function readContainers(docker, which) {
     created: c.Created,
     volumes: (c.Mounts ?? []).filter(m => m.Type === 'volume').map(m => m.Name),
     networks: Object.keys(c.Networks ?? {}),
+    restarting: c.Restarting === true,
   }))
 }
 
@@ -130,14 +133,14 @@ export function isStackContainer(c, { home, project }) {
 }
 
 /**
- * Does the server of this Kovo home run? A container of the user's own project can have its project and service name. Throws when
- * the engine does not say.
+ * Does the server of this Kovo home run? A container of the user's own project can have its project and service name. `docker ps` also
+ * lists a container whose program ended and that waits for its next start: no server runs in it. Throws when the engine does not say.
  * @param {Docker} docker @param {StackNames} names @returns {Promise<boolean>}
  */
 export async function stackServerRuns(docker, names) {
   const labels = [`label=${PROJECT_LABEL}=${names.project}`, `label=${SERVICE_LABEL}=${KOVO_SERVICE}`]
   const running = await readContainers(docker, ['-q', ...labels.flatMap(label => ['--filter', label])])
-  return running.some(c => isStackContainer(c, names))
+  return running.some(c => !c.restarting && isStackContainer(c, names))
 }
 
 /** @param {Container} c @param {StackNames} names a container of the user's own project with the stack's project name */

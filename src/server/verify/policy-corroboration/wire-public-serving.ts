@@ -2,14 +2,20 @@
  * What makes an access-control / tenancy object public: an anonymous answer that served the probed record. Pure over
  * recorded host facts; importers read it through `wire-facts.ts`.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
-import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import {
+  classifyAntiForgeryFormField,
+  CREDENTIAL_HEADERS,
+  isRfcShapingHeader,
+} from '../../core/http/credential-headers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { argumentReadingsOf, exactReplyLeaves } from './exact-object-args.ts'
-import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
@@ -18,16 +24,20 @@ import {
 import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
 import { kisPlantedCustodyRowsOf } from '../replay/kis-planted-row-codec.ts'
 import { publicServeBearingOf } from '../coding-prove/prove-oracle-routing.ts'
-import { withholdingRefusalOf } from './anonymous-read-corroboration.ts'
+import { isCredentialFree, withholdingRefusalOf } from './anonymous-read-corroboration.ts'
+import { comparableReadWith } from './fork-universe-scope.ts'
 import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
 import {
   isAnonymousKisFact,
   decodedRequestOf,
   sameOperationFactsOf,
+  maskMinted,
   mintedValuesOf,
+  objectArgsOf,
   probedObjectOf,
 } from './wire-request.ts'
 import {
+  outcomeExchangeOf,
   responseLeavesOf,
   servingOf,
   isBinaryDataFreeRefusal,
@@ -154,10 +164,66 @@ export type ObjectExposure =
 export function objectExposureOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ObjectExposure {
   const refusal = withholdingRefusalOf(snapshot, probe)
   if (refusal !== null) return { kind: 'withheld_elsewhere', refusalId: refusal.exchangeId }
-  const isServed = sameOperationFactsOf(snapshot, probe).some(
+  return { kind: anonymousServesOf(snapshot, probe).length > 0 ? 'public' : 'unknown' }
+}
+
+/** Every anonymous serve of the probe's exact operation and path, the probe's own included. */
+export const anonymousServesOf = (
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): readonly KisFact[] =>
+  sameOperationFactsOf(snapshot, probe).filter(
     f => f.path === probe.path && servesProbeAnonymously(snapshot, f, probe),
   )
-  return { kind: isServed ? 'public' : 'unknown' }
+
+/** The header names of `f` that say more than how to carry or shape the request. */
+const tellingHeadersOf = (f: KisFact): readonly string[] =>
+  Object.keys(f.requestHeaders ?? {}).filter(
+    name => !isTransportHeaderKey(name) && !isRfcShapingHeader(name.trim().toLowerCase()),
+  )
+
+/**
+ * `f` is the probe's request with something left out, and nothing changed or added. What is left out must be more than an
+ * anti-forgery token: a public form refuses a request without one just the same. Two equal requests tell nothing apart.
+ */
+function presentsLessThan(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
+  const [mine, theirs] = [f, probe].map(x => objectArgsOf(x, decodedRequestOf(x)))
+  if (!mine || !theirs) return false
+  const minted = mintedValuesOf(snapshot)
+  const isKept = (key: string): boolean =>
+    Object.hasOwn(theirs, key) &&
+    isDeepStrictEqual(maskMinted(mine[key], minted), maskMinted(theirs[key], minted))
+  const isSameHeader = (name: string): boolean =>
+    headerCI(f.requestHeaders, name) === headerCI(probe.requestHeaders, name)
+  if (!Object.keys(mine).every(isKept) || !tellingHeadersOf(f).every(isSameHeader)) return false
+  return (
+    carriesWireCredential(probe) ||
+    tellingHeadersOf(probe).some(name => name.toLowerCase() !== 'cookie' && !isSameHeader(name)) ||
+    Object.entries(theirs).some(
+      ([key, value]) =>
+        !Object.hasOwn(mine, key) &&
+        classifyAntiForgeryFormField(key, String(value)) !== 'canonical',
+    )
+  )
+}
+
+/**
+ * The anonymous request without a credential that the probe's own operation, path and state refused on authentication, though
+ * it asked for the same thing and only left out what the probe presented; `null`: the capsule seals none.
+ */
+export function bareRefusalOf(snapshot: KernelInputSnapshotV1, probe: KisFact): KisFact | null {
+  return (
+    sameOperationFactsOf(snapshot, probe).find(
+      f =>
+        f !== probe &&
+        f.path === probe.path &&
+        isCredentialFree(snapshot, f) &&
+        !carriesWireCredential(f) &&
+        authDenialOf(foldOutcome(outcomeExchangeOf(f), { envelope: false })).kind === 'denied' &&
+        comparableReadWith(probe, f) &&
+        presentsLessThan(snapshot, f, probe),
+    ) ?? null
+  )
 }
 
 /** An access-control / tenancy claim on a `public` object ({@link ObjectExposure}): no reviewer of any tier may argue it. */

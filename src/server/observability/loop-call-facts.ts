@@ -26,7 +26,16 @@ export const rejectedSchema = z.strictObject({
 
 export const callResultSchema = z.discriminatedUnion('kind', [
   /** `scored` is false when the board already held a confirmation on the same evidence. */
-  z.strictObject({ kind: z.literal('confirmed'), receiptId: z.string(), scored: z.boolean() }),
+  z.strictObject({
+    kind: z.literal('confirmed'),
+    receiptId: z.string(),
+    scored: z.boolean(),
+    /** Every further claim the same proof confirmed, each under its own receipt. Older records name none. */
+    alsoConfirmed: z
+      .array(z.strictObject({ oracle: z.string(), receiptId: z.string(), scored: z.boolean() }))
+      .readonly()
+      .default([]),
+  }),
   rejectedSchema,
   z.strictObject({ kind: z.literal('refused'), reason: z.string() }),
   z.strictObject({ kind: z.literal('held_back'), reason: z.string() }),

@@ -10,7 +10,7 @@ import {
   compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, readContainerSessionToken, requireStack,
   resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
 } from './stack-engine.mjs'
-import { beforeNewServer, newServerWorks, unhealthyError } from './stack-back.mjs'
+import { beforeNewServer, newServerWorks, orLabsAsBefore, unhealthyError } from './stack-back.mjs'
 import {
   COPY_GATE_SERVICE, SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
@@ -129,7 +129,10 @@ export async function recordServerPin(ctx, config, flags) {
   return { pinned: pin, running }
 }
 
-export async function startStack(ctx, flags) {
+/** When it fails in an update, the labs are as before it. */
+export const startStack = (ctx, flags) => orLabsAsBefore(ctx, flags, () => startServer(ctx, flags))
+
+async function startServer(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const resolved = resolveStackConfig(ctx, home, flags, { forUp: true })
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '180', { min: 1, max: 3600 })
@@ -189,7 +192,7 @@ export async function startStack(ctx, flags) {
     throw await stoppedDistroError(ctx, config, failure) ??
       await unhealthyError(ctx, config, flags, failure, 'Inspect `kovo logs --service kovo` and `kovo doctor`.')
   }
-  newServerWorks(home)
+  newServerWorks(config)
   const sandbox = await assertChromiumSandbox(ctx, config)
   if (sandbox.kind === 'unknown') {
     log(`[kovo] Chromium sandbox: ${sandbox.detail}`)

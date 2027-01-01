@@ -434,6 +434,7 @@ const {
   buildHermeticTestEnv,
   prepareHermeticTestDir,
   parseTapOutput,
+  skippedCaseNames,
 } = profileMod
 
 const testsDirArg = process.env.FAST_TEST_DIR || 'tests'
@@ -1507,6 +1508,7 @@ function evaluateFileExecution(file, execRes) {
     quarantinedFail: quarantinedFailures.length,
     skipped: skippedCases.length,
     todo: skippedCases.filter(c => c.status === 'todo').length,
+    skippedNames: skippedCaseNames(parsed.cases),
     unlistedFailures,
     quarantinedFailures,
     nowPassingQuarantined,
@@ -1958,6 +1960,7 @@ const toolchain = toolchainMod.attestRunnerToolchain(repoRoot)
 // limitMs (stuck limit; UI: wall cap), loadPerCore (host load at the file's end): read by lib/pre-enqueue-slow-tests.mts.
 const fileRows = results.map(r => ({
   file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, todo: r.todo ?? 0, ok: r.ok,
+  skippedNames: r.skippedNames ?? null,
   mode: r.mode || 'isolated',
   limitMs: isUiTierFile(r.file) ? FILE_WALL_MS : FILE_STUCK_MS,
   loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),

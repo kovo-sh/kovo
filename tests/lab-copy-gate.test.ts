@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -349,6 +349,56 @@ test('a gate without a journal writes down which labs it lets go on, before the 
   await gate.recover()
   assert.deepEqual(thawed.sort(), [app, ext])
   assert.deepEqual(new Journal(dir).paused, [])
+})
+
+test('a gate that starts after one that ran out of memory says so of the lab that one worked on, and of no other', async t => {
+  const said: unknown[] = []
+  for (const events of ['{"Type":"container","Action":"oom"}\n', '', null]) {
+    const dir = scratch(t)
+    const recordFile = join(dir, 'labs.json')
+    const recorded = { lab, app: { container: 'c'.repeat(64), port: 1 }, services: [], kovo: [] }
+    writeFileSync(recordFile, JSON.stringify({ version: 1, labs: [recorded] }))
+    new Journal(dir).working(lab)
+    const socketPath = join(dir, 'engine.sock')
+    const queries: URLSearchParams[] = []
+    await listenDisposable(
+      fromTest(t),
+      (request, response) => {
+        const url = new URL(request.url ?? '', 'http://engine')
+        if (!url.pathname.endsWith('/events')) {
+          response.end(url.pathname.endsWith('/volumes') ? '{}' : '[]')
+          return
+        }
+        queries.push(url.searchParams)
+        if (events === null) response.writeHead(500)
+        response.end(events ?? 'no')
+      },
+      { socketPath },
+    )
+    const plenty = { freeMemory: () => Infinity, freeDisk: () => Infinity }
+    const gate = new LabCopyGate({
+      ...{ socketPath, recordFile, stateDir: dir, helperImage: 'helper', log: () => {} },
+      ...{ reachNetwork: 'reach', egressProgram: '', ...plenty },
+    })
+    await gate.recover()
+    assert.equal(new Journal(dir).work, null, 'the next start does not blame this lab again')
+    const [asked] = queries
+    assert.deepEqual(JSON.parse(asked?.get('filters') ?? ''), {
+      ...{ type: ['container'], container: [hostname()], event: ['oom'] },
+    })
+    assert.ok(Number(asked?.get('since')) <= Number(asked?.get('until')))
+    const ask = async (request: object): Promise<string> => {
+      const body = JSON.stringify(request)
+      return JSON.parse(String(await gate.answer(body, never, () => {}))).kind
+    }
+    const question: object = { kind: 'lost', lab }
+    said.push([await ask(question), await ask({ ...question, lab: 'app-b' }), await ask(question)])
+    // Another scan tries again: what became of its request is another matter.
+    await ask({ kind: 'freeze', lab })
+    assert.equal(await ask(question), 'not_known')
+  }
+  const unknown = ['not_known', 'not_known', 'not_known']
+  assert.deepEqual(said, [['out_of_memory', 'not_known', 'out_of_memory'], unknown, unknown])
 })
 
 test('a table the login may not read refuses the count of all rows', async () => {

@@ -95,14 +95,20 @@ export const isZeroMutationPostRead = (
 export const isStateRead = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
   decodedRequestOf(f).isReadOperation || isZeroMutationPostRead(snapshot, f)
 
-/**
- * What one read asked, as a key: two reads share it only when they show the same view of the same state to one
- * principal (path and query, and the whole body of a `POST`; on a multiplexed endpoint the operation, its arguments and
- * its document, never a request id). `null`: the request cannot be decoded in full.
- */
+/** What one read asked and who asked it: two reads share the key only when they show one view of one state to one principal. */
 function readTargetOf(f: KisFact): string | null {
+  const asked = requestKeyOf(f)
+  return asked === null ? null : JSON.stringify([f.actorPersona, asked])
+}
+
+/**
+ * What a request asked, whoever sent it, as a key: path and query, and the whole body of one that is no plain read; on a
+ * multiplexed endpoint the operation, its arguments and its document, never a request id. `null`: it cannot be decoded in
+ * full.
+ */
+export function requestKeyOf(f: KisFact): string | null {
   const decoded = decodedRequestOf(f)
-  const base = [f.actorPersona, f.method, f.path]
+  const base = [f.method, f.path]
   if (decoded.transport === 'rest') {
     const asked = [...base, f.queryPairs ?? f.query ?? {}]
     return decoded.isReadOperation ? JSON.stringify(asked) : postTargetOf(f, decoded, asked)
@@ -113,7 +119,7 @@ function readTargetOf(f: KisFact): string | null {
   return stableCanonicalJson([...base, decoded.opId, args, documents])
 }
 
-/** The key of a REST `POST` read: what it `asked` by path and query, with its body. `null`: a body no key can hold whole. */
+/** The key of a REST request with a body: what it `asked` by path and query, with its body. `null`: a body no key can hold whole. */
 function postTargetOf(
   f: KisFact,
   decoded: Extract<DecodedRequest, { readonly transport: 'rest' }>,

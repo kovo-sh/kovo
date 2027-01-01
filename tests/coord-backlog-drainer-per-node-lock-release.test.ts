@@ -157,7 +157,7 @@ if (process.argv[1]?.endsWith('/kovo-dispatch.mjs')) {
   const { jobs } = JSON.parse(readFileSync(process.argv[process.argv.indexOf('--dag') + 1], 'utf8'))
   const nodes = jobs.map(job => ({ id: 'node-' + job.stream, kind: 'job', job, lease: job.lease, dependsOn: [] }))
   const { env } = process
-  const live = openDagRun({ env, repo: ${JSON.stringify(ROOT)}, baseRef: 'main', waveTitle: 'w', appendWindowSec: 0, say() {} })
+  const live = openDagRun({ env, repo: ${JSON.stringify(ROOT)}, baseRef: 'main', waveTitle: 'w', kernelFlags: { allowKernel: false, kernelReview: false }, appendWindowSec: 0, say() {} })
   const runNode = async ({ job }) => {
     while (!existsSync(${JSON.stringify(dir)} + '/done-' + job.stream)) await new Promise(r => setTimeout(r, 20))
     return { exit: 0 }

@@ -16,7 +16,7 @@ import { hasOlderImages, removeOlderImages } from './older-images.mjs'
 import { agentCommand } from './runs.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { refusedError, watchRefusal } from './server-refusal.mjs'
-import { beforeNewServer, cmdBack, newServerWorks, unhealthyError } from './stack-back.mjs'
+import { beforeNewServer, cmdBack, newServerWorks, orLabsAsBefore, unhealthyError } from './stack-back.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
   assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullProxyImage,
@@ -80,7 +80,8 @@ const sameVersion = ({ healthy, tag }) =>
  */
 export async function cmdUpgrade(ctx, flags, overrides = {}) {
   if (flags.back) return agentCommand(ctx, flags, 'upgrade', emit => cmdBack(ctx, flags, emit, overrides))
-  if (!flags.json) return upgradeStack(ctx, flags)
+  const upgrade = () => orLabsAsBefore(ctx, flags, () => upgradeStack(ctx, flags))
+  if (!flags.json) return upgrade()
   const started = ctx.now()
   const envelope = (status, data, remediation) => ({
     schemaVersion: AGENT_SCHEMA_VERSION,
@@ -94,7 +95,7 @@ export async function cmdUpgrade(ctx, flags, overrides = {}) {
   })
   let summary
   try {
-    summary = await upgradeStack(ctx, flags)
+    summary = await upgrade()
   } catch (error) {
     if (error instanceof ServerMismatchError) {
       return emitWithNews(ctx, serverMismatchEnvelope('upgrade', error, Math.max(0, Math.floor(ctx.now() - started))))
@@ -223,7 +224,7 @@ async function upgradeStack(ctx, flags) {
         await unhealthyError(ctx, config, flags, failure, 'Inspect `kovo logs --service kovo`.')
     }
     healthy = true
-    newServerWorks(home)
+    newServerWorks(config)
     const sandbox = await assertChromiumSandbox(ctx, config)
     if (sandbox.kind === 'unknown') log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
     await dropOlderImages(ctx, home, log)

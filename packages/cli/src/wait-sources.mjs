@@ -10,13 +10,13 @@ import { listWorkspace, RpcError } from './rpc.mjs'
 import { runTurn } from './run-hold.mjs'
 import { connect, isServerGone, lookAtRun, RUN_LOOK_MS, serverGoneText } from './runs.mjs'
 import { runLine } from './scan-overview.mjs'
-import { goneScan, isOldEnd, isScanAtWork, lostScan, readScan, scanEnd, untoldScans } from './scan-record.mjs'
+import { forgetScanEnd, goneScan, isOldEnd, isScanAtWork, lostScan, readScan, scanEnd, untoldScans } from './scan-record.mjs'
 import { appRepo, labJobName, RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { jobAim, jobTurn } from './setup-job-report.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
 import { signInFailureMessage } from './signin-failure.mjs'
-import { forgetTold, isTold, toldMark } from './told.mjs'
+import { isTold, toldMark } from './told.mjs'
 import { adminTurn, bootIdNow, restartTurn, vendorKeyThing, vendorKeyTurns } from './user-steps.mjs'
 import { assertNever, CliError } from './util.mjs'
 
@@ -178,7 +178,7 @@ function scanSource(ctx, flags, home) {
     const turn = runTurn(runData)
     const atWork = at => {
       // Its next end is another one, which a second pause would not show.
-      if (!seen.has(id)) forgetTold(home, id)
+      if (!seen.has(id)) forgetScanEnd(home, runId)
       return going(id, `the scan ${runId}`, { line: runLine(runId, at), runData })
     }
     const ends = said => over(id, scanEnd(runId, runData), said, { runId, runData })

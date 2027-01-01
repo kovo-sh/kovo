@@ -151,6 +151,7 @@ test('prune at openDagRun: the half-deleted dir and a leftover trash dir go, a l
     repo: state,
     baseRef: 'HEAD',
     waveTitle: '',
+    kernelFlags: { allowKernel: false, kernelReview: false },
     appendWindowSec: 0,
     normalizeJob: () => {
       throw new Error('unused')
@@ -185,6 +186,7 @@ test('prune at openDagRun: a live run mid-settle (closed, closedTs null) is neve
       repo: state,
       baseRef: 'HEAD',
       waveTitle: '',
+      kernelFlags: { allowKernel: false, kernelReview: false },
       appendWindowSec,
       normalizeJob: () => {
         throw new Error('unused')

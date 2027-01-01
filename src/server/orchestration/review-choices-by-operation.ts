@@ -9,24 +9,49 @@ import type {
   DuplicateReview,
   SettledChoice,
 } from '../verify/policy-corroboration/unified-intake.ts'
+import type { OnLeadFault } from './tier2-lead-faults.ts'
 import { acquittedKeysOf, convictedLeadIdsOf, reviewChoicesOf } from './run-session-judged.ts'
 
 type ReviewChoiceArgs = Parameters<typeof reviewChoicesOf>
 
-/** Yields after each operation; returns the kept and the folded leads in the order of `open`, each kept one with its choice. */
+/**
+ * Yields after each operation; returns the kept and the folded leads in the order of `open`, each kept one with its choice.
+ * A lead whose settlement throws goes to `onLeadFault` and is in neither: it stands for no sibling, and folds into none.
+ */
 export function* reviewChoicesByOperation(
   session: ReviewChoiceArgs[0],
   facts: ReviewChoiceArgs[1],
   open: readonly StoredVerificationLead[],
   intakeHeadSha: string,
+  onLeadFault: OnLeadFault,
 ): Generator<void, ReturnType<typeof reviewChoicesOf>> {
   const groups = Map.groupBy(open, effectOperationOf)
   const acquitted = acquittedKeysOf(session)
   const convicted = convictedLeadIdsOf(session)
   const settledChoices = new Map<StoredVerificationLead, SettledChoice>()
   const folded = new Map<StoredVerificationLead, DuplicateReview>()
+  const settle = (group: readonly StoredVerificationLead[]): ReturnType<typeof reviewChoicesOf> =>
+    reviewChoicesOf(session, facts, group, intakeHeadSha, acquitted, convicted)
+  /** Every lead of `group` that settles on its own, folded as usual. */
+  const settleSound = (group: readonly StoredVerificationLead[]): ReturnType<typeof settle> => {
+    try {
+      return settle(group)
+    } catch {
+      // Each lead alone names the one that throws; what throws for none of them still throws below.
+      const sound = group.filter(lead => {
+        try {
+          settle([lead])
+          return true
+        } catch (error) {
+          onLeadFault(lead, error)
+          return false
+        }
+      })
+      return settle(sound)
+    }
+  }
   for (const group of groups.values()) {
-    const settled = reviewChoicesOf(session, facts, group, intakeHeadSha, acquitted, convicted)
+    const settled = settleSound(group)
     for (const [lead, choice] of settled.settledChoices) settledChoices.set(lead, choice)
     for (const duplicate of settled.duplicates) folded.set(duplicate.lead, duplicate)
     yield

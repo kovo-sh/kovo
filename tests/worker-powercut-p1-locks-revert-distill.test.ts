@@ -751,6 +751,7 @@ test(
       repo,
       baseRef: 'b'.repeat(40),
       waveTitle: '',
+      kernelFlags: { allowKernel: false, kernelReview: false },
       appendWindowSec: 0,
       normalizeJob: (() => {
         throw new Error('unused')

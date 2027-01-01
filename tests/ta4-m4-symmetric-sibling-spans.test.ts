@@ -78,7 +78,7 @@ describe('1. blind by type and by content', () => {
       lead,
       question: settledQuestionOf('tenancy_canary'),
       shownDenials: [],
-      authorityRaised: false,
+      acquittalObligation: 'operation_grant' as const,
     }
     // @ts-expect-error a first review may still be reopened, so it has no key
     const early = sealAcquittal('head', ref, first)

@@ -116,7 +116,7 @@ describe('2. an acquittal covers the witnesses it was reached on', () => {
       lead,
       question: reviewedQuestionOf('bola'),
       shownDenials: [],
-      authorityRaised: false,
+      acquittalObligation: 'operation_grant',
     })
   const own = sealed('k1')
 

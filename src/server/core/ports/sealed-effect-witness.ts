@@ -80,14 +80,14 @@ export type MintCarrier =
 /** What the probe's answer issued, and how the later read presented it. */
 export type MintedReachCarrier = 'bearer_token' | 'session_cookie'
 
-/** The same read refused to the probe's sender without what the probe issued. */
+/** The same request refused to the probe's sender without what the probe issued. */
 export type MintedReachControl =
   /** Sent by that very sender before the probe. */
   | { readonly kind: 'refused_before_issuance'; readonly exchangeId: string }
   /** Sent without any credential after it: the route stayed closed, so the credential is what opened it. */
   | { readonly kind: 'refused_without_credential'; readonly exchangeId: string }
 
-/** What shows that the read served another principal's data. */
+/** What shows that the request the credential rode reached another principal's data. */
 export type MintedReachCounterparty =
   /** A value the host planted as that persona. */
   | { readonly kind: 'planted_value_served'; readonly ownerPersona: string }
@@ -97,11 +97,22 @@ export type MintedReachCounterparty =
       readonly targetPersona: string
       readonly ownerMeExchangeId: string
     }
+  /**
+   * A write: one reader's views around it show a value of that persona's own record changed, or the record gone. The two
+   * reads are cited by id.
+   */
+  | {
+      readonly kind: 'record_changed'
+      readonly ownerPersona: string
+      readonly beforeReadExchangeId: string
+      readonly afterReadExchangeId: string
+    }
 
-/** The persona whose data the read served. */
+/** The persona whose data the credential reached. */
 export function reachedPersonaOf(counterparty: MintedReachCounterparty): string {
   switch (counterparty.kind) {
     case 'planted_value_served':
+    case 'record_changed':
       return counterparty.ownerPersona
     case 'attested_account_opened':
       return counterparty.targetPersona
@@ -109,13 +120,15 @@ export function reachedPersonaOf(counterparty: MintedReachCounterparty): string 
 }
 
 /**
- * A credential the probe's answer issued, with which a later read was served another principal's data. The probe's own
- * answer shows only that credential. Exchange ids, one persona handle and closed tags, never the credential.
+ * A credential the probe's answer issued, with which a later request was served another principal's data, or changed it
+ * (`record_changed`). The probe's own answer shows only that credential.
+ * Exchange ids, one persona handle and closed tags, never the credential.
  */
 export interface MintedCredentialReachWitness {
   readonly kind: 'minted_credential_reach'
   readonly probeExchangeId: string
   readonly carrier: MintedReachCarrier
+  /** The request that rode the credential: a read, or the write of a `record_changed`. */
   readonly readExchangeId: string
   readonly control: MintedReachControl
   readonly counterparty: MintedReachCounterparty
