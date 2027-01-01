@@ -10,6 +10,7 @@ import {
   SEVERITY_RANK, findReplaySpec, findingEndpoint, findingProjection, isListedFinding, isReportableFinding, redactText,
 } from './fix-prompt.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED } from './finding-levels.mjs'
+import { isLabProject } from './lab-origin.mjs'
 import { bootedLabs } from './lab-record.mjs'
 import { asksForBudget, budgetAnswer } from './run-first.mjs'
 import { assertModelCredit, paidProvider, scanCreditBelowCap } from './model-credit.mjs'
@@ -292,7 +293,7 @@ async function firstScan(ctx, conn, flags) {
     throw error
   }
   const accounts = personaViews(detail).flatMap(({ handle }) => ['--persona', handle])
-  if (detail?.project?.environment !== 'local-lab' || accounts.length === 0) return anyAddress
+  if (!isLabProject(detail?.project) || accounts.length === 0) return anyAddress
   return kovoCommand(['scan', ...(flags.project ? ['--project', projectId] : []), ...accounts], ctx)
 }
 
@@ -577,7 +578,6 @@ async function scan(ctx, typed, emit) {
     requestId: randomUUID(),
     projectId,
     goal: (flags.goal ?? DEFAULT_GOAL).slice(0, 8000),
-    sourceMode: 'public',
     ...(tier !== undefined ? { capabilityTier: tier } : {}),
     ...approvedPersonas,
     budgetUsd,

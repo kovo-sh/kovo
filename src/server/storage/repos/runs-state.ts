@@ -30,7 +30,7 @@ import {
   type Run,
 } from '../store-session.ts'
 import type { WorkerChanges } from './lifecycle-persistence.ts'
-import { RunsLifecycleRepository, deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
+import { RunsLifecycleRepository, runScopeMode } from './runs-lifecycle.ts'
 
 /** In-transaction delete precondition: throws to abort (roll back) the delete. */
 export type RunDeletePrecondition = (live: {
@@ -51,23 +51,6 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     )
   }
 
-  /** True when the operator explicitly locked `environmentMode` via `setEnvironmentMode()`. */
-  hasExplicitEnvironmentMode(runId: string): boolean {
-    const row = this.session.db
-      .select({ id: tables.events.id })
-      .from(tables.events)
-      .where(
-        and(
-          eq(tables.events.workspaceId, this.session.workspace.id),
-          eq(tables.events.runId, runId),
-          eq(tables.events.kind, 'scope.environment_mode'),
-        ),
-      )
-      .limit(1)
-      .get()
-    return Boolean(row)
-  }
-
   /**
    * v6 three-tier scope for a run. `targetOrigins` remains the legacy approved-candidate allowlist
    * (so every pre-v6 database upgrades without data loss); `authOrigins`/`assetOrigins` are
@@ -76,17 +59,10 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
   scopePolicy(runOrId: Run | string): ScopePolicy {
     const run = typeof runOrId === 'string' ? this.run(runOrId) : runOrId
     return {
-      mode:
-        run.environmentMode ??
-        deriveDefaultEnvironmentMode(
-          this.projects.project(run.projectId).environment,
-          run.capabilityTier,
-          run.approvalPolicy,
-        ),
+      mode: runScopeMode(this.projects.project(run.projectId), run),
       targetOrigins: [...this.approvedOriginsFor(run)],
       authOrigins: [...(run.authOrigins ?? [])],
       assetOrigins: [...(run.assetOrigins ?? [])],
-      routeDenylist: [...(run.routeDenylist ?? [])],
       runId: run.id,
     }
   }
@@ -154,14 +130,12 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       SELECT
         (SELECT count(*) FROM assignments WHERE run_id = ? AND status = 'running') AS runningAssignments,
         (SELECT count(*) FROM assignments WHERE run_id = ? AND status = 'waiting_approval') AS parkedApprovals,
-        (SELECT count(*) FROM approval_requests WHERE run_id = ? AND status = 'pending') AS pendingApprovals,
         (SELECT count(*) FROM lab_containers WHERE run_id = ? AND status = 'running') AS runningLabContainers
     `)
-      .get(runId, runId, runId, runId) as
+      .get(runId, runId, runId) as
       | {
           runningAssignments?: number
           parkedApprovals?: number
-          pendingApprovals?: number
           runningLabContainers?: number
         }
       | undefined
@@ -169,7 +143,6 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       status: run.status,
       runningAssignments: Number(row?.runningAssignments ?? 0),
       parkedApprovalAssignments: Number(row?.parkedApprovals ?? 0),
-      pendingApprovals: Number(row?.pendingApprovals ?? 0),
       runningLabContainers: Number(row?.runningLabContainers ?? 0),
     })
   }
@@ -477,12 +450,7 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     title: string,
     assets: readonly Candidate[],
   ) {
-    const records = assets.map(({ origin, thirdParty, source, dnsSource }) => ({
-      origin,
-      thirdParty,
-      source,
-      ...(dnsSource ? { dnsSource } : {}),
-    }))
+    const records = assets.map(({ origin, thirdParty, source }) => ({ origin, thirdParty, source }))
     return this.findings.addArtifact(
       run,
       worker,

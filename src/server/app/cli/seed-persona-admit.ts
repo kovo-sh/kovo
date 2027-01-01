@@ -19,7 +19,7 @@ import {
   personaPlantedRow,
   personaPlatformScopeSchema,
 } from '../../../domain/persona.ts'
-import { assetOriginForEnvironment } from '../../../domain/project-inputs.ts'
+import { labAssetOrigin, publicAssetOrigin } from '../../../domain/project-inputs.ts'
 import { createProjectPersona } from '../../boundary/custody/vault.ts'
 import { projectSeedManifestIntake } from '../../engine/coding-swarm/seed-manifest-intake.ts'
 import type { SeedManifest } from '../../engine/coding-swarm/shared-plane-surface.ts'
@@ -58,7 +58,7 @@ type SeededPersonaConfig = SeededSessionCredential & {
 /** A seed origin admitted under the scan environment (the local-lab consent gate runs first for a local lab). */
 function seededOrigin(raw: string, localLab: boolean): string {
   if (localLab) assertLocalLabAllowed('local-lab')
-  return assetOriginForEnvironment(localLab ? 'local-lab' : 'public').parse(raw)
+  return (localLab ? labAssetOrigin : publicAssetOrigin).parse(raw)
 }
 
 /**

@@ -24,7 +24,6 @@ function freshRun(storage: Store): string {
     requestId: randomUUID(),
     name: 'recon snapshot',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const run = newRun.parse({
     requestId: randomUUID(),

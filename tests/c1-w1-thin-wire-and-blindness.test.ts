@@ -57,7 +57,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import {
   G4_FIXTURE_ROOT,
   g4SnapshotOf,

@@ -29,7 +29,7 @@ import {
   viaProxy,
   type ProxyConfig,
 } from './helpers/persona-loopback-login-lab.ts'
-import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
+import { storeAsPublicProject, storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 
 /** `http://127.0.0.1:<port>` → the lab service origin `http://app:<port>` (resolved by the injected lab DNS). */
 const labOrigin = (loopback: string) => `http://app:${new URL(loopback).port}`
@@ -50,7 +50,6 @@ function labProject(
     requestId: randomUUID(),
     name: 'Lab plaintext login',
     seeds: ['http://app:3000'],
-    environment: 'local-lab',
   })
   storeLegacyLabScope(storage, projectId, origin)
   const persona = createProjectPersona(storage, {
@@ -154,9 +153,7 @@ const refusedBeforeAnyCredential = async (
     { adapter, email: 'alice@lab.test', loginUrl: `${origin}/login` },
     'lab-pass-1',
   )
-  storage.client
-    .prepare('UPDATE projects SET environment = ? WHERE id = ?')
-    .run(environment, projectId)
+  if (environment === 'public') storeAsPublicProject(storage, projectId)
   const dns = labResolver()
   let launched = false
   const manager = new PersonaAuthManager({

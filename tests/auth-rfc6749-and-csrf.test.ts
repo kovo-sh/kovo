@@ -89,7 +89,6 @@ async function signIn(t: TestContext, routes: Routes, config: Record<string, unk
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
     name: 'app-a',
-    environment: 'local-lab',
     seeds: [origin],
   })
   const { csrf, ...rest } = config

@@ -4,6 +4,7 @@
  * (sign-in, scan session, verification, retest), whoever started it, and by the RPC that starts one, so that the caller
  * gets the refusal as its answer.
  */
+import { isLabProject } from '../../domain/project-inputs.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { provenanceOriginsFor } from '../core/scope/policy.ts'
 import { projectLabVendorRoutes } from '../boundary/custody/lab-vendor-routes.ts'
@@ -81,7 +82,7 @@ export async function requireOwnAddresses(
   const { storage } = ctx
   const run = storage.run(runId)
   // The egress guard connects a public project to public addresses only, and a lab's container has none.
-  if (storage.project(run.projectId).environment === 'public') return
+  if (!isLabProject(storage.project(run.projectId))) return
   const input = {
     dataDir: storage.directory,
     projectId: run.projectId,

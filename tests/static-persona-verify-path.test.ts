@@ -45,7 +45,6 @@ test('persona files and @bundle entries store verifyPath for every static auth k
     requestId: randomUUID(),
     name: 'StaticVerifyPath',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const bundle = writeJson(dir, 'bundle.json', {
     version: 1,

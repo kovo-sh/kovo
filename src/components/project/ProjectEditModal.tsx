@@ -71,8 +71,8 @@ export function ProjectEditModal({ open, project, onClose, onSaved }: Props) {
                 requestId: crypto.randomUUID(),
                 projectId: project.id,
                 name: name.trim(),
-                // Kovo scans only local labs, so new sites make it a lab project; a rename leaves an older one as it is.
-                ...(seedsChanged ? { environment: 'local-lab' as const, seeds: parsedSeeds } : {}),
+                // New sites have to be lab addresses; a rename leaves an older project as it is.
+                ...(seedsChanged ? { seeds: parsedSeeds } : {}),
               },
             }), () => {
               onSaved?.()

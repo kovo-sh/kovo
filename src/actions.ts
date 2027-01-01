@@ -15,6 +15,9 @@ import {
   labConfigSchema,
   maxProjectSeeds,
   modelSaveInput,
+  isLabProject,
+  LAB_ORIGIN_HINT,
+  labAssetOrigin,
   newProject,
   newRun,
   openRouterSignInTarget,
@@ -123,7 +126,9 @@ export const updateWorkspaceAction = createServerFn({ method: 'POST' })
   }))
   .handler(({ data }) => projectsRpc.updateWorkspace(actionContext(), data))
 
-export const createProject = createServerFn({ method: 'POST' }).validator(newProject)
+// Kovo scans only an app on this computer or in a local lab, so no site outside one is accepted here.
+export const createProject = createServerFn({ method: 'POST' })
+  .validator(newProject.refine(isLabProject, { path: ['seeds'], error: LAB_ORIGIN_HINT }))
   .handler(({ data }) => projectsRpc.createProject(actionContext(), data))
 
 export const updateProjectAction = createServerFn({ method: 'POST' })
@@ -131,8 +136,7 @@ export const updateProjectAction = createServerFn({ method: 'POST' })
     requestId: id,
     projectId: id,
     name: shortText.optional(),
-    environment: z.enum(['public', 'local-lab']).optional(),
-    seeds: z.array(z.string().trim().min(1).max(253)).min(1).max(maxProjectSeeds).optional(),
+    seeds: z.array(labAssetOrigin).min(1).max(maxProjectSeeds).optional(),
   }))
   .handler(({ data }) => projectsRpc.updateProject(actionContext(), data))
 
@@ -178,7 +182,6 @@ export const updateProjectAssetScope = createServerFn({ method: 'POST' })
     requestId: id,
     projectId: id,
     assetId: id,
-    includeSubdomains: z.boolean().optional(),
     approveInDefaultScope: z.boolean().optional(),
   }))
   .handler(({ data }) => projectsRpc.updateProjectAssetScope(actionContext(), data))
@@ -188,7 +191,6 @@ export const bulkUpdateProjectAssetScopeAction = createServerFn({ method: 'POST'
     requestId: id,
     projectId: id,
     assetIds: z.array(id).min(1).max(2000),
-    includeSubdomains: z.boolean().optional(),
     approveInDefaultScope: z.boolean().optional(),
   }))
   .handler(({ data }) => projectsRpc.bulkUpdateProjectAssetScope(actionContext(), data))

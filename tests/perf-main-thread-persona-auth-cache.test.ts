@@ -38,7 +38,7 @@ function setup(t: TestContext) {
   const store = new Store(dir)
   const projectId = store.createProject({
     ...{ requestId: randomUUID(), name: 'Persona auth cache' },
-    ...{ seeds: [ORIGIN], environment: 'local-lab' },
+    ...{ seeds: [ORIGIN] },
   }).id
   mountSourceRepo(dir, projectId) // a wake starts no run without readable source
   const persona = (handle: string, signIn: 'bearer' | 'login') =>
@@ -67,7 +67,7 @@ function setup(t: TestContext) {
     )
   const createRun = (approvedPersonaIds: string[]) => {
     const { id } = store.createRun({
-      ...{ requestId: randomUUID(), projectId, goal: 'Persona auth cache', sourceMode: 'public' },
+      ...{ requestId: randomUUID(), projectId, goal: 'Persona auth cache' },
       ...{ capabilityTier: 2, approvedPersonaIds },
     } as Parameters<Store['createRun']>[0])
     placeRun(store, id, { phase: 'threat_model', status: 'running', approvedPersonaIds })

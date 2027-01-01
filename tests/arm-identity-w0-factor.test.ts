@@ -169,7 +169,7 @@ function signInFixture(t: TestContext, totpSeed: string) {
   const storage = new Store(dir)
   t.after(() => (storage.close(), rmSync(dir, { recursive: true, force: true })))
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Factor sign-in', seeds: [origin], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'Factor sign-in', seeds: [origin] },
   })
   const { id } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'alice', roleLabel: 'member' },

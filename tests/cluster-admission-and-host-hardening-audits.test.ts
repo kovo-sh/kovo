@@ -29,7 +29,6 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import type { Finding } from '../src/domain.ts'
-import { matchesApprovedEndpointPattern, normalizeApprovalPathPattern } from '../src/server/approval-pattern.ts'
 import { BrokerApprovalRequired, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse, Transport } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine, validateCallerHeaders, tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
@@ -139,28 +138,20 @@ describe('admission, broker, and transport audit fixes', () => {
       assert.equal(decision.allowed, false, pathAndQuery)
       assert.equal(decision.reasonCode, 'malformed_path', pathAndQuery)
       assert.equal(routePatternForPath(pathAndQuery), '', pathAndQuery)
-      assert.equal(normalizeApprovalPathPattern(pathAndQuery), '', pathAndQuery)
       assert.equal(evaluateScopeRequest(scopePolicy(), {
         origin: APP_ORIGIN, method: 'POST', pathAndQuery, body: '{}',
       }).allowed, false, `${pathAndQuery}: ${decision.reason}`)
-      assert.equal(matchesApprovedEndpointPattern({
-        origin: APP_ORIGIN, method: 'POST', pathAndQuery,
-      }, [{ origin: APP_ORIGIN, method: 'POST', pathPattern: '/safe/**' }]), undefined, pathAndQuery)
     }
     assert.equal(engine.admit({
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/safe/./item',
     }, admissionGrant()).allowed, true)
   })
 
-  test('C1: denylist, scope, budget, lease, and exact approval all receive pathname + search', () => {
+  test('C1: denylist, scope, budget, and exact approval all receive pathname + search', () => {
     const contexts: Array<{ source: string; pathAndQuery: string }> = []
     const policy = scopePolicy({ mode: 'ephemeral_lab', routeDenylist: ['/blocked'] })
     const grant = admissionGrant({
       scopePolicy: policy,
-      approvalLeases: (_origin, _method, pathAndQuery) => {
-        contexts.push({ source: 'lease', pathAndQuery })
-        return false
-      },
       isStateChangeApproved: (origin, method, pathAndQuery, c) => {
         contexts.push({ source: 'approval', pathAndQuery })
         return tier3ApprovalRequired(origin, method, pathAndQuery, c)
@@ -187,9 +178,9 @@ describe('admission, broker, and transport audit fixes', () => {
     }, grant)
     assert.equal(decision.outcome, 'require_approval')
     assert.equal(decision.normalizedPath, canonical)
-    assert.ok(contexts.length >= 4)
+    assert.ok(contexts.length >= 3)
     assert.ok(contexts.every(ctx => ctx.pathAndQuery === canonical), JSON.stringify(contexts))
-    assert.deepEqual(new Set(contexts.map(ctx => ctx.source)), new Set(['budget', 'rate', 'lease', 'approval']))
+    assert.deepEqual(new Set(contexts.map(ctx => ctx.source)), new Set(['budget', 'rate', 'approval']))
 
     assert.equal(isRouteDenylisted(policy, `${APP_ORIGIN}/blocked?x=1`), true)
     assert.equal(isRouteDenylisted(policy, '/safe/%2e%2e/blocked'), true)
@@ -1060,13 +1051,11 @@ describe('medium-severity audit fixes', () => {
       requestId: randomUUID(),
       name: 'M-23 Receipt Project',
       seeds: ['https://app.example.com'],
-      environment: 'public',
     })
     const run = storage1.createRun({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'M-23 receipt signing test',
-      sourceMode: 'public',
       capabilityTier: 2,
       budgetUsd: 10,
       budgetRequests: 50,

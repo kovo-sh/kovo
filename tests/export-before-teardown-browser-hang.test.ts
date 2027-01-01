@@ -82,7 +82,7 @@ test('a hung browser.close() costs no file: exported first, killed at the deadli
 test('what the teardown still changes reaches the files: a late ending, and the seed restore', async t => {
   const fixture = await advisoryRun(t, [READ_NOTE, SEARCH], undefined, 'running')
   const { store, runId, outDir } = fixture
-  const finalRun = settle(fixture, 'stopped')
+  settle(fixture, 'stopped')
   store.event(runId, 'v9.option7.completed', 'completed', { stopReason: 'finished' })
   t.mock.method(console, 'log', () => {})
   let during: ReturnType<typeof filesIn> | null = null
@@ -92,7 +92,7 @@ test('what the teardown still changes reaches the files: a late ending, and the 
     ...{ restored: 0, extraEntries: 0 },
   }
   await finishCliScan({
-    ...scanOf(fixture, finalRun),
+    ...scanOf(fixture),
     stopEngine: async () => {
       during = filesIn(outDir)
       store.event(runId, 'v9.option7.failed', 'failed', { stopReason: 'engine_error' })

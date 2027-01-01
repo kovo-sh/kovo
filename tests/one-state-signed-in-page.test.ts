@@ -95,7 +95,7 @@ async function openPage(t: TestContext) {
     rmSync(dir, { recursive: true, force: true })
   })
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'One page', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'One page', seeds: [origin] },
   })
   const { id: personaId } = createProjectPersona(store, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },

@@ -43,11 +43,9 @@ export {
   originRoleFor,
   provenanceOriginsFor,
   isProvenanceOriginAllowed,
-  defaultEnvironmentMode,
 } from './policy-origins.ts'
 export type {
   CanonicalPathAndQuery,
-  EnvironmentMode,
   OriginRole,
   ScopePolicy,
   ScopeSurface,

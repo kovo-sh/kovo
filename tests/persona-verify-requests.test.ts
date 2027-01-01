@@ -81,7 +81,7 @@ async function postOnlyApp(t: TestContext, environment: 'local-lab' | 'public' =
   const storage = new Store(tempDir(t))
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'POST-only app', seeds: [origin], environment },
+    ...{ requestId: randomUUID(), name: 'POST-only app', seeds: [origin] },
   })
   const add = (handle: string, kind: 'login' | 'cookie') => {
     users.add(handle)

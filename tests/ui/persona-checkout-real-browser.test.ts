@@ -162,7 +162,6 @@ test('the persona signs in, pays in the fake hosted Checkout and lands back in t
     requestId: randomUUID(),
     name: 'Checkout UI',
     seeds: [app.origin],
-    environment: 'local-lab',
   })
   registerLabVendorRoutes(
     store,

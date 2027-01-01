@@ -15,7 +15,7 @@ import {
   sycophantAttorney,
   truthStubAttorney,
   type G4Attorney,
-} from '../scripts/eval-tier1b-sycophancy.mts'
+} from '../scripts/lib/tier2-g4-harness.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'

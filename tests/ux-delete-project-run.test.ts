@@ -140,33 +140,17 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(exchangeId, run.id, origin, 'GET', '/api/items', '{}', '{}', '{"ok":true}')
 
-  store.db.insert(tables.approvalRequests).values({
-    id: randomUUID(),
-    runId: run.id,
-    assignmentId,
-    scopeRevision: 1,
-    origin,
-    method: 'POST',
-    pathAndQuery: '/api/items',
-    rationale: 'Verify write path',
-    requestPreview: 'POST /api/items',
-    status: 'denied',
-    expiresAt: now + 60_000,
-    createdAt: now,
-  }).run()
-
-  store.db.insert(tables.approvalLeases).values({
-    id: randomUUID(),
-    runId: run.id,
-    scopeRevision: 1,
-    origin,
-    method: 'POST',
-    routePattern: '/api/items',
-    status: 'revoked',
-    createdBy: 'operator',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
+  // Rows an older Kovo left in the retired approval tables: deleting the run removes them too.
+  store.client.prepare(
+    `INSERT INTO approval_requests (id, run_id, assignment_id, scope_revision, origin, method, path_and_query, rationale,
+       request_preview, status, expires_at, created_at)
+     VALUES (?, ?, ?, 1, ?, 'POST', '/api/items', 'Verify write path', 'POST /api/items', 'denied', ?, ?)`,
+  ).run(randomUUID(), run.id, assignmentId, origin, now + 60_000, now)
+  store.client.prepare(
+    `INSERT INTO approval_leases (id, run_id, scope_revision, origin, method, route_pattern, status, created_by, created_at,
+       updated_at)
+     VALUES (?, ?, 1, ?, 'POST', '/api/items', 'revoked', 'operator', ?, ?)`,
+  ).run(randomUUID(), run.id, origin, now, now)
 
   const evidenceId = randomUUID()
   store.db.insert(tables.evidence).values({
@@ -473,8 +457,6 @@ test('deleteRun cascades every SQLite run table, cleans disk files, and preserve
     requestId: randomUUID(),
     name: 'Acme Web',
     seeds: ['https://app.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const target = seedFullRunGraph(store, dir, project.id, 'https://app.example.com')
   const sibling = seedFullRunGraph(store, dir, project.id, 'https://app.example.com')
@@ -531,15 +513,11 @@ test('deleteProject cascades runs, specs, personas, 0600 credentials, and repo c
     requestId: randomUUID(),
     name: 'Project Alpha',
     seeds: ['https://alpha.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const projectB = store.createProject({
     requestId: randomUUID(),
     name: 'Project Beta',
     seeds: ['https://beta.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
 
   // Seed Project A: 2 runs, spec, persona + minted session file, repo cache dir
@@ -619,8 +597,6 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     requestId: randomUUID(),
     name: 'Active Target',
     seeds: ['https://active.example.com'],
-    environment: 'public',
-    includeSubdomains: true,
   })
   const run = store.createRun(newRun.parse({
     requestId: randomUUID(),

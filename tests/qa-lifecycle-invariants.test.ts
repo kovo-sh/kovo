@@ -138,7 +138,6 @@ function setupApprovedRun(store: Store, name = 'Lifecycle App', origin = TEST_OR
   const project = store.createProject(newProject.parse({
     requestId: randomUUID(),
     name,
-    environment: 'public',
     seeds: [origin],
   }))
   const createdRun = store.createRun(newRun.parse({

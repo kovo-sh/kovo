@@ -147,6 +147,8 @@
     "src/server/kernel/causal/neg-control.ts",
     "src/server/kernel/causal/policy-toggle.ts",
     "src/server/kernel/causal/premise-chain.ts",
+    "src/server/kernel/causal/prg-confirmed-create.ts",
+    "src/server/kernel/causal/prg-object-pair.ts",
     "src/server/kernel/causal/principal-echo.ts",
     "src/server/kernel/causal/private-leaf-stage.ts",
     "src/server/kernel/causal/rehome-collection-value.ts",
@@ -2657,6 +2659,26 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/prg-confirmed-create.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
+      "file": "src/server/kernel/causal/prg-object-pair.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
     },
     {
       "file": "src/server/kernel/causal/principal-echo.ts",
@@ -7024,7 +7046,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
     },
     {

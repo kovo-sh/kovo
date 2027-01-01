@@ -78,7 +78,6 @@ export const SECURITY_OPTION_REGISTRY: ReadonlySet<string> = new Set([
   // Approval & judge guards
   'judge',
   'approvalLease',
-  'leaseAuthorizes',
   // Host-minted oracle / stamp / challenge inputs
   'hostMintedOracle',
   'stampedChallenge',

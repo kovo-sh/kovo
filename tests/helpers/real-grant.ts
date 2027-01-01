@@ -2,7 +2,7 @@
  * The grant of a run (what it may do) for a test that needs one: made by the product's own `buildV9Grant` over the product's
  * own run graph (`composeRun`) and a real `Store` that holds the project, its accounts and the run. The test names what an
  * operator sets. What the grant allows follows from the stored run, and it follows later changes to it too: pause the run,
- * withdraw an origin (`withdraw`) or grant an approval lease on its `stored.store`, and the same grant answers differently.
+ * withdraw an origin (`withdraw`) or lower its tier on `stored.store`, and the same grant answers differently.
  *
  * Three parts are not those of a live run:
  *   - no worker backend, browser or model profile is in the graph (`composeRun` allows that): each is an outside program;
@@ -42,7 +42,6 @@ import { permitted } from '../../src/server/orchestration/execution-grants.ts'
 import { openRunDisposableObjects } from '../../src/server/orchestration/run-disposable-objects-seed.ts'
 import { sealRunEgress } from '../../src/server/orchestration/run-egress-seal.ts'
 import { disposeRunScope } from '../../src/server/run-disposers.ts'
-import { deriveDefaultEnvironmentMode } from '../../src/server/storage/repos/runs-lifecycle.ts'
 import type { Store } from '../../src/server/store.ts'
 import { remoteForkUniverse } from './forkable-at-s0.ts'
 import { realRunStore, type SeededRun } from './real-run-store.ts'
@@ -87,7 +86,6 @@ export interface RealGrantSetup {
   readonly personas?: readonly RealPersona[]
   /** `local-lab` (the default) also needs `KOVO_ALLOW_LOCAL_LAB=1`, as in production. */
   readonly environment?: 'local-lab' | 'public'
-  readonly environmentMode?: NonNullable<SeededRun['environmentMode']>
   readonly capabilityTier?: NonNullable<SeededRun['capabilityTier']>
   readonly approvalPolicy?: NonNullable<SeededRun['approvalPolicy']>
   readonly maxRpsPerOrigin?: number
@@ -149,7 +147,7 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
     assert.ok(isLocalLabAllowed(), 'the grant of a local lab needs KOVO_ALLOW_LOCAL_LAB=1')
   const closesStore: (() => void)[] = []
   const stored = realRunStore(fn => void closesStore.push(fn), {
-    project: { environment, seeds: [...origins], defaultScope: [...origins] },
+    project: { seeds: [...origins], defaultScope: [...origins] },
   })
   const { store, projectId } = stored
   const candidates = origins.map(origin => ({
@@ -170,9 +168,6 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
   stored.addRun({
     ...{ id: runId, candidates, approved: candidates.map(({ id }) => id) },
     ...{ capabilityTier, approvalPolicy, maxRpsPerOrigin },
-    environmentMode:
-      setup.environmentMode ??
-      deriveDefaultEnvironmentMode(environment, capabilityTier, approvalPolicy),
     ...(setup.authOrigins ? { authOrigins: [...setup.authOrigins] } : {}),
     approvedPersonaIds: (setup.personas ?? []).map(one => register(store, projectId, origins, one)),
   })
@@ -193,7 +188,7 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
     ...{ personas, forkUniverse: remoteForkUniverse },
   })
   const disposableObjects = openRunDisposableObjects({
-    ...{ environment, approvedOrigins: origins },
+    ...{ localLab: environment === 'local-lab', approvedOrigins: origins },
     ...{ personas, phase0Frames: graph.capturedWireVault.listReplayable() },
   })
   const { id: assignmentId } = store.makeWorker(

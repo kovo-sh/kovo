@@ -39,10 +39,9 @@ function makeRun(dataDir: string): string {
   const store = new Store(dataDir)
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'app-a', seeds: ['https://app-a.example.test'] },
-    environment: 'public',
   })
   const { id } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a' },
     ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

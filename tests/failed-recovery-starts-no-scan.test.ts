@@ -35,7 +35,6 @@ async function crashed(t: TestContext, recovery: 'works' | 'fails') {
     requestId: randomUUID(),
     name: 'Crashed scan',
     seeds: ['https://app-a.example'],
-    environment: 'public',
   })
   const { id: runId } = store.createRun(
     newRun.parse({

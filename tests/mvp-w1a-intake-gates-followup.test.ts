@@ -63,7 +63,6 @@ function openStore(t: TestContext) {
 const projectOn = (store: Store, origin: string): string =>
   store.createProject({
     ...{ requestId: randomUUID(), name: 'App A', seeds: [origin] },
-    environment: origin.startsWith('https:') ? 'public' : 'local-lab',
   }).id
 
 // --- Creating a run ---

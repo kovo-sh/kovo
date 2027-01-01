@@ -7,6 +7,7 @@ import type { StoredVerificationLead } from '../../storage/repos/verification-le
 import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ReviewPacket } from '../../observability/post-loop-review.ts'
+import { claimViewOf } from '../replay/kis-sealed-claims-codec.ts'
 import { drained } from '../../core/async/sliced-steps.ts'
 import { ContractViolationError } from '../../core/contracts/index.ts'
 import { withoutAcquitted } from './acquittal-cache.ts'
@@ -62,7 +63,7 @@ export function witnessesOf(
 ): LeadWitnesses {
   const read = (ref: StoredWitnessRef): LeadWitness | null => {
     const snapshot = snapshotOf(lead, ref)
-    return snapshot === null ? null : { ref, snapshot }
+    return snapshot === null ? null : { ref, snapshot: claimViewOf(snapshot, lead.oracle) }
   }
   const ownRef = ownWitnessRefOf(lead)
   const own = ownRef === null ? null : read(ownRef)

@@ -156,13 +156,11 @@ describe('an aborted Verify Fix retest is canceled, never failed', () => {
       requestId: randomUUID(),
       name: 'Retest abort',
       seeds: [origin],
-      environment: 'local-lab',
     })
     const { id: runId } = store.createRun({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Retest abort',
-      sourceMode: 'public',
       capabilityTier: 2,
       budgetUsd: 5,
       budgetRequests: 50,

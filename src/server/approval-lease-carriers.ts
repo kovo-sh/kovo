@@ -13,7 +13,7 @@ import {
 import { parseStrictJson, validateStrictJson } from './core/scope/policy-strict-json.ts'
 import { isDocumentBoundApqExtension } from './core/scope/policy-graphql.ts'
 import { parseGraphqlExecutableDocument } from './core/graphql/lexer.ts'
-import type { EnvironmentMode } from './core/scope/policy.ts'
+import type { ScopePolicy } from './core/scope/policy.ts'
 import {
   LEASE_BODY_SCAN_MAX_CHARS,
   readLeaseMultipart,
@@ -113,7 +113,7 @@ export interface LeaseMatchContext {
   effectiveMethod?: string
   hostFloor?: 'low' | 'medium' | 'high'
   riskLevel?: string | null
-  environmentMode?: EnvironmentMode | null
+  environmentMode?: ScopePolicy['mode'] | null
   confirmedGraphqlEndpoints?: readonly string[]
   /**
    * Set ONLY by Judge Stage 1B for exact `route` patterns explicitly approved by an operator,

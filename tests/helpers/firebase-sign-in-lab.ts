@@ -253,7 +253,7 @@ export function kovoProject(
   const store = new Store(join(lab.dir, 'data'))
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'Lab', environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Lab' },
     seeds: data === null ? [app.origin] : [app.origin, data],
   })
   const gateway: LabGateway =

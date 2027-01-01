@@ -90,13 +90,11 @@ function setupApprovedRun(storage: Store, origin: string, environment: 'public' 
     requestId: randomUUID(),
     name: `M2 Project ${randomUUID().slice(0, 6)}`,
     seeds: [origin],
-    environment,
   })
   const run = storage.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'M2 security test run',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 200,

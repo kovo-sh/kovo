@@ -38,7 +38,7 @@ function dataDir(t: TestContext): string {
 
 function runningScan(storage: Store): string {
   const { id: projectId } = storage.createProject({
-    ...{ requestId: crypto.randomUUID(), name: 'App A', seeds: [APP], environment: 'public' },
+    ...{ requestId: crypto.randomUUID(), name: 'App A', seeds: [APP] },
   })
   const { id } = storage.createRun({
     ...{ requestId: crypto.randomUUID(), projectId, goal: 'Look for broken access rules.' },

@@ -58,11 +58,6 @@ test('what it may write follows its environment, tier and approval policy', t =>
     )
   const site = realGrant(t, { environment: 'public', origins: [APP] })
   assert.equal(mayWrite(site, APP, 'POST'), false)
-  const { store } = site.stored
-  store.grantApprovalLease(store.run(site.run.id), {
-    ...{ origin: APP, method: 'POST', pathAndQuery: '/api/notes/1' },
-  })
-  assert.equal(mayWrite(site, APP, 'POST'), false, 'a stored lease authorizes nothing')
 })
 
 test('a request through the egress context is sent as the account and recorded by the product', async t => {

@@ -131,7 +131,6 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
       requestId: randomUUID(),
       name: 'C7-B Refresh Scope App',
       seeds: [ORIGIN_A, ORIGIN_B],
-      environment: 'public',
     })
     const persona = registerBrowserSessionPersonaFromAction(store, {
       requestId: randomUUID(),
@@ -148,15 +147,14 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
         origins: [],
       },
     })
-    const run = store.setEnvironmentMode(
-      store.run(store.createRun(newRun.parse({
+    const run = store.run(
+      store.createRun(newRun.parse({
         requestId: randomUUID(),
         projectId: project.id,
         goal: 'Verify origin-scoped refresh guard',
         capabilityTier: 2,
         approvedPersonaIds: [persona.id],
-      })).id),
-      'staging_isolated',
+      })).id,
     )
     const assignmentId = randomUUID()
     insertWorker(store, {

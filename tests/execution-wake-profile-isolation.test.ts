@@ -33,7 +33,6 @@ function setup(t: TestContext) {
     requestId: randomUUID(),
     name: 'Wake profile isolation',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   mountSourceRepo(dir, project.id)
   const makeRun = (phase: Run['phase']) => {
@@ -41,7 +40,6 @@ function setup(t: TestContext) {
       requestId: randomUUID(),
       projectId: project.id,
       goal: `Profile isolation ${phase}`,
-      sourceMode: 'public',
       capabilityTier: 1,
     } as Parameters<Store['createRun']>[0])
     placeRun(store, id, { phase, status: 'running' })

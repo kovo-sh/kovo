@@ -239,7 +239,6 @@ describe('kovo auth-capture: real Chromium capture -> 0600 browser_session perso
       requestId: randomUUID(),
       name: 'auth-capture onboarding',
       seeds: [origin],
-      environment: 'local-lab',
     })
     const created = createProjectPersona(store, cliPersonaCreateInput(persona, projectId))
     const row = readProjectPersonaLoginConfig(store, projectId, created.id)

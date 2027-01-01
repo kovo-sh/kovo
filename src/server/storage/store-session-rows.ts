@@ -3,8 +3,7 @@
  * report labels, assessment assignment selection, fact-kind normalization, and spec summaries.
  */
 import { resolve } from 'node:path'
-import type { CheckCoverage, EvidenceSummary } from '../../domain.ts'
-import { suppliedResponseLabel } from '../../report-summary.ts'
+import type { CheckCoverage } from '../../domain.ts'
 import { resolveSafetyConfig } from '../core/config/index.ts'
 import type {
   AgentScriptProofRecord,
@@ -12,7 +11,6 @@ import type {
   Fact,
   FactKind,
   ReplaySpecRow,
-  Run,
 } from './store-session-types.ts'
 
 /** Columns written for an agent-script proof (kept in one place so accessors cannot drift). */
@@ -59,14 +57,6 @@ export function proofRecordOf(row: ReplaySpecRow): AgentScriptProofRecord | null
 
 export const inventoryTitle = 'Supplied asset inventory'
 export const reportAccessOperation = 'report-access:'
-
-export function evidenceTitle(run: Run, kind: EvidenceSummary['kind'], title: string) {
-  return run.sourceMode === 'prepared' &&
-    kind === 'observation' &&
-    title === 'Observed public response'
-    ? suppliedResponseLabel
-    : title
-}
 
 export const dataDirectory = () => resolve(resolveSafetyConfig().dataDir)
 

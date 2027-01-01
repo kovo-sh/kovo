@@ -34,7 +34,6 @@ function crashedStore(t: TestContext, runStatus: RunStatus, retest: RetestRow) {
     requestId: randomUUID(),
     name: 'Crash during retest',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   const { id: runId } = before.createRun(
     newRun.parse({

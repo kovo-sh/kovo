@@ -133,7 +133,6 @@ async function phase0(
     requestId: randomUUID(),
     name: 'served spec',
     seeds: ['https://app-a.example.test'],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun(
     newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'served spec' }),

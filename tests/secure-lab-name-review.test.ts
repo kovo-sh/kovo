@@ -181,10 +181,10 @@ describe('a project that is no local lab', () => {
 
   test('gets no approval without a person', t => {
     const origin = requireCanonicalOrigin(`http://${WEB}:3000`)
-    const by = (environment: 'public' | 'local-lab') =>
-      newRunPostDecision(t, { origin, environment, approvalPolicy: 'auto_review' })
-    assert.equal(by('local-lab'), 'approved')
-    assert.equal(by('public'), 'tier3_approval_required')
+    const beside = (site: { otherSite?: string }) =>
+      newRunPostDecision(t, { origin, approvalPolicy: 'auto_review', ...site })
+    assert.equal(beside({}), 'approved')
+    assert.equal(beside({ otherSite: 'https://app-a.example' }), 'tier3_approval_required')
   })
 })
 

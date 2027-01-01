@@ -59,13 +59,11 @@ function createAndApproveRun(
     requestId: randomUUID(),
     name: `UX Exec Polish ${randomUUID().slice(0, 6)}`,
     seeds: [origin],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify live maxRpsPerOrigin and BrokerDenied diagnostic metadata',
-    sourceMode: 'public',
     capabilityTier: opts.tier ?? 2,
     ...(opts.maxRpsPerOrigin !== undefined ? { maxRpsPerOrigin: opts.maxRpsPerOrigin } : {}),
   } as Parameters<Store['createRun']>[0])
@@ -221,7 +219,6 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
     requestId: randomUUID(),
     name: 'UX Denied Meta Project',
     seeds: [APP_ORIGIN],
-    environment: 'public',
   })
   const createdPersona = createProjectPersona(storage, createPersona.parse({
     requestId: randomUUID(),
@@ -237,7 +234,6 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify diagnostic BrokerDenied metadata',
-    sourceMode: 'public',
     capabilityTier: 2,
   } as Parameters<Store['createRun']>[0])
   storage.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }))

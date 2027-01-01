@@ -61,13 +61,11 @@ describe('zero non-kernel storage edges', () => {
       requestId: randomUUID(),
       name: 'DAG zero storage canaries',
       seeds: ['https://app.example.test'],
-      environment: 'public',
     })
     const run = store.createRun({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Benign canary verification.',
-      sourceMode: 'public',
       capabilityTier: 1,
       budgetUsd: 1,
       budgetRequests: 0,

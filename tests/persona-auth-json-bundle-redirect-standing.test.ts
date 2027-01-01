@@ -27,7 +27,6 @@ async function login(t: TestContext, anonymous: (visit: number) => string, signe
     requestId: randomUUID(),
     name: 'Redirecting root',
     seeds: [APP],
-    environment: 'public',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),

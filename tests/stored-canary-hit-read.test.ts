@@ -126,13 +126,11 @@ test('a second broker over the same store reads the recorded receipt and cut bou
     requestId: randomUUID(),
     name: 'Stored canary hits',
     seeds: ['https://app.example.test'],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Benign canary verification.',
-    sourceMode: 'public',
     capabilityTier: 1,
     ...{ budgetUsd: 1, budgetRequests: 0, maxRpsPerOrigin: 1, workerConcurrency: 1 },
     workerMaxTurns: 1,

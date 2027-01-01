@@ -61,7 +61,6 @@ async function app(t: TestContext, authKind: 'login' | 'bearer') {
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Role refusal', seeds: [origin] },
-    environment: 'local-lab',
   })
   const login = { adapter: 'browser_session' as const, email: 'ada@app-a.test' }
   const { id: personaId } = createProjectPersona(storage, {

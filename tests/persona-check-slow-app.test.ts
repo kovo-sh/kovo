@@ -85,7 +85,7 @@ async function slowApp(t: TestContext, needs: (n: number) => number | null) {
   const storage = new Store(tempDir(t))
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Slow app', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Slow app', seeds: [origin] },
   })
   const manager = new PersonaAuthManager({
     launchBrowser: scriptedSignInBrowser(origin, {

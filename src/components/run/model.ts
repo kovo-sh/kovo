@@ -17,7 +17,6 @@ export type Run = RunDetail['run']
 export type FindingRow = RunDetail['findings'][number]
 export type Assignment = RunDetail['assignments'][number]
 export type Exchange = RunDetail['exchangesSummary'][number]
-export type Approval = RunDetail['approvals'][number]
 export type Coverage = RunDetail['coverageEntries'][number]
 export type Message = RunDetail['messages'][number]
 export type Fact = RunDetail['facts'][number]
@@ -327,7 +326,6 @@ export interface RunModel {
   exchangeById: Map<string, Exchange>
   evidenceById: Map<string, Evidence>
   factById: Map<string, Fact>
-  approvalById: Map<string, Approval>
   factsByWorker: Map<string, Fact[]>
   evidenceByWorker: Map<string, Evidence[]>
   exchangesByWorker: Map<string, Exchange[]>
@@ -380,7 +378,6 @@ export function computeRunEnd(d: Detail): number {
     for (const x of list) { p(x.createdAt); p(x.updatedAt) }
   }
   for (const c of d.coverageEntries) p(c.updatedAt)
-  for (const a of d.approvals) { p(a.createdAt); p(a.decidedAt) }
   for (const list of [d.boardMessages, d.facts, d.evidence, d.messages, d.reports, d.retestRuns]) {
     for (const x of list) p(x.createdAt)
   }
@@ -427,7 +424,6 @@ export function normalizeRunDetail(detail: Detail): Detail {
     findings: rows(d.findings, ['evidenceIds', 'exchangeIds'], { title: '', origin: '', category: '', id: '' }),
     chainSteps: rows(d.chainSteps, ['dependsOnStepIds', 'dependsOnFactIds'], { id: '' }),
     exchangesSummary: rows(d.exchangesSummary, [], { origin: '', id: '' }),
-    approvals: rows(d.approvals, [], { origin: '', method: 'GET', pathAndQuery: '', id: '' }),
     coverageEntries: rows(d.coverageEntries, [], { origin: '', category: '', id: '' }),
     evidence: rows(d.evidence, [], { id: '' }),
     facts: rows(d.facts, [], { id: '' }),
@@ -453,7 +449,6 @@ export function buildRunModel(d: Detail): RunModel {
   const exchangeById = byId(d.exchangesSummary)
   const evidenceById = byId(d.evidence)
   const factById = byId(d.facts)
-  const approvalById = byId(d.approvals)
   const factsByWorker = group(d.facts, f => f.assignmentId)
   const evidenceByWorker = group(d.evidence, e => e.assignmentId)
   const exchangesByWorker = group(d.exchangesSummary, e => e.assignmentId)
@@ -498,7 +493,7 @@ export function buildRunModel(d: Detail): RunModel {
 
   return {
     detail: d, run: d.run, base: d.run.createdAt, end,
-    findings, allFindings, findingById, workerById, stepById, exchangeById, evidenceById, factById, approvalById,
+    findings, allFindings, findingById, workerById, stepById, exchangeById, evidenceById, factById,
     factsByWorker, evidenceByWorker, exchangesByWorker, exchangesByOrigin,
     findingWorkers, workerFindings, exchangeFindings, evidenceFindings,
     risk, scopeOrigins, surface, workflow, report, coordinatorMessages, workerMessages, needsModel,

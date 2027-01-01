@@ -1,6 +1,6 @@
 /** `kovo scan` argv parsing + help text (used by `scripts/lib/cli-scan.ts`). */
 import { resolve } from 'node:path'
-import { assetOriginForEnvironment, maxWorkerConcurrency } from '../../src/domain.ts'
+import { labAssetOrigin, maxWorkerConcurrency, publicAssetOrigin } from '../../src/domain.ts'
 import type { CapabilityTier } from '../../src/domain.ts'
 import { normalizeFocusEndpoints } from '../../src/server/discovery/focus-endpoints-intake.ts'
 import type { CodeAuditorBackendConfig } from '../../src/server/engine/code-auditor-backend.ts'
@@ -154,7 +154,7 @@ export function formatCliHelp(): string {
 
 /** The normalized origin, or a throw. `scan`, `auth-capture` and `retest` always ask for a lab origin. */
 export function validateOriginForCli(raw: string, localLab: boolean): string {
-  return assetOriginForEnvironment(localLab ? 'local-lab' : 'public').parse(raw)
+  return (localLab ? labAssetOrigin : publicAssetOrigin).parse(raw)
 }
 
 export function parseCliArgs(argv: readonly string[]): CliOptions {

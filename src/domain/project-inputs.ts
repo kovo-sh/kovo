@@ -194,8 +194,6 @@ function parseLabOrigin(input: string): string | null {
   }
 }
 
-export type SeedEnvironment = 'public' | 'local-lab'
-
 /**
  * The one seed-origin rule shared by the server schemas below and the client chip editor: a local-lab project takes lab
  * origins (`parseLabOrigin`), any other a strict public HTTPS hostname, which a draft may hold but no run may scan
@@ -204,7 +202,7 @@ export type SeedEnvironment = 'public' | 'local-lab'
  */
 export function parseSeedOrigin(
   input: string,
-  environment: SeedEnvironment,
+  environment: 'public' | 'local-lab',
   _labEnabled?: boolean,
 ): string | null {
   const trimmed = input.trim()
@@ -226,6 +224,21 @@ export function scanTargetRefusal(origins: Iterable<string>): string | null {
   )
 }
 
+/**
+ * A lab project starts only from apps on this computer or in one of its labs (one whose sites were all removed stays a lab).
+ * A project with any other site is an older draft: it may be read, never scanned.
+ */
+export function isLabProject(project: { readonly seeds: readonly string[] }): boolean {
+  return project.seeds.every(isScanTargetOrigin)
+}
+
+/** {@link isLabProject} in the words the lab runner and the execution seam take. */
+export function projectEnvironment(project: {
+  readonly seeds: readonly string[]
+}): 'public' | 'local-lab' {
+  return isLabProject(project) ? 'local-lab' : 'public'
+}
+
 export const publicAssetOrigin = z
   .string()
   .trim()
@@ -243,6 +256,9 @@ export const publicAssetOrigin = z
     return parsed
   })
 
+export const LAB_ORIGIN_HINT =
+  'Enter an allowed local-lab HTTP/HTTPS origin (localhost, 127.0.0.1, a .localhost name or a lab container name, with an optional port).'
+
 export const labAssetOrigin = z
   .string()
   .trim()
@@ -253,8 +269,7 @@ export const labAssetOrigin = z
     if (!parsed) {
       ctx.addIssue({
         code: 'custom',
-        message:
-          'Enter an allowed local-lab HTTP/HTTPS origin (localhost, 127.0.0.1, a .localhost name or a lab container name, with an optional port).',
+        message: LAB_ORIGIN_HINT,
       })
       return z.NEVER
     }
@@ -271,7 +286,7 @@ export const scopedAssetOrigin = z
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    const parsed = parseSeedOrigin(input, 'public') ?? parseSeedOrigin(input, 'local-lab')
+    const parsed = parseSeedOrigin(input, 'local-lab') ?? parseSeedOrigin(input, 'public')
     if (parsed) return parsed
     ctx.addIssue({
       code: 'custom',
@@ -280,16 +295,22 @@ export const scopedAssetOrigin = z
     return z.NEVER
   })
 
-export function assetOriginForEnvironment(env: SeedEnvironment) {
-  return env === 'local-lab' ? labAssetOrigin : publicAssetOrigin
+/** The sites of one project are all lab addresses or all public ones, so one lab address makes every other have to be one. */
+export function seedOriginSchema(seeds: readonly string[]) {
+  return seeds.some(isScanTargetOrigin) ? labAssetOrigin : publicAssetOrigin
+}
+
+/** A host the project may scan or keep in its inventory. */
+export function assetOriginForProject(project: { readonly seeds: readonly string[] }) {
+  return isLabProject(project) ? labAssetOrigin : publicAssetOrigin
 }
 
 /**
  * An origin a project signs in through or loads page parts from, never a scan target: a lab app may use a real provider's
  * test mode, so a local-lab project also takes a public HTTPS origin here.
  */
-export function supportOriginForEnvironment(env: SeedEnvironment) {
-  return env === 'local-lab' ? z.union([labAssetOrigin, publicAssetOrigin]) : publicAssetOrigin
+export function supportOriginForProject(project: { readonly seeds: readonly string[] }) {
+  return isLabProject(project) ? scopedAssetOrigin : publicAssetOrigin
 }
 
 export const newProject = z
@@ -297,13 +318,11 @@ export const newProject = z
     requestId: id,
     name: shortText,
     seeds: z.array(z.string().trim().min(1).max(253)).min(1).max(maxProjectSeeds),
-    environment: z.enum(['public', 'local-lab']).default('public'),
-    includeSubdomains: z.boolean().optional(),
     labConfig: labConfigSchema.optional(),
     sandboxWriteAllowlist: sandboxWriteAllowlistSchema.optional(),
   })
   .transform((data, ctx) => {
-    const originSchema = assetOriginForEnvironment(data.environment)
+    const originSchema = seedOriginSchema(data.seeds)
     const normalizedSeeds: string[] = []
     for (let i = 0; i < data.seeds.length; i += 1) {
       const parsed = originSchema.safeParse(data.seeds[i])
@@ -327,7 +346,6 @@ export const newRun = z.object({
   requestId: id,
   projectId: id,
   goal: goalText,
-  sourceMode: z.enum(['prepared', 'public']).default('public'),
   capabilityTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).default(1),
   approvalPolicy: z.enum(approvalPolicies).default('auto_review'),
   approvedPersonaIds: z.array(id).max(32).optional(),
@@ -391,13 +409,11 @@ export const addCandidate = z.object({
   origin: scopedAssetOrigin,
   source: shortText,
   thirdParty: z.boolean(),
-  includeSubdomains: z.boolean().optional(),
 })
 
 export const projectAsset = addCandidate.extend({
   requestId: id,
   projectId: id,
-  prepared: preparedObservation.optional(),
 })
 
 export const importProjectSpec = z.object({
