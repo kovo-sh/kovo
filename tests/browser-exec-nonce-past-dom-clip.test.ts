@@ -21,7 +21,6 @@ import { assembleProbeVisitResult } from '../src/server/boundary/browser/scoped-
 import type {
   BrowserExecutionAttestation,
   BrowserVisitRequest,
-  PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { nonceReflectionOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
@@ -107,7 +106,7 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
     run.sealDocument(exchange, req.persona ?? null, domHtml)
     assert.ok(documentLoadOf([exchange], { method: 'GET', url }, s => s))
     const facts = await assembleProbeVisitResult({
-      page: { url: () => url.href, title: async () => '' } as unknown as PlaywrightPage,
+      page: { url: () => url.href, title: async () => '' },
       snapshot: {
         ...{ domHtml, links: [], linkTotal: 0, forms: [], formTotal: 0, cookieNames: [] },
         ...{ localStorageKeys: [], sessionStorageKeys: [] },

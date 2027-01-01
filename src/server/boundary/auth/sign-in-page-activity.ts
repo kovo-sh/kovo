@@ -246,7 +246,7 @@ export class SignInPageActivity {
     this.#listening = listening
   }
 
-  attach(context: AuthBrowserContext): void {
+  attach(context: Pick<AuthBrowserContext, 'on'>): void {
     context.on?.('request', request => this.#started(request))
     for (const event of ['requestfinished', 'requestfailed'] as const)
       context.on?.(event, request => {
@@ -300,7 +300,7 @@ export class SignInPageActivity {
   }
 
   /** The sign-in's own page: a popup's navigations say nothing about its steps. */
-  attachPage(page: AuthBrowserPage): void {
+  attachPage(page: Pick<AuthBrowserPage, 'waitForLoadState' | 'on'>): void {
     this.#page = page
     for (const event of ['load', 'download'] as const) page.on?.(event, () => this.#loaded())
   }

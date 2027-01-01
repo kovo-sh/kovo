@@ -21,7 +21,6 @@ import { assembleProbeVisitResult } from '../src/server/boundary/browser/scoped-
 import type {
   BrowserExecutionAttestation,
   BrowserVisitRequest,
-  PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { htmlTokens } from '../src/server/core/http/html-wire-codec.ts'
@@ -143,7 +142,7 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
     bindRecordedExchangeId(exchange, run.sealHop(req.persona ?? null, hop))
     assert.ok(documentLoadOf([exchange], { method: 'GET', url }, s => s))
     const facts = await assembleProbeVisitResult({
-      page: { url: () => url.href, title: async () => '' } as unknown as PlaywrightPage,
+      page: { url: () => url.href, title: async () => '' },
       snapshot: {
         ...{ domHtml, links: [], linkTotal: 0, forms: [], formTotal: 0, cookieNames: [] },
         ...{ localStorageKeys: [], sessionStorageKeys: [] },
