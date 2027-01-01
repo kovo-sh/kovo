@@ -16,7 +16,8 @@
  * reason (`pressureReason`: `namedCriticalReason`, else `p0` for a job whose merge or fleet lane is `critical`,
  * TD-FASTTRACK b: it starts its worker at once), the DAG node lease, and the repair class (NEVER-AGAIN a, `repairClassOf`):
  * the job's effective `targetBranch` (CLI `--target-branch` or the DAG node's own) makes it a conflict repair,
- * else its stream prefix decides; a repair run is admitted, never parked.
+ * else its stream prefix decides; a repair run is admitted, never parked. A held plan (`--hold`) whose lease is tests only
+ * is admitted too: its branch never reaches the train.
  * A stream admitted once stays admitted for the rest of this dispatch run (auto-escalation tiers, timeout resumes).
  * A critical admission (`operator_critical` / `critical_priority`) logs `PRESSURE_ADMIT ... why=<reason>` at once.
  */
@@ -77,6 +78,8 @@ interface PlanJob {
 }
 interface DispatchPlan {
   readonly jobs?: readonly PlanJob[]
+  /** Set only on a plan none of whose jobs lands (`planIsHeld`). */
+  readonly hold?: boolean
 }
 interface SignalTarget {
   on(signal: NodeJS.Signals, listener: () => void): unknown
@@ -131,12 +134,13 @@ export function pressureReason(
   return namedCriticalReason(job, opts) ?? (critical ? DEFAULT_PRESSURE_REASON : null)
 }
 
-/** The merge-train-pressure admission request of one dispatch job (`planJob`: its plan entry, carrying a DAG lease). */
+/** The merge-train-pressure admission request of one dispatch job (its entry in `plan` carries the lease). */
 export function pressureRequest(
   job: DispatchJob,
-  planJob: PlanJob | undefined,
+  plan: DispatchPlan,
   opts: DispatchOpts,
 ): AdmitRequest {
+  const planJob = plan.jobs?.find(j => j.stream === job.stream)
   return {
     stream: job.stream,
     priority: effectiveMergeLane(job, opts) ?? 'normal',
@@ -147,6 +151,7 @@ export function pressureRequest(
       stream: job.stream,
       targetBranch: opts.targetBranch ?? null,
     }),
+    held: plan.hold === true,
   }
 }
 
@@ -288,8 +293,7 @@ export function withMergeTrainPressure<
     let next: P
     try {
       for (const job of pending) {
-        const planJob = plan.jobs?.find(j => j.stream === job.stream)
-        const r = await awaitPressureAdmission(pressureRequest(job, planJob, opts), ctx)
+        const r = await awaitPressureAdmission(pressureRequest(job, plan, opts), ctx)
         if (r.kind !== 'admitted') return parkFailed(opts, r.kind, abortExitCode)
         fresh.push(job.stream)
         parked ||= r.parked

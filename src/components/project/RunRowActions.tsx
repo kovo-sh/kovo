@@ -22,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../ui/dialog.tsx'
+import { SOURCE_REQUIRED_TITLE, useProjectSourceStatus } from './project-source-status.ts'
 import type { ProjectLoaderData } from './types.ts'
 
 type ProjectRun = ProjectLoaderData['runs'][number]
@@ -86,6 +87,8 @@ export function useProjectRunActions(
     }
   }, [project.id, runIdsKey])
 
+  const source = useProjectSourceStatus(project.id)
+
   const displayRunLabel = (run: ProjectRun): string => runLabel(run.goal, runLabels[run.id])
 
   // No enabled model profile: Re-run opens the in-place quick-add sheet, then re-runs once saved.
@@ -143,7 +146,15 @@ export function useProjectRunActions(
     displayRunLabel,
     actionError,
     rerunningRunId,
-    rerunDisabled: rerunningRunId !== null || quickAddModel.opening,
+    source,
+    rerunDisabled: rerunningRunId !== null || quickAddModel.opening || source.kind === 'missing',
+    /** Why Re-run is not available as is, or undefined. */
+    rerunHint:
+      source.kind === 'missing'
+        ? `${SOURCE_REQUIRED_TITLE}.`
+        : hasModel
+          ? undefined
+          : 'Configure an AI model provider to re-run this scan.',
     handleRerun,
     requestDelete: setRunToDelete,
     overlays,

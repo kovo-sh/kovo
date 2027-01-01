@@ -10,7 +10,6 @@ import { loadJailedSourceLines } from '../source-tools.ts'
 import { assertNever } from './seam-contracts.ts'
 
 export type LiveSourceDirs =
-  | { readonly kind: 'black_box' }
   | { readonly kind: 'listed'; readonly dirs: ReadonlySet<string> }
   /** The walk reached no regular file: an empty or unreadable checkout. */
   | { readonly kind: 'untracked' }
@@ -39,10 +38,9 @@ function hasLiveLine(repoRoot: string, path: string): boolean {
  * `.git` (git's own metadata: a directory, or a worktree's pointer file) and enters no symlink, so it never leaves the root.
  */
 export function readLiveSourceDirs(
-  repoRoot: string | null,
+  repoRoot: string,
   counter: (name: string) => void,
 ): LiveSourceDirs {
-  if (repoRoot === null) return { kind: 'black_box' }
   const dirs = new Set<string>()
   let sawFile = false
   const pending = ['']
@@ -78,8 +76,6 @@ export function anchoredDirShareOf(
   live: LiveSourceDirs,
 ): AnchoredDirShare {
   switch (live.kind) {
-    case 'black_box':
-      return { anchored: anchored.length, total: 0, unvisited: [] }
     case 'listed': {
       const named = new Set(anchored)
       return {

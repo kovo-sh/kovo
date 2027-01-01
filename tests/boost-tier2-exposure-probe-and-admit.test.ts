@@ -286,7 +286,11 @@ describe('unarmed sensitive_disclosure: probe attribution and Tier 2 intake', ()
     assert.equal(probeOf(...twice, hop('x', 200, 'exposure')), undefined)
     const adjudicated = {
       exchanges: [hop('a', 200), hop('x', 200, 'exposure')],
-      probeAdjudication: { probe: 'a', slots: new Set(['a']) },
+      probeAdjudication: {
+        probe: 'a',
+        slots: new Set(['a']),
+        scriptPhase: { kind: 'open' } as const,
+      },
     }
     assert.equal(roundProbeOf(adjudicated)?.exchangeId, 'a')
   })

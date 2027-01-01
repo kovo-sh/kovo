@@ -12,6 +12,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { admit, type AdmitRequest } from '../scripts/lib/merge-train-pressure.mts'
 import { e2lMedianMin, latestEnqueueMs, measureNormalE2l } from '../scripts/lib/merge-train-e2l.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -76,6 +77,7 @@ const REQ: AdmitRequest = {
   criticalReason: null,
   lease: [],
   repair: null,
+  held: false,
 }
 
 describe('merge-train-pressure live oldest-queued-wait admission', { concurrency: true }, () => {
@@ -169,6 +171,55 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
     s.writeQueue([landed(0, 30, 0), ticket('agents/new', 5)])
     const other = await admit({ ...REQ, stream: 'feat-2' }, s.env, process.pid)
     assert.equal(other.kind === 'admit' && other.why.kind, 'under_target')
+  })
+
+  test('(e) a ticket whose own check is being run again is not waiting for the train; a dead re-check owner is', async t => {
+    const owner = bootIdentity(process.pid)
+    const recheck = (by: Entry) =>
+      ticket('agents/recheck', 70, 'queued', {
+        preEnqueue: {
+          ...{ kind: 'recheck_pending', since: iso(Date.now() - MIN), diagnostic: 'unplaced' },
+          ...by,
+        },
+      })
+    const live = recheck({ pid: process.pid, owner })
+    const s = sandbox(t, [live, ticket('agents/new', 3)])
+    const d = await admit(REQ, s.env, process.pid)
+    assert.deepEqual(d.kind === 'admit' && d.why, {
+      kind: 'under_target',
+      prediction: { kind: 'waiting', queued: 1, oldestWaitMin: 3, inFlight: 0 },
+      queuedWaitTargetMin: 20,
+    })
+    // Another ticket that does wait for the train still parks.
+    s.writeQueue([live, ticket('agents/old', 25)])
+    const over = await admit(REQ, s.env, process.pid)
+    assert.equal(over.kind === 'park' && over.prediction.oldestWaitMin, 25)
+    // The claim takes these as `unverified`: their wait is the train's. A PID recorded on another boot is a reused one.
+    const claimable = [
+      recheck({ pid: process.pid, owner: { ...owner, bootId: 'another-boot' } }),
+      recheck({ pid: 'malformed', owner: null }),
+      ticket('agents/recheck', 70, 'queued', {
+        preEnqueue: { kind: 'unverified', diagnostic: 'unplaced' },
+      }),
+    ]
+    for (const e of claimable) {
+      const r = await admit(REQ, sandbox(t, [e]).env, process.pid)
+      assert.equal(r.kind === 'park' && r.prediction.oldestWaitMin, 70, JSON.stringify(e))
+    }
+  })
+
+  test('(f) a held run that writes tests only never parks; one that lands, or writes more, does', async t => {
+    const { env } = sandbox(t, [ticket('agents/old', 25)])
+    const ask = (stream: string, held: boolean, lease: string[]) =>
+      admit({ ...REQ, stream, held, lease }, env, process.pid)
+    assert.deepEqual(await ask('review', true, ['tests/review-*']), {
+      kind: 'admit',
+      stream: 'review',
+      why: { kind: 'exempt', reason: 'proof_only' },
+    })
+    assert.equal((await ask('lands', false, ['tests/lands-*'])).kind, 'park')
+    assert.equal((await ask('more', true, ['tests/more-*', 'src/a.ts'])).kind, 'park')
+    assert.equal((await ask('no-lease', true, [])).kind, 'park')
   })
 
   test('status (real process) prints the live queued wait, the target and the landed e2l telemetry', async t => {

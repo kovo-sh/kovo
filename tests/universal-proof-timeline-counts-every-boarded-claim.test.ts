@@ -47,6 +47,7 @@ import {
   startJsonFixture,
 } from './helpers/universal-prove-loopback.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -213,7 +214,7 @@ async function timelineOf(t: TestContext, flaws: Flaws, proofs: number) {
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: seamKernel(t, ports.runId, origin),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
+    repo: sourceRepoPort(),
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: () => {},

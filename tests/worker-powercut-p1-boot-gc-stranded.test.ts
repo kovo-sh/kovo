@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import {
   classifyPostStartIdentity,
@@ -35,7 +35,6 @@ import { acquireSweepLock, releaseSweepLock } from '../scripts/lib/post-merge-fu
 import { attributePostStartExit } from '../scripts/lib/remote-job-launch.mts'
 import {
   pendingStrandedBundles,
-  recordStrandedBundle,
   recoverStrandedBundles,
   strandedLedgerPath,
 } from '../scripts/lib/remote-stranded-bundles.mts'
@@ -173,6 +172,13 @@ const kept = (runId: string, host = NODE, branch = 'agents/p1') => ({
   repoDir: '/repo',
   sha: SHA,
 })
+
+/** The row a dispatcher from before `out.json` appends after two failed downloads. */
+function recordStrandedBundle(env: NodeJS.ProcessEnv, row: ReturnType<typeof kept>): void {
+  mkdirSync(dirname(strandedLedgerPath(env)), { recursive: true })
+  const text = JSON.stringify({ kind: 'kept', ...row, at: new Date().toISOString() })
+  appendFileSync(strandedLedgerPath(env), `${text}\n`)
+}
 
 /** In-process ExecCmd: answers by argv shape, records every call. */
 function fakeExec(answer: (cmd: string, args: readonly string[]) => Partial<ExecResult>) {
@@ -332,6 +338,7 @@ for (const c of [
       pid: process.pid,
       isPidAlive: ownerAlive,
       overlap: () => false,
+      ticketOf: () => 'Settled',
     })
     if (c.dead) {
       assert.equal(claim.kind, 'claimed')

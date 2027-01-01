@@ -26,7 +26,7 @@ import { responseReview } from '../src/server/storage/store-session-check-rules.
 import { spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
-import { chooseLocalLab, mountOpenProjectSource } from './helpers/ui-lab-project.ts'
+import { mountOpenProjectSource } from './helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 /** The title the production planner gives the Round-0 worker (`exec-recon-planner.ts` `claimThreatModelWorker`). */
@@ -448,7 +448,6 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
       await page.getByLabel('Project name').fill('Acme Cloud Round-0')
       await page.getByLabel('Sites').fill('https://app.acme-cloud.localhost\nhttps://api.acme-cloud.localhost\nhttps://admin.acme-cloud.localhost')
-      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
 

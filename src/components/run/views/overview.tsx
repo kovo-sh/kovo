@@ -1,5 +1,5 @@
 // Overview: state-aware run hero, written verdict, severity tally, confidence meter, key stats,
-// queue summary, top findings, workflow summary, requests/min traffic sparkline, coverage.
+// top findings, workflow summary, requests/min traffic sparkline, coverage.
 // Waiting runs render the consent sheet.
 import { isFixTrial } from '../../../domain.ts'
 import { useEffect, useMemo, useState } from 'react'
@@ -9,7 +9,6 @@ import type { FindingTriageBucket } from '../../../findings-view.ts'
 import { runLifecycleMeta, runLifecycleOf, runModeMeta, runModeOf } from '../../run-state.ts'
 import type { LifecycleTone } from '../../run-state.ts'
 import { useRun, useRunModel, useVerdict } from '../data.tsx'
-import { useDecisions } from '../decisions.tsx'
 import { FindingTitle, HostLabel } from '../display.tsx'
 import { fmtDate, fmtN, fmtTime, host, plural } from '../format.ts'
 import { CovSwatch, LiveDot, SevGlyph, StatusGlyph } from '../glyphs.tsx'
@@ -19,7 +18,7 @@ import { normFStatus, PHASE_LABEL, SEV, SEV_COL, SEV_LABEL, SEV_ORDER, stLabel }
 import type { ViewId } from '../meta.ts'
 import { buildTrafficSparkline, coverageCounts, deriveRunHero } from '../model.ts'
 import type { HeroActionId, RunHeroModel, TrafficSparkline } from '../model.ts'
-import { AnimatedNumber, Meter } from '../motion.tsx'
+import { Meter } from '../motion.tsx'
 import { useLinks, useNav, useViewState } from '../nav.tsx'
 import { Num } from '../num.tsx'
 import { localTimeText, useHydrated } from '../turn-format.ts'
@@ -129,7 +128,6 @@ function RunOverview() {
   const { detail, counts, events, send, pending } = useRun()
   const model = useRunModel()
   const v = useVerdict()
-  const q = useDecisions()
   const nav = useNav()
   const links = useLinks()
   const r = detail.run
@@ -155,23 +153,6 @@ function RunOverview() {
   const top = triaged.rows.slice(0, 7)
   const worstRow = v.worst ? triaged.byId.get(v.worst.id) : undefined
   const cov = coverageCounts(detail.coverageEntries)
-  const s = q.sections
-  const [, setFindingsTab] = useViewState<string>('findings.tab', 'confirmed')
-  // Review counts reviewed leads only (Tier 2, and the retired Tier 3 of old runs); internal drafts never ask for the operator's attention.
-  const needs = { decide: s.decide.length, review: v.openReviewed, follow: s.follow.length }
-  const needsAny = needs.decide + needs.review + needs.follow > 0
-
-  const openNeed = (sec: 'decide' | 'review' | 'follow') => {
-    if (sec === 'review' && needs.review > 0) {
-      setFindingsTab('leads')
-      nav.setView('findings')
-      return
-    }
-    const first = s[sec === 'review' ? 'decide' : sec][0] ?? s.decide[0] ?? s.follow[0]
-    if (first) nav.open('queue', { kind: 'queue', id: first.key }, { push: false })
-    else nav.setView('queue')
-  }
-
   const phases = model.workflow.phases
   const failedWorkers = detail.assignments.filter(a => a.status === 'failed')
   const failed = failedWorkers.length
@@ -302,41 +283,6 @@ function RunOverview() {
 
       <div className="mt-1.5 grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-x-7 max-[1180px]:grid-cols-1">
         <div>
-          <div className="pt-4">
-            <h4 className="m-0 mb-1.5 flex items-center gap-2 text-[12px] font-medium text-fg-muted">
-              Needs you<Go to="queue">Open queue</Go>
-            </h4>
-            {needsAny
-              ? <div className="grid grid-cols-3 overflow-hidden rounded-lg border border-line">
-                {([
-                  ['decide', 'Decide', 'To approve or deny'],
-                  ['review', 'Review', v.reviewed.sourceEvidenced > 0 ? 'Tier 2 and retired Tier 3 leads' : 'Tier 2 leads'],
-                  ['follow', 'Follow up', 'Flagged coverage'],
-                ] as const).map(([k, l, sub], idx) => {
-                  const hot = k === 'decide' && s.decide.length > 0
-                  return <button
-                    key={k}
-                    type="button"
-                    className={cn(
-                      'flex h-auto cursor-pointer flex-col items-start gap-px whitespace-normal rounded-none border-0 bg-transparent px-3 py-[9px] text-left font-sans shadow-none transition-colors duration-[var(--d1)] hover:bg-hover',
-                      idx > 0 && 'border-l border-line',
-                    )}
-                    onClick={() => openNeed(k)}
-                  >
-                    <span className={cn('num flex items-center gap-[7px] text-[15px] font-medium leading-[22px]', hot ? 'text-warn' : 'text-fg')}>
-                      {hot && <StatusGlyph status="paused" />}
-                      <AnimatedNumber id={'ov.q.' + k} value={needs[k]} />
-                      <span className="text-[12.5px] font-medium text-fg-muted">{l}</span>
-                    </span>
-                    <span className="text-[11.5px] font-normal text-fg-subtle">{sub}</span>
-                  </button>
-                })}
-              </div>
-              : <div className="flex items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-[12.5px] text-fg-muted">
-                <StatusGlyph status="complete" />{model.findings.length ? 'Nothing needs you. Every finding is decided or verified.' : 'Nothing needs you.'}
-              </div>}
-          </div>
-
           <div className="pt-4">
             <h4 className="m-0 mb-1.5 flex items-center gap-2 text-[12px] font-medium text-fg-muted">
               Most serious findings

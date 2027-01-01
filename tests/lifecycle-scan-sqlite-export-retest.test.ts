@@ -56,6 +56,7 @@ import {
   NO_SEAM_RUN_CONTROLS,
   ZERO_SEAM_METRICS,
 } from './helpers/seam-test-factory.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const PERSONAS: readonly LoopbackPersona[] = [
   { handle: 'alice', tenant: 'tenant-a', role: 'member', token: 'sess-alice-lc7f3a90d2e1' },
@@ -227,7 +228,8 @@ const retestArgv = (artifactPath: string, origin: string, personasPath: string) 
   origin,
   '--personas',
   personasPath,
-  '--local-lab',
+  '--repo',
+  SOURCE_REPO_DIR,
   '--json',
 ]
 

@@ -228,9 +228,8 @@ function Palette({ prefill }: { prefill: string }) {
 
 /** The shortcut sheet. Views that add keys should add rows here. */
 export const SHORTCUT_SHEET: [string, [string, string][]][] = [
-  ['General', [['mod K', 'Command palette'], ['?', 'This sheet'], ['G then O Q F W S E A R', 'Go to a view'], ['1 – 8', 'Go to a view'], ['[', 'Previous run'], [']', 'Hide / show right panel'], ['⇧ T', 'Toggle theme'], ['C', 'Board · ask about this run'], ['Esc', 'Close detail / overlay']]],
+  ['General', [['mod K', 'Command palette'], ['?', 'This sheet'], ['G then O W F R S E A', 'Go to a view'], ['1 – 7', 'Go to a view'], ['[', 'Previous run'], [']', 'Hide / show right panel'], ['⇧ T', 'Toggle theme'], ['C', 'Board · ask about this run'], ['Esc', 'Close detail / overlay']]],
   ['Lists', [['J / K', 'Next / previous row'], ['↵ / O', 'Open row'], ['/', 'Filter'], ['⇧ G', 'Cycle grouping']]],
-  ['Queue', [['A', 'Approve · accept · queue'], ['D', 'Deny · dismiss · not needed'], ['C', 'Ask about item']]],
   ['Workflow', [['← ↑ ↓ →', 'Move between workers'], ['+ / −', 'Zoom'], ['0', 'Fit graph'], ['↵', 'Center selection'], ['L', 'Graph / list'], ['⇧ R', 'Replay · Space plays']]],
   ['Surface', [['← ↑ ↓ →', 'Move the cell cursor'], ['↵', 'Open cell'], ['Esc', 'Clear filter, then selection']]],
 ]

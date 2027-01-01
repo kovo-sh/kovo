@@ -4,7 +4,7 @@
  * closes what it opened, so nothing is bound after it.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { isErr, ok, type Result, tryResultAsync } from '../../core/fx/result.ts'
+import { isErr, ok, type Result, tryResultAsync, unwrapOrThrow } from '../../core/fx/result.ts'
 import {
   registerCanaryRelayBinding,
   unregisterCanaryRelayBinding,
@@ -176,15 +176,20 @@ export class CanaryListeners {
       if (now !== undefined) registerCanaryRelayBinding(now)
       if (before !== undefined) unregisterCanaryRelayBinding(before)
     },
-    tools: { up: (part, listener) => void this.#parts.send(part, On.Up({ listener })) } as Tools,
+    tools: { up: (part, listener) => this.#send(part, On.Up({ listener })) } as Tools,
     crashed: (part, error) => {
       console.error(`[canary] a bug in the work of the ${part} listener`, error)
     },
   })
 
+  /** Nothing here sends an event that its state refuses, so a refusal is a bug. */
+  #send(part: string, event: AnyOf<typeof On>): void {
+    unwrapOrThrow(this.#parts.send(part, event), no => new Error(`${part}: ${no}`))
+  }
+
   /** The listener of `part` once it is open; a bind under way is shared. Undefined when it was refused, or stopped first. */
   async bind(part: ListenerPart, bind: ListenerBind): Promise<CanaryListener | undefined> {
-    this.#parts.send(part, On.Bind({ bind }))
+    this.#send(part, On.Bind({ bind }))
     const end = await this.#parts.until(
       part,
       s => s.kind !== 'Binding' && !(s.kind === 'Closing' && s.then.kind === 'bind'),
@@ -195,7 +200,7 @@ export class CanaryListeners {
 
   /** Closes the listeners at once, and waits until they, and every bind that was under way, have ended. */
   async close(parts: readonly ListenerPart[]): Promise<void> {
-    for (const part of parts) this.#parts.send(part, On.Close())
+    for (const part of parts) this.#send(part, On.Close())
     await Promise.all(parts.map(part => this.#parts.until(part, s => s.kind !== 'Closing')))
   }
 
@@ -235,7 +240,7 @@ export class CanaryListeners {
     return now.kind === 'Refused' ? now.refusal.reason : null
   }
   forgetRefusal(): void {
-    this.#parts.send('co_bind', On.Forget())
+    this.#send('co_bind', On.Forget())
   }
 }
 

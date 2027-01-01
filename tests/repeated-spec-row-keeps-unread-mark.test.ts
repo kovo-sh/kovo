@@ -60,7 +60,7 @@ for (const [first, second, open] of [
       if (inRepo) writeFileSync(join(repo, 'openapi.json'), SPEC[first])
       const seam = createSeamSurface({
         ...{ timeline: UNRECORDED_TURN0, runtime: liveHostRuntime, origins: [A] },
-        ...{ repoRoot: inRepo ? repo : null, externalReport: null },
+        ...{ repoRoot: repo, externalReport: null },
         runtimeSpecRows: [...(inRepo ? [] : rowsOf(SPEC[first])), ...rowsOf(SPEC[second])],
         ...{ listTemplates: () => [], rolePairs: () => [], bump: () => {} },
       })

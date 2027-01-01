@@ -35,6 +35,7 @@ import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -68,7 +69,7 @@ function workerRuntime(executed: string[], onExec: (command: string) => void): M
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => {
         executed.push(command)

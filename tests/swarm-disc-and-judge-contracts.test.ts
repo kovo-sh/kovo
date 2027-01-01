@@ -43,6 +43,7 @@ import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-t
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const enforce = () => createContractScope({ kind: 'enforce', expectDiagnostics: [] })
 const tripsOf = (scope: ContractScope) => scope.trips().map(t => [t.first.id, t.count])
@@ -240,7 +241,7 @@ describe('worker sessions', () => {
       }),
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      repo: null,
+      repo: sourceRepoPort(),
       sandbox: { execBash: async () => assert.fail('no shell expected') },
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {

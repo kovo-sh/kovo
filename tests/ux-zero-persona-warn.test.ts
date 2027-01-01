@@ -1,23 +1,19 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
-import { stripTypeScriptTypes } from 'node:module'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
-import { chooseLocalLab, mountOpenProjectSource } from './helpers/ui-lab-project.ts'
+import { shouldShowZeroPersonaWarning } from '../src/components/run/views/start-model.ts'
+import { mountOpenProjectSource } from './helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
-// The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
-const CONSENT_SPLIT_PATHS = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
-  .map(f => join(REPO_ROOT, 'src', 'components', 'run', 'views', f))
-const readConsentSources = (): string => CONSENT_SPLIT_PATHS.map(p => readFileSync(p, 'utf8')).join('\n')
 
 const SYSTEM_CHROMIUM_CANDIDATES = [
   '/usr/bin/chromium',
@@ -151,74 +147,14 @@ function build27Candidates() {
   return out
 }
 
-function loadConsentHelper<T>(consentSrc: string, name: string): T {
-  const start = consentSrc.indexOf(`export function ${name}(`)
-  assert.notEqual(start, -1, `Expected export function ${name}`)
-  const openParen = consentSrc.indexOf('(', start)
-  let parenDepth = 0
-  let afterParams = -1
-  for (let i = openParen; i < consentSrc.length; i += 1) {
-    const ch = consentSrc[i]
-    if (ch === '(') parenDepth += 1
-    else if (ch === ')') {
-      parenDepth -= 1
-      if (parenDepth === 0) {
-        afterParams = i + 1
-        break
-      }
-    }
-  }
-  assert.notEqual(afterParams, -1)
-  let depth = 0
-  let bodyStart = -1
-  let end = -1
-  for (let i = afterParams; i < consentSrc.length; i += 1) {
-    const ch = consentSrc[i]
-    if (ch === '{') {
-      if (depth === 0) bodyStart = i
-      depth += 1
-    } else if (ch === '}') {
-      depth -= 1
-      if (depth === 0 && bodyStart !== -1) {
-        end = i + 1
-        break
-      }
-    }
-  }
-  assert.notEqual(end, -1)
-  const stripped = stripTypeScriptTypes(consentSrc.slice(start, end).replace(/^export\s+/, ''))
-  return new Function(`${stripped}\nreturn ${name};`)() as T
-}
-
 describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { timeout: 90_000 }, () => {
-  it('unit: shouldShowZeroPersonaWarning returns true only with 0 personas and active/authenticated tier (>= 2)', () => {
-    const consentSrc = readConsentSources()
-    assert.doesNotMatch(consentSrc, /from ['"]node:/, 'Client component consent.tsx must have zero node:* imports')
-    assert.match(consentSrc, /data-testid="consent-zero-persona-warning"/)
-
-    const shouldShowZeroPersonaWarning = loadConsentHelper<
-      (
-        detail: { personas?: readonly unknown[] | null; run?: { capabilityTier?: 0 | 1 | 2 | 3 } | null },
-        capabilityTier?: 0 | 1 | 2 | 3,
-      ) => boolean
-    >(consentSrc, 'shouldShowZeroPersonaWarning')
-
-    assert.equal(shouldShowZeroPersonaWarning({ personas: [], run: { capabilityTier: 3 } }), true)
-    assert.equal(shouldShowZeroPersonaWarning({ personas: [], run: { capabilityTier: 2 } }), true)
-    assert.equal(shouldShowZeroPersonaWarning({ personas: undefined, run: { capabilityTier: 3 } }), true)
-    assert.equal(shouldShowZeroPersonaWarning({ personas: null, run: { capabilityTier: 2 } }), true)
-
-    assert.equal(shouldShowZeroPersonaWarning({ personas: [], run: { capabilityTier: 1 } }), false)
-    assert.equal(shouldShowZeroPersonaWarning({ personas: [], run: { capabilityTier: 0 } }), false)
-    assert.equal(shouldShowZeroPersonaWarning({ personas: [], run: {} }), false)
-
-    assert.equal(shouldShowZeroPersonaWarning({ personas: [{ id: 'p1' }], run: { capabilityTier: 3 } }), false)
-    assert.equal(shouldShowZeroPersonaWarning({ personas: [{ id: 'p1' }], run: { capabilityTier: 2 } }), false)
-
-    // Live scan-mode override argument
-    assert.equal(shouldShowZeroPersonaWarning({ personas: [], run: { capabilityTier: 3 } }, 1), false)
-    assert.equal(shouldShowZeroPersonaWarning({ personas: [], run: { capabilityTier: 1 } }, 3), true)
-    assert.equal(shouldShowZeroPersonaWarning({ personas: [{ id: 'p1' }], run: { capabilityTier: 1 } }, 3), false)
+  it('unit: shouldShowZeroPersonaWarning is true only for a signed-in tier (>= 2) without an account in the run', () => {
+    for (const capabilityTier of [2, 3] as const) {
+      assert.equal(shouldShowZeroPersonaWarning({ capabilityTier, approvedPersonaIds: [] }), true)
+      assert.equal(shouldShowZeroPersonaWarning({ capabilityTier, approvedPersonaIds: ['p1'] }), false)
+    }
+    for (const capabilityTier of [0, 1] as const)
+      assert.equal(shouldShowZeroPersonaWarning({ capabilityTier, approvedPersonaIds: [] }), false)
   })
 
   describe('Playwright visual, geometry & interaction verification', () => {
@@ -268,7 +204,6 @@ describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { ti
       await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
       await page.getByLabel('Project name').fill('Zero Persona Scope Check')
       await page.getByLabel('Sites').fill('https://acme-saas.localhost\nhttps://api.acme-saas.localhost\nhttps://auth.acme-saas.localhost')
-      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
       const projectMatch = /\/projects\/([a-f0-9-]+)/.exec(page.url())
@@ -332,17 +267,17 @@ describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { ti
       const checkViewport = async (page: Page, vp: (typeof viewports)[number]) => {
         await page.setViewportSize({ width: vp.width, height: vp.height })
         await page.goto(`${origin}/runs/${runId}`, { waitUntil: 'networkidle' })
-        await page.getByRole('heading', { name: 'Review scope', level: 1 }).waitFor({ state: 'visible', timeout: 10_000 })
+        await page.getByRole('heading', { name: 'Start the scan', level: 1 }).waitFor({ state: 'visible', timeout: 10_000 })
 
         const banner = page.getByTestId('consent-zero-persona-warning')
         await banner.waitFor({ state: 'visible', timeout: 5_000 })
         const bannerText = await banner.innerText()
         assert.ok(
-          bannerText.includes('No test accounts — auth, BOLA/BFLA, and race checks will only test public surfaces.'),
+          bannerText.includes('No test accounts in this run — auth, BOLA/BFLA, and race checks will only test public surfaces.'),
           `Expected exact 0-persona warning copy, got: ${bannerText}`,
         )
 
-        const ctaLink = banner.getByRole('link', { name: 'Add test accounts →', exact: true })
+        const ctaLink = banner.getByRole('link', { name: 'Add them, then start a new run →', exact: true })
         await ctaLink.waitFor({ state: 'visible', timeout: 5_000 })
         const href = await ctaLink.getAttribute('href')
         assert.equal(href, `/projects/${projectId}?tab=personas`)
@@ -431,29 +366,18 @@ describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { ti
         }
       }
 
-      // Verify toggling Scan mode to Passive hides the warning, and Supervised/Autonomous restores it
-      // (client-side draft state + read-only navigation — no server writes, so it runs beside the viewport checks)
-      const checkModeToggleAndCta = async (page: Page) => {
+      // Read-only navigation, so it runs beside the viewport checks.
+      const checkCta = async (page: Page) => {
         await page.setViewportSize({ width: 1280, height: 720 })
         await page.goto(`${origin}/runs/${runId}`, { waitUntil: 'networkidle' })
         await page.getByTestId('consent-zero-persona-warning').waitFor({ state: 'visible', timeout: 5_000 })
-        await page.getByLabel('Scan mode').selectOption('passive')
-        // selectOption only dispatches the change event; React re-renders asynchronously (slow on 2-vCPU CI
-        // runners), so confirm the committed select value and then wait for the banner to detach instead of
-        // taking an instant racy .count() snapshot.
-        assert.equal(await page.getByLabel('Scan mode').inputValue(), 'passive', 'Scan mode select must commit Passive')
-        await page.getByTestId('consent-zero-persona-warning').waitFor({ state: 'detached', timeout: 5_000 })
-        assert.equal(await page.getByTestId('consent-zero-persona-warning').count(), 0, 'Passive mode (tier 1) must hide 0-persona warning')
-        await page.getByLabel('Scan mode').selectOption('autonomous')
-        await page.getByTestId('consent-zero-persona-warning').waitFor({ state: 'visible', timeout: 5_000 })
-
         // Verify CTA link navigates directly to Test Accounts tab
-        await page.getByTestId('consent-zero-persona-warning').getByRole('link', { name: 'Add test accounts →', exact: true }).click()
+        await page.getByTestId('consent-zero-persona-warning').getByRole('link', { name: 'Add them, then start a new run →', exact: true }).click()
         await page.waitForURL(new RegExp(`/projects/${projectId}\\?tab=personas`), { timeout: 10_000 })
         await page.getByText('Test accounts (0)').waitFor({ state: 'visible', timeout: 10_000 })
       }
 
-      // Each viewport check and the mode-toggle/CTA check is read-only against the server, so each runs in
+      // Each viewport check and the CTA check is read-only against the server, so each runs in
       // its own authenticated browser context concurrently instead of serially re-navigating one page.
       const authState = await context.storageState()
       const isolated = await Promise.all(
@@ -469,13 +393,13 @@ describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { ti
       try {
         await Promise.all([
           ...viewports.map((vp, i) => checkViewport(isolated[i]!.vpPage, vp)),
-          checkModeToggleAndCta(isolated[viewports.length]!.vpPage),
+          checkCta(isolated[viewports.length]!.vpPage),
         ])
       } finally {
         await Promise.all(isolated.map(({ vpContext }) => vpContext.close().catch(() => {})))
       }
 
-      // Seed 1 persona -> reload Scope Review -> warning MUST NOT render
+      // Give the run 1 account -> reload the start sheet -> warning MUST NOT render
       withSqlite(kovo.dataDir, db => {
         db.prepare(
           `INSERT INTO personas (
@@ -496,17 +420,18 @@ describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { ti
           JSON.stringify([]),
           Date.now(),
         )
+        db.prepare('UPDATE runs SET approved_persona_ids = ? WHERE id = ?').run(JSON.stringify(['persona-alice-1']), runId)
       })
       await page.goto(`${kovo.origin}/runs/${runId}`, { waitUntil: 'networkidle' })
-      await page.getByRole('heading', { name: 'Review scope', level: 1 }).waitFor({ state: 'visible', timeout: 10_000 })
+      await page.getByRole('heading', { name: 'Start the scan', level: 1 }).waitFor({ state: 'visible', timeout: 10_000 })
       // Wait for the persona-backed section first so the banner check reflects the rendered persona state,
       // not a pre-render snapshot.
-      await page.getByText('Bind test accounts').waitFor({ state: 'visible', timeout: 5_000 })
+      await page.getByText('1 test account').waitFor({ state: 'visible', timeout: 5_000 })
       await page.getByTestId('consent-zero-persona-warning').waitFor({ state: 'detached', timeout: 5_000 })
       assert.equal(
         await page.getByTestId('consent-zero-persona-warning').count(),
         0,
-        '0-persona warning MUST NOT render when >= 1 persona exists',
+        '0-persona warning MUST NOT render when the run has an account',
       )
 
       assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)

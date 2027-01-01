@@ -34,6 +34,7 @@ import type { ProveExchangeStamper } from '../src/server/verify/coding-prove/pro
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const ORIGIN = 'https://app.topology-quiesce.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -118,6 +119,7 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
     },
     v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
     allowedOrigins: [ORIGIN],
+    v9RepoDir: SOURCE_REPO_DIR,
     browser: null,
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness

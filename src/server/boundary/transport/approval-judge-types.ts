@@ -1,23 +1,11 @@
-import type { ApprovalPolicy } from '../../../domain.ts'
 import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { EnvironmentMode } from '../../core/scope/policy.ts'
-import type {
-  ApprovalDecidedBy,
-  ApprovalDecisionKind,
-  ApprovalFailSafeReason,
-  ApprovalRiskLevel,
-} from '../../core/ports/storage-upward.ts'
+import type { ApprovalRiskLevel } from '../../core/ports/storage-upward.ts'
 import type { MultipartRequestKind } from './approval-judge-request-shape.ts'
 import type { RequestMutationKind } from './request-admission-types.ts'
 
-export type {
-  ApprovalDecidedBy,
-  ApprovalDecisionKind,
-  ApprovalFailSafeReason,
-  ApprovalRiskLevel,
-} from '../../core/ports/storage-upward.ts'
-export type ApprovalPolicyMode = ApprovalPolicy
+export type { ApprovalRiskLevel } from '../../core/ports/storage-upward.ts'
 
 export type ApprovalLeaseAuthorizer = (
   origin: string,
@@ -51,22 +39,6 @@ export interface ApprovalRequestFacts {
   hostFloor: ApprovalRiskLevel
   environmentMode?: EnvironmentMode | null
   confirmedGraphqlEndpoints?: readonly string[]
-}
-
-export interface Tier3ApprovalEvaluation {
-  decision: ApprovalDecisionKind
-  decidedBy: ApprovalDecidedBy
-  riskLevel: ApprovalRiskLevel
-  reason: string
-  hostFloor: ApprovalRiskLevel
-  /** @deprecated Model-judge audit columns, never set any more; read only by the run-actor approval coordinator. */
-  originalJudgeDecision?: ApprovalDecisionKind
-  /** @deprecated See {@link Tier3ApprovalEvaluation.originalJudgeDecision}. */
-  originalRiskLevel?: ApprovalRiskLevel | null
-  /** @deprecated See {@link Tier3ApprovalEvaluation.originalJudgeDecision}. */
-  failSafe?: boolean
-  /** @deprecated See {@link Tier3ApprovalEvaluation.originalJudgeDecision}. */
-  failSafeReason?: ApprovalFailSafeReason
 }
 
 const RISK_LEVEL_RANK: Record<ApprovalRiskLevel, number> = {

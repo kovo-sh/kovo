@@ -5,7 +5,7 @@
 // process (like the OpenRouter sign-in listener) so the restart prompt never waits for it.
 import { createHash } from 'node:crypto'
 import {
-  createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs'
 import { arch } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +14,7 @@ import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { startDetachedNode } from './detached-process.mjs'
 import { outsideFetch } from './outside-request.mjs'
+import { isSameProcess } from './process-identity.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { knownAmount } from './terminal-progress.mjs'
 
@@ -345,13 +346,13 @@ async function runImagePrefetch(io, { home, images, platformArch }) {
  * Start the detached prefetch unless one is already running for this home.
  * @param {{ env: Record<string, string | undefined> }} ctx
  * @param {{ home: string, images: string[], spawnPrefetch?: (config: object) => number,
- *   isAlive?: (pid: number) => boolean }} options
+ *   isAlive?: (pid: number, startedAt: number) => boolean }} options
  * @returns {{ kind: 'started', pid: number } | { kind: 'running', pid: number } | { kind: 'archived' }}
  */
-export function startImagePrefetch(ctx, { home, images, spawnPrefetch = config => spawnDetached(ctx, config), isAlive = pidAlive }) {
+export function startImagePrefetch(ctx, { home, images, spawnPrefetch = config => spawnDetached(ctx, config), isAlive = isPrefetch }) {
   if (images.every(image => existsSync(imageArchivePath(home, image)))) return { kind: 'archived' }
-  const running = readPid(home)
-  if (running !== null && isAlive(running)) return { kind: 'running', pid: running }
+  const running = runningPrefetch(home, isAlive)
+  if (running !== null) return { kind: 'running', pid: running }
   const pid = spawnPrefetch({ home, images, platformArch: ociArch() })
   mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
   writeFileSync(pidFile(home), `${pid}\n`, { mode: 0o600 })
@@ -369,13 +370,21 @@ function readPid(home) {
   }
 }
 
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return error?.code === 'EPERM'
-  }
+/** After a restart of the computer another process can have the pid. @param {number} pid @param {number} startedAt */
+const isPrefetch = (pid, startedAt) => isSameProcess({ pid, startedAt }, () => startedAt)
+
+/** The prefetch at work for this home, if any. @param {string} home @param {(pid: number, startedAt: number) => boolean} isAlive */
+function runningPrefetch(home, isAlive) {
+  const pid = readPid(home)
+  return pid !== null && isAlive(pid, statSync(pidFile(home)).mtimeMs) ? pid : null
+}
+
+/** Delete the gigabytes that a prefetch left which the restart cut off: nothing reads them any more. @param {string} home */
+function removeCutOffDownloads(home) {
+  const dir = imagesDir(home)
+  if (!existsSync(dir) || runningPrefetch(home, isPrefetch) !== null) return
+  for (const name of readdirSync(dir))
+    if (name === 'blobs' || name.endsWith('.partial')) rmSync(join(dir, name), { recursive: true, force: true })
 }
 
 /** This module as a detached, hidden Node process (the shared spawner drops OPENROUTER_API_KEY). */
@@ -385,7 +394,7 @@ function spawnDetached(ctx, config) {
 
 /**
  * After the restart: `docker load` each archived image the engine does not have yet, then delete the archive. A
- * failed load is a warning; the normal pull in `startStack` still fetches the image. `onProgress` hears about each
+ * failed load is a warning, and what a cut-off prefetch left is deleted; the normal pull in `startStack` still fetches the image. `onProgress` hears about each
  * archive before it loads and as Docker reads it (a multi-GB load takes minutes, so the window and `kovo status` show image N of
  * M, MB and how much of all archives was read). `unpacking`: Docker has read this one, up to less than the bar can show, and works
  * on; nobody says how far, so there is no amount.
@@ -423,6 +432,7 @@ export async function loadPrefetchedImages({ home, images, docker, load, now, on
     }
     appendSetupLog(home, `image_load image=${image} result=${results.at(-1).kind} ms=${ms}`)
   }
+  removeCutOffDownloads(home)
   return results
 }
 

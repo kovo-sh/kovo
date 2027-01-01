@@ -313,6 +313,16 @@ const SCENARIOS: readonly RecallScenario[] = [
       },
     ],
   },
+  // Once reported as `canary_entropy_insufficient`.
+  {
+    name: 'paginated reads under a top-level JSON array',
+    pins: [
+      {
+        seeds: ['1313a6eef328fdc2'],
+        stacks: ['nested_pagination_envelope+top_level_json_array_read'],
+      },
+    ],
+  },
   // The first same-credential read after the redirect binds the seed (`prove-redirect-create.ts` slot 0).
   {
     name: 'PRG 303 see-other create acks',

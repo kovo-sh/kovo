@@ -10,7 +10,6 @@ import {
   type Transport,
 } from '../../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
-import { buildCodingSwarmRuntimeFromSeam } from '../../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import type { Store } from '../../src/server/store.ts'
 import type { TerminalEvidenceExchange } from '../../src/server/verify/coding-prove/prove-terminal-evidence.ts'
@@ -35,20 +34,15 @@ export function recordedEvidence(exchanges: readonly TerminalEvidenceExchange[])
   return { kind: 'recorded', factLog, recordedIds } as const
 }
 
-/** What the scan renders a session's system prompt from, for one run: with its source mounted, and without. */
-export async function promptRuntimes(
+/** What the scan renders a session's system prompt from, for one run. */
+export async function promptRuntime(
   onTeardown: (fn: () => Promise<unknown>) => void,
   target: string,
   personas: Readonly<Record<string, SeamScanPersonaWire>>,
 ) {
-  const whitebox = await createSeamScanRuntime({ target, personas })
-  const { seam, run } = whitebox.cell
-  const blackbox = buildCodingSwarmRuntimeFromSeam({ ...seam, v9RepoDir: null }, { id: run.id })
-  onTeardown(async () => {
-    await blackbox.close()
-    await whitebox.dispose()
-  })
-  return { whitebox, blackbox: blackbox.runtime }
+  const runtime = await createSeamScanRuntime({ target, personas })
+  onTeardown(() => runtime.dispose())
+  return runtime
 }
 
 /** What the app hands out when `handle` signs in again: the run renews its session, or a round asks for one of its own. */

@@ -143,6 +143,14 @@ function seedProjectWithAssetsAndModels(dataDir: string, assetCount = 30, profil
       )
     }
 
+    const insertSpec = db.prepare(`
+      INSERT INTO project_specs (id, project_id, name, kind, origin, content, created_at) VALUES (?, ?, ?, 'openapi', NULL, ?, ?)
+    `)
+    for (let i = 1; i <= assetCount; i += 1) {
+      const name = `spec-${String(i).padStart(2, '0')}.yaml`
+      insertSpec.run(randomUUID(), projectId, name, '{"openapi":"3.0.0","info":{"title":"Stub","version":"1"},"paths":{}}', now)
+    }
+
     const insertProvider = db.prepare(`
       INSERT INTO model_providers (id, workspace_id, name, endpoint, protocol, credential_id, updated_at)
       VALUES (?, ?, ?, ?, 'responses', ?, ?)
@@ -238,20 +246,20 @@ describe('Project tab bar flex-collapse & Settings sticky-header regression guar
   })
 
   for (const vp of VIEWPORTS) {
-    it(`keeps project header & tablist pinned and clickable with 30 inventory hosts at ${vp.name}`, async t => {
+    it(`keeps project header & tablist pinned and clickable with 30 specs at ${vp.name}`, async t => {
       if (skipReason || !page || !kovo) {
         t.skip(skipReason ?? 'Browser setup unavailable')
         return
       }
 
       await page.setViewportSize({ width: vp.width, height: vp.height })
-      await page.goto(`${kovo.origin}/projects/${projectId}?tab=inventory`, {
+      await page.goto(`${kovo.origin}/projects/${projectId}?tab=sources`, {
         waitUntil: 'domcontentloaded',
       })
 
       const tablist = page.getByRole('tablist', { name: 'Project sections' })
       await tablist.waitFor({ state: 'visible', timeout: 10_000 })
-      await page.getByText('svc-30.tall-inventory.example').waitFor({ state: 'attached', timeout: 10_000 })
+      await page.getByText('spec-30.yaml').waitFor({ state: 'attached', timeout: 10_000 })
 
       async function measureProjectLayout(stage: string) {
         return page!.evaluate(() => {
@@ -327,7 +335,7 @@ describe('Project tab bar flex-collapse & Settings sticky-header regression guar
       assert.ok(topMetrics.tabNav.clientHeight >= 36, `${vp.name}: [role="tablist"] clientHeight must be >= 36, got ${topMetrics.tabNav.clientHeight}`)
       assert.ok(topMetrics.tabNav.top >= 0 && topMetrics.tabNav.bottom <= Math.min(vp.height, 720), `${vp.name}: [role="tablist"] must be visible in viewport`)
 
-      assert.equal(topMetrics.tabs.length, 6, `${vp.name}: expected 6 project tabs`)
+      assert.equal(topMetrics.tabs.length, 5, `${vp.name}: expected 5 project tabs`)
       for (const tab of topMetrics.tabs) {
         assert.ok(tab.height >= 24, `${vp.name}: tab "${tab.label}" collapsed to height ${tab.height}`)
         assert.ok(tab.scrollHeight <= tab.clientHeight + 2, `${vp.name}: tab "${tab.label}" clipped vertically`)
@@ -337,7 +345,7 @@ describe('Project tab bar flex-collapse & Settings sticky-header regression guar
       assert.ok(topMetrics.scrollPane, `${vp.name}: tab body must have an inner vertical scroll pane`)
       assert.ok(
         topMetrics.scrollPane.scrollHeight > topMetrics.scrollPane.clientHeight + 400,
-        `${vp.name}: 30 hosts must overflow scroll pane (${topMetrics.scrollPane.scrollHeight} vs ${topMetrics.scrollPane.clientHeight})`,
+        `${vp.name}: 30 specs must overflow scroll pane (${topMetrics.scrollPane.scrollHeight} vs ${topMetrics.scrollPane.clientHeight})`,
       )
       assert.ok(
         topMetrics.scrollPane.scrollWidth <= topMetrics.scrollPane.clientWidth,

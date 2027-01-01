@@ -99,6 +99,7 @@ function fixture(t: TestContext) {
       `    : > "${dir}/b-started"`,
       `    while [ ! -f "${dir}/release" ] && ${THE_TEST_RUNS}; do sleep 0.05; done`,
       '    exit 255 ;;',
+      '  *__KOVO_REMOTE_RESULT_END__*) echo __KOVO_REMOTE_RESULT_END__; exit 0 ;;', // no finished results on the node
       'esac',
       `echo "${PROBE}"`,
       '',

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Single-turn prompt & tool-surface evaluator (SPEED-PROCESS-V2 a): measure a prompt / SDK / tool-surface change in
+ * Prompt & tool-surface evaluator (SPEED-PROCESS-V2 a): measure a prompt / SDK / tool-surface change in
  * seconds before spending a container scan on it. Renders the 16 frozen decision-point fixtures
  * (`lib/eval-prompt-turn-fixtures.mts`) through the live coding-swarm prompt builders, then:
  *
@@ -15,12 +15,23 @@
  *                   /kovo-shared / /kovo-sdk docs, graded apart from wrong actions), wall time and USD cost. The
  *                   score is a measurement, never a gate: exit 0 when every turn was answered, 1 when any provider call failed (sanitized error code
  *                   per fixture; keys, headers and free-text provider messages are never printed).
+ *   --mode prover-loop  replays five frozen-wire AuthZ proofs (`lib/eval-prover-loop-scenarios.mts`) and lets the
+ *                   session go on for a few turns: does it stop proving an operation once its effect is sealed, and move
+ *                   to an unproved one? Verdict text comes from the production renderers, so an edit to the rejection
+ *                   text or `universal-set.ts` changes what the model reads. Prints JSON (`--json <path>` also saves it).
+ *     --offline     ($0) plays an expected and a looping scripted session through every scenario; exit 1 if either is
+ *                   judged wrongly. Its metrics are those of the expected sessions.
+ *     --live        `--trials` sessions per scenario on the live model, off Azure on OpenRouter. The rates are a
+ *                   measurement, never a gate; a session the provider failed is left out of them (exit 1).
  *
  * Usage: node scripts/eval-prompt-turns.mts --mode dry-run|live [--model <slug>] [--concurrency <n>]
  *          [--data-dir <dir>] [--corpus-manifest <path>] [--json]
+ *        node scripts/eval-prompt-turns.mts --mode prover-loop --offline|--live [--trials <n>] [--json <path>]
+ *          [--profile <name>] [--model <slug>] [--concurrency <n>] [--data-dir <dir>] [--corpus-manifest <path>]
  * Exit codes: 0 = completed, 1 = fixture / provider failure, 2 = usage error.
  */
 import type { Api, AssistantMessage, Context, Message, Model, Tool } from '@earendil-works/pi-ai'
+import { writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -42,12 +53,30 @@ import {
   type RenderedDecisionTurn,
   toolSchemaIssues,
 } from './lib/eval-prompt-turn-fixtures.mts'
+import {
+  checkProverLoops,
+  type LoopMetrics,
+  loopMetricsOf,
+  type LoopModel,
+  type LoopTrial,
+  openProverLoop,
+  runProverLoop,
+  scenarioMetricsOf,
+} from './lib/eval-prover-loop-replay.mts'
+import {
+  PROVER_LOOP_FIXTURES,
+  type ProverLoopScenario,
+  type ProverLoopScenarioId,
+  scenarioAuthoredText,
+} from './lib/eval-prover-loop-scenarios.mts'
 
 export const USAGE =
   'Usage: node scripts/eval-prompt-turns.mts --mode dry-run|live [--model <slug>] [--concurrency <n>] ' +
-  '[--data-dir <dir>] [--corpus-manifest <path>] [--json]'
+  '[--data-dir <dir>] [--corpus-manifest <path>] [--json]\n' +
+  '       node scripts/eval-prompt-turns.mts --mode prover-loop --offline|--live [--trials <n>] [--json <path>] ' +
+  '[--profile <name>] [--model <slug>] [--concurrency <n>] [--data-dir <dir>] [--corpus-manifest <path>]'
 const LIVE_MODEL_SLUG = 'deepseek/deepseek-v4.1-flash-1017'
-/** Wall-clock deadline of one live single-turn call (the provider aborts the stream past it). */
+/** Wall-clock deadline of one live call (the provider aborts the stream past it). */
 const LIVE_CALL_DEADLINE_MS = 90_000
 
 type EvalMode = 'dry-run' | 'live'
@@ -67,6 +96,15 @@ class EvalUsageError extends Error {
   }
 }
 
+const positiveInteger = (flag: string, given: string): number => {
+  const n = Number(given)
+  if (!Number.isInteger(n) || n < 1) throw new EvalUsageError(`${flag} must be a positive integer`)
+  return n
+}
+
+const dataDirOf = (given: string | undefined, env: NodeJS.ProcessEnv): string =>
+  resolve(given ?? env.KOVO_DATA_DIR ?? join(homedir(), 'guardian-data'))
+
 export function parseEvalArgs(argv: readonly string[], env = process.env): EvalOptions {
   const { values } = parseArgs({
     args: [...argv],
@@ -82,17 +120,66 @@ export function parseEvalArgs(argv: readonly string[], env = process.env): EvalO
   })
   const mode = values.mode
   if (mode !== 'dry-run' && mode !== 'live')
-    throw new EvalUsageError('--mode must be dry-run or live')
-  const concurrency = Number(values.concurrency ?? '10')
-  if (!Number.isInteger(concurrency) || concurrency < 1)
-    throw new EvalUsageError('--concurrency must be a positive integer')
+    throw new EvalUsageError('--mode must be dry-run, live or prover-loop')
   return {
     mode,
     model: values.model ?? LIVE_MODEL_SLUG,
-    concurrency,
-    dataDir: resolve(values['data-dir'] ?? env.KOVO_DATA_DIR ?? join(homedir(), 'guardian-data')),
+    concurrency: positiveInteger('--concurrency', values.concurrency ?? '10'),
+    dataDir: dataDirOf(values['data-dir'], env),
     corpusManifest: values['corpus-manifest'] ?? null,
     json: values.json === true,
+  }
+}
+
+interface LoopOptions {
+  readonly run: 'offline' | 'live'
+  readonly trials: number
+  /** `null`: the enabled OpenRouter profile serving `model`. */
+  readonly profile: string | null
+  readonly model: string
+  readonly concurrency: number
+  readonly dataDir: string
+  readonly corpusManifest: string | null
+  readonly jsonPath: string | null
+}
+
+/** Whether `argv` asks for the prover loop, whose `--json` takes a path where the other modes take none. */
+const asksProverLoop = (argv: readonly string[]): boolean =>
+  argv.some(
+    (a, i) => a === '--mode=prover-loop' || (a === '--mode' && argv[i + 1] === 'prover-loop'),
+  )
+
+function parseLoopArgs(argv: readonly string[], env = process.env): LoopOptions {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: {
+      mode: { type: 'string' },
+      offline: { type: 'boolean' },
+      live: { type: 'boolean' },
+      trials: { type: 'string' },
+      profile: { type: 'string' },
+      model: { type: 'string' },
+      concurrency: { type: 'string' },
+      'data-dir': { type: 'string' },
+      'corpus-manifest': { type: 'string' },
+      json: { type: 'string' },
+    },
+    strict: true,
+  })
+  const live = values.live === true
+  if (live === (values.offline === true))
+    throw new EvalUsageError('--mode prover-loop takes exactly one of --offline or --live')
+  if (!live && (values.trials ?? values.profile) !== undefined)
+    throw new EvalUsageError('--trials and --profile apply to --live only')
+  return {
+    run: live ? 'live' : 'offline',
+    trials: positiveInteger('--trials', values.trials ?? '1'),
+    profile: values.profile ?? null,
+    model: values.model ?? LIVE_MODEL_SLUG,
+    concurrency: positiveInteger('--concurrency', values.concurrency ?? '10'),
+    dataDir: dataDirOf(values['data-dir'], env),
+    corpusManifest: values['corpus-manifest'] ?? null,
+    jsonPath: values.json === undefined ? null : resolve(values.json),
   }
 }
 
@@ -302,26 +389,55 @@ interface LiveRow {
   readonly error: { readonly status: number | null; readonly errorCode: string } | null
 }
 
+interface StreamedTurn {
+  readonly message: AssistantMessage
+  readonly calls: readonly EvalToolCall[]
+  readonly text: string
+}
+
+/** One call through the production provider. `onCost` is told of every billed call, one that fails included. */
+async function streamTurn(
+  profile: ResolvedModelProfile,
+  contextOf: (model: Model<Api>) => Context,
+  onCost: (usd: number) => void,
+): Promise<StreamedTurn> {
+  const { provider } = await import('../src/server/runtime/llm/provider.ts')
+  const { providerOptionsFor } = await import('../src/server/provider-runtime-policy.ts')
+  let httpStatus = 0
+  const options = providerOptionsFor(undefined, 'any', 'worker', {
+    maxCalls: 1,
+    signal: AbortSignal.timeout(LIVE_CALL_DEADLINE_MS),
+    onUsage: u => onCost(u.costUsd),
+    record: call => {
+      httpStatus = call.status ?? 0
+    },
+  })
+  const { models, model, lastFailure } = provider(profile, 'eval-prompt-turns', options)
+  const stream = models.stream(model, contextOf(model))
+  for await (const _event of stream);
+  const message = await stream.result()
+  if (message.stopReason === 'error' || message.stopReason === 'aborted')
+    throw new EvalCallError(
+      httpStatus,
+      lastFailure()?.kind ?? null,
+      String(message.errorMessage ?? ''),
+    )
+  const calls: EvalToolCall[] = []
+  const text: string[] = []
+  for (const part of message.content) {
+    if (part.type === 'toolCall') calls.push({ name: part.name, arguments: part.arguments })
+    else if (part.type === 'text') text.push(part.text)
+  }
+  return { message, calls, text: text.join('') }
+}
+
 async function liveTurn(
   f: DecisionFixture,
   profile: ResolvedModelProfile,
   canary: CanaryLib,
 ): Promise<LiveRow> {
-  const { provider } = await import('../src/server/runtime/llm/provider.ts')
-  const { providerOptionsFor } = await import('../src/server/provider-runtime-policy.ts')
   const started = performance.now()
   let costUsd = 0
-  let httpStatus = 0
-  const options = providerOptionsFor(undefined, 'any', 'worker', {
-    maxCalls: 1,
-    signal: AbortSignal.timeout(LIVE_CALL_DEADLINE_MS),
-    onUsage: u => {
-      costUsd += u.costUsd
-    },
-    record: call => {
-      httpStatus = call.status ?? 0
-    },
-  })
   const row = (grade: DecisionGrade | null, calls: readonly string[], error: LiveRow['error']) => ({
     id: f.id,
     category: f.category,
@@ -332,24 +448,15 @@ async function liveTurn(
     error,
   })
   try {
-    const { models, model, lastFailure } = provider(profile, 'eval-prompt-turns', options)
-    const stream = models.stream(model, buildTurnContext(model, renderDecisionTurn(f)))
-    for await (const _event of stream);
-    const result = await stream.result()
-    if (result.stopReason === 'error' || result.stopReason === 'aborted')
-      throw new EvalCallError(
-        httpStatus,
-        lastFailure()?.kind ?? null,
-        String(result.errorMessage ?? ''),
-      )
-    const calls: EvalToolCall[] = []
-    const text: string[] = []
-    for (const part of result.content) {
-      if (part.type === 'toolCall') calls.push({ name: part.name, arguments: part.arguments })
-      else if (part.type === 'text') text.push(part.text)
-    }
+    const { calls, text } = await streamTurn(
+      profile,
+      model => buildTurnContext(model, renderDecisionTurn(f)),
+      usd => {
+        costUsd += usd
+      },
+    )
     return row(
-      f.evaluateDecision(calls, text.join('')),
+      f.evaluateDecision(calls, text),
       calls.map(c => c.name),
       null,
     )
@@ -391,10 +498,11 @@ interface LiveReport {
   readonly rows: readonly LiveRow[]
 }
 
+const loadCanary = async (): Promise<CanaryLib> =>
+  (await import(new URL('./preflight-provider-canary.mjs', import.meta.url).href)) as CanaryLib
+
 async function runLive(opts: EvalOptions): Promise<LiveReport> {
-  const canary = (await import(
-    new URL('./preflight-provider-canary.mjs', import.meta.url).href
-  )) as CanaryLib
+  const canary = await loadCanary()
   const profile = canary
     .resolveEnabledProfiles(opts.dataDir, opts.model)
     .find(p => p.model === opts.model)
@@ -421,6 +529,157 @@ async function runLive(opts: EvalOptions): Promise<LiveReport> {
     costUsd: rows.reduce((s, r) => s + r.costUsd, 0),
     rows,
   }
+}
+
+// ---- Prover loop ------------------------------------------------------------------------------------------------
+
+interface LoopReport {
+  readonly mode: 'prover-loop'
+  readonly run: LoopOptions['run']
+  readonly model: string | null
+  readonly profile: string | null
+  readonly provider: string | null
+  readonly pooled: LoopMetrics
+  readonly scenarios: Record<ProverLoopScenarioId, LoopMetrics>
+  /** Sessions the provider failed: in no rate, their cost in the pooled `spendUsd`. */
+  readonly providerErrors: readonly {
+    readonly id: ProverLoopScenarioId
+    readonly status: number | null
+    readonly errorCode: string
+  }[]
+  readonly problems: readonly string[]
+  readonly trials: readonly LoopTrial[]
+}
+
+async function runLoopOffline(opts: LoopOptions): Promise<LoopReport> {
+  const started = performance.now()
+  const { tokens } = await corpusTokens(opts.corpusManifest)
+  const { expected, problems } = await checkProverLoops()
+  const sealedTokens = PROVER_LOOP_FIXTURES.flatMap(s =>
+    sealedTokenHits(scenarioAuthoredText(s), tokens).map(
+      hit => `${s.id}: sealed corpus token in scenario text: ${hit}`,
+    ),
+  )
+  return {
+    mode: 'prover-loop',
+    run: 'offline',
+    model: null,
+    profile: null,
+    provider: null,
+    pooled: loopMetricsOf(expected, Math.round(performance.now() - started)),
+    scenarios: scenarioMetricsOf(expected),
+    providerErrors: [],
+    problems: [...problems, ...sealedTokens],
+    trials: expected,
+  }
+}
+
+const OPENROUTER_HOST = 'openrouter.ai'
+
+/** The profile the loop runs on: the named one, else the OpenRouter one serving the model. Azure is routed around. */
+function loopProfileOf(opts: LoopOptions, canary: CanaryLib): ResolvedModelProfile {
+  const found = canary
+    .resolveEnabledProfiles(opts.dataDir, opts.profile ?? opts.model)
+    .find(
+      p =>
+        p.model === opts.model &&
+        (opts.profile !== null || canary.providerOf(p) === OPENROUTER_HOST),
+    )
+  if (!found)
+    throw new EvalUsageError(
+      `no enabled, non-open-circuit ${opts.profile ?? OPENROUTER_HOST} profile serves ${opts.model} in ${opts.dataDir}`,
+    )
+  const ignore = [...new Set([...(found.providerRouting?.ignore ?? []), 'azure'])]
+  return { ...found, providerRouting: { ...found.providerRouting, ignore } }
+}
+
+/** The live model over one session: each reply goes back verbatim, followed by the results of its calls. */
+function liveLoopModel(
+  profile: ResolvedModelProfile,
+  turn: RenderedDecisionTurn,
+  onCost: (usd: number) => void,
+): LoopModel {
+  const said: Message[] = []
+  return async results => {
+    const last = said.at(-1)
+    const asked =
+      last?.role === 'assistant' ? last.content.filter(part => part.type === 'toolCall') : []
+    asked.forEach((call, i) =>
+      said.push({
+        role: 'toolResult',
+        toolCallId: call.id,
+        toolName: call.name,
+        content: [{ type: 'text', text: results[i] ?? '' }],
+        isError: false,
+        timestamp: Date.now(),
+      }),
+    )
+    let costUsd = 0
+    const { message, calls } = await streamTurn(
+      profile,
+      model => {
+        const opening = buildTurnContext(model, turn)
+        return { ...opening, messages: [...opening.messages, ...said] }
+      },
+      usd => {
+        costUsd += usd
+        onCost(usd)
+      },
+    )
+    said.push(message)
+    return { toolCalls: calls, costUsd }
+  }
+}
+
+async function runLoopLive(opts: LoopOptions): Promise<LoopReport> {
+  const canary = await loadCanary()
+  const profile = loopProfileOf(opts, canary)
+  const started = performance.now()
+  let spendUsd = 0
+  const onCost = (usd: number): void => {
+    spendUsd += usd
+  }
+  const trials: LoopTrial[] = []
+  const providerErrors: LoopReport['providerErrors'][number][] = []
+  const planned = Array.from({ length: opts.trials }, () => PROVER_LOOP_FIXTURES).flat()
+  await fanOut(planned, opts.concurrency, async (s: ProverLoopScenario) => {
+    const { session, turn } = await openProverLoop(s)
+    using _checkout = session
+    const ask = liveLoopModel(profile, turn, onCost)
+    let failed: LoopReport['providerErrors'][number] | null = null
+    // Only the model call may fail a session quietly; a fault of the replay itself ends the run.
+    const model: LoopModel = async results => {
+      try {
+        return await ask(results)
+      } catch (err) {
+        failed = { id: s.id, ...canary.sanitizeCanaryError(err, profile) }
+        return { toolCalls: [], costUsd: 0 }
+      }
+    }
+    const trial = await runProverLoop(s, session, model)
+    if (failed === null) trials.push(trial)
+    else providerErrors.push(failed)
+  })
+  return {
+    mode: 'prover-loop',
+    run: 'live',
+    model: opts.model,
+    profile: profile.name,
+    provider: canary.providerOf(profile),
+    pooled: { ...loopMetricsOf(trials, Math.round(performance.now() - started)), spendUsd },
+    scenarios: scenarioMetricsOf(trials),
+    providerErrors,
+    problems: [],
+    trials,
+  }
+}
+
+async function runProverLoopMode(opts: LoopOptions): Promise<number> {
+  const report = opts.run === 'live' ? await runLoopLive(opts) : await runLoopOffline(opts)
+  const json = JSON.stringify(report, null, 2)
+  if (opts.jsonPath !== null) writeFileSync(opts.jsonPath, `${json}\n`)
+  console.log(json)
+  return report.problems.length + report.providerErrors.length > 0 ? 1 : 0
 }
 
 // ---- Text rendering & entry point -------------------------------------------------------------------------------
@@ -452,25 +711,34 @@ function renderText(report: DryRunReport | LiveReport): string {
   ].join('\n')
 }
 
+async function runEvalMode(opts: EvalOptions): Promise<number> {
+  const report = opts.mode === 'dry-run' ? await runDryRun(opts) : await runLive(opts)
+  console.log(opts.json ? JSON.stringify(report, null, 2) : renderText(report))
+  const faults = report.mode === 'dry-run' ? report.problems.length : report.providerErrors
+  return faults > 0 ? 1 : 0
+}
+
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
-  let opts: EvalOptions
+  let run: () => Promise<number>
   try {
-    opts = parseEvalArgs(argv)
+    if (asksProverLoop(argv)) {
+      const opts = parseLoopArgs(argv)
+      run = () => runProverLoopMode(opts)
+    } else {
+      const opts = parseEvalArgs(argv)
+      run = () => runEvalMode(opts)
+    }
   } catch (err) {
     console.error(`${err instanceof Error ? err.message : String(err)}\n${USAGE}`)
     return 2
   }
-  let report: DryRunReport | LiveReport
   try {
-    report = opts.mode === 'dry-run' ? await runDryRun(opts) : await runLive(opts)
+    return await run()
   } catch (err) {
     if (!(err instanceof EvalUsageError)) throw err
     console.error(`eval-prompt-turns: ${err.message}`)
     return 2
   }
-  console.log(opts.json ? JSON.stringify(report, null, 2) : renderText(report))
-  const faults = report.mode === 'dry-run' ? report.problems.length : report.providerErrors
-  return faults > 0 ? 1 : 0
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

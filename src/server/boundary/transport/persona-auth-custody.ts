@@ -253,10 +253,11 @@ export class PersonaAuthCustody {
   /**
    * An isolated session's re-login settled. Success lifts the account's fence and heals a degrade a failed isolated
    * re-login minted; failure degrades a previously authenticated account (ONE event per generation) or re-arms it. A
-   * throttled one, or one the living session made needless, judged nothing: it changes no state.
+   * throttled one, one the living session made needless, or one still running judged nothing: it changes no state.
    */
   isolatedRelogin(x: CustodyExchange, result: PersonaRecoveryOutcome, host: CustodyHost): void {
-    if (result.kind === 'throttled' || result.kind === 'session_lives') return
+    const { kind } = result
+    if (kind === 'throttled' || kind === 'session_lives' || kind === 'aborted') return
     const shared = { ...x, personaKey: personaSessionKeeperKey(x.runKey, x.handle, null) }
     const error = result.kind === 'failed' ? result.errorClass : null
     if (error !== null)

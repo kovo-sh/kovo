@@ -22,6 +22,7 @@ import {
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI_NODE_FLAGS = [
@@ -156,7 +157,8 @@ async function runRetest(
     origin,
     '--personas',
     personasPath,
-    '--local-lab',
+    '--repo',
+    SOURCE_REPO_DIR,
     '--json',
   ]
   const res = await spawnAsync(t, process.execPath, args, {

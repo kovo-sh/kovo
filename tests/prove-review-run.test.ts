@@ -108,6 +108,22 @@ describe('real process', { concurrency: 3 }, () => {
     assert.equal(f.git('worktree', 'list').split('\n').length, 1)
   })
 
+  test('a merge train far over its wait target does not park the review', async t => {
+    const f = rig(t)
+    const enqueuedAt = new Date(Date.now() - 50 * 60_000).toISOString()
+    const entries = [{ branch: 'agents/old', state: 'queued', enqueuedAt }]
+    const queue = { schema: 'kovo.merge-train-queue/v1', updatedAt: null, entries }
+    writeFileSync(join(f.env.KOVO_STATE_DIR!, 'merge-train-queue.json'), JSON.stringify(queue))
+    const { status, stderr } = await f.run('nothing')
+    assert.equal(status, 0, stderr)
+    const ledger = readFileSync(join(f.env.KOVO_STATE_DIR!, 'dispatch-backpressure.jsonl'), 'utf8')
+    const rows = ledger.trim().split('\n')
+    assert.deepEqual(
+      rows.map(r => JSON.parse(r) as { kind: string; why?: unknown }).map(r => [r.kind, r.why]),
+      [['admit', { kind: 'exempt', reason: 'proof_only' }]],
+    )
+  })
+
   test('a review that finds nothing is clean, though its job committed nothing', async t => {
     const f = rig(t)
     const { status, stdout, stderr } = await f.run('nothing')

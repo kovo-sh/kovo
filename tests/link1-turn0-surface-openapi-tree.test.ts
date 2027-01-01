@@ -45,13 +45,13 @@ const PYTHON = Array.from(
 
 /** Seed one plane through the production surface binding. */
 async function seed(
-  files: Readonly<Record<string, string>> | null,
+  files: Readonly<Record<string, string>>,
   runtimeSpecRows: readonly OpenapiRouteRow[],
 ): Promise<string> {
   const plane = tmp()
-  const repoRoot = files === null ? null : tmp()
-  for (const [rel, body] of Object.entries(files ?? {})) {
-    const abs = join(repoRoot!, rel)
+  const repoRoot = tmp()
+  for (const [rel, body] of Object.entries(files)) {
+    const abs = join(repoRoot, rel)
     mkdirSync(dirname(abs), { recursive: true })
     writeFileSync(abs, body)
   }

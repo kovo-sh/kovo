@@ -424,8 +424,6 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
     // A real local-lab project (through the real form) for the dropdown + New run sheet.
     await page.getByLabel('Project name').fill('QA polish target')
     await page.getByLabel('Sites').fill(target.origin)
-    await page.getByRole('button', { name: /Advanced configuration/ }).click()
-    await page.getByLabel('Target environment').selectOption('local-lab')
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 })
     projectPath = new URL(page.url()).pathname

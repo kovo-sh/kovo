@@ -163,18 +163,7 @@ describe('session static surface', () => {
     assert.ok(degraded.length > 0, 'degraded stages are reported, never silent')
   })
 
-  test('black-box and aborted runs produce an empty surface with zero events', () => {
-    const blackBox = graphOf()
-    const empty = buildSessionStaticSurface({
-      graph: blackBox.graph,
-      run: RUN,
-      assignmentId: 'asg_3',
-      repoDir: null,
-      mountedRepos: [],
-      deadlineMs: Number.POSITIVE_INFINITY,
-    })
-    assert.equal(empty.routeIr.length + empty.diskSdlOperations.length, 0)
-    assert.equal(blackBox.events().length, 0)
+  test('an aborted run produces an empty surface with zero events', () => {
     const controller = new AbortController()
     controller.abort()
     const aborted = graphOf(controller.signal)

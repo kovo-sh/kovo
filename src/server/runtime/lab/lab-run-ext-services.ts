@@ -22,6 +22,7 @@
  */
 import { dirname } from 'node:path'
 import { isErr, isOk, mapResult, tryResult, tryResultAsync } from '../../core/fx/result.ts'
+import type { AnyOf } from '../../interlock/machine.ts'
 import { keep } from '../../interlock/memory.ts'
 import { type GiveBack, giveAllBack } from './lab-machine.ts'
 import { No, On, Services, services } from './lab-ext-services-machine.ts'
@@ -210,8 +211,7 @@ export class LabRunExtServices {
         return mapResult(closed, () => end)
       },
     }
-    const recorded = this.#runs.send(runId, On.Bind({ services: bound }))
-    if (isErr(recorded)) throw new Error(`lab run ${runId} ${recorded.error}`)
+    this.#send(runId, On.Bind({ services: bound }))
     const opened = await tryResultAsync(
       () => sensors,
       error => error,
@@ -292,22 +292,27 @@ export class LabRunExtServices {
     return { kind: 'bound', port: { smtp, http, sensors, oidc, execObserver } }
   }
 
+  #send(runId: string, event: AnyOf<typeof On>): void {
+    const sent = this.#runs.send(runId, event)
+    if (isErr(sent)) throw new Error(`lab run ${runId} ${sent.error}`)
+  }
+
   async release(runId: string): Promise<LabRunSensorReport | null> {
     const end = await this.#close(runId)
     if (end.kind !== 'Closed') return null
-    this.#runs.send(runId, On.Read())
+    this.#send(runId, On.Read())
     return end.report
   }
 
   async releaseAll(): Promise<void> {
-    for (const runId of this.#runs.known()) this.#runs.send(runId, On.Read()) // what the last one left unread
+    for (const runId of this.#runs.known()) this.#send(runId, On.Read()) // what the last one left unread
     const ended = await giveAllBack(this.#runs.known().map(runId => () => this.#close(runId)))
     if (isErr(ended)) throw ended.error.error
   }
 
   /** Closes what the run has bound, or waits for whoever does so already. */
   async #close(runId: string): Promise<Services> {
-    this.#runs.send(runId, On.Close())
+    this.#send(runId, On.Close())
     const end = await this.#runs.until(runId, s => s.kind !== 'Closing')
     if (end.kind === 'Left') throw end.failure.error
     return end

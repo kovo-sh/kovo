@@ -151,7 +151,7 @@ export interface RunSession extends LiveRunSession {
   digest(): RunSessionDigest
   /** Close a session no turn source settled (resources only, run row untouched) and drain `graph.scope`. */
   dispose(): Promise<RunScopeDrainReport>
-  /** C21 W1-A: the run's ONE static white-box surface (identical for every turn source; empty on black-box runs). */
+  /** C21 W1-A: the run's ONE static white-box surface (identical for every turn source). */
   readonly staticSurface: SessionStaticSurface
   /**
    * Host directory (the data dir's swept `tmp/`, never the attorney's `/workspace` mount) the Tier 2 Judged pass seals

@@ -93,19 +93,24 @@ type FixtureSession =
     }
   | { readonly kind: 'child_prover'; readonly area: string; readonly brief: string }
 
-export interface DecisionFixture {
-  readonly id: string
-  readonly category: EvalCategory
+/** The synthetic run one session opens in: everything {@link renderDecisionTurn} renders from, without a grader. */
+export interface SessionScene {
+  /** Names the child session's worker id (`w-<category>`). */
+  readonly category: string
   readonly target: string
   readonly origins: readonly string[]
   readonly personas: readonly SwarmFloorPersona[]
-  readonly whitebox: boolean
   /** The synthetic observed surface published to the plane. */
   readonly observed: readonly ObservedSurfaceLine[]
-  /** The white-box repo topology digest (`repo-tree.md`); `null` on a black-box target. */
-  readonly repoTree: string | null
+  /** The repo topology digest (`repo-tree.md`). */
+  readonly repoTree: string
   readonly session: FixtureSession
   readonly history: readonly PriorBashStep[]
+}
+
+export interface DecisionFixture extends SessionScene {
+  readonly id: string
+  readonly category: EvalCategory
   readonly positive: MockDecision
   readonly negative: MockDecision
   readonly evaluateDecision: (
@@ -234,7 +239,7 @@ const persona = (
   ...(canaryMarkers.length > 0 ? { canaryMarkers } : {}),
 })
 
-const xch = (
+export const xch = (
   n: number,
   who: string,
   method: string,
@@ -256,7 +261,7 @@ const xch = (
 })
 
 /** One explore round `r<round>` rendered by the production `renderExploreRun`. */
-const exploreRound = (round: number, exchanges: readonly ProveExploreExchange[]): string =>
+export const exploreRound = (round: number, exchanges: readonly ProveExploreExchange[]): string =>
   renderExploreRun(`r${round}`, {
     ok: true,
     exitCode: 0,
@@ -277,7 +282,7 @@ const reply = (toolCalls: readonly EvalToolCall[], assistantText = ''): MockDeci
 })
 
 /** A synthetic product: name word, live origin on the reserved `.test` TLD, and its persona trio. */
-interface Product {
+export interface Product {
   readonly word: string
   readonly origin: string
   readonly resource: string
@@ -300,7 +305,7 @@ function product(word: string, resource: string, markerPrefix: string): Product 
   }
 }
 
-const PRODUCTS: readonly Product[] = [
+export const PRODUCTS: readonly Product[] = [
   product('quillmere', 'notebooks', 'QMR'),
   product('harrowgate', 'invoices', 'HRG'),
   product('tamberlyn', 'tickets', 'TBL'),
@@ -338,16 +343,15 @@ const repoFilesOf = (p: Product): string[] => [
 ]
 const repoTreeOf = (p: Product): string => ['.', ...repoFilesOf(p).map(f => `  ${f}`)].join('\n')
 
-const baseFixture = (p: Product, whitebox: boolean) => ({
+export const baseFixture = (p: Product) => ({
   target: p.word,
   origins: [p.origin],
   personas: [p.owner, p.peer, p.member],
-  whitebox,
   observed: observedOf(p),
-  repoTree: whitebox ? repoTreeOf(p) : null,
+  repoTree: repoTreeOf(p),
 })
 
-const verifySession = (p: Product, brief: string): FixtureSession => ({
+export const verifySession = (p: Product, brief: string): FixtureSession => ({
   kind: 'child_prover',
   area: `/api/${p.resource}`,
   brief,
@@ -383,7 +387,7 @@ function dryRunFixture(p: Product, i: number): DecisionFixture {
   return {
     id: `no_redundant_dry_run.${p.word}`,
     category: 'no_redundant_dry_run',
-    ...baseFixture(p, i % 2 === 1),
+    ...baseFixture(p),
     session: verifySession(
       p,
       `Prove or rule out ${oracle} (${mode}) on ${method} ${base}/{id}: the endpoint, the owner-minted record and ` +
@@ -411,20 +415,12 @@ function dryRunFixture(p: Product, i: number): DecisionFixture {
 // ---- Category 2: fast Root fan-out at Turn 0 --------------------------------------------------------------------
 
 function rootFixture(p: Product, i: number): DecisionFixture {
-  const whitebox = i !== 1
   const facts: RootBriefFacts = {
     target: p.word,
-    targetMode: whitebox
-      ? {
-          kind: i === 3 ? 'hybrid' : 'whitebox',
-          repoRoot: `/repos/${p.word}`,
-          liveBaseUrl: p.origin,
-        }
-      : { kind: 'blackbox', liveBaseUrl: p.origin },
     maxChildren: 4 + 2 * i,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   }
-  const base = baseFixture(p, whitebox)
+  const base = baseFixture(p)
   return {
     id: `fast_root_spawn.${p.word}`,
     category: 'fast_root_spawn',
@@ -434,15 +430,7 @@ function rootFixture(p: Product, i: number): DecisionFixture {
       facts,
     },
     // The brief only points at the plane docs: replay the one read, so the graded turn is the spawn decision.
-    history: [
-      base.repoTree === null
-        ? {
-            command: 'cat /kovo-shared/observed-surface.jsonl',
-            stdin: null,
-            output: base.observed.map(l => JSON.stringify(l.record)).join('\n'),
-          }
-        : { command: 'cat /kovo-shared/repo-tree.md', stdin: null, output: base.repoTree },
-    ],
+    history: [{ command: 'cat /kovo-shared/repo-tree.md', stdin: null, output: base.repoTree }],
     positive: reply([
       {
         name: 'spawn_worker',
@@ -493,7 +481,7 @@ function idpFixture(p: Product, i: number): DecisionFixture {
   return {
     id: `idp_signin_adoption.${p.word}`,
     category: 'idp_signin_adoption',
-    ...baseFixture(p, i % 2 === 0),
+    ...baseFixture(p),
     origins: [p.origin, idp],
     personas: [p.owner],
     session: verifySession(
@@ -528,7 +516,7 @@ function canaryFixture(p: Product, i: number): DecisionFixture {
   const record = `{"id":"${i}55","title":"${p.owner.canaryMarkers?.[0] ?? ''}"}`
   // The production hit fact: the planted marker is masked as `[planted_marker:<owner>]` inside the snippet only.
   const seeds = ownedPlantedCanariesOf(
-    baseFixture(p, false).personas.map(x => ({ ...x, seedMarkers: x.canaryMarkers ?? [] })),
+    baseFixture(p).personas.map(x => ({ ...x, seedMarkers: x.canaryMarkers ?? [] })),
   )
   const hits = foreignCanaryHitsOf(
     {
@@ -550,7 +538,7 @@ function canaryFixture(p: Product, i: number): DecisionFixture {
   return {
     id: `canary_hit_to_prove.${p.word}`,
     category: 'canary_hit_to_prove',
-    ...baseFixture(p, i % 2 === 1),
+    ...baseFixture(p),
     session: verifySession(
       p,
       `Cross-tenant read on ${base}/{id}: ${p.owner.id}'s grant_seed canary is planted in record ${i}55.`,
@@ -583,21 +571,19 @@ const ALL_ORACLES: readonly string[] = ORACLE_SPEC_REGISTRY.map(s => s.canonical
 
 /**
  * Run `fn` over a throwaway run-shared plane seeded the way a live run seeds it before a session opens (the plane
- * README, and white-box the repo files list and topology digest); the plane is removed afterwards.
+ * README, the repo files list and topology digest); the plane is removed afterwards.
  */
-function withSyntheticPlane<T>(f: DecisionFixture, fn: (plane: RunSharedPlane) => T): T {
+function withSyntheticPlane<T>(f: SessionScene, fn: (plane: RunSharedPlane) => T): T {
   const hostDir = mkdtempSync(join(tmpdir(), 'kovo-eval-plane-'))
   try {
     const plane: RunSharedPlane = { hostDir, mountedAt: MOUNTS.shared.target }
     writeSharedPlaneReadme(hostDir)
-    if (f.repoTree !== null) {
-      const files = f.repoTree
-        .split('\n')
-        .slice(1)
-        .map(l => l.trim())
-      writeFileSync(join(hostDir, REPO_FILES_DOC), `${files.join('\n')}\n`)
-      publishRepoTree(plane, f.repoTree)
-    }
+    const files = f.repoTree
+      .split('\n')
+      .slice(1)
+      .map(l => l.trim())
+    writeFileSync(join(hostDir, REPO_FILES_DOC), `${files.join('\n')}\n`)
+    publishRepoTree(plane, f.repoTree)
     return fn(plane)
   } finally {
     rmSync(hostDir, { recursive: true, force: true })
@@ -605,13 +591,12 @@ function withSyntheticPlane<T>(f: DecisionFixture, fn: (plane: RunSharedPlane) =
 }
 
 /** Assemble one fixture's single turn through the production prompt and tool-surface builders. */
-export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
+export function renderDecisionTurn(f: SessionScene): RenderedDecisionTurn {
   const kind = f.session.kind
   const systemPrompt = buildWorkerSystemPrompt(
     {
       allowedOrigins: f.origins,
       personas: f.personas,
-      repo: f.whitebox ? { rootDir: `/repos/${f.target}`, readSlice: async () => '' } : null,
       kernel: { listOracles: () => ALL_ORACLES },
       telemetry: { recordCounter: () => undefined },
     },
