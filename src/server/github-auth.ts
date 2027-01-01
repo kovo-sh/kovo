@@ -36,7 +36,6 @@ import {
   DEFAULT_KOVO_GITHUB_CLIENT_ID,
   classifyGithubPatKind,
   fingerprintGithubToken,
-  githubAppInstallUrl,
   normalizeGithubAppSlug,
   observedGithubInstallations,
   readGithubVaultCredentialAt,
@@ -301,103 +300,112 @@ export async function listAccessibleGithubRepos(
     }
   }
 
-  const fetchInstallationRepos = async (throwOnAuthFailure: boolean): Promise<void> => {
-    installationsChecked = true
-    try {
-      options.signal?.throwIfAborted()
-      const instSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000)
-      const instRes = await fetchFn(githubEndpoint(apiBase, '/user/installations?per_page=100'), {
-        method: 'GET',
-        headers,
-        signal: instSignal,
-      })
-      if (!instRes.ok) {
-        if (throwOnAuthFailure && instRes.status === 401) {
-          const body = redact(await instRes.text().catch(() => ''), secrets).slice(0, 240)
-          throw new Error(`GitHub rejected the token (HTTP 401): ${body || 'Bad credentials'}`)
-        }
-        return
-      }
-      const instPayload = await instRes.json() as {
-        installations?: Array<{
-          id?: unknown
-          account?: { login?: unknown; type?: unknown }
-          repository_selection?: unknown
-          html_url?: unknown
-        }>
-      }
-      const rawInstallations = Array.isArray(instPayload.installations) ? instPayload.installations : []
-      for (const installation of rawInstallations.slice(0, 50)) {
-        const instId = typeof installation.id === 'number' && Number.isSafeInteger(installation.id) && installation.id > 0
-          ? installation.id
-          : null
-        if (!instId) continue
-        const accountLogin = typeof installation.account?.login === 'string' && installation.account.login.trim()
-          ? installation.account.login.trim().slice(0, 100)
-          : `installation-${instId}`
-        const accountType = typeof installation.account?.type === 'string' && installation.account.type.trim()
-          ? installation.account.type.trim().slice(0, 40)
-          : 'Unknown'
-        const repositorySelection: GithubAppInstallationSummary['repositorySelection'] =
-          installation.repository_selection === 'all'
-            ? 'all'
-            : installation.repository_selection === 'selected'
-              ? 'selected'
-              : 'unknown'
-        const htmlUrl = typeof installation.html_url === 'string' && /^https?:\/\//i.test(installation.html_url.trim())
-          ? installation.html_url.trim()
-          : undefined
-        installations.push({
-          id: instId,
-          accountLogin,
-          accountType,
-          repositorySelection,
-          ...(htmlUrl ? { htmlUrl } : {}),
-        })
-      }
+  /** GitHub's own "not for this token" (a suspended or removed installation), unlike a failed read. */
+  const isRefusal = (res: Response) => {
+    const rateLimited = res.headers?.get?.('x-ratelimit-remaining') === '0' || Boolean(res.headers?.get?.('retry-after'))
+    return res.status === 404 || (res.status === 403 && !rateLimited)
+  }
 
-      for (const installation of installations.slice(0, 20)) {
+  const failedRead = async (path: string, res: Response): Promise<Error> => {
+    const body = redact(await res.text().catch(() => ''), secrets).slice(0, 240)
+    if (res.status === 401) {
+      return new Error(`GitHub rejected the token (HTTP 401): ${body || 'Bad credentials'}`)
+    }
+    if (res.status === 403) {
+      return new Error(`GitHub denied repository access (HTTP 403): ${body || 'Insufficient permissions'}`)
+    }
+    return new Error(`GitHub API GET ${path} failed (${res.status}): ${body}`)
+  }
+
+  const fetchInstallationRepos = async (): Promise<void> => {
+    installationsChecked = true
+    options.signal?.throwIfAborted()
+    const instSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000)
+    const instRes = await fetchFn(githubEndpoint(apiBase, '/user/installations?per_page=100'), {
+      method: 'GET',
+      headers,
+      signal: instSignal,
+    })
+    if (!instRes.ok) {
+      // A personal token has no installations to list; an App token always does.
+      if (!isGithubAppToken && isRefusal(instRes)) return
+      throw await failedRead('/user/installations', instRes)
+    }
+    const instPayload = await instRes.json() as {
+      installations?: Array<{
+        id?: unknown
+        account?: { login?: unknown; type?: unknown }
+        repository_selection?: unknown
+        html_url?: unknown
+      }>
+    }
+    const rawInstallations = Array.isArray(instPayload.installations) ? instPayload.installations : []
+    for (const installation of rawInstallations.slice(0, 50)) {
+      const instId = typeof installation.id === 'number' && Number.isSafeInteger(installation.id) && installation.id > 0
+        ? installation.id
+        : null
+      if (!instId) continue
+      const accountLogin = typeof installation.account?.login === 'string' && installation.account.login.trim()
+        ? installation.account.login.trim().slice(0, 100)
+        : `installation-${instId}`
+      const accountType = typeof installation.account?.type === 'string' && installation.account.type.trim()
+        ? installation.account.type.trim().slice(0, 40)
+        : 'Unknown'
+      const repositorySelection: GithubAppInstallationSummary['repositorySelection'] =
+        installation.repository_selection === 'all'
+          ? 'all'
+          : installation.repository_selection === 'selected'
+            ? 'selected'
+            : 'unknown'
+      const htmlUrl = typeof installation.html_url === 'string' && /^https?:\/\//i.test(installation.html_url.trim())
+        ? installation.html_url.trim()
+        : undefined
+      installations.push({
+        id: instId,
+        accountLogin,
+        accountType,
+        repositorySelection,
+        ...(htmlUrl ? { htmlUrl } : {}),
+      })
+    }
+
+    for (const installation of installations.slice(0, 20)) {
+      if (repos.length >= maxRepos) {
+        truncated = true
+        break
+      }
+      for (let page = 1; page <= maxPages && repos.length < maxRepos; page += 1) {
+        options.signal?.throwIfAborted()
+        const repoSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000)
+        const repoRes = await fetchFn(
+          githubEndpoint(
+            apiBase,
+            `/user/installations/${installation.id}/repositories?per_page=${perPage}${page > 1 ? `&page=${page}` : ''}`,
+          ),
+          { method: 'GET', headers, signal: repoSignal },
+        )
+        if (isRefusal(repoRes)) break
+        if (!repoRes.ok) throw await failedRead('/user/installations/{id}/repositories', repoRes)
+        const repoPayload = await repoRes.json() as { repositories?: RawRepoItem[] }
+        const batch = Array.isArray(repoPayload.repositories) ? repoPayload.repositories : []
+        if (batch.length === 0) break
+        appendRepoBatch(batch)
+        if (batch.length < perPage) break
         if (repos.length >= maxRepos) {
-          truncated = true
+          const linkHeader = repoRes.headers?.get?.('link') ?? ''
+          if (linkHeader.includes('rel="next"') || page === maxPages) {
+            truncated = true
+          }
           break
         }
-        for (let page = 1; page <= maxPages && repos.length < maxRepos; page += 1) {
-          options.signal?.throwIfAborted()
-          const repoSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000)
-          const repoRes = await fetchFn(
-            githubEndpoint(
-              apiBase,
-              `/user/installations/${installation.id}/repositories?per_page=${perPage}${page > 1 ? `&page=${page}` : ''}`,
-            ),
-            { method: 'GET', headers, signal: repoSignal },
-          )
-          if (!repoRes.ok) break
-          const repoPayload = await repoRes.json() as { repositories?: RawRepoItem[] }
-          const batch = Array.isArray(repoPayload.repositories) ? repoPayload.repositories : []
-          if (batch.length === 0) break
-          appendRepoBatch(batch)
-          if (batch.length < perPage) break
-          if (repos.length >= maxRepos) {
-            const linkHeader = repoRes.headers?.get?.('link') ?? ''
-            if (linkHeader.includes('rel="next"') || page === maxPages) {
-              truncated = true
-            }
-            break
-          }
-        }
       }
-    } catch (err) {
-      if (throwOnAuthFailure && err instanceof Error && err.message.includes('HTTP 401')) {
-        throw err
-      }
-      // Best-effort fallback for GitHub App installations; keep any /user/repos results intact.
     }
   }
 
   // For GitHub App user-to-server tokens, query /user/installations FIRST so explicitly
   // installed private & org repos are always surfaced ahead of old public /user/repos entries.
   if (isGithubAppToken) {
-    await fetchInstallationRepos(true)
+    await fetchInstallationRepos()
   }
 
   if (repos.length < maxRepos) {
@@ -407,17 +415,8 @@ export async function listAccessibleGithubRepos(
       const reqSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000)
       const res = await fetchFn(githubEndpoint(apiBase, `/user/repos?${query}`), { method: 'GET', headers, signal: reqSignal })
       if (!res.ok) {
-        if (isGithubAppToken && repos.length > 0 && res.status !== 401) {
-          break
-        }
-        const body = redact(await res.text().catch(() => ''), secrets).slice(0, 240)
-        if (res.status === 401) {
-          throw new Error(`GitHub rejected the token (HTTP 401): ${body || 'Bad credentials'}`)
-        }
-        if (res.status === 403) {
-          throw new Error(`GitHub denied repository access (HTTP 403): ${body || 'Insufficient permissions'}`)
-        }
-        throw new Error(`GitHub API GET /user/repos failed (${res.status}): ${body}`)
+        if (isGithubAppToken && repos.length > 0 && isRefusal(res)) break
+        throw await failedRead('/user/repos', res)
       }
       const batch = await res.json() as RawRepoItem[]
       if (!Array.isArray(batch) || batch.length === 0) break
@@ -436,10 +435,11 @@ export async function listAccessibleGithubRepos(
   }
 
   if (!installationsChecked && repos.length === 0 && repos.length < maxRepos) {
-    await fetchInstallationRepos(false)
+    await fetchInstallationRepos()
   }
 
-  const installUrl = githubAppInstallUrl(resolveGithubAppSlug(options.dataDir), options.githubBaseUrl)
+  // Through the status, so an unreadable github-app.json costs the link and not the list.
+  const { installUrl } = getGithubAuthStatus(options.dataDir, options.patPath, options.githubBaseUrl)
   const needsAppInstall = isGithubAppToken && installations.length === 0
   const privateRepoCount = repos.reduce((count, repo) => count + (repo.private ? 1 : 0), 0)
 

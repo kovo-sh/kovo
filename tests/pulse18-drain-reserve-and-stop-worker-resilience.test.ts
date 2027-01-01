@@ -298,7 +298,7 @@ function settlementPool(deadlineMs: () => number | null) {
       elapsedSec: () => 1,
     },
   }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const run = new AbortController()
   const scratchRoot = mkdtempSync(join(tmpdir(), 'kovo-pulse18-e2-'))
   roots.push(scratchRoot)

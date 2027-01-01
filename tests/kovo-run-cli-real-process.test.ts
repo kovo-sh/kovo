@@ -187,7 +187,7 @@ async function runCommands(
   await runMinimalCodingWorker({
     rt,
     llm,
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'api',

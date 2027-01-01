@@ -225,12 +225,12 @@ export function asksForRequest(trigger: RefreshTrigger): boolean {
   }
 }
 
-/** One upstream renewal committed to a run's pool entry (never an out-of-band `rotate()`). */
+/** One new login of a run's pool entry: a sign-in or an upstream renewal (never an out-of-band `rotate()`). */
 export interface PersonaPoolRotation {
   readonly handle: string
   readonly generation: CredentialGeneration
   readonly session: MintedPersonaSession
-  readonly trigger: RefreshTrigger
+  readonly trigger: RefreshTrigger | { readonly kind: 'sign_in' }
 }
 
 /**

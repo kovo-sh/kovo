@@ -23,6 +23,7 @@ import {
   type ScopedRepoReadPolicy,
 } from '../core/fs/scoped-path.ts'
 import { isSecretWorkspaceDir } from '../core/fs/secret-workspace-path.ts'
+import { err, ok, type Result } from '../core/fx/result.ts'
 import { composeSafeCpFilter } from '../core/safe-cp-filter.ts'
 import { parseUnifiedDiff } from '../unified-diff.ts'
 import { lineAtOffset, patchText, type PatchText } from './patch-text.ts'
@@ -58,14 +59,18 @@ export function isSymlink(path: string): boolean {
   }
 }
 
-export function readRegularFileNoFollow(path: string): string | null {
+/** Why a repository file gave no text. Only `absent` says anything about the tree; `unreadable` is no answer. */
+export type RepoReadFailure = 'absent' | 'not_regular' | 'unreadable'
+
+export function readRegularFileNoFollow(path: string): Result<string, RepoReadFailure> {
   let fd: number | undefined
   try {
-    if (!lstatSync(path).isFile()) return null
+    if (!lstatSync(path).isFile()) return err('not_regular')
     fd = openSync(path, fsConstants.O_RDONLY | NO_FOLLOW)
-    return readFileSync(fd, 'utf8')
-  } catch {
-    return null
+    return ok(readFileSync(fd, 'utf8'))
+  } catch (cause) {
+    if (cause instanceof TypeError) throw cause
+    return err((cause as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unreadable')
   } finally {
     if (fd !== undefined) {
       try {
@@ -96,10 +101,14 @@ export function validateRepoPath(reposDir: string, repo: string): ScopedRepoPath
 /**
  * Safely read a repo-relative regular file through the canonical jail (traversal, any-segment symlink, H-39 secret
  * paths all refused). The admitted path is read verbatim: no prefix is stripped and no alternate spelling probed.
+ * A refused path reads as `absent`: the jail does not say whether anything is there.
  */
-export function safeReadRepoFile(repoRoot: string, relFile: RepoRelPath): string | null {
+export function safeReadRepoFile(
+  repoRoot: string,
+  relFile: RepoRelPath,
+): Result<string, RepoReadFailure> {
   const file = mintScopedRepoPath(repoRoot, relFile, PATCH_REPO_READ_POLICY)
-  return file === null ? null : readRegularFileNoFollow(file)
+  return file === null ? err('absent') : readRegularFileNoFollow(file)
 }
 
 /**
@@ -122,13 +131,9 @@ export function copyRepoTreeWithoutSymlinks(
       if (!excludeSensitive || src === repoRoot) return true
       const relPosix = relative(repoRoot, src).replace(/\\/g, '/')
       if (!relPosix || relPosix.startsWith('..')) return false
-      try {
-        return lstatSync(src).isDirectory()
-          ? !isSecretWorkspaceDir(relPosix)
-          : !isPatchWithheldPath(relPosix)
-      } catch {
-        return false
-      }
+      return lstatSync(src).isDirectory()
+        ? !isSecretWorkspaceDir(relPosix)
+        : !isPatchWithheldPath(relPosix)
     }),
   })
   const stack: string[] = [destRoot]
@@ -263,11 +268,12 @@ export function workspaceMatchesBackupForPaths(
     const tPath = mintScopedScratchPath(targetDir, rel),
       bPath = mintScopedScratchPath(backupDir, rel)
     if (tPath === null || bPath === null) return false
-    const tExists = existsSync(tPath),
-      bExists = existsSync(bPath)
-    if (tExists !== bExists) return false
-    if (tExists && bExists && readRegularFileNoFollow(tPath) !== readRegularFileNoFollow(bPath))
-      return false
+    const target = readRegularFileNoFollow(tPath),
+      backup = readRegularFileNoFollow(bPath)
+    const same = target.ok
+      ? backup.ok && target.value === backup.value
+      : target.error === 'absent' && !backup.ok && backup.error === 'absent'
+    if (!same) return false
   }
   return true
 }
@@ -279,8 +285,9 @@ export function buildIdentityDiffForDir(
   const tryFile = (rel: string): string | null => {
     const file = mintScopedRepoPath(rootDir, rel, PATCH_REPO_READ_POLICY)
     const content = file === null ? null : readRegularFileNoFollow(file)
-    if (!content) return null
-    const firstLine = patchText(content).lines[0] ?? ''
+    // Any readable file serves for a no-op diff, so one that gives no text is passed over whatever the reason.
+    if (!content?.ok || !content.value) return null
+    const firstLine = patchText(content.value).lines[0] ?? ''
     return [
       `--- a/${rel}`,
       `+++ b/${rel}`,

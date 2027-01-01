@@ -5,6 +5,8 @@
 
 /** Run event: the main part of the scan ended because only the money kept back for judging was left. */
 export const MAIN_PART_STOPPED_AT_BUDGET_EVENT = 'run.main_part_stopped_at_budget'
+/** Run event: the scan ended before its agent finished, for another reason than money. The report names it as a gap. */
+export const MAIN_PART_ENDED_EARLY_EVENT = 'run.main_part_ended_early'
 /** Run event: possible findings the budget could not pay to judge (`{ notJudged, leads }`). */
 export const JUDGING_SHORT_OF_MONEY_EVENT = 'run.judging_short_of_money'
 /** Run event: OpenRouter's price list could not be read, so calls go at the profile's own price until it can. */

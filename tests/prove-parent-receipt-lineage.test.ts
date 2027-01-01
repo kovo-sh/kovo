@@ -178,6 +178,7 @@ function kernelOutcome(
     method: 'GET',
     path,
     mutation: { kind: 'whole_operation' },
+    dispatch: '',
     vulnClass: 'bola',
     sourceOrigins: [ORIGIN],
     receipt,

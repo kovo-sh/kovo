@@ -99,6 +99,7 @@ describe('S2-R2: a host setup gap is inconclusive, never a refutation', () => {
     mutationCanarySupplied: true,
     afterReadSupplied: true,
     probeBodyBinary: false,
+    ownerCanaryStillServed: true,
     ...over,
   })
 
@@ -107,11 +108,13 @@ describe('S2-R2: a host setup gap is inconclusive, never a refutation', () => {
       [{ rejectedBy: 'mutation_canary_missing_or_weak' }, 'missing_mutation_canary'],
       [{ rejectedBy: 'missing_or_invalid_after_readback' }, 'missing_after_readback'],
       [{ rejectedBy: 'canary_absent_from_probe_data' }, 'canary_absence_unobservable'],
+      [{ rejectedBy: 'victim_canary_not_deleted' }, 'canary_absence_unobservable'],
     ]
     const absent = {
       mutationCanarySupplied: false,
       afterReadSupplied: false,
       probeBodyBinary: true,
+      ownerCanaryStillServed: false,
     }
     for (const [e, gap] of gaps) {
       assert.equal(tenancySetupGapOf(evidence({ ...e, ...absent })), gap)

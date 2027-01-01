@@ -58,6 +58,10 @@
  *   p0_coalesced      { id, holder, holderKind, file, reason } (not dispatched: another live owner holds the file,
  *                                                     post-merge-p0-coalesce.mts; once per id + holder; a later own
  *                                                     p0_claimed / p0_grouped / close ends the wait)
+ *   absence_proof     { id, release, closing, files, adaptation, tests, control, review } (`--prove-absent`: a closed P0 is
+ *                                                     absent from one release commit; post-merge-review-absence-proof.mts)
+ *   release_exception { id, release, decision, by, reason } (`--except`: the owner ships one release commit although this
+ *                                                     open P0 is in it; post-merge-review-release-exception.mts)
  * `foldLedger()` folds the events into current state; reviews go through the one state machine
  * (post-merge-review-state.mts: a started attempt without its own outcome is reported `pending`).
  * post-merge-review-writer.mts `recordOrphanedReviews()` (every reader: `--status`, `--replay-errors`) ledgers each
@@ -70,6 +74,16 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type BootIdentity, parseBootIdentity } from './boot-safe-lock.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
+import type { ProvenAbsence } from './post-merge-review-absence-proof.mts'
+import {
+  type AbsenceProofRecord,
+  parseAbsenceProof,
+} from './post-merge-review-absence-proof-record.mts'
+import type { GrantedException } from './post-merge-review-release-exception.mts'
+import {
+  type ReleaseExceptionRecord,
+  parseReleaseException,
+} from './post-merge-review-release-exception-record.mts'
 import type { ReviewReplayStoppedRecord } from './post-merge-review-replay-stop.mts'
 import { type ReviewAttempt, foldReviewStates } from './post-merge-review-state.mts'
 
@@ -377,7 +391,10 @@ export const reviewIdFor = (baseSha: string, headSha: string): string =>
 const nowIso = (): string => new Date().toISOString()
 
 /** Append records as ONE O_APPEND write (atomic w.r.t. concurrent appenders on a local filesystem). */
-export function appendLedger(file: string, records: readonly LedgerRecord[]): void {
+export function appendLedger(
+  file: string,
+  records: readonly (LedgerRecord | ProvenAbsence | GrantedException)[],
+): void {
   if (!records.length) return
   mkdirSync(dirname(file), { recursive: true })
   appendFileSync(file, records.map(r => `${JSON.stringify(r)}\n`).join(''), { mode: 0o600 })
@@ -385,6 +402,10 @@ export function appendLedger(file: string, records: readonly LedgerRecord[]): vo
 
 export interface LedgerRead {
   readonly records: LedgerRecord[]
+  /** Apart from `records`: they change no finding, only what the release check makes of one. */
+  readonly absenceProofs: AbsenceProofRecord[]
+  /** Apart from `records` for the same reason: an excepted finding stays open. */
+  readonly releaseExceptions: ReleaseExceptionRecord[]
   readonly malformed: number
 }
 
@@ -398,7 +419,7 @@ export interface LedgerRead {
  * `p0_claimed` / `p0_dispatched` owner identity is parsed here too (missing or malformed: null, PID probe only).
  */
 export function readLedger(file: string): LedgerRead {
-  return existsSync(file) ? parseLedger(readFileSync(file, 'utf8')) : { records: [], malformed: 0 }
+  return parseLedger(existsSync(file) ? readFileSync(file, 'utf8') : '')
 }
 
 /** `readRequiredLedger` found no ledger it can read; the message names the path. */
@@ -425,14 +446,27 @@ export function readRequiredLedger(file: string): LedgerRead {
 
 function parseLedger(text: string): LedgerRead {
   const records: LedgerRecord[] = []
+  const absenceProofs: AbsenceProofRecord[] = []
+  const releaseExceptions: ReleaseExceptionRecord[] = []
   const doneRange = new Map<string, { base: string; head: string }>()
   let malformed = 0
   for (const line of text.split('\n')) {
     if (!line.trim()) continue
     try {
-      const r = JSON.parse(line) as LedgerRecord
+      const r = JSON.parse(line) as
+        | LedgerRecord
+        | { kind: 'absence_proof' }
+        | { kind: 'release_exception' }
       if (!r || typeof r !== 'object' || typeof r.kind !== 'string') malformed += 1
-      else if (
+      else if (r.kind === 'absence_proof') {
+        const proof = parseAbsenceProof(r)
+        if (proof) absenceProofs.push(proof)
+        else malformed += 1
+      } else if (r.kind === 'release_exception') {
+        const exception = parseReleaseException(r)
+        if (exception) releaseExceptions.push(exception)
+        else malformed += 1
+      } else if (
         r.kind === 'findings_filed' &&
         (typeof r.base !== 'string' || typeof r.head !== 'string')
       ) {
@@ -470,7 +504,7 @@ function parseLedger(text: string): LedgerRead {
       malformed += 1
     }
   }
-  return { records, malformed }
+  return { records, absenceProofs, releaseExceptions, malformed }
 }
 
 export interface FoldedFinding extends Omit<FindingRecord, 'status'> {

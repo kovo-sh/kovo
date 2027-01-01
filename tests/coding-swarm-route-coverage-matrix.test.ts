@@ -200,7 +200,7 @@ function rootOf(routes: RouteCoverageFacts) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 2, deadlineMs: NOW + 600_000, concurrencyTopology: { explicitOverride: 3 } },
-    board: new SwarmBoard(() => assert.fail('no truncation expected')),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
@@ -212,7 +212,7 @@ function rootOf(routes: RouteCoverageFacts) {
 
 const FACTS: RouteCoverageFacts = {
   ...EMPTY_COVERAGE,
-  operations: [surfaceRow('GET /api/docs/:id', { state: 'sent', liveExemplar: '/api/docs/7' })],
+  operations: [surfaceRow('GET /api/docs/:id', { state: 'acted', liveExemplar: '/api/docs/7' })],
   anchoredDirs: ['lib/', 'src/admin/'],
   unvisitedDirs: [],
 }

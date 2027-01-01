@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { err, ok } from '../src/server/core/fx/result.ts'
 import { liveStagedScratchDirRegistry } from '../src/server/core/scratch/live-staged-scratch-dirs.ts'
 import {
   buildIdentityDiffForDir,
@@ -142,10 +143,10 @@ test('admitRawRepoRelPath refuses non-canonical paths and never strips a top-lev
 test('safeReadRepoFile reads admitted files verbatim and refuses symlinks and secrets', t => {
   const { reposDir } = fixture(t)
   const repoRoot = validateRepoPath(reposDir, 'app')
-  assert.equal(safeReadRepoFile(repoRoot, admitted('src/a.ts')), 'export const a = 1\n')
-  assert.equal(
+  assert.deepEqual(safeReadRepoFile(repoRoot, admitted('src/a.ts')), ok('export const a = 1\n'))
+  assert.deepEqual(
     safeReadRepoFile(repoRoot, admitted('a/src/a.ts')),
-    null,
+    err('absent'),
     'a diff-side a/ prefix is never stripped into src/a.ts',
   )
   for (const rel of [
@@ -155,7 +156,7 @@ test('safeReadRepoFile reads admitted files verbatim and refuses symlinks and se
     '.env',
     'src/missing.ts',
   ]) {
-    assert.equal(safeReadRepoFile(repoRoot, admitted(rel)), null, rel)
+    assert.deepEqual(safeReadRepoFile(repoRoot, admitted(rel)), err('absent'), rel)
   }
 })
 

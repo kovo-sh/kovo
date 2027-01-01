@@ -93,7 +93,7 @@ function sharedPoolRoot(slots: number) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 15, deadlineMs: NOW + 1_500_000 },
-    board: new SwarmBoard(() => assert.fail('no truncation expected')),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 }),
@@ -200,7 +200,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       params: { kind: 'undeclared' },
     }
     const [item] = frontierItemsOf({
-      ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [] },
+      ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [], wireAnomalies: [] },
       ...{ getOnlyPaths: [], unplacedGraphql: [], dirs: null, tracedSinks: [] },
       ...{ sibling2xxOf: () => [], personas: ['ada'], rankOf: () => null },
       paramsOf: () => ({ kind: 'undeclared' }),

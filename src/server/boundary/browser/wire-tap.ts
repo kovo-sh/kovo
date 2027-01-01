@@ -299,7 +299,8 @@ function rotatesJar(exchange: BrokerExchangeResult): boolean {
 
 /** Asset-scoped grant: broker transport still enforces DNS/SSRF/rate limits and audit. Never widens the primary grant. */
 function assetScopedGrant(grant: Grant, assetOrigin: string): Grant {
-  return { ...grant, canRead: origin => origin === assetOrigin || grant.canRead(origin) }
+  const widened = grant.canRead(assetOrigin) ? {} : { pageAssetOrigin: assetOrigin }
+  return { ...grant, ...widened, canRead: origin => origin === assetOrigin || grant.canRead(origin) }
 }
 
 /**

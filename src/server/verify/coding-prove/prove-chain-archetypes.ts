@@ -35,10 +35,11 @@ import type {
 import type { CvssActorTier, EffectDataClass } from '../cvss-v31.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { AUTH_HANDSHAKE_PERSONA_PREFIX, canonicalPersonaId } from './persona-aliases.ts'
-import type {
-  BuildableChainEdge,
-  ChainActorAdmission,
-  ResolvedBrowserPivot,
+import {
+  hopIdOf,
+  type BuildableChainEdge,
+  type ChainActorAdmission,
+  type ResolvedBrowserPivot,
 } from './prove-chain-types.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
@@ -166,8 +167,6 @@ function chainActorTierOf(
       return assertNever(privilege, 'chain persona privilege')
   }
 }
-
-const hopIdOf = (step: number): string => `hop${step}`
 
 /** An accepted (2xx) non-GET exchange: a session-mutating write. */
 export const isAcceptedWrite = (ex: RecordedProveExchange): boolean =>

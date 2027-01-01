@@ -180,7 +180,7 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     }
     const root = new RootOrchestrator({
       cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 2 } },
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       host,
       rootId: 'root',
       hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
@@ -219,11 +219,11 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     assert.deepEqual(row?.untriedProofFamilies, ['authz', 'header_contract'], 'it was tried')
     judge('POST /uploads', 'alice', 'cors', 'public_operation_veto')
     // Nothing declares the upload's inputs, so one tested input does not close them.
-    assert.equal(await claims(), '1 [POST /uploads (authz,input_execution)]')
+    assert.equal(await claims(), '1 [POST /uploads (authz,input_execution) untested=anonymous]')
     judge('POST /uploads', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
     assert.equal(
       await claims(),
-      '1 [POST /uploads (input_execution)]',
+      '1 [POST /uploads (input_execution) untested=anonymous]',
       'an access verdict clears that claim alone',
     )
   })
@@ -233,7 +233,7 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     for (const persona of ['alice', 'bob']) answer('GET /orders/7', persona, 200)
     answer('GET /drafts/7', 'bob', 200, ['alice'])
     answer('GET /profile', 'alice', 200)
-    const ALL = '(authz,input_execution,header_contract)'
+    const ALL = '(authz,input_execution,header_contract) untested=anonymous'
     assert.equal(
       await claims(),
       `3 [GET /orders/:id ${ALL}; GET /drafts/:id ${ALL}; GET /profile ${ALL}]`,
@@ -245,7 +245,7 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
       'one persona settles nothing for the other',
     )
     judge('GET /orders/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
-    const LEFT = '(input_execution,header_contract)'
+    const LEFT = '(input_execution,header_contract) untested=anonymous'
     judge('GET /drafts/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
     assert.equal(
       await claims(),
@@ -270,7 +270,7 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     assert.equal(read?.personaCoverage, 'single_persona_2xx')
     assert.equal(
       await claims(),
-      '1 [GET /orders/:id (authz,input_execution,header_contract)]',
+      '1 [GET /orders/:id (authz,input_execution,header_contract) untested=anonymous]',
       'the read is named for the persona it served, the refused write for none',
     )
   })

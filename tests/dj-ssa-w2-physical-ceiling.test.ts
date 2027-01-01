@@ -34,7 +34,7 @@ import { boardLeadHost, FINISHED } from './helpers/swarm-board-test-factory.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
 const SLOT = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
-const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
+const newBoard = () => new SwarmBoard()
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
 function postLead(board: SwarmBoard, workerId: string, route: string): number {

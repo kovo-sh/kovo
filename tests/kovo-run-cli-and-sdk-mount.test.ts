@@ -293,7 +293,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
         role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
         rt,
         llm,
-        board: new SwarmBoard(() => {}),
+        board: new SwarmBoard(),
         ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'repo:svc',

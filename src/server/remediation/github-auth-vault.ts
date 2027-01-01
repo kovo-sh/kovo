@@ -23,6 +23,7 @@ import type {
 } from './github-auth-types.ts'
 import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
 import { writeFileDurable } from '../core/fs/durable-file.ts'
+import { isErr, tryResult } from '../core/fx/result.ts'
 import { githubEndpoint } from './github-endpoints.ts'
 
 export const DEFAULT_GITHUB_BASE_URL = 'https://github.com'
@@ -96,6 +97,10 @@ function readOwnerOnlyFile(filePath: string, label: string): string {
   return readFileSync(filePath, 'utf8').trim()
 }
 
+export function isMissingFile(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === 'ENOENT'
+}
+
 export function normalizeGithubAppSlug(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const trimmed = raw.trim()
@@ -105,32 +110,38 @@ export function normalizeGithubAppSlug(raw: unknown): string | null {
   return trimmed
 }
 
+/** Throws when the file exists but cannot be read: only a missing file means "not configured". */
 export function readVaultGithubAppConfig(dataDir?: string): {
   clientId?: string
   appSlug?: string
 } {
   if (!dataDir) return {}
-  const appConfigPath = vaultGithubAppConfigPath(dataDir)
-  if (!existsSync(appConfigPath)) return {}
+  let raw: string
   try {
-    const raw = readOwnerOnlyFile(appConfigPath, 'GitHub App config file')
-    const parsed = JSON.parse(raw) as { clientId?: unknown; appSlug?: unknown }
-    const out: { clientId?: string; appSlug?: string } = {}
-    if (typeof parsed.clientId === 'string' && parsed.clientId.trim()) {
-      try {
-        out.clientId = validateGithubClientId(parsed.clientId)
-      } catch {
-        // Ignore malformed clientId
-      }
-    }
-    const slug = normalizeGithubAppSlug(parsed.appSlug)
-    if (slug) {
-      out.appSlug = slug
-    }
-    return out
-  } catch {
-    return {}
+    raw = readOwnerOnlyFile(vaultGithubAppConfigPath(dataDir), 'GitHub App config file')
+  } catch (cause) {
+    if (isMissingFile(cause)) return {}
+    throw cause
   }
+  const { clientId, appSlug } = parseGithubAppConfig(raw)
+  const slug = normalizeGithubAppSlug(appSlug)
+  return {
+    ...(clientId === undefined
+      ? {}
+      : { clientId: validateGithubClientId(typeof clientId === 'string' ? clientId : '') }),
+    ...(slug ? { appSlug: slug } : {}),
+  }
+}
+
+function parseGithubAppConfig(raw: string): { clientId?: unknown; appSlug?: unknown } {
+  const parsed = tryResult(
+    () => JSON.parse(raw) as unknown,
+    () => 'malformed' as const,
+  )
+  if (isErr(parsed) || typeof parsed.value !== 'object' || parsed.value === null) {
+    throw new Error('GitHub App config file contains malformed JSON.')
+  }
+  return parsed.value
 }
 
 export function saveGithubClientId(dataDir: string, rawClientId: string): string {

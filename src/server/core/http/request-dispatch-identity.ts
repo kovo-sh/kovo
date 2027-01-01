@@ -70,11 +70,49 @@ export const queryPairsWhere = (query: string, keep: (pair: string) => boolean):
       .filter(pair => pair !== '' && keep(pair)),
   )
 
-/** Whether a path names one script entry (`/`, `/index.php`) rather than a REST resource. */
+/**
+ * File extensions the IANA media type registrations give for documents, data files and archives: a path ending in one names
+ * a document the app serves, not a script.
+ */
+// @syntactic-regex: rfc IANA Media Types registry, RFC 6838 §4.11 — registered file extensions of document formats
+const DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'odt',
+  'ods',
+  'odp',
+  'rtf',
+  'epub',
+  'txt',
+  'md',
+  'csv',
+  'tsv',
+  'json',
+  'xml',
+  'yaml',
+  'yml',
+  'ics',
+  'vcf',
+  'zip',
+  'gz',
+  'rar',
+])
+
+/**
+ * Whether a path names one script entry (`/`, `/index.php`) rather than a REST resource. A document download
+ * (`/reports/7.pdf`, `/export.csv`) is a resource. An extension of no known document stays a script: servers map any to one.
+ */
 export function isScriptEntry(pathname: string): boolean {
+  if (pathname === '/') return true
   const last = pathname.split('/').at(-1) ?? ''
   const dot = last.lastIndexOf('.')
-  return pathname === '/' || (dot > 0 && dot < last.length - 1)
+  const extension = last.slice(dot + 1).toLowerCase()
+  return dot > 0 && extension !== '' && !DOCUMENT_EXTENSIONS.has(extension)
 }
 
 /** The distinct `name=token` dispatch pairs (sorted) of a script entry's query; `[]` for any REST path. */

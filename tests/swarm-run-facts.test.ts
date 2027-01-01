@@ -44,7 +44,7 @@ function telemetry(spendUsd = 0.25, elapsedSec = 12.5) {
 
 describe('SwarmBoard', () => {
   test('readDeltaSince returns only events after the cursor; earlier events never change', () => {
-    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+    const board = new SwarmBoard()
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'repo:src/api' })
     board.postNote('w1', 'first note')
     const first = board.readDeltaSince(0)
@@ -67,7 +67,7 @@ describe('SwarmBoard', () => {
   })
 
   test('markConfirmed dedups by kernel receipt id and by oracle + operationKey only', () => {
-    const board = new SwarmBoard(() => undefined)
+    const board = new SwarmBoard()
     const a = board.markConfirmed({
       kind: 'floor',
       workerId: 'w1',
@@ -137,12 +137,10 @@ describe('SwarmBoard', () => {
     assert.equal(board.readDeltaSince(0).events.filter(e => e.kind === 'confirmed').length, 3)
   })
 
-  test('a long note is kept verbatim with no cut reported; dispose drops state and refuses use', () => {
-    const cuts: number[] = []
-    const board = new SwarmBoard(n => cuts.push(n))
+  test('a long note is kept verbatim; dispose drops state and refuses use', () => {
+    const board = new SwarmBoard()
     const long = `${'x'.repeat(8_192)} HTTP 200 tail`
     const e = board.postNote('w1', long)
-    assert.deepEqual(cuts, [])
     assert.ok(e.kind === 'note')
     assert.equal(e.text, long)
     assert.throws(() => board.postNote('w1', '   '), /non-empty/)
@@ -163,7 +161,7 @@ describe('PassiveRunFactsLedger', () => {
     const { runtime: rt } = realScanRuntime(t, { origins: [origin] })
     const observed = facts.observeRuntime(rt)
     assert.equal(observed.runId, rt.runId, 'the rest of the runtime is kept')
-    const board = new SwarmBoard(() => undefined)
+    const board = new SwarmBoard()
     facts.observeBoard(board)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'a' })
     board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'b' })
@@ -215,7 +213,7 @@ describe('PassiveRunFactsLedger', () => {
 
   test('an inconsistent summary is never emitted as verified (fail closed, violations surfaced)', () => {
     const facts = new PassiveRunFactsLedger()
-    const board = new SwarmBoard(() => undefined)
+    const board = new SwarmBoard()
     facts.observeBoard(board)
     board.markConfirmed({
       kind: 'floor',

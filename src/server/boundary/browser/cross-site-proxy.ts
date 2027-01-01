@@ -328,6 +328,7 @@ export function createCrossSiteLoopbackProxy(
   const policy = {
     ...exactOriginProxyPolicy(target, targetAdmissionOf(custody)),
     ...routes,
+    labTargetOrigin: isLabOrigin,
     transformResponseHeaders: handLabPagesOverHttp(isLabOrigin),
   }
   if (wsCookies.kind === 'unobserved') {

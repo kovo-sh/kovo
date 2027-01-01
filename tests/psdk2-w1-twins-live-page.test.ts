@@ -373,6 +373,7 @@ async function selectionOf(pages: readonly (readonly ['control' | 'probe', numbe
   return liveWitnessNavigationsOf(state, {
     unplantedClassOf: () => 'xss_stored',
     prewrite: null,
+    isAttested: () => false,
     credentialOf: p => `fp-${p}`,
     emitCounter: () => undefined,
   })

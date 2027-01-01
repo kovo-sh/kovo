@@ -114,7 +114,7 @@ function harness(
   share: ForbiddenShare = { forbidden: 0, sends: 0 },
   live: Partial<RootOrchestrationHost> = {},
 ) {
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const counters: string[] = []
   const host: RootOrchestrationHost = {
     launch: () => {},
@@ -277,7 +277,7 @@ describe('(c) finish facts name every unproved served write', () => {
     }
     return { adapter, judge, settle }
   }
-  const ALL = '(authz,input_execution,header_contract)'
+  const ALL = '(authz,input_execution,header_contract) untested=anonymous'
   const linesOf = (root: RootOrchestrator) => renderRootOpenWork(root.openWork(), FRESH_OPEN_WORK)
   /** Declared beside the served `PATCH`, and never sent. */
   const UNSENT = '\n[host facts] unsent_mutating_ops=1 [PUT /orders/:id (sibling_2xx=alice)]'
@@ -297,7 +297,7 @@ describe('(c) finish facts name every unproved served write', () => {
     assert.doesNotMatch(held.text, /unproved_served_claims/, 'the turn has already named them')
     assert.ok(!h.root.hostFacts().includes('PATCH /'), 'the per-turn footer keeps counts')
     judge('PATCH', '/orders/7', 'alice')
-    const LEFT = '(input_execution,header_contract)'
+    const LEFT = '(input_execution,header_contract) untested=anonymous'
     assert.equal(linesOf(h.root), claimsOf(`PATCH /orders/:id ${LEFT}`, `POST /notes ${ALL}`, READ))
     settle('PATCH', '/orders/7', 'alice')
     assert.equal(linesOf(h.root), claimsOf(`POST /notes ${ALL}`, READ))

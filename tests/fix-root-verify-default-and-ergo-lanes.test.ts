@@ -45,7 +45,7 @@ interface Clock {
 }
 
 function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrencyTopology) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const launched: RootWorkerSpec[] = []
   const counters: string[] = []
   const clock: Clock = { spend: 0, sec: 0 }

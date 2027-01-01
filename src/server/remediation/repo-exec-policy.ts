@@ -14,6 +14,7 @@ import { existsSync, lstatSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { isSecretWorkspacePath } from '../core/fs/secret-workspace-path.ts'
 import { REPO_EXEC_BUDGETS } from '../core/budgets/run-safety-budgets-repo-exec.ts'
+import { assertNever } from '../run-status.ts'
 import { resolveDoodMountArg } from '../runtime/sandbox/worker-backend.ts'
 import { readRegularFileNoFollow } from './patch-workflow-git.ts'
 
@@ -151,16 +152,23 @@ export function stageLockfilesOnly(
     if (rel.includes('/') || isSecretWorkspacePath(rel)) {
       throw new Error(`repoExec Phase 1 refused to stage non-root or sensitive path "${rel}".`)
     }
-    const full = join(repoDir, rel)
-    if (!existsSync(full)) {
-      if (rel === toolchain.lockfile)
-        throw new Error(`repoExec Phase 1 lockfile "${rel}" is missing.`)
-      continue
+    const read = readRegularFileNoFollow(join(repoDir, rel))
+    if (!read.ok) {
+      switch (read.error) {
+        case 'absent':
+          if (rel === toolchain.lockfile)
+            throw new Error(`repoExec Phase 1 lockfile "${rel}" is missing.`)
+          continue
+        case 'not_regular':
+          throw new Error(`repoExec Phase 1 refused non-regular file "${rel}".`)
+        case 'unreadable':
+          throw new Error(`repoExec Phase 1 could not read "${rel}".`)
+        default:
+          return assertNever(read.error, 'Unhandled RepoReadFailure in repoExec Phase 1')
+      }
     }
-    const content = readRegularFileNoFollow(full)
-    if (content === null) throw new Error(`repoExec Phase 1 refused non-regular file "${rel}".`)
-    writeFileSync(join(stagingDir, rel), content, { mode: 0o644 })
-    staged.push({ path: rel, content })
+    writeFileSync(join(stagingDir, rel), read.value, { mode: 0o644 })
+    staged.push({ path: rel, content: read.value })
   }
   return staged
 }

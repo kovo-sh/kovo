@@ -96,7 +96,7 @@ function soloRoot(t: TestContext) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 1 } },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
@@ -225,7 +225,7 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     s.send('GET /notes', 200)
     s.adapter.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/notes' }])
     assert.deepEqual(s.turn().slice(0, 2), [
-      '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract)]',
+      '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) untested=anonymous]',
       '[host facts] unsent_mutating_ops=1 [POST /notes (sibling_2xx=mia)]',
     ])
   })

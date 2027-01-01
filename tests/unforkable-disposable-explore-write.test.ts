@@ -460,6 +460,14 @@ describe('sharedReconStateChangeRefusal admits disposable local-lab explore writ
 })
 
 describe('isPrivilegeOrCredentialPath', () => {
+  it('a malformed % never re-admits an encoded privilege route the lab refused', () => {
+    const post = (path: string) => exploreWrite('POST', path, NOT_DISPOSABLE_TARGET, '{"memo":"x"}')
+    assert.equal(post('/api/caf%C3%A9/billing').approved, true)
+    assert.equal(post('/api/%61dmin/billing').approved, false)
+    assert.equal(post('/api/%61dmin/billing/%zz').approved, false)
+    assert.equal(post('/api/%61dmin/%zz').approved, false)
+  })
+
   it('flags privilege / credential subjects at word boundaries and worker globs', () => {
     for (const path of [
       '/api/admin/users',
