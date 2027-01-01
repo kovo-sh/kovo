@@ -14,7 +14,7 @@
  *      `preEnqueueStanding`) is `passed`, and by ordinary nodes alone (`no_passing_receipt`);
  *   4. every failure of its last gate log is attributable (`no_gate_log`, `unattributable_phase`,
  *      `unattributable_failure`, `unattributable_test`, `no_failing_test`): no failure line names no test file
- *      (merge-batch-flake-attribution `unnamedGateFailures`) and each failing test either
+ *      (gate-failure-naming.mts `readGateFailures`) and each failing test either
  *        - `base_red`: merge-batch classed it red on the base re-run (absent from the ticket's failure record's
  *          `failedTests`, which excludes base-red tests, for the same gate log),
  *        - `base_flaky`: the base re-run of that gate ledgered it FLAKY (a `flaky_test` row of that gate log), or
@@ -73,11 +73,11 @@ import {
   memberDiff,
   nonTestGatePhases,
   testReachIn,
-  unnamedGateFailures,
 } from './merge-batch-flake-attribution.mts'
 import { type PostMergeReview, landedReviewSettings } from './merge-batch-finish.mts'
 import { announceMainLanding, fastForward } from './merge-batch-landing.mts'
-import { MAIN_RED_UNKNOWN, failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
+import { readGateFailures } from './gate-failure-naming.mts'
+import { MAIN_RED_UNKNOWN } from './merge-batch-main-red.mts'
 import {
   type LandOutcome,
   LANDING_GIT_TIMEOUT_MS,
@@ -173,11 +173,11 @@ function attributeGate(env: ForceLandEnv, t: ForceLandTicket, baseSha: string): 
   if (log === null && !infra)
     return refused('no_gate_log', `failed gate log ${logPath ?? '-'} unreadable`)
   const text = log ?? ''
-  const failing = failingTestFilesFromGateLog(text) // what the failure record's `failedTests` was read with
+  // `named` is what the failure record's `failedTests` was read with.
+  const { named: failing, unattributed } = readGateFailures(text, 'log')
   const phases = nonTestGatePhases(text)
-  const unnamed = unnamedGateFailures(text) // a STALE entry / runner `FAIL:` no failing test accounts for
   if (!failing.length) {
-    const failPhase = phases.find(p => p.startsWith('FAIL ')) ?? unnamed[0]
+    const failPhase = phases.find(p => p.startsWith('FAIL ')) ?? unattributed[0]
     if (infra && !failPhase)
       return { kind: 'eligible', ticket: t, attribution: [{ test: '-', kind: 'no_verdict' }] }
     return refused(
@@ -186,7 +186,7 @@ function attributeGate(env: ForceLandEnv, t: ForceLandTicket, baseSha: string): 
     )
   }
   if (phases.length) return refused('unattributable_phase', phases.join(' | '))
-  if (unnamed.length) return refused('unattributable_failure', unnamed.join(' | '))
+  if (unattributed.length) return refused('unattributable_failure', unattributed.join(' | '))
   const f = t.failure
   const branchCaused =
     f && f.logPath === logPath && Array.isArray(f.failedTests)

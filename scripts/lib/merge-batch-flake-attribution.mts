@@ -14,7 +14,7 @@
  *   - attributeTests(): the per-test verdict above (force-land reads it beside its base re-run facts).
  *   - attributeGateFailure(): a whole failed gate log: `attributed` only when the log names >= 1 failing test file,
  *     every failed gate phase is the fast-test phase itself (`FAILED_PHASES=`, merge-gate-phases.mts), no failure
- *     line names no test file (`unnamedGateFailures`: a STALE quarantine entry, a runner-level `FAIL:`, a fast run whose
+ *     line names no test file (gate-failure-naming.mts `readGateFailures`: a STALE quarantine entry, a runner-level `FAIL:`, a fast run whose
  *     summary counts more failed files than that run names) and EVERY failing test is `flaky_unreachable`; merge-batch then
  *     lands the batch (`FLAKY_UNREACHABLE` line per test).
  *     The log must also prove the selected test set was fully covered (`gateCoverageGap`): a FAIL verdict over a
@@ -31,13 +31,9 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { closureReach, type ReachAnswer, type TestReach } from './merge-batch-blame.mts'
-import {
-  failingCasesFromGateLog,
-  failingTestFilesFromGateLog,
-  openFlakyTests,
-} from './merge-batch-main-red.mts'
+import { failingCasesFromGateLog, openFlakyTests } from './merge-batch-main-red.mts'
 import { git } from './merge-batch-git.mts'
-import { GATE_SUMMARY_RE, gateFailFile } from './merge-train-red-lock.mts'
+import { readGateFailures } from './gate-failure-naming.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
@@ -217,37 +213,6 @@ export function nonTestGatePhases(log: string): string[] {
     .map(p => `${p.status} ${p.label}`)
 }
 
-/** Start of one fast run's output: a shard section's header, or a run's own start banner (always at line start). */
-const FAST_RUN_SPLIT_RE =
-  /^(?===== shard \S+ @ \S+ \(exit |Scoped fast-test run: |Discovered \d+ test files )/m
-
-/** run-fast-tests failures that name no test file: a stale quarantine entry (`  STALE <entry>`) and a runner-level
- *  verdict (`FAIL: benchmarks/results/ drift ...`, `FAIL: pool shard error(s):`, `FAIL: fast-test validation ...`). */
-const STALE_ENTRY_RE = /^ {2}STALE (.+)$/gm
-const RUNNER_FAIL_RE = /^FAIL: (.+)$/gm
-
-/**
- * Failures of a gate log no named failing test file accounts for: each STALE quarantine entry and runner-level
- * `FAIL:` line, and each fast run whose summary counts more failed files than that run names. Each one fails the
- * fast-test phase on its own, so a gate with any is never attributed to its failing test files. Counted per run: a
- * sharded log also holds cross-host retries, so one file can fail, and be counted, in several runs. Pure.
- */
-export function unnamedGateFailures(log: string): string[] {
-  const out = [
-    ...[...log.matchAll(STALE_ENTRY_RE)].map(m => `STALE ${m[1].trim()}`),
-    ...[...log.matchAll(RUNNER_FAIL_RE)].map(m => `FAIL: ${m[1].trim()}`),
-  ]
-  for (const run of log.split(FAST_RUN_SPLIT_RE)) {
-    const lines = run.split('\n')
-    // Every file a FAIL line names, one a cross-host retry cleared included: this run's summary counts it too.
-    const named = new Set(lines.flatMap(l => gateFailFile(l) ?? [])).size
-    const counted = lines.reduce((n, l) => n + Number(GATE_SUMMARY_RE.exec(l)?.[1] ?? 0), 0)
-    if (counted > named)
-      out.push(`fast-test summaries count ${counted} failed file(s), ${named} named`)
-  }
-  return out
-}
-
 /** Section header of a shard (sharded-gate-run.mts) or of a failed one's retry (sharded-gate-cross-host-retry.mts):
  *  `==== shard <spec> @ <node> (exit <rc>[, cancelled | , cross-host retry of <node>])`. */
 const SHARD_SECTION_RE =
@@ -348,13 +313,12 @@ function openFlakyFailure(
   log: string,
   io: Pick<FlakeAttributionIo, 'openFlakyTests' | 'isKernelTest'>,
 ): Keep | { readonly kind: 'open_flaky'; readonly files: readonly string[] } {
-  const files = failingTestFilesFromGateLog(log)
+  const { named: files, unattributed } = readGateFailures(log, 'log')
   if (!files.length) return { kind: 'keep', reason: 'the gate log names no failing test file' }
   const phases = nonTestGatePhases(log)
   if (phases.length) return { kind: 'keep', reason: `failed gate phase(s) ${phases.join(' | ')}` }
-  const unnamed = unnamedGateFailures(log)
-  if (unnamed.length)
-    return { kind: 'keep', reason: `failure(s) no test file names: ${unnamed.join(' | ')}` }
+  if (unattributed.length)
+    return { kind: 'keep', reason: `failure(s) no test file names: ${unattributed.join(' | ')}` }
   const gap = gateCoverageGap(log)
   if (gap) return { kind: 'keep', reason: `incomplete gate coverage: ${gap}` }
   try {

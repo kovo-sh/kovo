@@ -18,6 +18,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { gateTimeoutFiles, isGateTimingLine } from './kovo-dispatch-unrelated-flake.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
+import { readGateFailures } from './gate-failure-naming.mts'
 import { gateFailFile } from './merge-train-red-lock.mts'
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
@@ -49,12 +50,13 @@ function deterministicGateFailures(log: string): string[] {
 
 /**
  * A failed gate log whose failure is timing evidence only: >= 1 failing test file and none failed deterministically
- * (every failing file failed in a shard with `isGateTimingLine` evidence). Its speculative-train caller
+ * (every failing file failed in a shard with `isGateTimingLine` evidence, and every failure names a file). Its speculative-train caller
  * (merge-train-speculative.mts `SPECULATIVE_KEEP`) keeps a candidate stacked on such a head across its re-gate. Pure.
  */
 export function timingOnlyGateLog(log: string): boolean {
   const failing = shardRuns(log).some(lines => lines.some(l => gateFailFile(l) !== null))
-  return failing && deterministicGateFailures(log).length === 0
+  if (!failing || readGateFailures(log, 'log').unattributed.length > 0) return false
+  return deterministicGateFailures(log).length === 0
 }
 
 /** The pre-enqueue failure fields the timing classifier reads (pre-enqueue-check.mts `PreEnqueueFailure`). */
