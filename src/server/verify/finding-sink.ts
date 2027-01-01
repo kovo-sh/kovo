@@ -28,6 +28,7 @@ import {
   type MutationIdentity,
 } from '../core/dedup/finding-fingerprint.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
+import { projectRedactedPath, projectRedactedText } from '../core/redact/redact-path-projection.ts'
 import { canonicalMethod } from '../core/http/method-semantics.ts'
 import {
   mintOperationKey,
@@ -301,7 +302,8 @@ function resolveFindingAttribution(
   readonly operationKey: CanonicalOperationKey
   readonly opId: string
 } {
-  const resolved = resolveFindingEndpoint(deps.storage, deps.run, outcome)
+  const path = projectRedactedPath(outcome.path, deps.secrets)
+  const resolved = resolveFindingEndpoint(deps.storage, deps.run, { ...outcome, path })
   const opId = resolveConfirmedOpId({ opId: outcome.opId, endpoint: outcome.path })
   // Multiplexed transports (one `/graphql`, one page receiving several Server Actions) key on the opId so distinct
   // confirmed operations never collapse or supersede each other's leads; REST keeps the legacy `METHOD path` key.
@@ -309,7 +311,7 @@ function resolveFindingAttribution(
     method: resolved.method,
     endpoint: withOperationSuffix(resolved.pathTemplate, opId),
   })
-  const endpoint = redact(resolved.pathTemplate, deps.secrets)
+  const endpoint = projectRedactedPath(resolved.pathTemplate, deps.secrets)
   const dispatch = redact(outcome.dispatch, deps.secrets)
   const { cwe, category } = outcome.finding
   const fingerprintHash = confirmedFindingFingerprint({
@@ -327,7 +329,7 @@ function resolveFindingAttribution(
   )
   const attribution: FindingAttribution = {
     endpointId: resolved.endpointId,
-    endpoint: dispatch === '' ? endpoint : `${endpoint}?${dispatch}`,
+    endpoint: dispatch === '' ? endpoint : projectRedactedPath(`${endpoint}?${dispatch}`),
     method: resolved.method,
     fingerprintHash,
     ...(codeLocations.length > 0 ? { codeLocations } : {}),
@@ -346,7 +348,9 @@ function normalizeSecondaryEndpoints(
   return (anchors ?? []).map(a => ({
     origin: normalizeOrigin(a.origin),
     method: canonicalMethod(a.method),
-    endpoint: redact(normalizeEndpointTemplate(a.endpoint, { preserveCase: true }), secrets),
+    endpoint: normalizeEndpointTemplate(projectRedactedPath(a.endpoint, secrets), {
+      preserveCase: true,
+    }),
     role: a.role,
     exchangeId: a.exchangeId,
   }))
@@ -478,7 +482,7 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       status: 'reported',
       summary: finding.title,
       linkedFindingId: persistedId,
-      route: `${canonicalMethod(outcome.method)} ${outcome.path.split('?', 1)[0]}`,
+      route: `${canonicalMethod(outcome.method)} ${projectRedactedPath(outcome.path.split('?', 1)[0]!, secrets)}`,
       exchangeIds: [...(finding.exchangeIds ?? [])],
     })
     observers.onConfirmedOperation(
@@ -542,6 +546,8 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
     const secondaryEndpoints = normalizeSecondaryEndpoints(producedSecondary, secrets)
     const finding: Finding & FindingAttribution = {
       ...copy,
+      title: projectRedactedText(copy.title, secrets),
+      reason: projectRedactedText(copy.reason, secrets),
       ...(secondaryEndpoints.length > 0 ? { secondaryEndpoints } : {}),
       id: findingId,
       origin: outcome.origin,

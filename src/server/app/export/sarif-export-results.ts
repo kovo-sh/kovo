@@ -8,6 +8,7 @@ import type { SecurityPolicyDisclaimer } from '../../../domain.ts'
 import { normalizeFindingSeverity } from '../../../findings-view.ts'
 import type { ProjectedFindingItem } from '../../../findings-view.ts'
 import { computeFindingFingerprint } from '../../core/dedup/finding-fingerprint.ts'
+import { projectRedactedPath, projectRedactedText } from '../../core/redact/redact-path-projection.ts'
 import type { PortableCompositeReceiptRecord } from '../../receipt-export.ts'
 import { redact, redactForExport } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -69,7 +70,7 @@ function ensureFindingRule(
     name: ruleMeta.name,
     shortDescription: { text: redactForExport(ruleMeta.name, secrets) },
     fullDescription: {
-      text: redact(
+      text: projectRedactedText(
         finding.impact ||
           finding.reason ||
           `Security vulnerability classified under ${ruleMeta.id}.`,
@@ -151,7 +152,7 @@ function buildSecondaryEndpoints(
     .map(a => ({
       origin: redact(a.origin, ctx.secrets),
       method: a.method.toUpperCase(),
-      endpoint: redact(a.endpoint, ctx.secrets),
+      endpoint: projectRedactedPath(a.endpoint, ctx.secrets),
       role: a.role,
       exchangeId: a.exchangeId,
     }))
@@ -203,10 +204,7 @@ function buildFindingLocations(
   const logicalName = `${finding.origin}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`
   const logicalLoc = {
     name: redact(logicalName, secrets),
-    fullyQualifiedName: redact(
-      `${finding.origin}::${finding.category ?? ruleMeta.id}::${endpoint}`,
-      secrets,
-    ),
+    fullyQualifiedName: `${redact(`${finding.origin}::${finding.category ?? ruleMeta.id}`, secrets)}::${endpoint}`,
     kind: 'endpoint',
   }
   const logicalLocations = [logicalLoc, ...secondaryLogicalLocations(secondary)]
@@ -337,7 +335,7 @@ export function buildFindingSarifResult(
 
   const ruleIndex = ensureFindingRule(ctx, finding, ruleMeta, level, secScore, isStaticVerified)
 
-  const endpoint = finding.endpoint || '/'
+  const endpoint = projectRedactedPath(finding.endpoint || '/', secrets)
   const secondaryEndpoints = buildSecondaryEndpoints(ctx, finding)
   const locations = buildFindingLocations(finding, ruleMeta, endpoint, secrets, secondaryEndpoints)
 
@@ -378,7 +376,7 @@ export function buildFindingSarifResult(
   const approvedPatches = ctx.patchesByFinding.get(finding.id) ?? []
   const fixes = buildFindingFixes(approvedPatches, finding, secrets)
 
-  const messageText = redact(
+  const messageText = projectRedactedText(
     `[${verificationTier === 'static_verified' ? 'Static Advisory' : verificationTier === 'baseline_confirmed' ? 'Baseline Confirmed' : 'Runtime Confirmed'}] ${finding.title} (${finding.origin}): ${finding.reason}`,
     secrets,
   )
