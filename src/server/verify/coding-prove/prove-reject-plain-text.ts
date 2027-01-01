@@ -213,8 +213,8 @@ function sealedEffectHint(reach: Tier1Unreachable | null): PlainRejectHint {
   return {
     diagnosis:
       `The target answered this ${reach.operation} 2xx and nothing recorded refuses it to this user (missing premise: ` +
-      `${reach.missingPremise}). No Tier-1 wire-RBAC or scope claim accepts an unrefused 2xx ${reach.operation}, so ` +
-      'repeating this proof cannot confirm it. Its wire effect is already sealed for Tier-2 policy review, which reads ' +
+      `${reach.missingPremise}). No Tier-1 wire-RBAC or scope claim accepts an unrefused 2xx ${reach.operation}. ` +
+      'Its wire effect is already sealed for Tier-2 policy review, which reads ' +
       'the source to decide who may do this: move on to other unproved operations (including unproved sibling methods ' +
       'on this item path). A round that records such a refusal, or another oracle family, is still judged as usual.',
     exampleId: null,

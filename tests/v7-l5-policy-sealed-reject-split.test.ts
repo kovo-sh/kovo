@@ -145,7 +145,7 @@ describe('a sealed round is a policy_sealed disposition, not a kernel_open gap',
       assert.equal(r.disposition.kind, 'policy_sealed', fact.kind)
       assert.equal(r.disposition.scope.kind, 'claim')
       assert.equal(settlesOperation(r.disposition), false, 'other actors and owners stay owed')
-      assert.equal(r.header, 'REJECTED [policy_sealed] effect_policy_open intra_tenant_rbac r1')
+      assert.equal(r.header, 'SEALED [policy_sealed] effect_policy_open intra_tenant_rbac r1')
       assert.deepEqual(parseProveHeader(r.header), {
         kind: 'policy_sealed',
         reasonCode: 'effect_policy_open',
