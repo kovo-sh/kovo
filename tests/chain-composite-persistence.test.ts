@@ -262,7 +262,13 @@ describe('kernel-confirmed composite chains persist end to end as calibrated fin
     const { kernel, counters, findingOf } = await proveAndPersist(t, {
       ...{ decoy: 'denied', script, oracle: 'bfla' },
     })
-    const runway = { spendUsd: 0, budgetUsd: null, leftUsd: null, elapsedSec: 0, remainingSec: null }
+    const runway = {
+      spendUsd: 0,
+      budgetUsd: null,
+      leftUsd: null,
+      elapsedSec: 0,
+      remainingSec: null,
+    }
     const observed = createConfirmedEscalation({
       bump: name => counters.push(name),
       roleDenials: () => [],

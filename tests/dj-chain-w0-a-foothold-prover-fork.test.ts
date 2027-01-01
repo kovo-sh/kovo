@@ -47,7 +47,7 @@ const ORACLE = 'cross_tenant_read'
 const SEALED_COUNTER = 'coding_prove.policy_sealed_escalation_attached'
 
 describe('a policy-sealed foothold', () => {
-  it('hands on pointers under its round id, and a later proof still confirms beside it', async () => {
+  it('TP twin: hands on pointers under its round id, and a later proof still confirms beside it', async () => {
     const lab = await openAuthzLab({ guard: 'raw_path', tenants: TWO_WORKSPACES })
     const board = new SwarmBoard()
     try {
@@ -60,7 +60,10 @@ describe('a policy-sealed foothold', () => {
       assert.equal(facts.kind, 'policy_sealed')
       assert.equal(facts.roundId, 'w1:p1')
       assert.deepEqual(facts.footholdRoundIds, [])
-      assert.ok(facts.bindingLeafPaths.some(p => /^[^#]+#\/id$/.test(p)), 'the served report id')
+      assert.ok(
+        facts.bindingLeafPaths.some(p => /^[^#]+#\/id$/.test(p)),
+        'the served report id',
+      )
       for (const path of facts.bindingLeafPaths)
         assert.doesNotMatch(path.slice(path.indexOf('#')), UUID, 'paths only, never a value')
       assert.equal(sealed.escalation, undefined, 'the block of a confirmation is another one')
@@ -70,7 +73,10 @@ describe('a policy-sealed foothold', () => {
 
       board.leads.observeProof('w1', ['p1'], sealed)
       const line = formatPolicySealedFootholdsLine(board.leads.sealedFootholds)
-      assert.match(line ?? '', /^policy_sealed_footholds=1 \[w1:p1 GET \/api\/\S+ \(leaves=\S*\/id\S*\)\]$/)
+      assert.match(
+        line ?? '',
+        /^policy_sealed_footholds=1 \[w1:p1 GET \/api\/\S+ \(leaves=\S*\/id\S*\)\]$/,
+      )
       assert.equal(board.confirmedCount, 0, 'a foothold is no confirmation')
       assert.equal(board.head, 0, 'and no board event')
 
@@ -118,7 +124,13 @@ describe('a policy-sealed foothold', () => {
     const open: ProofScriptOutcome = {
       ...{ confirmed: false, oracle: ORACLE, round: 1, reasonCode: 'effect_policy_open' },
     }
-    const runway = { spendUsd: 0, budgetUsd: null, leftUsd: null, elapsedSec: 0, remainingSec: null }
+    const runway = {
+      spendUsd: 0,
+      budgetUsd: null,
+      leftUsd: null,
+      elapsedSec: 0,
+      remainingSec: null,
+    }
     const port = createConfirmedEscalation({
       bump: name => assert.fail(name),
       roleDenials: () => [],
@@ -263,7 +275,10 @@ describe('a prover forked from a prover', () => {
     const marks = r.of('w3')[0]!.messages.flatMap(m => forkedWorkerIn(m.content ?? '') ?? [])
     assert.deepEqual(marks, ['w2', 'w3'])
 
-    assert.deepEqual(r.proofs.map(p => p.roundId), ['w1:p1'])
+    assert.deepEqual(
+      r.proofs.map(p => p.roundId),
+      ['w1:p1'],
+    )
     const root = r.rootText()
     assert.match(root, /^spawned w2 .* forked_from=w1 existing_forks=none; /m)
     assert.match(root, /refused: fork_from: 'w9' is no Source Auditor or prover .* fork from: w1$/m)
@@ -274,12 +289,7 @@ describe('a prover forked from a prover', () => {
 
   it('a lead a prover posted opens a fresh prover: only its name forks one', async () => {
     const r = await scan({
-      coordinator: [
-        () => act(spawn({})),
-        waiting,
-        () => act(spawn({ lead: 2 })),
-        waiting,
-      ],
+      coordinator: [() => act(spawn({})), waiting, () => act(spawn({ lead: 2 })), waiting],
       w1: [() => act(bash("kovo-board lead src --route 'GET /api/items/:id' no owner check"))],
     })
     const [first] = r.of('w2')

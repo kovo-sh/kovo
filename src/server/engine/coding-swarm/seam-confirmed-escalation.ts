@@ -137,9 +137,7 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
   }
 
   const leafPathsOf = (exchangeIds: readonly string[]): string[] =>
-    exchangeIds.flatMap(id =>
-      bindingLeafPointersOf(deps.responseBodyOf(id)).map(p => `${id}#${p}`),
-    )
+    exchangeIds.flatMap(id => bindingLeafPointersOf(deps.responseBodyOf(id)).map(p => `${id}#${p}`))
 
   /** A sealed proof's outcome with its facts; any other unconfirmed one as it came. */
   const withSealedFacts = (

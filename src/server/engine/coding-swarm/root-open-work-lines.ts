@@ -39,7 +39,7 @@ const leafShapeOf = (path: string): string =>
   path
     .slice(path.indexOf('#') + 1)
     .split('/')
-    .map(token => (/^\d+$/.test(token) ? '*' : token))
+    .map(token => (String(Number.parseInt(token, 10)) === token ? '*' : token))
     .join('/')
 
 /** `policy_sealed_footholds=N [<round> <operation> (mutation=<names> leaves=<pointers>); ...]`, every row (`null`: none). */
