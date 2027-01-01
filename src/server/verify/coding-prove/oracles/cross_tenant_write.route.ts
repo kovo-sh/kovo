@@ -73,8 +73,12 @@ await kovo.users.anon.fetch(item)`,
   sealedAs: 'tenancy_canary',
 }
 
-/** The round names the probe body leaf that carries the other tenant's foreign key. */
-const namesForeignKey = (f: SealedRoundFacts): boolean => f.paramNames.has('fkLeafPath')
+/**
+ * The round claims a foreign-key write: it names the probe body leaf carrying the other tenant's id, or declares the
+ * `secondary_fk` witness and leaves that leaf for the settlement to derive (`planSecondaryFkSettlement`).
+ */
+const namesForeignKey = (f: SealedRoundFacts): boolean =>
+  f.paramNames.has('fkLeafPath') || f.witnesses.has('secondary_fk')
 
 /** The probe's own operation is judged: a foreign or equal-rank owner acted, and the round claims no egress. */
 const claimsOperation = (f: SealedRoundFacts): boolean =>
@@ -82,8 +86,8 @@ const claimsOperation = (f: SealedRoundFacts): boolean =>
 
 /**
  * Universal `kovo-run --prove` candidate (auto): a state-changing probe (a `DELETE` settles in mode `delete`) in a round
- * with a foreign-tenant actor or an equal-rank same-tenant object owner, or one naming its `fkLeafPath`. A round whose
- * mints name a non-AuthZ claim alone is never one.
+ * with a foreign-tenant actor or an equal-rank same-tenant object owner, or one claiming a foreign-key write
+ * ({@link namesForeignKey}). A round whose mints name a non-AuthZ claim alone is never one.
  */
 export const canSettle: RouteCanSettle = f =>
   (claimsOperation(f) || namesForeignKey(f)) &&
