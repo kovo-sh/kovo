@@ -160,12 +160,17 @@ test('an answer that cannot be read is an error, never an empty list', async t =
     [() => 'I found nothing.', /0 json blocks/],
     [s => good(s) + good(s), /2 json blocks/],
     [s => good(s).replace('[]', '['), /no JSON/],
-    [s => good(s).replace('"findings": []', '"findings": null'), /another shape/],
-    [s => good(s).replace('"findings": []', '"found": []'), /another shape/],
-    [() => good('prove-review-other'), /is for prove-review-other/],
-    [s => answerText(s, [regression(proof, { severity: 'high' as 'P0' })]), /another shape/],
-    [s => answerText(s, [{ ...regression(proof), kind: 'bug' }]), /another shape/],
-    [s => answerText(s, [oldGap(proof, { lostFinding: undefined })]), /another shape/],
+    [s => good(s).replace('"findings": []', '"findings": null'), /findings is no list/],
+    [
+      s => good(s).replace('"findings": []', '"found": []'),
+      /findings is missing, found is not asked for/,
+    ],
+    [() => good('prove-review-other'), /is for "prove-review-other"/],
+    [s => answerText(s, [regression(proof, { severity: 'high' as 'P0' })]), /severity is "high"/],
+    [s => answerText(s, [{ ...regression(proof), kind: 'bug' }]), /kind is "bug"/],
+    [s => answerText(s, [regression(proof, { line: 0 })]), /line is no line number/],
+    [s => answerText(s, [regression(proof, { input: ' ' })]), /input is no text/],
+    [s => answerText(s, [oldGap(proof, { lostFinding: undefined })]), /lostFinding is missing/],
   ]
   for (const [answer, why] of answers) {
     const { result } = await f.run({ answer, runTests: never })
@@ -214,6 +219,13 @@ test('no job for a range without production code; a range that is none is an err
   const docs = await f.run({ base: 'change', head: 'docs', review })
   assert.equal(docs.result.kind, 'clean')
   assert.deepEqual([docs.result.reviewed, docs.result.dropped], [false, 0])
+  f.git('checkout', '-q', '-b', 'workflow', 'docs')
+  f.commit({ '.github/workflows/release.yml': 'name: release\n' })
+  f.git('checkout', '-q', 'main')
+  const asked: RunReview = () => Promise.reject(new Error('the job was asked'))
+  const workflow = await f.run({ base: 'docs', head: 'workflow', review: asked })
+  assert.equal(workflow.result.kind, 'error')
+  assert.equal(workflow.result.message, 'the job was asked')
   f.git('merge', '-q', '--no-edit', 'change')
   for (const [base, head, why] of [
     ['main', 'change', /main already holds change/],

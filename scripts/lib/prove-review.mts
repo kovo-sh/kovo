@@ -27,9 +27,17 @@ import { proofPrefix } from './prove-review-brief.mts'
 import type { JobBranch, RunReview } from './prove-review-job.mts'
 
 const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
-const { changedProdFiles } = (await import(
+const { isProdFile } = (await import(
   pathToFileURL(join(SCRIPTS_DIR, 'opus-diff-review.mjs')).href
-)) as { changedProdFiles(cwd: string, base: string, head: string): string[] }
+)) as { isProdFile(path: string): boolean }
+
+/** A workflow publishes releases and decides what is tested, so it is reviewed as code. */
+const WORKFLOW = /^\.github\/(?:workflows|actions)\/.+\.ya?ml$/
+function hasProdFile(root: string, base: string, head: string): boolean {
+  const args = ['diff', '--name-only', '--no-renames', '-z', base, head]
+  const changed = gateGitRead(root, args).split('\0').filter(Boolean)
+  return changed.some(path => isProdFile(path) || WORKFLOW.test(path))
+}
 
 /** Why a claim is not reported. `never_ran`: no test of that name ran at either commit, so nothing is known of it. */
 export type DropReason = 'never_ran' | 'not_shown' | 'no_lost_finding' | 'kernel_old_gap'
@@ -230,7 +238,7 @@ export async function proveReview(
   })
   try {
     const range = resolveRange(q)
-    if (changedProdFiles(root, range.base, range.head).length === 0)
+    if (!hasProdFile(root, range.base, range.head))
       return { kind: 'clean', reviewed: false, ...range, ...counted([]) }
     const stream = `prove-review-${range.head.slice(0, 8)}-${randomBytes(3).toString('hex')}`
     const { answer, branch } = await ports.review({ stream, ...range })
