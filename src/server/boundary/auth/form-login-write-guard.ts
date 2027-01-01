@@ -63,7 +63,8 @@
  * 2. After an identity provider that gave nothing the gate saw, the first write to the app is taken for the hand-off,
  *    whatever it is: one write per visit to the provider.
  * 3. After a page that hid its proof of the password where the gate reads none (a path, a field's name, a cookie of its
- *    script, a read) in or before a write that only names the account: one write that names the account too, or carries a value that write gave.
+ *    script, a read) in or before a write that only names the account: one write that names the account too, or
+ *    carries a value that write gave.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
