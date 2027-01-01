@@ -20,7 +20,10 @@ import {
   createStreamingTier2Coordinator,
   TIER2_STREAM_FAULT_EVENT,
 } from '../src/server/orchestration/streaming-tier2-coordinator.ts'
-import { crossPrincipalStoredExecutionOf } from '../src/server/verify/leads/stored-sink-outranked-writer.ts'
+import {
+  crossPrincipalStoredExecutionOf,
+  isCrossPrincipalStoredExecution,
+} from '../src/server/verify/leads/stored-sink-outranked-writer.ts'
 import {
   acquittedReviewIn,
   sealedAcquittalKeyOf,
@@ -61,28 +64,54 @@ async function roundOf(shape: RoundShape): Promise<Capsule> {
 }
 const admitted = (s: Capsule) => select(s).leads.map(l => [l.admitClass, l.reasonCode])
 
-/** The upload round with its write sent without any credential, under the handle a round may record for such a sender. */
-async function anonymousUpload(handle: 'anonymous' | null): Promise<Capsule> {
+type LedgerFact = Awaited<ReturnType<typeof settledRound>>['request']['ledger'][number]
+type Writer = 'low' | 'privileged' | 'undeclared' | 'anon'
+
+/** A hop the broker attests carried no credential, under the handle a round may record for such a sender. */
+function bare(f: LedgerFact, handle: 'anonymous' | null): LedgerFact {
+  assert.ok(f.wireAuthCustody?.kind === 'projected')
+  const custody = {
+    ...f.wireAuthCustody.custody,
+    wireCredentialAtoms: [],
+    hostPersonaBinding: { kind: 'unbound' as const },
+  }
+  return {
+    ...f,
+    actorPersona: handle,
+    wireAuthCustody: { kind: 'projected' as const, custody },
+  }
+}
+
+/** The upload round sealed over an edited ledger, which is what the kernel replays. */
+async function resealedUpload(
+  writer: Writer,
+  edit: (f: LedgerFact, hop: 'write' | 'probe' | 'twin' | 'other') => LedgerFact,
+): Promise<Capsule> {
   const { request } = await settledRound(UPLOAD)
   assert.ok(request.family === 'browser_exec' && request.delivery === 'authorized_stored_write')
-  const { sinkCustody, write } = request
-  const ledger = request.ledger.map(f => {
-    if (f.exchangeId !== write) return f
-    assert.ok(f.wireAuthCustody?.kind === 'projected')
-    const custody = {
-      ...f.wireAuthCustody.custody,
-      wireCredentialAtoms: [],
-      hostPersonaBinding: { kind: 'unbound' as const },
-    }
-    return {
-      ...f,
-      actorPersona: handle,
-      wireAuthCustody: { kind: 'projected' as const, custody },
-    }
-  })
-  const execution = { kind: 'stored', writer: 'anon' } as const
+  const { sinkCustody, write, probe, controlTwin } = request
+  const hops = new Map([
+    [write, 'write'],
+    [probe, 'probe'],
+    [controlTwin, 'twin'],
+  ] as const)
+  const ledger = request.ledger.map(f => edit(f, hops.get(f.exchangeId) ?? 'other'))
+  const execution = { kind: 'stored', writer } as const
   return sealed({ ...request, sinkCustody: { ...sinkCustody, execution }, ledger }, UPLOAD)
 }
+
+/** The upload round with its write sent without any credential. */
+const anonymousUpload = (handle: 'anonymous' | null): Promise<Capsule> =>
+  resealedUpload('anon', (f, hop) => (hop === 'write' ? bare(f, handle) : f))
+
+/** The upload round whose pages a visitor without credentials opened, recorded under no persona. */
+const visitedByNobody = (
+  writer: Writer,
+  edit: Parameters<typeof resealedUpload>[1] = f => f,
+): Promise<Capsule> =>
+  resealedUpload(writer, (f, hop) =>
+    edit(hop === 'probe' || hop === 'twin' ? bare(f, null) : f, hop),
+  )
 
 describe('admission: a script whose silent twin is another page', () => {
   test('TP: a low writer, a peer and an undeclared writer each open one lead', async () => {
@@ -107,6 +136,69 @@ describe('admission: a script whose silent twin is another page', () => {
     }
     const visited = await roundOf({ ...UPLOAD, openedBy: 'anonymous' })
     assert.deepEqual(admitted(visited), [['structural_block', PAGE_ALONE]])
+  })
+
+  test('TP: a low writer seen by a credential-free visitor recorded under no persona opens one', async () => {
+    const s = await visitedByNobody('low')
+    const { causal } = s
+    assert.ok(causal?.family === 'browser_exec' && causal.delivery === 'authorized_stored_write')
+    const view = s.facts.find(f => f.exchangeId === causal.probe)
+    assert.ok(view?.wireAuthCustody?.kind === 'projected')
+    assert.deepEqual(view.wireAuthCustody.custody.wireCredentialAtoms, [])
+    assert.equal(s.failedStage, PAGE_ALONE)
+    assert.equal(isCrossPrincipalStoredExecution(s), true)
+    assert.deepEqual(crossPrincipalStoredExecutionOf(s), {
+      write: causal.write,
+      probe: causal.probe,
+      control: causal.controlTwin,
+    })
+    assert.deepEqual(admitted(s), [['structural_block', PAGE_ALONE]])
+  })
+
+  test('clean twin: that visitor opens none for any other writer, nor without its attestation', async () => {
+    const plane = (f: LedgerFact) => {
+      assert.ok(f.wireAuthCustody?.kind === 'projected')
+      return f.wireAuthCustody.custody
+    }
+    const signedIn = await resealedUpload('low', f => f)
+    const { causal } = signedIn
+    assert.ok(causal?.family === 'browser_exec')
+    const account = signedIn.facts.find(f => f.exchangeId === causal.probe)?.wireAuthCustody
+    assert.ok(account?.kind === 'projected' && account.custody.wireCredentialAtoms.length > 0)
+    const atoms = account.custody.wireCredentialAtoms
+    const cases: Readonly<Record<string, Capsule>> = {
+      privileged: await visitedByNobody('privileged'),
+      undeclared: await visitedByNobody('undeclared'),
+      anon: await visitedByNobody('anon', (f, hop) => (hop === 'write' ? bare(f, null) : f)),
+      'a low writer recorded under no persona': await visitedByNobody('low', (f, hop) =>
+        hop === 'write' ? { ...f, actorPersona: null } : f,
+      ),
+      'the view is bound to an account': await resealedUpload('low', (f, hop) =>
+        hop === 'probe' ? { ...f, actorPersona: null } : f,
+      ),
+      'the view carried a credential of no account': await visitedByNobody('low', (f, hop) =>
+        hop === 'probe'
+          ? {
+              ...f,
+              wireAuthCustody: {
+                kind: 'projected',
+                custody: { ...plane(f), wireCredentialAtoms: atoms },
+              },
+            }
+          : f,
+      ),
+      'the broker attests nothing of the view': await visitedByNobody('low', (f, hop) =>
+        hop === 'probe'
+          ? { ...f, wireAuthCustody: { kind: 'unprojected', reason: 'broker_unprojected' } }
+          : f,
+      ),
+      'the writer looked itself': await resealedUpload('low', f => ({
+        ...f,
+        actorPersona: 'writer',
+      })),
+    }
+    for (const [name, s] of Object.entries(cases))
+      assert.equal(isCrossPrincipalStoredExecution(s), false, name)
   })
 
   test('clean twin: a visitor is the audience of a privileged or undeclared writer', async () => {
