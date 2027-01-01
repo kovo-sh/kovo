@@ -132,8 +132,8 @@
  * The `protocol_state` row, split into one route row per sub-oracle, is gone: each new row pins its own digest.
  * The `provesCredentialCheck` declaration (a tenancy confirm never closes the skipped check) re-pinned jwt_oauth_bypass and
  * step_up_bypass, the rest of each spec byte-identical.
- * The stored example whose viewer reads the page in `kovo.setup` and renders it in the probe's `observe` (the host renders
- * the clean twin, so its `control` role is optional), and the note naming that read, re-pinned xss_stored.
+ * The stored example whose viewer reads the page in `kovo.setup` and opens it in the probe's `observe`, and the note
+ * naming that read, re-pinned xss_stored.
  * The create example on a path whose namespace has the two segments a sibling guard needs re-pinned missing_authentication.
  */
 import assert from 'node:assert/strict'
@@ -190,7 +190,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:browser_clickjacking', '3843f275e803fb7f'],
   ['route:browser_sso', 'c4e98674870920d4'],
   ['route:browser_cswsh', '266a485fad08bdf7'],
-  ['route:xss_stored', '3eba787834a9624d'],
+  ['route:xss_stored', '0e0dca519b08f93c'],
   ['route:economic_conservation', '33dd77d139b9a824'],
   ['v8_family:dual_tenant_abac', '15b8564698eb3854'],
   ['v8_family:temporal_revocation', '515850a051487161'],
@@ -198,7 +198,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '7874a51f7e02fb180882da148f86648a3e9c62986dd42b678d41a8984f94a8a2'
+const PRE_SPLIT_REGISTRY_SHA256 = '8ba20c887ef48d145880abfe3501fd1eae16e76c2b1b8f1a7559a1aca7ee2478'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

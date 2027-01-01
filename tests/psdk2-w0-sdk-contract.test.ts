@@ -97,7 +97,8 @@ const SCRIPTS: readonly TaughtScript[] = [
   },
   {
     ...route('xss_stored', 'attested_visit'),
-    ...{ vulnerable: EXECUTED, clean: 'binding_not_invoked' },
+    // The viewer's page opens in `observe`: on the clean build nothing runs there, so no page fills the probe slot.
+    ...{ vulnerable: EXECUTED, clean: 'browser_exec_missing_probe_navigation' },
   },
 ]
 

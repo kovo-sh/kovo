@@ -109,19 +109,21 @@ describe('browser_exec recipe names the executing attestation call', () => {
     assert.match(ex, /const n = kovo\.mint\('browserExecNonce'\)/)
     assert.ok(ex.includes(`"${KOVO_EXECUTION_ATTESTATION_BINDING}('" + n + "')"`), ex)
     assert.ok(ex.includes('await (await b.newPage()).goto('), ex)
-    const [setup, probe, write, observe, page] = [
+    const [setup, control, probe, write, observe, page] = [
       ex.indexOf('await kovo.setup(() => b.fetch(url))'),
+      ex.indexOf('await kovo.control(() => b.fetch(url))'),
       ex.indexOf('await kovo.probe('),
       ex.indexOf('a.fetch(url, '),
       ex.indexOf('{ observe: '),
       ex.indexOf('b.newPage()'),
     ]
-    assert.ok(setup >= 0 && setup < probe, 'the viewer reads the clean page before the write')
+    assert.ok(setup >= 0 && setup < control, 'the viewer reads the clean page first')
+    assert.ok(control < probe, 'the control read comes before the write')
     assert.ok(probe < write && write < observe, 'the write is the probe thunk')
     assert.ok(observe < page, "the viewer's page opens in observe, never in the writer's arm")
     assert.ok(ex.indexOf('+ call +') > probe, 'only the probe block sends the payload')
     assert.equal(ex.match(/b\.newPage\(/g)?.length, 1, 'one page of the viewer')
-    assert.ok(!ex.includes('kovo.control('), 'the host renders the clean twin itself')
+    assert.equal(ex.match(/kovo\.control\(/g)?.length, 1, 'the one control is that plain read')
   })
 
   it('the route note covers execution, multi-view rendering, parse context and length ceilings', () => {
