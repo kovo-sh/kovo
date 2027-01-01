@@ -198,7 +198,7 @@ async function runScriptedWorker(
     },
     surface: { read: () => null },
   }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const ledger = createSwarmRunLedger()
   const scratchDir = join(mkdtempSync(join(tmpdir(), 'kovo-unified-run-')), 'w1')
   dirs.push(dirname(scratchDir))

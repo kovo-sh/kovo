@@ -277,16 +277,20 @@ function jwtRequest(t: BoundedTrace<JwtAuthWireFacts>): JwtOauthBypassCausalRequ
       invalidControl: id('invalid'),
     },
     control: { kind: 'anon_denied', ctrl: id('anon') },
-    effect:
-      effect.kind === 'private_leaf_read'
-        ? {
+    premises: [],
+    ...(effect.kind === 'private_leaf_read'
+      ? {
+          effect: {
             kind: 'baseline_private_leaf_read',
             baseline: id('baseline'),
             probe: id('probe'),
             withheld: [id('anon'), id('invalid')],
             otherWrites: [],
-          }
-        : {
+          },
+        }
+      : {
+          baseline: id('before'),
+          effect: {
             kind: 'typed_state_delta',
             create: id('create'),
             entityPath: [{ kind: 'key', key: 'id' }],
@@ -302,7 +306,7 @@ function jwtRequest(t: BoundedTrace<JwtAuthWireFacts>): JwtOauthBypassCausalRequ
             ],
             otherWrites: [],
           },
-    premises: [],
+        }),
   }
 }
 

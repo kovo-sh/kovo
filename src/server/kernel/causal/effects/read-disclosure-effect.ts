@@ -883,13 +883,37 @@ function shownValues(
 }
 
 /**
- * The create's request mentions `value` (target, body, or a header that is no credential or negotiation). The host's own
- * random secret names nobody: a digit run inside it is no account id.
+ * The request's own headers declare content (RFC 9110 / RFC 9112 / HTTP/2), whatever the record kept of it: framing
+ * headers, a non-identity content coding, a partial-upload range, a `multipart/*` media type, or an `Expect` header.
+ */
+const framesRequestBody = (arm: CustodyArm): boolean =>
+  Object.entries(arm.fact.requestHeaders).some(([k, v]) => {
+    const name = k.trim().toLowerCase()
+    const val = v.trim()
+    if (name === 'transfer-encoding') return true
+    if (name === 'content-length') return val !== '0'
+    if (name === 'content-range' || name === 'expect') return val !== ''
+    if (name === 'content-encoding')
+      return val.split(',').some(c => {
+        const coding = c.trim().toLowerCase()
+        return coding !== '' && coding !== 'identity'
+      })
+    if (name === 'content-type')
+      return (val.split(';', 1)[0] ?? '').trim().toLowerCase().startsWith('multipart/')
+    return false
+  })
+
+/**
+ * The create's request mentions `value` (target, decoded query pairs, body, or a header that is no credential or
+ * negotiation). The host's own random secret names nobody: a digit run inside it is no account id.
  */
 function createMentions(p: FactEvidenceProjection, e: SecretMintEffect, value: string): boolean {
   const { plant, mint } = e
-  const body = p.view.rawBodyText(plant.ref, 'request')
-  if ('kind' in body) return true
+  // No body sent reads as `''` and names nobody; one not shown whole, or only framed by its headers, may name anyone.
+  const body = sealedBodyText(p.view, plant.ref, 'request')
+  if (body === null || (body === '' && framesRequestBody(plant))) return true
+  const query = p.view.queryPairs(plant.ref)
+  if (!query.ok) return true
   const credentials = new Set(
     credentialHeaderEntries(plant.fact).map(([k]) => k.trim().toLowerCase()),
   )
@@ -902,8 +926,9 @@ function createMentions(p: FactEvidenceProjection, e: SecretMintEffect, value: s
     )
   })
   const [text = '', ...planes] = [
-    p.view.read(body),
+    body,
     plant.fact.pathAndQuery,
+    ...query.value.flat(),
     ...headers.map(([, v]) => v),
   ].map(t => t.replaceAll(mint.value, ' '))
   if (isDecimalIntKey(value))

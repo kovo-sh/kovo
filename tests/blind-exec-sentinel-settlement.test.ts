@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { blindExecChallengesOf } from '../src/server/verify/coding-prove/prove-blind-exec-mints.ts'
@@ -213,14 +214,11 @@ const ORIGIN = 'http://127.0.0.1:4170'
 const counters: string[] = []
 
 function hostCore(port: ProveHostCore['fsSentinels']): ProveHostCore {
-  return {
+  return testProveHostCore({
     runId: 'run-blind-exec-settlement',
     fsSentinels: port,
-    fsSentinelHolds: new Map(),
-    evidence: { kind: 'unbound' },
-    onCounter: (name: string) => counters.push(name),
-    planeCaptures: { kind: 'unavailable', reason: 'unit-test' },
-  } as unknown as ProveHostCore
+    onCounter: name => counters.push(name),
+  })
 }
 
 function roundState(): RoundState {

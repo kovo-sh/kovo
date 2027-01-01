@@ -199,7 +199,7 @@ test('escrow: an in-band rotated token heals the confirmed death via PersonaSess
 test('unrecoverable: a confirmed death posts ONE deduplicated [auth_degraded] host note', async () => {
   const runId = 'c46-degraded'
   const t = setup(runId)
-  const board = new SwarmBoard(() => undefined)
+  const board = new SwarmBoard()
   const counters = new Map<string, number>()
   const srt = { runId } as MinimalSwarmRuntime
   const notes = bindPersonaAuthNotes(

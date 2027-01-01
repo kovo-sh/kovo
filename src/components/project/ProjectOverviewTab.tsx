@@ -330,7 +330,7 @@ export function ProjectOverviewTab({ data, onSelectTab, onNewRun }: Props) {
             </span>
           )}
           <span className={githubPatStatus.configured ? 'text-fg-muted' : 'text-fg-subtle'}>
-            {githubPatStatus.configured ? formatGithubPatBadge(githubPatStatus) : 'GitHub not connected'}
+            {formatGithubPatBadge(githubPatStatus)}
           </span>
           {latestRun && latestRun.spentRequests > 0 && (
             <span>

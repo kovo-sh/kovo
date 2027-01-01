@@ -323,12 +323,13 @@ const distinctViewersOf = (
   })
 }
 
-type VisitSettlement =
+export type VisitSettlement =
   | { readonly kind: 'rendered'; readonly render: SweptRender }
   | { readonly kind: 'inconclusive'; readonly reason: RenderSweepInconclusive }
   | { readonly kind: 'halted'; readonly halt: Exclude<RenderSweepHalt, 'complete'> }
 
-async function visitSafely(
+/** One guarded render of `url` as `persona`, with the sweep's nonce armed: a request that is no read ends the visit. */
+export async function visitSafely(
   host: RenderSweepHost,
   persona: string,
   url: string,

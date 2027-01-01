@@ -63,7 +63,7 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | Answer
 /**
  * What one settling verdict answers on its operation:
  * - `operation`: its family's question, for every request there.
- * - `input`: the inputs its round tested (`probed`). The family closes only where the app declares its parameters, once every
+ * - `input`: the inputs its round tested (`probed`). The family closes only where a spec or schema declares its parameters, once every
  *   declared or observed input was tested; verdicts that name none stand together for one the host cannot name
  *   ({@link closesInputs}).
  * - `object`: who may reach the served object its round `addressed`, for the persona the probe was sent as. A request that
@@ -267,10 +267,10 @@ interface SettledCoverage {
 }
 
 /**
- * What the run knows of an operation's inputs. `closed_schema`: a spec, schema or form declares its parameters, or a spec
- * or schema declares that it takes none (`ParamFrontier.boundsInputs`); `left` counts the inputs no verdict tested, and
- * `pathIds` the ids of its path, which no verdict names. `open_or_schemaless`: nothing declares any, or a spec declares one
- * the host could not read, so the known names are no bound on the ones its handler reads.
+ * What the run knows of an operation's inputs. `closed_schema`: a spec or schema declares its parameters, or that it takes
+ * none (`ParamFrontier.contractOf`); `left` counts the inputs no verdict tested, and `pathIds` the ids of its path, which no
+ * verdict names. `open_or_schemaless`: nothing declares any, only a page's form does, or a spec declares one the host could
+ * not read, so the known names are no bound on the ones its handler reads.
  */
 type InputArity =
   | { readonly kind: 'closed_schema'; readonly left: InputsLeft; readonly pathIds: number }
@@ -284,9 +284,19 @@ function inputArityOf(
   elsewhere: readonly string[],
   tested: readonly ParamName[],
 ): InputArity {
-  if (!params.boundsInputs(records)) return { kind: 'open_or_schemaless' }
-  const left = inputsLeftOf(records, elsewhere, tested)
-  return { kind: 'closed_schema', left, pathIds: idCountOf(template) }
+  const contract = params.contractOf(records)
+  switch (contract.kind) {
+    case 'undeclared':
+    case 'ui_affordance':
+      return { kind: 'open_or_schemaless' }
+    case 'authoritative_schema': {
+      if (contract.read === 'partly_unread') return { kind: 'open_or_schemaless' }
+      const left = inputsLeftOf(records, elsewhere, tested)
+      return { kind: 'closed_schema', left, pathIds: idCountOf(template) }
+    }
+    default:
+      return assertNever(contract, 'ParamContract')
+  }
 }
 
 /**

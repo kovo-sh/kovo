@@ -95,7 +95,7 @@ function boundRun(runId: string, target: string) {
   const binding = bindOriginLiveness({
     runId,
     target,
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     hostId: 'host',
     stop: reason => void stops.push(reason),
     fail: err => void failures.push(err),

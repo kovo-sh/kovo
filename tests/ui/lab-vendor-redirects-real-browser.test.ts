@@ -13,7 +13,7 @@
  * by the CLI's real lab CA code) for the Emulate sidecar's front, and the proxy's DNS resolver for the real vendor's
  * public address: every name it is asked for is recorded, so a direct connection attempt to a vendor host is seen.
  */
-import { admitAnyForward } from '../helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from '../helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import https from 'node:https'
@@ -281,6 +281,7 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
     const proxy: EgressLoopbackProxy = await EgressGateway.createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowLoopbackOrigin: o => o === app.origin,
       allowLocalLabOrigin: o => o === app.origin,

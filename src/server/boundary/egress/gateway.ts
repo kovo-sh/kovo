@@ -207,8 +207,10 @@ export interface EgressRawHttp1Options<TTls = unknown> {
 export interface LoopbackProxyPolicy
   extends Omit<
     EgressPolicy,
-    'allowLocalLab' | 'allowOrigin' | 'allowedOrigins' | 'maxResponseBytes' | 'connectTimeoutMs'
+    'allowLocalLab' | 'allowOrigin' | 'allowedOrigins' | 'labTargetOrigin' | 'maxResponseBytes' | 'connectTimeoutMs'
   > {
+  /** {@link EgressPolicy.labTargetOrigin}, required: a proxy that dials no lab target says so with `() => false`. */
+  readonly labTargetOrigin: (origin: CanonicalOrigin) => boolean
   /**
    * Which copy of the target the proxy's sockets reach (`gateway-target-dial.ts`), fixed for its life. Every check reads
    * the canonical URL first; a fork's dial refuses each destination but its canonical origin and `virtualUpstreams`.
@@ -342,7 +344,7 @@ function resolveDynamicLoopbackPolicy(state: LoopbackProxyPolicy): {
       ...(state.allowedLoopbackOnlyHosts ? { allowedLoopbackOnlyHosts: state.allowedLoopbackOnlyHosts } : {}),
       ...(state.allowLoopbackOrigin ? { allowLoopbackOrigin: state.allowLoopbackOrigin } : {}),
       allowLocalLabOrigin: origin => isLoopbackPolicyLocalLabGrant(state.allowLocalLabOrigin, scopePolicy, origin),
-      ...(state.labTargetOrigin ? { labTargetOrigin: state.labTargetOrigin } : {}),
+      labTargetOrigin: state.labTargetOrigin,
       ...(state.deniedHosts ? { deniedHosts: state.deniedHosts } : {}),
       ...(state.timeoutMs !== undefined ? { timeoutMs: state.timeoutMs } : {}),
       ...(state.rejectUnauthorized !== undefined ? { rejectUnauthorized: state.rejectUnauthorized } : {}),

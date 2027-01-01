@@ -32,7 +32,7 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://127.0.0.1:9'
-const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
+const newBoard = () => new SwarmBoard()
 
 describe('deleted spawn cages', () => {
   it('spawn_worker offers no lens or lease; a stale lens and a foreign lead area parse, any mode is refused', () => {

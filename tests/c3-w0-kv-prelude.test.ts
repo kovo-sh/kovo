@@ -54,7 +54,7 @@ async function poolHarness(t: TestContext, scratchRoot: string) {
     },
   })
   const { rt, counted } = await realSwarmRuntime(t, { personas: { owner: account('t1') } })
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const pool = new SwarmWorkerPool({
     rt,
     llm,

@@ -112,6 +112,7 @@ import { confirmationCovers, leadOrigin, provedOperationOf } from './confirmed-o
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import {
   isAccessControlCapsule,
+  isOwnerCanaryStillServed,
   leadHoldOf,
   refutationOf,
   type LeadHoldReach,
@@ -359,6 +360,7 @@ function rowCode(s: KernelInputSnapshotV1): string {
     mutationCanarySupplied: s.claims.mutationCanary !== undefined,
     afterReadSupplied: Boolean(s.claims.after),
     probeBodyBinary: probe?.responseBinary !== undefined,
+    ownerCanaryStillServed: isOwnerCanaryStillServed(s),
   })
   return gap ?? code
 }

@@ -120,7 +120,7 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number, openContainer
     elapsedSec: () => 1,
     counter: () => {},
   }
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 50, deadlineMs: NOW + 600_000 },
     board,

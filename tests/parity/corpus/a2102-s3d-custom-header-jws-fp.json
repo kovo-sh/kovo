@@ -802,7 +802,8 @@
             "direction": "increase"
           }
         },
-        "premises": []
+        "premises": [],
+        "baseline": "ex-2"
       },
       "expected": {
         "confirmed": true

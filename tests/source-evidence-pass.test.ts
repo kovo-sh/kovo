@@ -380,7 +380,7 @@ async function closeScan(
     }),
     spillRouteCoverage: () => {},
   })
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const emitter = new SourceLeadEmitter({
     rt: bridge.runtime,
     plane: hostPlane,

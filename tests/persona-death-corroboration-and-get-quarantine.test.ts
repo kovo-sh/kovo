@@ -653,6 +653,7 @@ test('quarantineSuspect: the newest mutation on the origin is blamed unless a si
     const stores = {
       ...{ suspects, originSuspects, quarantined, attribution: new PersonaDeathAttribution() },
       lastOkSentAt: new Map([['run\0m', 10]]),
+      credentialAt: null,
       siblingMintAt: new Map([['run\0m', o.mintAt]]),
       concurrency: new Map([['run\0m', o.mode]]),
     }
@@ -690,7 +691,7 @@ test('quarantineSuspect: a bearer death with no recorded suspect blames the newe
   const quarantined = new Set<string>()
   const none = { suspects: new Map(), originSuspects: new Map(), concurrency: new Map() }
   const clocks = { lastOkSentAt: new Map([['run\0m', 10]]), siblingMintAt: new Map() }
-  const stores = { ...none, ...clocks, quarantined, attribution }
+  const stores = { ...none, ...clocks, credentialAt: null, quarantined, attribution }
   quarantineSuspect(stores, deadGet('/api/feed'), livenessOf(deadGet('/api/me')), host)
   assert.deepEqual([...quarantined], ['run\0m\0POST\0/api/keys'])
   assert.deepEqual(events, [

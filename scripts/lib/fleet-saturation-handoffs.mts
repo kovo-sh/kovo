@@ -19,6 +19,8 @@ export interface FleetHandoffFacts {
     readonly openBacklog: number
     readonly admissibleNodes: readonly string[]
   } | null
+  /** Set when the ticket worker starts nothing (fleet-standstill.mts); it replaces the `underutilized` ask. */
+  readonly standstill?: { readonly text: string } | null
   readonly alarms: readonly RecallAlarm[]
   readonly unenqueuedCleanBranches: readonly { readonly branch: string; readonly ageMin: number }[]
   readonly alerts: readonly RoomAlert[]
@@ -61,7 +63,15 @@ function recallHandoff(alarm: RecallAlarm): PinoMsg {
 export function fleetHandoffs(facts: FleetHandoffFacts): PinoMsg[] {
   const live = new Set(facts.alerts.flatMap(a => (a.kind === 'alert' ? [a.room] : [])))
   const handoffs: PinoMsg[] = []
-  if (facts.underutilized)
+  if (facts.standstill) {
+    if (live.has(ANOMALY_OWNER.DISPATCH_STANDSTILL))
+      handoffs.push({
+        to: handle(ANOMALY_OWNER.DISPATCH_STANDSTILL),
+        kind: 'task',
+        title: 'Get the ticket worker starting work again',
+        body: [`**Why:** DISPATCH_STANDSTILL: ${facts.standstill.text}`],
+      })
+  } else if (facts.underutilized)
     handoffs.push({
       to: 'coordinator',
       kind: 'task',

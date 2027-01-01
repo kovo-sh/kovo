@@ -466,11 +466,11 @@ function forgedCredentialLine(c: KisCausalProofInput): string | null {
   return isRequestSlot(c.carrier) ? null : carrierLine(c.carrier, token)[1]
 }
 
-/** C-44: a host-forged token in a query / body slot, kept verbatim there (the kernel compares it with `forgery.token`). */
+/** C-44: a host-forged token in a query / body slot or (CC0405-D3) beside companion cookies, kept verbatim there (the kernel compares it with `forgery.token`). */
 const forgedSlotTokens = (c: KisCausalProofInput): readonly string[] =>
   c.family === 'jwt_oauth_bypass' &&
   c.forgery.kind === 'host_forged' &&
-  isRequestSlot(c.carrier) &&
+  (isRequestSlot(c.carrier) || c.carrier.kind === 'cookie') &&
   c.forgery.token !== ''
     ? [c.forgery.token]
     : []

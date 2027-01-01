@@ -241,7 +241,7 @@ export async function openAuthzLab(round: AuthzLoopbackLab) {
     await rt.dispose()
     await live.close()
   }
-  return { rt, target: live.origin, forks: () => forks, close }
+  return { rt, storage: host.storage, target: live.origin, forks: () => forks, close }
 }
 
 /** One proof through the production seam, with its counters and the capsules it sealed. */
