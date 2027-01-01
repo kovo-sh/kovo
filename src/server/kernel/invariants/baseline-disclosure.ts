@@ -13,9 +13,12 @@
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import { stepMayReadState, stepReadsState } from '../../oracle-invariants.ts'
 import {
+  BATCH_DENIAL_KEYS,
   extractTenantMarkers,
+  findNonErrorBatchRecord,
   holdsOwnTenantOnlyVeto,
   scanTenantMarkers,
+  TENANT_MARKER_KEYS,
 } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
@@ -583,7 +586,14 @@ export function analyzeCrossTenantTerminalEvidence(
     )
   const reading = readBodyJson(termEx.step)
   const isOwn = (t: string): boolean => attackerTenants.has(canon(t))
-  const echoOnly = reading.kind === 'parsed' && servesOnlyOwnRecords(reading.value, isOwn)
+  const echoOnly =
+    reading.kind === 'parsed' &&
+    servesOnlyOwnRecords(reading.value, {
+      isOwn,
+      isTenantKey: k => TENANT_MARKER_KEYS.has(k.toLowerCase()),
+      isRefusalKey: k => BATCH_DENIAL_KEYS.has(k),
+      isDataField: (k, v) => findNonErrorBatchRecord({ id: 'r', [k]: v }, undefined, 'r') !== null,
+    })
   const stripPathTokens =
     !foreignPathTextExport &&
     (termEx.step.json === undefined ||

@@ -2,13 +2,7 @@
  * Does a response serve the caller's own records alone? The disclosure invariant asks this before it reads a foreign
  * tenant name the request supplied as a mere echo. Strictly pure.
  */
-import {
-  BATCH_DENIAL_KEYS,
-  findNonErrorBatchRecord,
-  isPlainKey,
-  TENANT_MARKER_KEYS,
-} from '../../v8-oracle-families.ts'
-import { isErrorOrDeniedBatchObj } from './hydrated-entry-primitives.ts'
+import { isErrorOrDeniedBatchObj, ownEntries } from './hydrated-entry-primitives.ts'
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v)
@@ -18,6 +12,15 @@ export const isSubstantiveValue = (v: unknown): boolean =>
   (typeof v === 'string' && v.trim() !== '') ||
   (typeof v === 'number' && Number.isFinite(v)) ||
   (Boolean(v) && typeof v === 'object' && Object.keys(v as object).length > 0)
+
+/** The caller's key tables, passed in so that this module stays below the oracles that own them. */
+export interface RecordKeyRules {
+  readonly isOwn: (tenant: string) => boolean
+  readonly isTenantKey: (key: string) => boolean
+  readonly isRefusalKey: (key: string) => boolean
+  /** Inside a refusal: a data field, not an error, status or reason. */
+  readonly isDataField: (key: string, value: unknown) => boolean
+}
 
 /** One object of a response body, linked to the object that holds it. */
 interface RecordNode {
@@ -48,7 +51,7 @@ interface RecordNode {
  *     one and names no other tenant. Beside own rows, unmarked content (sort options) proves nothing. With no own row (a
  *     `viewer` object only), any content the own marker does not claim keeps the credit.
  */
-export function servesOnlyOwnRecords(json: unknown, isOwn: (tenant: string) => boolean): boolean {
+export function servesOnlyOwnRecords(json: unknown, rules: RecordKeyRules): boolean {
   const nodes: RecordNode[] = []
   /** Queue every object of `value` (through nested arrays); true when it also holds a scalar (a list of zeros is padding). */
   const hold = (parent: RecordNode | null, key: string, value: unknown, refused: boolean) => {
@@ -58,7 +61,7 @@ export function servesOnlyOwnRecords(json: unknown, isOwn: (tenant: string) => b
       if (Array.isArray(v)) for (const x of v) queue.push(x)
       else if (isPlainObject(v)) {
         const listed = v !== value || (key !== '' && v.id === key)
-        const row = listed && Object.keys(v).filter(isPlainKey).length >= 2
+        const row = listed && ownEntries(v).length >= 2
         const denied = refused || isErrorOrDeniedBatchObj(v)
         const claimed = Boolean(parent && (parent.own || parent.claimed))
         const marks = { own: false, claimed, ownNested: false, foreign: false, content: false }
@@ -69,23 +72,23 @@ export function servesOnlyOwnRecords(json: unknown, isOwn: (tenant: string) => b
   }
   hold(null, '', json, false)
   for (const n of nodes) {
-    const fields = Object.entries(n.obj).filter(([k]) => isPlainKey(k))
+    const fields = ownEntries(n.obj)
     const isTenant = (k: string, v: unknown): v is string =>
-      TENANT_MARKER_KEYS.has(k.toLowerCase()) && typeof v === 'string'
+      rules.isTenantKey(k) && typeof v === 'string'
     // Markers first: an object's own marker claims what it holds, whatever the key order.
     for (const [k, v] of fields) {
       if (!isTenant(k, v)) continue
       const t = v.trim().toLowerCase()
-      if (isOwn(t)) n.own = true
+      if (rules.isOwn(t)) n.own = true
       else if (t) n.foreign = true
     }
     for (const [k, v] of fields) {
       const lk = k.trim().toLowerCase()
       const isId = (lk === 'id' || lk === '_id') && (typeof v === 'string' || typeof v === 'number')
       if (isId || isTenant(k, v)) continue
-      const denied = n.denied || BATCH_DENIAL_KEYS.has(lk)
+      const denied = n.denied || rules.isRefusalKey(lk)
       if (!hold(n, k, v, denied)) continue
-      if (!denied || findNonErrorBatchRecord({ id: 'r', [k]: v }, undefined, 'r')) n.content = true
+      if (!denied || rules.isDataField(k, v)) n.content = true
     }
   }
   let ownSeen = false,

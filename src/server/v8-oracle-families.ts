@@ -11,7 +11,6 @@ export {
   deriveRecordAuthzDimension,
   extractResponseScope,
   BATCH_DENIAL_KEYS,
-  isPlainKey,
   TENANT_MARKER_KEYS,
 } from './kernel/oracles/family-1.ts'
 export type {
