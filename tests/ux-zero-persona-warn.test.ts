@@ -11,6 +11,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import { chooseLocalLab, mountOpenProjectSource } from './helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 // The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
@@ -133,7 +134,7 @@ function build27Candidates() {
   prefixes.forEach((sub, idx) => {
     out.push({
       id: `cand-1p-${idx + 1}`,
-      origin: idx === 0 ? 'https://acme-saas.example' : `https://${sub}.acme-saas.example`,
+      origin: idx === 0 ? 'https://acme-saas.localhost' : `https://${sub}.acme-saas.localhost`,
       source: idx < 3 ? 'Project seed' : 'phase0_subdomain_discovery',
       thirdParty: false,
     })
@@ -141,7 +142,7 @@ function build27Candidates() {
   thirdPartyPrefixes.forEach((entry, idx) => {
     out.push({
       id: `cand-3p-${idx + 1}`,
-      origin: `https://${entry.sub}.acme-saas.example`,
+      origin: `https://${entry.sub}.acme-saas.localhost`,
       source: 'phase0_subdomain_discovery',
       thirdParty: true,
       dnsSource: { externalAliases: [entry.cname] },
@@ -266,7 +267,8 @@ describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { ti
       })
       await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
       await page.getByLabel('Project name').fill('Zero Persona Scope Check')
-      await page.getByLabel('Sites').fill('https://acme-saas.example\nhttps://api.acme-saas.example\nhttps://auth.acme-saas.example')
+      await page.getByLabel('Sites').fill('https://acme-saas.localhost\nhttps://api.acme-saas.localhost\nhttps://auth.acme-saas.localhost')
+      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
       const projectMatch = /\/projects\/([a-f0-9-]+)/.exec(page.url())
@@ -274,6 +276,7 @@ describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { ti
       projectId = projectMatch[1]
 
       // 2. Start a new Supervised run (lands in review/waiting)
+      mountOpenProjectSource(kovo.dataDir, page)
       await page.getByRole('button', { name: 'New run', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -485,7 +488,7 @@ describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { ti
           workspaceId,
           'alice',
           'Standard user',
-          JSON.stringify(['https://acme-saas.example']),
+          JSON.stringify(['https://acme-saas.localhost']),
           'bearer',
           null,
           null,
