@@ -8,6 +8,8 @@
 import { CredentialPlaces } from '../auth/credential-place.ts'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { isOk, ok } from '../../core/fx/result.ts'
+import { tryRecordEvent } from '../../core/fx/try-store.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { ForkLoginLatches, type CloneLineage } from '../auth/fork-session-contracts.ts'
 import { S0SessionVault } from '../auth/s0-session-vault.ts'
@@ -114,11 +116,7 @@ export abstract class BrokerRecordingBase {
   protected readonly lastAggregateWaitEventAt = new Map<string, number>()
   protected readonly routeCircuits = new Map<string, RouteHealth>()
   protected readonly sessionJars = new Map<string, SessionJar>()
-  /** Per-run persona-scope mismatch diagnostics (cleared cleanly on `disposeRun`). */
-  private readonly personaScopeMismatchesByRun = new Map<
-    string,
-    Array<{ origin: string; expected: string; observed: string; source: string }>
-  >()
+  /** The persona-scope mismatches each run has reported (cleared on `disposeRun`). */
   private readonly personaScopeMismatchKeysByRun = new Map<string, Set<string>>()
   /** Per-run behavioral identity-cookie ledgers (value digests; the first presenter owns a session). */
   protected readonly personaSessionOwnersByRun = new Map<string, PersonaSessionOwners>()
@@ -350,8 +348,7 @@ export abstract class BrokerRecordingBase {
   }
 
   /**
-   * Record a transport-level persona/scope disagreement. Structured event first, then in-memory
-   * diagnostics: the caller must treat the exchange as evidence-invalid (never a confirmation).
+   * Record a transport-level persona/scope disagreement once per run: the caller must treat the exchange as evidence-invalid (never a confirmation).
    */
   private notePersonaScopeMismatch(input: {
     origin: string
@@ -369,34 +366,19 @@ export abstract class BrokerRecordingBase {
       this.personaScopeMismatchKeysByRun.set(runKey, seenKeys)
     }
     if (seenKeys.has(key)) return
-    seenKeys.add(key)
-    let mismatches = this.personaScopeMismatchesByRun.get(runKey)
-    if (!mismatches) {
-      mismatches = []
-      this.personaScopeMismatchesByRun.set(runKey, mismatches)
-    }
-    mismatches.push({
-      origin: input.origin,
-      expected: input.expected,
-      observed: input.observed,
-      source: input.source,
-    })
-    try {
-      const storage = input.storage ?? this.options.storage
-      storage?.event(
-        input.runId && input.runId !== 'default' ? input.runId : null,
-        'broker.persona_scope_mismatch',
-        `Persona "${input.expected}" presented session state belonging to "${input.observed}"; the exchange is evidence-invalid.`,
-        {
-          origin: input.origin,
-          expected: input.expected,
-          observed: input.observed,
-          source: input.source,
-        },
-      )
-    } catch {
-      /* telemetry is best-effort; the exchange is already flagged */
-    }
+    const { origin, expected, observed, source } = input
+    const storage = input.storage ?? this.options.storage
+    const recorded = storage
+      ? tryRecordEvent(
+          storage,
+          input.runId && input.runId !== 'default' ? input.runId : null,
+          'broker.persona_scope_mismatch',
+          `Persona "${expected}" presented session state belonging to "${observed}"; the exchange is evidence-invalid.`,
+          { origin, expected, observed, source },
+        )
+      : ok(undefined)
+    // An event that was not stored is tried again on the next exchange that shows the mismatch.
+    if (isOk(recorded)) seenKeys.add(key)
   }
 
   protected isMutatingMethod(method: string, body?: string): boolean {
@@ -456,7 +438,6 @@ export abstract class BrokerRecordingBase {
     this.appShippedValues.disposeRun(key)
     this.latestScopeRevisionByRun.delete(key)
     this.personaSessionOwnersByRun.delete(key)
-    this.personaScopeMismatchesByRun.delete(key)
     this.personaScopeMismatchKeysByRun.delete(key)
     this.ephemeralTokenDigestsByRun.delete(key)
     this.redaction.disposeRun(key)
