@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { readBoardPost } from '../src/components/run/board-post.ts'
 import { newRun, runCommand } from '../src/domain.ts'
 import { StateChangeApprovalLedger } from '../src/server/boundary/transport/approval-judge.ts'
 import { ActiveJobs } from '../src/server/orchestration/active-jobs.ts'
@@ -97,6 +98,67 @@ test('a verdict posts once per attempt and status until the run is cleaned up', 
   assert.equal(store.listBoardMessages(run.id).length, 3)
   poster.cleanupRun(run.id)
   assert.ok(poster.postVerificationVerdict(run, refuted))
+})
+
+test('a confirmed verdict whose title names a tag is posted as inert text and reads back verbatim', t => {
+  const { store, run, poster } = fixture(t)
+  const title = 'Reflected script injection via <script> in q'
+  const row = poster.postVerificationVerdict(run, {
+    replaySpecId: 'spec-markup-title',
+    findingId: 'finding-1',
+    title,
+    status: 'confirmed',
+    attempt: 1,
+  })
+  assert.ok(row, 'verdict with a tag-shaped title must be posted (inert), not dropped')
+  const [post] = store.listBoardMessages(run.id)
+  assert.ok(post)
+  assert.doesNotMatch(post.body, /[<>]/)
+  assert.ok(readBoardPost(post).text.startsWith(`Verdict · ${title} — confirmed`))
+})
+
+test('a non-confirmed verdict with HTML observed text still wakes the coordinator', t => {
+  const { store, run, poster } = fixture(t)
+  const row = poster.postVerificationVerdict(run, {
+    replaySpecId: 'spec-markup-observed',
+    title: 'Order read',
+    status: 'needs_review',
+    attempt: 1,
+    feedback: {
+      verdict: 'needs_review',
+      controlPassed: true,
+      stepStatuses: [],
+      retriesRemaining: 0,
+      assertionSummary: {
+        observed: '<html><body>Login required</body></html>',
+        expected: '200 JSON',
+      },
+    },
+  })
+  assert.ok(row, 'non-confirmed verdict with HTML observed text must be posted, not dropped')
+  assert.deepEqual(store.listBoardMessages(run.id)[0]?.mentions, ['coordinator'])
+})
+
+test('clean twin: a plain-text verdict reads the same on the page as before', t => {
+  const { store, run, poster } = fixture(t)
+  const plain = { replaySpecId: 'spec-plain', status: 'confirmed' as const, attempt: 1 }
+  assert.ok(poster.postVerificationVerdict(run, { ...plain, title: "Bob's order where a < b" }))
+  const [post] = store.listBoardMessages(run.id)
+  assert.ok(post)
+  assert.equal(
+    readBoardPost(post).text,
+    "Verdict · Bob's order where a < b — confirmed [spec: spec-plain]",
+  )
+})
+
+test('a verdict still redacts a quoted credential in its title', t => {
+  const { store, run, poster } = fixture(t)
+  const value = ['hunter', 'two', 'orchard', '93'].join('-')
+  const title = `Response leaks {"password":"${value}"}`
+  assert.ok(
+    poster.postVerificationVerdict(run, { replaySpecId: 'spec-cred', title, status: 'confirmed' }),
+  )
+  assert.equal(store.listBoardMessages(run.id)[0]?.body.includes(value), false)
 })
 
 test('an approval card redacts named secrets and its resolution reports the decision', t => {
