@@ -26,7 +26,11 @@ import {
   brokerTrailerProjection,
   responseTrailersOf,
 } from '../src/server/boundary/transport/broker-response-custody.ts'
-import { collectH2Body, h2Headers } from '../src/server/boundary/transport/transport-h2.ts'
+import {
+  collectH2Body,
+  h2Headers,
+  watchH2EndStream,
+} from '../src/server/boundary/transport/transport-h2.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { RuntimeHttpResponse } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { ProveHttpBodyError } from '../src/server/verify/coding-prove/prove-http-body.ts'
@@ -328,14 +332,16 @@ describe('response trailers (H1 chunked trailer section / H2 trailing HEADERS)',
 
   test('collectH2Body settles the trailing HEADERS frame; a cut body never claims trailers', async () => {
     const stream = Object.assign(new PassThrough(), { close: () => {} })
-    const pending = collectH2Body(stream as unknown as ClientHttp2Stream, GET_200, {}, 1024, null)
+    const h2 = stream as unknown as ClientHttp2Stream
+    const pending = collectH2Body(h2, watchH2EndStream(h2), GET_200, {}, 1024, null)
     stream.emit('trailers', { 'grpc-status': '0' })
     stream.end('payload')
     const read = await pending
     assert.equal(read.body, 'payload')
     assert.deepEqual({ ...read.trailers }, { 'grpc-status': '0' })
     const cut = Object.assign(new PassThrough(), { close: () => {} })
-    const cutRead = collectH2Body(cut as unknown as ClientHttp2Stream, GET_200, {}, 4, null)
+    const cutH2 = cut as unknown as ClientHttp2Stream
+    const cutRead = collectH2Body(cutH2, watchH2EndStream(cutH2), GET_200, {}, 4, null)
     cut.emit('trailers', { 'grpc-status': '0' })
     cut.write('payload')
     const truncated = await cutRead
