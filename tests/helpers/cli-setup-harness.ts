@@ -9,9 +9,11 @@ import { parseAgentEnvelope } from '../../src/shared/agent-contract/envelope.ts'
 import { looksAtDrives, NO_DRIVES } from './closed-distro.ts'
 import { repeatedFacts } from './envelope-repeats.ts'
 import './no-outside-fetch.ts'
+import { runUntilItWaits } from './job-turn.ts'
 import { fittingRunner } from './windows-command-line.ts'
 import { userPathRegistry } from './windows-user-path.ts'
 
+type JobClock = { sleep: (ms: number) => Promise<void> }
 type Runner = (command: string, args: string[], options?: object) => Promise<unknown>
 
 const cliModule = '../../packages/cli/src/cli.mjs'
@@ -62,6 +64,8 @@ export function harness(t: TestContext, platform = 'linux') {
   const calls: string[] = []
   const win: string[] = []
   const vm: string[] = []
+  /** The jobs that commands of this harness have started. */
+  const behind: Promise<unknown>[] = []
   const userPath = userPathRegistry()
   const toasts: { title: string; body: string; url?: string }[] = []
   const model = {
@@ -82,11 +86,15 @@ export function harness(t: TestContext, platform = 'linux') {
     interactive: true, // --json must suppress prompting even when there is a terminal.
     // Also when the tests run in a terminal: `setup-window-progress.test.mjs` has a stand-in console.
     screen: { kind: 'plain' } as Record<string, unknown>,
-    // Background jobs run inline with these same fakes: tests never spawn a detached process.
+    // Background jobs run inline with these same fakes: tests never spawn a detached process. A command of the harness ends with its jobs.
     spawnJob:
       (ctx: unknown, deps: unknown) =>
       async (jobHome: string, name: string, task: unknown, startedAt: number) => {
-        await jobs.runJobTask(ctx, jobHome, name, task, deps, startedAt)
+        const { ends, pauses } = runUntilItWaits(ctx as JobClock, jobHome, name, own =>
+          jobs.runJobTask(own, jobHome, name, task, deps, startedAt),
+        )
+        behind.push(ends)
+        await pauses
         return process.pid
       },
     labLive: async (): Promise<Record<string, unknown>> => ({ kind: 'live' }),
@@ -298,6 +306,7 @@ export function harness(t: TestContext, platform = 'linux') {
         ),
       ),
     })
+    await Promise.all(behind.splice(0))
     const envelope = args.includes('--json') ? parseAgentEnvelope(JSON.parse(stdout.trim())) : null
     if (envelope) {
       assert.equal(stdout.trim().split('\n').length, 1)

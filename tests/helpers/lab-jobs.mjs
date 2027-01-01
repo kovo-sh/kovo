@@ -9,6 +9,7 @@ import { beginStart } from '../../packages/cli/src/lab-stop.mjs'
 import { identityOf } from '../../packages/cli/src/process-identity.mjs'
 import { RUNTIME_JOB } from '../../packages/cli/src/setup-job-poll.mjs'
 import { labJobName, runJobTask } from '../../packages/cli/src/setup-jobs.mjs'
+import { runUntilItWaits } from './job-turn.ts'
 import { startForTest } from './spawn-async.ts'
 
 /** A process that has ended. */
@@ -81,13 +82,10 @@ export function withJobs(pc) {
       return READY
     }
     const ports = { ...deps, labBoot: start, labRestore: start }
-    const { promise: isWaiting, resolve: waits } = Promise.withResolvers()
-    const sleep = ms => {
-      if (readJob(home, name)?.progress?.waitsFor !== undefined) waits('waits')
-      return ctx.sleep(ms)
-    }
-    const ends = runJobTask({ ...ctx, sleep }, home, name, task, ports, startedAt)
-    if ((await Promise.race([ends, isKilled, isWaiting])) === 'killed')
+    const { pauses } = runUntilItWaits(ctx, home, name, own =>
+      runJobTask(own, home, name, task, ports, startedAt),
+    )
+    if ((await Promise.race([pauses, isKilled])) === 'killed')
       publishJob(home, name, jobOf(task, { ...RUNNING, startedAt }))
     return process.pid
   }
