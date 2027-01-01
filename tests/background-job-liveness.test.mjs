@@ -7,7 +7,9 @@
  *   - build progress names the image, the build step and the last output line, and masks build arg and env values
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -24,6 +26,8 @@ const lab = await load('lab-boot.mjs')
 const { startDetachedNode } = await load('detached-process.mjs')
 const { isPidAlive } = await load('openrouter-signin.mjs')
 const { defaultRunner } = await load('util.mjs')
+const { lockRecord } = await load('setup-lock.mjs')
+const { THIS_KOVO } = await load('version.mjs')
 
 const JOB = 'lab-shop'
 const TWO_HOURS_MS = 2 * 60 * 60_000
@@ -117,6 +121,48 @@ test('a recycled pid reads crashed: the pid answers but names a process with ano
   const signalled = []
   const stopped = jobs.stopAllJobs(home, { kill: p => signalled.push(p), isAlive: () => true })
   assert.deepEqual([stopped, signalled], [[], []], 'the unrelated process is never signalled')
+})
+
+test('the end of a job of another version gives way to a new job, and its told mark hides no end of this one', async t => {
+  const home = tempDir(t)
+  const now = Date.now()
+  const { pid, stop } = liveProcess(t)
+  const file = join(home, 'run', `${JOB}.json`)
+  const old = running(pid, identities.identityOf(pid), now)
+  jobs.publishJob(home, JOB, old)
+  const { version } = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(version, THIS_KOVO)
+
+  // Without a version, at work: it is waited for, and nobody takes its place.
+  writeFileSync(file, JSON.stringify(old))
+  assert.equal((await caller(home, now)).kind, 'running')
+  assert.equal(jobs.takeJob(home, JOB, TASK, now), false)
+  assert.deepEqual([jobs.runningJobs(home, now), jobs.endedJobs(home)], [[JOB], []])
+
+  // Killed: no crash of this Kovo's.
+  await stop()
+  const { mark } = jobs.endOf(JOB, old)
+  assert.notEqual(mark, `running ${pid} ${now}`, 'the mark that an older Kovo left')
+  assert.deepEqual([jobs.peekJob(home, JOB, now), jobs.readJob(home, JOB), jobs.endedJobs(home)], [null, null, []])
+  assert.equal(jobs.takeJob(home, JOB, TASK, now), true)
+  assert.equal(jobs.readJob(home, JOB).pid, process.pid)
+
+  // While another caller holds the claim, a call out of time says that the job starts.
+  writeFileSync(file, JSON.stringify(old))
+  writeFileSync(join(home, 'run', `${JOB}.claim`), JSON.stringify(lockRecord(process.ppid, now)))
+  assert.equal((await caller(home, now)).progress.label, 'starting')
+  rmSync(join(home, 'run', `${JOB}.claim`))
+  const spawnJob = async (_home, name, task, startedAt) => {
+    const result = { kind: 'error', reason: 'its own', fixes: [] }
+    jobs.publishJob(home, name, { ...old, pid: process.pid, task, startedAt, kind: 'finished', result })
+    return process.pid
+  }
+  assert.equal((await caller(home, now, { spawnJob })).result.reason, 'its own')
+
+  writeFileSync(file, JSON.stringify(old))
+  const port = { kill: () => assert.fail('it is gone'), isAlive: () => false, now: () => now, sleep: async () => {} }
+  assert.equal(await jobs.discardJob(home, JOB, port), 'idle')
+  assert.equal(existsSync(file), false)
 })
 
 test('a record without an identity counts by its pid, unless that process started after it was written', t => {
