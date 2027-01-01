@@ -13,7 +13,12 @@ import type { RootOpenWorkKey } from './host-facts.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { RouteFileRow, RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
-import { namedOpenRowsOf, opNamesOf, openActedOf, openActedWritesOf } from './unproved-operations.ts'
+import {
+  namedOpenRowsOf,
+  opNamesOf,
+  openActedOf,
+  openActedWritesOf,
+} from './unproved-operations.ts'
 
 /** One list: each row's name and its facts, as the line spells them (`''`: the name says it all). */
 type NamedRows = ReadonlyMap<string, string>

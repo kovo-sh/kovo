@@ -298,10 +298,7 @@ describe('(c) finish facts name every unproved served write', () => {
     assert.ok(!h.root.hostFacts().includes('PATCH /'), 'the per-turn footer keeps counts')
     judge('PATCH', '/orders/7', 'alice')
     const LEFT = '(input_execution,header_contract)'
-    assert.equal(
-      linesOf(h.root),
-      claimsOf(`PATCH /orders/:id ${LEFT}`, `POST /notes ${ALL}`, READ),
-    )
+    assert.equal(linesOf(h.root), claimsOf(`PATCH /orders/:id ${LEFT}`, `POST /notes ${ALL}`, READ))
     settle('PATCH', '/orders/7', 'alice')
     assert.equal(linesOf(h.root), claimsOf(`POST /notes ${ALL}`, READ))
     for (const persona of ['alice', 'bob']) settle('POST', '/notes', persona)

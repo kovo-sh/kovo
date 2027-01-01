@@ -234,9 +234,16 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     answer('GET /drafts/7', 'bob', 200, ['alice'])
     answer('GET /profile', 'alice', 200)
     const ALL = '(authz,input_execution,header_contract)'
-    assert.equal(await claims(), `3 [GET /orders/:id ${ALL}; GET /drafts/:id ${ALL}; GET /profile ${ALL}]`)
+    assert.equal(
+      await claims(),
+      `3 [GET /orders/:id ${ALL}; GET /drafts/:id ${ALL}; GET /profile ${ALL}]`,
+    )
     judge('GET /orders/7', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
-    assert.match((await claims()) ?? '', /GET \/orders\/:id \(authz,/, 'one persona settles nothing for the other')
+    assert.match(
+      (await claims()) ?? '',
+      /GET \/orders\/:id \(authz,/,
+      'one persona settles nothing for the other',
+    )
     judge('GET /orders/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
     const LEFT = '(input_execution,header_contract)'
     judge('GET /drafts/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
