@@ -345,7 +345,7 @@ test('an scp that reads a file from the machine never starts', async () => {
 // --- what goes there ------------------------------------------------------------------------------------------
 
 test('a shard runs at the lowest priority, and no secret or agent goes with any of its calls', async t => {
-  const rig = fanoutRig(t)
+  const rig = fanoutRig(t, { keepsCalls: true })
   const names = ['GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'AWS_SECRET_ACCESS_KEY']
   rig.change({ 'README.md': 'new\n' }) // a commit no node has: it is uploaded
   for (const name of [...names, 'KOVO_RB_HELDOUT_SALT', 'LC_SECRET'])

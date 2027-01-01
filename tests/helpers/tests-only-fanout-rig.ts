@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -17,14 +17,16 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TestContext } from 'node:test'
+import { after, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { PreEnqueueResult } from '../../scripts/lib/pre-enqueue-check.mts'
 import { KERNEL_MANIFEST_REL } from '../../scripts/lib/kernel-lane.mts'
 import { formatPlanLine, PLAN_SCRIPT } from '../../scripts/lib/pre-enqueue-plan-overlap.mts'
 import { RESULT_MARKER } from '../../scripts/lib/pre-enqueue-tree-result.mts'
 import type { SecondRunRow, SuiteCases } from '../../scripts/lib/tests-only-failures.mts'
+import { fakeTool } from './fake-tool.ts'
 import { IDLE_PROBE, probeFixture } from './pool-probe-fixture.ts'
+import { serveFromPool } from './pool-served-repo.ts'
 import { spawnAsync } from './spawn-async.ts'
 
 const CLI = fileURLToPath(new URL('../../scripts/lib/pre-enqueue-sharded.mts', import.meta.url))
@@ -102,15 +104,19 @@ export interface RigRun {
   readonly phase: 'start' | 'end'
 }
 
-const PLAN_STUB = (runs: string, script: string, plan: string, lost: boolean) => `
+/** The rig's folder is the HOME of every call, also of one to a tests-only machine: the stand-ins are the same in every rig. */
+const RIG_FILES = `const [runs, script] = ['runs.jsonl', 'script.json'].map(f => process.env.HOME + '/' + f)`
+
+const PLAN_STUB = (plan: string, lost: boolean) => `
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+${RIG_FILES}
 const node = process.env.KOVO_POOL_NODE
 const kind = process.argv.includes('--checks') ? 'checks' : 'plan'
-const row = phase => appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ kind, node, files: [], phase }) + '\\n')
+const row = phase => appendFileSync(runs, JSON.stringify({ kind, node, files: [], phase }) + '\\n')
 row('start')
-const me = existsSync(${JSON.stringify(script)}) ? (JSON.parse(readFileSync(${JSON.stringify(script)}, 'utf8'))[node] ?? {}) : {}
+const me = existsSync(script) ? (JSON.parse(readFileSync(script, 'utf8'))[node] ?? {}) : {}
 if (me.plan === '') process.exit(255)
-const started = () => readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean)
+const started = () => readFileSync(runs, 'utf8').split('\\n').filter(Boolean)
   .map(l => JSON.parse(l)).some(r => r.node + ':' + r.kind === me.holdPlanFor)
 if (kind === 'plan' && me.holdPlanFor)
   for (const t0 = Date.now(); !started() && Date.now() - t0 < 30000; )
@@ -128,12 +134,13 @@ if (me.checks === 'fail') {
 console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify({ ok: true, tsc: 'ok', ran: [], elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'x', phasesMs }))
 `
 
-const TREE_STUB = (runs: string, script: string) => `
+const TREE_STUB = `
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeSync } from 'node:fs'
+${RIG_FILES}
 const argv = process.argv.slice(2)
 const flag = name => argv[argv.indexOf(name) + 1]
 const node = process.env.KOVO_POOL_NODE
-const answers = JSON.parse(readFileSync(${JSON.stringify(script)}, 'utf8'))
+const answers = JSON.parse(readFileSync(script, 'utf8'))
 const me = answers[node] ?? {}
 const nap = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
 const until = (what, ready) => {
@@ -142,8 +149,8 @@ const until = (what, ready) => {
 }
 const kind = argv.includes('--checks-only') ? 'checks' : argv.includes('--files-stream') ? 'stream' : 'retry'
 const files = kind === 'checks' ? [] : JSON.parse(flag('--files'))
-const row = phase => appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ kind, node, files, phase }) + '\\n')
-const begun = () => readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean)
+const row = phase => appendFileSync(runs, JSON.stringify({ kind, node, files, phase }) + '\\n')
+const begun = () => readFileSync(runs, 'utf8').split('\\n').filter(Boolean)
   .map(l => JSON.parse(l)).filter(r => r.phase === 'start').map(r => r.node + ':' + r.kind)
 const turn = begun().filter(r => r.endsWith(':checks')).length
 row('start')
@@ -173,25 +180,25 @@ if (kind === 'checks') {
 }
 const first = files[0]
 if (me.holdFor && kind === 'stream')
-  until(me.holdFor, () => readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean)
+  until(me.holdFor, () => readFileSync(runs, 'utf8').split('\\n').filter(Boolean)
     .map(l => JSON.parse(l)).some(r => r.node + ':' + r.kind === me.holdFor))
 if (kind === 'stream') {
   const token = flag('--files-stream')
   const inbox = process.cwd() + '/.kovo/gate-batches/' + token
   mkdirSync(inbox, { recursive: true })
-  if (me.holdBatchesFor) until('a batch of ' + me.holdBatchesFor, () => existsSync(${JSON.stringify(runs)} + '.' + me.holdBatchesFor))
+  if (me.holdBatchesFor) until('a batch of ' + me.holdBatchesFor, () => existsSync(runs + '.' + me.holdBatchesFor))
   for (let n = 1; ; n++) {
     console.log('[gate-batch] WANT ' + token + ' ' + n + ' ' + inbox)
     until('batch ' + n, () => existsSync(inbox + '/' + n))
     const batch = readFileSync(inbox + '/' + n, 'utf8').split('\\n').filter(Boolean)
     if (batch[0] === 'END') break
     files.push(...batch)
-    appendFileSync(${JSON.stringify(runs)} + '.' + node, '')
+    appendFileSync(runs + '.' + node, '')
     console.log('[gate-batch] DONE ' + token + ' ' + n)
     if (me.die) process.kill(process.pid, 'SIGKILL')
   }
   if (me.holdEnd) until(me.holdEnd, () => {
-    const ended = readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean).map(l => JSON.parse(l))
+    const ended = readFileSync(runs, 'utf8').split('\\n').filter(Boolean).map(l => JSON.parse(l))
       .filter(r => r.phase === 'end').map(r => r.node + ':' + r.kind)
     return me.holdEnd.every(e => ended.includes(e))
   })
@@ -229,6 +236,73 @@ export type Fanned =
 export const missingCiBusy = (): string | null =>
   spawnSync('sh', ['-c', 'command -v ci-busy']).status === 0 ? 'exit 127' : null
 
+const gitIn = (cwd: string, ...args: string[]) => {
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout.trim()
+}
+/** Write `files` into the repository `local` and commit them; returns the new head. */
+const commitIn = (local: string, files: Readonly<Record<string, string>>) => {
+  for (const [rel, text] of Object.entries(files)) writeFileSync(join(local, rel), text)
+  gitIn(local, 'add', '-A')
+  gitIn(local, 'commit', '-qm', 'work')
+  return gitIn(local, 'rev-parse', 'HEAD')
+}
+
+/** What the repositories of a rig are made of: rigs that agree on it start from the same ones. */
+interface Repositories {
+  readonly files: readonly string[]
+  readonly nodes: readonly string[]
+  readonly loseChecks: boolean
+  readonly served: boolean
+}
+interface Prepared {
+  readonly dir: string
+  readonly main: string
+  readonly tip: string
+}
+const preparedRigs = new Map<string, Prepared>()
+after(() => {
+  for (const { dir } of preparedRigs.values()) rmSync(dir, { recursive: true, force: true })
+})
+
+/** The checkout and the clone of every node, made once in this process; each rig gets a copy. */
+function repositories(o: Repositories): Prepared {
+  const key = JSON.stringify(o)
+  const known = preparedRigs.get(key)
+  if (known) return known
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-tests-only-repos-'))
+  const local = join(dir, 'local')
+  for (const sub of ['scripts/lib', 'tests']) mkdirSync(join(local, sub), { recursive: true })
+  gitIn(local, 'init', '-q', '--template=', '-b', 'main')
+  // A handful of commits: no process per commit or fetch that finds nothing to tidy.
+  gitIn(local, 'config', 'maintenance.auto', 'false')
+  const main = commitIn(local, {
+    'README.md': 'base\n',
+    [KERNEL_MANIFEST_REL]: JSON.stringify({ files: [KERNEL_FILE] }),
+  })
+  const plan = formatPlanLine({ plan: { tests: [...o.files], selection: 'graph' }, planMs: 1 })
+  const tip = commitIn(local, {
+    'scripts/lib/gate-priority-lane.sh': 'shift\nexec "$@"\n',
+    [PLAN_SCRIPT]: PLAN_STUB(plan, o.loseChecks),
+    'scripts/lib/pre-enqueue-check.mts': TREE_STUB,
+    ...Object.fromEntries(o.files.map(f => [f, `// ${f}\n`])),
+  })
+  // Each node is at the base and has the objects of the tip.
+  const [first, ...others] = o.nodes.map(name => join(dir, `remote-${name}`))
+  gitIn(dir, 'clone', '-q', '--template=', '--branch', 'main', local, first!)
+  gitIn(first!, 'reset', '-q', '--hard', main)
+  gitIn(first!, 'config', 'maintenance.auto', 'false')
+  for (const other of others) cpSync(first!, other, { recursive: true })
+  if (o.served) serveFromPool(local)
+  const made = { dir, main, tip }
+  preparedRigs.set(key, made)
+  return made
+}
+
 /** `probes`: node -> probe line (null: offline). Unnamed nodes are idle. */
 export function fanoutRig(
   t: TestContext,
@@ -241,68 +315,52 @@ export function fanoutRig(
     readonly files?: readonly string[]
     /** More tests-only machines, by name. */
     readonly moreMacs?: readonly string[]
+    /** The checkout is one the pool serves. */
+    readonly served?: true
+    /** Keep every ssh / scp call, with its environment, for `calls`. */
+    readonly keepsCalls?: true
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-tests-only-'))
   // A cancelled run's stand-in may still write its last file.
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
-  const git = (cwd: string, ...args: string[]) => {
-    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
-      cwd,
-      encoding: 'utf8',
-    })
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
-    return r.stdout.trim()
-  }
   const local = join(dir, 'local')
   const runsLog = join(dir, 'runs.jsonl')
   const scriptPath = join(dir, 'script.json')
-  /** Write `files` and commit them; returns the new head. */
-  const commit = (files: Readonly<Record<string, string>>) => {
-    for (const [rel, text] of Object.entries(files)) writeFileSync(join(local, rel), text)
-    git(local, 'add', '-A')
-    git(local, 'commit', '-qm', 'work')
-    return git(local, 'rev-parse', 'HEAD')
-  }
-  for (const sub of ['scripts/lib', 'tests']) mkdirSync(join(local, sub), { recursive: true })
-  mkdirSync(join(dir, 'tmp'))
-  git(local, 'init', '-q', '-b', 'main')
-  const main = commit({
-    'README.md': 'base\n',
-    [KERNEL_MANIFEST_REL]: JSON.stringify({ files: [KERNEL_FILE] }),
-  })
-  const files = o.files ?? FILES
-  const plan = formatPlanLine({ plan: { tests: [...files], selection: 'graph' }, planMs: 1 })
-  let tip = commit({
-    'scripts/lib/gate-priority-lane.sh': 'shift\nexec "$@"\n',
-    [PLAN_SCRIPT]: PLAN_STUB(runsLog, scriptPath, plan, o.loseChecks === true),
-    'scripts/lib/pre-enqueue-check.mts': TREE_STUB(runsLog, scriptPath),
-    ...Object.fromEntries(files.map(f => [f, `// ${f}\n`])),
-  })
-  const remote = (entry: { readonly name: string }) => {
-    const repoDir = join(dir, `remote-${entry.name}`)
-    git(dir, 'clone', '-q', '--branch', 'main', local, repoDir)
-    git(repoDir, 'reset', '-q', '--hard', main)
-    return { ...entry, repoDir }
-  }
   const moreMacs = (o.moreMacs ?? []).map(name => ({ ...MAC_ENTRY, name }))
-  const nodes = [{ name: PRIMARY }, { name: LINUX }, MAC_ENTRY, ...moreMacs].map(remote)
-  const shim = (name: string, body: string) => {
-    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`)
-    chmodSync(join(dir, name), 0o755)
-    return join(dir, name)
-  }
+  const entries = [{ name: PRIMARY }, { name: LINUX }, MAC_ENTRY, ...moreMacs]
+  const made = repositories({
+    files: o.files ?? FILES,
+    nodes: entries.map(n => n.name),
+    loseChecks: o.loseChecks === true,
+    served: o.served === true,
+  })
+  const { main } = made
+  let { tip } = made
+  cpSync(made.dir, dir, { recursive: true })
+  mkdirSync(join(dir, 'tmp'))
+  const nodes = entries.map(entry => {
+    const repoDir = join(dir, `remote-${entry.name}`)
+    const config = join(repoDir, '.git/config')
+    const text = readFileSync(config, 'utf8')
+    assert.ok(text.includes(made.dir), 'the clone names its origin')
+    writeFileSync(config, text.replaceAll(made.dir, dir))
+    return { ...entry, repoDir }
+  })
   const ciBusy = o.ciBusy === null ? missingCiBusy() : (o.ciBusy ?? 'exit 1')
   if (ciBusy !== null) {
     mkdirSync(join(dir, 'bin'))
-    shim('bin/ci-busy', ciBusy)
+    fakeTool(join(dir, 'bin/ci-busy'), ciBusy)
   }
-  /** Every ssh / scp call: its arguments, then the names and values of its environment. */
+  /** Every ssh / scp call, when they are kept: its arguments, then the names and values of its environment. */
   const wire = join(dir, 'wire')
   mkdirSync(wire)
-  const logged = (tool: string) =>
-    `f=$(mktemp '${wire}/${tool}-XXXXXX'); { printf '%s\\n' "$@"; echo '--env--'; env; } > "$f"`
-  const past = 'while [ "$1" != -- ]; do shift; done'
+  const transport = (tool: 'ssh' | 'scp', send: string) => {
+    const kept = `f=$(mktemp '${wire}/${tool}-XXXXXX'); { printf '%s\\n' "$@"; echo '--env--'; env; } > "$f"\n`
+    const past = 'while [ "$1" != -- ]; do shift; done\n'
+    fakeTool(join(dir, tool), `${o.keepsCalls ? kept : ''}${past}${send}\n`)
+    return join(dir, tool)
+  }
   const {
     NODE_TEST_CONTEXT: _c,
     KOVO_POOL_LEASES_OFF: _l,
@@ -327,8 +385,8 @@ export function fanoutRig(
       ...Object.fromEntries(moreMacs.map(m => [m.name, MAC_PROBE])),
       ...o.probes,
     }),
-    KOVO_SSH_BIN: shim('ssh', `${logged('ssh')}; ${past}; shift 2\nexec sh -c "$*"`),
-    KOVO_SCP_BIN: shim('scp', `${logged('scp')}; ${past}; shift\nexec cp "\${1#*:}" "\${2#*:}"`),
+    KOVO_SSH_BIN: transport('ssh', 'shift 2\nexec sh -c "$*"'),
+    KOVO_SCP_BIN: transport('scp', 'shift\nexec cp "${1#*:}" "${2#*:}"'),
   }
   const fanout = async (script: Readonly<Record<string, NodeScript>>) => {
     writeFileSync(scriptPath, JSON.stringify(script))
@@ -363,18 +421,20 @@ export function fanoutRig(
       return []
     }
   }
-  const calls = (tool: 'ssh' | 'scp') =>
-    readdirSync(wire)
+  const calls = (tool: 'ssh' | 'scp') => {
+    assert.ok(o.keepsCalls, 'the calls of this rig are not kept')
+    return readdirSync(wire)
       .filter(f => f.startsWith(`${tool}-`))
       .map(f => {
         const [args = '', environment = ''] = readFileSync(join(wire, f), 'utf8').split('--env--\n')
         return { args, environment }
       })
+  }
   return {
     dir,
     calls,
     env,
-    git: (...args: string[]) => git(local, ...args),
+    git: (...args: string[]) => gitIn(local, ...args),
     local,
     main,
     runsLog,
@@ -382,7 +442,7 @@ export function fanoutRig(
     fanout,
     record,
     tip: () => tip,
-    change: (files: Readonly<Record<string, string>>) => void (tip = commit(files)),
+    change: (files: Readonly<Record<string, string>>) => void (tip = commitIn(local, files)),
   }
 }
 

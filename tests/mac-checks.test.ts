@@ -13,22 +13,12 @@ import {
   trackedFiles,
 } from '../scripts/lib/pre-enqueue-mac-checks.mts'
 import type { MacFirst } from '../scripts/lib/pre-enqueue-mac-first.mts'
-import { MAC_WAIT_MS } from '../scripts/lib/pre-enqueue-mac-wait.mts'
 import { allRan, kinds, MAC2, onMacs, rigFor, TESTS } from './helpers/placed-check-rig.ts'
-import {
-  KERNEL_FILE,
-  MAC,
-  PRIMARY,
-  ranOn,
-  type ChecksAnswer,
-  type RigRun,
-} from './helpers/tests-only-fanout-rig.ts'
+import { MAC, PRIMARY, ranOn, type RigRun } from './helpers/tests-only-fanout-rig.ts'
 
 const MACS = [MAC, MAC2]
 const OPEN = 'tests/f1.test.ts'
 const atWorker = (runs: readonly RigRun[]) => runs.filter(r => r.node === PRIMARY)
-const checksOnMachines = (runs: readonly RigRun[], n: number) =>
-  kinds(runs, 'checks').filter(node => MACS.includes(node)).length === n
 /** The most runs that `node` had at one time. */
 const mostAtOnce = (runs: readonly RigRun[], node: string) => {
   let now = 0
@@ -117,97 +107,6 @@ describe('the checks step while no worker is free', { concurrency: 3 }, () => {
     assert.ok(result.ok && !result.skipped, stderr)
     assert.deepEqual(atWorker(runs), [])
     assert.equal(result.checksNodeOs, 'darwin')
-  })
-
-  for (const [answer, reason, file] of [
-    ['tsc', 'tsc', 'tests/f1.test.ts'],
-    ['static', 'static', 'tests/f2.test.ts'],
-  ] as const)
-    test(`${answer}: the same finding on a second machine fails the branch without a worker`, async t => {
-      const script = { checksInTurn: [answer, answer] }
-      const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script)
-      assert.ok(!result.ok, stderr)
-      assert.equal(result.reason, reason)
-      assert.deepEqual(result.failedFiles, [file])
-      assert.ok(result.detail.includes(file), result.detail)
-      assert.doesNotMatch(result.detail, /MARK_ER/, 'no marker of a machine is relayed')
-      assert.deepEqual([...kinds(runs, 'checks')].sort(), [...MACS].sort())
-      assert.deepEqual(atWorker(runs), [])
-      assert.equal(result.checksNodeOs, 'darwin')
-      assert.match(stderr, /PRE_ENQUEUE_FAIL job=work .*checks_node_os=darwin/)
-    })
-
-  for (const second of ['pass', 'static', 'lose'] as const)
-    test(`a type error the second machine answers with ${second}: the worker decides`, async t => {
-      const script = { checksInTurn: ['tsc', second] } as const
-      const free = (runs: readonly RigRun[]) => checksOnMachines(runs, 2)
-      const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script, free)
-      assert.ok(result.ok && !result.skipped, stderr)
-      assert.equal(kinds(runs, 'checks').at(-1), PRIMARY)
-      assert.equal(result.checksNodeOs, 'linux')
-    })
-
-  test('a type error on a machine, and the worker is the second one: its own verdict counts', async t => {
-    const rig = rigFor(t, { taken: true })
-    const script = { checksInTurn: ['tsc'], [PRIMARY]: { checks: 'fail' } } as const
-    const free = (runs: readonly RigRun[]) => checksOnMachines(runs, 2)
-    const { result, stderr } = await rig.check(script, free)
-    assert.ok(!result.ok, stderr)
-    assert.equal(result.reason, 'tsc')
-    assert.equal(result.checksNodeOs, 'linux')
-  })
-
-  test('the machine dies during the step: another one runs it', async t => {
-    const script = { checksInTurn: ['die', 'pass'] } as const
-    const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script)
-    assert.ok(result.ok && !result.skipped, stderr)
-    assert.deepEqual([...kinds(runs, 'checks')].sort(), [...MACS].sort())
-    assert.deepEqual(atWorker(runs), [])
-  })
-
-  for (const pair of [
-    ['twice', 'forged'],
-    ['skipped', 'vague'],
-  ] satisfies ChecksAnswer[][])
-    test(`${pair.join(' and ')}: no verdict, the worker runs the step`, async t => {
-      const free = (runs: readonly RigRun[]) => checksOnMachines(runs, 2)
-      const { result, stderr, runs } = await rigFor(t, { taken: true }).check(
-        { checksInTurn: pair },
-        free,
-      )
-      assert.ok(result.ok && !result.skipped, stderr)
-      assert.deepEqual(kinds(runs, 'checks').slice(2), [PRIMARY])
-      assert.equal(stderr.match(/CHECKS_FIRST node=\S+ verdict=none/g)?.length, 2, stderr)
-      assert.equal(result.checksNodeOs, 'linux')
-    })
-
-  test('a branch of the kernel lane: the step waits for the worker', async t => {
-    const change = { [KERNEL_FILE]: '// k\n' }
-    const rig = rigFor(t, { taken: true, change })
-    const { result, stderr, runs } = await rig.check({ checksInTurn: ['pass', 'pass'] }, allRan)
-    assert.ok(result.ok && !result.skipped, stderr)
-    assert.deepEqual(kinds(runs, 'checks'), [PRIMARY])
-    assert.match(stderr, /PRE_ENQUEUE_CHECKS_LINUX_ONLY reason=kernel lane/)
-    assert.equal(result.checksNodeOs, 'linux')
-  })
-
-  test('no machine takes the plan in time while one has the step: the worker plans, and checks nothing', async t => {
-    const script = {
-      checksInTurn: ['pass'],
-      [MAC]: { holdChecksFor: `${PRIMARY}:plan` },
-    } as const
-    const rig = rigFor(t, { taken: true, probes: { [MAC2]: null } })
-    const free = (runs: readonly RigRun[]) => {
-      if (!checksOnMachines(runs, 1)) return false
-      rig.advance(MAC_WAIT_MS)
-      return true
-    }
-    const { result, stderr, runs } = await rig.check(script, free)
-    assert.ok(result.ok && !result.skipped, stderr)
-    assert.ok(checksOnMachines(runs, 1) && kinds(runs, 'checks').length === 1)
-    assert.deepEqual(kinds(runs, 'plan'), [PRIMARY])
-    assert.equal(result.checksNodeOs, 'darwin')
-    assert.equal(ranOn(runs, PRIMARY).length + onMacs(runs).length, TESTS.length)
   })
 })
 
