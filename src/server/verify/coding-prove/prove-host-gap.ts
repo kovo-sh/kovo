@@ -40,6 +40,7 @@ import { roundAuthJarIdOf, roundJarBearerMintOf } from './prove-auth-jar-transit
 import { jarAccountPersonaOf } from './persona-aliases.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { zeroMutationPostPlaneOf } from './prove-post-read-bracket.ts'
+import { unfetchedListingPlaneOf } from './choreography/refuters.ts'
 import { capsuleCustodyOf, type CapsuleCustody } from './prove-prior-run-custody.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
@@ -332,6 +333,7 @@ function hostGapOf(
       ...(probed === undefined ? custody : withProbeMint(core, state, custody, probed)),
       ...jarTakeoverPlaneOf(state),
       ...zeroMutationPostPlaneOf(state, probe),
+      ...unfetchedListingPlaneOf(state, probe),
     },
   }
 }

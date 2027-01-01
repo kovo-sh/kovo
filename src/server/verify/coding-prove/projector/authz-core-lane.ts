@@ -47,6 +47,8 @@ import { evidenceFactLog } from '../prove-host-ports.ts'
 import { zeroMutationPostPlaneOf } from '../prove-post-read-bracket.ts'
 import { capsuleCustodyOf } from '../prove-prior-run-custody.ts'
 import type { KisZeroMutationPostPlane } from '../../replay/kis-zero-mutation-post-codec.ts'
+import type { KisUnfetchedListingPlane } from '../../replay/kis-unfetched-listing-codec.ts'
+import { unfetchedListingPlaneOf } from '../choreography/refuters.ts'
 import type { PriorRunGrant } from '../prove-prior-run-grants.ts'
 import { readbackAdviceLines, type ReadbackAdvice } from '../prove-rbac-next-witness.ts'
 import {
@@ -110,7 +112,7 @@ function readingOf(
   round: AttestedRound,
   family: AuthzCoreFamily,
   priorRun: PriorRunReader,
-  planes: KisJarTakeoverPlane & KisZeroMutationPostPlane,
+  planes: KisJarTakeoverPlane & KisZeroMutationPostPlane & KisUnfetchedListingPlane,
 ): AuthzCoreBuild<CoreJudge> {
   const { actorPersona } = round.probe.ex
   const custody = capsuleCustodyOf(evidenceFactLog(core.evidence), actorPersona, core.onCounter)
@@ -489,6 +491,7 @@ export function settleOnAuthzCore(
   const reading = readingOf(core, round, family, priorRun, {
     ...jarTakeoverPlaneOf(state),
     ...zeroMutationPostPlaneOf(state, round.probe.ex.exchangeId),
+    ...unfetchedListingPlaneOf(state, round.probe.ex.exchangeId),
   })
   const opened = (reason: PolicyOpenReason, readIntake: () => LiveIntake): RoundExecutionResult => {
     // The open policy is the served probe's; the refused write that landed is proved on the wire without it.
