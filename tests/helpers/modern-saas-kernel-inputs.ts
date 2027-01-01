@@ -102,6 +102,7 @@ function factLogOf(exchanges: readonly CustodyExchange[]): HostFactLog {
       actor: ex.meta.actor,
       actorPrivilege: ex.meta.personaPrivilege,
       timestampMs: r.timestampMs,
+      ...(ex.meta.egressIp ? { egressIp: ex.meta.egressIp } : {}),
       ...ex.hostSpan,
       ...(ex.meta.wireCredentialProvenance
         ? { wireCredentialProvenance: ex.meta.wireCredentialProvenance }

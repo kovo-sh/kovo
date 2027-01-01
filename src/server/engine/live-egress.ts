@@ -621,6 +621,7 @@ function recordV9Exchange(
     durationMs: res.durationMs,
     startedAt: clock.startedAt,
     endedAt: clock.endedAt,
+    ...responseEgressAttestationOf(res),
     timestampMs: clock.startedAt, // hop start (the recorder path's stamp): rate-limit custody reads it verbatim
   })
   if (fact) {

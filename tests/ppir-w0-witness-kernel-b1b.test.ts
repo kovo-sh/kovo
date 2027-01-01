@@ -287,6 +287,7 @@ function xffRound(spoof: boolean): {
       rawResponseBody: null,
       actor: 'anon',
       timestampMs: t0 + offsetMs,
+      egressIp: '203.0.113.5',
     })
     const digest = computeHostExchangeContentDigest(log.getExchange(id)!)
     byId.set(id, {

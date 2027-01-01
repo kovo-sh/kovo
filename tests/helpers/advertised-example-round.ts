@@ -34,6 +34,7 @@ import {
 } from './prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
+const EGRESS_IP = '203.0.113.200'
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
 
 /** The run roster each pairing is advertised for. */
@@ -148,6 +149,7 @@ export async function runAdvertisedExample(
       ...{ exchangeId, method: req.method, url: url.href, origin: url.origin, status },
       pathAndQuery: `${url.pathname}${url.search}`,
       ...{ requestHeaders, rawRequestBody: body, responseHeaders, rawResponseBody: responseBody },
+      egressIp: EGRESS_IP,
       actor: persona === null ? null : actor,
       actorTenant: persona?.tenant ?? null,
       ...{ timestampMs: startedAt, startedAt, endedAt: await stamp() },
@@ -158,7 +160,7 @@ export async function runAdvertisedExample(
       status,
       headers: { ...responseHeaders, 'x-kovo-exchange-id': exchangeId },
       body: responseBody,
-      egressIp: '203.0.113.200',
+      egressIp: EGRESS_IP,
       ...(persona === null ? {} : fakeBrokerPersonaAttestation(actor)),
       wireRequest: { hostAddedHeaders: persona === null ? [] : [carrier], csrf: 'not_bound' },
     }
