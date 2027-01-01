@@ -226,6 +226,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'graphqlRefusedPersonas?, actedBasis: {kind}, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
+      "accessOpen?: [{persona, reason: 'unjudged'|'refusal_recorded'|'anonymous_untested'}], " +
       "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
       'exploredOnly: [{plane, name, sources}], tested: [{plane, name, sources, testedBy: [oracle]}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
@@ -267,7 +268,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "servedOwners: whose object each persona answered 2xx there was served, by the owner's canary in the body, until an " +
       'access-control prove as that persona settles (a row with several wireObservedServedIdParams: one for each, with the ' +
       'other ids unchanged); unattested (? in kovo-board open): the host cannot tell, so find the ' +
-      'owner yourself; crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
+      'owner yourself; accessOpen: once one access verdict settled there, whose access none judged (unjudged), who also ' +
+      'drew 401 / 403 there (refusal_recorded) and a signed-out 2xx nobody judged (anonymous_untested); a seal as a ' +
+      'lower-ranked persona leaves a higher-ranked one of its own tenant here with no proof owed, so authz may be ' +
+      'settled beside it; ' +
+      'crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
       'coverage=redirect_only: a signed-in persona was redirected, or a signed-out one off the ' +
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
       'graphqlRefusedPersonas: every 2xx they drew there held GraphQL errors and none of the fields asked for, so they count ' +

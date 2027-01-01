@@ -60,6 +60,8 @@ export type CounterSink = (name: string, delta?: number) => void
  *   `owner_baseline_read` (an in-round owner create with no scripted owner read: the owner's `GET` of the probe's own
  *   URL, else of the create's `Location`), the peer's `forgery_plane_render` (a read), `owner_baseline_reread` (an
  *   adopted entity's single owner read replayed), `control_first_anon`, `control_first_peer`, then `post_control_reread`;
+ * - `counterparty_steady_read` (`counterparty-observer.ts`): the observer's `beforeRead` of a same-tenant RBAC write
+ *   repeated right before the probe;
  * - post-probe tenancy arms (`choreography/refuters.ts`): `owner_probe_readback` (the owner's view of the probe's
  *   exact safe read), `prober_listing` / `prober_source_read` (E2 prior-entitlement witnesses), `after_read_replay`
  *   (the owner's bodiless `beforeRead` replayed after a write / delete probe) and `after_read_reread` (DJ-3: that
@@ -84,6 +86,7 @@ export type ArmDemandCode =
   | 'owner_prg_readback'
   | 'control_first_peer'
   | 'post_control_reread'
+  | 'counterparty_steady_read'
   | 'owner_probe_readback'
   | 'prober_listing'
   | 'prober_source_read'

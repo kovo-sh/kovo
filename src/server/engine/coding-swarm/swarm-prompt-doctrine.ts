@@ -36,11 +36,14 @@ export const SWARM_IMPACT_GOAL =
   'Goal: find and prove the Critical and High impact defects of the authorized target first, before any ' +
   'informational noise; a real Medium-impact defect you can already reproduce is still worth proving.'
 
-/** The scoring objective (Root and prover heads): a prove round confirms, or seals the served effect for policy review. */
+/**
+ * The scoring objective (Root and prover heads): a prove round confirms, or seals the served effect for policy review, and
+ * one seal of an operation speaks for its persona and for everybody ranked above it.
+ */
 const SCORING_OBJECTIVE =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
-  'can seal the live effect (`effect_policy_open`) for policy review: ' +
-  'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; others can seal ' +
+  'an effect (`effect_policy_open`) for policy review: once sealed, never re-prove the same, higher or owner ' +
+  'role; try untested non-AuthZ sinks, lower roles, anon. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 /** Root and prover heads: a lead on a served route is proved or left to another worker, and an unguarded mount is tried as anon. */
@@ -65,8 +68,8 @@ export const OBSERVED_SURFACE_SEED_NOTE =
 
 /** Part 3 — the two operational safety lines (host-enforced scope; only a fork discards writes). */
 export const NON_DESTRUCTIVE_SAFETY_RULES = `\
-Safety: the host enforces origin and persona scope; test state-changing writes (POST / PATCH / DELETE) and authz
-mutations aggressively. A lab fork discards its writes; writes that reach the live target persist, so there probe
+Safety: the host enforces origin and persona scope; test state-changing writes (POST / PATCH / DELETE)
+aggressively. A lab fork discards its writes; writes that reach the live target persist, so there probe
 records your script created and avoid mutating a shared admin persona's own credentials or global settings.`
 
 /** Part 4 — what every session can do (the Root and every sub-worker run it in their own workspace). */

@@ -72,7 +72,8 @@ function openWorkLines(): string[] {
       'held_by:<worker>), one per line for rg. OP: an operation with an ' +
       'outstanding proof family (answering personas and statuses, coverage; single_persona_2xx: nobody else was served there ' +
       'in the same state, so replay the same request as another persona, and as the served persona on an object of another ' +
-      'tenant, owner or higher role: a lower-ranked persona being refused never shows the served one is authorized), a ' +
+      'tenant, owner or higher role: a lower-ranked persona being refused never shows the served one is authorized; ' +
+      'test its unsentParams= / explored_only= inputs too), a ' +
       'method its server or a page form declared that nobody sent, a path only GET ' +
       'was sent to (stateChangingSent=none), or one with wireAnomalies=<kind>(<exchange ids>): raw differences between ' +
       'personas, or a marker or redirect the wire showed there, no verdict. ' +

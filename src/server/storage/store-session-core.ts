@@ -132,8 +132,6 @@ export abstract class StoreSessionCore {
       'facts',
       'graph_edges',
       'broker_exchanges',
-      'approval_requests',
-      'approval_leases',
       'replay_specs',
       'retest_runs',
       'coverage_entries',

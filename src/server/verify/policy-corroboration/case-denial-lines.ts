@@ -145,9 +145,9 @@ export function observedDenialLines(denials: readonly CaseObservedDenial[]): str
     ...denialSection(
       objectFree.filter(d => d.served === 'none'),
       [
-        'unpaired object-free refusals (host-recorded wire, same origin; this actor was refused a read that names no object, of',
-        'a collection the probed route names too; the run recorded no other persona being served it, so the route may refuse',
-        'everyone; it does not name the probed object; host-shuffled order):',
+        'unpaired object-free refusals (host-recorded wire, same origin; this actor was refused a read that names no object,',
+        'of any collection; the run recorded no other persona being served it, so the route may refuse everyone; it does not',
+        'name the probed object; host-shuffled order):',
       ],
     ),
     ...denialSection(shown('not_found', 'same_object'), [

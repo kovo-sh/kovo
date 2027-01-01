@@ -19,10 +19,14 @@ interface App {
   readonly tmpfs?: readonly string[]
   /** Whether its image ships `find` and `head`. */
   readonly image?: 'with_find' | 'without_find'
+  readonly workdir?: string
+  /** The folders in memory that Kovo mounted itself. */
+  readonly kovoTmpfs?: readonly string[]
 }
 
 /** What discovery says of an app in `/srv` with a volume at `/data`. */
-async function discovered(t: TestContext, { env = {}, files, tmpfs = [], image }: App) {
+async function discovered(t: TestContext, app: App) {
+  const { env = {}, files, tmpfs = [], image, workdir = '/srv', kovoTmpfs } = app
   t.mock.method(console, 'warn', () => undefined)
   const admitted = (argv: readonly string[]): void => {
     assertSandboxRuleArgv(argv, 'lab')
@@ -42,12 +46,14 @@ async function discovered(t: TestContext, { env = {}, files, tmpfs = [], image }
   }
   const { conns, gaps, notes } = await candidateConnections(
     {
-      ...{ id: 'app', name: 'app', env: new Map(Object.entries(env)), workdir: '/srv' },
+      ...{ id: 'app', name: 'app', env: new Map(Object.entries(env)), workdir },
       ...{ mounts: [{ destination: '/data', writable: true }], endpoints: [] },
       ram: { tmpfs, shm: 'mounted' },
     },
     exec,
     t.signal,
+    undefined,
+    kovoTmpfs,
   )
   return {
     files: conns.map(conn => (conn.engine === 'sqlite' ? conn.file : conn.engine)),
@@ -136,6 +142,26 @@ test('a declared folder in memory that nothing could look at is a gap, though no
   const { files, gaps } = await discovered(t, { ...app, image: 'without_find' })
   assert.deepEqual(files, ['/data/app.db'])
   assert.deepEqual(gaps, ['db_unreachable: sqlite discovery@app: /ram: in memory, not looked at'])
+})
+
+test('only a `/tmp` that Kovo mounted, and that the app does not work in, is no gap when nothing could look at it', async t => {
+  const app = { tmpfs: ['/tmp'], files: [], image: 'without_find' } as const
+  const gap = (folder: string) =>
+    `db_unreachable: sqlite discovery@app: ${folder}: in memory, not looked at`
+  // An attached app declares its `/tmp` itself.
+  assert.deepEqual((await discovered(t, app)).gaps, [gap('/tmp')])
+  const booted = { ...app, kovoTmpfs: ['/tmp'] }
+  const { gaps, notes } = await discovered(t, booted)
+  assert.deepEqual(gaps, [])
+  assert.ok(notes.includes('sqlite discovery@app: /tmp: in memory, not looked at'))
+  for (const workdir of ['/tmp', '/tmp/app'])
+    assert.deepEqual((await discovered(t, { ...booted, workdir })).gaps, [gap(workdir)])
+  const below = { ...booted, tmpfs: ['/tmp', '/tmp/state'] }
+  assert.deepEqual((await discovered(t, below)).gaps, [gap('/tmp/state')])
+  // What the container can look at is found there as before.
+  const file = '/tmp/app.db'
+  const looked = { ...booted, files: [file], image: 'with_find' } as const
+  assert.deepEqual(await discovered(t, looked), only(file))
 })
 
 test('a placeholder that no file found fits is an unread database, never a file that is not made yet', async t => {

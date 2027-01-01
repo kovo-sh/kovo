@@ -26,7 +26,8 @@
  *    because the kernel exempts one replay from canary custody and a second one would be an echo. A script's own
  *    anonymous send of the plant's route stays an ordinary ledger exchange the kernel judges (grant window, canary);
  *  - every other control slot never cherry-picks a denial: any recorded same-request exchange by that slot's principal
- *    class in the slot's window that was not a `401` / `403` is cited instead of the host's own send (the kernel then rejects).
+ *    class in the slot's window that was no refusal is cited, whatever refusal came before it (the kernel then rejects;
+ *    `exported-artifact-control-citation.ts`).
  *    The claim's probe is never a control of itself: when the export and the download are one request, the outsider's
  *    OTHER sends of it fill the slot, and one that was not refused is `outsider_export_denial_missing`; likewise an
  *    anonymous probe that repeats an owner arm leaves that arm's slot to the OTHER anonymous sends, and one that was
@@ -84,6 +85,12 @@ import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { namesFileOf, repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { sendExchange } from './prove-host-dispatch.ts'
+import {
+  citeControl,
+  type ControlSender,
+  isDenialStatus,
+  isRedirectStatus,
+} from './exported-artifact-control-citation.ts'
 import {
   outsiderGotOwnExport,
   ownExportCounterOf,
@@ -222,22 +229,6 @@ const sameRequest = (e: RecordedProveExchange, src: RecordedProveExchange): bool
   e.origin === src.origin &&
   e.method.toUpperCase() === src.method.toUpperCase() &&
   e.pathAndQuery === src.pathAndQuery
-
-const isDenialStatus = (status: number): boolean => status === 401 || status === 403
-const isRedirectStatus = (status: number): boolean => status >= 300 && status < 400
-
-/**
- * The slot's cited control: the first recorded candidate (same request, the slot's principal class and window) that
- * was not a `401` / `403` (a served sibling voids the denial: fail closed), else the host's own send.
- */
-function citeControl(
-  candidates: readonly RecordedProveExchange[],
-  hostSend: RecordedProveExchange,
-  taken: ReadonlySet<string>,
-): RecordedProveExchange {
-  const open = candidates.filter(e => !taken.has(e.exchangeId))
-  return open.find(e => !isDenialStatus(e.status)) ?? hostSend
-}
 
 /** Runs one host control send; a send failure is the slot's typed miss (surfaced verbatim). */
 async function sendControl(
@@ -485,19 +476,28 @@ async function armControls(
       return t !== null && t !== tenant && e.seq > claim.plant.seq && sameRequest(e, src)
     })
   const taken = new Set<string>([claim.probe.exchangeId, anonPlantDenied.exchangeId])
-  const cite = (candidates: readonly RecordedProveExchange[], hostSend: RecordedProveExchange) => {
-    const cited = citeControl(candidates, hostSend, taken)
+  const cite = (
+    sender: ControlSender,
+    candidates: readonly RecordedProveExchange[],
+    hostSend: RecordedProveExchange,
+  ) => {
+    const cited = citeControl(sender, candidates, hostSend, taken)
     taken.add(cited.exchangeId)
     return cited
   }
-  const anonExportDenied = cite(anonOf(claim.exportTrigger, -1), hostAnonExport)
+  const anonExportDenied = cite('anonymous', anonOf(claim.exportTrigger, -1), hostAnonExport)
   const anonSourceDeniedAfter = cite(
+    'anonymous',
     anonOf(claim.sourceReadAfter, claim.exportTrigger.seq),
     hostAnonAfter,
   )
-  const anonSourceDenied = cite(anonOf(claim.sourceReadBefore, claim.plant.seq), hostAnonSource)
+  const anonSourceDenied = cite(
+    'anonymous',
+    anonOf(claim.sourceReadBefore, claim.plant.seq),
+    hostAnonSource,
+  )
   const anonProbeDenied =
-    hostAnonProbe === null ? null : cite(anonOf(claim.probe, minterSeq), hostAnonProbe)
+    hostAnonProbe === null ? null : cite('anonymous', anonOf(claim.probe, minterSeq), hostAnonProbe)
   const anonCited: readonly (readonly [OwnerArm, RecordedProveExchange])[] = [
     ['exportTrigger', anonExportDenied],
     ['sourceReadBefore', anonSourceDenied],
@@ -513,8 +513,8 @@ async function armControls(
       )
         return miss({ kind: 'anon_denial_missing', arm, unrefused: { exchangeId, status } })
   const refused = hostRefusals && {
-    source: cite(foreign(claim.sourceReadBefore), hostRefusals.source),
-    export: cite(foreign(claim.exportTrigger), hostRefusals.export),
+    source: cite('outsider', foreign(claim.sourceReadBefore), hostRefusals.source),
+    export: cite('outsider', foreign(claim.exportTrigger), hostRefusals.export),
   }
   if (side.kind === 'outsider' && refused !== null) {
     const { exchangeId, status } = refused.export
