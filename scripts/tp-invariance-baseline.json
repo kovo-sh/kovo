@@ -295,7 +295,7 @@
     "body_format.T10-id-stringify::r305-cprot-graphql-all-refusal-errors-control-tp",
     "body_format.T10-id-stringify::r305-qa-c60-63b26b0a8b-bl-cross-tenant-control-fp-091078f3a899-tp",
     "body_format.T10-id-stringify::r305-qa-c60-830600bebf-prg-read-9b14b4dc38b9-tp",
-    "body_format.T10-id-stringify::r305-qa-fp-c60-cba005b22f-64scope-cap-837392f00854-tp",
+    "body_format.T10-id-stringify::r305-v007-batch-control-proven-bound-tp",
     "body_format.benign-sibling-metadata+outbound_chain.multi-hop-302-chain::r305-qa-access-codes-issued-and-alpha-bcfb24fcfb22-tp",
     "body_format.benign-sibling-metadata+outbound_chain.redirect-query-carrier::r305-p0-fix-fp-c60-749ba236cd-moved-record-path-ids-096ac31e4b3b-tp",
     "body_format.benign-sibling-metadata+redirect_headers.mixed-case-header-names::aks-w2b-privacy-flag-create-tp",
