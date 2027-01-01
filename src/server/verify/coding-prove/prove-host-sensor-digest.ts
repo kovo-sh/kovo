@@ -217,7 +217,7 @@ export function countHostSensors(core: ProveHostCore, state: RoundState): void {
   core.onCounter?.(`coding_prove.sensors.db_diff.${digest.dbDiff.kind}`)
 }
 
-type ForkDialed = Pick<RoundForkLedger, 'scopes' | 'oobPeers'>
+type ForkDialed = Pick<RoundForkLedger, 'scopes' | 'universe'>
 
 /**
  * The universes whose containers may answer for `mint`: those its carrier exchanges dialed. A mint no recorded exchange
@@ -226,11 +226,11 @@ type ForkDialed = Pick<RoundForkLedger, 'scopes' | 'oobPeers'>
 function dialedFor(
   mint: ProveOobMint,
   facts: HostSensorReadings['oob']['facts'],
-  { scopes, oobPeers }: ForkDialed,
+  { scopes, universe: { peers } }: ForkDialed,
 ): { readonly live: boolean; readonly fork: boolean } {
   const carriers = carriersOf(mint, facts)
   const hops = carriers.length > 0 ? carriers : facts
-  if (hops.length === 0) return { live: oobPeers === null, fork: oobPeers !== null }
+  if (hops.length === 0) return { live: peers.kind === 'none', fork: peers.kind !== 'none' }
   const forked = hops.filter(f => scopes.some(s => s.exchangeId === f.exchangeId))
   return { live: forked.length < hops.length, fork: forked.length > 0 }
 }
@@ -244,10 +244,10 @@ const exploreScopeOf =
   (live, mint) => {
     if (live.kind === 'direct') return live
     const dialed = dialedFor(mint, facts, fork)
-    const { oobPeers } = fork
+    const { peers } = fork.universe
     const containers = new Set([
       ...(dialed.live ? live.targetContainers() : []),
-      ...(dialed.fork && oobPeers?.kind === 'attested' ? oobPeers.containerIds : []),
+      ...(dialed.fork && peers.kind === 'attested' ? peers.containerIds : []),
     ])
     return { ...live, targetContainers: () => (live.relay === 'bound' ? containers : new Set()) }
   }
@@ -257,7 +257,7 @@ function oobCreditOf(readings: HostSensorReadings, fork: ForkDialed): ExploreOob
   const { custody, facts } = readings.oob
   if (custody?.targetScope.kind === 'lab' && custody.targetScope.relay === 'absent')
     return { kind: 'uncredited', reason: 'lab_relay_absent' }
-  const isForkUnnamed = fork.oobPeers?.kind !== 'attested'
+  const isForkUnnamed = fork.universe.peers.kind !== 'attested'
   return isForkUnnamed && liveMintsOf(readings).some(m => dialedFor(m, facts, fork).fork)
     ? { kind: 'uncredited', reason: 'fork_no_egress_sink' }
     : { kind: 'credited' }

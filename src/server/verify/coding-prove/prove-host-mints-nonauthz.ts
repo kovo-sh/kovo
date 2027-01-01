@@ -29,6 +29,7 @@ import {
 } from './prove-fork-sentinel.ts'
 import type { JarTakeoverOutcome } from './prove-auth-jar-takeover.ts'
 import { activeDialOf, type HopDial } from './prove-fork-round-ledger.ts'
+import { plansFork } from './prove-round-universe-machine.ts'
 import { FS_SENTINEL_USAGE, fsSentinelPlantSiteOf } from './prove-fs-sentinel-site.ts'
 import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
@@ -519,7 +520,7 @@ function signInCarriedVaultValue(
  */
 const ridesFork = ({ fork }: Pick<RoundState, 'fork'>): boolean =>
   activeDialOf(fork).kind === 'fork' ||
-  (fork.universe.kind === 'uncommitted' && fork.explore.kind === 'fork_on_first_hop')
+  (fork.universe.kind === 'uncommitted' && plansFork(fork.universe.plan))
 
 /**
  * Step 4b isolated-persona custody: a credential rotation may bind to a persona THIS round signed in as its own

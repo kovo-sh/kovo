@@ -23,6 +23,7 @@ import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
+import { LIVE_UNIVERSE } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { epochFilteredRoleWitnesses } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
@@ -171,7 +172,7 @@ describe('Plane A: host persona order from verified soft witnesses', () => {
     // Only `roleWitnesses` is read before a witness query (the transcript itself never consults grant epochs).
     const filtered = epochFilteredRoleWitnesses(
       { roleWitnesses: port } as unknown as ProveHostCore,
-      { universe: { kind: 'live' } },
+      { universe: LIVE_UNIVERSE },
     )
     assert.equal(filtered.kind, 'bound')
     if (port.kind === 'bound' && filtered.kind === 'bound')

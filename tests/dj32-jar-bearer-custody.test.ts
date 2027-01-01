@@ -35,6 +35,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { On } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -459,7 +461,10 @@ describe('minted bearer custody at the seal', () => {
     assert.equal(hops.after.status, 200)
     assert.equal(gapOf(seal(round, hops)), 'attested')
     const onFork = round.fork.seen.length
-    round.state.fork.universe = { kind: 'live' }
+    // No event leads a forked round back to the live target: the round is handed a live ledger instead.
+    const live = Object.assign(newSharedRoundForkLedger(), { scopes: round.state.fork.scopes })
+    live.send(On.DialedLive())
+    Object.assign(round.state, { fork: live })
     await assert.rejects(call('/api/user'), /minted_bearer_universe_split/)
     assert.deepEqual([round.fork.seen.length, round.seen.length], [onFork, 0], 'nothing was sent')
   })
