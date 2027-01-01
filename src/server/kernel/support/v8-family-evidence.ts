@@ -730,13 +730,12 @@ export const isClippedSnapshot = (rows: readonly unknown[]): boolean =>
  * read once at its first present key in priority order, is the value: a null or string there never falls through to a
  * later key (another field, maybe another unit, than the other snapshot reads). Two balance-bearing nodes (sibling
  * wallets, pockets, a row list beside a total), an unreadable hit, a node past the registered depth or a walk past the registered
- * node ceiling name no single balance (fails closed). The field it was read from comes with it: two fields may hold two
- * units (`balance`, `balance_cents`).
+ * node ceiling name no single balance (fails closed). Its field and the node holding it come with it: they name its unit.
  */
 export function uniqueBalance(
   root: unknown,
   keys: readonly string[],
-): { readonly key: string; readonly value: number } | undefined {
+): { readonly key: string; readonly value: number; readonly holder: object } | undefined {
   const keySet: ReadonlySet<string> = new Set(keys),
     hits: Array<ReturnType<typeof uniqueBalance>> = [],
     queue: Array<{ node: unknown; depth: number }> = [{ node: root, depth: 0 }]
@@ -754,7 +753,7 @@ export function uniqueBalance(
         vs = es.filter(([ek]) => ek.toLowerCase() === key).map(([, v]) => v)
       hits.push(
         key !== undefined && vs.length === 1 && Number.isFinite(vs[0])
-          ? { key, value: vs[0] as number }
+          ? { key, value: vs[0] as number, holder: node }
           : undefined,
       )
     }
@@ -859,30 +858,40 @@ export function ownStringField(
         return v === v.trim() ? v : undefined
   return undefined
 }
-const isObjectNode = (v: unknown): v is object => v !== null && typeof v === 'object'
 /**
  * Balance rows naming more than one unit, or a unit that is not a string, sum no single quantity. Every currency key
- * in each row's subtree counts, within the registered walk ceiling (past it: fails closed). Where only some rows name a
- * unit, the others may hold another one.
+ * in each row's subtree counts, within the registered walk ceiling (past it: fails closed).
  */
 export function mixedUnitRows(rows: readonly unknown[], keys: ReadonlySet<string>): boolean {
   const units = new Set<string>(),
-    labelled = new Set<unknown>(),
-    queue = rows.filter(isObjectNode).map(node => ({ node, row: node }))
-  const rowCount = queue.length
+    queue: unknown[] = rows.filter(r => r && typeof r === 'object')
   for (let i = 0; i < queue.length; i += 1) {
     if (i > KERNEL_JSON_WALK_MAX_NODES) return true
-    const { node, row } = queue[i]!
-    for (const [k, v] of Object.entries(node)) {
+    for (const [k, v] of Object.entries(queue[i] as object)) {
       if (!keys.has(k.toLowerCase())) {
-        if (isObjectNode(v)) queue.push({ node: v, row }) // object nodes only count toward the ceiling
-      } else if (typeof v === 'string') {
-        units.add(v.trim().toLowerCase())
-        labelled.add(row)
-      } else return true
+        if (v && typeof v === 'object') queue.push(v) // object nodes only count toward the ceiling
+      } else if (typeof v === 'string') units.add(v.trim().toLowerCase())
+      else return true
     }
   }
-  return units.size > 1 || (labelled.size > 0 && labelled.size < rowCount)
+  return units.size > 1
+}
+/**
+ * The unit label of one balance (its first currency key, lowercased), `''` when its row names none. A label nested in the
+ * row counts; a nested `unit` counts only beside the balance itself (`limit: { max: 5, unit: 'day' }` names a period).
+ * Only for a read `mixedUnitRows` accepted: that walk was whole, and every label in it is one string.
+ */
+export function unitLabelOf(row: object, holder: object, keys: ReadonlySet<string>): string {
+  const queue: object[] = [row]
+  for (const node of queue)
+    for (const [k, v] of Object.entries(node)) {
+      const lk = k.toLowerCase()
+      if (typeof v === 'string') {
+        if (keys.has(lk) && (lk !== 'unit' || node === row || node === holder))
+          return v.trim().toLowerCase()
+      } else if (v && typeof v === 'object') queue.push(v as object)
+    }
+  return ''
 }
 /** The rows a ledger read lists: the body when it is an array, else its first own array under `keys`. */
 export const ledgerRows = (json: unknown, keys: readonly string[]): readonly unknown[] =>

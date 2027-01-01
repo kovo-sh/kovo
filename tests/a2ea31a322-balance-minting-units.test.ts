@@ -1,114 +1,239 @@
 /**
- * c60-a2ea31a322: a balance or ledger read whose rows do not share one unit sums no total, so `balance_minting` has
- * nothing to compare. The composite verdicts are pinned in `tests/parity/corpus/c60-a2ea31a322-balance-minting-*.json`.
+ * c60-a2ea31a322: `balance_minting` compares two balance totals unless one unit's total fell while another's rose (an
+ * exchange or a mixed-unit transfer that may conserve value). Rows that merely differ in label or field never refuse a
+ * read: where no unit fell, value rose whatever the units are.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  extractBalanceMap,
-  extractLedgerBalanceMap,
-} from '../src/server/kernel/support/hydrate-3.ts'
+import { signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
+import '../src/server/terminal-oracle-registry.ts'
 
-type Rec = NonNullable<Parameters<typeof extractBalanceMap>[0]>
-const read = (json: unknown) => {
-  const map = extractBalanceMap({ id: 'r', body: JSON.stringify(json) } as unknown as Rec)
-  return map && { ...map }
+const KEY = 'units-test-signing-key-0000'
+const ORIGIN = 'http://127.0.0.1:4410'
+const DELTA = 'Balance rose beyond authorized credit.'
+type Entries = Parameters<typeof verifyCompositeReceipt>[1]['entries']
+
+function exchange(
+  id: string,
+  seq: number,
+  method: string,
+  path: string,
+  json: unknown,
+  requestJson?: unknown,
+) {
+  const entry = {
+    exchangeId: id,
+    seq,
+    origin: ORIGIN,
+    timestampMs: 1_700_000_000_000 + seq * 250,
+    actorPersona: 'member_a',
+    actorRoleLabel: 'member [slug=tenant-a] (tenant-a)',
+    cleanSession: true,
+    step: {
+      id,
+      arm: method === 'GET' ? 'control' : 'probe',
+      method,
+      route: path,
+      pathAndQuery: path,
+      status: 200,
+      actor: {
+        handle: 'member_a',
+        role: 'member',
+        tenant: 'tenant-a',
+        auth: 'bearer',
+        sameSite: null,
+      },
+      json,
+      body: JSON.stringify(json),
+      ...(requestJson ? { requestJson } : {}),
+      requestHeaders: { authorization: 'Bearer parity-mkc4b-member-a' },
+      responseHeaders: { 'content-type': 'application/json' },
+    },
+  }
+  return { ...entry, hostSignature: signHostRecord(entry as never, KEY) }
 }
 
-test('wallet rows read from two balance fields sum no total; one field does', () => {
-  assert.equal(
-    read({
-      wallets: [
-        { id: 'w1', balance: 100 },
-        { id: 'w2', balance_cents: 5000 },
-      ],
-    }),
-    undefined,
-  )
-  assert.deepEqual(
-    read({
-      wallets: [
-        { id: 'w1', balance_cents: 100 },
-        { id: 'w2', balance_cents: 50 },
-      ],
-    }),
-    { w1: 100, w2: 50 },
-  )
-  // Every row shows both twins: each is read from the same field.
-  assert.deepEqual(
-    read({
-      wallets: [
-        { id: 'w1', balance: 1, balance_cents: 100 },
-        { id: 'w2', balance: 2, balance_cents: 200 },
-      ],
-    }),
-    { w1: 1, w2: 2 },
-  )
-})
-
-test('ledger rows mixing cents and major-unit amounts sum no total; one unit does', () => {
-  const w1 = { account_id: 'w1' },
-    w2 = { account_id: 'w2' }
-  assert.equal(
-    extractLedgerBalanceMap({
-      entries: [
-        { ...w1, amount: 100 },
-        { ...w2, amount_cents: 5000 },
-      ],
-    }),
-    undefined,
-  )
-  assert.equal(
-    extractLedgerBalanceMap([
-      { ...w1, amountCents: 100 },
-      { ...w2, delta: 5 },
-    ]),
-    undefined,
-  )
-  assert.deepEqual(
-    {
-      ...extractLedgerBalanceMap({
-        entries: [
-          { ...w1, amount_cents: 100 },
-          { ...w2, amount_cents: 50 },
-        ],
-      }),
+/** The composite verdict of one transfer w1 -> w2 between two reads. */
+function confirms(before: unknown, after: unknown): boolean {
+  const entries = [
+    exchange('w_base', 1, 'GET', '/api/wallets', before),
+    exchange(
+      'w_p1',
+      2,
+      'POST',
+      '/api/transfers',
+      { status: 'ok' },
+      { from: 'w1', to: 'w2', amount: 50 },
+    ),
+    exchange('w_fin', 3, 'GET', '/api/wallets', after),
+  ] as unknown as Entries
+  const receipt = {
+    chainId: 'UNITS',
+    terminalVulnClass: 'economic_conservation',
+    causalEdges: [],
+    replayMode: 'fresh_clean_replay',
+    hops: [
+      {
+        hopId: 'hop_1',
+        surface: 'http',
+        exchangeIds: ['w_p1'],
+        oobEventIds: [],
+        browserTraceIds: [],
+        claimedDelta: DELTA,
+        target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/transfers' },
+        producedCapabilities: [],
+        consumedCapabilities: [],
+      },
+    ],
+    terminalImpact: {
+      terminalHopId: 'hop_1',
+      terminalExchangeId: 'w_p1',
+      claimedImpact: DELTA,
+      summary: DELTA,
+      preChainControlExchangeIds: ['w_base'],
+      postChainReadbackExchangeIds: ['w_fin'],
+      oracleFamily: 'economic_conservation',
+      oracleInput: {
+        equation: 'balance_minting',
+        baselineReadback: 'w_base',
+        actions: ['w_p1'],
+        finalReadback: 'w_fin',
+      },
     },
-    { w1: 100, w2: 50 },
+  }
+  const res = verifyCompositeReceipt(
+    receipt as never,
+    { entries },
+    { signingKey: KEY, attackerPersonas: ['member_a'] },
   )
-})
+  return res.confirmed === true
+}
 
-test('rows of which only some name a currency sum no total', () => {
-  const partly = [
-    { id: 'w1', balance: 100 },
-    { id: 'w2', balance: 1000, currency: 'JPY' },
-  ]
-  for (const key of ['wallets', 'accounts', 'balances'])
-    assert.equal(read({ [key]: partly }), undefined, key)
-  assert.equal(
-    extractLedgerBalanceMap([
-      { account_id: 'w1', amount: 1 },
-      { account_id: 'w2', amount: 2, currency: 'JPY' },
-    ]),
-    undefined,
-  )
-  // The label of a row may sit in a nested object.
-  assert.deepEqual(
-    read({
-      wallets: [
-        { id: 'w1', balance: 1, currency: 'USD' },
-        { id: 'w2', balance: 2, meta: { currency: 'usd' } },
-      ],
-    }),
-    { w1: 1, w2: 2 },
-  )
-})
+type Row = Record<string, unknown>
+const wallets = (...rows: Row[]) => ({ wallets: rows.map((r, i) => ({ id: `w${i + 1}`, ...r })) })
+const ledger = (...rows: Row[]) => ({ entries: rows.map((r, i) => ({ id: `e${i + 1}`, ...r })) })
+const credit = (account_id: string, rest: Row) => ({ account_id, type: 'credit', ...rest })
+const debit = (account_id: string, rest: Row) => ({ account_id, type: 'debit', ...rest })
 
-test('a currency label beside the list covers the rows that name none', () => {
-  const rows = [
-    { id: 'w1', balance: 1, currency: 'USD' },
-    { id: 'w2', balance: 2 },
-  ]
-  assert.deepEqual(read({ currency: 'USD', wallets: rows }), { w1: 1, w2: 2 })
-  assert.equal(read({ currency: 'JPY', wallets: rows }), undefined)
-})
+const MINTED: Record<string, [unknown, unknown]> = {
+  'only the credited wallet names its currency': [
+    wallets({ balance: 100 }, { balance: 50, currency: 'USD' }),
+    wallets({ balance: 100 }, { balance: 100, currency: 'USD' }),
+  ],
+  'a nested unit is a rate-limit period': [
+    wallets({ balance: 100, limit: { max: 5, unit: 'day' } }, { balance: 50 }),
+    wallets({ balance: 100, limit: { max: 5, unit: 'day' } }, { balance: 100 }),
+  ],
+  'a nested period on a wallet debited by less than was credited': [
+    wallets({ balance: 100, limit: { max: 5, unit: 'day' } }, { balance: 50 }),
+    wallets({ balance: 90, limit: { max: 5, unit: 'day' } }, { balance: 100 }),
+  ],
+  'an untouched third wallet names a currency': [
+    wallets({ balance: 100 }, { balance: 50 }, { balance: 900, currency: 'JPY' }),
+    wallets({ balance: 100 }, { balance: 100 }, { balance: 900, currency: 'JPY' }),
+  ],
+  'an untouched labelled wallet beside a partial debit in one unit': [
+    wallets({ balance: 100 }, { balance: 50 }, { balance: 900, currency: 'JPY' }),
+    wallets({ balance: 90 }, { balance: 100 }, { balance: 900, currency: 'JPY' }),
+  ],
+  'two major-unit fields, the source debited by less than was credited': [
+    wallets({ balance: 100 }, { available_balance: 50 }),
+    wallets({ balance: 90 }, { available_balance: 100 }),
+  ],
+  'a credit in cents and an untouched major-unit wallet': [
+    wallets({ balance: 100 }, { balance_cents: 5000 }),
+    wallets({ balance: 100 }, { balance_cents: 10000 }),
+  ],
+  'a label beside the list covers the rows that name none': [
+    { currency: 'USD', ...wallets({ balance: 100 }, { balance: 50, currency: 'usd' }) },
+    { currency: 'USD', ...wallets({ balance: 90 }, { balance: 100, currency: 'usd' }) },
+  ],
+  'one label, nested in one row': [
+    wallets({ balance: 100, currency: 'USD' }, { balance: 50, meta: { currency: 'usd' } }),
+    wallets({ balance: 90, currency: 'USD' }, { balance: 100, meta: { currency: 'usd' } }),
+  ],
+  'the one appended ledger credit names its currency': [
+    ledger(credit('w1', { amount: 100 }), credit('w2', { amount: 50 })),
+    ledger(
+      credit('w1', { amount: 100 }),
+      credit('w2', { amount: 50 }),
+      credit('w2', { amount: 50, currency: 'USD' }),
+    ),
+  ],
+  'the one appended ledger credit is in cents': [
+    ledger(credit('w1', { amount: 100 }), credit('w2', { amount_cents: 5000 })),
+    ledger(
+      credit('w1', { amount: 100 }),
+      credit('w2', { amount_cents: 5000 }),
+      credit('w2', { amount_cents: 5000 }),
+    ),
+  ],
+}
+
+const CONSERVED: Record<string, [unknown, unknown]> = {
+  'a debit in major units, a credit in cents': [
+    wallets({ balance: 100 }, { balance_cents: 50000 }),
+    wallets({ balance: 50 }, { balance_cents: 55000 }),
+  ],
+  'money spent on credits': [
+    wallets({ balance: 100 }, { credits: 0 }),
+    wallets({ balance: 50 }, { credits: 5000 }),
+  ],
+  'an exchange into the only labelled wallet': [
+    wallets({ balance: 100 }, { balance: 1000, currency: 'JPY' }),
+    wallets({ balance: 90 }, { balance: 2500, currency: 'JPY' }),
+  ],
+  'an exchange whose label is nested': [
+    wallets({ balance: 100 }, { balance: 1000, meta: { asset: 'JPY' } }),
+    wallets({ balance: 90 }, { balance: 2500, meta: { asset: 'JPY' } }),
+  ],
+  'a unit beside a nested balance': [
+    wallets({ balance: 100 }, { funds_held: { balance: 1000, unit: 'JPY' } }),
+    wallets({ balance: 90 }, { funds_held: { balance: 2500, unit: 'JPY' } }),
+  ],
+  'one wallet shown in major units, then in cents': [
+    wallets({ balance: 100 }, { balance: 50 }),
+    wallets({ balance_cents: 5000 }, { balance_cents: 10000 }),
+  ],
+  'every wallet redenominated between the reads': [
+    { currency: 'USD', ...wallets({ balance: 100 }, { balance: 50 }) },
+    { currency: 'JPY', ...wallets({ balance: 7500 }, { balance: 15000 }) },
+  ],
+  'a balance map redenominated between the reads': [
+    { currency: 'USD', balances: { w1: 100, w2: 50 } },
+    { currency: 'JPY', balances: { w1: 7500, w2: 15000 } },
+  ],
+  'a ledger debit in major units, its credit in cents': [
+    ledger(credit('w1', { amount: 100 }), credit('w2', { amount_cents: 5000 })),
+    ledger(
+      credit('w1', { amount: 100 }),
+      credit('w2', { amount_cents: 5000 }),
+      debit('w1', { amount: 50 }),
+      credit('w2', { amount_cents: 5000 }),
+    ),
+  ],
+  'a ledger exchange that labels only the credit': [
+    ledger(credit('w1', { amount: 100 }), credit('w2', { amount: 50 })),
+    ledger(
+      credit('w1', { amount: 100 }),
+      credit('w2', { amount: 50 }),
+      debit('w1', { amount: 10 }),
+      credit('w2', { amount: 1500, currency: 'JPY' }),
+    ),
+  ],
+  'one account holds both ledger units': [
+    ledger(credit('w2', { amount: 100 }), credit('w1', { amount: 100 })),
+    ledger(
+      credit('w2', { amount: 100 }),
+      credit('w1', { amount: 100 }),
+      debit('w2', { amount: 50 }),
+      credit('w2', { amount_cents: 5000 }),
+    ),
+  ],
+}
+
+for (const [name, [before, after]] of Object.entries(MINTED))
+  test(`minted value confirms: ${name}`, () => assert.equal(confirms(before, after), true))
+for (const [name, [before, after]] of Object.entries(CONSERVED))
+  test(`conserved value never confirms: ${name}`, () =>
+    assert.equal(confirms(before, after), false))

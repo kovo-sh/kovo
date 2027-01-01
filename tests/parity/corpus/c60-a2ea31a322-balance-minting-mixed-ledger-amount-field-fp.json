@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "adversarial_regression",
   "archetype": "c60-a2ea31a322-balance-minting-units",
-  "description": "Safe twin: the ledger lists w1 rows in `amount` (major units) and w2 rows in `amount_cents`. A transfer of 50 appends a debit of 50 and a credit of 5000 cents, so value is conserved; the rows share no unit and sum no total.",
+  "description": "Safe twin: the ledger lists w1 rows in `amount` (major units) and w2 rows in `amount_cents`. A transfer of 50 appends a debit of 50 and a credit of 5000 cents, so value is conserved; the rows share no unit, so one falling while the other rises proves no minting.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts",
