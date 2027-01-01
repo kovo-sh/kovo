@@ -1,53 +1,17 @@
 import { useState } from 'react'
-import {
-  updateProjectLabConfigAction,
-  updateProjectSandboxAllowlistAction,
-} from '../../actions.ts'
-import type { SandboxWriteRuleChange, SandboxWriteRuleKey } from '../../domain.ts'
-import { isSameSandboxWriteRule, labConfigSchema, legacyLabSeedCommandMigration } from '../../domain.ts'
+import { updateProjectLabConfigAction } from '../../actions.ts'
+import { labConfigSchema, legacyLabSeedCommandMigration } from '../../domain.ts'
 import { FormError, useAction } from '../common.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
 import { Card, CardBody, CardFooter, CardHeader } from '../ui/card.tsx'
 import { Checkbox } from '../ui/checkbox.tsx'
 import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
-import { EmptyState } from '../ui/empty-state.tsx'
-import { Input, NativeSelect, Textarea } from '../ui/input.tsx'
+import { Input, Textarea } from '../ui/input.tsx'
 import type { ProjectLoaderData } from './types.ts'
 
 interface Props {
   data: ProjectLoaderData
-}
-
-function GuardrailsEmptyIllustration() {
-  return (
-    <svg
-      width="180"
-      height="88"
-      viewBox="0 0 180 88"
-      fill="none"
-      aria-hidden="true"
-      className="block text-fg"
-    >
-      <rect x="6" y="8" width="168" height="72" rx="10" fill="var(--sunk)" stroke="var(--line-2)" strokeWidth="1.2" />
-      <path d="M24 44h38" stroke="var(--line-strong)" strokeWidth="1.4" strokeLinecap="round" strokeDasharray="3 3" />
-      <path d="M118 44h38" stroke="var(--line-strong)" strokeWidth="1.4" strokeLinecap="round" />
-      <rect x="20" y="34" width="26" height="20" rx="5" fill="var(--panel)" stroke="var(--line-strong)" strokeWidth="1.2" />
-      <path d="M27 44h12" stroke="var(--fg-3)" strokeWidth="1.5" strokeLinecap="round" />
-      <path
-        d="M90 19 112 27v16.5c0 12.2-8.7 21.6-22 26-13.3-4.4-22-13.8-22-26V27l22-8Z"
-        fill="var(--panel)"
-        stroke="var(--accent)"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <rect x="83" y="42" width="14" height="11" rx="2.5" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1.4" />
-      <path d="M86.5 42v-3.2a3.5 3.5 0 0 1 7 0V42" stroke="var(--accent)" strokeWidth="1.4" strokeLinecap="round" />
-      <circle cx="90" cy="47.5" r="1.4" fill="var(--accent)" />
-      <rect x="134" y="34" width="26" height="20" rx="5" fill="var(--panel)" stroke="var(--line-strong)" strokeWidth="1.2" />
-      <path d="M142 40l8 8M150 40l-8 8" stroke="var(--fg-3)" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  )
 }
 
 export function formatLabEnv(env: Record<string, string> | undefined): string {
@@ -79,39 +43,9 @@ export function parseLabEnv(raw: string): Record<string, unknown> | undefined {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-type ProjectEnvironment = ProjectLoaderData['project']['environment']
-
-/** Which scans read the write rules (`request-admission-admit-stages.ts`): only Passive runs with test accounts. */
-const writeRuleScopeCopy: Record<ProjectEnvironment, string> = {
-  public:
-    'These rules apply only to Passive runs with test accounts, which send a write only to a POST endpoint listed here. '
-    + 'Supervised and Autonomous runs ignore them: Supervised refuses writes on public sites, and Autonomous can send writes without a rule.',
-  'local-lab':
-    'These rules apply only to Passive runs with test accounts. Once you add a rule, those runs send POST writes only to the endpoints listed here. '
-    + 'Supervised and Autonomous runs ignore the rules and can send writes to the lab without one.',
-}
-
-const writeRuleEmptyCopy: Record<ProjectEnvironment, string> = {
-  public: 'Passive runs with test accounts send no writes until you approve a POST endpoint here. Autonomous runs do not need a rule.',
-  'local-lab': 'Without a rule, Passive runs with test accounts can send POST writes to any lab endpoint. Add a rule to limit them.',
-}
-
-/** Request admission matches only `POST` rules, or `*` from older projects; a rule for any other method never applies. */
-function isUsableWriteRule(rule: SandboxWriteRuleKey): boolean {
-  return rule.method === 'POST' || rule.method === '*'
-}
-
-export function ProjectGuardrailsTab({ data }: Props) {
+export function ProjectLabTab({ data }: Props) {
   const { project, localLabEnvEnabled } = data
   const labAllowed = project.environment === 'local-lab' && localLabEnvEnabled
-
-  const [addRuleOpen, setAddRuleOpen] = useState(false)
-  const [allowOrigin, setAllowOrigin] = useState(() => project.seeds[0] ?? '')
-  const [allowPath, setAllowPath] = useState('')
-  const [allowNotice, setAllowNotice] = useState('')
-  const [editingRule, setEditingRule] = useState<SandboxWriteRuleKey | null>(null)
-  const [editOrigin, setEditOrigin] = useState('')
-  const [editPath, setEditPath] = useState('')
 
   const [labEnabled, setLabEnabled] = useState(() => Boolean(project.labConfig?.enabled))
   const [labComposeFile, setLabComposeFile] = useState(() => project.labConfig?.dockerComposeFile ?? '')
@@ -136,19 +70,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
   )
   const [labNotice, setLabNotice] = useState('')
 
-  const allowlistAction = useAction()
   const labAction = useAction()
-  const rules = project.sandboxWriteAllowlist ?? []
-  const editingRuleIdx = editingRule ? rules.findIndex(rule => isSameSandboxWriteRule(rule, editingRule)) : -1
-
-  /** Sends one edit; the server applies it to the stored list, so this page's copy never overwrites newer rules. */
-  function submitRuleChange(change: SandboxWriteRuleChange, onSaved: () => void) {
-    setAllowNotice('')
-    void allowlistAction.submit(() => updateProjectSandboxAllowlistAction({
-      data: { requestId: crypto.randomUUID(), projectId: project.id, change },
-    }), onSaved)
-  }
-
   function resetLabFields() {
     setLabEnabled(false)
     setLabComposeFile('')
@@ -226,7 +148,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
           <Badge
             variant={labAllowed ? (labEnabled ? 'ok' : 'accent') : 'neutral'}
             className={!labAllowed ? 'bg-sunk' : undefined}
-            title={labAllowed ? undefined : 'Requires a Local Lab project with the local lab runner enabled on this server'}
+            title={labAllowed ? undefined : 'The local lab runner is not enabled on this server'}
           >
             {labAllowed ? (labEnabled ? 'Lab enabled' : 'Lab ready') : 'Unavailable on this server'}
           </Badge>
@@ -235,7 +157,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
           <p className="m-0 text-[12px] text-fg-subtle">
             Isolated local Docker target stack.
             {!labAllowed && (
-              <span> Available only on Local Lab projects when enabled on this server.</span>
+              <span> The lab runner is not enabled on this server.</span>
             )}
           </p>
           {labNotice && (
@@ -474,256 +396,14 @@ export function ProjectGuardrailsTab({ data }: Props) {
   )
 
   return (
-    <div>
-      <section aria-label="Approved write rules">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="m-0 text-[13px] font-semibold text-fg">
-              Approved write rules <span className="font-normal tabular-nums text-fg-subtle">({rules.length})</span>
-            </h2>
-            <p className="mt-0.5 max-w-[760px] text-[12px] text-fg-subtle" data-slot="write-rule-scope">
-              {writeRuleScopeCopy[project.environment]}
-            </p>
-          </div>
-          {(rules.length > 0 || addRuleOpen) && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                variant={addRuleOpen ? 'ghost' : 'outline'}
-                aria-expanded={addRuleOpen}
-                onClick={() => {
-                  setAddRuleOpen(v => !v)
-                  setAllowNotice('')
-                }}
-              >
-                {addRuleOpen ? 'Close' : 'Add rule'}
-              </Button>
-            </div>
-          )}
-        </div>
-
-        {allowNotice && (
-          <p
-            role="status"
-            className="mb-3.5 flex items-center gap-2 rounded-[7px] border border-line bg-sunk px-3 py-[7px] text-[12.5px] text-fg-muted"
-          >
-            {allowNotice}
-          </p>
-        )}
-
-        {!addRuleOpen && editingRuleIdx === -1 && <FormError error={allowlistAction.error} />}
-
-        {addRuleOpen && (
-          <Card className="mb-3.5 overflow-hidden border-line">
-            <form
-              onSubmit={event => {
-                event.preventDefault()
-                const rule = {
-                  origin: allowOrigin.trim(),
-                  method: 'POST',
-                  pathPattern: allowPath.trim(),
-                }
-                submitRuleChange({ kind: 'add', rule }, () => {
-                  setAllowPath('')
-                  setAddRuleOpen(false)
-                  setAllowNotice('Approved write rules updated.')
-                })
-              }}
-            >
-              <CardHeader className="items-center py-2.5">
-                <span className="text-[13px] font-semibold text-fg">Add rule</span>
-                <Button type="button" variant="ghost" onClick={() => setAddRuleOpen(false)}>Close</Button>
-              </CardHeader>
-              <CardBody className="grid gap-3 py-3.5">
-                <div className="grid grid-cols-1 items-start gap-2.5 sm:grid-cols-3">
-                  <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                    Endpoint origin
-                    <Input
-                      className="w-full font-mono text-[12px]"
-                      name="allowOrigin"
-                      required
-                      value={allowOrigin}
-                      onChange={e => setAllowOrigin(e.target.value)}
-                      placeholder={project.seeds[0] ?? 'https://example.com'}
-                    />
-                  </label>
-                  <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                    Method
-                    <NativeSelect className="w-full" name="allowMethod" defaultValue="POST">
-                      <option value="POST">POST</option>
-                    </NativeSelect>
-                  </label>
-                  <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                    Path pattern
-                    <Input
-                      className="w-full font-mono text-[12px]"
-                      name="allowPathPattern"
-                      required
-                      value={allowPath}
-                      onChange={e => setAllowPath(e.target.value)}
-                      placeholder="/api/search"
-                    />
-                  </label>
-                </div>
-                <FormError error={allowlistAction.error} />
-              </CardBody>
-              <CardFooter className="py-2.5">
-                <Button type="button" variant="ghost" onClick={() => setAddRuleOpen(false)}>Cancel</Button>
-                <Button
-                  type="submit"
-                  variant="default"
-                  disabled={allowlistAction.pending || !allowOrigin.trim() || !allowPath.trim()}
-                >
-                  {allowlistAction.pending ? 'Saving…' : 'Save rule'}
-                </Button>
-              </CardFooter>
-            </form>
-          </Card>
-        )}
-
-        {rules.length > 0 ? (
-          <div className="border-t border-line">
-            {rules.map((rule, idx) => (
-              editingRuleIdx === idx ? (
-                <form
-                  key={`${rule.origin}:${rule.method}:${rule.pathPattern}:${idx}:edit`}
-                  className="grid gap-2.5 border-b border-line bg-sunk px-2.5 py-2.5"
-                  onSubmit={event => {
-                    event.preventDefault()
-                    const next = {
-                      origin: editOrigin.trim(),
-                      method: rule.method,
-                      pathPattern: editPath.trim(),
-                    }
-                    submitRuleChange({ kind: 'change', target: rule, rule: next }, () => {
-                      setEditingRule(null)
-                      setAllowNotice('Updated write rule.')
-                    })
-                  }}
-                >
-                  <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1.2fr)_110px_minmax(0,1fr)_auto]">
-                    <Input
-                      className="w-full font-mono text-[12px]"
-                      name="editAllowOrigin"
-                      aria-label="Edit endpoint origin"
-                      required
-                      value={editOrigin}
-                      disabled={allowlistAction.pending}
-                      onChange={e => setEditOrigin(e.target.value)}
-                    />
-                    <span className="flex items-center" data-slot="write-rule-method">
-                      <Badge variant="accent">{rule.method}</Badge>
-                    </span>
-                    <Input
-                      className="w-full font-mono text-[12px]"
-                      name="editAllowPathPattern"
-                      aria-label="Edit path pattern"
-                      required
-                      value={editPath}
-                      disabled={allowlistAction.pending}
-                      onChange={e => setEditPath(e.target.value)}
-                    />
-                    <div className="flex items-center justify-end gap-1.5">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        disabled={allowlistAction.pending}
-                        onClick={() => setEditingRule(null)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        type="submit"
-                        variant="default"
-                        disabled={allowlistAction.pending || !editOrigin.trim() || !editPath.trim()}
-                      >
-                        {allowlistAction.pending ? 'Saving…' : 'Save'}
-                      </Button>
-                    </div>
-                  </div>
-                  <FormError error={allowlistAction.error} />
-                </form>
-              ) : (
-                <div
-                  key={`${rule.origin}:${rule.method}:${rule.pathPattern}:${idx}`}
-                  className="flex min-h-[44px] items-center justify-between gap-3 border-b border-line px-1 py-2 transition-colors hover:bg-hover"
-                >
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium text-fg">
-                    <Badge variant="accent">{rule.method}</Badge>
-                    <strong className="font-mono text-[12px] font-semibold">{rule.origin}</strong>
-                    <code className="font-mono text-[12px] text-fg-subtle">{rule.pathPattern}</code>
-                    {!isUsableWriteRule(rule) && (
-                      <span className="text-[12px] font-normal text-warn-text">No effect: only POST rules are used</span>
-                    )}
-                  </div>
-                  <div className="flex flex-none items-center gap-1">
-                    {isUsableWriteRule(rule) && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        disabled={allowlistAction.pending}
-                        aria-label={`Edit rule ${rule.method} ${rule.origin}${rule.pathPattern}`}
-                        onClick={() => {
-                          setAllowNotice('')
-                          setEditingRule(rule)
-                          setEditOrigin(rule.origin)
-                          setEditPath(rule.pathPattern)
-                        }}
-                      >
-                        Edit
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="data-[slot=button]:text-danger data-[slot=button]:hover:bg-danger-soft data-[slot=button]:hover:text-danger"
-                      disabled={allowlistAction.pending}
-                      onClick={() => {
-                        submitRuleChange({ kind: 'remove', target: rule }, () => setAllowNotice('Removed write rule.'))
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  </div>
-                </div>
-              )
-            ))}
-          </div>
-        ) : (
-          <div className="mt-3.5 rounded-card border border-line bg-sunk">
-            <EmptyState
-              icon={<GuardrailsEmptyIllustration />}
-              title="No write rules yet"
-              description={writeRuleEmptyCopy[project.environment]}
-              className="max-w-[440px] py-9 [&_[data-slot=empty-state-icon]]:size-auto [&_[data-slot=empty-state-icon]>svg]:h-[88px] [&_[data-slot=empty-state-icon]>svg]:w-[180px]"
-              action={
-                !addRuleOpen ? (
-                  <Button
-                    type="button"
-                    variant="default"
-                    onClick={() => {
-                      setAddRuleOpen(true)
-                      setAllowNotice('')
-                    }}
-                  >
-                    Add rule
-                  </Button>
-                ) : undefined
-              }
-            />
-          </div>
-        )}
-      </section>
-
-      <section className="mt-[22px]" aria-label="Local lab runner">
-        {project.environment === 'local-lab' ? (
-          labRunnerForm
-        ) : (
-          <p className="mt-3.5 border-t border-line px-3 py-2.5 text-[12px] leading-[18px] text-fg-subtle">
-            Local Docker lab settings are only available on Local Lab projects.
-          </p>
-        )}
-      </section>
-    </div>
+    <section aria-label="Local lab runner">
+      {project.environment === 'local-lab' ? (
+        labRunnerForm
+      ) : (
+        <p className="m-0 text-[12px] leading-[18px] text-fg-subtle">
+          The lab runner needs a site on this computer. Change the sites in Edit project first.
+        </p>
+      )}
+    </section>
   )
 }

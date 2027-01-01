@@ -2,7 +2,7 @@
 // 120 / 180 / 240 ms (CSS: var(--ease), var(--d1|d2|d3)), plus a subtle
 // spring (var(--spring)) for toasts, switches and stamps.
 // Every primitive honours prefers-reduced-motion (instant, no animation).
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { CSSProperties } from 'react'
 import { clamp } from './format.ts'
 import { cn } from './tw.ts'
@@ -61,38 +61,9 @@ export function tween(from: number, to: number, dur: number, onFrame: (v: number
   return () => cancelAnimationFrame(raf)
 }
 
-// Last shown value per counter / meter key, kept across remounts so values
+// Last shown value per meter key, kept across remounts so values
 // tick from the previous run's numbers on run switch (F's behaviour).
-const lastCounter = new Map<string, number>()
 const lastMeter = new Map<string, number>()
-
-/**
- * Counter that ticks (240 ms) from its previous value. `id` keys the memory:
- * reuse the same id across runs (e.g. "ov.requests") to tick on run switch.
- * Frames write `textContent` through a ref, so React commits once per value change
- * (not once per frame); changes under 1% of the value land without a tween.
- */
-export function AnimatedNumber({ id, value, format = n => Math.round(n).toLocaleString('en-US') }: {
-  id: string
-  value: number
-  format?: (n: number) => string
-}) {
-  const [shown, setShown] = useState(() => lastCounter.get(id) ?? value)
-  const ref = useRef<HTMLSpanElement>(null)
-  const fmt = useRef(format)
-  fmt.current = format
-  useEffect(() => {
-    const start = lastCounter.get(id)
-    lastCounter.set(id, value)
-    const el = ref.current
-    const write = (v: number) => { if (el) el.textContent = fmt.current(v) }
-    const settle = () => { write(value); setShown(value) }
-    const scale = Math.max(Math.abs(value), Math.abs(start ?? 0))
-    if (start == null || start === value || !el || (scale > 0 && Math.abs(value - start) / scale < 0.01)) { settle(); return }
-    return tween(start, value, DUR.counter, write, settle)
-  }, [id, value])
-  return <span ref={ref} className="num">{fmt.current(shown)}</span>
-}
 
 /**
  * Thin meter that grows (scaleX) from its previous value. `wide` fills the row.
@@ -141,18 +112,4 @@ export function Meter({ id, value, warn, wide, className, style, title, barColor
       style={{ transform: 'scaleX(var(--v, 0))', ...(barColor ? { background: barColor } : undefined) }}
     />
   </span>
-}
-
-/** Briefly true after `value` changes (not on mount). Drives one-shot pulses. */
-export function usePulse(value: unknown, ms = 600) {
-  const [on, setOn] = useState(false)
-  const first = useRef(true)
-  useEffect(() => {
-    if (first.current) { first.current = false; return }
-    if (reducedMotion()) return
-    setOn(true)
-    const t = setTimeout(() => setOn(false), ms)
-    return () => clearTimeout(t)
-  }, [value, ms])
-  return on
 }

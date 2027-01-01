@@ -23,7 +23,7 @@ import { PaneBody, PaneHeader } from '../pane.tsx'
 import type { InspectorMap, InspectorProps } from '../pane.tsx'
 import { useToast } from '../toast.tsx'
 import { cn, httpCodeClass, runBtn, runDdItem, runIconBtn, RW } from '../tw.ts'
-import { redactedCurlFor } from './queue-read.tsx'
+import { redactedCurlFor } from './finding-evidence.tsx'
 
 const ExchangeDetailTabs = lazy(() => import('./proof-viewers.tsx').then(m => ({ default: m.ExchangeDetailTabs })))
 

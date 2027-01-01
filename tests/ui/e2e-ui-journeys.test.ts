@@ -552,7 +552,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     ])
   })
 
-  it('Journey 1: Bootstrap auth + Project creation + Inventory pre-approved seeds & Settings nav', async t => {
+  it('Journey 1: Bootstrap auth + Project creation & Settings nav', async t => {
     if (skipReason || !page || !kovo || !targetServer) {
       t.skip(skipReason ?? 'Browser setup unavailable')
       return
@@ -579,8 +579,6 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     // Create a Local Lab project targeting the local mock SaaS app.
     await page.getByLabel('Project name').fill('E2E Golden SaaS')
     await page.getByLabel('Sites').fill(targetServer.origin)
-    await page.getByRole('button', { name: /Advanced configuration/ }).click()
-    await page.getByLabel('Target environment').selectOption('local-lab')
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
 
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
@@ -588,26 +586,6 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     assert.ok(match?.[1], `Expected project URL, got ${page.url()}`)
     projectId = match[1]
 
-    // Open Inventory tab and verify seed host starts pre-approved in scope.
-    await page.getByRole('tab', { name: /^Inventory/ }).click()
-    const inventorySection = page.getByRole('region', { name: 'Project inventory' })
-    await inventorySection.waitFor({ state: 'visible', timeout: 10_000 })
-    await inventorySection.getByRole('heading', { name: /Approved in scope\s*\(1\)/ }).waitFor({
-      state: 'visible',
-      timeout: 10_000,
-    })
-    assert.equal(
-      await inventorySection.getByRole('heading', { name: /Needs approval/ }).count(),
-      0,
-      'Seed host must start pre-approved, not under Needs approval',
-    )
-    const targetHost = new URL(targetServer.origin).host
-    const approveSwitch = inventorySection.getByRole('switch', {
-      name: `Remove host ${targetHost} from project scope`,
-    })
-    await approveSwitch.waitFor({ state: 'visible', timeout: 5_000 })
-    assert.equal(await approveSwitch.getAttribute('aria-checked'), 'true')
-    await assertLayoutGates(page, { label: 'Project inventory' })
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
 
@@ -1042,8 +1020,8 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     // Journey 5 starts from an empty model pool.
     removeModelProfileRow(kovo.dataDir, fixtureModelProfileId)
 
-    // Confirm run landed in review phase and Proposed scope sheet is visible.
-    await page.getByText('Proposed scope').waitFor({ state: 'visible', timeout: 10_000 })
+    // Confirm run landed in review phase and the start sheet is visible.
+    await page.getByText('Hosts to scan').waitFor({ state: 'visible', timeout: 10_000 })
     const runRow = withSqlite(kovo.dataDir, db =>
       db.prepare('SELECT phase, status FROM runs WHERE id = ?').get(runId) as { phase: string; status: string } | undefined,
     )
