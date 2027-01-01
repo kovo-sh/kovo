@@ -68,7 +68,7 @@ describe('A. a tenant-wide readback reads as the owner, then as a superior', () 
       roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
       onCounter: () => {},
     } as const
-    return readbackAdviceLines(rbacReadbackAdvice(deps, exchanges))
+    return readbackAdviceLines(rbacReadbackAdvice(deps, exchanges, () => ({})))
   }
   const probe = hop(3, 'mia', 'PATCH', '/notes/7', 200, 'probe')
   const superiorRead = hop(2, 'root', 'GET', '/me', 200)

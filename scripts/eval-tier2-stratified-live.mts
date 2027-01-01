@@ -55,6 +55,8 @@ import {
   verifyCitedSpans,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import type { OmittedExchangeId } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
+import { withRetrievedExchanges } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { convictionBeforeSpanClaimOf } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
@@ -117,6 +119,7 @@ async function runTrial(
     reply: DefenseAttorneyReply | null = null,
   ): Trial => ({ key: c.key, arm: armId, outcome, detail, reply })
   const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
+  const read = new Set<OmittedExchangeId>()
   const ended = await reviewer.review<ConversationEnd>(
     brief,
     {
@@ -129,6 +132,7 @@ async function runTrial(
           : { kind: 'accepted', end: checked }
       },
       turnEnded: submissions.turnEnded,
+      exchangeRead: id => read.add(id),
       unfinished: () => ({ kind: 'unfinished' }),
     },
     signal,
@@ -151,7 +155,10 @@ async function runTrial(
   const finding = await reviewer.spanClaimsOf(arm.spanMessagesOf).verify(
     {
       kind: 'conviction',
-      review: { kind: 'sealed_effect', probe: c.probe },
+      review: {
+        kind: 'sealed_effect',
+        probe: withRetrievedExchanges(c.probe, c.omitted, [...read]),
+      },
       violationCase: reply.violationCase,
       steelmanDefense: reply.steelmanDefense,
       platformGlobalAuthority: reply.platformGlobalAuthority,

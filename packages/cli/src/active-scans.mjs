@@ -1,14 +1,15 @@
 // Which scans the running Kovo server has not finished: an upgrade and a restart of the sandbox would end them.
 import { redactText } from './fix-prompt.mjs'
-import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection } from './rpc.mjs'
+import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection, RpcError } from './rpc.mjs'
 import { machineOf } from './runtime/own-machine.mjs'
 import { databaseWork } from './server-refusal.mjs'
+import { isUpdateOpen } from './server-worked.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import {
   engineHome, ManagedEngineError, readContainerSessionToken, runStackDocker, stackRuntime, UsersDockerDownError,
 } from './stack-engine.mjs'
-import { stackServerRuns } from './stack-owner.mjs'
-import { CliError, isNonTerminalRunStatus, isQuestion } from './util.mjs'
+import { stackServer } from './stack-owner.mjs'
+import { assertNever, CliError, isNonTerminalRunStatus, isQuestion, readState } from './util.mjs'
 
 /**
  * The runs that have not ended or still have work under way. An older server does not say (`openRuns`), and a refusal would then
@@ -24,38 +25,85 @@ export function activeRuns(workspace) {
 }
 
 /**
- * Nobody serves that address. Kovo's own machine can forward the port also while no server runs in it, and then hangs up.
- * @param {Awaited<ReturnType<typeof checkHealth>>} health
+ * @typedef {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} StackConfig
+ * @typedef {Awaited<ReturnType<typeof checkHealth>>} Health
+ * @typedef {{ kind: 'none', forwards: boolean } | Exclude<import('./stack-owner.mjs').StackServer, { kind: 'none' }>
+ *   | { kind: 'unknown', reason: string }} ServerLook what Docker says about the container of the server. `forwards`: the address can hang
+ *   up although no server is there, as Kovo's own machine forwards the port; `reason`: a clause without its period
  */
-async function nobodyListens(ctx, config, { status, error }) {
-  if (status !== 0) return false
-  return error === 'ECONNREFUSED' || (error === 'ECONNRESET' && machineOf((await stackRuntime(ctx, config)).engine) !== null)
+
+/** Docker's word on the server. It starts Kovo's own Docker when that is off. @param {StackConfig} config @returns {Promise<ServerLook>} */
+async function askDocker(ctx, config) {
+  const docker = (/** @type {string[]} */ args) => runStackDocker(ctx, config, args)
+  const server = await stackServer(docker, { home: await engineHome(ctx, config), project: config.project })
+  return server.kind === 'none' ? { kind: 'none', forwards: machineOf((await stackRuntime(ctx, config)).engine) !== null } : server
 }
 
-/**
- * Does the Kovo server surely not run? Only when nobody listens at its address and its container does not run, or ended and waits for
- * Docker to start it again. A server that is slow, or that says it is not well, runs.
- * @param {object} ctx @param {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} config
- * @param {{ url: string, origin: string }} conn @returns {Promise<boolean>}
- */
-async function serverIsOff(ctx, config, conn) {
-  const health = await checkHealth(ctx, conn, { timeoutMs: 3_000 })
+/** {@link askDocker} for a command that only looks: it starts nothing. @param {StackConfig} config @returns {Promise<ServerLook>} */
+async function lookAtServer(ctx, config) {
   try {
-    if (!(await nobodyListens(ctx, config, health))) return false
-    // The look at the container would start Kovo's own Docker.
-    if (await ownDockerOff(ctx, config.home)) return true
-    const docker = (/** @type {string[]} */ args) => runStackDocker(ctx, config, args)
-    return !(await stackServerRuns(docker, { home: await engineHome(ctx, config), project: config.project }))
+    return (await ownDockerOff(ctx, config.home)) ? { kind: 'none', forwards: true } : await askDocker(ctx, config)
   } catch (error) {
     if (!(error instanceof CliError) || isQuestion(error)) throw error
     // Without a Docker there is no container.
-    return error instanceof UsersDockerDownError || (error instanceof ManagedEngineError && error.result.kind === 'missing')
+    if (error instanceof UsersDockerDownError || (error instanceof ManagedEngineError && error.result.kind === 'missing'))
+      return { kind: 'none', forwards: true }
+    return { kind: 'unknown', reason: clause(error) }
+  }
+}
+
+/** Is it Kovo's server that answers, well or not? @param {Health} health */
+const speaks = health => health.ok || health.degraded
+
+/**
+ * Does the server surely not run? Its container tells. Where Docker has none, a server can still run without it: then nobody may listen.
+ * @param {ServerLook} look @param {Health} health
+ */
+const isOff = (look, { status, error }) => look.kind === 'off' ||
+  (look.kind === 'none' && status === 0 && (error === 'ECONNREFUSED' || (error === 'ECONNRESET' && look.forwards)))
+
+/** What Docker says about a server that does not answer, as a sentence. @param {ServerLook} look */
+function dockerSays(look) {
+  switch (look.kind) {
+    case 'up': {
+      const again = look.restarts === 0 ? '' : `, and that Docker has started it again ${look.restarts} times`
+      return `Docker says that the container of the server runs since ${look.startedAt}${again}.`
+    }
+    case 'off':
+      return look.restarting
+        ? 'Docker says that the server ends at each start, and that it starts it again and again.'
+        : 'Docker says that the container of the server does not run.'
+    case 'none':
+      return 'Docker has no container of the server.'
+    case 'unknown':
+      return `Docker did not say whether the server runs: ${look.reason}.`
+    default:
+      return assertNever(look, 'look at the server')
   }
 }
 
 /**
- * Which scans has the server not finished (running, queued, waiting, paused, budget-paused)? None when it surely does not run; any
- * other server is asked, however its `/health` is. An insecure or malformed session.json throws, as everywhere else in the CLI.
+ * Why Kovo's server surely does not run, as a sentence; null when it runs, or may run. Kovo's own Docker starts for it, and the server
+ * with that. Throws when Docker does not say.
+ * @param {object} ctx @param {StackConfig} config @returns {Promise<string | null>}
+ */
+export async function whyServerOff(ctx, config) {
+  const health = await checkHealth(ctx, config)
+  if (speaks(health)) return null
+  const look = await askDocker(ctx, config)
+  return isOff(look, health) ? dockerSays(look) : null
+}
+
+/**
+ * Was the server that was started last of this version, and never healthy here? Then no scan ever began in it.
+ * @param {StackConfig} config
+ */
+const neverWorked = ({ home, pin }) => isUpdateOpen(home) && JSON.stringify(readState(home).server?.pinned) === JSON.stringify(pin)
+
+/**
+ * Which scans has the server not finished (running, queued, waiting, paused, budget-paused)? None when it surely does not run, or when
+ * it has never been healthy here and is not now; any other server is asked, however its `/health` is. An insecure or malformed
+ * session.json throws, as everywhere else in the CLI.
  * Session: KOVO_TOKEN > saved session.json for this URL > the container's local session (local stack).
  * @returns {Promise<ScansSeen>}
  */
@@ -66,7 +114,9 @@ export async function detectActiveScans(ctx, config, flags = {}) {
   } catch (error) {
     return notChecked(error)
   }
-  if (await serverIsOff(ctx, config, conn)) return { checked: true, active: [] }
+  const health = await checkHealth(ctx, conn, { timeoutMs: 3_000 })
+  const look = speaks(health) ? null : await lookAtServer(ctx, config)
+  if (look !== null && isOff(look, health)) return NO_SCANS
   let token = resolveConnection(ctx, { url: conn.url, home: config.home }).token
   if (!token && !flags.url) {
     try {
@@ -76,27 +126,43 @@ export async function detectActiveScans(ctx, config, flags = {}) {
       token = undefined
     }
   }
-  return listActiveScans(ctx, conn, token)
+  const scans = !token && health.status === 0
+    ? notChecked(`Kovo does not answer at ${conn.url}: ${health.error}`)
+    : await listActiveScans(ctx, conn, token)
+  // What the server itself says about its scans comes first, also when it is not well.
+  if (scans.checked) return scans
+  // Another program can answer at the address of a server that does not run.
+  if (health.ok && (await lookAtServer(ctx, config)).kind === 'off') return NO_SCANS
+  if (!health.ok && conn.url === config.url && neverWorked(config)) return NO_SCANS
+  return look === null || scans.wantsSignIn ? scans : { ...scans, docker: dockerSays(look) }
 }
 
 /**
- * @typedef {{ checked: true, active: { id: string, status: string }[] } | { checked: false, reason: string, active: [] }} ScansSeen
- *   `checked: false`: nobody could say, so a scan may run; `reason`: a clause without its period
+ * @typedef {{ checked: true, active: { id: string, status: string }[] }
+ *   | { checked: false, reason: string, wantsSignIn: boolean, docker: string | null, active: [] }} ScansSeen
+ *   `checked: false`: nobody could say, so a scan may run; `reason`: a clause without its period; `wantsSignIn`: the server answers, and
+ *   a sign-in is what it lacks; `docker`: what Docker says about a server that does not answer, as a sentence
  */
 
+/** @type {ScansSeen} */
+const NO_SCANS = { checked: true, active: [] }
+
+/** @param {any} error */
+const clause = error => redactText(error?.message ?? error, { max: 200 }).replace(/\.$/, '')
+
 /** @param {any} error @returns {ScansSeen} */
-const notChecked = error => ({ checked: false, reason: redactText(error?.message ?? error, { max: 200 }).replace(/\.$/, ''), active: [] })
+const notChecked = (error, wantsSignIn = false) => ({ checked: false, reason: clause(error), wantsSignIn, docker: null, active: [] })
 
 /**
  * The scans that have not finished, from a server that may run.
  * @param {object} ctx @param {{ url: string, origin: string }} conn @param {string | undefined} token @returns {Promise<ScansSeen>}
  */
 export async function listActiveScans(ctx, conn, token) {
-  if (!token) return { checked: false, reason: 'not signed in', active: [] }
+  if (!token) return notChecked('not signed in', true)
   try {
     return { checked: true, active: activeRuns(await listWorkspace(ctx, { ...conn, token })) }
   } catch (error) {
-    return notChecked(error)
+    return notChecked(error, error instanceof RpcError && error.failure.kind === 'gate' && error.failure.status === 401)
   }
 }
 
@@ -120,8 +186,11 @@ export async function refuseWhileScanning(ctx, config, flags, { verb, doing, doe
   } else if (!scans.checked) {
     if ((await databaseWork(ctx, config)).kind === 'at_work') return { checked: true, active: [] }
     if (!flags.force) {
+      const fix = scans.wantsSignIn
+        ? 'Run `kovo login` (or set KOVO_TOKEN) so the CLI can check'
+        : `${scans.docker === null ? '' : `${scans.docker} `}Run the same command again in a moment`
       throw new CliError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
-        hint: `Run \`kovo login\` (or set KOVO_TOKEN) so the CLI can check, or re-run with --force to ${verb} anyway.`,
+        hint: `${fix}, or re-run with --force to ${verb} anyway.`,
       })
     }
     say(`[kovo] --force: ${doing} without an active-scan check (${scans.reason}); any running scan will be interrupted.`)

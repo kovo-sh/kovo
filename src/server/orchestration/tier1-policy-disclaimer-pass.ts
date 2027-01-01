@@ -39,6 +39,7 @@ import {
   type RepoIntakePin,
 } from '../verify/policy-corroboration/intake-pin.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
+import { NOTHING_OMITTED } from '../verify/policy-corroboration/omitted-exchange-tools.ts'
 import {
   rejectedSpanText,
   verifyPolicyDisclaimerSpans,
@@ -284,6 +285,7 @@ function briefOf(cases: readonly FindingCase[], session: Tier2JudgedSession): Pi
     caseFile: ['FINDINGS (one JSON object per line)', ...shown].join('\n'),
     priorBodies: [],
     verdictTool: SUBMIT_TOOL,
+    ...NOTHING_OMITTED,
   }
 }
 
@@ -344,6 +346,7 @@ function statementSubmissions(
       return { kind: 'rejected', toolResult }
     },
     turnEnded: () => undefined,
+    exchangeRead: () => undefined, // its brief leaves nothing out
     unfinished: () => [],
   }
 }

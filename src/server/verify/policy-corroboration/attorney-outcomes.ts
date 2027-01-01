@@ -20,6 +20,10 @@ export interface LeadAbstention {
   readonly reply: DefenseAttorneyReply | null
   /** The observed denials its case file showed the reviewer (`null`: no case file was built). */
   readonly observedDenialCount: number | null
+  /** How many recorded exchanges that case file left out, and told the reviewer of (`null`: no case file was built). */
+  readonly omittedExchangeCount: number | null
+  /** Which of them (`r<n>`) the conversation behind `reply` read (`null`: it settled no reply). */
+  readonly retrievedExchangeIds: readonly string[] | null
   /** The cache key of a sealed `label_intentionally_open` acquittal; `null` for any other abstain. */
   readonly acquittalKey: SealedAcquittalKey | null
 }
@@ -45,6 +49,8 @@ export const sealedAbstainDetailOf = ({
   assessment,
   reply,
   observedDenialCount,
+  omittedExchangeCount,
+  retrievedExchangeIds,
   acquittalKey,
 }: LeadAbstention) => ({
   review: 'sealed_effect',
@@ -55,6 +61,8 @@ export const sealedAbstainDetailOf = ({
   packetSha256: assessment.packetSha256,
   // What the case file showed after the selection; `0` is visible (`null`: no case file was built).
   observedDenialCount,
+  omittedExchangeCount,
+  retrievedExchangeIds,
   acquittalKey,
   ...replyDetailOf(reply),
   ciExitPolicy: assessment.ciExitPolicy,

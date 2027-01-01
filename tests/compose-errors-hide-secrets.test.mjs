@@ -184,6 +184,11 @@ function computer(t) {
     if (group === 'stop') running = false
     const said = args.join(' ')
     if (said.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+    if (group === 'container' && args.at(-1) === 'kovo0000f00d') {
+      const labels = { 'com.docker.compose.project': 'kovo' }
+      labels['com.docker.compose.project.working_dir'] = h.home
+      return ok(`${JSON.stringify({ Name: '/kovo-kovo-1', Labels: labels, Running: true })}\n`)
+    }
     if (said.includes('.NetworkSettings.Networks')) return ok('{}\n')
     if (group === 'exec')
       return state.silent ? { code: 1, stdout: '', stderr: 'no answer' } : ok('200\n')

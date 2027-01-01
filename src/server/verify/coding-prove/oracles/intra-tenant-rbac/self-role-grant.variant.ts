@@ -58,6 +58,7 @@ import {
 } from '../../prove-origin-state-epoch.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { isHttp2xx } from '../../prove-request-targets.ts'
+import { zeroMutationPostPlaneOf } from '../../prove-post-read-bracket.ts'
 import { readbackAdviceLines, readbackAdviceOf } from '../../prove-rbac-next-witness.ts'
 import { rbacRefusalOf } from '../../prove-rbac-refusal-class.ts'
 import {
@@ -372,7 +373,9 @@ async function settleSelfGrantSlots(
     adjudicateRoundProbe(state, probe, slot.values())
     const reader = personaInfoOf(core, superior.actorPersona)
     const choice = { kind: 'readers', relation: 'superior', personas: [reader] } as const
-    const advice = readbackAdviceOf(probe, state.exchanges, choice)
+    const advice = readbackAdviceOf(probe, state.exchanges, choice, probeId =>
+      zeroMutationPostPlaneOf(state, probeId),
+    )
     return buffer.settle(port => {
       port.onCounter?.(POLICY_OPEN_COUNTER)
       return rejectOn(

@@ -56,6 +56,10 @@ export interface NodeScript {
   readonly holdFor?: string
   /** Its streamed run is lost right after its first batch: no receipt. */
   readonly die?: boolean
+  /** Its streamed run finishes its second list (its first batch) only after `<node>:<kind>` has started. */
+  readonly holdSecondFor?: string
+  /** Its streamed run is lost in its second list, after that wait. */
+  readonly dieInSecond?: boolean
   /** Its streamed run prints its receipt only after `<node>:<kind>` ended as often as nodes are named here. */
   readonly holdEnd?: readonly string[]
   /** This machine asks for no further files until the named one was given some. */
@@ -102,6 +106,8 @@ export interface RigRun {
   readonly phase: 'start' | 'end'
 }
 
+const RECEIPTS = new URL('../../scripts/lib/fast-test-batch-receipts.mts', import.meta.url).href
+
 const PLAN_STUB = (runs: string, script: string, plan: string, lost: boolean) => `
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 const node = process.env.KOVO_POOL_NODE
@@ -130,6 +136,7 @@ console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify({ ok: true, tsc: '
 
 const TREE_STUB = (runs: string, script: string) => `
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeSync } from 'node:fs'
+import { createBatchReceipts } from ${JSON.stringify(RECEIPTS)}
 const argv = process.argv.slice(2)
 const flag = name => argv[argv.indexOf(name) + 1]
 const node = process.env.KOVO_POOL_NODE
@@ -172,11 +179,24 @@ if (kind === 'checks') {
   process.exit()
 }
 const first = files[0]
-if (me.holdFor && kind === 'stream')
-  until(me.holdFor, () => readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean)
-    .map(l => JSON.parse(l)).some(r => r.node + ':' + r.kind === me.holdFor))
+const seen = what => until(what, () => readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean)
+  .map(l => JSON.parse(l)).some(r => r.node + ':' + r.kind === what))
+if (me.holdFor && kind === 'stream') seen(me.holdFor)
+const hit = (rule, file) => (rule === 'first' ? file === first : (rule ?? []).includes(file))
+const suiteOf = file => {
+  if (me.rows?.[file]) return me.rows[file]
+  const ok = !hit(me.fail, file)
+  const pass = ok && !hit(me.skip, file) ? 2 : 1
+  return { file, ok, tests: 2, pass, reason: ok ? '' : 'boom on ' + node }
+}
+// The real writer of the receipts per list; \`die\`: the run is lost before any.
+const receipts = argv.includes('--batch-receipts') && !me.die
+  ? createBatchReceipts({ token: flag('--files-stream'), head: [...files], rowOf: r => r, drift: () => [], write: l => console.log(l) })
+  : null
+const finished = list => list.forEach(f => receipts?.settle({ ...suiteOf(f), nowPassingQuarantined: [], missingQuarantined: [] }))
 if (kind === 'stream') {
   const token = flag('--files-stream')
+  finished([...files])
   const inbox = process.cwd() + '/.kovo/gate-batches/' + token
   mkdirSync(inbox, { recursive: true })
   if (me.holdBatchesFor) until('a batch of ' + me.holdBatchesFor, () => existsSync(${JSON.stringify(runs)} + '.' + me.holdBatchesFor))
@@ -187,6 +207,10 @@ if (kind === 'stream') {
     if (batch[0] === 'END') break
     files.push(...batch)
     appendFileSync(${JSON.stringify(runs)} + '.' + node, '')
+    receipts?.deliver(batch)
+    if (n === 1 && me.holdSecondFor) seen(me.holdSecondFor)
+    if (n === 1 && me.dieInSecond) process.kill(process.pid, 'SIGKILL')
+    finished(batch)
     console.log('[gate-batch] DONE ' + token + ' ' + n)
     if (me.die) process.kill(process.pid, 'SIGKILL')
   }
@@ -196,13 +220,7 @@ if (kind === 'stream') {
     return me.holdEnd.every(e => ended.includes(e))
   })
 }
-const hit = (rule, file) => (rule === 'first' ? file === first : (rule ?? []).includes(file))
-const suites = files.map(file => {
-  if (me.rows?.[file]) return me.rows[file]
-  const ok = !hit(me.fail, file)
-  const pass = ok && !hit(me.skip, file) ? 2 : 1
-  return { file, ok, tests: 2, pass, reason: ok ? '' : 'boom on ' + node }
-})
+const suites = files.map(suiteOf)
 const failedFiles = suites.filter(s => !s.ok).map(s => s.file)
 const stats = { elapsedMs: 1, selected: files.length, deferredBuild: 0, selection: 'x', suites }
 const ok = failedFiles.length === 0

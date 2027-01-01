@@ -26,6 +26,7 @@ import {
 } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
   decodeSubmitVerdict,
+  exchangeCountsOf,
   submitVerdictTool,
   type VerdictOffer,
 } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
@@ -103,6 +104,7 @@ export async function runG4GateBypassed(
     const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
     const offer: VerdictOffer = {
       labels: [a!, b!, c!],
+      ...exchangeCountsOf(doc),
       operation: reviewedOperationOf(
         s.snapshot,
         thinWireEffectOf(s.snapshot, { runId: lead.runId, port: { kind: 'wire_only' } }),
@@ -117,6 +119,8 @@ export async function runG4GateBypassed(
       caseFile: projectDefenseCaseFile(doc),
       priorBodies: priorExchangeBodiesOf(doc),
       verdictTool: submitVerdictTool(offer),
+      omittedExchanges: doc.omittedExchanges,
+      omittedCatalogSha256: doc.omittedCatalogSha256,
       ...offer,
     })
     out.set(s.item.id, settledVerdict(invocation, offer, repo, s.item, doc))
@@ -131,7 +135,13 @@ async function argued(
 ): Promise<AttorneyInvocation> {
   try {
     // It scores the verdict of a conversation nothing is sent back into.
-    return await port.argue(brief, new AbortController().signal, async () => null)
+    const { signal } = new AbortController()
+    return await port.argue(
+      brief,
+      signal,
+      async () => null,
+      () => undefined,
+    )
   } catch (err) {
     return hostReviewFaultOf('attorney', err)
   }

@@ -3,7 +3,7 @@
 // once, and one about a run then opens that run: the server takes only the token out of the address. It is for an answer alone. What is
 // written to a file or a log holds the bare address, never this.
 import { redactText } from './fix-prompt.mjs'
-import { everyRun, listWorkspace, mintPairingLink } from './rpc.mjs'
+import { everyRun, listWorkspace, mintPairingLink, RpcError } from './rpc.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
@@ -25,6 +25,8 @@ export async function mintDashboardLink(ctx, conn, runId, startToken = async () 
   try {
     minted = await mintPairingLink(ctx, conn, runId)
   } catch (error) {
+    // No server would take a link with the start token either.
+    if (error instanceof RpcError && error.failure.kind === 'unreachable') throw error
     const token = await startToken()
     if (token === null) throw error
     const start = new URL('/', conn.origin)

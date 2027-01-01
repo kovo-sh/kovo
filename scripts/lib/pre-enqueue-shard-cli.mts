@@ -9,6 +9,7 @@
  */
 import { spawn } from 'node:child_process'
 import { pipedChildExit } from './exit-settled-spawn.mts'
+import { BATCH_RECEIPTS_FLAG } from './fast-test-batch-receipts.mts'
 import { GATE_BATCH_TOKEN_RE, parseShardTestList } from './gate-batch-dispatch.mts'
 import { assertNever, type ChildExit, exitStatus } from './merge-infra-verdict.mts'
 import type { ShardResult } from './pre-enqueue-shard-run.mts'
@@ -25,6 +26,7 @@ type PreEnqueueShardCliMode =
       readonly tip: string
       readonly head: string[]
       readonly token: string
+      readonly batchReceipts: boolean
     }
   | { readonly kind: 'overlap'; readonly argv: readonly string[] }
   | { readonly kind: 'usage' }
@@ -40,7 +42,7 @@ export function preEnqueueShardCliMode(argv: readonly string[]): PreEnqueueShard
   const head = parseShardTestList(flag('--files'))
   if (!SHA_RE.test(main) || !SHA_RE.test(tip) || !GATE_BATCH_TOKEN_RE.test(token) || !head)
     return { kind: 'usage' }
-  return { kind: 'stream', main, tip, head, token }
+  return { kind: 'stream', main, tip, head, token, batchReceipts: has(BATCH_RECEIPTS_FLAG) }
 }
 
 export function runPreEnqueueShardCli(
