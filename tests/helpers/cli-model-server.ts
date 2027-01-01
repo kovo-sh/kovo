@@ -28,6 +28,7 @@ const { decodePayload, encodePayload, SERVER_FNS, serverFnId } = await load('wir
 export const FIRST = 'made-up-model-key-0123456789-first'
 export const SECOND = 'made-up-model-key-0123456789-second'
 export const THIRD = 'made-up-model-key-0123456789-third'
+const NO_SUCH_KEY = 'HTTP 401: no such key'
 const NAMES = new Map(Object.keys(SERVER_FNS).map(name => [serverFnId(name), name]))
 
 type Limits = Partial<Pick<PublicModelProfile, 'region' | 'retention' | 'providerRouting'>>
@@ -55,6 +56,14 @@ export async function withModelServer(t: TestContext, first: string[] = []) {
     saveModel: data => saveModelProfile(data, store, offline, now),
     toggleModelProfile: ({ profileId, enabled }) =>
       setModelProfileEnabled(profileId, enabled, store, now),
+    // A key that was refused is refused again.
+    testModel: ({ id }) => {
+      const { providerId } = find(id)
+      const { keyHealth } = listModelProviders(store).find(one => one.id === providerId)!
+      if (keyHealth.state !== 'rejected') return { ok: true }
+      loseKey(id)
+      throw new Error(NO_SUCH_KEY)
+    },
   }
   /** What setup asked the server for and what it told the user, in that order. */
   const events: string[] = []
@@ -128,7 +137,7 @@ export async function withModelServer(t: TestContext, first: string[] = []) {
   const remove = (id: string) => deleteModelProfile(id, store)
   /** The provider refuses the key of this model. */
   const loseKey = (id: string) =>
-    recordProviderKeyFailureOn(store, find(id).providerId, 'auth', 'HTTP 401: no such key')
+    recordProviderKeyFailureOn(store, find(id).providerId, 'auth', NO_SUCH_KEY)
 
   const done = await pipe(FIRST, '--app-current', ...first)
   assert.equal(done.data.complete, true, done.stdout)

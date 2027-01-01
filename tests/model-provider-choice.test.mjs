@@ -1213,7 +1213,8 @@ for (const [what, change] of [
       done(await h.pipe(SECOND, '--model-region', 'us'))
       h.remove(h.on()[0].id)
       change(h)
-      done(await h.pipe(THIRD, ...to))
+      const out = await h.pipe(THIRD, ...to)
+      assert.equal(out.data.modelKey.kind, 'saved', out.stdout)
       assert.deepEqual(regionsOn(h), ['us'])
     }
     const h = await withModelServer(t, TOGETHER)
@@ -1222,8 +1223,11 @@ for (const [what, change] of [
     change(h)
     h.events.length = 0
     const out = await h.pipe(THIRD, '--model-provider', 'deepinfra')
-    done(out)
-    assert.match(out.data.message, /DeepInfra has no choice of hosts in the United States,/)
+    assert.equal(out.data.modelKey.kind, 'saved', out.stdout)
+    assert.match(
+      `${out.data.message} ${h.events.join(' ')}`,
+      /DeepInfra has no choice of hosts in the United States,/,
+    )
     saidFirst(h, /hosts in the United States/)
   })
 
