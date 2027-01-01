@@ -28,6 +28,8 @@
 import { roundRoleWitnessesOf } from './prove-fork-round-ledger.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { CodecPath } from '../../kernel/causal/entity-binding.ts'
+import type { ProberIdentityAttestation } from '../../kernel/causal/run-grant-custody-input.ts'
+import { isWireIdentityValue } from '../../kernel/support/wire-identity-floor.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { visibilityDenialArms, type SensitiveDisclosureCausalRequest } from '../../kernel/index.ts'
 import {
@@ -43,7 +45,11 @@ import {
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { thirdTenantControlOf } from './support/cross-tenant-controls.ts'
+import { isWireRefusedWrite } from './support/wire-reading.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
+import { proberIdentityAttestationOf } from './prove-prior-run-custody.ts'
+import { decodedRequestOf, requestTargetsReading } from './prove-request-targets.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -136,6 +142,8 @@ export type SensitiveDisclosureUnarmedReason =
   | { readonly kind: 'withheld_pair_untagged' }
   | { readonly kind: 'anon_control_missing'; readonly exposure: string }
   | { readonly kind: 'third_tenant_control_missing'; readonly reason: ThirdTenantControlGap }
+  /** Another persona's write before the probe names the viewer by an identity the host attested: it may be a grant. */
+  | { readonly kind: 'viewer_named_in_foreign_write' }
 
 type DisclosureMiss = ProducerMiss<SensitiveDisclosureUnarmedReason>
 
@@ -322,6 +330,27 @@ export function disclosureArmIds(d: CitedDisclosure): readonly string[] {
 }
 
 /**
+ * Whether a write another persona committed before the probe names the viewer. The kernel reads the viewer's identities off
+ * the round's own answers alone; the host also holds those its sign-in and account reads attested outside the round.
+ */
+function isNamedInForeignWrite(
+  viewer: ProberIdentityAttestation,
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+): boolean {
+  if (viewer.kind === 'unattested') return false
+  const ids = new Set([...viewer.identities].filter(isWireIdentityValue).map(v => v.toLowerCase()))
+  if (ids.size === 0) return false
+  return exchanges.some(e => {
+    if (e.seq >= probe.seq || e.actorPersona === probe.actorPersona) return false
+    if (decodedRequestOf(e).isReadOperation || isWireRefusedWrite(e)) return false
+    const sent = requestTargetsReading(e)
+    // A body past the walk's ceiling may still name the viewer in its unread rest.
+    return sent.kind === 'clipped' || sent.targets.some(v => ids.has(v.toLowerCase()))
+  })
+}
+
+/**
  * The `cross_tenant` boundary of an owner arm another tenant's principal sent (module doc): `victim_tenancy` on that arm
  * under the third-tenant broker's `peer_denied` control of the exposure's exact request after it.
  */
@@ -335,6 +364,9 @@ async function crossTenantBoundary(
   const ownerTenantId = personaInfoOf(core, victim.actorPersona).tenant
   if (ownerTenantId === null || ownerTenantId === '')
     return miss({ kind: 'victim_tenancy_unattested', reason: 'missing_tenant' })
+  const viewer = proberIdentityAttestationOf(evidenceFactLog(core.evidence), probe.actorPersona)
+  if (isNamedInForeignWrite(viewer, state.exchanges, probe))
+    return miss({ kind: 'viewer_named_in_foreign_write' })
   const peer = await armThirdTenantDenialControl(core, state, {
     ownerTenantId,
     proberPersona: probe.actorPersona,

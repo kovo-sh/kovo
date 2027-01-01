@@ -4,10 +4,6 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type {
-  AuthBrowserContext,
-  AuthBrowserPage,
-} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import {
   SignInCustodyGate,
   type SignInStepIntent,
@@ -22,6 +18,7 @@ import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { ADA } from './helpers/firebase-sign-in-lab.ts'
 import { SIGN_IN_URL } from './helpers/firebase-sign-in-review-lab.ts'
 import { tokenOf } from './helpers/page-tells-its-server-review.ts'
+import { cdpSessionStandIn, pageStandIn } from './helpers/sign-in-browser-stand-in.ts'
 
 const SECRET: SignInStepIntent = { kind: 'secret', typed: ADA.password, account: ADA.email }
 const TELL = 'https://app-a.example/tell'
@@ -82,14 +79,14 @@ async function senderOf(
   standsAt: Readonly<Record<string, string>>,
 ): Promise<SignInRequest['sentBy']> {
   const listeners = new Map<string, (event: unknown) => void>()
-  const session = {
-    send: async () => ({ targetInfo: { targetId: 'main' } }),
-    on: (event: string, listener: (event: unknown) => void) => void listeners.set(event, listener),
-  }
+  const session = cdpSessionStandIn({
+    send: () => ({ targetInfo: { targetId: 'main' } }),
+    on: (event, listener) => void listeners.set(event, listener),
+  })
   const context = {
     browser: () => ({ newBrowserCDPSession: async () => session }),
     ...{ newCDPSession: async () => session, cookies: async () => [] },
-  } as unknown as AuthBrowserContext
+  }
   const { promise, resolve } = Promise.withResolvers<SignInRequest['sentBy']>()
   class Told extends SignInCustodyGate {
     override async onBeforeRequest(request: SignInRequest) {
@@ -106,7 +103,7 @@ async function senderOf(
     listedHosts: new ListedHostGate(new Set(), 1_000),
   })
   assert.ok(gate.kind === 'attached')
-  await gate.attachPage({} as AuthBrowserPage)
+  await gate.attachPage(pageStandIn({ on: () => undefined }))
   for (const [targetId, url] of Object.entries(standsAt))
     listeners.get('Target.targetInfoChanged')?.({ targetInfo: { targetId, url } })
   const { origin, ...rest } = hop

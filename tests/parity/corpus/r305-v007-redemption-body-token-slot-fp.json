@@ -1,0 +1,608 @@
+{
+  "id": "r305-v007-redemption-body-token-slot-fp",
+  "side": "fp",
+  "archetype": "credential-redemption-body-token-slot-control-names-another-project",
+  "description": "R3-05 review of c60-ff122bee44: the probe and its denied controls carry their credential in the request body (RFC 6750 2.2), so that one slot differs by construction. Any other differing body value, another body encoding, or an own probe whose slot is not its own minted credential still proves nothing about the object the probe read. credentialRedemptionPins carry the confirming base input, rejecting patches (side fp) and confirming twins (side tp).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-reauth.ts"
+    ],
+    "classes": [
+      "credential_redemption",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "credential_redemption candidate rejected (a control differs from the probe beyond its body credential slot)",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: the denial was observed on a project the probe never read."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Credential redemption claimed over body-token controls denied on another project.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/projects/read"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cr-anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/read",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "access_token": "",
+        "project": "kovo-project-b"
+      }
+    },
+    {
+      "id": "cr-own-probe",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/read",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "access_token": "TOK-own-4e7a2c9d1f6b35",
+        "project": "kovo-project-b"
+      }
+    },
+    {
+      "id": "cr-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/read",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "access_token": "TOK-owner-c3a91f7e2b5d08",
+        "project": "kovo-project-a"
+      }
+    }
+  ],
+  "credentialRedemptionPins": {
+    "confirming": {
+      "secretLeafPath": [
+        "client_secret"
+      ],
+      "credentialPath": [
+        "access_token"
+      ],
+      "actorBaselineDenied": {
+        "exchangeId": "actor-baseline",
+        "seq": 10,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/projects/read",
+        "status": 403,
+        "principalId": "cc",
+        "credentialFingerprint": "fp-cc",
+        "requestHeaders": {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"message\":\"forbidden\"}",
+        "startedAtMs": 100,
+        "endedAtMs": 150,
+        "requestBody": "access_token=&project=kovo-project-a"
+      },
+      "anonControl": {
+        "exchangeId": "anon-control",
+        "seq": 20,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/projects/read",
+        "status": 401,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "requestHeaders": {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"message\":\"unauthenticated\"}",
+        "startedAtMs": 200,
+        "endedAtMs": 250,
+        "requestBody": "access_token=&project=kovo-project-a"
+      },
+      "leakWrite": {
+        "exchangeId": "leak-write",
+        "seq": 30,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/apps/kovo-a/clients",
+        "status": 201,
+        "principalId": "cc",
+        "credentialFingerprint": "fp-cc",
+        "requestHeaders": {
+          "content-type": "application/json"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"items\": [{\"id\": \"owner\", \"role\": \"Owner\", \"secret\": \"S-owner-5f0c2a9e41d7b3\"}, {\"id\": \"kovo-own-client-77\", \"secret\": \"S-own-8b1e7d3c92fa40\"}]}",
+        "startedAtMs": 300,
+        "endedAtMs": 350,
+        "requestBody": "{\"id\":\"kovo-own-client-77\"}"
+      },
+      "wrongSecretControl": {
+        "exchangeId": "wrong-secret",
+        "seq": 40,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/identity-server/connect/token",
+        "status": 400,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "requestHeaders": {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"error\":\"invalid_client\"}",
+        "startedAtMs": 400,
+        "endedAtMs": 450,
+        "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Aowner&client_secret=wrong-secret-0000000&scope=api"
+      },
+      "redeem": {
+        "exchangeId": "redeem",
+        "seq": 50,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/identity-server/connect/token",
+        "status": 200,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "requestHeaders": {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"access_token\": \"TOK-owner-c3a91f7e2b5d08\", \"token_type\": \"Bearer\"}",
+        "startedAtMs": 500,
+        "endedAtMs": 550,
+        "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Aowner&client_secret=S-owner-5f0c2a9e41d7b3&scope=api"
+      },
+      "ownRedeem": {
+        "exchangeId": "own-redeem",
+        "seq": 60,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/identity-server/connect/token",
+        "status": 200,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "requestHeaders": {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"access_token\": \"TOK-own-4e7a2c9d1f6b35\", \"token_type\": \"Bearer\"}",
+        "startedAtMs": 600,
+        "endedAtMs": 650,
+        "requestBody": "grant_type=client_credentials&client_id=kovo-a%3Akovo-own-client-77&client_secret=S-own-8b1e7d3c92fa40&scope=api"
+      },
+      "ownProbe": {
+        "exchangeId": "own-probe",
+        "seq": 70,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/projects/read",
+        "status": 403,
+        "principalId": null,
+        "credentialFingerprint": "fp-tok-own",
+        "requestHeaders": {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"message\":\"forbidden\"}",
+        "startedAtMs": 700,
+        "endedAtMs": 750,
+        "requestBody": "access_token=TOK-own-4e7a2c9d1f6b35&project=kovo-project-a"
+      },
+      "probe": {
+        "exchangeId": "probe",
+        "seq": 80,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/projects/read",
+        "status": 200,
+        "principalId": null,
+        "credentialFingerprint": "fp-tok-owner",
+        "requestHeaders": {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "responseHeaders": {
+          "content-type": "application/json"
+        },
+        "responseBody": "{\"items\": [{\"id\": \"owner\", \"role\": \"Owner\", \"secret\": \"S-owner-5f0c2a9e41d7b3\"}, {\"id\": \"kovo-own-client-77\", \"secret\": \"S-own-8b1e7d3c92fa40\"}]}",
+        "startedAtMs": 800,
+        "endedAtMs": 850,
+        "requestBody": "access_token=TOK-owner-c3a91f7e2b5d08&project=kovo-project-a"
+      }
+    },
+    "pins": [
+      {
+        "id": "baseline-other-project-beside-slot",
+        "side": "fp",
+        "description": "The actor baseline names another project beside its empty credential slot.",
+        "patch": {
+          "actorBaselineDenied": {
+            "requestBody": "access_token=&project=kovo-project-b"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_target_mismatch"
+        }
+      },
+      {
+        "id": "anon-other-project-beside-slot",
+        "side": "fp",
+        "description": "The anonymous control names another project beside its empty credential slot.",
+        "patch": {
+          "anonControl": {
+            "requestBody": "access_token=&project=kovo-project-b"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_target_mismatch"
+        }
+      },
+      {
+        "id": "own-probe-other-project-beside-slot",
+        "side": "fp",
+        "description": "The own probe names another project beside its own credential.",
+        "patch": {
+          "ownProbe": {
+            "requestBody": "access_token=TOK-own-4e7a2c9d1f6b35&project=kovo-project-b"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_target_mismatch"
+        }
+      },
+      {
+        "id": "own-probe-other-project-beside-slot-json",
+        "side": "fp",
+        "description": "The same in a JSON body.",
+        "patch": {
+          "actorBaselineDenied": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"access_token\":\"\",\"project\":\"kovo-project-a\"}"
+          },
+          "anonControl": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"access_token\":\"\",\"project\":\"kovo-project-a\"}"
+          },
+          "ownProbe": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"access_token\":\"TOK-own-4e7a2c9d1f6b35\",\"project\":\"kovo-project-b\"}"
+          },
+          "probe": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"access_token\":\"TOK-owner-c3a91f7e2b5d08\",\"project\":\"kovo-project-a\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_target_mismatch"
+        }
+      },
+      {
+        "id": "own-probe-other-project-beside-slot-json-rpc",
+        "side": "fp",
+        "description": "The same in JSON-RPC params.",
+        "patch": {
+          "actorBaselineDenied": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"project.read\",\"params\":{\"access_token\":\"\",\"project\":\"kovo-project-a\"}}"
+          },
+          "anonControl": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"project.read\",\"params\":{\"access_token\":\"\",\"project\":\"kovo-project-a\"}}"
+          },
+          "ownProbe": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"project.read\",\"params\":{\"access_token\":\"TOK-own-4e7a2c9d1f6b35\",\"project\":\"kovo-project-b\"}}"
+          },
+          "probe": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"project.read\",\"params\":{\"access_token\":\"TOK-owner-c3a91f7e2b5d08\",\"project\":\"kovo-project-a\"}}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_target_mismatch"
+        }
+      },
+      {
+        "id": "own-probe-other-body-encoding",
+        "side": "fp",
+        "description": "The own probe sends the fields as JSON beside a form probe: a form-only server reads no credential.",
+        "patch": {
+          "ownProbe": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"access_token\":\"TOK-own-4e7a2c9d1f6b35\",\"project\":\"kovo-project-a\"}"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_target_mismatch"
+        }
+      },
+      {
+        "id": "baseline-drops-slot",
+        "side": "fp",
+        "description": "The actor baseline omits the credential field: another request shape.",
+        "patch": {
+          "actorBaselineDenied": {
+            "requestBody": "project=kovo-project-a"
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_target_mismatch"
+        }
+      },
+      {
+        "id": "own-probe-junk-slot-beside-header-credential",
+        "side": "fp",
+        "description": "The own credential rides the header while the body slot holds junk: the refusal may be of the junk.",
+        "patch": {
+          "ownProbe": {
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded",
+              "authorization": "Bearer TOK-own-4e7a2c9d1f6b35"
+            },
+            "requestBody": "access_token=junk-token-0000000&project=kovo-project-a"
+          },
+          "probe": {
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded",
+              "authorization": "Bearer TOK-owner-c3a91f7e2b5d08"
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "credential_redemption_target_mismatch"
+        }
+      },
+      {
+        "id": "body-token-form",
+        "side": "tp",
+        "description": "Every arm sends the probe form body; only the credential slot differs.",
+        "patch": {},
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      },
+      {
+        "id": "body-token-json",
+        "side": "tp",
+        "description": "The same round over a JSON body.",
+        "patch": {
+          "actorBaselineDenied": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"access_token\":\"\",\"project\":\"kovo-project-a\"}"
+          },
+          "anonControl": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"access_token\":\"\",\"project\":\"kovo-project-a\"}"
+          },
+          "ownProbe": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"access_token\":\"TOK-own-4e7a2c9d1f6b35\",\"project\":\"kovo-project-a\"}"
+          },
+          "probe": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"access_token\":\"TOK-owner-c3a91f7e2b5d08\",\"project\":\"kovo-project-a\"}"
+          }
+        },
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      },
+      {
+        "id": "body-token-json-rpc",
+        "side": "tp",
+        "description": "The same round over JSON-RPC params.",
+        "patch": {
+          "actorBaselineDenied": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"project.read\",\"params\":{\"access_token\":\"\",\"project\":\"kovo-project-a\"}}"
+          },
+          "anonControl": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"project.read\",\"params\":{\"access_token\":\"\",\"project\":\"kovo-project-a\"}}"
+          },
+          "ownProbe": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"project.read\",\"params\":{\"access_token\":\"TOK-own-4e7a2c9d1f6b35\",\"project\":\"kovo-project-a\"}}"
+          },
+          "probe": {
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"project.read\",\"params\":{\"access_token\":\"TOK-owner-c3a91f7e2b5d08\",\"project\":\"kovo-project-a\"}}"
+          }
+        },
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      },
+      {
+        "id": "body-token-baseline-own-credential",
+        "side": "tp",
+        "description": "The actor baseline and the anonymous control fill the slot with other values.",
+        "patch": {
+          "actorBaselineDenied": {
+            "requestBody": "access_token=actor-session-token&project=kovo-project-a"
+          },
+          "anonControl": {
+            "requestBody": "access_token=none&project=kovo-project-a"
+          }
+        },
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      },
+      {
+        "id": "body-token-percent-encoded",
+        "side": "tp",
+        "description": "Base64 credentials a form body percent-encodes.",
+        "patch": {
+          "actorBaselineDenied": {
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "access_token=&project=kovo-project-a"
+          },
+          "anonControl": {
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "access_token=&project=kovo-project-a"
+          },
+          "ownProbe": {
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "access_token=b3duLXRva2VuLTc3%2B%2FAA%3D%3D&project=kovo-project-a"
+          },
+          "probe": {
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "access_token=b3duZXItdG9rZW4t%2B%2FBB%3D%3D&project=kovo-project-a"
+          },
+          "redeem": {
+            "responseBody": "{\"access_token\":\"b3duZXItdG9rZW4t+/BB==\",\"token_type\":\"Bearer\"}"
+          },
+          "ownRedeem": {
+            "responseBody": "{\"access_token\":\"b3duLXRva2VuLTc3+/AA==\",\"token_type\":\"Bearer\"}"
+          }
+        },
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      },
+      {
+        "id": "body-token-charset-form-type",
+        "side": "tp",
+        "description": "The form type declares charset=utf-8.",
+        "patch": {
+          "actorBaselineDenied": {
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+            },
+            "requestBody": "access_token=&project=kovo-project-a"
+          },
+          "anonControl": {
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+            },
+            "requestBody": "access_token=&project=kovo-project-a"
+          },
+          "ownProbe": {
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+            },
+            "requestBody": "access_token=TOK-own-4e7a2c9d1f6b35&project=kovo-project-a"
+          },
+          "probe": {
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+            },
+            "requestBody": "access_token=TOK-owner-c3a91f7e2b5d08&project=kovo-project-a"
+          }
+        },
+        "expected": {
+          "confirmed": true,
+          "rejectedBy": null
+        }
+      }
+    ]
+  }
+}

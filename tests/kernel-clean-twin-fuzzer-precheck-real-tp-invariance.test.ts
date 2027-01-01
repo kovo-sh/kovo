@@ -1,7 +1,7 @@
 /**
  * The dispatcher pre-check on this worktree with the real TP-invariance fuzzer (split from
  * `tests/kernel-clean-twin-fuzzer-precheck.test.ts`): clean HEAD passes. It reads a small corpus: the same argv passes the
- * whole one in `tests/kernel-tp-invariance-fuzzer.test.ts`.
+ * whole one in `tests/kernel-tp-invariance-corpus-replay.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'

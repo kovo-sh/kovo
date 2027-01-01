@@ -30,6 +30,7 @@ import {
   type RefusedHead,
   type RequeueRow,
   carryFirstEnqueue,
+  keepEarliestAsk,
   noteRefusedHead,
 } from './merge-train-first-enqueue.mts'
 import {
@@ -130,6 +131,8 @@ export interface TrainEntry {
   failedMainSha: string | null
   flakeRearmSha: string | null
   firstEnqueuedAt?: string
+  /** When the check behind `firstEnqueuedAt` was asked for (merge-train-first-enqueue.mts); null = it ran none. */
+  checkAskedAt?: string | null
   requeues?: readonly RequeueRow[]
   refusedHead?: RefusedHead | null
   supersededClaim?: superseded.SupersededClaim | null
@@ -387,6 +390,8 @@ export type EnqueueTicket = {
   readonly movedHeadBinding?: MovedHeadBinding | null
   /** When the job that enqueues started; absent = its repair / remerge binding's dispatch, else an enqueue by hand. */
   readonly jobStartedAt?: string | null
+  /** When this enqueue asked for the head's pre-enqueue check (`preEnqueueAskedAt`); absent = it ran none. */
+  readonly checkAskedAt?: string | null
 } & Readonly<Record<string, unknown>>
 
 /** The upserted ticket, or the untouched one with why it was not (re-)admitted. */
@@ -423,6 +428,8 @@ export type EnqueueResult = TrainEntry & {
  * Pre-enqueue standing (pre-enqueue-deferral.mts, the verdict ledger beside the queue file): a head whose last
  * conclusive pre-enqueue check FAILED is refused unchanged (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`); every admitted
  * ticket carries its head's typed `preEnqueue` fact (`unverified` gates solo; `--status` shows it).
+ * The ticket's place in line counts from `ticket.checkAskedAt` (merge-train-first-enqueue.mts `queueAgeStart`), not from
+ * the end of the check; `enqueuedAt` stays the time the ticket joined the line.
  * A new head over a live in-flight claim records that claim (`supersededClaim`, merge-train-superseded-claim.mts), but a
  * new head over a ticket that is being landed throws `TICKET_BEING_LANDED`: accepted, it would take the ticket the
  * landing is recorded on. Transient like a busy queue lock: the same enqueue is taken once the landing ended.
@@ -463,6 +470,7 @@ export function enqueueBranch(
   if (rearm !== MAIN_MOVED_REARM && rearm !== FLAKE_RETRY_REARM)
     throw new Error('enqueueBranch: rearm must be MAIN_MOVED_REARM or FLAKE_RETRY_REARM')
   const moved = ticket.movedHeadBinding ?? null
+  const checkAskedAt = ticket.checkAskedAt ?? null
   if (ticket.repairBinding && ticket.remergeBinding)
     throw new Error('enqueueBranch: repairBinding and remergeBinding are exclusive')
   const parkBinding = ticket.repairBinding ?? ticket.remergeBinding ?? null
@@ -565,6 +573,7 @@ export function enqueueBranch(
       cur.drum = fields.drum
       cur.preEnqueue = standing.fact // the head's latest check (a re-check of the same head replaces it)
       Object.assign(cur, { priority: fenced.priority, laneAdmission: floor })
+      if (cur.state === 'queued') keepEarliestAsk(cur, checkAskedAt, at)
       const mainSha = SHA_RE.test(String(ticket.mainSha || '')) ? ticket.mainSha : null
       const flake = flakeRetryRearms(cur, sha, rearm) // the head's one flake re-arm: main need not move
       if (
@@ -589,7 +598,8 @@ export function enqueueBranch(
         return { ...cur, enqueued: false }
       }
       // First-enqueue-to-land: one requeue row per re-arm (merge-train-first-enqueue.mts).
-      const first = carryFirstEnqueue(cur, { sha, at, flake, repair: !!ticket.repairBinding })
+      const repair = !!ticket.repairBinding
+      const first = carryFirstEnqueue(cur, { sha, at, flake, repair, checkAskedAt })
       Object.assign(cur, {
         ...first,
         refusedHead: null,
@@ -628,7 +638,10 @@ export function enqueueBranch(
       infraFaults: 0, // head-class infra faults of this head (merge-infra-verdict settleRow, bounded by RETRY_BUDGET)
       enqueuedAt: at,
       // Earliest enqueue since the last landing + one row per re-queue (merge-train-first-enqueue.mts).
-      ...carryFirstEnqueue(cur, { sha, at, flake: false, repair: !!ticket.repairBinding }),
+      ...carryFirstEnqueue(cur, {
+        ...{ sha, at, flake: false, repair: !!ticket.repairBinding },
+        checkAskedAt,
+      }),
       refusedHead: null,
       updatedAt: at,
       status: null,

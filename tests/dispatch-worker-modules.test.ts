@@ -271,6 +271,26 @@ test('summary: log names, the sink and the DONE line', t => {
   assert.equal(lines[1], 'handoff: /h.json reason=r')
   assert.equal(lines.length, 25)
   assert.match(lines.at(-1) ?? '', /…\(see log\)$/)
+
+  // What the host reads is never cut: every answer of an absence review, wherever it stands, and the last kernel verdict.
+  const answers = ['ABSENCE_REVIEW a {"verdict":"PASS"}', '  ABSENCE_REVIEW a {"verdict":"FAIL"}']
+  const prose = Array.from({ length: 99 }, (_, i) => `row ${i}`)
+  const said = (...resultText: string[]) =>
+    formatDispatchSummary({
+      res: { action: 'claude', exitCode: 0 },
+      mode: 'review',
+      resultText: resultText.join('\n'),
+    })
+      .trimEnd()
+      .split('\n')
+  const both = said(...prose, answers[0]!, ...prose, answers[1]!)
+  assert.deepEqual(both.slice(-2), answers)
+  assert.equal(both.length, 25)
+  const verdict = 'KERNEL_REVIEW_VERDICT {"verdict":"pass"}'
+  assert.equal(said('KERNEL_REVIEW_VERDICT {}', ...prose, verdict, ...prose).at(-1), verdict)
+  const many = said(...prose, ...Array.from({ length: 30 }, () => answers[0]!))
+  assert.match(many[0]!, /DONE status=clean exit=0/)
+  assert.equal(many.filter(l => l === answers[0]).length, 30)
 })
 
 test('handoff: the record path stays out of a shared checkout, and the write is atomic', t => {

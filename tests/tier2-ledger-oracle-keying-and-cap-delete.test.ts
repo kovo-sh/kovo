@@ -412,6 +412,7 @@ const sighting = (
 })
 const FOREIGN = {
   relation: 'foreign_canary' as const,
+  carrier: 'body' as const,
   source: 'round_mint' as const,
   persona: 'principal_a',
   offset: 0,

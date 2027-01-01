@@ -124,7 +124,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
       role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:app',
@@ -181,7 +181,7 @@ function rootHarness(activeChildren: () => number) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 5, deadlineMs: NOW + 600_000, concurrencyTopology: { explicitOverride: 4 } },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),

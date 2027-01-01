@@ -27,7 +27,7 @@ import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import type { OpenOperationRow } from '../src/server/engine/coding-swarm/unproved-operations.ts'
+import type { OpenWorkRow } from '../src/server/engine/coding-swarm/open-work-rows.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
@@ -93,7 +93,7 @@ function sharedPoolRoot(slots: number) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 15, deadlineMs: NOW + 1_500_000 },
-    board: new SwarmBoard(() => assert.fail('no truncation expected')),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 }),
@@ -183,7 +183,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
   })
 
   it('an OP row prints every fact the operation row has', () => {
-    const row: OpenOperationRow = {
+    const row: OpenWorkRow = {
       method: 'GET',
       pathTemplate: '/reports',
       origin: toCanonicalOrigin(TARGET)!,
@@ -198,11 +198,12 @@ describe('Root prove fan-out onto unproved served routes', () => {
       outstandingProofFamilies: ['authz'],
       untriedProofFamilies: ['authz'],
       params: { kind: 'undeclared' },
+      ...{ sibling2xxPersonas: [], siblingReadOwners: [], siblingWrites: [] },
     }
     const [item] = frontierItemsOf({
       ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [], wireAnomalies: [] },
       ...{ getOnlyPaths: [], unplacedGraphql: [], dirs: null, tracedSinks: [] },
-      ...{ sibling2xxOf: () => [], personas: ['ada'], rankOf: () => null },
+      ...{ personas: ['ada'], rankOf: () => null },
       paramsOf: () => ({ kind: 'undeclared' }),
     })
     assert.equal(

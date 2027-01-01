@@ -63,7 +63,7 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | Answer
 /**
  * What one settling verdict answers on its operation:
  * - `operation`: its family's question, for every request there.
- * - `input`: the inputs its round tested (`probed`). The family closes only where the app declares its parameters, once every
+ * - `input`: the inputs its round tested (`probed`). The family closes only where a spec or schema declares its parameters, once every
  *   declared or observed input was tested; verdicts that name none stand together for one the host cannot name
  *   ({@link closesInputs}).
  * - `object`: who may reach the served object its round `addressed`, for the persona the probe was sent as. A request that
@@ -267,10 +267,10 @@ interface SettledCoverage {
 }
 
 /**
- * What the run knows of an operation's inputs. `closed_schema`: a spec, schema or form declares its parameters, or a spec
- * or schema declares that it takes none (`ParamFrontier.boundsInputs`); `left` counts the inputs no verdict tested, and
- * `pathIds` the ids of its path, which no verdict names. `open_or_schemaless`: nothing declares any, or a spec declares one
- * the host could not read, so the known names are no bound on the ones its handler reads.
+ * What the run knows of an operation's inputs. `closed_schema`: a spec or schema declares its parameters, or that it takes
+ * none (`ParamFrontier.contractOf`); `left` counts the inputs no verdict tested, and `pathIds` the ids of its path, which no
+ * verdict names. `open_or_schemaless`: nothing declares any, only a page's form does, or a spec declares one the host could
+ * not read, so the known names are no bound on the ones its handler reads.
  */
 type InputArity =
   | { readonly kind: 'closed_schema'; readonly left: InputsLeft; readonly pathIds: number }
@@ -284,9 +284,19 @@ function inputArityOf(
   elsewhere: readonly string[],
   tested: readonly ParamName[],
 ): InputArity {
-  if (!params.boundsInputs(records)) return { kind: 'open_or_schemaless' }
-  const left = inputsLeftOf(records, elsewhere, tested)
-  return { kind: 'closed_schema', left, pathIds: idCountOf(template) }
+  const contract = params.contractOf(records)
+  switch (contract.kind) {
+    case 'undeclared':
+    case 'ui_affordance':
+      return { kind: 'open_or_schemaless' }
+    case 'authoritative_schema': {
+      if (contract.read === 'partly_unread') return { kind: 'open_or_schemaless' }
+      const left = inputsLeftOf(records, elsewhere, tested)
+      return { kind: 'closed_schema', left, pathIds: idCountOf(template) }
+    }
+    default:
+      return assertNever(contract, 'ParamContract')
+  }
 }
 
 /**
@@ -574,13 +584,18 @@ const servedOwnersOf = (
     return owners.map(persona => ({ prober, owner: { kind: 'attested', persona } }))
   })
 
+/** `pairs`, each once, first-seen order. */
+export const distinctPairs = (pairs: readonly ProberOwnerPair[]): ProberOwnerPair[] => [
+  ...new Map(pairs.map(p => [JSON.stringify([p.prober, p.attestedOwner]), p])).values(),
+]
+
 function proberOwnerPairsOf(
   observed: readonly Pick<SurfaceProof | SurfaceAnswer, 'persona' | 'attestedOwners'>[],
 ): ProberOwnerPair[] {
   const pairs = observed.flatMap(({ persona: prober, attestedOwners }) =>
     attestedOwners.map(attestedOwner => ({ prober, attestedOwner })),
   )
-  return [...new Map(pairs.map(p => [JSON.stringify([p.prober, p.attestedOwner]), p])).values()]
+  return distinctPairs(pairs)
 }
 
 /** `null` once every asked family is settled. */
@@ -700,26 +715,26 @@ export const openOpOf = ({ method, pathTemplate }: OpenOperationRow): string =>
   `${method} ${pathTemplate}`
 
 /** `rows` as {@link opNamesOf} reads them. */
-export const namedOpenRowsOf = (
-  rows: readonly OpenOperationRow[],
-): (OpenOperationRow & UnprovedOperationRow)[] => rows.map(r => ({ ...r, op: openOpOf(r) }))
+export const namedOpenRowsOf = <R extends OpenOperationRow>(
+  rows: readonly R[],
+): (R & UnprovedOperationRow)[] => rows.map(r => ({ ...r, op: openOpOf(r) }))
 
 /** The rows of `open` answered `2xx`. */
-export const openServedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
+export const openServedOf = <R extends OpenOperationRow>(open: readonly R[]): R[] =>
   open.filter(({ personaCoverage: c }) => c === 'cross_persona_2xx' || c === 'single_persona_2xx')
 
 /** The rows of `open` answered by a telling redirect and never `2xx`. */
-export const openRedirectedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
+export const openRedirectedOf = <R extends OpenOperationRow>(open: readonly R[]): R[] =>
   open.filter(r => r.personaCoverage === 'redirect_only')
 
 /** The rows of `open` the app acted on a request of ({@link ActedBasis}): the ones answered `2xx`, then the redirects. */
-export const openActedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] => [
+export const openActedOf = <R extends OpenOperationRow>(open: readonly R[]): R[] => [
   ...openServedOf(open),
   ...openRedirectedOf(open).filter(r => r.actedBasis.kind !== 'not_acted'),
 ]
 
 /** The writes among {@link openActedOf}, whichever family is open. */
-export const openActedWritesOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
+export const openActedWritesOf = <R extends OpenOperationRow>(open: readonly R[]): R[] =>
   openActedOf(open).filter(r => isStateChangingMethod(r.method))
 
 /** The rows of `rows` with `family` still open. */

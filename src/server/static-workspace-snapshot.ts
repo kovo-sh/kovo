@@ -17,12 +17,15 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  type Dirent,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { assertNever } from '../shared/run-status.ts'
 import { isTextFile } from './discovery/repo-topology.ts'
 import { NOISE_DIRS, PRUNED_DIRS } from './discovery/route-ir/walker.ts'
-import { enumerateWorkspaceFiles, selectWorkspaceFiles, workspaceEnumerationCeiling } from './discovery/workspace-file-budget.ts'
+import {
+  enumerateWorkspaceFiles, fsErrorCode, selectWorkspaceFiles, workspaceEnumerationCeiling,
+} from './discovery/workspace-file-budget.ts'
 import { UntrustedComputeAbortedError } from './core/ports/runtime-discovery.ts'
 import { isSecretWorkspaceDirSegment, isSecretWorkspacePath } from './core/fs/secret-workspace-path.ts'
 
@@ -68,7 +71,7 @@ export type StaticWorkspaceWalkStats =
       readonly maxFiles: number
       /** The stat-only enumeration itself hit its bounded ceiling (observed is a lower bound). */
       readonly enumerationCapped: boolean
-      /** Cause-coded counts of directories, entries, or `.gitignore` files the enumeration could not read. */
+      /** Cause-coded counts of directories, entries, `.gitignore` files, or uncached files the walk could not read. */
       readonly unreadable: Readonly<Record<string, number>>
       /** Eligible files over `maxFileBytes`: never listed nor cached (a per-file ceiling hit, never a silent drop). */
       readonly oversizeSkipped: number
@@ -117,38 +120,30 @@ export interface BuildStaticWorkspaceSnapshotOptions {
 // Predicates & Safe File Helpers
 // ============================================================================
 
+/** A folder's entries; none when it does not exist. */
+function entriesIfPresent(dir: string): Dirent[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+  } catch (error) {
+    if (fsErrorCode(error) === 'ENOENT') return []
+    throw error
+  }
+}
+
 /**
  * Mounted repos under the project repos root as `/repos/<owner>/<repo>` (two safe, non-hidden,
  * non-symlink directory levels), sorted. Shared by repo sync (remediation) and Phase-0 discovery.
+ * Empty only when nothing is there: a folder that cannot be read throws its file-system error.
  */
 export function listMountedRepos(reposDir: string): string[] {
-  if (!reposDir || /[\0,\r\n]/.test(reposDir) || !existsSync(reposDir)) return []
-  let rootStat
-  try {
-    rootStat = lstatSync(reposDir)
-  } catch {
-    return []
-  }
-  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return []
+  if (!reposDir || /[\0,\r\n]/.test(reposDir)) return []
+  if (!lstatSync(reposDir, { throwIfNoEntry: false })?.isDirectory()) return []
 
   const mounted: string[] = []
-  let owners
-  try {
-    owners = readdirSync(reposDir, { withFileTypes: true })
-  } catch {
-    return []
-  }
-  for (const ownerEntry of owners) {
+  for (const ownerEntry of entriesIfPresent(reposDir)) {
     if (ownerEntry.name.startsWith('.') || !MOUNT_SEGMENT_RE.test(ownerEntry.name)) continue
     if (!ownerEntry.isDirectory() || ownerEntry.isSymbolicLink()) continue
-    const ownerPath = join(reposDir, ownerEntry.name)
-    let repos
-    try {
-      repos = readdirSync(ownerPath, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const repoEntry of repos) {
+    for (const repoEntry of entriesIfPresent(join(reposDir, ownerEntry.name))) {
       if (repoEntry.name.startsWith('.') || !MOUNT_SEGMENT_RE.test(repoEntry.name)) continue
       if (!repoEntry.isDirectory() || repoEntry.isSymbolicLink()) continue
       mounted.push(`/repos/${ownerEntry.name}/${repoEntry.name}`)
@@ -156,7 +151,6 @@ export function listMountedRepos(reposDir: string): string[] {
   }
   return mounted.sort()
 }
-
 
 /**
  * Read a regular, non-symlink file safely using `O_NOFOLLOW` + `fstatSync` so symlinks,
@@ -178,15 +172,6 @@ function readSafeUtf8RegularFile(fullPath: string, maxFileBytes: number): { cont
     if (fd !== undefined) {
       try { closeSync(fd) } catch { /* already closed */ }
     }
-  }
-}
-
-/** Content sniff of a file kept out of the cache (shared NUL-byte window); an unreadable file is not listed. */
-function sniffsAsText(fullPath: string): boolean {
-  try {
-    return isTextFile(fullPath)
-  } catch {
-    return false
   }
 }
 
@@ -279,6 +264,7 @@ function collectWorkspaceSnapshotInputs(
     },
   })
   const selection = selectWorkspaceFiles(enumerated.entries, maxFiles)
+  const unreadable: Record<string, number> = { ...enumerated.unreadable }
 
   for (const entry of selection.selected) {
     if ((filesScanned & 255) === 0) checkAbort()
@@ -289,7 +275,12 @@ function collectWorkspaceSnapshotInputs(
     const retained = options.retainSource(rel)
     if (!retained || bytesRead + entry.size > maxTotalBytes) {
       if (retained) retainedUncached.total_bytes += 1
-      if (sniffsAsText(full)) files.push(rel)
+      try {
+        if (isTextFile(full)) files.push(rel)
+      } catch (error) {
+        const cause = `file_${fsErrorCode(error)}`
+        unreadable[cause] = (unreadable[cause] ?? 0) + 1
+      }
       continue
     }
 
@@ -330,7 +321,7 @@ function collectWorkspaceSnapshotInputs(
         filesObserved: selection.observed,
         maxFiles,
         enumerationCapped: enumerated.enumerationCapped,
-        unreadable: Object.freeze({ ...enumerated.unreadable }),
+        unreadable: Object.freeze(unreadable),
         oversizeSkipped,
         retainedUncached: Object.freeze(retainedUncached),
       } as const),

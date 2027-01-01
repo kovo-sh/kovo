@@ -1,7 +1,11 @@
 /** KovoScanRuntime port shapes: proof-script / explore-script inputs, outcomes, and witnesses (re-exported by `kovo-scan-runtime.ts`). */
 import type { ExploreSensorFacts } from './host-sensor-digest.ts'
 import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
-import type { ProofConfirmCalibration, ProofConfirmEscalation } from './prove-confirm-escalation.ts'
+import type {
+  PolicySealedEscalation,
+  ProofConfirmCalibration,
+  ProofConfirmEscalation,
+} from './prove-confirm-escalation.ts'
 import type { RuntimeRoundCaller } from './kovo-scan-runtime-http.ts'
 
 export type ProofScriptErrorClass = 'sandbox_timeout' | 'http_error' | 'script_error'
@@ -110,6 +114,8 @@ export interface ProofScriptInput {
   readonly stateSnapshot?: Readonly<Record<string, unknown>>
   /** `--parent-receipt`: confirmed receipt ids of THIS run the proof chains from (FindingSink lineage only). */
   readonly parentReceiptIds?: readonly string[]
+  /** The id the run board knows this proof by (`<worker>:p<N>`). Absent: a caller without a board. */
+  readonly roundId?: string
   /** C93 M1: host-stamped caller of both rounds (worker-scoped leases + jars). Absent => `run_session`. */
   readonly caller?: RuntimeRoundCaller
 }
@@ -242,6 +248,8 @@ export interface ProofScriptOutcome {
   readonly calibration?: ProofConfirmCalibration
   /** Confirmed only: raw post-confirm host facts (`seam-confirmed-escalation.ts`); never a kernel input. */
   readonly escalation?: ProofConfirmEscalation
+  /** Rejection whose live effect is sealed for policy review only: raw host facts of it (same seam); never a kernel input. */
+  readonly sealedEscalation?: PolicySealedEscalation
   /** Rejection of a settled round only: structured host facts serialized on stdout as `ProveRejectionDiff` v1. */
   readonly rejectionFacts?: ProveRejectionFactsWire
   /**
@@ -426,11 +434,15 @@ export interface ExploreScriptExchange {
   readonly foreignCanaryHits: readonly ExploreForeignCanaryHit[]
 }
 
+/** Which reading of the answer a canary hit was found in: its body, a decoded archive member, or a decoded PDF string. */
+export type ExploreCanaryCarrier = 'body' | 'archive_member' | 'pdf_text'
+
 /** Where one full-body canary hit sits in the exchange (the owner it names, its byte offset and scrubbed context). */
 interface ExploreCanaryHitSite {
   /** The owning persona(s) (never the exchange's own actor; for a foreign `grant_seed` never its tenant either). */
   readonly persona: string
-  /** UTF-8 byte offset of the first occurrence in the raw response body. */
+  readonly carrier: ExploreCanaryCarrier
+  /** UTF-8 byte offset of the first occurrence in the {@link ExploreCanaryCarrier} text. */
   readonly offset: number
   /** Exact-scrubbed, `grant_seed`-masked context around the hit, bounded by `canaryHitContextBytes`. */
   readonly snippet: string

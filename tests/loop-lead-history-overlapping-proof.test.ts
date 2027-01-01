@@ -31,7 +31,7 @@ async function historyWith(postedAt: number) {
     ...{ kind: 'root', sessionId: 'root', signal: new AbortController().signal, scrub: String },
   })
   root.beginTurn(1)
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const post = () => {
     at.now = postedAt
     return root.tool({ id: 'post', function: { name: 'kovo_board' } }, async facts => {

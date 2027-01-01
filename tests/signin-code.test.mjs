@@ -14,9 +14,10 @@ import {
   runDir,
   signInStatePath,
 } from '../packages/cli/src/openrouter-signin.mjs'
+import { processMark } from '../packages/cli/src/process-identity.mjs'
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
-import { looksLikeKey } from '../packages/cli/src/signin-code.mjs'
+import { looksLikeKey, submitSignInCode } from '../packages/cli/src/signin-code.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { withCodeSignIn } from './helpers/code-sign-in.mjs'
 
@@ -152,6 +153,13 @@ test('a code when no sign-in waits, or its process is gone: the answer says so a
   assert.match(gone.data.message, /This is a fresh link: the earlier one has ended\./)
   assert.notEqual(gone.data.signInUrl, first)
   assert.deepEqual(h.openRouter.seen.sent, [])
+
+  // A newer link takes the place of the one the code is for, while the code is on its way.
+  await h.agent()
+  const taken = { ...readSignInState(h.home), pid: process.ppid, ...processMark(process.ppid) }
+  const sleep = async () => writeFileSync(signInStatePath(h.home), JSON.stringify(taken))
+  const end = await submitSignInCode({ now: Date.now, sleep }, h.home, 'code-2')
+  assert.deepEqual(end, { kind: 'none_waits' })
 })
 
 test('after the key step was skipped a code brings the key all the same', async t => {

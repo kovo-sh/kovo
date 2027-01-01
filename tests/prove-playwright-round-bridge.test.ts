@@ -43,7 +43,8 @@ import {
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import {
-  isStaticResourceType,
+  carriesOperation,
+  requestSurfaceOf,
   tappedBodyOf,
 } from '../src/server/boundary/browser/wire-tap-resource-types.ts'
 import { asRawCallerHeaders as H } from '../src/server/core/http/header-planes.ts'
@@ -414,11 +415,11 @@ describe('WireTap B4/B5 bedrock', () => {
     assert.equal(h.events[0]!.hop.admission, h.admissions[0], 'identity, not a copy')
   })
 
-  test('STA: passive static resource types are never operation-bearing', () => {
+  test('STA: passive static resource types are never operation-bearing before their answer', () => {
     for (const t of ['image', 'stylesheet', 'font', 'media', 'script', 'manifest', 'texttrack'])
-      assert.equal(isStaticResourceType(t), true, t)
+      assert.equal(carriesOperation(requestSurfaceOf(t)), false, t)
     for (const t of ['document', 'xhr', 'fetch', 'websocket', 'other'])
-      assert.equal(isStaticResourceType(t), false, t)
+      assert.equal(carriesOperation(requestSurfaceOf(t)), true, t)
   })
 })
 

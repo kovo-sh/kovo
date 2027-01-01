@@ -19,9 +19,8 @@ import {
   splitLeadOperationKey,
   surfaceOperationOf,
   type CanonicalOperationKey,
-  type SurfaceOperation,
 } from '../../core/url/lead-operation-key.ts'
-import { is2xx, showsRoute } from './catch-all-projection.ts'
+import { showsRoute } from './catch-all-projection.ts'
 import {
   claimNameOf,
   operationNameOf,
@@ -31,12 +30,15 @@ import {
 import { groupUnsentParamNames, type ParamKnowledge } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import type {
-  GetOnlyPathRow,
-  Sibling2xxReader,
-  UnsentAllowedRow,
-  UnsentFormRow,
-} from './method-sibling-frontier.ts'
+import type { GetOnlyPathRow, UnsentAllowedRow, UnsentFormRow } from './method-sibling-frontier.ts'
+import {
+  answeredOf,
+  isGraphqlRefusal,
+  openOperationOf,
+  ownerCellsOf,
+  pairsOf,
+  type OpenWorkRow,
+} from './open-work-rows.ts'
 import type { OpenWireAnomaly } from './seam-surface-anomaly.ts'
 import { isSameParams, spelledServedIdParamsOf, withServedIdParams } from './served-id-params.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
@@ -72,9 +74,7 @@ export type FrontierItem =
   | {
       readonly kind: 'operation'
       readonly op: FrontierOperation
-      readonly row: OpenOperationRow
-      /** Who another operation on the same path answered `2xx`, whether or not this one was sent (`Sibling2xxReader`). */
-      readonly sibling2xxPersonas: readonly string[]
+      readonly row: OpenWorkRow
       /** The run's personas no request of this one was answered as. */
       readonly untestedPersonas: readonly string[]
       /** The `GET` of a path no state-changing method was sent to. */
@@ -114,16 +114,6 @@ export type FrontierItem =
 
 type OperationItem = Extract<FrontierItem, { readonly kind: 'operation' }>
 type SiblingItem = Extract<FrontierItem, { readonly kind: 'unsent_sibling' }>
-
-/** The operation of an open row, and its spelling read back into parts (`null`: its path spells none). */
-export function openOperationOf(
-  row: OpenOperationRow,
-): { readonly op: FrontierOperation; readonly at: SurfaceOperation } | null {
-  const at = surfaceOperationOf(row.method, row.pathTemplate, 'source')
-  if (at === null) return null
-  const { origin, wireObservedServedIdParams } = row
-  return { op: { origin, route: at.key, wireObservedServedIdParams }, at }
-}
 
 /** The pairs `op` is the write or the read of. */
 export function tracedSinksOn(
@@ -177,7 +167,8 @@ export function getOnlyWorkOf(
  * unretired wire anomaly keeps open.
  */
 export function frontierItemsOf(f: {
-  readonly open: readonly OpenOperationRow[]
+  /** `openWorkRowsOf`. */
+  readonly open: readonly OpenWorkRow[]
   /** `getOnlyWorkOf`. */
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
@@ -186,7 +177,6 @@ export function frontierItemsOf(f: {
   readonly wireAnomalies: readonly OpenWireAnomaly[]
   /** `unplacedGraphqlRowsOf`, in its order. */
   readonly unplacedGraphql: readonly UnplacedGraphqlRow[]
-  readonly sibling2xxOf: Sibling2xxReader
   /** The run's marker landings (`tracedSinksOf`). */
   readonly tracedSinks: readonly TracedSink[]
   /** What is declared on an operation nothing else named. */
@@ -211,7 +201,6 @@ export function frontierItemsOf(f: {
     const named = openOperationOf(row)
     if (named === null) return []
     const { op, at } = named
-    const sibling2xxPersonas = f.sibling2xxOf({ origin: op.origin, operation: at })
     const answered = new Set(Object.keys(row.answeringPersonas).map(canonicalPersonaId))
     const untestedPersonas = f.personas.filter(p => !answered.has(canonicalPersonaId(p)))
     const isGetOnly = at.method === 'GET' && getOnlyPlaces.has(placeOf(op))
@@ -222,7 +211,7 @@ export function frontierItemsOf(f: {
       .filter(isOutranked)
     const tracedSinks = tracedSinksOn(op, f.tracedSinks)
     const facts = {
-      ...{ sibling2xxPersonas, untestedPersonas, isGetOnly },
+      ...{ untestedPersonas, isGetOnly },
       ...{ crossRankServed, tracedSinks, wireAnomalies: anomaliesOn(op) },
       unsentFormExchangeId: formOf.get(`${op.origin} ${op.route}`) ?? null,
     }
@@ -314,35 +303,11 @@ const isWriteOn = ({ route }: Pick<FrontierOperation, 'route'>): boolean =>
 const placeOf = ({ origin, route }: Pick<FrontierOperation, 'origin' | 'route'>): string =>
   `${origin} ${operationPartsOf(route).template}`
 
-/** Whether `status` is a GraphQL `2xx` that served `persona` nothing. */
-const isGraphqlRefusal = (row: OpenOperationRow, persona: string, status: number): boolean =>
-  is2xx(status) && row.graphqlRefusedPersonas?.includes(persona) === true
-
-/** `ada:200/403,bob:200(graphql_errors)`: the statuses each of `personas` drew. */
-const answeredOf = (row: OpenOperationRow, personas: readonly string[]): string =>
-  personas
-    .map(persona => {
-      const drawn = (row.answeringPersonas[persona] ?? []).map(
-        status => `${status}${isGraphqlRefusal(row, persona, status) ? '(graphql_errors)' : ''}`,
-      )
-      return `${persona}:${drawn.join('/')}`
-    })
-    .join(',') || 'none'
-
 /** Each persona that drew only `4xx` / `5xx` there, or GraphQL errors in a `2xx`. */
 const refusedPersonasOf = (row: OpenOperationRow): string[] =>
   Object.entries(row.answeringPersonas).flatMap(([persona, statuses]) =>
     statuses.every(s => s >= 400 || isGraphqlRefusal(row, persona, s)) ? [persona] : [],
   )
-
-const pairsOf = (pairs: OpenOperationRow['proberOwnerPairs']): string =>
-  pairs.map(({ prober, attestedOwner }) => `(${prober},${attestedOwner})`).join(',')
-
-/** `(bob,ada),(cy,?)`: `?` is an owner the host does not attest. */
-const servedOwnersText = (served: OpenOperationRow['servedOwners']): string =>
-  served
-    .map(({ prober, owner }) => `(${prober},${owner.kind === 'attested' ? owner.persona : '?'})`)
-    .join(',')
 
 /** `PATCH /api/me(ada)->GET /team(bob)`; another origin than the row's own is spelled out. */
 const tracedText = ({ op, tracedSinks }: OperationItem): string => {
@@ -399,7 +364,8 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
   switch (item.kind) {
     case 'operation': {
       const { answeringPersonas, personaCoverage, redirectLocations } = item.row
-      const { proveAttempts, proberOwnerPairs, servedOwners, outstandingProofFamilies } = item.row
+      const { proveAttempts, proberOwnerPairs, outstandingProofFamilies, sibling2xxPersonas } =
+        item.row
       const refused = refusedPersonasOf(item.row)
       const facts = [
         `answered=${answeredOf(item.row, Object.keys(answeringPersonas))}`,
@@ -417,10 +383,8 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
         `proveAttempts=${proveAttempts}`,
         // Whose object the host recorded in each prober's rounds and answers; a round's does not say the probe reached it.
         ...(proberOwnerPairs.length > 0 ? [`proberOwnerPairs=${pairsOf(proberOwnerPairs)}`] : []),
-        // Whose object each unjudged persona was served, once the host attests any owner there.
-        ...(servedOwners.some(s => s.owner.kind === 'attested')
-          ? [`servedOwners=${servedOwnersText(servedOwners)}`]
-          : []),
+        // Whose object each unjudged persona was served, or a read on a write's path showed, once the host attests any.
+        ...ownerCellsOf(item.row),
         ...(item.crossRankServed.length > 0
           ? [`crossRankServed=${pairsOf(item.crossRankServed)}`]
           : []),
@@ -430,8 +394,8 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
         `outstanding=${outstandingProofFamilies.join(',')}`,
         ...(redirectLocations.length > 0 ? [`redirectsTo=${redirectLocations.join(',')}`] : []),
         // Who already got a `2xx` on this path: a persona to send this operation as.
-        ...(item.sibling2xxPersonas.length > 0
-          ? [`sibling2xxPersonas=${item.sibling2xxPersonas.join(',')}`]
+        ...(sibling2xxPersonas.length > 0
+          ? [`sibling2xxPersonas=${sibling2xxPersonas.join(',')}`]
           : []),
         ...(item.isGetOnly ? [NO_WRITE_SENT] : []),
         ...paramCells(item.row.params),

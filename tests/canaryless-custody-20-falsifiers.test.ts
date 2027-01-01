@@ -166,6 +166,9 @@ const disclosureSteps = (outsiderStatus: number): Step[] => [
   },
   { id: 'anon', who: 'anonymous', path: PREVIEW, status: 401, response: { error: 'login' } },
 ]
+/** The same round of an app that refused the viewer this very read before the plant. */
+const viewerRefused = (steps: readonly Step[]): Step[] =>
+  steps.map(s => (s.id === 'low' ? { ...s, status: 403, response: { error: 'no' } } : s))
 async function hostDisclosure(steps: readonly Step[], spec: SensitiveDisclosureCausalSpec) {
   const r = hostRound(steps)
   const out = await settleSensitiveDisclosureCausal(r.core, r.state, spec)
@@ -398,8 +401,8 @@ const PAIRS: readonly Pair[] = [
   {
     name: 'private read disclosure: a tenant-b viewer is served the secret a tenant-a owner planted',
     layer: 'host',
-    vulnerable: () => hostCanarylessRead(disclosureSteps(403)),
-    cleanTwin: () => hostCanarylessRead(disclosureSteps(200)),
+    vulnerable: () => hostCanarylessRead(viewerRefused(disclosureSteps(403))),
+    cleanTwin: () => hostCanarylessRead(viewerRefused(disclosureSteps(200))),
     twinReject: 'causal_disclosure_unarmed:third_tenant_control_missing',
   },
   facadePair(
@@ -593,6 +596,24 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
     for (const pair of PAIRS)
       if ((await pair.cleanTwin()) === CONFIRMED) confirmedTwins.push(pair.name)
     assert.deepEqual(confirmedTwins, [])
+  })
+
+  // AKS-M4-READ-IDOR: a document shared with the viewer before the round answers exactly this wire, so no third-tenant
+  // denial may confirm it: nobody ever refused the viewer.
+  test('[host] a read the app never refused the viewer stays an open policy, whatever the third tenant got', async () => {
+    for (const outsider of [403, 200]) {
+      // The refuters' reads stand recorded, as the stub round has no wire to send them on.
+      const own = { path: '/api/notes/n-1', status: 200, response: { id: 'n-1', title: 't' } }
+      const r = hostRound([
+        ...disclosureSteps(outsider),
+        { id: 'owner-view', who: 'owner', path: PREVIEW, status: 200, response: { memo: SECRET } },
+        { id: 'parent', who: 'viewer', ...own },
+      ])
+      const probe = r.state.exchanges.find(e => e.exchangeId === 'exposure')!
+      const out = await settleCanarylessCausalRead(r.core, r.state, READ_CALL, probe, PREVIEW)
+      assert.ok(out.kind === 'settled' && !out.result.confirmed)
+      assert.equal(out.result.reasonCode, 'effect_policy_open', JSON.stringify(out.result))
+    }
   })
 
   test('[host] read-side canonical_op_denied cites the outsider twin served before the plant', async () => {

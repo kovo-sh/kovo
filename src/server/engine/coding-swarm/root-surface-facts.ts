@@ -24,7 +24,7 @@ import type { RefusedWriteRow } from './refused-write-lead.ts'
 import { isTracedRow } from './board-frontier.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
-import { unsentNamesOf } from './root-open-work-lines.ts'
+import { formatPolicySealedFootholdsLine, unsentNamesOf } from './root-open-work-lines.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import {
   namedOpenRowsOf,
@@ -146,6 +146,7 @@ export function rootFooterFactsOf(
     uncollectedReports: host.uncollectedReports(),
     provesRun: host.provesRun(),
     confirmed: host.confirmed(),
+    policySealedFootholds: formatPolicySealedFootholdsLine(board.leads.sealedFootholds),
     transportErrorUnresolved: host.unresolvedTransportErrorProves(),
     rejectSplit: host.proveRejects().split,
     forbidden: host.forbiddenShare(),

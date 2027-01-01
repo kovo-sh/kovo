@@ -3,7 +3,7 @@
  * each refuse a public, private-LAN or dotted public target, while a lab app's real sign-in provider stays reachable.
  */
 import assert from 'node:assert/strict'
-import { request } from 'node:http'
+import { request, type IncomingMessage } from 'node:http'
 import { after, describe, test } from 'node:test'
 import {
   labAssetOrigin,
@@ -14,9 +14,17 @@ import {
   createLoopbackProxy,
   EgressDeniedError,
   resolveAndValidateHost,
+  type EgressLoopbackProxy,
 } from '../src/server/boundary/egress/gateway.ts'
+import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import {
+  authProxy,
+  formPolicy,
+  interactivePolicy,
+  refreshPolicy,
+} from './helpers/auth-origin-policy-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -64,6 +72,24 @@ describe('lab target origins', () => {
       assert.equal(supportOriginForEnvironment('local-lab').safeParse(refused).success, false)
   })
 })
+
+/** One request to `proxy`: its status and refusal code, or nulls when the proxy cut the connection unanswered. */
+const ask = (proxy: EgressLoopbackProxy, method: 'GET' | 'CONNECT', path: string) =>
+  new Promise<{ status: number | null; code: string | null }>(resolve => {
+    const req = request({
+      ...{ host: proxy.host, port: proxy.port, method, path, agent: false },
+      headers: { 'proxy-authorization': proxy.authorizationHeader },
+    })
+    const answer = (res: IncomingMessage) => {
+      res.destroy()
+      const code = res.headers['x-kovo-egress-denied']
+      resolve({ status: res.statusCode ?? null, code: typeof code === 'string' ? code : null })
+    }
+    req.on('response', answer)
+    req.on('connect', answer)
+    req.on('error', () => resolve({ status: null, code: null }))
+    req.end()
+  })
 
 describe('lab target egress', () => {
   const codeOf = async (work: Promise<unknown>): Promise<string | null> => {
@@ -148,19 +174,52 @@ describe('lab target egress', () => {
       onDenied: event => denied.push(event.code),
     })
     t.after(() => proxy.close())
-    const status = await new Promise<number | undefined>((resolve, reject) => {
-      const req = request({
-        ...{ host: proxy.host, port: proxy.port, method: 'CONNECT', path: 'app:3000' },
-        headers: { 'proxy-authorization': proxy.authorizationHeader },
-      })
-      req.on('connect', (res, socket) => {
-        socket.destroy()
-        resolve(res.statusCode)
-      })
-      req.on('error', reject)
-      req.end()
-    })
+    const { status } = await ask(proxy, 'CONNECT', 'app:3000')
     assert.equal(status, 403)
     assert.deepEqual(denied, ['public_ip_blocked'])
+  })
+
+  test('every auth browser proxy refuses a lab origin that resolves publicly, never its provider', async t => {
+    const origin = 'http://app:3000'
+    const provider = 'https://app-a.accounts.example.com'
+    const scopePolicy = {
+      mode: 'ephemeral_lab' as const,
+      targetOrigins: [origin],
+      authOrigins: [provider],
+      routeDenylist: [],
+    }
+    const allowLocalLab = true
+    const refresh = refreshPolicy({ targetUrl: new URL(origin), allowLocalLab, scopePolicy })
+    const capture = interactivePolicy({ allowLocalLab, targetOrigins: [origin], scopePolicy })
+    const form = formPolicy({ origin, allowLocalLab })
+    for (const policy of [refresh, capture, form]) {
+      // Each hop whose address passed stops here, so the test itself never dials a public address.
+      const passed: string[] = []
+      const openAt = async (address: string) => {
+        const proxy = await authProxy(policy, async () => [address], {
+          ...defaultEgressBoundary,
+          createLoopbackProxy: opened =>
+            createLoopbackProxy({
+              ...opened,
+              admitForward: async hop => {
+                passed.push('url' in hop ? hop.url.host : hop.kind)
+                throw new Error('stopped by the test')
+              },
+            }),
+        })
+        t.after(() => proxy.close())
+        return proxy
+      }
+      const atPublic = await openAt(PUBLIC)
+      const refused = { status: 403, code: 'public_ip_blocked' }
+      assert.deepEqual(await ask(atPublic, 'GET', `${origin}/`), refused, policy.profile)
+      assert.deepEqual(await ask(atPublic, 'CONNECT', 'app:3000'), refused, policy.profile)
+      assert.deepEqual(passed, [], policy.profile)
+      await ask(await openAt('172.18.0.5'), 'GET', `${origin}/`)
+      assert.deepEqual(passed, ['app:3000'], policy.profile)
+      if (policy === form) continue // its allowlist names the lab origin alone
+      await ask(atPublic, 'CONNECT', 'app-a.accounts.example.com:443')
+      assert.equal(passed.length, 2, policy.profile)
+    }
   })
 })

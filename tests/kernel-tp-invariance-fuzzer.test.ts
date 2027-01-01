@@ -7,8 +7,8 @@
  *   cross-axis pairwise matrix and the top-10 empirical stacks.
  * - Empirical transforms: each `Tnn` rewrites a rich synthetic case with its documented wire shape; every rewritten body
  *   gets its `Content-Length` recomputed (dropped when chunked) and host order is never permuted (fail closed).
- * - Real process: the CLI replays the auto-discovered parity corpus through the untouched kernel (exit 0, zero new
- *   mirror-decoy FP, zero baseline regressions, < 5s) and prints the ranked FN death-map; usage errors exit 2.
+ * - Real process: usage errors exit 2. The replay of the whole parity corpus is
+ *   `tests/kernel-tp-invariance-corpus-replay.test.ts`.
  * - Fail closed: a synthetic evaluator that confirms a transformed clean twin yields a mirror-decoy FP (clean twins are
  *   never baselined); a TP cell recorded as surviving that drops is a regression the baseline refuses to record.
  * - FP identity miss: an untransformed clean twin that confirms is reported whatever its transformed replays do, and the
@@ -19,8 +19,8 @@
  * - `--cassettes`: the CLI fuzzes a real-process Proof-GT cassette pair (confirmed RBAC TP + rejecting clean twin) through
  *   the write-back view at `mirrorDecoyFp === 0`; unreadable cassettes / `--update-baseline` exit 2.
  *
- * One run per exit code is a process of its own (`runCli`): the whole corpus on the worker pool (0), an identity miss (1) and
- * a usage error (2). Every other CLI run calls the same `main` here; the small checkouts share one pool thread.
+ * An identity miss (exit 1) and a usage error (exit 2) are each a process of their own (`runCli`); exit 0 is the corpus
+ * replay's. Every other CLI run calls the same `main` here; the small checkouts share one pool thread.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -39,7 +39,6 @@ import {
   runFuzz,
   type Evaluate,
   type Fixture,
-  type FuzzRun,
 } from '../scripts/lib/tp-invariance-engine.mts'
 import {
   BASELINE_SCHEMA,
@@ -76,7 +75,6 @@ import {
 } from '../scripts/lib/tp-invariance-transforms.mts'
 import { createCleanTwinPool } from '../scripts/lib/clean-twin-worker-pool.mts'
 import { main } from '../scripts/kernel-tp-invariance-fuzzer.mts'
-import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import {
@@ -88,7 +86,6 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'scripts/kernel-tp-invariance-fuzzer.mts')
-const BASELINE = join(ROOT, 'scripts/tp-invariance-baseline.json')
 const tmp = mkdtempSync(join(tmpdir(), 'tp-invariance-'))
 after(() => rmSync(tmp, { recursive: true, force: true }))
 
@@ -140,77 +137,6 @@ test('registry: >= 40 unique single transforms across all 6 axes; the pairwise m
   assert.equal(new Set(a.map(p => p.id)).size, a.length)
   for (const p of a)
     assert.notEqual(p.transforms[0].axis, p.transforms[1].axis, `${p.id} pairs one axis`)
-})
-
-test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero regressions, < 5s, and a death-map', async t => {
-  const json = join(tmp, 'report.json')
-  const md = join(tmp, 'death-map.md')
-  const res = await runCli(t, ['--json', json, '--death-map', md])
-  assert.equal(res.status, 0, res.stderr)
-  assert.match(
-    res.stderr,
-    /mirrorDecoyFp=0 regressions=0 healed=0 unbaselined=0 fpIdentityMisses=0 /,
-  )
-  const report = JSON.parse(readFileSync(json, 'utf8')) as TpInvarianceReport & {
-    elapsedMs: number
-    cpuMs: number
-  }
-  assert.equal(report.mirrorDecoyFp, 0, JSON.stringify(report.mirrorDecoyCounterexamples))
-  assert.equal(
-    report.single.mirrorDecoyFp + report.combo.mirrorDecoyFp + report.stack.mirrorDecoyFp,
-    0,
-  )
-  assert.deepEqual(report.identityMisses, [], 'every fixture replays to its corpus label')
-  assert.equal(report.fpIdentityMisses, 0)
-  assert.deepEqual(report.baseline.regressions, [])
-  // `<5s` compute budget: whole-process CPU time, pool threads included; asserted only in the perf lane.
-  checkPerfBudget({
-    file: import.meta.filename,
-    name: 'tp-invariance-replay-cpu',
-    ms: report.cpuMs,
-    budgetMs: 5000,
-  })
-  assert.ok(report.fixtures.tp > 0 && report.fixtures.fp > 0, 'vacuous fixture discovery')
-  assert.ok(
-    report.single.tpEvaluated > 0 && report.single.fpEvaluated > 0 && report.combo.tpEvaluated > 0,
-    'vacuous run',
-  )
-  assert.equal(report.stacks, 10)
-  assert.ok(report.stack.tpEvaluated > 0 && report.stack.fpEvaluated > 0, 'vacuous stack run')
-  assert.equal(report.stack.mirrorDecoyFp, 0)
-  for (const tr of EMPIRICAL_TRANSFORMS.filter(x => x.id.includes('T01-') || x.id.includes('T16-')))
-    assert.ok(
-      report.cells.some(c => c.transformKey === tr.id),
-      `${tr.id} never ran on the corpus`,
-    )
-  for (const tag of NOISE_TAGS)
-    for (const side of ['tp', 'fp'])
-      assert.ok(
-        report.cells.some(
-          c =>
-            c.kind === 'single' && c.side === side && c.transformKey === empiricalTransform(tag).id,
-        ),
-        `${tag} never ran on a ${side} fixture`,
-      )
-  const baseline = parseBaseline(JSON.parse(readFileSync(BASELINE, 'utf8')) as unknown)
-  assert.match(res.stdout, /# TP-Invariance FN Death-Map/)
-  assert.equal(readFileSync(md, 'utf8').trim(), res.stdout.trim())
-  // Ratchet against the real run: re-recording a dropped TP cell as surviving must surface as a refused regression.
-  const drop = report.cells.find(c => c.side === 'tp' && !c.confirmed)
-  if (drop !== undefined) {
-    const run: FuzzRun = { ...report, cells: report.cells }
-    const forged: TpInvarianceBaseline = {
-      ...baseline,
-      fn: baseline.fn.filter(k => k !== drop.cell),
-      ok: [...baseline.ok, drop.cell],
-    }
-    const diff = diffBaseline(run, forged)
-    assert.deepEqual(
-      diff.regressions.map(c => c.cell),
-      [drop.cell],
-    )
-    assert.throws(() => nextBaseline(run, diff), /TP regression/)
-  }
 })
 
 test('real process: usage errors and a missing baseline fail closed with exit 2', async t => {

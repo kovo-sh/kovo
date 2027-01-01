@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { GateGitReadError } from './gate-git.mts'
 import { type AbsenceProofPorts, proveAbsence } from './post-merge-review-absence-proof.mts'
 import { NoAbsenceProofError } from './post-merge-review-absence-proof-record.mts'
-import { neonReviewer } from './post-merge-review-absence-proof-review.mts'
+import { opusReviewer } from './post-merge-review-absence-proof-review.mts'
 import { poolTests } from './post-merge-review-absence-proof-run.mts'
 import {
   appendLedger,
@@ -28,10 +28,10 @@ interface Io {
   readonly err: (line: string) => void
 }
 
-/** The tests on the pool and the review by Gemini Neon High. */
+/** The tests on the pool and the review by Opus 5.6. */
 const production = (root: string, env: NodeJS.ProcessEnv, say: Io['err']): AbsenceProofPorts => ({
-  runTests: poolTests(root, env, say),
-  askReviewer: neonReviewer(root, env, say),
+  runTests: poolTests(root, 'absence-proof', env, say),
+  askReviewer: opusReviewer(root, env, say),
 })
 
 /** Exit code: 0 proven (and recorded, without `--dry-run`), 1 no proof. */

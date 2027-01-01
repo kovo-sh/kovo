@@ -40,7 +40,10 @@ export interface JudgedCells {
   readonly cells: ReadonlyMap<string, string | null>
 }
 
-/** One row a bracket's first read left out as upkeep, and its columns holding a number of its own (module doc). */
+/**
+ * One row a bracket's first read left out as upkeep, and its columns holding a number of its own (module doc). Naming its
+ * every column, key included, lets the row only stand still (`coincidentActorRowsOf`): no key counts up in place.
+ */
 export interface UpkeepRow {
   readonly row: DbRowObservation
   readonly counts: readonly string[]

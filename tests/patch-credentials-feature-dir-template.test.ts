@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { workspacePathCustodyOf } from '../src/server/core/fs/secret-workspace-path.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import { isPatchWithheldPath } from '../src/server/remediation/patch-path-custody.ts'
 import {
   copyRepoTreeWithoutSymlinks,
@@ -60,7 +61,7 @@ test('first-party files under credentials/ are patchable, readable and staged', 
     for (const name of FIRST_PARTY) {
       const rel = `${DIR}/${name}`
       assert.equal(isPatchWithheldPath(rel), false, rel)
-      assert.equal(safeReadRepoFile(repo, hostParsedRepoRelPath(rel)), name, rel)
+      assert.deepEqual(safeReadRepoFile(repo, hostParsedRepoRelPath(rel)), ok(name), rel)
       assert.equal(existsSync(join(work, rel)), true, `${rel} must be staged`)
     }
   })
@@ -71,7 +72,7 @@ test('clean twin: credential data under credentials/ is refused, unreadable and 
     for (const name of CREDENTIAL_DATA) {
       const rel = `${DIR}/${name}`
       assert.equal(isPatchWithheldPath(rel), true, rel)
-      assert.equal(safeReadRepoFile(repo, hostParsedRepoRelPath(rel)), null, rel)
+      assert.deepEqual(safeReadRepoFile(repo, hostParsedRepoRelPath(rel)), err('absent'), rel)
       assert.equal(existsSync(join(work, rel)), false, `${rel} must not be staged`)
     }
   })

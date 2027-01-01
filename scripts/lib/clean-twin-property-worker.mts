@@ -17,7 +17,7 @@ import { IN_MEMORY_EVALUATORS, MODEL_EVALUATORS } from './clean-twin-corpus-seed
 import { evaluateFuzzSubject } from './clean-twin-fuzz-shards.mts'
 import { fuzzCleanTwins, NOISE_PRESERVE_MUTATORS } from './clean-twin-mutator.mts'
 import { noiseSeedOf, runNoiseLane } from './clean-twin-noise-lane.mts'
-import { observeCapsule, observePersisted } from './clean-twin-obligation.mts'
+import { type Observation, observeCapsule, observePersisted } from './clean-twin-obligation.mts'
 import { persistedPins, recordPersisted } from './clean-twin-persisted-lane.mts'
 import type { FuzzSubject } from './clean-twin-subject.mts'
 import { tierBCheck } from './clean-twin-tierb-axioms.mts'
@@ -40,7 +40,10 @@ async function runJob(job: PoolJob): Promise<PoolReplies[PoolJob['kind']]> {
       return persistedPins(job.pins)
     case 'noise': {
       const seeds = job.pins.map(p => noiseSeedOf(p.caseId, p.pin))
-      const observeAll = (s: FuzzSubject) => [...observeCapsule(s), observePersisted(s)]
+      const observeAll = (s: FuzzSubject, causalProof: Observation | null) => [
+        ...observeCapsule(s, causalProof),
+        observePersisted(s),
+      ]
       const observer = job.observer === 'in_memory' ? observeCapsule : observeAll
       return runNoiseLane(seeds, NOISE_PRESERVE_MUTATORS, observer, job)
     }

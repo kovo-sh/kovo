@@ -8,6 +8,9 @@
  * gates never read it. A dead check's entry is dropped on read (`fileBoard`), and when the line cannot be read or
  * written its check goes on without an order.
  *
+ * A group of Docker suites that waits for a Mac stands here too, in its own lane (mac-docker-wait.mts): a landing's is
+ * `critical`, so no check of another lane puts a test shard on that Mac.
+ *
  * Files: `<pool ledger dir>/pool-shard-line/<check>.json`.
  */
 import { randomBytes } from 'node:crypto'

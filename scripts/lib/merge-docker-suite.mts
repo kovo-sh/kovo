@@ -30,8 +30,9 @@
  * deferred. Each routing line of the suite ends with `caller=<lane> suite=<file>`.
  *
  * `--mac-answers <dir> --mac-group <pid>`: a group of suites runs on a Mac (mac-docker-group.mts), and this one waits for its
- * answer first. A pass there is the suite's pass. After a failure or a timeout a Linux worker runs the suite once more and the
- * rule above decides, but a failure never stands on the Mac's word alone (tests-only-trust.mts): without a pass or a failure
+ * answer first, for as long as the group lives: the group may itself wait for a Mac (mac-docker-wait.mts). None of that
+ * counts as the suite's time, which starts on the node that runs it. A pass there is the suite's pass. After a failure or a
+ * timeout a Linux worker runs the suite once more and the rule above decides, but a failure never stands on the Mac's word alone (tests-only-trust.mts): without a pass or a failure
  * on Linux it is no verdict. Without a result from the Mac all goes as if there were none.
  *
  * `--require-kvm` (the suite's header carries `@landing-requires-kvm`, read by the caller): it boots real guests, so it runs

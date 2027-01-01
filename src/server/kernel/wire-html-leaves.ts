@@ -44,3 +44,42 @@ export function htmlVetoText(body: string): string {
     '\n',
   )
 }
+
+/**
+ * One level of script string escapes read left to right: `\\` is one backslash, `\uXXXX` / `\u{X...}` its character (a
+ * surrogate pair joins). An escape that names no code point stays as sent.
+ */
+const unicodeUnescaped = (text: string): string =>
+  text.replace(
+    // @syntactic-regex: wire-grammar RFC 8259 §7 and ECMA-262 UnicodeEscapeSequence, EscapeSequence `\\`
+    /\\(?:\\|u([0-9A-Fa-f]{4})|u\{([0-9A-Fa-f]+)\})/g,
+    (sent: string, unit?: string, point?: string) => {
+      const hex = unit ?? point
+      if (hex === undefined) return '\\'
+      const code = Number.parseInt(hex, 16)
+      return code <= 0x10ffff ? String.fromCodePoint(code) : sent
+    },
+  )
+
+/** WHATWG percent-decode, total: an invalid UTF-8 byte reads as U+FFFD and a `%` that opens no `%XX` stays literal. */
+const percentDecoded = (text: string): string =>
+  // @syntactic-regex: wire-grammar RFC 3986 §2.1 percent-encoded octets
+  text.replace(/(?:%[0-9A-Fa-f]{2})+/g, run =>
+    Buffer.from(run.replaceAll('%', ''), 'hex').toString('utf8'),
+  )
+
+/**
+ * Veto haystack for SUBSTRING absence of a private leaf (`privateWireLeaves`) only: {@link htmlVetoText}, plus the
+ * character-reference-decoded body with its script string escapes undone once and twice (a script may hold JSON inside a
+ * string literal; a deeper escape stays as sent), each also percent-decoded (`?e=alice%40corp.test`).
+ *
+ * Never feed it to a reader that splits text into tokens or numbers: a decoded `%2F` or `%22` is a new token boundary, so
+ * `?next=%2Frecords%2F7731` would read as a page that lists record `7731` and would drop a real cross-tenant read.
+ */
+export function htmlPrivateLeafVetoText(body: string): string {
+  const decoded = decodeHtmlWireCharRefs(body)
+  const once = unicodeUnescaped(decoded)
+  const escapeViews = [decoded, once, unicodeUnescaped(once)]
+  const views = new Set([htmlVetoText(body), ...escapeViews, ...escapeViews.map(percentDecoded)])
+  return [...views].join('\n')
+}

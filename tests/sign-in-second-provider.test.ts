@@ -14,10 +14,7 @@ import { before, describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { LabVendorRoutes } from '../src/domain.ts'
 import { LAB_OIDC_ISSUER } from '../src/domain/lab-vendor-routes.ts'
-import type {
-  AuthBrowserLocator,
-  AuthBrowserPage,
-} from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type { AuthBrowserLocator } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { SignInCustodyGate } from '../src/server/boundary/auth/form-login-write-guard.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
@@ -43,6 +40,7 @@ import {
   signInFlowApp,
   type FlowRoute,
 } from './helpers/sign-in-flow-app.ts'
+import { locatorStandIn, pageStandIn } from './helpers/sign-in-browser-stand-in.ts'
 import { SignInPageActivity } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import { LISTENS_NOWHERE } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -367,24 +365,29 @@ function scriptedPages(controls: readonly Control[]) {
     const locator = (selector: string): AuthBrowserLocator => {
       const nth = Number(selector.split(' >> nth=')[1] ?? 0)
       const count = shows && selector.startsWith('button:enabled') ? controls.length : 0
-      const self = {
-        ...{ first: () => self, count: async () => count, waitFor: async () => undefined },
-        elementHandle: async () => elementOf(self),
-        click: async () => void (await follow[controls[nth] ?? assert.fail(selector)]()),
-      }
-      return self as unknown as AuthBrowserLocator
+      const click = async () => await follow[controls[nth] ?? assert.fail(selector)]()
+      return locatorStandIn({
+        ...{ count: async () => count, waitFor: async () => undefined },
+        elementHandle: async () => elementOf({ click }),
+      })
     }
-    const page = {
-      ...{ goto: load, url: () => at, locator, evaluate: async () => ({}), mainFrame: () => frame },
-      waitForTimeout: (ms: number) => new Promise<void>(done => setTimeout(done, ms)),
-      on: (event: string, listener: (raw: unknown) => void) => void listeners.set(event, listener),
-    } as unknown as AuthBrowserPage
+    const page = pageStandIn({
+      ...{ goto: load, url: () => at, locator, mainFrame: () => frame },
+      evaluate: async (): Promise<any> => ({}),
+      waitForTimeout: ms => new Promise<void>(done => setTimeout(done, ms)),
+      on: (event, listener) => void listeners.set(event, listener),
+    })
     await load()
-    const held = () => [{ name: 'sid', value: cookie, domain: 'app-a-web', path: '/' }]
+    const held = () => [
+      {
+        ...{ name: 'sid', value: cookie, domain: 'app-a-web', path: '/', expires: -1 },
+        ...{ httpOnly: true, secure: false, sameSite: 'Lax' as const },
+      },
+    ]
     const context = { storageState: async () => ({ cookies: held(), origins: [] }) }
     const activity = new SignInPageActivity(liveHostRuntime, LISTENS_NOWHERE)
     const isApp = (origin: string) => origin === APP
-    return { page, context, activity, isApp } as unknown as SignInTab
+    return { page, context, activity, isApp }
   }
   const search = {
     ...{ loginUrl: `${APP}/login`, timeoutMs: 2_000, blocks: createSignInBlockRecorder() },
@@ -452,11 +455,9 @@ test('a refused request is needed when the page showed no control, not when it s
     controls: ['button'],
   }
   const needed = async (step: 'provider_control' | 'password', shown: string) => {
-    const locator = (selector: string) => {
-      const self = { first: () => self, count: async () => (selector === shown ? 1 : 0) }
-      return self
-    }
-    const page = { url: () => `${APP}/login`, locator } as unknown as AuthBrowserPage
+    const locator = (selector: string) =>
+      locatorStandIn({ count: async () => (selector === shown ? 1 : 0) })
+    const page = { url: () => `${APP}/login`, locator }
     const blocked = [refused('fetch'), refused('image')]
     const seen = await observeSignInPage(page, step, selectors, [])
     return neededByPage(blocked, seen).map(request => request.needed)

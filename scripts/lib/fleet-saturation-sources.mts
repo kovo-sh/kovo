@@ -1,7 +1,7 @@
 /**
- * fleet-saturation-check's source seam: the two source CLIs it reads (`pool-scheduler.mjs status --json`,
- * `fleet-snapshot.mts --json`) run as `node` children by `spawnSources`, then `readSource` folds each exit and stdout
- * into a conclusive value or a loud failure. Tests pass their own `runSource` to run the check in-process.
+ * fleet-saturation-check's source seam: the source CLI it reads (`fleet-snapshot.mts --json`) runs as a `node` child by
+ * `spawnSources`, then `readSource` folds its exit and stdout into a conclusive value or a loud failure. Tests pass
+ * their own `runSource` to run the check in-process.
  */
 import { execFile } from 'node:child_process'
 import type { ExecFileException } from 'node:child_process'
@@ -21,8 +21,8 @@ function execExit(error: ExecFileException | null, timeoutMs: number): ChildExit
   return closeExit(typeof error.code === 'number' ? error.code : null, error.signal ?? null, '')
 }
 
-/** The two source CLIs the check reads (scripts/ siblings). */
-export type SourceScript = 'pool-scheduler.mjs' | 'fleet-snapshot.mts'
+/** The source CLI the check reads (a scripts/ sibling). */
+export type SourceScript = 'fleet-snapshot.mts'
 /** One finished source CLI run: how it ended and its full stdout. */
 export type SourceRun = { exit: ChildExit; stdout: string }
 export type TextSink = { write(chunk: string): unknown }
@@ -34,7 +34,7 @@ export type FleetCheckDeps = {
   runSource(script: SourceScript, args: readonly string[], timeoutMs: number): Promise<SourceRun>
 }
 
-/** Run each source CLI as a `node` child under `env` (SIGKILL at `timeoutMs`); its stderr is relayed to `stderr`. */
+/** Run the source CLI as a `node` child under `env` (SIGKILL at `timeoutMs`); its stderr is relayed to `stderr`. */
 export function spawnSources(
   env: NodeJS.ProcessEnv,
   stderr: TextSink,

@@ -11,7 +11,6 @@
 const QUIET_STATUSES: ReadonlySet<string> = new Set([
   'blocked',
   'wave-held',
-  'war-room-skipped',
   'war-room-lane-blocked',
   'recall-lane-blocked',
   'drum-lane-blocked',

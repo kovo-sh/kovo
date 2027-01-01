@@ -9,7 +9,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import {
   ATTACH_RUN,
@@ -18,6 +17,7 @@ import {
   nameOfRun,
 } from './helpers/attach-fork-primary-engine.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
 const forkOf = (outcome: LabForkOutcome) =>

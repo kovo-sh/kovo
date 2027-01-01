@@ -4,7 +4,7 @@
  * `upstream_aborted` strictly before it.
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 import type {
   KovoEngineConfig,
   KovoScanRuntime,
@@ -15,25 +15,19 @@ import {
   terminalDisposition,
 } from '../src/server/engine/coding-swarm/run-stop-gate.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
+import { realScanRuntime } from './helpers/real-scan-seam.ts'
 
 const T0 = 1_000_000
 const RUN_MS = 81_000
 
-function harness(deadline: { atMs: number | undefined } = { atMs: T0 + RUN_MS }) {
+/** A script whose round ends only with its run. */
+const HANGS = { script: 'await new Promise(() => {})' }
+
+/** The stop gate of a real run on a virtual clock. */
+function harness(t: TestContext, deadline: { atMs: number | undefined } = { atMs: T0 + RUN_MS }) {
   const clock = virtualHostRuntime(T0)
-  const counters = new Map<string, number>()
-  const rt = {
-    hostRuntime: clock,
-    telemetry: {
-      recordCounter: (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
-      spendUsd: () => 0,
-      elapsedSec: () => 0,
-    },
-    kernel: {
-      observedForkBootMs: () => null,
-      runExploreScript: () => new Promise<never>(() => {}),
-    },
-  } as unknown as KovoScanRuntime
+  const { runtime, counters } = realScanRuntime(t, { origins: ['http://127.0.0.1:9'] })
+  const rt: KovoScanRuntime = { ...runtime, hostRuntime: clock }
   const cfg: KovoEngineConfig = {
     target: 'http://127.0.0.1:9',
     budgetUsd: 1,
@@ -58,7 +52,7 @@ function assertStopped(
   )
   assert.equal(runStopReason(gate.first, false, null), trip)
   assert.deepEqual(
-    [...counters].filter(([name]) => name.startsWith('coding_swarm.stop_gate.')),
+    Object.entries(counters()).filter(([name]) => name.startsWith('coding_swarm.stop_gate.')),
     [[`coding_swarm.stop_gate.${trip}`, 1]],
   )
   assert.equal(gate.open(), false)
@@ -66,9 +60,9 @@ function assertStopped(
 }
 
 describe('P77-1c: upstream abort vs the run deadline', () => {
-  it('(a) inside the settle grace it aborts at once and the deadline stays the stop reason', async () => {
-    const h = harness()
-    void h.kernel.runExploreScript({ script: 's' })
+  it('(a) inside the settle grace it aborts at once and the deadline stays the stop reason', async t => {
+    const h = harness(t)
+    void h.kernel.runExploreScript(HANGS)
     await h.clock.advance(RUN_MS)
     assert.equal(h.gate.first, 'deadline')
     assert.equal(h.gate.signal.aborted, false, 'the round in flight holds the grace')
@@ -77,39 +71,39 @@ describe('P77-1c: upstream abort vs the run deadline', () => {
   })
 
   for (const lateMs of [0, 1, 5_000])
-    it(`(b) ${lateMs}ms past the deadline, before its timer ran, it records the deadline`, async () => {
-      const h = harness()
-      void h.kernel.runExploreScript({ script: 's' })
+    it(`(b) ${lateMs}ms past the deadline, before its timer ran, it records the deadline`, async t => {
+      const h = harness(t)
+      void h.kernel.runExploreScript(HANGS)
       h.clock.jumpWall(RUN_MS + lateMs)
       assert.equal(h.gate.first, null, 'the timer callback has not run')
       h.gate.stop('upstream_aborted')
       assertStopped(h, 'deadline')
-      await assert.rejects(h.kernel.runExploreScript({ script: 's' }), /no new round may start/)
+      await assert.rejects(h.kernel.runExploreScript(HANGS), /no new round may start/)
     })
 
-  it('(c) strictly before the deadline it records the upstream abort', () => {
-    const h = harness()
-    void h.kernel.runExploreScript({ script: 's' })
+  it('(c) strictly before the deadline it records the upstream abort', t => {
+    const h = harness(t)
+    void h.kernel.runExploreScript(HANGS)
     h.clock.jumpWall(RUN_MS - 1)
     h.gate.stop('upstream_aborted')
     assertStopped(h, 'upstream_aborted')
   })
 
-  it('reads the live deadline: a credited stall keeps an abort past the original one upstream', () => {
+  it('reads the live deadline: a credited stall keeps an abort past the original one upstream', t => {
     const deadline = { atMs: T0 + RUN_MS }
-    const h = harness(deadline)
+    const h = harness(t, deadline)
     deadline.atMs += 10_000
     h.clock.jumpWall(RUN_MS + 1)
     h.gate.stop('upstream_aborted')
     assertStopped(h, 'upstream_aborted')
   })
 
-  it('without a deadline, or for a failure trip past it, the reason is recorded as given', () => {
-    const unbounded = harness({ atMs: undefined })
+  it('without a deadline, or for a failure trip past it, the reason is recorded as given', t => {
+    const unbounded = harness(t, { atMs: undefined })
     unbounded.clock.jumpWall(RUN_MS)
     unbounded.gate.stop('upstream_aborted')
     assertStopped(unbounded, 'upstream_aborted')
-    const failed = harness()
+    const failed = harness(t)
     failed.clock.jumpWall(RUN_MS)
     failed.gate.stop('worker_failed')
     assert.equal(failed.gate.first, 'worker_failed')

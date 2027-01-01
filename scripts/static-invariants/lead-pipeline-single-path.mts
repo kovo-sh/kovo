@@ -48,6 +48,8 @@ const READS: Readonly<Record<string, PinnedRead>> = {
   settleWitnessEffect: inSrc(
     // One round's own capsule while the scan runs, only to word its author's hint: it settles no lead.
     'src/server/verify/coding-prove/projector/authz-core-lane.ts#liveIntakeOf',
+    // The same capsule as the review reads it, only when it is polluted: whether the suspected grants are the prober's own.
+    'src/server/verify/coding-prove/projector/authz-core-lane.ts#chainWriteIntakeOf',
     `${REVIEW}/thin-wire-effect.ts#thinWireEffectOf`,
     `${REVIEW}/unified-intake.ts#chooseWitness`,
     // The same capsule with its pollution set aside, only for a lead excluded as polluted: what the exclusion records.

@@ -49,7 +49,7 @@ const tmp = (): string => {
 
 const newBoard = (): { board: SwarmBoard; counters: string[] } => {
   const counters: string[] = []
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   board.bindFactPlane({
     scrubber: { exactValues: 0, scrub: t => t },
     count: n => void counters.push(n),
@@ -273,6 +273,7 @@ describe('RunSurfaceAdapter wire-anomaly index', () => {
     const { fold, posted } = ledgerHarness()
     const hit = {
       relation: 'foreign_canary' as const,
+      carrier: 'body' as const,
       source: 'round_mint' as const,
       persona: 'principal_a',
       offset: 3,
@@ -329,6 +330,7 @@ describe('wire anomalies: bind, hand off once, retire', () => {
     const { fold, posted, counters } = ledgerHarness()
     const hit = {
       relation: 'foreign_canary' as const,
+      carrier: 'body' as const,
       source: 'round_mint' as const,
       persona: 'principal_a',
       offset: 0,

@@ -195,7 +195,7 @@ test('project cleanup removes every sidecar, and reports a file it could not rem
   mkdirSync(join(credentials, 'b.headers'))
   writeFileSync(join(credentials, 'b.routing'), 'x')
   const warn = t.mock.method(console, 'warn', () => {})
-  assert.equal(deletePersonaCredentialFiles(dir, ['b', 'a']), SUFFIXES.length + 2)
+  assert.deepEqual(deletePersonaCredentialFiles(dir, ['b', 'a']), [join(credentials, 'b.headers')])
   assert.deepEqual(readdirSync(credentials), ['b.headers'])
   assert.equal(warn.mock.callCount(), 1)
   assert.match(String(warn.mock.calls[0]?.arguments[0]), /left_on_disk.*b\.headers/)

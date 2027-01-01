@@ -20,6 +20,7 @@ import {
 } from '../support/protocol-state-arms-view.ts'
 import { unauthControlDenied } from '../support/unauth-denial-parity.ts'
 import * as H from './protocol-state-helpers.ts'
+import type { FactorMintGap } from './protocol-state-helpers.ts'
 import {
   assessMassPremise,
   MASS_PREMISE_REJECTS,
@@ -94,6 +95,7 @@ export type ProtocolStateRejectCode =
   | MassPremiseCode
   | MixedCode
   | LoginGap
+  | FactorMintGap
   | RotationGap
   | FsiCode
   | CrCode
@@ -480,11 +482,18 @@ const STEP_EFFECTS: ReadonlySet<unknown> = new Set([
   'session_elevation',
 ])
 
+/** A login elevation whose probe sends a second factor that an anonymous answer of the app issued (`H.factorMintGap`). */
+export type FactorMintChainInput = Omit<SessionElevationInput, 'effect'> & {
+  readonly effect: 'factor_mint_chain'
+  readonly factorMint: H.FactorMintChain<StepArm>
+}
+type LoginInput = Omit<SessionElevationInput, 'effect'>
+
 const filled = (v: unknown): v is string | number =>
   (typeof v === 'string' && v.trim() !== '') || Number.isFinite(v)
 /** Effect: flag off; gone; rotation = fresh probe-returned leaf; rebind = probe-sent leaf absent before. */
 function stepUpPersisted(
-  input: StepUpFactorBypassInput,
+  input: StepUpFactorBypassInput | FactorMintChainInput,
   sp: H.JsonPath,
   arms: readonly [StepUpArm, StepUpArm, StepUpArm],
   views: readonly ReadView[],
@@ -545,7 +554,7 @@ function stepUpPersisted(
 
 /** Login custody: witnesses join the readback twin, enrollment leads, pre-login arms are sessionless. */
 function loginCustody(
-  input: SessionElevationInput,
+  input: LoginInput,
   [before, wrong, unauth, probe, after]: readonly StepUpArm[],
   origin: string,
 ): ReadView[] | H.Reject | LoginGap {
@@ -575,12 +584,13 @@ const MINTER_READINGS: MinterReadings<StepUpArm> = {
 
 /** Elevation: denied readbacks, enrolled principal re-read with a credential first seen after the probe. */
 function loginElevated(
-  input: SessionElevationInput,
+  input: LoginInput,
   sp: H.JsonPath,
   views: readonly ReadView[],
   prior: readonly StepUpArm[],
   arms: readonly StepUpArm[],
   av: ArmsView,
+  mint: H.Arm,
 ): LoginGap | null {
   const [enroll, wrongRb] = [input.enrollmentWitness!, input.wrongFactorReadback!]
   const [before, after] = [input.beforeStateReadback!, input.afterStateReadback!]
@@ -597,7 +607,9 @@ function loginElevated(
   const fp = H.fingerprint(after)
   if (!fp || !H.fingerprint(enroll) || prior.some(x => H.fingerprint(x) === fp))
     return 'readback_session_custody'
-  const [probe, round] = [input.factorlessProbe!, [...arms, ...input.transcript]]
+  // `H.factorMintGap` judged the mint: sessionless, and its answer set no cookie.
+  const probe = input.factorlessProbe!
+  const round = [...arms, ...input.transcript].filter(x => x?.exchangeId !== mint?.exchangeId)
   if (competingMinter(round, enroll, probe, after, av, MINTER_READINGS))
     return 'readback_session_custody'
   return enrolled(after, views[3]!) ? null : 'state_not_persisted'
@@ -605,6 +617,8 @@ function loginElevated(
 
 /** The wrong-factor control's attested body factor field(s) as a denied-control body relation (`equal`: none). */
 const NOT_CREDITED: DeniedControlBody = Object.freeze({ kind: 'not_credited' })
+/** The wrong code sits where the probe sends the issued one; `H.factorMintGap` binds that leaf. */
+const FACTOR_REPLACED: DeniedControlBody = Object.freeze({ kind: 'one_leaf_caller_bound' })
 
 const factorAddedBody = (wrong: StepUpArm): DeniedControlBody =>
   wrong.attestedFactorFields && wrong.attestedFactorFields.length > 0
@@ -612,11 +626,12 @@ const factorAddedBody = (wrong: StepUpArm): DeniedControlBody =>
     : DENIED_BODY_EQUAL
 
 export function evaluateStepUpFactorBypass(
-  input: StepUpFactorBypassInput | CredentialRotationInput,
+  input: StepUpFactorBypassInput | CredentialRotationInput | FactorMintChainInput,
 ): H.ProtocolStateVerdict {
   const fail = H.makeFail('step_up_bypass', STEP_REJECTS)
   if (input?.effect === 'credential_rotation') return evaluateCredentialRotation(input)
-  if (!STEP_EFFECTS.has(input?.effect)) return fail('unknown_effect')
+  const chain = input?.effect === 'factor_mint_chain' ? input : null
+  if (!chain && !STEP_EFFECTS.has(input?.effect)) return fail('unknown_effect')
   const sp = H.cleanPath(input.statePath)
   if (!sp || sp.some(H.isPrototypeSegment)) return fail('malformed_paths')
   const arms = H.assessArmCustody({
@@ -632,11 +647,11 @@ export function evaluateStepUpFactorBypass(
   const probe = input.factorlessProbe!
   const t = arms.factorlessProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  const login = input.effect === 'session_elevation' ? input : null
+  const login = input.effect === 'session_elevation' ? input : chain
   // c60-8c7ee98750: both denied controls re-send the probe's body, adding only the wrong-factor control's host-attested
   // factor field(s) (`stepUpFactorTwinOf` `field`; the unauth control is its anonymous replay). A login-stage unauth
   // control beside a sessionless probe proves no missing credential, so its body is never credited (`not_credited`).
-  const factorBody = factorAddedBody(wrong)
+  const factorBody = chain ? FACTOR_REPLACED : factorAddedBody(wrong)
   const deniedBound =
     controlArmBound(probe, wrong, 'same', factorBody) &&
     controlArmBound(probe, unauth, 'credential_free', login ? NOT_CREDITED : factorBody)
@@ -656,7 +671,8 @@ export function evaluateStepUpFactorBypass(
   if (wrong.stepUpFactor !== 'invalid' || probe.stepUpFactor !== 'omitted')
     return fail('factor_tags')
   const extra = login ? [login.enrollmentWitness!, login.wrongFactorReadback!] : []
-  const all = [before, wrong, unauth, probe, after, ...extra]
+  const mint = chain?.factorMint?.mint
+  const all = [before, wrong, unauth, probe, after, ...extra, ...(mint ? [mint] : [])]
   const av = sealArms([...all, ...(Array.isArray(input.transcript) ? input.transcript : [])])
   // C60-S5: a denied control still in flight when `before` read could commit the effect the probe is credited with.
   if (!av || ![wrong, unauth].every(c => H.spanPrecedes(c, before)) || !av.precedes(before, probe))
@@ -682,12 +698,23 @@ export function evaluateStepUpFactorBypass(
     !!x && x.exchangeId !== probe.exchangeId && !av.precedes(probe, x)
   const prior = [...all.filter(mayPrecede), ...input.transcript.filter(mayPrecede)]
   if (login) {
-    const gap = loginElevated(login, sp, lv, prior, all, av)
+    const enroll = login.enrollmentWitness!
+    const unminted = chain && H.factorMintGap(chain.factorMint, { enroll, wrong, probe }, prior, av)
+    if (unminted) return H.factorMintFail(unminted, ev)
+    const gap = loginElevated(login, sp, lv, prior, all, av, mint)
     if (gap) return loginFail(gap, ev)
+    const stranger = chain && H.mintedAccountGap(chain.factorMint, enroll, after, av)
+    if (stranger) return H.factorMintFail(stranger, ev)
+    const how = chain
+      ? 'Login with a second factor the app issued to an anonymous caller'
+      : 'Factor-less login'
     return H.confirmVerdict(
       'step_up_bypass',
-      'Factor-less login elevated a factor-enrolled principal; wrong-factor attempt and controls stayed denied.',
-      { ...ev, enrollment: login.enrollmentWitness!.exchangeId, statePath: sp.join('.') },
+      `${how} elevated a factor-enrolled principal; wrong-factor attempt and controls stayed denied.`,
+      {
+        ...{ ...ev, enrollment: enroll.exchangeId, statePath: sp.join('.') },
+        ...(mint ? { factorMint: mint.exchangeId } : {}),
+      },
     )
   }
   // R3-05 P0-2: a step-up completed before the probe may hold a grace window open (a server that verifies a sent code,
@@ -743,7 +770,7 @@ export type ProtocolStateOracleRequest =
   | { readonly oracle: 'authority_twin_mass_assign'; readonly input: AuthorityTwinMassAssignInput }
   | {
       readonly oracle: 'step_up_bypass'
-      readonly input: StepUpFactorBypassInput | CredentialRotationInput
+      readonly input: StepUpFactorBypassInput | CredentialRotationInput | FactorMintChainInput
     }
   | {
       readonly oracle: 'forced_session_invalidation'

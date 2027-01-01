@@ -16,6 +16,7 @@ import {
   DEFAULT_GITHUB_API_BASE_URL,
   DEFAULT_GITHUB_BASE_URL,
   DEFAULT_KOVO_GITHUB_CLIENT_ID,
+  readVaultGithubAppConfig,
   saveGithubClientId,
   validateTokenString,
 } from './github-auth-vault.ts'
@@ -69,6 +70,8 @@ export async function startGithubDeviceFlowWith(
   input: StartGithubDeviceFlowOptions = {},
 ): Promise<StartGithubDeviceFlowResult> {
   input.signal?.throwIfAborted()
+  // Finishing a sign-in updates this file: fail on an unreadable one before the user gets a code.
+  readVaultGithubAppConfig(input.dataDir)
   const resolved = host.resolveGithubClientId(input.dataDir, input.clientId)
   if (!resolved.clientId) {
     throw new Error(
@@ -98,7 +101,7 @@ export async function startGithubDeviceFlowWith(
     signal: reqSignal,
   })
 
-  const rawText = await res.text().catch(() => '')
+  const rawText = await res.text()
   let parsed: Record<string, unknown> = {}
   try {
     parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {}
@@ -206,7 +209,7 @@ export async function pollGithubDeviceFlowWith(
     signal: reqSignal,
   })
 
-  const rawText = await res.text().catch(() => '')
+  const rawText = await res.text()
   let parsed: Record<string, unknown> = {}
   try {
     parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {}
@@ -339,7 +342,7 @@ export async function pollGithubDeviceFlowWith(
 
   pendingDeviceFlows.delete(flowId)
 
-  let repoCount = 0
+  let repoCount: number | null = null
   try {
     const listed = await host.listAccessibleGithubRepos({
       dataDir: effectiveDataDir,
@@ -351,7 +354,7 @@ export async function pollGithubDeviceFlowWith(
     repoCount = listed.repos.length
     accountStatus = host.getGithubAuthStatus(effectiveDataDir, undefined, githubBase)
   } catch {
-    // Non-fatal: token is stored; caller can refresh repo list separately
+    // Non-fatal: the token is stored, and a `null` count tells the caller the list failed
   }
 
   return {
