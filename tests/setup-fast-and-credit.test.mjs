@@ -13,7 +13,7 @@ import { JOB_SCHEMA, JOB_WAIT_MS, publishJob } from '../packages/cli/src/backgro
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
-import { encodePayload } from '../packages/cli/src/wire.mjs'
+import { encodePayload, serverFnId } from '../packages/cli/src/wire.mjs'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const LAB_ORIGIN = 'http://web:3000'
@@ -183,6 +183,7 @@ const creditHttp = balance => async url => {
   if (url.endsWith('/api/v1/key')) return json({ data: { limit_remaining: null } })
   if (url.endsWith('/api/v1/credits'))
     return json({ data: { total_credits: balance, total_usage: 0 } })
+  if (url.includes(serverFnId('listModels'))) return json(encodePayload({ result: [] }).t)
   if (url.includes('/_serverFn/')) return json(encodePayload({ result: { id: 'profile' } }).t)
   return assert.fail(`Unexpected network request ${url}`)
 }
