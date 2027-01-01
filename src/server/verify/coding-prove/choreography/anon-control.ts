@@ -43,10 +43,7 @@ import {
   acquireSurfaceCsrfForControl,
   type CsrfSurfaceHop,
 } from './csrf-surface-custody.ts'
-import {
-  anonReplayBodyOf,
-  type AnonControlPlan,
-} from './control-arm-builders.ts'
+import { anonReplayBodyOf, type AnonControlPlan } from './control-arm-builders.ts'
 import {
   madeUpTwinLaneOf,
   noteUnobservedTwin,
