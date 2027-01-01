@@ -200,7 +200,7 @@ export async function settleCanarylessCausalRead(
     shown === undefined
       ? null
       : await settleUnrefusedForeignRead(core, state, { plant, probe, secret: shown, pathTemplate })
-  if (standing !== null) return { kind: 'settled', result: standing }
+  if (standing !== null) return { kind: 'settled', result: standing, dbMiss: null }
   const spec: SensitiveDisclosureCausalSpec = {
     mode: 'secret_mint',
     plant: plant.exchangeId,
@@ -240,7 +240,7 @@ const unarmedRead = (
 ): CanarylessReadSettlement => {
   core.onCounter?.(`coding_prove.causal_read.unarmed.${reason}`)
   const result = unarmedReadRejection(state.exchanges, pathTemplate, reason, arms, null)
-  return { kind: 'settled', result }
+  return { kind: 'settled', result, dbMiss: null }
 }
 
 /** The pre-seeded `projection_differential` arm (module doc): planned, then its exposures' anonymous replays, settled. */
@@ -295,7 +295,7 @@ async function settleReadSpec(
       exchangeIds: citedArmsOf(request),
     })
   })
-  return { kind: 'settled', result }
+  return { kind: 'settled', result, dbMiss: null }
 }
 
 type ProjectionSpec = Extract<

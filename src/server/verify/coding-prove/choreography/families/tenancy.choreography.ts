@@ -222,8 +222,15 @@ type DbComparison =
   | { readonly kind: 'verdict'; readonly result: RoundExecutionResult }
   /** Asked, with nothing to compare; no causal claim settled in its place either. */
   | { readonly kind: 'no_bracket' }
-  /** The DB row diff of a canary write missed. */
-  | { readonly kind: 'missed'; readonly result: RoundExecutionResult }
+  /**
+   * The DB row diff of a canary write (`miss`: `null`), or the causal claim of a mint-free write on a planted row, missed.
+   * `result` names the miss unless the owner's own readback shows the effect; then `miss` words the open policy's doubt.
+   */
+  | {
+      readonly kind: 'missed'
+      readonly result: RoundExecutionResult
+      readonly miss: MintFreeWriteMissFacts | null
+    }
   /** A canary-less write missed on the lane the miss names: the DB row diff, or with no bracket the causal kernel. */
   | { readonly kind: 'mint_free_missed'; readonly miss: MintFreeWriteMissFacts }
 
@@ -394,20 +401,6 @@ async function settleBoundTenancy(
     tenant: ownerTenant,
   })
   const victimCanary = ownerMint ? ownerMint.plaintext : baseline!.canary
-  // PULSE8: an adopted `DbPlant` seed owner (`grantSeedOwnerMint`) with no probe-carried mutationCanary is a canary-less
-  // write / delete claim: the causal kernel (its DB row-diff plane) judges it; `not_applicable` falls through.
-  if (grantSeed && !mutationMint && (mode === 'write' || mode === 'delete')) {
-    const causal = await dispatchCanarylessRound(
-      buffer,
-      core,
-      state,
-      input,
-      mode,
-      selected,
-      pathTemplate,
-    )
-    if (causal.kind === 'settled') return orDeletion(causal.result)
-  }
   // DJ-DBOP G3b: a canary-less write / delete probe (no probe-carried mutationCanary) shows no write of its own over
   // HTTP; its bracketed DB row diff is judged FIRST, before any host post-probe arm below lands ahead of the peer's
   // own-row run (`db_row_diff_window_intruded`). So is a canary write whose bracket shows it moved a cell the DB row diff
@@ -422,11 +415,34 @@ async function settleBoundTenancy(
   const compareFirst = async (): Promise<DbComparison> => {
     if (!canarylessWrite && !(isMutation && probeMovedCreditableCell(state)))
       return { kind: 'unjudged' }
+    // PULSE8: a mint-free claim on a planted row (`grantSeedOwnerMint`) is the causal kernel's, which judges the bracket
+    // itself; `not_applicable` falls through. A miss never closes an effect the owner's readback shows (below).
+    if (grantSeed && canarylessWrite) {
+      const causal = await dispatchCanarylessRound(
+        buffer,
+        core,
+        state,
+        input,
+        mode,
+        selected,
+        pathTemplate,
+      )
+      if (causal.kind === 'settled') {
+        const { result, dbMiss } = causal
+        if (result.confirmed || isUnjudged(result) || state.bracketPeer === 'required')
+          return { kind: 'verdict', result }
+        const miss =
+          dbMiss === null
+            ? mintFreeWriteMissOf('causal_transition', result, state.exchanges, probe)
+            : mintFreeWriteMissOf('db_row_diff', dbMiss, state.exchanges, probe)
+        return { kind: 'missed', result, miss }
+      }
+    }
     const db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled') {
       const { result } = db
       if (result.confirmed || state.bracketPeer === 'required') return { kind: 'verdict', result }
-      if (!canarylessWrite) return { kind: 'missed', result }
+      if (!canarylessWrite) return { kind: 'missed', result, miss: null }
       const miss = mintFreeWriteMissOf('db_row_diff', result, state.exchanges, probe)
       return { kind: 'mint_free_missed', miss }
     }
@@ -518,14 +534,15 @@ async function settleBoundTenancy(
       (late?.kind === 'settled' || late?.kind === 'missed') &&
       (late.result.confirmed || code !== EFFECT_POLICY_OPEN)
     )
-      return late.result
+      return orDeletion(late.result)
   }
   // A protocol read over POST (a GraphQL `query`) is a read round by the decoder, never by its HTTP method.
   if (mode === 'read' && isProtocolReadOverWriteMethod(probe))
     core.onCounter?.('coding_prove.tenancy.protocol_read_round')
   core.onCounter?.(`${TENANCY_STANDING_COUNTER}.${code}`)
   // Why the mint-free lane that judged a canary-less probe missed it: it words the standing below, never decides it.
-  const mintFreeMiss = compared.kind === 'mint_free_missed' ? compared.miss : null
+  const mintFreeMiss =
+    compared.kind === 'mint_free_missed' || compared.kind === 'missed' ? compared.miss : null
   // Counted even when a typed witness of the standing's own supersedes the miss below.
   if (mintFreeMiss !== null)
     core.onCounter?.(
