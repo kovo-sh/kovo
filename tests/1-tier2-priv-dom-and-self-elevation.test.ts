@@ -329,16 +329,21 @@ describe('2. the real run close', () => {
     assert.deepEqual(outcomes, { judged: 1 })
   })
 
-  test('TP: a clerk whose own staff record write opened a refused read is judged', async t => {
+  // A known miss: the write names the clerk's own record, never what the read asked for, so a job may have opened the read.
+  test('NOT JUDGED: a clerk whose own staff record write is followed by a refused read opening', async t => {
     const { outcomes } = await closedOver(t, [], { joins: true })
-    assert.deepEqual(outcomes, { judged: 1 })
+    assert.deepEqual(outcomes, { 'source_excluded.unwitnessed_source_only': 1 })
   })
 
-  test('several rounds of three leads: both elevations are judged, the own key abstains', async t => {
+  test('several rounds of three leads: the elevation a readback states is judged, the own key abstains', async t => {
     const rounds = [elevates('a-'), rekeys('b-'), elevates('c-'), rekeys('d-')]
     const { outcomes, bases } = await closedOver(t, rounds, { joins: true })
-    assert.deepEqual(outcomes, { judged: 2, 'abstain.actor_owns_record': 1 })
-    assert.deepEqual(bases, [CROSS, CROSS, SELF])
+    assert.deepEqual(outcomes, {
+      'abstain.actor_owns_record': 1,
+      'source_excluded.unwitnessed_source_only': 1,
+      judged: 1,
+    })
+    assert.deepEqual(bases, [CROSS, SELF])
   })
 })
 

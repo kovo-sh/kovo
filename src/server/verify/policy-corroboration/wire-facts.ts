@@ -71,6 +71,7 @@ export {
   mintsOf,
   ownDataHandlesOf,
   claimReferencedIds,
+  namesObjectOf,
   probeReachOf,
   priorRunExchangesOf,
 } from './wire-prior-run.ts'

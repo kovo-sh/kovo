@@ -13,7 +13,6 @@
  * (`issuancesBehind`).
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
@@ -23,12 +22,7 @@ import {
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
-import {
-  askedKeyOf,
-  inFlippedFamily,
-  type AuthorityFlip,
-  type AuthorityRecord,
-} from './authority-flips.ts'
+import { askedKeyOf, type AuthorityFlip, type AuthorityRecord } from './authority-flips.ts'
 import type { DeclaredRouteReader } from './declared-route-words.ts'
 import {
   foldedMintsOf,
@@ -40,14 +34,7 @@ import {
   type RedactionSource,
 } from './fork-universe-scope.ts'
 import { surelyBefore } from './grant-candidates.ts'
-import { namingIdentitiesOf, recordedPrincipalIdsOf } from './prober-recipient.ts'
-import {
-  flipped,
-  pathIdsOf,
-  readWindowsOf,
-  sentScalarsOf,
-  type ReadWindow,
-} from './readback-delta.ts'
+import { flipped, readWindowsOf, sentScalarsOf, type ReadWindow } from './readback-delta.ts'
 import { issuesCredential, isSignInAnswer } from './sign-in-answer.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
@@ -57,8 +44,8 @@ import {
   isPolicyRefusalOf,
   isTypedForbiddenFact,
   mintedValuesOf,
+  namesObjectOf,
   outcomeExchangeOf,
-  probeReachOf,
 } from './wire-facts.ts'
 
 /** Who holds the access now: the writer itself, another recorded persona, or whoever holds the credential the write issued. */
@@ -89,31 +76,6 @@ export interface AuthorityGainInput {
 
 const isServed = (f: KisFact): boolean =>
   outcomeIsOk(foldStatus(f.status)) && !isTypedForbiddenFact(f)
-
-/** Every recorded id of `handle` that a request may name it by. */
-function identitiesOf(snapshot: KernelInputSnapshotV1, handle: string): ReadonlySet<string> {
-  const recorded = recordedPrincipalIdsOf(snapshot, []).get(handle) ?? []
-  return new Set([...namingIdentitiesOf(snapshot, handle), ...[...recorded].map(selfIdNorm)])
-}
-
-/**
- * The write bears on what `read` asked: one resource family, an object both requests name, or the reader itself. A write
- * that names none of them (a caller's own avatar) merely ran between two reads whose line a background job moved. A bare
- * number names the reader in the path alone: in a body it is as likely a size or a count.
- */
-function bearsOnRead(snapshot: KernelInputSnapshotV1, write: KisFact, read: KisFact): boolean {
-  if (inFlippedFamily(read.path, write.path) || inFlippedFamily(write.path, read.path)) return true
-  // The refusal's own body names nothing the reader asked for.
-  const { responseBody: _body, responseJson: _json, ...asked } = read
-  if (probeReachOf(snapshot, write).statedObject(asked)) return true
-  if (read.actorPersona === null) return false
-  const identities = identitiesOf(snapshot, read.actorPersona)
-  const inPath = pathIdsOf(write).map(id => id.slice(id.indexOf(':') + 1))
-  const inArguments = (sentScalarsOf(write) ?? []).flatMap(([, v]) =>
-    typeof v === 'string' && !Number.isFinite(Number(v)) ? [v] : [],
-  )
-  return [...inPath, ...inArguments].some(v => identities.has(selfIdNorm(v)))
-}
 
 /**
  * The write proves who its sender is: it signed in, or it submits a sealed value no recorded answer handed out (a password,
@@ -152,7 +114,10 @@ function submitsOwnFactor(snapshot: KernelInputSnapshotV1, write: KisFact): bool
   })
 }
 
-/** The reads around the claim's write that were refused before it and served after it, on something it bears on. */
+/**
+ * The reads around the claim's write that were refused before it and served after it, of the very object it names. A write on
+ * anything else merely ran between two reads whose line a background job may have moved.
+ */
 function openedWindowOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadWindow | null {
   const oracle = kisOracleIdentityOf(snapshot)
   if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
@@ -164,7 +129,7 @@ function openedWindowOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadWi
     ({ before, after }) =>
       isPolicyRefusalOf(snapshot, before, before) &&
       isServed(after) &&
-      bearsOnRead(snapshot, probe, before),
+      namesObjectOf(snapshot, before, probe),
   )
   return opened === undefined || submitsOwnFactor(snapshot, probe) ? null : opened
 }

@@ -330,6 +330,51 @@ export function sentIdTieOf(
   )
 }
 
+/** Whether an argument of `f` names a record: by an id key, or by the name of what the path addresses. */
+function sendsRecordName(f: KisFact): boolean {
+  const { referent } = pathNamesOf(f).bareId
+  return sentNamesOf(f).some(v => v.reading === 'id_key' || v.referent === referent)
+}
+
+/** Whether both addresses hold `id` after the same word, but under different parents: `/shops/red/teams/7`, `/shops/blue/teams/7`. */
+function isUnderOtherParent(read: KisFact, write: KisFact, id: string): boolean {
+  const [asked, sent] = [read, write].map(f => {
+    const segments = pathSegmentsOf(f.path).map(seg => seg.toLowerCase())
+    return segments.slice(0, segments.lastIndexOf(id) + 1)
+  }) as [string[], string[]]
+  return sent.at(-2) === asked.at(-2) && sent.join('/') !== asked.join('/')
+}
+
+/**
+ * Whether `write` names the very object `read` asked for: every id in the address of `read`, each stated to be of the same
+ * object. `/orgs/1/teams/8` shares only the parent of `/orgs/1/teams/7`. Fail closed where the address ends in more than one
+ * word below its last id (`/orgs/1/teams/red` may name a record by a word). A query of the read (`?limit=20`) is left out of
+ * the comparison, unless either request points at a record besides: the query may pick one too (`?item=5`).
+ */
+export function namesObjectOf(
+  snapshot: KernelInputSnapshotV1,
+  read: KisFact,
+  write: KisFact,
+): boolean {
+  const { ids } = pathNamesOf(read)
+  const below = pathSegmentsOf(read.path).filter(seg => seg !== '')
+  const last = below.findLastIndex(seg => seg.toLowerCase() === ids.at(-1)?.value)
+  if (last < 0 || below.length > last + 2) return false
+  const { value: id } = ids.at(-1)!
+  if (!readsAsIssued(id) && isUnderOtherParent(read, write, id)) return false
+  const query = sentNamesOf(read)
+  if (query.length > 0) {
+    if (pathNamesOf(write).ids.length > ids.length || [read, write].some(sendsRecordName))
+      return false
+    const differs = (q: NamedValue): boolean =>
+      sentNamesOf(write).some(w => w.referent === q.referent && w.value !== q.value)
+    if (query.some(differs)) return false
+  }
+  const words = pathWordsOf(snapshot.facts)
+  const named = requestNamesOf(write)
+  return ids.every(id => named.some(value => objectTieOf(id, value, words) === 'stated'))
+}
+
 /** Whether a recorded exchange names, targets or returns the probe's actor, respectively an id the probe names. */
 export interface ProbeReach {
   readonly actor: (f: KisFact) => boolean

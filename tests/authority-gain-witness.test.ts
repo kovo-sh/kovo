@@ -5,6 +5,7 @@
  *   1. a member that adds itself to a team reaches the reviewer, with the write as the only cause;
  *   2. a second write between the two answers is state pollution, whether or not the capsule saw it;
  *   3. a write on something else, a session that lapsed, a step-up and every missing control fail closed;
+ *      3b. one answer is not enough where the write does not name the very object that was read;
  *   4. the exchange that handed an invite over is shown beside its redemption;
  *   5. doubt about one attempt's gain never drops another attempt of its lead that the doubt does not reach;
  *   6. a kernel code whose only cited change is the probe pollutes nothing, one that cites it as a witness still does.
@@ -50,6 +51,17 @@ const ROSTER = '/api/teams/8/members'
 const THEME = '/api/teams/8/theme'
 const INVITE = 'inv-9fK2xQ7LmZ4T'
 
+/** Team 7 itself, below an organisation, by a word and by a query, and the caller's own team, which no address names. */
+const SEVENTH = '/api/teams/7'
+const IN_ORG = '/api/orgs/1/teams/7'
+const IN_SHOP = '/api/shops/red/teams/7'
+const BY_WORD = '/api/teams/7/rooms/red'
+const BY_QUERY = '/api/team-of?id=7'
+const OWN_TEAM = '/api/team'
+/** Team 7's documents, a page of them, and one of them picked by the query. */
+const PAGE = `${DOCS}?limit=20`
+const ITEM = `${DOCS}?item=5`
+
 /** Team 7's documents are for its members. `POST members` never checks who adds whom: the flaw under test. */
 function appA(): RequestListener {
   const members = new Set(['admin'])
@@ -86,6 +98,28 @@ function appA(): RequestListener {
       if (route === 'POST /api/teams/7/invites' || route === 'POST /api/outbox')
         return answer(201, { invite: INVITE })
       if (route === `POST ${MEMBERS}`) members.add(String(body.user ?? who))
+      const opened = [
+        SEVENTH,
+        IN_ORG,
+        IN_SHOP,
+        BY_WORD,
+        BY_QUERY,
+        OWN_TEAM,
+        PAGE,
+        ITEM,
+        `${DOCS}?id=5`,
+      ]
+      if (opened.some(path => route === `GET ${path}`))
+        return members.has(who)
+          ? answer(200, { motto: 'calm seas' })
+          : answer(403, { error: 'members only' })
+      // Any write to a team, and a background job, lets its sender into team 7.
+      if (
+        /^(POST|PATCH) \/api\/((orgs\/1\/|shops\/\w+\/)?teams\/[78](\/(members|docs(\/6|\?item=6)?|rooms\/\w+))?$|team-of|team\/members)/.test(
+          route,
+        )
+      )
+        members.add(who)
       // A background job adds the caller to the team as its unrelated write lands.
       if (route === 'PATCH /api/me/avatar') members.add(who)
       if (route === 'POST /api/teams/7/sudo') members.add(who)
@@ -453,6 +487,70 @@ describe('3. what is no gain', () => {
     const wire = await wireOf(ROUND)
     assert.equal(settledOf(capsuleOf(wire), []).settled, 'source_only')
     assert.equal((await settle(ROUND, null)).settled, 'source_only')
+  })
+})
+
+describe('3b. one answer before a write on another object of the same collection', () => {
+  const opening = async (read: string, method: string, path: string, sent: object = {}) => {
+    const wire = await wireOf([
+      ['superior', 'admin', 'GET', read],
+      ['anon', null, 'GET', read],
+      ['before', 'member', 'GET', read],
+      ['w', 'member', method, path, { role: 'operator', ...sent }],
+      ['after', 'member', 'GET', read],
+    ])
+    assert.deepEqual([wire[2]!.status, wire[4]!.status], [403, 200], `${read} opens around ${path}`)
+    const snapshot = capsuleOf(wire)
+    const { wire: settled } = settleWitnessEffect(snapshot, WIRE_ONLY, runOf(wire))
+    const { kind } = controlGapEffectOf(snapshot, probeOf(snapshot))
+    return [kind, settled.kind === 'live_effect' ? settled.effect.kind : settled.kind]
+  }
+  const NOTHING = ['none', 'source_only']
+  const GAIN = ['authority_gain', 'authority_gain']
+
+  test('CLEAN: a read of team 7 beside a write on team 8; TP: on team 7', async () => {
+    for (const read of [SEVENTH, DOCS])
+      for (const [method, path] of [
+        ['PATCH', '/api/teams/8'],
+        ['POST', '/api/teams/8/members'],
+        ['POST', '/api/teams/8/docs'],
+        ['PATCH', '/api/teams/8/docs'],
+      ] as const)
+        assert.deepEqual(await opening(read, method, path), NOTHING, `${read} ${path}`)
+    assert.deepEqual(await opening(SEVENTH, 'PATCH', SEVENTH), GAIN)
+    assert.deepEqual(await opening(SEVENTH, 'POST', MEMBERS), GAIN)
+    assert.deepEqual(await opening(DOCS, 'POST', MEMBERS), GAIN)
+  })
+
+  test('CLEAN: two teams of one organisation share only the organisation; TP: the same team', async () => {
+    const other = '/api/orgs/1/teams/8/members'
+    assert.deepEqual(await opening(IN_ORG, 'POST', other), NOTHING)
+    assert.deepEqual(await opening(IN_ORG, 'POST', '/api/teams/8/members', { orgId: 1 }), NOTHING)
+    assert.deepEqual(await opening(IN_ORG, 'POST', `${IN_ORG}/members`), GAIN)
+  })
+
+  test('CLEAN: team 7 of another shop, which its address names by a word; TP: of the same shop', async () => {
+    assert.deepEqual(await opening(IN_SHOP, 'POST', '/api/shops/blue/teams/7/members'), NOTHING)
+    assert.deepEqual(await opening(IN_SHOP, 'PATCH', '/api/shops/blue/teams/7'), NOTHING)
+    assert.deepEqual(await opening(IN_SHOP, 'POST', `${IN_SHOP}/members`), GAIN)
+  })
+
+  test('TP: a page of the documents of team 7 opens; CLEAN: where either request points at a record besides', async () => {
+    assert.deepEqual(await opening(PAGE, 'POST', MEMBERS, { user: 'member' }), GAIN)
+    assert.deepEqual(await opening(PAGE, 'POST', '/api/teams/8/members'), NOTHING)
+    assert.deepEqual(await opening(ITEM, 'PATCH', `${DOCS}?item=6`), NOTHING)
+    assert.deepEqual(await opening(ITEM, 'PATCH', DOCS, { item: 6 }), NOTHING)
+    assert.deepEqual(await opening(ITEM, 'PATCH', `${DOCS}/6`), NOTHING)
+    assert.deepEqual(await opening(ITEM, 'PATCH', DOCS, { docId: 6 }), NOTHING)
+    assert.deepEqual(await opening(ITEM, 'PATCH', DOCS, { id: 6 }), NOTHING)
+    assert.deepEqual(await opening(`${DOCS}?id=5`, 'POST', MEMBERS), NOTHING)
+  })
+
+  test('CLEAN: an address that names its object by a word, by an argument or not at all', async () => {
+    assert.deepEqual(await opening(BY_WORD, 'PATCH', '/api/teams/7/rooms/blue'), NOTHING)
+    assert.deepEqual(await opening(BY_QUERY, 'POST', '/api/team-of?id=8'), NOTHING)
+    assert.deepEqual(await opening(BY_QUERY, 'POST', '/api/team-of/members?id=7'), NOTHING)
+    assert.deepEqual(await opening(OWN_TEAM, 'POST', '/api/team/members'), NOTHING)
   })
 })
 
