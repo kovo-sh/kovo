@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import {
   viewportPoint,
   type ControlRendering,
@@ -19,6 +18,7 @@ import {
   type CrossSiteClickjackingRecord,
 } from '../src/server/verify/coding-prove/prove-cross-site-clickjacking.ts'
 import { losslessWire } from './helpers/cross-site-session-fake.ts'
+import { pageSessionStandIn, witnessStandIn } from './helpers/real-browser-ports.ts'
 
 const TARGET = 'https://app-a.example.test'
 const EMBEDDER = 'https://framer.example.invalid'
@@ -115,22 +115,22 @@ function arm(opts: {
   const click = witnessedClick(frameId, base + 130, opts.rendering)
   const load = framedLoad(frameId, contextId, base + 20, opts.loadFailed)
   const fetched = { ...load.exchange, resourceType: 'fetch', url: `${TARGET}/api/me` }
-  const session = {
+  const session = pageSessionStandIn({
     browserContextId: contextId,
     authenticated: opts.authenticated,
     // The framed document's own fetch carries the same frame id: it is no second document.
     wireLog: losslessWire([load, { ...load, exchange: fetched }]),
     dispatchedInputs: () => opts.inputs,
-    witness: {
+    witness: witnessStandIn({
       dispatchedClicks: () => [click],
       dialogEventsCount: () => 0,
-      frameSurvival: (childFrameId: string) => ({
+      frameSurvival: childFrameId => ({
         preClickAttachedFrameId: childFrameId,
         postClickAttachedFrameId: childFrameId,
         embedderTopLevelNavigations: 0,
       }),
-    },
-  } as unknown as CrossSiteOriginPageSession
+    }),
+  })
   return {
     session,
     actions: () => TRANSCRIPT,

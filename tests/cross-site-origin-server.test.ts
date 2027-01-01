@@ -7,20 +7,16 @@ import assert from 'node:assert/strict'
 import { connect } from 'node:net'
 import { describe, test } from 'node:test'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
-import {
-  openCrossSiteOriginServer,
-  wrapCrossSiteLivePage,
-} from '../src/server/boundary/browser/cross-site-origin-server.ts'
+import { openCrossSiteOriginServer } from '../src/server/boundary/browser/cross-site-origin-server.ts'
 import {
   crossSiteCanaryHandler,
   mintCrossSiteVirtualHost,
   openCrossSiteOrigin,
 } from '../src/server/boundary/browser/cross-site-proxy.ts'
-import type { PlaywrightLivePage } from '../src/server/boundary/browser/launch.ts'
-import { LiveFailureLatch } from '../src/server/boundary/browser/scoped-browser-live-locator.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
+import { browserPageStandIn, crossSitePageOver } from './helpers/real-browser-ports.ts'
 
 const TARGET = new URL('http://app-a.test:8080/')
 const NO_EXTRA = new Map()
@@ -188,31 +184,13 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
 
 describe('cross-site live page scrub: custody union read at scrub time', () => {
   const ORIGIN = requireCanonicalOrigin('http://kovo-xs-0123456789abcdef.invalid')
-  /** A minimal Playwright page stub: only the members the wrap and `url()` / `content()` touch. */
-  function stubPage(state: { href: string; html: string }): PlaywrightLivePage {
-    return {
-      on: () => undefined,
-      url: () => state.href,
-      content: async () => state.html,
-      isClosed: () => false,
-    } as unknown as PlaywrightLivePage
-  }
-  function wrap(page: PlaywrightLivePage, grant: Grant, registered: () => readonly NamedSecret[]) {
-    return wrapCrossSiteLivePage({
-      page,
-      root: true,
-      crossSiteOrigin: ORIGIN,
-      grant,
-      onPopup: async () => undefined,
-      closeRoot: async () => undefined,
-      observers: new WeakMap(),
-      latch: new LiveFailureLatch(),
-      click: async () => undefined,
-      onInput: () => undefined,
-      settleBodies: async () => undefined,
-      registeredSecrets: registered,
-    })
-  }
+  const stubPage = (state: { href: string; html: string }) =>
+    browserPageStandIn({ url: () => state.href, content: async () => state.html })
+  const wrap = (
+    page: ReturnType<typeof stubPage>,
+    grant: Grant,
+    registeredSecrets: () => readonly NamedSecret[],
+  ) => crossSitePageOver(ORIGIN, page, { grant, registeredSecrets })
   const grantWith = (secrets: NamedSecret[]): Grant => ({
     secrets,
     canRead: () => false,
@@ -274,32 +252,20 @@ describe('cross-site live page navigation: bodies are read before the renderer i
       steps.push(step)
       return null
     }
-    const page = {
-      on: () => undefined,
+    const page = browserPageStandIn({
       url: () => `${ORIGIN}/`,
       isClosed: () => closed,
       goto: navigates('goto'),
       reload: navigates('reload'),
       goBack: navigates('goBack'),
       goForward: navigates('goForward'),
-    } as unknown as PlaywrightLivePage
-    const scoped = wrapCrossSiteLivePage({
-      page,
-      root: true,
-      crossSiteOrigin: ORIGIN,
-      grant: { secrets: [], canRead: () => false, audit: () => undefined },
-      onPopup: async () => undefined,
-      closeRoot: async () => undefined,
-      observers: new WeakMap(),
-      latch: new LiveFailureLatch(),
-      click: async () => undefined,
-      onInput: () => undefined,
+    })
+    const scoped = crossSitePageOver(ORIGIN, page, {
       settleBodies: async () => {
         // A navigation that did not wait would be logged first.
         await new Promise(resolve => setImmediate(resolve))
         steps.push('settled')
       },
-      registeredSecrets: () => [],
     })
     return { scoped, steps }
   }

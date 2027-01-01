@@ -19,10 +19,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { after, before } from 'node:test'
 import { newProject, newRun } from '../src/domain.ts'
-import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type {
-  BrowserVisitRequest,
-  BrowserVisitResult,
+  PlaywrightBrowserLike,
+  PlaywrightContext,
+  PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
@@ -31,7 +32,6 @@ import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'https://blob-gc.example.test'
 
@@ -331,18 +331,19 @@ test('live-seam browser onExchange persists visit write exchanges with their req
   const ctx = approvedRun(store, newProj(store).id)
   const formBody = JSON.stringify({ comment: 'from-the-rendered-page' })
   await withLabBroker(async (broker, grant) => {
-    let visitExchangeIds: string[] = []
-    // Rendered-visit driver: the page's write XHR rides the real broker, then the visit's `onExchange` sink.
-    const browser = {
-      visitPage: async (req: BrowserVisitRequest, g: Grant): Promise<BrowserVisitResult> => {
-        const write = await sendLab(broker, g, 'POST', '/items', formBody)
-        const read = await sendLab(broker, g, 'GET', '/items')
-        visitExchangeIds = [write, read]
-          .map(ex => req.onExchange?.(ex, null))
-          .filter(id => typeof id === 'string')
-        return visitResult(req.origin)
-      },
-    } as unknown as ScopedBrowser
+    // The page of the visit, once it is open, writes and then reads by XHR: each rides the real broker.
+    let visitExchangeIds: readonly string[] | undefined
+    class NotedBrowser extends ScopedBrowser {
+      override async visitPage(...visit: Parameters<ScopedBrowser['visitPage']>) {
+        const result = await super.visitPage(...visit)
+        visitExchangeIds = result.exchangeIds
+        return result
+      }
+    }
+    const browser = new NotedBrowser(broker, {
+      launchBrowser: async () => chromiumAsking([['POST', formBody], ['GET']]),
+    })
+    t.after(() => browser.close())
     const recorded: string[] = []
     const runtime = bindLiveSeamBrowser(browser, grant, [labOrigin], exchange => {
       const id = recordWireExchange(store, {
@@ -359,41 +360,60 @@ test('live-seam browser onExchange persists visit write exchanges with their req
       signal: undefined,
     })
     assert.deepEqual(visitExchangeIds, recorded, 'recorder ids land on the visit exchangeIds')
-    const [writeRow, readRow] = recorded.map(id => store.getExchange(ctx.run.id, id)!)
+    const rows = recorded.map(id => store.getExchange(ctx.run.id, id)!)
+    assert.equal(rows.length, 3, 'the document, the write and the read')
+    const [, writeRow, readRow] = rows
     assert.equal(store.readBlob(writeRow!.reqBodyArtifactId!, ctx.run.id), formBody)
     assert.equal(readRow!.reqBodyArtifactId, null)
   })
 })
 
-function visitResult(origin: string): BrowserVisitResult {
-  return {
-    ...QUIESCED_VISIT_OUTCOME,
-    origin,
-    finalUrl: `${origin}/form`,
-    title: '',
-    status: 200,
-    domSnippet: '',
-    links: [],
-    forms: [],
-    xhrRequests: [],
-    blockedOrigins: [],
-    consoleMessages: [],
+/** A browser whose page, once its document is there, asks `/items` by XHR for each of `asks`: a method and a JSON body. */
+function chromiumAsking(
+  asks: readonly (readonly [method: string, body?: string])[],
+): PlaywrightBrowserLike {
+  let tap: Parameters<PlaywrightContext['route']>[1] = () => assert.fail('no route is installed')
+  const ask = async (url: string, method: string, body: string | null, isDocument: boolean) => {
+    const headers: Record<string, string> =
+      body === null ? {} : { 'content-type': 'application/json' }
+    await tap({
+      request: () => ({
+        ...{ url: () => url, method: () => method, headers: () => headers, postData: () => body },
+        resourceType: () => (isDocument ? 'document' : 'xhr'),
+        isNavigationRequest: () => isDocument,
+        frame: () => ({ parentFrame: () => null }),
+      }),
+      abort: async code => assert.fail(`${method} ${url} was refused: ${code}`),
+      fulfill: async () => undefined,
+    })
+  }
+  const seen = {
+    ...{ domHtml: '', links: [], forms: [], cookieNames: [] },
+    ...{ localStorageKeys: [], sessionStorageKeys: [] },
     postMessageListeners: {
-      count: 0,
-      hasOnMessage: false,
-      handlers: [],
-      observedEvents: 0,
+      ...{ count: 0, hasOnMessage: false, handlers: [], observedEvents: 0 },
       canaryHandledWithoutOriginCheck: false,
     },
-    cookieNames: [],
-    localStorageKeys: [],
-    sessionStorageKeys: [],
-    canaryCheck: { token: null, triggered: false, detail: null },
-    domSinkTraces: [],
-    actionResults: [],
-    exchangeIds: [],
-    exchanges: [],
-    documentLoad: null,
-    durationMs: 1,
+  }
+  const page: PlaywrightPage = {
+    goto: async url => {
+      await ask(url, 'GET', null, true)
+      for (const [method, body = null] of asks) await ask(`${labOrigin}/items`, method, body, false)
+      return { status: () => 200 }
+    },
+    ...{ on: () => undefined, url: () => `${labOrigin}/form`, title: async () => '' },
+    evaluate: async (): Promise<any> => seen,
+    ...{ waitForTimeout: async () => undefined, waitForLoadState: async () => undefined },
+    setInputFiles: async () => assert.fail('no file is chosen'),
+    close: async () => undefined,
+  }
+  const context: PlaywrightContext = {
+    route: async (_url, handler) => void (tap = handler),
+    ...{ addInitScript: async () => undefined, routeWebSocket: async () => undefined },
+    ...{ newPage: async () => page, close: async () => undefined },
+  }
+  return {
+    newContext: async () => context,
+    ...{ isConnected: () => true, close: async () => undefined },
   }
 }
