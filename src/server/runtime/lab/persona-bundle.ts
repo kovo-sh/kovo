@@ -77,8 +77,8 @@ export interface StaticPersonaBundleEntry extends PersonaBundleEntryBase {
   headerName: string | null
   /** Operator-declared seeded login identity (DB planting fallback when no whoami readback attests one). */
   email: string | null
-  /** The signed-in page this persona is checked on (`Persona.verifyPath`); `null` = undeclared. */
-  verifyPath: string | null
+  /** The signed-in page this persona is checked on (`Persona.verifyPath`); absent = undeclared. */
+  verifyPath?: string
 }
 
 export interface LoginPersonaBundleEntry extends PersonaBundleEntryBase {
@@ -261,7 +261,7 @@ function parseEntry(filePath: string, index: number, raw: unknown): PersonaBundl
         authKind: entry.authKind,
         headerName,
         email: entry.email ?? null,
-        verifyPath: entry.verifyPath || null,
+        ...(entry.verifyPath ? { verifyPath: entry.verifyPath } : {}),
       }
 }
 

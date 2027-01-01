@@ -474,7 +474,7 @@ function bundleEntryConfig(
         ...base,
         authKind: entry.authKind,
         ...(entry.headerName ? { headerName: entry.headerName } : {}),
-        ...(entry.verifyPath !== null ? { verifyPath: entry.verifyPath } : {}),
+        ...(entry.verifyPath !== undefined ? { verifyPath: entry.verifyPath } : {}),
         ...headers,
       }
 }

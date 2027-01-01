@@ -67,12 +67,13 @@ test('persona files and @bundle entries store verifyPath for every static auth k
       })
       return loadPersonaSpecs(`file_${k.authKind}:${file}`, [ORIGIN])
     }),
-    ...loadPersonaSpecs(`file_undeclared:${writeJson(dir, 'none.json', STATIC_KINDS[0])}`, [ORIGIN]),
+    ...loadPersonaSpecs(`file_undeclared:${writeJson(dir, 'none.json', STATIC_KINDS[0])}`, [
+      ORIGIN,
+    ]),
     ...loadPersonaSpecs(`@${bundle}`, [ORIGIN]),
   ]
   const ids = parsed.map(
-    p =>
-      createProjectPersona(storage, createPersona.parse(cliPersonaCreateInput(p, projectId))).id,
+    p => createProjectPersona(storage, createPersona.parse(cliPersonaCreateInput(p, projectId))).id,
   )
   const resolved = resolveRunPersonas(storage, projectId, ids)
   const stored = parsed.map(p => [p.handle, personaVerifyPathOn(resolved.get(p.handle), ORIGIN)])
