@@ -258,8 +258,10 @@ const login = machineIn<Login, AnyOf<typeof OnLogin>>(
       everyStep(
         'A suspect is known from when it is named until it is blamed',
         ({ from, event, to }) => {
-          if (event.kind === 'Suspected')
-            return suspectOf(loginIn(to), event.suspect.by) === event.suspect
+          if (event.kind === 'Suspected') {
+            const others = loginIn(from).suspects.filter(x => x.by !== event.suspect.by)
+            return isSame(loginIn(to).suspects, [...others, event.suspect])
+          }
           if (event.kind === 'Blamed') return !loginIn(to).suspects.includes(event.suspect)
           const mayClear = ['NewLogin', 'Served', 'PageServed', 'RunOver'].includes(event.kind)
           return mayClear || isSame(loginIn(from).suspects, loginIn(to).suspects)
@@ -288,6 +290,15 @@ const login = machineIn<Login, AnyOf<typeof OnLogin>>(
             loginIn(to).since === event.at &&
             suspectOf(loginIn(to), 'write') === undefined
           )
+        },
+      ),
+      everyStep(
+        'What does not revive a dead login leaves its cause, its fence and its last question',
+        ({ from, event, to }) => {
+          if (from.kind !== 'Ended' || to.kind !== 'Ended') return true
+          if (['Died', 'FenceRaised', 'FenceLifted', 'Asked'].includes(event.kind)) return true
+          const { by, fence, askedAt } = from
+          return isSame({ by: to.by, fence: to.fence, askedAt: to.askedAt }, { by, fence, askedAt })
         },
       ),
       everyStep(
