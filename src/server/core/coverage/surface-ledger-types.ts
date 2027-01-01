@@ -218,13 +218,13 @@ export type ProofSettlementState =
       readonly outcome: 'open' | 'blocked_missing_prereq' | 'transient_error'
     }
 
-/** A verdict without what a sealed one holds of its rounds. */
-export type ShownVerdict =
+/** How a proof settled, without what a sealed one holds of its rounds. */
+export type ShownSettlement =
   | Exclude<ProofSettlementState, { readonly kind: 'policy_sealed' }>
   | Pick<Extract<ProofSettlementState, { readonly kind: 'policy_sealed' }>, 'kind' | 'outcome'>
 
 /** The obligation outcome a verdict stands for (an `open` one was judged and left open, or never judged). */
-export const surfaceOutcomeOf = (v: ShownVerdict): ObligationOutcome =>
+export const surfaceOutcomeOf = (v: ShownSettlement): ObligationOutcome =>
   v.kind === 'confirmed' ? 'confirmed' : v.outcome
 
 /**

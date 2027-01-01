@@ -6,7 +6,7 @@
 import type {
   DeclaredParamSlot,
   ObservedMountFact,
-  ShownVerdict,
+  ShownSettlement,
   SurfaceAnswer,
   SurfaceDiscoverySource,
   SurfaceProof,
@@ -42,7 +42,7 @@ export interface RouteFileRow {
 
 /** A proof as `route-coverage.json` spells it: the claims beside the verdict, and no exchange of its rounds. */
 export type ShownProof = Omit<SurfaceProof, 'verdict'> & {
-  readonly verdict: ShownVerdict
+  readonly verdict: ShownSettlement
   readonly sealedClaims?: readonly string[]
 }
 
