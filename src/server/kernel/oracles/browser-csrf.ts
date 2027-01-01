@@ -23,7 +23,8 @@
  *   - negative control `unauthTwin`: a distinct, host-attested unauthenticated context sends the identical cross-site
  *     request (same method, URL, request entity and cross-site provenance, no session cookie attached), host-ordered
  *     wholly before the principal_b window, its before digest equal to principal_b's before digest (the same pristine
- *     pre-state), and the protected state stays unchanged. A missing twin fails closed.
+ *     pre-state), and the protected state stays unchanged. A twin the server throttled (`429`) or failed (`5xx`) never
+ *     reached the authority check, so it is no control. A missing twin fails closed.
  */
 import {
   disjointBrowserContexts,
@@ -354,6 +355,17 @@ const chain = (
     { label: `${pre}afterReadback`, hostSpan: a.hostSpan },
   ] satisfies ChainLink[]
 
+/**
+ * The server really decided the twin request. A `429`, a `5xx` or no readable final status leaves the state unchanged for
+ * a reason unrelated to the missing session: a public endpoint that is merely rate limited or down reads the same way.
+ */
+function twinAnswered(status: unknown): boolean {
+  if (!isCount(status)) return false
+  const outcome = foldStatus(status)
+  if (outcome.kind === 'ambiguous') return outcome.band === 'client'
+  return outcome.kind !== 'throttled' && outcome.kind !== 'error'
+}
+
 function twinIssue(input: BrowserCsrfInput, twin: CsrfUnauthTwin): string | null {
   if (!disjointBrowserContexts([input.custody.browserContextId, twin.browserContextId]))
     return 'twin shares the victim browser context'
@@ -383,6 +395,8 @@ function twinIssue(input: BrowserCsrfInput, twin: CsrfUnauthTwin): string | null
   const cookies = attachedList(tx.attachedCookies)
   if (cookies === null || cookies.some(c => c.name === input.custody.sessionCookie.name))
     return 'twin request attached a session cookie (or its cookie list is truncated)'
+  if (!twinAnswered(tx.status))
+    return 'twin request was throttled (429), failed (5xx) or has no final status (not an authorization refusal)'
   if (!readbackOk(twin.beforeReadback) || !readbackOk(twin.afterReadback))
     return 'twin readbacks are not lossless'
   const twinLinks = chain('twin ', twin.beforeReadback, tx, twin.afterReadback)
