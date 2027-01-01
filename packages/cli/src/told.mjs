@@ -14,7 +14,8 @@ import { isQuestion } from './util.mjs'
 
 /**
  * @typedef {{ thing: string, mark: string }} End `thing`: `job:<name>`, `admin_script`, `restart`, `vendor_key:<vendor>:<repo>`,
- *   `scan:<run id>`, `lab_commit:<repo>` (the question about it was asked) or `model_key`
+ *   `scan:<run id>`, `scan_files:<run id>` (an answer wrote its files),
+ *   `lab_commit:<repo>` (the question about it was asked) or `model_key`
  * @typedef {{ namedEnds: (End & { home: string })[] }} Names the context of a command (`createContext`); a copy of it shares the list
  */
 
