@@ -530,6 +530,22 @@ async function closeInTurn(ctx, p) {
 }
 
 /**
+ * Make the way to Docker in the VM again, which an earlier command made and which ends with the sleep of a laptop, for example. For who
+ * only looks: nothing starts, and nothing is done where the VM does not run. Another command that has the turn goes first: it may make the
+ * way itself, start the VM anew or stop it.
+ * @param {VmCtx} ctx @returns {Promise<boolean>} whether the way is there
+ */
+export async function reconnect(ctx) {
+  const runs = async () => (await vmStatus(ctx)).kind === 'running'
+  if (!(await runs())) return false
+  const way = await inTurn(ctx, async p => {
+    const sshPort = await sshPortOf(ctx, p)
+    return sshPort !== null && (await runs()) ? ensureDockerForward(ctx, p, sshPort) : null
+  })
+  return way?.kind === 'ok'
+}
+
+/**
  * Stop the VM: drop the Docker forward, ACPI powerdown via QMP (`poweroff` over ssh when QMP is dead), then SIGKILL after the
  * grace period. The guest stops its labs first, and that has no limit but their own stop times ({@link waitForGuest}).
  * @param {VmCtx} ctx
@@ -540,7 +556,7 @@ export async function stopVm(ctx) {
 }
 
 /**
- * A command that starts the VM waits until this one is done with it.
+ * A command that starts the VM waits until this one is done with it, and this one waits for that.
  * @template R @param {VmCtx} ctx @param {(p: ReturnType<typeof vmPaths>) => Promise<R>} work
  * @returns {Promise<R | { kind: 'failed', reason: string }>}
  */

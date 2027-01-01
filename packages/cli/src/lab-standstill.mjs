@@ -8,6 +8,7 @@ import { lastLine } from './lab-network.mjs'
 import { recordedLabs } from './lab-record.mjs'
 import { labFolder } from './lab-stop.mjs'
 import { STEP_COMMAND_RESUME } from './setup-recovery.mjs'
+import { whyNotStarted } from './stack-engine.mjs'
 
 /**
  * @typedef {Pick<import('./lab-network.mjs').LabEngine, 'docker' | 'kovoProject'>} Engine
@@ -39,6 +40,7 @@ const nameOf = (ctx, home, project) => `the lab of ${labFolder(ctx, home, projec
  */
 export async function labsStandingStill(ctx, engineOf, home) {
   const found = await standing(engineOf, home)
+    .catch(error => ({ kind: /** @type {const} */ ('unknown'), reason: whyNotStarted(error) }))
   const next = `\`${STEP_COMMAND_RESUME}\` lets it go on.`
   switch (found.kind) {
     case 'none':
