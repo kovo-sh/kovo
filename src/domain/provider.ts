@@ -382,9 +382,13 @@ export const providerSaveInput = /* @__PURE__ */ z
 export const providerRotateKeyInput = /* @__PURE__ */ z.object({ providerId: id, key: providerKey })
 export const providerRemoveInput = /* @__PURE__ */ z.object({ providerId: id })
 
-/** Health of a provider's API key: `rejected` = HTTP 401/403, `no_credit` = HTTP 402. Shared by all its models. */
+/**
+ * Health of a provider's API key: `rejected` = HTTP 401/403, `no_credit` = HTTP 402, `unreadable` = Kovo cannot use its saved copy, and
+ * `error` says why. Shared by all its models.
+ */
 export type ProviderKeyHealth =
   | { readonly state: 'ok' }
+  | { readonly state: 'unreadable'; readonly error: string }
   | { readonly state: 'rejected' | 'no_credit'; readonly error: string; readonly at: number }
 
 /** Result of checking a key when a provider is saved or rotated; `unchecked` (network failure) proves nothing. */

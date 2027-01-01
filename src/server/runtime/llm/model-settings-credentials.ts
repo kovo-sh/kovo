@@ -5,16 +5,16 @@ import {
   constants,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
-  renameSync,
   unlinkSync,
-  writeFileSync,
 } from 'node:fs'
 import type { Stats } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { ProviderSettings } from '../../../domain.ts'
 import { runtimeConfigEnv, type ConfigEnv } from '../../core/config/index.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 
 // M-15 credential endpoint pins + HMAC-authenticated pin ledger (filesystem-only; no storage imports).
 
@@ -51,14 +51,14 @@ export function pinsEqual(a: string, b: string): boolean {
 const SAFE_CREDENTIAL_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
 const PIN_LEDGER_FILENAME = '.pin-ledger.json'
 const PIN_HMAC_KEY_FILENAME = '.pin-hmac.key'
+/** In a rebuilt ledger, for a key whose endpoint nobody knows any more. No endpoint has this pin, so the key goes nowhere. */
+export const LOST_PIN = '0'.repeat(64)
+
+const isSafeCredentialId = (id: string): boolean =>
+  SAFE_CREDENTIAL_ID_RE.test(id) && id !== '.' && id !== '..'
 
 export function assertSafeCredentialId(credentialId: string): string {
-  if (
-    typeof credentialId !== 'string' ||
-    !SAFE_CREDENTIAL_ID_RE.test(credentialId) ||
-    credentialId === '.' ||
-    credentialId === '..'
-  ) {
+  if (typeof credentialId !== 'string' || !isSafeCredentialId(credentialId)) {
     throw new Error('The workspace credential identifier is invalid.')
   }
   return credentialId
@@ -92,43 +92,31 @@ export function ensureCredentialsDir(directory: string): string {
   return dir
 }
 
-function readPinHmacKeyFromDir(credDir: string): Buffer | null {
+/** `lost`: the file is there without a whole key, as a power cut left it in versions that did not force it to the disk. */
+type PinHmacKey =
+  | { readonly kind: 'key'; readonly key: Buffer }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'lost' }
+
+function readPinHmacKeyFromDir(credDir: string): PinHmacKey {
   const keyPath = join(credDir, PIN_HMAC_KEY_FILENAME)
   const st = assertNotSymlinkIfExists(keyPath, 'credential pin key')
-  if (!st) return null
+  if (!st) return { kind: 'missing' }
   if (!st.isFile() || (st.mode & 0o077) !== 0) {
     throw new Error('The workspace credential pin key has invalid permissions.')
   }
   const raw = readFileSync(keyPath, 'utf8').trim()
-  if (!/^[0-9a-f]{64}$/i.test(raw)) {
-    throw new Error('The workspace credential pin key is malformed.')
-  }
-  return Buffer.from(raw, 'hex')
+  return /^[0-9a-f]{64}$/i.test(raw)
+    ? { kind: 'key', key: Buffer.from(raw, 'hex') }
+    : { kind: 'lost' }
 }
 
-function loadOrCreatePinHmacKey(directory: string, createIfMissing: boolean): Buffer | null {
-  const dir = kovoCredentialsDir(directory)
-  const existing = readPinHmacKeyFromDir(dir)
-  if (existing) return existing
-  if (!createIfMissing) return null
-  ensureCredentialsDir(directory)
-  const keyPath = join(dir, PIN_HMAC_KEY_FILENAME)
-  const secret = randomBytes(32)
-  const tmpPath = `${keyPath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  try {
-    writeFileSync(tmpPath, secret.toString('hex'), { mode: 0o600, flag: 'wx' })
-    chmodSync(tmpPath, 0o600)
-    renameSync(tmpPath, keyPath)
-    chmodSync(keyPath, 0o600)
-  } catch (err) {
-    try {
-      unlinkSync(tmpPath)
-    } catch {
-      /* ignore */
-    }
-    throw err
-  }
-  return secret
+function loadOrCreatePinHmacKey(credDir: string): Buffer {
+  const existing = readPinHmacKeyFromDir(credDir)
+  if (existing.kind === 'key') return existing.key
+  const key = randomBytes(32)
+  writeFileDurable(join(credDir, PIN_HMAC_KEY_FILENAME), key.toString('hex'))
+  return key
 }
 
 function computePinLedgerHmac(key: Buffer, pins: ReadonlyMap<string, string>): string {
@@ -138,6 +126,22 @@ function computePinLedgerHmac(key: Buffer, pins: ReadonlyMap<string, string>): s
     .digest('hex')
 }
 
+/**
+ * The pins of a ledger that a power cut left empty or cut off, or whose key it did: those the keys' own `.pin` files hold. A key without
+ * one is bound to no endpoint, so that it is asked for again: the next use must not bind it to whatever the database names then.
+ */
+function pinsOfLostLedger(credDir: string): Map<string, string> {
+  const pins = new Map<string, string>()
+  for (const name of readdirSync(credDir)) {
+    if (!name.startsWith('model-') || !isSafeCredentialId(name)) continue
+    if (name.endsWith('.pin') || name.endsWith('.tmp')) continue
+    const pin = readCredentialPinFromDir(credDir, name)
+    pins.set(name, pin.kind === 'pinned' ? pin.pinSha256 : LOST_PIN)
+  }
+  return pins
+}
+
+/** The pins by credential. A ledger that is whole but was not signed with this key was changed by somebody, and throws. */
 export function readPinLedgerFromDir(credDir: string): Map<string, string> {
   const dirSt = assertNotSymlinkIfExists(credDir, 'credentials directory')
   if (dirSt && !dirSt.isDirectory()) {
@@ -152,15 +156,17 @@ export function readPinLedgerFromDir(credDir: string): Map<string, string> {
     throw new Error('The workspace credential pin ledger has invalid permissions.')
   }
   const key = readPinHmacKeyFromDir(credDir)
-  if (!key) {
+  if (key.kind === 'missing') {
     throw new Error('The workspace credential pin key is missing.')
   }
+  const text = readFileSync(ledgerPath, 'utf8')
   let parsed: unknown
   try {
-    parsed = JSON.parse(readFileSync(ledgerPath, 'utf8'))
+    parsed = JSON.parse(text)
   } catch {
-    throw new Error('The workspace credential pin ledger is unreadable.')
+    return pinsOfLostLedger(credDir)
   }
+  if (key.kind === 'lost') return pinsOfLostLedger(credDir)
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('The workspace credential pin ledger is malformed.')
   }
@@ -177,12 +183,12 @@ export function readPinLedgerFromDir(credDir: string): Map<string, string> {
   }
   const pins = new Map<string, string>()
   for (const [k, v] of Object.entries(rec.pins as Record<string, unknown>)) {
-    if (!SAFE_CREDENTIAL_ID_RE.test(k) || typeof v !== 'string' || !/^[0-9a-f]{64}$/i.test(v)) {
+    if (!isSafeCredentialId(k) || typeof v !== 'string' || !/^[0-9a-f]{64}$/i.test(v)) {
       throw new Error('The workspace credential pin ledger contains invalid entries.')
     }
     pins.set(k, v.toLowerCase())
   }
-  const expectedHmac = computePinLedgerHmac(key, pins)
+  const expectedHmac = computePinLedgerHmac(key.key, pins)
   if (!pinsEqual(rec.hmac, expectedHmac)) {
     throw new Error('The workspace credential pin ledger integrity check failed.')
   }
@@ -198,27 +204,14 @@ export function updatePinLedger(
   assertNotSymlinkIfExists(ledgerPath, 'credential pin ledger')
   const existing = readPinLedgerFromDir(dir)
   mutate(existing)
-  const key = loadOrCreatePinHmacKey(directory, true)!
+  const key = loadOrCreatePinHmacKey(dir)
   const pins = new Map([...existing].map(([k, v]) => [k, v.toLowerCase()] as const))
   const payload = JSON.stringify({
     version: 1,
     pins: Object.fromEntries(pins),
     hmac: computePinLedgerHmac(key, pins),
   })
-  const tmpPath = `${ledgerPath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  try {
-    writeFileSync(tmpPath, payload, { mode: 0o600, flag: 'wx' })
-    chmodSync(tmpPath, 0o600)
-    renameSync(tmpPath, ledgerPath)
-    chmodSync(ledgerPath, 0o600)
-  } catch (err) {
-    try {
-      unlinkSync(tmpPath)
-    } catch {
-      /* ignore */
-    }
-    throw err
-  }
+  writeFileDurable(ledgerPath, payload)
 }
 
 export function credentialPinPath(directory: string, credentialId: string): string {
@@ -226,10 +219,13 @@ export function credentialPinPath(directory: string, credentialId: string): stri
   return join(kovoCredentialsDir(directory), `${safeId}.pin`)
 }
 
-export function readCredentialPinFromDir(
-  credDir: string,
-  credentialId: string,
-): { present: false; pinSha256: null } | { present: true; pinSha256: string } {
+/** `lost`: the file is there and names no pin, as after a power cut. The ledger may still know it. */
+type CredentialPin =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'lost' }
+  | { readonly kind: 'pinned'; readonly pinSha256: string }
+
+export function readCredentialPinFromDir(credDir: string, credentialId: string): CredentialPin {
   const dirSt = assertNotSymlinkIfExists(credDir, 'credentials directory')
   if (dirSt && !dirSt.isDirectory()) {
     throw new Error('The workspace credentials path is not a directory.')
@@ -237,24 +233,23 @@ export function readCredentialPinFromDir(
   const safeId = assertSafeCredentialId(credentialId)
   const path = join(credDir, `${safeId}.pin`)
   const st = assertNotSymlinkIfExists(path, 'credential pin metadata')
-  if (!st) {
-    return { present: false, pinSha256: null }
-  }
+  if (!st) return { kind: 'absent' }
   if (!st.isFile() || (st.mode & 0o077) !== 0) {
     throw new Error('The workspace credential pin metadata has invalid permissions.')
   }
+  const text = readFileSync(path, 'utf8')
   let parsed: unknown
   try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'))
+    parsed = JSON.parse(text)
   } catch {
-    throw new Error('The workspace credential pin metadata is unreadable.')
+    return { kind: 'lost' }
   }
   const pinSha256 =
     parsed && typeof parsed === 'object' ? (parsed as { pinSha256?: unknown }).pinSha256 : null
   if (typeof pinSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(pinSha256)) {
-    throw new Error('The workspace credential pin metadata is malformed.')
+    return { kind: 'lost' }
   }
-  return { present: true, pinSha256: pinSha256.toLowerCase() }
+  return { kind: 'pinned', pinSha256: pinSha256.toLowerCase() }
 }
 
 export function writeCredentialPin(
@@ -272,20 +267,7 @@ export function writeCredentialPin(
     pinSha256,
     pinnedAt: Date.now(),
   })
-  const tmpPath = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  try {
-    writeFileSync(tmpPath, payload, { mode: 0o600, flag: 'wx' })
-    chmodSync(tmpPath, 0o600)
-    renameSync(tmpPath, path)
-    chmodSync(path, 0o600)
-  } catch (err) {
-    try {
-      unlinkSync(tmpPath)
-    } catch {
-      /* ignore */
-    }
-    throw err
-  }
+  writeFileDurable(path, payload)
   updatePinLedger(directory, pins => {
     pins.set(assertSafeCredentialId(credentialId), pinSha256)
   })
@@ -314,6 +296,20 @@ export function removeCredentialArtifacts(directory: string, credentialId: strin
   })
 }
 
+/** What the dashboard and a refused scan say of a key whose file is there without it, and of one whose file is not there. */
+const LOST_KEY =
+  'The saved API key is gone, as after a power cut. Enter it again in Settings > Providers.'
+const NO_KEY_FILE =
+  'The saved API key is gone (ENOENT: no such file). Enter it again in Settings > Providers.'
+
+/** The key in a credential file. Throws {@link LOST_KEY} when a power cut left the file without one. */
+export function readCredentialKey(credDir: string, credentialId: string): string {
+  const key = readFileSync(credentialPathInDir(credDir, credentialId), 'utf8').trim()
+  // A file system can give a file its size before its bytes: they read as zeros.
+  if (key === '' || key.includes('\0')) throw new Error(LOST_KEY)
+  return key
+}
+
 export function credentialPathInDir(credDir: string, credentialId: string): string {
   const safeId = assertSafeCredentialId(credentialId)
   const dirSt = assertNotSymlinkIfExists(credDir, 'credentials directory')
@@ -321,12 +317,12 @@ export function credentialPathInDir(credDir: string, credentialId: string): stri
     throw new Error('The workspace credentials path is not a directory.')
   }
   const path = join(credDir, safeId)
-  const file = lstatSync(path)
-  if (file.isSymbolicLink())
-    throw new Error('The workspace credential must not be a symbolic link.')
+  const file = assertNotSymlinkIfExists(path, 'credential')
+  if (!file) throw new Error(NO_KEY_FILE)
   if ((file.mode & 0o077) !== 0)
     throw new Error('The workspace credential must have owner-only permissions.')
-  if (!file.isFile() || file.size === 0) throw new Error('The workspace credential is unavailable.')
+  if (!file.isFile()) throw new Error('The workspace credential is not a regular file.')
+  if (file.size === 0) throw new Error(LOST_KEY)
   accessSync(path, constants.R_OK)
   return path
 }

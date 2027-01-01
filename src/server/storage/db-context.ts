@@ -9,6 +9,8 @@
  *    `ROLLBACK`s and rethrows when `fn` (or `COMMIT`) throws. A nested `write()` becomes a
  *    `SAVEPOINT sp_<depth>` that is released on success and rolled back on throw (the outer
  *    transaction survives a caught inner failure).
+ *  - `write(fn, { durable: true })` returns once the commit is on the disk. Every other commit is only in SQLite's log in memory of
+ *    the system (`synchronous = NORMAL`), so a power cut soon after can take it back.
  *  - `afterCommit(fn)` (also on `DbTx`) queues a post-commit hook on the innermost frame. Hooks run in
  *    FIFO order strictly after the outermost `COMMIT` succeeds (committed state is visible to them);
  *    a rolled-back frame or savepoint discards its hooks. Outside a transaction the hook runs
@@ -42,6 +44,12 @@ export interface DbTx extends DbReader {
 
 /** Failure phases reported without hiding committed state or the original error. */
 export type DbContextErrorPhase = 'afterCommit' | 'rollback'
+
+export interface DbWriteOptions {
+  behavior?: DbWriteBehavior
+  busyDeadlineMs?: number
+  durable?: boolean
+}
 
 export interface DbContextOptions {
   /** Runs before the outermost BEGIN (e.g. flush queued writes so ordering is preserved). */
@@ -114,10 +122,26 @@ export class DbContext implements DbTx {
   /**
    * `busyDeadlineMs` bounds the outermost BEGIN and COMMIT busy retries (default: the context's `busyDeadlineMs`;
    * `0` = one attempt for callers that requeue on BUSY themselves). Ignored for nested savepoints.
+   * `durable`: for what somebody is told is saved, or whose old copy goes next. It throws in a nested write, which cannot promise it.
    */
-  write<T>(fn: (tx: DbTx) => T, options: { behavior?: DbWriteBehavior; busyDeadlineMs?: number } = {}): T {
-    if (this.frames.length === 0) this.beforeOuterBegin?.()
-    if (this.frames.length > 0) return this.writeSavepoint(fn)
+  write<T>(fn: (tx: DbTx) => T, options: DbWriteOptions = {}): T {
+    if (this.frames.length > 0) {
+      if (options.durable) throw new Error('Only the outermost transaction can be durable.')
+      return this.writeSavepoint(fn)
+    }
+    this.beforeOuterBegin?.()
+    if (!options.durable) return this.writeOuter(fn, options)
+    // SQLite takes this setting between transactions only.
+    const before = this.client.prepare('PRAGMA synchronous').get() as { synchronous: number }
+    this.client.exec('PRAGMA synchronous = FULL')
+    try {
+      return this.writeOuter(fn, options)
+    } finally {
+      this.client.exec(`PRAGMA synchronous = ${before.synchronous}`)
+    }
+  }
+
+  private writeOuter<T>(fn: (tx: DbTx) => T, options: DbWriteOptions): T {
     const busy = { deadlineMs: options.busyDeadlineMs ?? this.busyDeadlineMs }
     withBusyRetry(() => this.begin(options.behavior ?? 'immediate'), busy)
     const frame: Array<() => void> = []

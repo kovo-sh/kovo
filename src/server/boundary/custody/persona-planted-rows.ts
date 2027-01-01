@@ -9,8 +9,9 @@
  * Persisted in a 0600 `<credential>.planted-rows` sidecar (`v: 2`; a `v: 1` sidecar holds legacy handles only). The reader fails closed on unsafe permissions or a malformed
  * file, and keeps only handles naming one of the persona's CURRENT markers (an edited marker list drops stale rows).
  */
-import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { z } from 'zod'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
 import { isCustodyPlantedRow, personaPlantedRow, type PersonaPlantedRow } from '../../../domain.ts'
 
@@ -78,9 +79,7 @@ export function writePersonaPlantedRowsFile(
   rows: readonly PersonaPlantedRow[],
 ): void {
   if (rows.length === 0) return
-  const path = credentialPath + PERSONA_PLANTED_ROWS_SUFFIX
-  writeFileSync(path, JSON.stringify({ v: 2, rows }), { mode: 0o600, flag: 'wx' })
-  chmodSync(path, 0o600)
+  writeFileDurable(credentialPath + PERSONA_PLANTED_ROWS_SUFFIX, JSON.stringify({ v: 2, rows }))
 }
 
 /** Read the planted-row sidecar (`[]` when absent), keeping only rows naming one of `markers` exactly once. */
