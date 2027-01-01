@@ -14,9 +14,9 @@ import {
   buildEvidenceFactGraph,
   hasReflectionInRequest,
 } from '../src/server/kernel/fact-graph/index.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 /** Does the kernel read `needle` in a request whose JSON body carries `carried`? */
 function kernelReflects(carried: string, needle: string): boolean {
@@ -64,8 +64,10 @@ function exploreRound(): RoundState {
   } as unknown as RoundState
 }
 
+/** Built before a test scripts the draws: a host draws keys of its own. */
+const core = testProveHostCore({ runId: 'run-mint-window' })
+
 function mintPlaintexts(kind: string, n: number, opts?: Record<string, unknown>): string[] {
-  const core = { runId: 'run-mint-window', onCounter: () => {} } as unknown as ProveHostCore
   const state = exploreRound()
   const mint = roundMintApi(core, state, new Set(), 'tenancy_canary') as unknown as (
     k: string,
