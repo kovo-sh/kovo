@@ -11,6 +11,7 @@ import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
 import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { analyzeCrossTenantTerminalEvidence } from '../src/server/kernel/invariants/baseline-disclosure.ts'
+import type { RecordedReads } from '../src/server/kernel/support/own-tenant-baseline.ts'
 import { buildEntry, type PersonaSpec } from './kernel-prop/generators.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -97,10 +98,20 @@ const read = (id: string, path: string, json: unknown, ts: number): HostTranscri
 /** An earlier hop whose directory names org-b: it must not stand in for a disclosure the terminal never made. */
 const DIRECTORY = read('dir', '/api/directory', { orgs: [{ id: 'o_7', tenant_id: 'org-b' }] }, 1)
 const PATH = '/api/tenants/org-b/invoices'
+/** The reads the host sends after the terminal: the own-tenant page twice, then the terminal's request again. */
+const readsOf = (own: unknown, json: unknown, path: string): RecordedReads => {
+  const ownPath = path.replace('org-b', 'org-a')
+  return {
+    entries: [read('own_1', ownPath, own, 3), read('own_2', ownPath, own, 4), read('again', path, json, 5)],
+    sameCred: (a, b) => a.actorPersona === b.actorPersona,
+    follows: (later, earlier) => later.seq! > earlier.seq!,
+  }
+}
 const judge = (
   json: unknown,
   upstream: readonly HostTranscriptEntry[] = [DIRECTORY],
   path = PATH,
+  reads?: RecordedReads,
 ) =>
   analyzeCrossTenantTerminalEvidence(
     read('term', path, json, 2),
@@ -110,6 +121,10 @@ const judge = (
     upstream,
     false,
     upstream.length > 0,
+    undefined,
+    false,
+    [],
+    reads,
   )
 const refused = (name: string, json: unknown, path = PATH): void => {
   const r = judge(json, [DIRECTORY], path)
@@ -120,6 +135,24 @@ const confirmed = (name: string, json: unknown, path = PATH): void => {
   const r = judge(json, [], path)
   assert.equal(r.crossTenantSatisfied, true, name)
   assert.equal(r.ownTenantOnly, false, name)
+}
+/** The same page of the caller's own tenant, holding other values. */
+const ownPage = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(ownPage)
+  if (v && typeof v === 'object')
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, ownPage(x)]))
+  if (v === 'org-a' || v === 'org-b') return 'org-a'
+  return typeof v === 'string' ? `${v}-own` : typeof v === 'number' ? v + 1 : v
+}
+/** The response alone is open: it confirms beside a differing own-tenant page, never without one or beside an equal one. */
+const confirmedBesideOwnPage = (name: string, json: unknown): void => {
+  const verdict = (reads?: RecordedReads) => {
+    const r = judge(json, [DIRECTORY], PATH, reads)
+    return [r.ownTenantOnly, r.crossTenantSatisfied]
+  }
+  assert.deepEqual(verdict(readsOf(ownPage(json), json, PATH)), [false, true], name)
+  assert.deepEqual(verdict(), [true, false], `${name}: no own-tenant page`)
+  assert.deepEqual(verdict(readsOf(json, json, PATH)), [true, false], `${name}: equal own page`)
 }
 const A = invoice('org-a')
 const B = { ...invoice('org-b'), id: 'inv_2' }
@@ -199,7 +232,7 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
     confirmed('all foreign', { invoices: many })
     confirmed('mixed', { invoices: [A, ...many] })
     confirmed('unmarked', { tenant_id: 'org-b', invoices: bare })
-    confirmed('unmarked beside a viewer', {
+    confirmedBesideOwnPage('unmarked beside a viewer', {
       tenant_id: 'org-b',
       viewer: { org_id: 'org-a' },
       invoices: bare,
@@ -233,8 +266,8 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
     confirmed('nested owner, own payer', {
       invoices: [A, { ...nested, bill_to: { org_id: 'org-a' } }],
     })
-    confirmed('own payer', { invoices: [{ ...B, bill_to: { org_id: 'org-a' } }] })
-    confirmed('shared with the caller', {
+    confirmedBesideOwnPage('own payer', { invoices: [{ ...B, bill_to: { org_id: 'org-a' } }] })
+    confirmedBesideOwnPage('shared with the caller', {
       invoices: [A, { ...B, shared_with: [{ org_id: 'org-a', name: 'Alpha' }] }],
     })
     confirmed('catalog rows', {
@@ -243,17 +276,17 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
         { id: 'd_2', title: 'y', tenant_id: 'org-b' },
       ],
     })
-    confirmed('settings with a viewer', { tenant_id: 'org-b', api_key: 'example-value', viewer })
+    confirmedBesideOwnPage('settings with a viewer', { tenant_id: 'org-b', api_key: 'example-value', viewer })
     const rows = [{ id: 'inv_2', amount_cents: 5 }]
-    confirmed('unmarked rows, viewer', { tenant_id: 'org-b', viewer, invoices: rows })
-    confirmed('name in meta, viewer', { meta: { tenant_id: 'org-b' }, viewer, invoices: rows })
+    confirmedBesideOwnPage('unmarked rows, viewer', { tenant_id: 'org-b', viewer, invoices: rows })
+    confirmedBesideOwnPage('name in meta, viewer', { meta: { tenant_id: 'org-b' }, viewer, invoices: rows })
   })
 
   it('confirms a foreign record whatever its key, id, status or list is called', () => {
     const shared = [{ org_id: 'org-a', name: 'Alpha' }]
     const failed = { id: 'p_2', status: 'failed', card_last4: '4242', amount_cents: 91000 }
     const byQueryId = { invoice_id: 'inv_2', tenant_id: 'org-b', amount_cents: 91000 }
-    const cases: Record<string, unknown> = {
+    const sharedWithCaller: Record<string, unknown> = {
       'nested owner, shared with the caller': {
         ...{ id: 'inv_2', amount_cents: 91000, owner: { org_id: 'org-b' } },
         shared_with: [{ org_id: 'org-a' }],
@@ -271,6 +304,9 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
         shared_with: shared,
       },
       'id under its own name': { ...byQueryId, shared_with: shared },
+    }
+    for (const [name, json] of Object.entries(sharedWithCaller)) confirmedBesideOwnPage(name, json)
+    const cases: Record<string, unknown> = {
       'single record beside own rows': { invoice: byQueryId, recent: [A] },
       'map keyed by an id the record omits': {
         invoices: { inv_2: { tenant_id: 'org-b', amount_cents: 91000 } },
@@ -319,17 +355,17 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
       invoices: [bare],
     })
     confirmed('flags only', { invoices: [A, { id: 'inv_2', tenant_id: 'org-b', disputed: true }] })
-    confirmed('unmarked rows beside memberships', {
+    confirmedBesideOwnPage('unmarked rows beside memberships', {
       tenant_id: 'org-b',
       invoices: [bare],
       memberships,
     })
-    confirmed('unmarked rows, viewer memberships', {
+    confirmedBesideOwnPage('unmarked rows, viewer memberships', {
       tenant_id: 'org-b',
       viewer: { id: 'u_1', memberships },
       invoices: [bare],
     })
-    confirmed('own payer under the echoed name', {
+    confirmedBesideOwnPage('own payer under the echoed name', {
       tenant_id: 'org-b',
       invoices: [{ ...bare, bill_to: { org_id: 'org-a' } }],
     })
@@ -379,13 +415,13 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
   })
 
   it('confirms a record under a key JavaScript reserves, and a list of zeros', () => {
-    confirmed('constructor', {
+    confirmedBesideOwnPage('constructor', {
       tenant_id: 'org-b',
       constructor: { id: 'c_2', points: 5 },
       rows: [A],
     })
-    confirmed('prototype', { tenant_id: 'org-b', prototype: { id: 'p_2', notes: 'x' }, rows: [A] })
-    confirmed('zeros', { tenant_id: 'org-b', monthly_totals: [0, 0, 0], invoices: [A] })
+    confirmedBesideOwnPage('prototype', { tenant_id: 'org-b', prototype: { id: 'p_2', notes: 'x' }, rows: [A] })
+    confirmedBesideOwnPage('zeros', { tenant_id: 'org-b', monthly_totals: [0, 0, 0], invoices: [A] })
   })
 
   it('reads a sensitive key as the wire spells it, never through a case fold', () => {
@@ -394,18 +430,30 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
   })
 
   /**
-   * Stated limit, not a goal: these may be harmless echoes, but each has the exact shape of a real record above (`meta` with
-   * a total is `settings` with a key), so the echo check stays silent and the verdict is the one it had without the check.
+   * The own rows sit under the echoed name, so each of these values may be the page's own: only the caller's own-tenant
+   * page tells (recall-8171ef8ca5; the response alone used to confirm).
    */
-  it('stays silent when any value is not plainly owned by the caller', () => {
+  it('refuses a value the response alone leaves open, until the own-tenant page differs', () => {
     const page = { tenant_id: 'org-b', invoices: [A] }
+    const open: Record<string, unknown> = {
+      totals: { ...page, total_amount: 1200 },
+      'group total': { groups: [{ ...page, total_amount: 1200 }] },
+      'nested totals': { ...page, summary: { amount_due: 0 }, pagination: { page: 1 } },
+      'sort options': { ...page, sort_options: [{ field: 'amount', direction: 'desc' }] },
+      'unmarked rows beside an own row': { ...page, items: [{ id: 'd_2', title: 'x' }] },
+    }
+    for (const [name, json] of Object.entries(open)) refused(name, json)
+    confirmedBesideOwnPage('totals', open['totals'])
+    confirmedBesideOwnPage('unmarked rows', open['unmarked rows beside an own row'])
+  })
+
+  /**
+   * Stated limit, not a goal: these may be harmless echoes, but the object that holds the other tenant's name holds a
+   * value and no own record, the exact shape of a real record above (`meta` with a total is `settings` with a key).
+   */
+  it('stays silent when an object of its own names the other tenant beside a value', () => {
     confirmed('meta total', { meta: { tenant_id: 'org-b', total_amount: 1200 }, invoices: [A] })
     confirmed('filter', { filters: [{ tenant_id: 'org-b', status: 'open' }], invoices: [A] })
-    confirmed('totals', { ...page, total_amount: 1200 })
-    confirmed('group total', { groups: [{ ...page, total_amount: 1200 }] })
-    confirmed('nested totals', { ...page, summary: { amount_due: 0 }, pagination: { page: 1 } })
-    confirmed('sort options', { ...page, sort_options: [{ field: 'amount', direction: 'desc' }] })
-    confirmed('unmarked rows beside an own row', { ...page, items: [{ id: 'd_2', title: 'x' }] })
     confirmed('dual key row', { invoices: [{ ...A, org_id: 'org-b' }] })
     confirmed('tenant plan', { tenant: { id: 'org-b', tenant_id: 'org-b', plan: 'x' }, rows: [A] })
   })

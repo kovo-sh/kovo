@@ -16,7 +16,6 @@ import {
   extractTenantMarkers,
   holdsOwnTenantOnlyVeto,
   scanTenantMarkers,
-  TENANT_MARKER_KEYS,
 } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
@@ -28,7 +27,12 @@ import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
 } from '../support/text-export-evidence.ts'
-import { servesOnlyOwnRecords } from '../support/own-records.ts'
+import {
+  NO_RECORDED_READS,
+  ownRecordsReadingOf,
+  servesBeyondOwnBaseline,
+  type RecordedReads,
+} from '../support/own-tenant-baseline.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isAnonEquivalentEntry } from './credential-provenance.ts'
 import { isEntryReadOperation } from '../support/protocol-entry-codec.ts'
@@ -513,6 +517,7 @@ export function analyzeCrossTenantTerminalEvidence(
   tenantAliases?: Readonly<Record<string, string>>,
   hasCleanDeniedTerminalControl = false,
   textExportCorroborationEntries: readonly HostTranscriptEntry[] = [],
+  recordedReads: RecordedReads = NO_RECORDED_READS,
 ): CrossTenantTerminalAnalysis {
   if (!termEx) {
     return {
@@ -586,19 +591,19 @@ export function analyzeCrossTenantTerminalEvidence(
       attackerTenants,
       canon,
     )
-  const reading = readBodyJson(termEx.step)
   const isOwn = (t: string): boolean => attackerTenants.has(canon(t))
+  // recall-8171ef8ca5: beside own records, a tenant name of the path is an echo until the caller's own-tenant reads show
+  // that an open value is not the page's own (no such reads: an echo).
+  const tenantNames = { own: attackerTenants, canon, aliases: tenantAliases }
+  const served = ownRecordsReadingOf(termEx.step, tenantNames)
+  const pathEchoes = new Set(
+    served.kind === 'open' ? [...served.echoed].map(canon).filter(t => pathTokens.has(t)) : [],
+  )
   const echoOnly =
-    reading.kind === 'parsed' &&
-    servesOnlyOwnRecords(reading.value, {
-      isOwn,
-      isTenantKey: k => TENANT_MARKER_KEYS.has(k.toLowerCase()),
-      spellings: t => [
-        t,
-        canon(t),
-        ...Object.keys(tenantAliases ?? {}).filter(a => canon(a) === canon(t)),
-      ],
-    })
+    served.kind === 'own_only' ||
+    (served.kind === 'open' &&
+      pathEchoes.size > 0 &&
+      !servesBeyondOwnBaseline(termEx, served.scalars, recordedReads, pathEchoes, tenantNames))
   const stripPathTokens =
     !foreignPathTextExport &&
     (termEx.step.json === undefined ||
@@ -713,6 +718,8 @@ export interface BaselineDisclosureInput {
   readonly hasCleanDeniedTerminalControl?: boolean
   /** Custody-verified foreign-owner readbacks (dedicated channel, disjoint from hops); absent = none (fail closed). */
   readonly textExportCorroborationEntries?: readonly HostTranscriptEntry[]
+  /** Every recorded exchange with the receipt's credential and order relations; absent = none (fail closed). */
+  readonly recordedReads?: RecordedReads
 }
 
 export interface BaselineDisclosureVerdict extends CrossTenantTerminalAnalysis {
@@ -739,6 +746,7 @@ export function evaluateBaselineDisclosureInvariant(
     input.tenantAliases,
     input.hasCleanDeniedTerminalControl ?? false,
     input.textExportCorroborationEntries ?? [],
+    input.recordedReads,
   )
   return {
     ...analysis,
