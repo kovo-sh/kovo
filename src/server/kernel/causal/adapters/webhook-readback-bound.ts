@@ -3,6 +3,7 @@
  * between the refused control and the probe without the delivery's identifier, and after the probe with it. The host order
  * is `control < baseline < probe < readback`.
  */
+import { headerCI } from '../../../core/http/header-read.ts'
 import { stepRequestBody } from '../../../core/receipts/recorded-request-body.ts'
 import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
@@ -10,6 +11,7 @@ import { leafVisitor, walkJsonBounded } from '../../support/bounded-json-walk.ts
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../support/host-order.ts'
 import { readStepJson } from '../../support/json-leaves.ts'
 import { normalizeExchangeOrigin } from '../../support/origin-and-body-primitives.ts'
+import { requestPlaneParityGap } from '../../support/signed-url-exchange.ts'
 import {
   answeredWhole,
   confirmReadbackEffect,
@@ -39,6 +41,24 @@ function stepSpanBefore(a: ImpactStep, b: ImpactStep): boolean {
     typeof y === 'object' &&
     strictlyBeforeByHostOrder({ span: x }, { span: y }, () => true)
   )
+}
+
+/**
+ * c60-e573a75bad: both reads carried the same recorded request headers, so one tenant's empty list never stands in for
+ * another's. Trace ids and transport fields may differ, except a `Host` that names another virtual host. A read with no
+ * recorded headers matches nothing.
+ */
+function sameHeaders(a: ImpactStep, b: ImpactStep): boolean {
+  const [x, y] = [a, b].map(({ requestHeaders, origin = '' }) =>
+    // The caller already compared origin and target, so only the header plane is left to read.
+    requestHeaders
+      ? { origin, method: 'GET', pathAndQuery: '/', status: null, requestHeaders }
+      : null,
+  )
+  if (!x || !y) return false
+  const hostOf = ({ requestHeaders, origin }: typeof x): string =>
+    (headerCI(requestHeaders, 'host') || URL.parse(origin)?.host || '').trim().toLowerCase()
+  return hostOf(x) === hostOf(y) && requestPlaneParityGap(x, y) === null
 }
 
 /**
@@ -111,6 +131,11 @@ export function webhookReadbackBound(
     (step.method ?? '').toUpperCase() === 'GET' &&
     isHttp2xx(step.status) &&
     normalizeExchangeOrigin(step) === pOrigin
+  /** `other` may be `read` sent again: target, body and actor match. Headers are not compared, so it can only veto. */
+  const mayRepeat = (other: ImpactStep, read: ImpactStep, sent: string): boolean =>
+    sameOriginGet(other) &&
+    sentOf(other) === sent &&
+    (other.actor?.handle ?? null) === (read.actor?.handle ?? null)
   /**
    * c60-08da60764a: the identical readback, done before the probe was sent, served a JSON object / array (R3-05: a
    * non-JSON, empty or scalar 2xx holds no record plane) WITHOUT `id` in its raw text or its canonical JSON re-serialization.
@@ -118,18 +143,14 @@ export function webhookReadbackBound(
    * plane) vetoes the bind, so a stale baseline lacking the id never outvotes a later one that held it.
    * P0 338977a7a1: a JSON-shaped baseline with no single host reading (repeated key, malformed or cut) may serve `id`
    * in any reading, so it vetoes too (fail closed): an unread baseline is never evidence of absence.
-   * c60-d506055caf: every pre-probe read may veto, cited or not, but only a cited one inside the window shows absence.
+   * c60-d506055caf: every pre-probe read may veto, cited or not, but only a cited one inside the window,
+   * sent with the readback's headers (c60-e573a75bad), shows absence.
    */
   const absentBefore = (readback: ImpactStep, sent: string, id: string): boolean => {
     const needles = [id, JSON.stringify(id).slice(1, -1)]
     const baselines = steps
       .filter(
-        ({ step: b }) =>
-          sameOriginGet(b) &&
-          b !== readback &&
-          sentOf(b) === sent &&
-          (b.actor?.handle ?? null) === (readback.actor?.handle ?? null) &&
-          stepSpanBefore(b, probe),
+        ({ step: b }) => b !== readback && mayRepeat(b, readback, sent) && stepSpanBefore(b, probe),
       )
       .map(b => ({ ...b, reading: readStepJson(b.step) }))
     // c60-6de1f3a4fb: an unread baseline (repeated key) may hold the id JSON-escaped (`evt\/...`): never absent
@@ -143,6 +164,7 @@ export function webhookReadbackBound(
         ({ step: b, cited, followsEveryDelivery, reading: r }) =>
           cited &&
           followsEveryDelivery &&
+          sameHeaders(b, readback) &&
           stepSpanBefore(control, b) &&
           r.kind === 'parsed' &&
           typeof r.value === 'object' &&
@@ -164,10 +186,7 @@ export function webhookReadbackBound(
       window: {
         round,
         precedes: stepSpanBefore,
-        mayReread: later =>
-          sameOriginGet(later) &&
-          sentOf(later) === sent &&
-          (later.actor?.handle ?? null) === (read.actor?.handle ?? null),
+        mayReread: later => mayRepeat(later, read, sent),
         readable: later => answeredWhole(later) && readStepJson(later).kind === 'parsed',
         explains: w => {
           const fact = recordedFact(w)
