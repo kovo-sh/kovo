@@ -678,7 +678,7 @@ const outsideWindow = (x: H.ProtocolExchange, open: LifecycleArm, close: Lifecyc
  * operation. Its principal differs by construction and the oracle binds it itself (the actor / anonymous /
  * registered-principal custody checks), so the arm relation is `caller_bound`. Its body relates by `body`:
  * c60-ff122bee44: a denied control of the probe sends the probe's own body (`DENIED_BODY_EQUAL`), for a refusal of
- * another body value says nothing about the probe's. c60-8c7ee98750: a redemption twin keeps only its anchor's keys and
+ * another body value says nothing about the probe's ({@link deniedControlGap}). c60-8c7ee98750: a redemption twin keeps only its anchor's keys and
  * shape (`CALLER_BOUND_SHAPE`), for the oracle binds its client / secret leaves (`requestTextModulo`, `requestCarries`).
  */
 function boundOperation(
@@ -692,6 +692,37 @@ function boundOperation(
   )
     return null
   return operationBindingSuffix(bindEvidence([armOperation(probe, ctrl)])) ?? 'target_mismatch'
+}
+
+/** `credential` as a JSON leaf carries it, then as an urlencoded pair does. */
+const wireSpellings = (credential: string): readonly string[] => [
+  credential,
+  new URLSearchParams([['', credential]]).toString().slice(1),
+]
+
+/**
+ * {@link boundOperation} of a denied redemption control: the probe's own body, apart from the one slot where the probe
+ * carries its `minted` credential in the body (RFC 6750 §2.2), for a denied control holds another one or none. The slot
+ * frees nothing {@link CALLER_BOUND_SHAPE} refuses (a control in another body encoding never binds).
+ */
+function deniedControlGap(
+  ctrl: ProtocolReadArm,
+  probe: ProtocolReadArm,
+  minted: string | null,
+): ReturnType<typeof boundOperation> {
+  const gap = boundOperation(ctrl, probe, DENIED_BODY_EQUAL)
+  if (gap === null || minted === null || boundOperation(ctrl, probe, CALLER_BOUND_SHAPE)) return gap
+  const slotOnly = wireSpellings(minted).some(
+    canary => !boundOperation(ctrl, probe, { kind: 'canary_leaves', canary, replayOf: null }),
+  )
+  return slotOnly ? null : gap
+}
+
+/** `x`'s request with its own `credential` folded, whatever fingerprint the host gave it; `null` = not carried. */
+function textModuloCredential(x: ProtocolReadArm, credential: string): string | null {
+  const bare = { ...x, credentialFingerprint: null }
+  const texts = wireSpellings(credential).map(v => H.requestTextModulo(bare, v))
+  return texts.find(t => t !== null) ?? null
 }
 
 // ===== forced_session_invalidation =====
@@ -1390,8 +1421,9 @@ export function evaluateCredentialRedemption(
   if (!credentialFree(anon)) return fail('anon_control_has_session')
   if (![redeem, wrong, ownRedeem].every(credentialFree)) return fail('redemption_not_anonymous')
   if (H.principal(probe) || H.principal(ownProbe)) return fail('probe_registered_principal')
+  const minted = secretLeaf(planesOf(redeem)?.response, cp)
   for (const c of [base, anon, ownProbe]) {
-    const op = boundOperation(c, probe, DENIED_BODY_EQUAL)
+    const op = deniedControlGap(c, probe, minted)
     if (op) return fail(op)
   }
   const twinOp = boundOperation(wrong, redeem, CALLER_BOUND_SHAPE)
@@ -1451,6 +1483,12 @@ export function evaluateCredentialRedemption(
     return fail('wrong_secret_accepted', ev)
   if (!H.requestCarries(ownProbe, own.credential) || !H.requestCarries(probe, leg.credential))
     return fail('probe_lacks_credential', ev)
+  // A body slot that differs holds each probe's own minted credential and is all that differs between the two.
+  if (boundOperation(ownProbe, probe, DENIED_BODY_EQUAL)) {
+    const ownText = textModuloCredential(ownProbe, own.credential)
+    if (ownText === null || ownText !== textModuloCredential(probe, leg.credential))
+      return fail('target_mismatch', ev)
+  }
   if (!authDeniedOnWire(ownProbe)) return fail('own_credential_reaches_probe', ev)
   const cited = [base, anon, leak, wrong, redeem, ownRedeem, ownProbe, probe]
   const mid = H.windowMutation(input.transcript, cited, ownProbe, probe, cited.some(H.isSpanned))
