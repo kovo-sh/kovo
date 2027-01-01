@@ -174,22 +174,27 @@ export function extractBalanceMap(rec: HRec | undefined, ledgers: unknown[] = []
     if (isPlainRec(sub)) return completeBalanceMap(sub) // BH87: a skipped account makes it no read
     if (Array.isArray(sub)) {
       if (sub.length === 0 || isClippedSnapshot(sub)) return undefined // never sum a row prefix
-      const pairs = new Map<string, number>()
+      // An envelope label covers its rows (the walk above read one unit); else every row or none names its unit.
+      const envelope = Object.keys(obj).some(k => LEDGER_CURRENCY_KEYS.has(k.toLowerCase()))
+      if (!envelope && mixedUnitRows(sub, LEDGER_CURRENCY_KEYS)) return undefined
+      const pairs = new Map<string, number>(),
+        fields = new Set<string>()
       for (const item of sub) {
         const acct = isPlainRec(item) ? ownStringField(item, ACCT_ID_KEYS) : undefined,
           bal = isPlainRec(item) ? uniqueBalance(item, ITEM_BAL_KEYS) : undefined
         if (!acct || FORBIDDEN_KEYS.has(acct) || bal === undefined || pairs.has(acct))
           return undefined
-        pairs.set(acct, bal)
+        pairs.set(acct, bal.value)
+        fields.add(bal.key)
       }
-      return Object.fromEntries(pairs)
+      return fields.size === 1 ? Object.fromEntries(pairs) : undefined // two balance fields: no one unit
     }
   }
   const single = uniqueBalance(json, SINGLE_BAL_KEYS)
   if (single === undefined) return (ledgers.push(json), extractLedgerBalanceMap(json)) // BH87: a ledger read
   const rawAcct = findBfsField(json, SINGLE_ACCT_ID_KEYS, acctKeyOf, false)
   if (rawAcct === null) return undefined // n6: an id no key can name never reads as the placeholder account
-  return { [rawAcct && !FORBIDDEN_KEYS.has(rawAcct) ? rawAcct : 'default']: single }
+  return { [rawAcct && !FORBIDDEN_KEYS.has(rawAcct) ? rawAcct : 'default']: single.value }
 }
 /**
  * n6 (BH87): an account id as its balance-map key: a trimmed string, or a safe integer as `String(v)` (the key a transfer
@@ -1595,7 +1600,8 @@ export function extractLedgerBalanceMap(json: unknown): Record<string, number> |
   if (items.length === 0) return undefined
   if (isClippedSnapshot(items) || mixedUnitRows(items, LEDGER_CURRENCY_KEYS)) return undefined // BH87: one unit
   if (isLedgerPage(json, items)) return undefined // BH92: a page of the history sums no balance
-  const totals = new Map<string, number>()
+  const totals = new Map<string, number>(),
+    inCents = new Set<boolean>()
   for (const item of items) {
     if (!isPlainRec(item)) return undefined // BH87: an unread row makes the ledger no read
     let amt: number | undefined,
@@ -1606,6 +1612,7 @@ export function extractLedgerBalanceMap(json: unknown): Record<string, number> |
         sv = typeof ev === 'string' ? ev.trim() : ''
       if (LEDGER_AMOUNT_KEYS.has(lk)) {
         if (typeof ev !== 'number' || !Number.isFinite(ev)) return undefined
+        if (amt === undefined) inCents.add(isCents(lk))
         amt ??= ev
       } else if (!dir && LEDGER_DIR_KEYS.has(lk) && sv) dir = sv
       else if (LEDGER_GROUP_KEYS.has(lk)) {
@@ -1625,6 +1632,7 @@ export function extractLedgerBalanceMap(json: unknown): Record<string, number> |
       (totals.get(key) ?? 0) + (dir && LEDGER_DEBIT_RE.test(dir) && amt > 0 ? -amt : amt),
     )
   }
+  if (inCents.size > 1) return undefined // `amount` rows beside `amount_cents` rows: no one unit
   return totals.size > 0 && !(totals.has('default') && totals.size > 1) // BH87: the placeholder never names an account
     ? Object.assign(Object.create(null) as Record<string, number>, Object.fromEntries(totals))
     : undefined

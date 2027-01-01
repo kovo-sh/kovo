@@ -730,11 +730,15 @@ export const isClippedSnapshot = (rows: readonly unknown[]): boolean =>
  * read once at its first present key in priority order, is the value: a null or string there never falls through to a
  * later key (another field, maybe another unit, than the other snapshot reads). Two balance-bearing nodes (sibling
  * wallets, pockets, a row list beside a total), an unreadable hit, a node past the registered depth or a walk past the registered
- * node ceiling name no single balance (fails closed).
+ * node ceiling name no single balance (fails closed). The field it was read from comes with it: two fields may hold two
+ * units (`balance`, `balance_cents`).
  */
-export function uniqueBalance(root: unknown, keys: readonly string[]): number | undefined {
+export function uniqueBalance(
+  root: unknown,
+  keys: readonly string[],
+): { readonly key: string; readonly value: number } | undefined {
   const keySet: ReadonlySet<string> = new Set(keys),
-    hits: Array<number | undefined> = [],
+    hits: Array<ReturnType<typeof uniqueBalance>> = [],
     queue: Array<{ node: unknown; depth: number }> = [{ node: root, depth: 0 }]
   for (let seen = 0; queue.length > 0 && hits.length < 2; seen += 1) {
     const { node, depth } = queue.shift()!
@@ -748,7 +752,11 @@ export function uniqueBalance(root: unknown, keys: readonly string[]): number | 
     if (es.some(([k]) => keySet.has(k.toLowerCase()))) {
       const key = keys.find(k => es.some(([ek]) => ek.toLowerCase() === k)),
         vs = es.filter(([ek]) => ek.toLowerCase() === key).map(([, v]) => v)
-      hits.push(vs.length === 1 && Number.isFinite(vs[0]) ? (vs[0] as number) : undefined)
+      hits.push(
+        key !== undefined && vs.length === 1 && Number.isFinite(vs[0])
+          ? { key, value: vs[0] as number }
+          : undefined,
+      )
     }
     for (const [k, v] of es)
       if (!keySet.has(k.toLowerCase()) && v && typeof v === 'object')
@@ -851,23 +859,30 @@ export function ownStringField(
         return v === v.trim() ? v : undefined
   return undefined
 }
+const isObjectNode = (v: unknown): v is object => v !== null && typeof v === 'object'
 /**
  * Balance rows naming more than one unit, or a unit that is not a string, sum no single quantity. Every currency key
- * in each row's subtree counts, within the registered walk ceiling (past it: fails closed).
+ * in each row's subtree counts, within the registered walk ceiling (past it: fails closed). Where only some rows name a
+ * unit, the others may hold another one.
  */
 export function mixedUnitRows(rows: readonly unknown[], keys: ReadonlySet<string>): boolean {
   const units = new Set<string>(),
-    queue: unknown[] = rows.filter(r => r && typeof r === 'object')
+    labelled = new Set<unknown>(),
+    queue = rows.filter(isObjectNode).map(node => ({ node, row: node }))
+  const rowCount = queue.length
   for (let i = 0; i < queue.length; i += 1) {
     if (i > KERNEL_JSON_WALK_MAX_NODES) return true
-    for (const [k, v] of Object.entries(queue[i] as object)) {
+    const { node, row } = queue[i]!
+    for (const [k, v] of Object.entries(node)) {
       if (!keys.has(k.toLowerCase())) {
-        if (v && typeof v === 'object') queue.push(v) // object nodes only count toward the ceiling
-      } else if (typeof v === 'string') units.add(v.trim().toLowerCase())
-      else return true
+        if (isObjectNode(v)) queue.push({ node: v, row }) // object nodes only count toward the ceiling
+      } else if (typeof v === 'string') {
+        units.add(v.trim().toLowerCase())
+        labelled.add(row)
+      } else return true
     }
   }
-  return units.size > 1
+  return units.size > 1 || (labelled.size > 0 && labelled.size < rowCount)
 }
 /** The rows a ledger read lists: the body when it is an array, else its first own array under `keys`. */
 export const ledgerRows = (json: unknown, keys: readonly string[]): readonly unknown[] =>
