@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   computeFindingFingerprint,
   normalizeEndpointTemplate,
@@ -11,7 +11,7 @@ import {
   withOperationSuffix,
 } from '../protocol/operation-key.ts'
 import { decodeRows, sqlNullable, sqlText, type RowCodec } from './repos/decode-row.ts'
-import { isOnDisk, readArtifactFileOnDisk, tenantBlobFile } from './store-session-files.ts'
+import { artifactShardFile, readBlobFile, tenantBlobFile } from './store-session-files.ts'
 import type { MigrationContext, MigrationStep } from './store-session.ts'
 
 const isLowercaseWord = (v: string): boolean => [...v].every(ch => ch >= 'a' && ch <= 'z')
@@ -82,8 +82,8 @@ function formerTemplateOf(template: string): string {
 }
 
 /**
- * Stored request body of one exchange, or `undefined` when it had none or its blob is gone. One that cannot be read is
- * named and must not block the store open: without it the finding keeps its key, and the next open tries again.
+ * Stored request body of one exchange, or `undefined` when it had none or its blob is gone or damaged. One that cannot be
+ * read is named and must not block the store open: without it the finding keeps its key, and the next open tries again.
  */
 function requestBodyOf(
   directory: string,
@@ -92,10 +92,17 @@ function requestBodyOf(
 ): string | undefined {
   const blobId = parseBlobRef(row.bodyId)
   if (blobId === null) return undefined
-  const partitioned = tenantBlobFile(directory, row.tenantId, blobId)
+  const places = [
+    tenantBlobFile(directory, row.tenantId, blobId),
+    artifactShardFile(directory, runId, blobId, 'blobs'),
+    join(directory, 'artifacts', `${blobId}.txt`),
+  ]
   try {
-    if (isOnDisk(partitioned)) return readFileSync(partitioned, 'utf8')
-    return readArtifactFileOnDisk(directory, runId, blobId, 'blobs') ?? undefined
+    for (const place of places) {
+      const bytes = readBlobFile(place, blobId)
+      if (bytes !== null) return bytes.toString('utf8')
+    }
+    return undefined
   } catch (error) {
     if (error instanceof TypeError) throw error
     const { code } = error as NodeJS.ErrnoException

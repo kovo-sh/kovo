@@ -34,6 +34,7 @@ import {
   MAIN_PART_STOPPED_AT_BUDGET_EVENT,
   PRICE_LOOKUP_FAILED_EVENT,
 } from '../../core/ports/llm-spend.ts'
+import { STORED_ANSWERS_LOST_EVENT } from './lost-answers.ts'
 import { restrictAccessVerification } from './runs-access-verification.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import type { RunsRepository } from './runs.ts'
@@ -426,6 +427,7 @@ export function recordedGapsOf(session: RunsFacadeHost['session'], runId: string
           MAIN_PART_STOPPED_AT_BUDGET_EVENT,
           MAIN_PART_ENDED_EARLY_EVENT,
           JUDGING_SHORT_OF_MONEY_EVENT,
+          STORED_ANSWERS_LOST_EVENT,
         ]),
       ),
     )
