@@ -30,6 +30,7 @@ const EGRESS_DENY_CODES: Readonly<Record<EgressDenyCode, true>> = Object.freeze(
   host_denied: true,
   scope_denied: true,
   dns_empty: true,
+  dns_failed: true,
   metadata_blocked: true,
   private_ip_blocked: true,
   public_ip_blocked: true,

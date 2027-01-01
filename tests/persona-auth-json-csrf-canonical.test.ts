@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { ok } from '../src/server/core/fx/result.ts'
 import { jsonLoginStrategy } from '../src/server/boundary/auth/persona-auth-json.ts'
 import type {
   PersonaAuthStrategyDeps,
@@ -69,7 +70,7 @@ function deps(prefetch: Prefetch, capture: LoginCapture): PersonaAuthStrategyDep
       })
     },
     finishSession: (_sessionPath, session) => session,
-    browserHostSafety: async () => ({ safe: true, addresses: [] }),
+    browserHostSafety: async () => ok({ safe: true, addresses: [] }),
     createFormLoopbackProxy: async () => {
       throw new Error('proxy not used')
     },
