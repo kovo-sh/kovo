@@ -64,15 +64,16 @@ function baseFinding(overrides: Partial<Finding> = {}): Finding {
 // A2. local-lab gating + live --internal lab isolation (Invariant #7)
 // ============================================================================
 
-test('A2 local-lab origin gating: public projects never relax; lab origins need local-lab + KOVO_ALLOW_LOCAL_LAB=1', async () => {
+test('A2 local-lab origin gating: public projects never relax; lab origins need a local-lab project', async () => {
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
     for (const bad of ['http://127.0.0.1:8080', 'https://example.com:8443', 'https://10.0.0.5', 'http://example.com']) {
       assert.equal(publicAssetOrigin.safeParse(bad).success, false, `public must reject ${bad}`)
-      assert.equal(scopedAssetOrigin.safeParse(bad).success, false, `scoped must reject ${bad} without env`)
     }
-    assert.equal(labAssetOrigin.safeParse('http://127.0.0.1:8080').success, false)
-    assert.equal(assetOriginForEnvironment('local-lab').safeParse('http://127.0.0.1:8080').success, false)
-    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
+    for (const bad of ['https://example.com:8443', 'https://10.0.0.5', 'http://example.com'])
+      assert.equal(scopedAssetOrigin.safeParse(bad).success, false, `scoped must reject ${bad}`)
+    assert.equal(scopedAssetOrigin.parse('http://127.0.0.1:8080'), 'http://127.0.0.1:8080')
+    assert.equal(assetOriginForEnvironment('local-lab').parse('http://127.0.0.1:8080'), 'http://127.0.0.1:8080')
+    assert.doesNotThrow(() => assertLocalLabAllowed('local-lab'))
     assert.equal(publicAssetOrigin.parse('example.com'), 'https://example.com')
   })
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => {
@@ -149,9 +150,7 @@ test('M5-1 compose & service sanitizer rejects unsafe directives, >6 services, a
     }
   })
 
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
-    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
-  })
+  assert.throws(() => assertLocalLabAllowed('public'), /forbidden/)
 })
 
 // ============================================================================
@@ -331,10 +330,13 @@ test('A6 CLI: exit codes 0/1/2, --help, flag validation, local-lab gate, 0600 pe
   assert.equal((await run(['scan', '--bogus-flag'])).code, 1)
   assert.equal((await run(['scan', '--tier', '7', '--origin', 'example.com'])).code, 1)
   assert.equal((await run(['scan'])).code, 1, 'no target is a usage error')
-  const labBlocked = await run(['scan', '--local-lab', '--origin', 'http://127.0.0.1:8080'], { KOVO_ALLOW_LOCAL_LAB: undefined })
-  assert.equal(labBlocked.code, 1)
-  assert.match(labBlocked.stderr, /KOVO_ALLOW_LOCAL_LAB/)
-  assert.equal((await run(['scan', '--origin', 'http://127.0.0.1:8080'], { KOVO_ALLOW_LOCAL_LAB: undefined })).code, 1, 'public scans reject lab origins')
+  // Only a lab on this computer is a target, with or without the deprecated flag.
+  for (const args of [['--local-lab', '--origin', 'https://example.com'], ['--origin', 'http://192.168.1.20:8080']]) {
+    const refused = await run(['scan', ...args], { KOVO_ALLOW_LOCAL_LAB: undefined })
+    assert.equal(refused.code, 1)
+    assert.match(refused.stderr, /Enter an allowed local-lab HTTP\/HTTPS origin/)
+    assert.equal(/--local-lab is deprecated/.test(refused.stderr), args[0] === '--local-lab')
+  }
 
   const dir = mkdtempSync(join(tmpdir(), 'kovo-v3-cli-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -342,8 +344,9 @@ test('A6 CLI: exit codes 0/1/2, --help, flag validation, local-lab gate, 0600 pe
   writeFileSync(loose, JSON.stringify({ secret: 'cli-persona-secret-9911', authKind: 'bearer' }))
   chmodSync(loose, 0o644)
   assert.throws(() => loadPersonaFile(`tenant_a:${loose}`, ['https://staging.example.com']), /0600/)
-  const looseRun = await run(['scan', '--origin', 'staging.example.com', '--persona', `tenant_a:${loose}`, '--output-dir', join(dir, 'out')])
+  const looseRun = await run(['scan', '--origin', 'http://127.0.0.1:8080', '--persona', `tenant_a:${loose}`, '--output-dir', join(dir, 'out')])
   assert.equal(looseRun.code, 1)
+  assert.match(looseRun.stderr, /0600/)
   assert.ok(!looseRun.stderr.includes('cli-persona-secret-9911') && !looseRun.stdout.includes('cli-persona-secret-9911'))
   chmodSync(loose, 0o600)
   assert.equal(loadPersonaFile(`tenant_a:${loose}`, ['https://staging.example.com']).originAllowlist[0], 'https://staging.example.com')

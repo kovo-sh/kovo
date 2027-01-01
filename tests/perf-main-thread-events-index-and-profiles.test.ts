@@ -24,6 +24,7 @@ import {
 import { modelProfiles } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
@@ -48,8 +49,8 @@ function openStore(t: TestContext, dir: string): Store {
 
 function createRun(storage: Store): string {
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Reads', seeds: ['https://fixture.test'] },
-    environment: 'public',
+    ...{ requestId: randomUUID(), name: 'Reads', seeds: ['http://127.0.0.1:9'] },
+    environment: 'local-lab',
   })
   return storage.createRun({
     ...{ requestId: randomUUID(), projectId, goal: 'g', sourceMode: 'public', capabilityTier: 1 },
@@ -143,7 +144,9 @@ test('a database of form 17 gains the index in the numbered step, with its event
 
 /** An execution over one live run, whose `wake()` returns the profiles that wake gave the run. */
 function wakeFixture(t: TestContext, storage: Store) {
-  placeRun(storage, createRun(storage), { phase: 'investigation', status: 'running' })
+  const runId = createRun(storage)
+  mountSourceRepo(storage.directory, storage.run(runId).projectId)
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   let given: readonly ResolvedModelProfile[] | null = null
   class RecordingExecution extends Execution {
     override startThreatModel(...[, profiles]: Parameters<Execution['startThreatModel']>): void {
