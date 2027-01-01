@@ -54,7 +54,7 @@ Dispatch per the Pool column below ([`reference.md` §2](reference.md#2-batch-ma
 
 - **False-negative rows** (Lens A `delta`): every delta also reports the recall it may lose: class `over-veto` (a new or tightened veto or reject path rejects a realistic true positive) or `recall-drop` (a silent fail-closed drop, a narrowed matcher, or a dropped header, signal or param), each with its TP twin and clean twin ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)); every such row goes to Step 3c.
 - **Kernel files (`scripts/kernel-manifest.json`, plus all of `src/server/kernel/` and `src/server/proof-kernel/`): changed code and real cases only.** Only Lens A reports on them; the subsystem, hotspot and sibling-sweep lenses leave them out, because live runs and the fuzzers cover unchanged kernel code. File a kernel `over-veto` or `recall-drop` row only with a recorded live-app or benchmark miss (cite the run) or a regression (it confirmed before the audited change and does not now). File a kernel false positive only with a test that fails today ([New kernel rules need a real miss](../../../AGENTS.md#engineering-defaults)).
-- **`golden-arch` lens** (in `LENSES`): audits the 9 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; the gate attaches `adtDebtHotspots` (the worst raw-string and loose-type clusters outside kernel files; may be empty) as its starting points; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
+- **`golden-arch` lens** (in `LENSES`): audits the 9 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; the gate attaches `adtDebtHotspots` (the worst raw-string and loose-type clusters outside kernel files; may be empty, and `adtDebtUnavailable` means the scan gave no answer, not zero debt) as its starting points; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
 
 ```bash
 node scripts/synth-llm.ts soak --seeds 25 --policy chaos-fuzzer --out "$SCRATCH/soak-chaos.json"
@@ -98,7 +98,7 @@ Every `over-veto` or `recall-drop` row gets a TP-twin proof; only a `CONFIRMED` 
    - Human-only items ([#2–#3](../room-manager/rules/human-only-decisions.md)): record `open`, one card per that rule (no `recommended`; `Lean:` + per-option `lean=`).
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** hand off to `@meta-agent-docs-skills` ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
    - Overlapping lease, ambiguous, or design-level → keep `open` and report in Step 5.
-   - Push C60-held or deferred P1s with `coord-backlog.mts add --urgency pull` instead of pinging `@coordinator` each cycle.
+   - Queue deferred P1s with `coord-backlog.mts add` ([command and start rules](../room-manager/rules/cross-room-handoffs.md)) instead of pinging `@coordinator` each cycle. A `p1` `pull` row starts by itself, so file a C60-held one as `p2` and name the hold in `--summary`.
 3. **Close:** run `bug-hunt-gate.mjs --mark-audited <headSha> --summary …` using Step 1's `headSha` only after every lens succeeds.
 
 ## Step 5 — Quiet-on-green reporting

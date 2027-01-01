@@ -22,6 +22,7 @@ import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { extractWireLeafSet, MAX_WIRE_BODY_CHARS, MAX_WIRE_LEAVES } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { decodePartLenient } from '../support/decoded-request-plane.ts'
 import { asJson, readBodyJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   hasOwnTenantTextBaselineDifferential,
@@ -335,11 +336,7 @@ function collectRequestTokensBySource(entry: HostTranscriptEntry): {
     for (const seg of (q < 0 ? pq : pq.slice(0, q)).split('/')) {
       if (!seg) continue
       add(pathTokens, seg)
-      try {
-        add(pathTokens, decodeURIComponent(seg))
-      } catch {
-        /* ignore */
-      }
+      add(pathTokens, decodePartLenient(seg, 'literal'))
       if (seg.includes(';')) readParams(seg.slice(seg.indexOf(';') + 1).replaceAll(';', '&'))
     }
     const fragmentCut = queryPart.split('#', 1)[0]!

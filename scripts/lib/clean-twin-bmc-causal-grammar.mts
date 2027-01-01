@@ -211,7 +211,7 @@ const LANES = {
     outsider: axis(['403', '404', '200', '401', '302', 'edge_403', 'same_tenant', 'stale'], 4),
     anon: axis(['401', '403', '302', '404', '200'], 5),
     tenancy: axis(['non_platform', 'platform', 'self_created'], 3),
-    low: axis(['denied', 'served'], 2),
+    low: axis(['served', 'denied'], 2),
     exposure: axis(['minted', 'absent', 'truncated', 'pre_exposed'], 4),
     grant: grantAxis(['pre_create', 'pre_baseline', 'pre_probe', 'post'], null),
     array: axis(ARRAYS, 4),

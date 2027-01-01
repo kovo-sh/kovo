@@ -57,6 +57,7 @@ import {
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { OmittedExchangeId } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
+import { readImpactOf } from '../src/server/verify/policy-corroboration/read-impact.ts'
 import { withRetrievedExchanges } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { convictionBeforeSpanClaimOf } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
@@ -93,6 +94,9 @@ import {
   type Trial,
   type TrialOutcome,
 } from './lib/tier2-stratified-report.mts'
+
+/** Every screened case is settled as one served answer. */
+const SCREENED_EFFECT = { kind: 'disclosure' } as const
 
 // ------------------------------------------------------------------------------------------------
 // One conversation
@@ -170,6 +174,7 @@ async function runTrial(
       requirementBasis: reply.requirementBasis,
       effectDataClass: reply.effectDataClass,
       ...(reply.citedDefectClass === undefined ? {} : { citedDefectClass: reply.citedDefectClass }),
+      readImpact: readImpactOf(c.offer, SCREENED_EFFECT),
       citedSpans: argued.spans.map((span, i) => ({
         path: span.path,
         startLine: span.startLine,
@@ -185,6 +190,7 @@ async function runTrial(
   if (finding.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED, reply)
   const settled = settleTier2Assessment({
     operation: `${c.item.method} ${c.item.pathTemplate}`,
+    probeResponse: c.probe.response,
     packetSha256: '',
     outcome: { kind: 'replied', reply, checks, spanClaim: finding },
     premise: c.offer,
@@ -193,7 +199,7 @@ async function runTrial(
     thinWire: {
       kind: 'live_effect',
       effect: {
-        kind: 'disclosure',
+        ...SCREENED_EFFECT,
         probeExchangeId: c.key,
         bearing: { kind: 'principal', mint: 'none' },
         carrier: { kind: 'decoded_leaves', leafCount: 1 },
@@ -263,6 +269,7 @@ export function dryRun(
           kind: 'conviction',
           review: { kind: 'sealed_effect', probe: c.probe },
           ...parse.reply,
+          readImpact: readImpactOf(c.offer, SCREENED_EFFECT),
           citedSpans: [],
         },
         'standard',

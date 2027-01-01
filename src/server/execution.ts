@@ -112,6 +112,7 @@ import {
   permitted,
   projectReposMount,
   readReposMount,
+  requireRunIntake,
 } from './orchestration/execution-grants.ts'
 import { drainPendingOob, driveVerification, scheduleFinalReport } from './orchestration/execution-scheduling.ts'
 import { wakeExecution } from './orchestration/execution-wake.ts'
@@ -586,6 +587,7 @@ export class Execution {
         await requireOwnAddresses(this, run.id, signal)
         await recordLostAnswers(this.storage.session, run.id) // what a power cut took is known before anything reads the record
         await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
+        requireRunIntake(this.storage, this.storage.run(run.id)) // the sync above can change the checkout
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
         const concurrency = {
           approvedHosts: () => approvedOriginsSet(run).size,

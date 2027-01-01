@@ -30,6 +30,7 @@ import {
   spanClaimProbeOf,
   type SpanClaimProbe,
 } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { writtenRecordOwnerOf } from '../../src/server/verify/policy-corroboration/own-record-defect.ts'
 import {
   exchangeCountsOf,
   type VerdictOffer,
@@ -226,6 +227,7 @@ function screenCasesOf(
       offer: {
         labels: [a!, b!, c!],
         ...exchangeCountsOf(doc),
+        writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
         operation: { kind: 'decoded', effect: isWrite ? 'write' : 'read' },
         effectPlane: 'state',
         acquittalObligation: 'operation_grant',

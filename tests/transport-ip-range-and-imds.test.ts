@@ -16,14 +16,14 @@ import { httpProxyTunnel, socks5Tunnel } from '../src/server/boundary/egress/wir
 import { classifyTargetClass } from '../src/server/target-load-policy.ts'
 
 // host | auto-approval | redirect containment | canary address class | target class (allowLocalLab)
-// Byte-identical to the pre-migration table except `fd00:ec2::254` (AWS IPv6 IMDS): redirect `true` -> `false`.
+// A private-LAN (RFC1918) address is never a lab: it may be a company's own staging or production server.
 const TRUTH_TABLE = `
 localhost	true	true	true	loopback
 127.0.0.1	true	true	true	loopback
-10.1.2.3	true	true	true	local_lab
-172.16.0.1	true	true	true	local_lab
+10.1.2.3	false	false	true	external
+172.16.0.1	false	false	true	external
 172.32.0.1	false	false	false	external
-192.168.1.1	true	true	true	local_lab
+192.168.1.1	false	false	true	external
 web.shop-0123abcd.localhost	true	true	null	local_lab
 evil.localhost	false	true	null	external
 169.254.169.254	false	false	true	external
