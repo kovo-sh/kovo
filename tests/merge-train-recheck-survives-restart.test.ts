@@ -9,7 +9,7 @@
  *   - the recheck runs in a systemd scope when the host has one, and as a plain child when not.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import {
   chmodSync,
@@ -28,6 +28,7 @@ import { ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
 import { recheckPendingHold } from '../scripts/lib/merge-train-batch-size.mts'
 import { createPostLandingRecheck } from '../scripts/lib/merge-train-standing-consumer.mts'
 import type { ScopeProbe } from '../scripts/lib/post-merge-review-spawn.mts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const CONSUMER = new URL('../scripts/lib/merge-train-standing-consumer.mts', import.meta.url).href
 const store = await import(
@@ -133,14 +134,11 @@ function rig(t: TestContext) {
         `const file = ${JSON.stringify(file)}\n` +
         `const r = createPostLandingRecheck({ repo: ${JSON.stringify(repo)}, base: 'main', file, log: () => {} })\n` +
         `${calls}\nsetInterval(() => {}, 1000)\n`
-      const daemon = spawn(process.execPath, ['--input-type=module', '-e', code], {
-        detached: true,
-        stdio: ['ignore', 'ignore', 'inherit'],
-      })
-      t.after(() => daemon.kill('SIGKILL'))
-      const exited = once(daemon, 'exit')
-      await until(ready, () => `the recheck never got to its hold (exit=${daemon.exitCode})`, t)
-      process.kill(-daemon.pid!, 'SIGKILL')
+      const argv = ['--input-type=module', '-e', code]
+      const { child, output } = startForTest(t, process.execPath, argv, { cwd: repo, env: process.env })
+      const exited = once(child, 'exit')
+      await until(ready, () => `the recheck never got to its hold:\n${output()}`, t)
+      process.kill(-child.pid!, 'SIGKILL')
       await exited
       assert.ok(existsSync(record(pass)), 'the running pass is on record')
       const { pid } = JSON.parse(readFileSync(record(pass), 'utf8')) as { pid: number }
