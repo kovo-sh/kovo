@@ -36,7 +36,7 @@ Selection kinds (each has exactly one inspector; kinds are unique across views):
 | `finding`  | finding id                                                                                                       | `FindingInspector` (`views/findings-inspector.tsx`) |
 | `worker`   | assignment id                                                                                                    | `WorkerInspector` (`views/workflow-inspector.tsx`)  |
 | `stack`    | stack group id (collapsed sibling workers in the graph)                                                          | `StackInspector`                                    |
-| `steps`    | `queued` (the open-follow-ups node: sent, but not yet answered by the model)                                       | `StepsInspector`                                    |
+| `steps`    | `queued` (the open-follow-ups node: sent, but not yet answered by the model)                                     | `StepsInspector`                                    |
 | `step`     | chain step id (a follow-up of the operator)                                                                      | `StepInspector`                                     |
 | `cell`     | `<origin>\|<category>` (surface matrix cell)                                                                     | `CellInspector` (`views/surface.tsx`)               |
 | `host`     | origin                                                                                                           | `HostInspector` (`views/surface.tsx`)               |
