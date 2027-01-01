@@ -17,9 +17,6 @@
  *  - header repetition seals: a case-folded repeated request header on the probe or the control is ambiguous (a
  *    first-wins server may read the other copy), so no carrier is derived from it.
  *  - the genuine baseline (CC0405-D3, required): a read cites it inside its effect, a write beside it;
- *  - companion cookies (CC0405-D3) beside the token, only when the invalid-credential control sends the identical ones
- *    (the kernel judges the ablation). The live broker sends no script-set `Cookie` and the arm custody refuses a jar
- *    one, so a host that ever opens either path must first refuse a cookie any earlier round of the run was issued;
  *  - the baseline persona's registered canary (CC0405-D3) where a JSON leaf behind a denied anonymous control cannot
  *    witness the read: an HTML page, or an optional-auth route that serves guests a `200`.
  * Every producer miss is an explicit `unarmed` reason (the round is refused, never confirmed); only the kernel settles.
@@ -29,15 +26,10 @@
  */
 import { createHash } from 'node:crypto'
 import type { NonShapingHeaderName } from '../../boundary/transport/broker-wire-custody.ts'
-import {
-  type CarrierPlane,
-  carrierPlaneOf,
-  sameCompanions,
-} from '../../kernel/causal/adapters/jwt-forgery-gate.ts'
 import type { CausalProofFacadeResult, JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import { readBodyJson } from '../../kernel/support/json-leaves.ts'
+import { isHighEntropyTenancyCanary } from '../../kernel/support/value-provenance.ts'
 import {
-  type HeaderJwtCarrier,
   jwsIn,
   readRequestSlot,
   requestSlotJws,
@@ -164,41 +156,11 @@ function slotToken(probe: RecordedRoundExchange, jwsSha256: string | null): Carr
     : 'carrier_ambiguous'
 }
 
-const credentialPlaneOf = (ex: RecordedRoundExchange, c: HeaderJwtCarrier): CarrierPlane | null => {
-  const wanted = new Set(['cookie', c.kind === 'custom_header' ? c.name : 'authorization'])
-  return carrierPlaneOf(
-    c,
-    Object.entries(ex.requestHeaders).filter(([k]) => wanted.has(k.trim().toLowerCase())),
-  )
-}
-
-/**
- * CC0405-D3: the attested JWS of a header carrier beside companion cookies the invalid-credential control repeats
- * (`null`: no such plane). Which cookies may ride along is the kernel's judgement (`companionsAblated`).
- */
-function tokenBesideCompanions(
-  { probe, invalidControl }: JwtCausalArms,
-  { probeJwsSha256, probeJwsHeader }: JwtCausalCustody,
-): Carried | null {
-  const pairs = headerCI(probe.requestHeaders, 'cookie').split(';')
-  const holder = pairs.find(p => sha256Hex(p.slice(p.indexOf('=') + 1).trim()) === probeJwsSha256)
-  const carrier: HeaderJwtCarrier =
-    holder !== undefined
-      ? { kind: 'cookie', name: holder.slice(0, holder.indexOf('=')).trim() }
-      : probeJwsHeader === null || probeJwsHeader === 'authorization'
-        ? { kind: 'authorization_bearer' }
-        : { kind: 'custom_header', name: probeJwsHeader }
-  const [q, c] = [probe, invalidControl].map(ex => credentialPlaneOf(ex, carrier))
-  if (!q || !c || q.companions.length === 0 || !sameCompanions(q, c)) return null
-  return sha256Hex(q.token) === probeJwsSha256 ? { carrier, token: q.token } : null
-}
-
 /** The probe's single representable carrier atom and the token it carries, else the named miss. */
-function carriedToken(arms: JwtCausalArms, custody: JwtCausalCustody): Carried | CarrierMiss {
-  const { probe } = arms
-  const jwsSha256 = custody.probeJwsSha256
-  const beside = tokenBesideCompanions(arms, custody)
-  if (beside !== null) return beside
+function carriedToken(
+  probe: RecordedRoundExchange,
+  jwsSha256: string | null,
+): Carried | CarrierMiss {
   const headers = Object.entries(probe.requestHeaders).map(
     ([k, v]) => [k.trim().toLowerCase(), v.trim()] as const,
   )
@@ -228,7 +190,7 @@ function carriedToken(arms: JwtCausalArms, custody: JwtCausalCustody): Carried |
 }
 
 /**
- * CC0405-D3: the baseline persona's registered canary both it and the probe were served, when the plain leaf read cannot
+ * CC0405-D3: the baseline persona's prefixed canary (the only layout the kernel credits) both it and the probe were served, when the plain leaf read cannot
  * settle: the anonymous control was served a `200`, or neither document is JSON (`null`: no such canary, or no need).
  */
 function witnessCanary(
@@ -239,7 +201,10 @@ function witnessCanary(
     readBodyJson({ body: ex.responseBody }).kind === 'parsed'
   if (unauthControl.status !== 200 && (isJson(baseline) || isJson(probe))) return null
   const served = canaries.filter(
-    c => baseline.responseBody.includes(c) && probe.responseBody.includes(c),
+    c =>
+      isHighEntropyTenancyCanary(c) &&
+      baseline.responseBody.includes(c) &&
+      probe.responseBody.includes(c),
   )
   return served.find(c => !unauthControl.responseBody.includes(c)) ?? served[0] ?? null
 }
@@ -286,7 +251,7 @@ export function buildJwtOauthBypassCausalRequest(
   if (effect.kind !== 'armed') return effect
   if (named.size !== Object.keys(arms).length) return unarmed('role_arms_not_distinct')
   if (carriesSecondJws(probe)) return unarmed('second_jws_in_request')
-  const carried = carriedToken(arms, custody)
+  const carried = carriedToken(probe, custody.probeJwsSha256)
   if (typeof carried === 'string') return unarmed(carried)
   if (custody.probeJwsSha256 === null || sha256Hex(carried.token) !== custody.probeJwsSha256)
     return unarmed('probe_token_not_attested_jws')

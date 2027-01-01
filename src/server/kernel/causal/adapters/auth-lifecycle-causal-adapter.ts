@@ -56,7 +56,6 @@ import {
 } from './non-authz-causal-adapter.ts'
 import {
   carrierLine,
-  companionsAblated,
   jwtForgeryGate,
   unbaselinedForgeryMiss,
   type WireJwtForgery,
@@ -117,7 +116,7 @@ function dischargeForgedJwt(
       'host_forge_credential',
     )
   const slot = isRequestSlot(e.carrier) ? e.carrier : null
-  const carried = carriedTokenGap(p, e.probe, e.carrier, e.forgery)
+  const carried = carriedTokenGap(p, e.probe, e.carrier, e.forgery.token)
   if (carried !== null)
     return adapterMiss('causal_boundary_uncontrolled', fam, carried, 'isolate_credential_atom')
   return evaluateCausalProof(
@@ -196,8 +195,7 @@ export function adaptJwtOauthBypass(
 
 /**
  * Why the forged token is not the probe's one credential, alone in its declared carrier (`null`: it is). A header
- * carrier is the sole credential header atom, or (CC0405-D3) rides beside companion cookies the invalid-credential
- * control ablates (`companionsAblated`); a query / body slot (C-44) rides beside no credential header at all, reads
+ * carrier is the sole credential header atom; a query / body slot (C-44) rides beside no credential header at all, reads
  * losslessly (a repeated key is ambiguous) and holds the request's only copy of the token. On every carrier no header
  * (S3-D: of any name, credential or not), query or body part carries a second distinct JWS the server may have verified
  * instead.
@@ -206,9 +204,8 @@ function carriedTokenGap(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   carrier: JwtWireCarrier,
-  forgery: Extract<WireJwtForgery, { readonly kind: 'host_forged' }>,
+  token: string,
 ): 'ambient_credential_present' | 'carrier_atom_mismatch' | 'carrier_plane_ambiguous' | null {
-  const { token } = forgery
   const entries = credentialHeaderEntries(probe.fact)
   const request = slotRequestOf(p, probe)
   if (isRequestSlot(carrier)) {
@@ -217,16 +214,15 @@ function carriedTokenGap(
     if (slot.kind === 'ambiguous') return 'carrier_plane_ambiguous'
     if (slot.kind === 'absent' || slot.token !== token) return 'carrier_atom_mismatch'
     if (slot.rest.includes(token)) return 'carrier_plane_ambiguous'
-  } else if (!companionsAblated(p, probe, carrier, forgery)) {
+  } else {
     if (entries.length !== 1) return 'ambient_credential_present'
     const [name, value] = entries[0]!
     const [wantName, wantValue] = carrierLine(carrier, token)
     if (name.trim().toLowerCase() !== wantName || value.trim() !== wantValue)
       return 'carrier_atom_mismatch'
   }
-  // Every credential header was read whole above; every other header is read for a JWS of its own.
-  const read = new Set(entries.map(([n]) => n))
-  const besides = Object.entries(probe.fact.requestHeaders).filter(([n]) => !read.has(n))
+  // The one credential header was compared whole above; every other header is read for a JWS of its own.
+  const besides = Object.entries(probe.fact.requestHeaders).filter(([n]) => n !== entries[0]?.[0])
   const carried = [
     ...requestSlotJws(request).map(j => j.token),
     ...besides.flatMap(([, value]) => jwsIn(value)),

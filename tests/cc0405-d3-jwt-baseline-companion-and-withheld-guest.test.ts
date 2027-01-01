@@ -1,7 +1,7 @@
 /**
- * CC0405-D3 (@kernel; <5s, $0, zero internal mocks): a forged-JWT round always cites a genuine baseline, may carry
- * companion cookies only when the invalid-credential control ablates the token beside them, and may be settled by the
- * owner's registered canary when the route serves guests a `200` or renders HTML.
+ * CC0405-D3 (@kernel; <5s, $0, zero internal mocks): a forged-JWT round always cites a genuine baseline, never carries
+ * a cookie beside the forged token, and may be settled by the owner's registered canary when the route serves guests a
+ * `200` or renders HTML.
  * Section 1 drives `createSeamScanRuntime` -> `CodingProveHost` -> broker -> loopback wire -> kernel against a vulnerable
  * app and its clean twins; section 2 judges the corpus pins live and through the persisted KIS capsule.
  */
@@ -12,7 +12,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { carrierPlaneOf } from '../src/server/kernel/causal/adapters/jwt-forgery-gate.ts'
 import { createKernel, type JwtOauthBypassCausalRequest } from '../src/server/kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
 import {
@@ -21,7 +20,19 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-jwt-producer.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { jwtCausalVerdict, sha256 } from './helpers/jwt-causal-pin.ts'
-import { d3CorpusPins, FORGED } from './helpers/jwt-d3-round.ts'
+import {
+  CANARY,
+  companion,
+  cookieCarrier,
+  d3CorpusPins,
+  d3Request,
+  edit,
+  FORGED,
+  guest,
+  guestHtml,
+  html,
+  type D3Round,
+} from './helpers/jwt-d3-round.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -142,44 +153,20 @@ describe('CC0405-D3 producer: companion cookies', () => {
     )
   const gate = 'edge_gate=open'
 
-  it('arms a bearer or cookie token beside the companions its invalid control repeats', () => {
-    const bearer = build(
-      { authorization: `Bearer ${FORGED}`, cookie: gate },
-      { authorization: 'Bearer bad', cookie: gate },
-    )
-    assert.ok(bearer.kind === 'armed', JSON.stringify(bearer))
-    assert.deepEqual(bearer.request.carrier, { kind: 'authorization_bearer' })
-    const cookie = build({ cookie: `${gate}; token=${FORGED}` }, { cookie: `${gate}; token=bad` })
-    assert.ok(cookie.kind === 'armed', JSON.stringify(cookie))
-    assert.deepEqual(cookie.request.carrier, { kind: 'cookie', name: 'token' })
-  })
-
-  it('TP twin: the kernel reads one token beside its companions, and no other credential plane', () => {
-    const bearer = { kind: 'authorization_bearer' } as const
-    const auth = ['Authorization', `Bearer ${FORGED}`] as const
-    assert.deepEqual(carrierPlaneOf(bearer, [auth, ['Cookie', `${gate}; lang=en`]]), {
-      token: FORGED,
-      at: -1,
-      companions: [gate, 'lang=en'],
-    })
-    for (const beside of [
-      ['x-api-key', 'k-1'],
-      ['cookie', `alt=${FORGED}`],
-      ['cookie', `${gate}; edge_gate=shut`],
-      ['cookie', 'bare-value'],
-    ] as const)
-      assert.equal(carrierPlaneOf(bearer, [auth, beside]), null, beside[1])
-  })
-
-  it('refuses companions the invalid control omits or changes', () => {
-    for (const cookie of ['', 'edge_gate=shut'])
+  it('arms the token alone, and never beside a cookie its invalid control repeats, omits or changes', () => {
+    const auth = { authorization: `Bearer ${FORGED}` }
+    assert.equal(build(auth, { authorization: 'Bearer bad' }).kind, 'armed')
+    const refused = { kind: 'unarmed', reason: 'carrier_ambiguous' }
+    const controls: Record<string, string>[] = [{ cookie: gate }, { cookie: 'edge_gate=shut' }, {}]
+    for (const beside of controls)
       assert.deepEqual(
-        build(
-          { authorization: `Bearer ${FORGED}`, cookie: gate },
-          { authorization: 'Bearer bad', ...(cookie === '' ? {} : { cookie }) },
-        ),
-        { kind: 'unarmed', reason: 'carrier_ambiguous' },
+        build({ ...auth, cookie: gate }, { authorization: 'Bearer bad', ...beside }),
+        refused,
       )
+    assert.deepEqual(
+      build({ cookie: `${gate}; token=${FORGED}` }, { cookie: `${gate}; token=bad` }),
+      refused,
+    )
   })
 })
 
@@ -214,13 +201,218 @@ async function liveAndReplayed(request: JwtOauthBypassCausalRequest) {
   return { live, json, replayed: snapshot && evaluateSnapshot(snapshot) }
 }
 
+type Json = Record<string, unknown>
+const b64u = (v: string) => Buffer.from(v).toString('base64url')
+const page = (body: string) => `<!doctype html><html><body>${body}</body></html>`
+const TAIL = CANARY.slice('kovo_tc_'.length)
+
+/** The round's ledger rewritten (`seq` follows the new order). */
+const relayed = (request: Json, change: (ledger: Json[]) => Json[]): Json => ({
+  ...request,
+  ledger: change(request['ledger'] as Json[]).map((x, i) => ({ ...x, seq: i + 1 })),
+})
+/** An owner write the round never cites, right after (or before) the named arm. */
+const ownerWrite = (request: Json, at: string, side: 'after' | 'before'): Json =>
+  relayed(request, ledger => {
+    const i = ledger.findIndex(x => x['exchangeId'] === at) + (side === 'after' ? 1 : 0)
+    const owner = ledger.find(x => x['exchangeId'] === 'baseline')!
+    const write = {
+      ...owner,
+      exchangeId: 'owner-write',
+      method: 'POST',
+      pathAndQuery: '/settings/visibility',
+      requestBody: '{}',
+      responseBody: '{"ok":true}',
+    }
+    return ledger.toSpliced(i, 0, write)
+  })
+/** The forged token's claims are `claims` and a page for guests names the rejected token. */
+const greeting = (claims: string) => (r: D3Round) => {
+  r.token = `${b64u('{"alg":"HS256","typ":"JWT"}')}.${b64u(claims)}.${b64u('forged-signature-bytes')}`
+  r.arms.probe.headers['authorization'] = `Bearer ${r.token}`
+}
+/** The canary every arm of the HTML round shows is another value. */
+const drawnAs = (value: string) => (r: D3Round) => {
+  r.canary = value
+  for (const a of Object.values(r.arms)) a.body = a.body.replaceAll(CANARY, value)
+}
+const unauth = (body: string) => edit('unauth', a => void (a.body = body))
+
+/** The shared rounds (a cookie beside the token now always refused) and every audited sibling of their boundaries. */
+function corpusPins() {
+  const fp = (id: string, rejectedBy: string, request: Json) => {
+    const at = rejectedBy.indexOf(':')
+    const [rejectCode, reason] = [rejectedBy.slice(0, at), rejectedBy.slice(at + 1)]
+    return {
+      id: `${id}-fp`,
+      side: 'fp' as const,
+      request,
+      expected: { confirmed: false, rejectCode, reason },
+    }
+  }
+  const AMBIENT = 'causal_boundary_uncontrolled:ambient_credential_present'
+  const SERVED = 'causal_boundary_uncontrolled:control_not_denied:not_denied'
+  const GAP = (reason: string) => `causal_effect_unwitnessed:${reason}`
+  const late = (r: D3Round) => void (r.order = ['baseline', 'probe', 'control', 'unauth'])
+  const graphql = relayed(d3Request(guest), ledger =>
+    ledger.map(x => ({
+      ...x,
+      method: 'POST',
+      pathAndQuery: '/graphql',
+      requestHeaders: { ...(x['requestHeaders'] as Json), 'content-type': 'application/json' },
+      requestBody: JSON.stringify({ query: '{ health user { bio } }' }),
+      responseBody:
+        x['exchangeId'] === 'unauth'
+          ? '{"data":{"health":"ok","user":null},"errors":[{"message":"timeout"}]}'
+          : x['exchangeId'] === 'control'
+            ? '{"error":"invalid_token"}'
+            : JSON.stringify({ data: { health: 'ok', user: { bio: CANARY } } }),
+    })),
+  )
+  return [
+    ...d3CorpusPins().filter(p => p.side === 'fp' || !p.id.startsWith('companion-')),
+    // a server may fall back to any cookie once a well-formed token fails verification
+    fp('companion-cookie', AMBIENT, d3Request(companion())),
+    fp(
+      'companion-beside-cookie-token',
+      'causal_boundary_uncontrolled:carrier_atom_mismatch',
+      d3Request(cookieCarrier),
+    ),
+    fp(
+      'companion-session-bearer-baseline',
+      AMBIENT,
+      d3Request(
+        companion('sid=alice'),
+        edit('baseline', a => void (a.headers = { authorization: 'Bearer alice-genuine' })),
+      ),
+    ),
+    fp(
+      'companion-revoked-after-probe',
+      AMBIENT,
+      ownerWrite(d3Request(companion(), late), 'probe', 'after'),
+    ),
+    fp(
+      'companion-enabled-after-control',
+      AMBIENT,
+      ownerWrite(
+        d3Request(companion(), r => void (r.order = ['control', 'baseline', 'unauth', 'probe'])),
+        'control',
+        'after',
+      ),
+    ),
+    // the probe's own token carries the canary, or pieces of it
+    ...Object.entries({
+      'json-escaped': `{"sub":"u-7","name":"\\u006b${CANARY.slice(1)}"}`,
+      uppercase: JSON.stringify({ sub: 'u-7', name: CANARY.toUpperCase() }),
+      'nested-base64': JSON.stringify({ sub: 'u-7', ctx: b64u(JSON.stringify({ n: CANARY })) }),
+      split: JSON.stringify({ first: CANARY.slice(0, 24), last: CANARY.slice(24) }),
+    }).map(([how, claims]) =>
+      fp(
+        `canary-echoed-from-token-${how}`,
+        GAP('canary_sent_by_probe'),
+        d3Request(guestHtml, greeting(claims)),
+      ),
+    ),
+    // a layout the target issues itself: an asset hash, an application id
+    fp('canary-bare-hex', GAP('canary_not_host_drawn'), d3Request(html, drawnAs(TAIL))),
+    fp(
+      'canary-uuid',
+      GAP('canary_not_host_drawn'),
+      d3Request(html, drawnAs('a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d')),
+    ),
+    // the guest view shows the canary in another spelling
+    ...Object.entries({
+      'split-by-markup': `<span>${CANARY.slice(0, 20)}</span><!-- --><b>${CANARY.slice(20)}</b>`,
+      shortened: `${CANARY.slice(0, 18)}…`,
+      hyphenated: TAIL.match(/.{4}/g)!.join('-'),
+    }).map(([how, shown]) =>
+      fp(
+        `canary-${how}-in-guest-view`,
+        SERVED,
+        d3Request(guestHtml, unauth(page(`<p>${shown}</p>`))),
+      ),
+    ),
+    fp(
+      'canary-base64-uppercase-in-guest-json',
+      SERVED,
+      d3Request(guest, unauth(JSON.stringify({ state: b64u(CANARY.toUpperCase()) }))),
+    ),
+    fp(
+      'canary-split-in-invalid-control',
+      GAP('canary_not_withheld'),
+      d3Request(
+        guestHtml,
+        edit('control', a => {
+          a.body = page(`<i>${CANARY.slice(0, 20)}</i><i>${CANARY.slice(20)}</i>`)
+        }),
+      ),
+    ),
+    // a `2xx` that is no guest view
+    fp('guest-view-graphql-partial', SERVED, graphql),
+    ...[206, 207].map(status =>
+      fp(
+        `guest-view-status-${status}`,
+        SERVED,
+        d3Request(
+          guest,
+          edit('unauth', a => void (a.status = status)),
+        ),
+      ),
+    ),
+    fp('guest-view-whitespace', SERVED, d3Request(guestHtml, unauth('   '))),
+    fp('guest-view-text-free', SERVED, d3Request(guestHtml, unauth(page('<main></main>')))),
+    fp(
+      'guest-view-challenge-page',
+      SERVED,
+      d3Request(
+        guest,
+        unauth(page('<p>Checking your browser</p>')),
+        edit('unauth', a => void (a.responseHeaders = { 'content-type': 'text/html' })),
+      ),
+    ),
+    // the controls read the page after the owner hid it, or the anonymous one escapes the effect's own checks
+    fp(
+      'controls-after-owner-write',
+      'causal_boundary_uncontrolled:control_state_stale',
+      ownerWrite(d3Request(guestHtml, late), 'probe', 'after'),
+    ),
+    fp(
+      'invalid-control-after-owner-write',
+      GAP('canary_control_intruded'),
+      ownerWrite(
+        d3Request(guestHtml, r => void (r.order = ['baseline', 'unauth', 'probe', 'control'])),
+        'probe',
+        'after',
+      ),
+    ),
+    fp(
+      'guest-view-not-withheld-arm',
+      'causal_spec_malformed:private_leaf_read_unforged',
+      (() => {
+        const r = d3Request(
+          guestHtml,
+          r => void (r.order = ['unauth', 'baseline', 'control', 'probe']),
+        )
+        return { ...r, effect: { ...(r['effect'] as Json), withheld: ['control'] } }
+      })(),
+    ),
+    // TP twin: the same late controls with no write between
+    {
+      id: 'controls-after-probe-tp',
+      side: 'tp' as const,
+      request: d3Request(guestHtml, late),
+      expected: { confirmed: true },
+    },
+  ]
+}
+
 describe('corpus cc0405-d3-jwt-baseline-companion-withheld-fp', () => {
   it('is a rejecting FP case built from the shared rounds', () => {
     assert.equal(CASE.side, 'fp')
-    assert.deepEqual(CASE.causalSealerPins, JSON.parse(JSON.stringify(d3CorpusPins())))
+    assert.deepEqual(CASE.causalSealerPins, JSON.parse(JSON.stringify(corpusPins())))
   })
 
-  for (const pin of d3CorpusPins())
+  for (const pin of corpusPins())
     it(`${pin.side === 'tp' ? 'TP twin' : '0 FP'}: ${pin.id}`, async () => {
       const v = jwtCausalVerdict(pin.request)
       assert.equal(v.confirmed, pin.expected.confirmed, String(v.rejectedBy))

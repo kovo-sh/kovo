@@ -9,8 +9,6 @@ import {
   walkJsonLeavesBounded,
   type JsonLeaf,
 } from '../support/bounded-json-walk.ts'
-import { carriesCanaryBytes } from '../support/canary-bytes.ts'
-import { formattedMintTokenOf } from '../support/formatted-canary-custody.ts'
 import { readRequestSlot, type RequestSlotCarrier } from '../support/jwt-wire-carrier.ts'
 import {
   foldSealedOutcome,
@@ -28,7 +26,7 @@ import type {
   CausalProofSpec,
   DimensionBoundedEffect,
 } from './evaluator-helpers.ts'
-import { withholdsCanary, type BoundaryDimension } from './neg-control.ts'
+import { canaryAbsent, withholdsCanary, type BoundaryDimension } from './neg-control.ts'
 import { codecDocumentOf } from './sealed-owner-read.ts'
 
 /** 2B-Pre-2k2: the forged probe re-sends the host-issued baseline's whole read after it, write-quiet. */
@@ -75,37 +73,38 @@ function withholds(p: FactEvidenceProjection, arm: CustodyArm, v: JsonLeaf['valu
   return seen === null || (seen.kind === 'ok' && !seen.value)
 }
 
-const CONTROL_AFTER_BASELINE = need({ kind: 'before', a: 'baseline', b: 'ctrl' }, 'unbound')
-
-/** A host canary draw: the prefixed seed grammar, or a strict host format laying out an equally random hex draw. */
-function isHostCanary(c: string): boolean {
-  const hex = formattedMintTokenOf(c)?.hexBody
-  return isHighEntropyTenancyCanary(c) || isHighEntropyTenancyCanary(`kovo_tc_${hex ?? ''}`)
-}
+const CONTROL_IN_WINDOW = all(
+  need({ kind: 'before', a: 'baseline', b: 'ctrl' }, 'canary_control_precedes_baseline'),
+  quiet('baseline', 'ctrl', 'otherWrites', 'canary_control_intruded'),
+)
 
 /**
- * CC0405-D3: why the registered canary witnesses no private serve, before the documents are read (`null`: it may). The
- * probe never sent it in any spelling (a page greeting the unverified token's own claim only echoes), and every withheld
- * arm's whole response lacks it. Each of them also follows the baseline: an earlier one may predate the canary's plant,
- * or a shared cache the baseline's own response then filled.
+ * CC0405-D3: why the registered canary witnesses no private serve, before the documents are read (`null`: it may). It is a
+ * prefixed host draw: a bare hex or UUID layout is one a target issues itself. The probe never sent it, whole or in part
+ * (a page greeting the unverified token's own claim only echoes), and every withheld arm's whole response lacks it. Each
+ * of them also follows the baseline with no write between: an earlier one may predate the canary's plant, or a shared
+ * cache the baseline's own response then filled, and one after a write may postdate its removal.
  */
 function canaryGap(
   p: FactEvidenceProjection,
   e: Extract<DimensionBoundedEffect, { readonly kind: 'baseline_private_leaf_read' }>,
   canary: string,
 ): string | null {
-  if (!isHostCanary(canary)) return 'canary_not_host_drawn'
+  if (!isHighEntropyTenancyCanary(canary)) return 'canary_not_host_drawn'
   const sent = sealedBodyText(p.view, e.probe.ref, 'request')
   const { pathAndQuery, requestHeaders } = e.probe.fact
-  const planes = [sent ?? canary, pathAndQuery, ...Object.values(requestHeaders).flat()]
-  if (planes.some(t => carriesCanaryBytes(String(t), canary))) return 'canary_sent_by_probe'
+  const headers = Object.entries(requestHeaders).flat(2).map(String)
+  if (sent === null || !canaryAbsent([sent, pathAndQuery, ...headers], canary))
+    return 'canary_sent_by_probe'
   if (e.withheld.length === 0 || !e.withheld.every(w => withholdsCanary(p, w, canary)))
     return 'canary_not_withheld'
-  const late = e.withheld.every(w => {
+  for (const w of e.withheld) {
     const arms = { baseline: e.baseline.fact.exchangeId, ctrl: w.fact.exchangeId }
-    return evaluateObligationTree(CONTROL_AFTER_BASELINE, p.view, { arms, groups: {} }).ok
-  })
-  return late ? null : 'canary_control_precedes_baseline'
+    const groups = { otherWrites: e.otherWrites }
+    const r = evaluateObligationTree(CONTROL_IN_WINDOW, p.view, { arms, groups })
+    if (!r.ok) return r.code
+  }
+  return null
 }
 
 /**
