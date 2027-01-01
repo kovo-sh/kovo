@@ -98,12 +98,10 @@ export function jobTurn(step, poll) {
 }
 
 /**
- * What a job is for, by its name. @param {string} home @param {string} name
- * @returns {{ step: JobStep, repo: string | null, isBoot: boolean } | null} null: it has no record; `isBoot`: `kovo lab boot` reads its end
+ * What a job is for. @param {import('./setup-jobs.mjs').JobTask} task
+ * @returns {{ step: JobStep, repo: string | null, isBoot: boolean }} `isBoot`: `kovo lab boot` reads its end
  */
-export function jobAim(home, name) {
-  const task = readJob(home, name)?.task
-  if (task === undefined) return null
+export function jobAim(task) {
   if (task.kind === 'start' || task.kind === 'runtime') return { step: task.kind, repo: null, isBoot: false }
   return { step: 'lab_boot', repo: task.repo, isBoot: task.kind === 'lab_boot' }
 }

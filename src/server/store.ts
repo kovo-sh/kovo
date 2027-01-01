@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { drizzle } from 'drizzle-orm/node-sqlite'
 import { purgeExpiredArtifacts } from './storage/artifact-ttl.ts'
+import type { DbWriteOptions } from './storage/db-context.ts'
 import type { ArtifactTtlPurgeRequest, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
 import type { NamedSecret } from './redact.ts'
 import type { RealStore } from './core/ports/boundary-storage.ts'
@@ -390,7 +391,7 @@ export class Store {
 
   flushNow(): void { return this.session.flushNow() }
 
-  transaction<T>(fn: () => T, options?: { behavior?: 'deferred' | 'immediate' | 'exclusive' }): T {
+  transaction<T>(fn: () => T, options?: Pick<DbWriteOptions, 'behavior' | 'durable'>): T {
     return this.session.transaction(fn, options)
   }
 
@@ -398,9 +399,10 @@ export class Store {
   /** Authoritative W1-B storage transaction context (`storage/db-context.ts`) behind `transaction` / `afterCommit`. */
   get dbContext() { return this.session.dbContext }
 
-  operate<Result extends { id: string }>(input: { requestId: string }, apply: () => Result): Result
-  operate(input: { requestId: string }, apply: () => { id: string }): { id: string } {
-    return this.session.operate(input, apply)
+  operate<Result extends { id: string }>(
+    input: { requestId: string }, apply: () => Result, options?: Pick<DbWriteOptions, 'durable'>,
+  ): Result {
+    return this.session.operate(input, apply, options)
   }
 
   hasCascadeSchema(): boolean { return this.session.hasCascadeSchema() }

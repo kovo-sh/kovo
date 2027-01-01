@@ -502,7 +502,10 @@ export const events = sqliteTable(
     detail: text('detail', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
     createdAt: integer('created_at').notNull(),
   },
-  table => [index('events_run').on(table.runId, table.id)],
+  table => [
+    index('events_run_kind_id').on(table.runId, table.kind, table.id),
+    index('events_run').on(table.runId, table.id),
+  ],
 )
 
 export const operations = sqliteTable(

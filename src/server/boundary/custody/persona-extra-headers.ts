@@ -12,8 +12,9 @@
  *
  * Validation errors name the offending header only — never its value.
  */
-import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { z } from 'zod'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
@@ -155,9 +156,7 @@ export function normalizePersonaExtraHeaders(
 /** Persist the extra-header sidecar (owner-only). No-op for an empty map. */
 export function writePersonaExtraHeadersFile(credentialPath: string, headers: HeaderBag): void {
   if (!headers || Object.keys(headers).length === 0) return
-  const path = credentialPath + PERSONA_EXTRA_HEADERS_SUFFIX
-  writeFileSync(path, JSON.stringify({ v: 1, headers }), { mode: 0o600, flag: 'wx' })
-  chmodSync(path, 0o600)
+  writeFileDurable(credentialPath + PERSONA_EXTRA_HEADERS_SUFFIX, JSON.stringify({ v: 1, headers }))
 }
 
 /** Read the extra-header sidecar. Primary-header collisions are rejected at write time, so not re-checked here. */

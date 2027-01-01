@@ -50,10 +50,10 @@ export function joinsThrough(c: DbRowValueClass): boolean {
 
 /** `s` lower-cased, its letters and digits alone: an app may join on any case or separator spelling of one value. */
 export function joinFold(s: string): string {
-  let out = ''
-  for (const ch of s.toLowerCase())
-    if (ch !== ch.toUpperCase() || (ch >= '0' && ch <= '9')) out += ch
-  return out
+  // Joined at the end: a text that grows letter by letter takes many times its room.
+  return [...s.toLowerCase()]
+    .filter(ch => ch !== ch.toUpperCase() || (ch >= '0' && ch <= '9'))
+    .join('')
 }
 
 const isAlphanumeric = (ch: string | undefined): boolean =>

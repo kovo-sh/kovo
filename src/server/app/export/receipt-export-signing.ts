@@ -3,7 +3,15 @@
  */
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto'
 import type { KeyObject } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { canonicalJson } from '../../core/scope/policy.ts'
 import type { Store } from '../../store.ts'
@@ -13,6 +21,7 @@ import type {
   ReceiptSigningKeyPair,
 } from './receipt-export-types.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
+import { createFileDurable, writeFileDurable } from '../../core/fs/durable-file.ts'
 
 const RECEIPT_SIGNING_KEY_FILE = 'receipt-signing.ed25519.pem'
 const RECEIPT_SIGNING_PUB_FILE = 'receipt-signing.ed25519.pub.pem'
@@ -22,10 +31,13 @@ export function ed25519KeyId(publicKey: KeyObject): string {
   return `ed25519:${createHash('sha256').update(der).digest('hex').slice(0, 16)}`
 }
 
+const PUBLIC_KEY_MODE = 0o644
+
+/** Null: the file holds no key, as after a power cut. Receipts signed with the lost one carry their own public key. */
 function readValidatedReceiptSigningKey(
   privateKeyPath: string,
   publicKeyPath: string,
-): ReceiptSigningKeyPair {
+): ReceiptSigningKeyPair | null {
   const st = lstatSync(privateKeyPath)
   if (st.isSymbolicLink() || !st.isFile()) {
     throw new Error('Receipt signing private key must be a regular file.')
@@ -34,15 +46,20 @@ function readValidatedReceiptSigningKey(
     throw new Error('Receipt signing private key must have owner-only (0600) permissions.')
   }
   const pem = readFileSync(privateKeyPath, 'utf8')
-  const privateKey = createPrivateKey(pem)
+  let privateKey: KeyObject
+  try {
+    privateKey = createPrivateKey(pem)
+  } catch {
+    return null
+  }
   if (privateKey.asymmetricKeyType !== 'ed25519') {
     throw new Error('Receipt signing private key must be an Ed25519 key.')
   }
   const publicKey = createPublicKey(privateKey)
-  if (!existsSync(publicKeyPath)) {
+  if (!statSync(publicKeyPath, { throwIfNoEntry: false })?.size) {
     try {
       const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
-      writeFileSync(publicKeyPath, publicPem, { mode: 0o644 })
+      writeFileDurable(publicKeyPath, publicPem, PUBLIC_KEY_MODE)
     } catch {
       /* best-effort convenience export */
     }
@@ -69,22 +86,25 @@ export function loadOrCreateReceiptSigningKeyPair(storage: Store): ReceiptSignin
   const publicKeyPath = join(credDir, RECEIPT_SIGNING_PUB_FILE)
 
   if (existsSync(privateKeyPath)) {
-    return readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
+    const kept = readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
+    if (kept) return kept
+    rmSync(privateKeyPath)
   }
 
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
   const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
   const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
   try {
-    writeFileSync(privateKeyPath, privatePem, { mode: 0o600, flag: 'wx' })
-    chmodSync(privateKeyPath, 0o600)
+    createFileDurable(privateKeyPath, privatePem)
   } catch (err) {
-    if ((err as { code?: string }).code === 'EEXIST') {
-      return readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
-    }
+    const other =
+      (err as { code?: string }).code === 'EEXIST'
+        ? readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
+        : null
+    if (other) return other
     throw err
   }
-  writeFileSync(publicKeyPath, publicPem, { mode: 0o644 })
+  writeFileDurable(publicKeyPath, publicPem, PUBLIC_KEY_MODE)
   return {
     privateKey,
     publicKey,

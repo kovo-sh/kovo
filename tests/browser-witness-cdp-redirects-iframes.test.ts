@@ -19,10 +19,7 @@ import {
   attachCrossSiteWireRecorder,
   type CrossSiteWireRecorder,
 } from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
-import type {
-  PlaywrightBrowserContext,
-  PlaywrightLivePage,
-} from '../src/server/boundary/browser/launch.ts'
+import type { PlaywrightLivePage } from '../src/server/boundary/browser/launch.ts'
 import { selectCrossSiteRequest } from '../src/server/verify/coding-prove/prove-cross-site-record-assembly.ts'
 import {
   judgeCrossSiteSso3B,
@@ -64,7 +61,7 @@ async function fakePage(childUrl = '') {
     on: (event: string, listener: (p: unknown) => void) => void listeners.set(event, listener),
   }
   const recorder = await attachCrossSiteWireRecorder(
-    { newCDPSession: async () => cdp } as unknown as PlaywrightBrowserContext,
+    { newCDPSession: async () => cdp },
     {} as unknown as PlaywrightLivePage,
     'ctx-1',
     Buffer.alloc(32, 1),

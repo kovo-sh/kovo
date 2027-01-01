@@ -268,9 +268,11 @@ function missingLegOf(witness: SourceOnlyWitness): string {
       return (
         `${unproved} Before moving on, witness the effect on the wire. ` +
         'For a write: in the same round, have an observer who can ' +
-        'see the affected object (its owner, not the prober) read it with a 2xx both before and after the mutation, ' +
-        'with no other write in between; the read after must show the exact value the write sent, or a 404 for a ' +
-        "delete. For a read: the answer must carry the other principal's data."
+        'see the affected object (its owner, not the prober) read it with a 2xx twice before the mutation, one read ' +
+        'after the other, and send the same read once after it, with no other write in between. The read after must show ' +
+        'the exact value the write sent, or a 404 for a delete; where no read shows that value as sent (a toggle, a ' +
+        'status, an action), it must differ from both reads before, which must agree. ' +
+        "For a read: the answer must carry the other principal's data."
       )
     case 'bare_answer':
     case 'bare_delta':

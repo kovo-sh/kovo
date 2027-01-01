@@ -377,7 +377,7 @@ export function readbackAdviceLines(advice: ReadbackAdvice): string {
       return none('no exchange of this round is the probe; send the write inside kovo.probe(fn).')
     case 'readback_already_recorded':
       return none(
-        'another persona already read the written object before and after this write; the same read again adds nothing.',
+        'another persona already read the written object before and after this write; only a second identical read before it can add to that.',
       )
     case 'no_eligible_reader':
       return none('no configured persona is known to see the written object besides the prober.')

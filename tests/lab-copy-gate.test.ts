@@ -4,7 +4,6 @@
  * `lab-copy-gate-docker.test.ts` and its siblings.
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { hostname, tmpdir } from 'node:os'
@@ -12,7 +11,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { promisify } from 'node:util'
 import type { CopyId, LabCopyRefusalKind } from '../src/domain/lab-copies.ts'
 import { isCopyId, isFrozenId, isLabName } from '../src/domain/lab-copies.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
@@ -27,7 +25,6 @@ import {
   seesEveryDatabase,
   serverDigest,
   serverLoginsOf,
-  sqliteRows,
   unlessLocked,
 } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
@@ -40,8 +37,8 @@ import { sqliteFilesIn, tarFiles } from '../src/server/runtime/lab-copy-gate/tar
 import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import type { Log } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { databasesIn, sqliteLines } from './helpers/lab-copy-lines.ts'
 
-const execFileAsync = promisify(execFile)
 const never = new AbortController().signal
 const refusedAs = (kind: LabCopyRefusalKind) => (err: unknown) =>
   err instanceof Refused && err.refusal.kind === kind
@@ -389,7 +386,16 @@ test('a gate that starts after one that ran out of memory says so of the lab tha
     assert.ok(Number(asked?.get('since')) <= Number(asked?.get('until')))
     const ask = async (request: object): Promise<string> => {
       const body = JSON.stringify(request)
-      return JSON.parse(String(await gate.answer(body, never, () => {}))).kind
+      return JSON.parse(
+        String(
+          await gate.answer(
+            body,
+            never,
+            () => {},
+            async () => {},
+          ),
+        ),
+      ).kind
     }
     const question: object = { kind: 'lost', lab }
     said.push([await ask(question), await ask({ ...question, lab: 'app-b' }), await ask(question)])
@@ -483,16 +489,8 @@ test('a SQLite copy with rows in its write-ahead log is read whole, and no reade
   const file = join(dir, 'copy.db')
   for (const side of ['', '-wal']) copyFileSync(join(dir, `live.db${side}`), `${file}${side}`)
 
-  /** Runs what the gate would run in its reader container: `node` with a script of its own. */
-  class Here extends Engine {
-    override async exec(_container: string, { cmd }: { readonly cmd: readonly string[] }) {
-      const [program = '', ...args] = cmd
-      assert.equal(program, 'node')
-      return { exitCode: 0, ...(await execFileAsync(process.execPath, args)) }
-    }
-  }
-  const read = await sqliteRows(new Here('/none'), 'reader', file, '/data/app.db', never)
-  assert.deepEqual(read.tables, [
+  const [read] = databasesIn((await sqliteLines(file, '/data/app.db')).toString().split('\n'))
+  assert.deepEqual(read?.tables, [
     { name: 'account', columns: ['id', 'owner'], rows: [['1', 'ann']] },
   ])
   // Bytes 18 and 19 say how a database is written: 2 with a write-ahead log, whose readers can meet a lock; 1 without.

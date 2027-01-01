@@ -1,5 +1,4 @@
 // @kernel @fixes R3-H-6
-import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,7 +12,7 @@ import {
   launchPlaywrightChromium,
   type PlaywrightChromiumLaunchOptions,
 } from '../src/server/boundary/auth/persona-auth.ts'
-import { launchChromium, type PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
+import { launchChromium } from '../src/server/boundary/browser/scoped-browser.ts'
 import { buildPlaywrightChromiumLaunchOptions } from '../src/server/boundary/browser/launch.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -58,7 +57,7 @@ describe('R3-H-6 Chromium sandbox enforcement', () => {
       newContext: async () => ({}) as never,
       isConnected: () => true,
       close: async () => undefined,
-    } as PlaywrightBrowserLike
+    }
 
     await launchChromium({
       env: {},
@@ -82,7 +81,7 @@ describe('R3-H-6 Chromium sandbox enforcement', () => {
     assert.equal(scopedCalls[1]!.args.includes('--no-sandbox'), true)
 
     const formCalls: PlaywrightChromiumLaunchOptions[] = []
-    const fakeFormBrowser = { newContext: async () => ({}) as never, close: async () => undefined } as AuthBrowserDriver
+    const fakeFormBrowser = { newContext: async () => ({}) as never, close: async () => undefined }
     const pinnedHosts = new Map<string, readonly string[]>([['login.example.com', ['93.184.216.34']]])
 
     await launchDefaultChromium(pinnedHosts, {

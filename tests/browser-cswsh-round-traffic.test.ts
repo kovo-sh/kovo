@@ -15,10 +15,7 @@ import {
   attachCrossSiteWireRecorder,
   type CrossSiteWireRecorder,
 } from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
-import type {
-  PlaywrightBrowserContext,
-  PlaywrightLivePage,
-} from '../src/server/boundary/browser/launch.ts'
+import type { PlaywrightLivePage } from '../src/server/boundary/browser/launch.ts'
 import { cswshRoundTraffic } from '../src/server/verify/coding-prove/prove-cross-site-cswsh.ts'
 import type { CrossSitePageRecord } from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
 import { CROSS_SITE_CDP_TAG } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
@@ -114,7 +111,7 @@ async function recorderOverFakeCdp(): Promise<{
         : {},
     on: (event: string, listener: (p: unknown) => void) => void listeners.set(event, listener),
   }
-  const context = { newCDPSession: async () => cdp } as unknown as PlaywrightBrowserContext
+  const context = { newCDPSession: async () => cdp }
   const recorder = await attachCrossSiteWireRecorder(
     context,
     {} as unknown as PlaywrightLivePage,

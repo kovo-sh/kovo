@@ -91,6 +91,7 @@ import type { ForkWaitPort } from './fork-wait-stalls.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
 import type { MinimalConfirmation, MinimalWorkerOptions } from './worker-session-options.ts'
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
+import { unreadRouteFileLine } from './source-read-ranges.ts'
 import { WorkerShellHealth } from './shell-health.ts'
 import { WorkerUsageTally } from './worker-usage-telemetry.ts'
 import { servedTurnMessage, tallyExploreExchanges } from './worker-turn-records.ts'
@@ -404,8 +405,17 @@ class MinimalCodingWorker {
     const { turns, toolCalls, confirmed, o } = this
     const spills = this.shellExec.spills
     const counts = { turns, toolCalls, spills, checkpointResets: session.checkpointResets }
-    const summary = this.turnShape.exitSummary()
+    const summary = [this.turnShape.exitSummary(), ...this.auditedFileFacts()].join('\n')
     return { workerId, area: o.area, ...counts, confirmed, stopReason, summary }
+  }
+
+  /** The `unread=` line of each route file an auditor leaves: appended to its report once it ended, never a hold on it. */
+  private auditedFileFacts(): string[] {
+    const { role: session, ledger, workerId } = this.o
+    if (session.kind !== 'subworker' || session.duty !== 'auditor') return []
+    const files = ledger.sourceRoutes.unreadRouteFiles(workerId)
+    if (files.length > 0) this.counter('auditor.route_file_facts', files.length)
+    return files.map(unreadRouteFileLine)
   }
 
   /**

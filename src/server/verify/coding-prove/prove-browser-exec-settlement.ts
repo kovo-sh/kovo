@@ -86,7 +86,7 @@ import {
   type RenderSweepHost,
 } from './prove-browser-render-sweep.ts'
 import { silentCandidateOf, unreadTracedPagesOf } from './prove-run-render-targets.ts'
-import { withRejectFacts } from './prove-reject-facts-types.ts'
+import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import {
   type LiveJudged,
@@ -125,6 +125,7 @@ import {
   type InertControlReject,
   type Page,
 } from './prove-browser-exec-twin-controls.ts'
+import { twinHydrationUnsettledFactsOf } from './prove-browser-exec-twin-unsettled.ts'
 import { sameWireDocument } from './prove-browser-wire-document.ts'
 
 export {
@@ -328,7 +329,11 @@ const settledReject = (
   // Closed union: a pre-kernel reject code not registered in `reject-codes/browser.ts` is a compile error.
   code: BrowserExecSettlementRejectCode,
   hint = '',
-): SealedBrowserExecRound => ({ kind: 'settled', result: rejectedSettlement(path, code, hint) })
+  facts: RoundRejectFacts | null = null,
+): SealedBrowserExecRound => ({
+  kind: 'settled',
+  result: withRejectFacts(rejectedSettlement(path, code, hint), facts),
+})
 
 /** `browser_exec` -> host custody -> the causal `browser_exec` request of the recorded navigations alone. */
 export function sealBrowserExecRound(
@@ -413,8 +418,7 @@ function sealBrowserExecNavigations(
   const crossPage = drift?.dimension === 'route_template' && twin !== null && settledSilent(twin)
   if (drift !== null && !crossPage) {
     const hint = storedTwinParityHint(drift)
-    const result = rejectedSettlement(fallbackPath, 'browser_exec_twin_parity_drift', hint)
-    return { kind: 'settled', result: withRejectFacts(result, drift) }
+    return settledReject(fallbackPath, 'browser_exec_twin_parity_drift', hint, drift)
   }
   // Read only to word a reject's hint: a confirming round never computes it.
   const blockerOf = () => storedPrewriteTwinBlockerOf(state, { probe, twin }, write)
@@ -422,7 +426,8 @@ function sealBrowserExecNavigations(
   if (twin !== null && silenceUnobserved(twin)) {
     const storedWrite = vulnClass === XSS_STORED
     const hint = twinHydrationUnsettledHint(twin, { probe, blocker: blockerOf(), storedWrite })
-    return reject('browser_exec_twin_hydration_unsettled', fallbackPath, hint)
+    const facts = twinHydrationUnsettledFactsOf(twin)
+    return settledReject(fallbackPath, 'browser_exec_twin_hydration_unsettled', hint, facts)
   }
   const settled = browserExecVulnClassOf(vulnClass)
   if (settled === null) return reject('browser_exec_unsupported_class')

@@ -38,7 +38,7 @@ A live run is never the first test; never test on a higher rung what a lower run
      4. Promote only after the single cases flip green at `0%` FP: first the 15-minute `--preset nasty` run, then a 30-minute warm-farm pulse.
 4. **Rung 4 (multi-engine / multi-app bake-off & clean-room KVM):** only after Rungs 1–3 are green. Reserve clean-room KVM (`~/foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`, async on pool) for milestone and release certification — never re-run a gauntlet or VM to debug a fix.
 
-**No internal mocks in `tests/`:** never mock Kovo's own seams (any import resolving into `src/` or `worker/`; guard `scripts/static-invariants/no-internal-mocks.mts`). Fakes are allowed only at the 3 outer process edges: external LLM APIs, `127.0.0.1` loopback HTTP targets or the Docker exec boundary, and clocks or fault injection. Replace mock-only tests with fast (~50 ms) unmocked loopback tests of the same behavior; delete one only under [`test-assertion-integrity.md`](test-assertion-integrity.md) item 4.
+**No internal mocks in `tests/`:** never mock Kovo's own seams (any import resolving into `src/` or `worker/`; guard `scripts/static-invariants/no-internal-mocks.mts`). Fakes are allowed only at the 3 outer process edges: external LLM APIs, `127.0.0.1` loopback HTTP targets or the Docker exec boundary, and clocks or fault injection. Replace mock-only tests with fast (~50 ms) unmocked loopback tests of the same behavior; delete one only under [`test-assertion-integrity.md`](test-assertion-integrity.md) item 4 or 5.
 
 ## 5-hop funnel check & shared runtime spine
 

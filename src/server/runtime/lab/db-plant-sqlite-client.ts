@@ -167,8 +167,9 @@ const NODE_SCRIPT = [
   "if (!fs.statSync(f).isFile()) throw new Error('not a regular file: ' + f)",
   NODE_CELL,
   'const db = new DatabaseSync(f, { readOnly: !w })',
-  'if (w) db.exec(q)',
-  'else for (const r of db.prepare(q).all())',
+  'const s = w ? db.exec(q) : db.prepare(q)',
+  // Row by row, so that no more than one is in memory. Node has had `iterate` since 22.13.
+  'if (!w) for (const r of s.iterate ? s.iterate() : s.all())',
   "  fs.writeSync(1, Object.values(r).map(cell).join('|') + '\\n')",
 ].join('\n')
 

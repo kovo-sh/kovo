@@ -110,6 +110,17 @@ export interface ProbeSilenceFacts {
   readonly renderedMarkupCarriesNonce: boolean
 }
 
+/**
+ * A browser clean twin whose silence nothing backs: an isolated visit that never settled, or a live page that closed with
+ * its script before any call carried the armed nonce.
+ */
+export interface TwinHydrationUnsettledFacts {
+  readonly kind: 'twin_hydration_unsettled'
+  readonly subCause: 'unsettled_isolated_visit' | 'live_page_closed_silent'
+  /** Host clock: how long the visit waited to settle, or how long the live page's navigation ran. */
+  readonly elapsedMs: number
+}
+
 /** A `compute_expr` round whose recorded requests carry no host expression: was one minted, was one sent. */
 export interface MathChallengeGapFacts {
   readonly kind: 'math_challenge_gap'
