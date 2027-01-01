@@ -84,7 +84,7 @@ function withDatabase(pc, form) {
     if (args.includes('run') && args.at(-1) === 'look')
       return ok(`${JSON.stringify({ kind: 'database', refusal: null, ...data })}\n`)
     if (args.includes('run') && args.at(-1) === 'back') {
-      Object.assign(data, { form: 7, copy: null })
+      Object.assign(data, { form: 7, copy: data.older ?? null, older: null })
       return ok('{"kind":"back","form":7,"kept":"kovo.sqlite.newer-form-8.at"}\n')
     }
     // A server that ends again and again, without a word about its database.
@@ -284,6 +284,79 @@ test('a lab that Docker does not let go is named and stays held, and the others 
   pc.labs.world.update = null
   assert.equal((await back(pc)).envelope.status, 'ok')
   readyForOlder(pc)
+})
+
+/** 0.0.4 was updated to 0.0.5 and that to this one. Each changed the database, and nobody saw 0.0.5 or this one work. */
+async function twoUpdates(t, system) {
+  const pc = await computer(t, system)
+  pc.data.older = { form: 6, madeAt: Date.UTC(2026, 11, 29), since: 'nothing' }
+  const own = serverPin(installSource())
+  const run = (pin, reads, form) => ({ pin, reads, form, at: null, known: 'opened' })
+  writeState(pc.home, {
+    ...{ tag: own.tag, worked: null, server: { pinned: own, running: {} } },
+    formerServers: { from: null, byForm: {} },
+    servers: [run({ kind: 'release', tag: 'v0.0.4' }, 6, null), run(OLDER, 7, 6), run(own, 8, 7)],
+  })
+  return pc
+}
+
+/** `--back` without a yes does what is left of this update. Only the one after it asks about the copy of the update before. */
+async function finishesThenAsks(pc) {
+  const ask = () => pc.cli('upgrade', '--back', '--json')
+  const rest = await ask()
+  assert.equal(rest.envelope.status, 'ok', rest.said)
+  assert.match(rest.envelope.data.message, /To install Kovo v0\.0\.5, .* once more: it asks first/)
+  readyForOlder(pc, rest.said)
+  assert.equal(pc.data.form, 7)
+  const next = await ask()
+  assert.equal(next.envelope.status, 'needs_human', next.said)
+  assert.match(next.envelope.data.message, /before the update from Kovo v0\.0\.4/)
+}
+
+for (const system of ['macOS', 'Windows'])
+  test(`${system}: --back once more after the sandbox was not ready does only that, also with a copy from the update before`, async t => {
+    const pc = await twoUpdates(t, system)
+    const { runner } = pc.world
+    let isBroken = true
+    pc.world.runner = async (cmd, args, options) =>
+      isBroken && pc.data.form === 7 && args.at(-1).startsWith('{{.Label ')
+        ? { code: 1, stdout: '', stderr: 'the labs are locked' }
+        : runner(cmd, args, options)
+    for (let i = 0; i < 2; i += 1) {
+      const { envelope, said } = await back(pc)
+      assert.equal(envelope.status, 'error', said)
+      assert.match(envelope.data.message, /the labs are locked.* Go back once more before/)
+      assert.equal(pc.data.form, 7, 'a yes for this update is none for the one before')
+    }
+    isBroken = false
+    await finishesThenAsks(pc)
+  })
+
+test('--back once more for a lab that was not ready does not take back the update before', async t => {
+  const pc = await twoUpdates(t, 'macOS')
+  Object.assign(pc.labs.world, { update: 'refuses', only: pc.rest.project })
+  const { envelope, said } = await back(pc)
+  assert.equal(envelope.status, 'ok', said)
+  assert.match(envelope.data.message, /is not ready .* To make it ready, run/)
+  assert.doesNotMatch(envelope.data.message, /once more: it asks first/)
+  pc.labs.world.update = null
+  await finishesThenAsks(pc)
+})
+
+test('--back once more finishes also when the labs need nothing any more, and a start of this version ends what was left', async t => {
+  for (const isStarted of [false, true]) {
+    const pc = await twoUpdates(t, 'macOS')
+    assert.equal((await back(pc)).envelope.status, 'ok')
+    // Cut off after the last lab was let go.
+    writeState(pc.home, { halfBack: 7 })
+    if (!isStarted) {
+      await finishesThenAsks(pc)
+      continue
+    }
+    const up = await pc.cli('up', '--no-wait', '--json')
+    assert.equal(up.code, 0, up.said)
+    assert.equal(readState(pc.home).halfBack, null)
+  }
 })
 
 /**
