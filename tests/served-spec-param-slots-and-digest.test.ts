@@ -176,7 +176,7 @@ const INTROSPECTION = {
 test('an introspection answer gives its root fields, each input cycle expanded once', () => {
   assert.deepEqual(parseGraphqlIntrospectionOperations(INTROSPECTION), [
     {
-      ...{ opType: 'query', field: 'notes' },
+      ...{ opType: 'query', field: 'notes', paramRead: 'whole' },
       args: [
         'where',
         'where.title',
@@ -186,11 +186,14 @@ test('an introspection answer gives its root fields, each input cycle expanded o
         'where.owner.notes',
       ],
     },
-    { opType: 'mutation', field: 'editNote', args: ['id', 'input', 'input.ownerId'] },
+    {
+      ...{ opType: 'mutation', field: 'editNote', paramRead: 'whole' },
+      args: ['id', 'input', 'input.ownerId'],
+    },
   ])
   const types = [{ kind: 'OBJECT', name: 'Query', fields: [{ name: 'me' }] }]
   assert.deepEqual(parseGraphqlIntrospectionOperations({ data: { __schema: { types } } }), [
-    { opType: 'query', field: 'me', args: [] },
+    { opType: 'query', field: 'me', args: [], paramRead: 'partial' },
   ])
   for (const other of [null, [], {}, { data: null }, { data: { __schema: { types: 'x' } } }])
     assert.deepEqual(parseGraphqlIntrospectionOperations(other), [])
