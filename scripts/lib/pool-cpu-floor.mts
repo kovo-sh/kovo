@@ -7,7 +7,8 @@
  *    `cpuFloor`, the least loaded of them. Refused nodes (lifecycle, offline, capability, disk, `io` PSI) never become
  *    rows, and a row short of RAM or under its memory / IO pressure ceilings is not `cpuShortOnly`, so neither is a pick.
  *  - `placeOnFloor` (pool-scheduler `selectNode`): places that node with reason `floor`. It runs once, on the decision
- *    over every capable node, so a node with real headroom always wins over a floor place.
+ *    over every capable node, so a node with real headroom wins over a floor place, unless it already runs so many of
+ *    a burst of alike jobs (`evenly`) that a node without headroom costs the next one less (`roomIsOverShared`).
  *  - `placeOnBestNode`: the shared wait -> place shape, also run-batch's progress floor (run-batch-leases).
  *
  * CPU is elastic and the check is seconds long: a busy node slows it a little, while waiting for a gate to end stalls
@@ -47,6 +48,29 @@ type Wait = {
 /** What a node's `cpuFloor` jobs, one more included, cost each other there. */
 const floorShare = (r: Row): number => (r.cpuFloorJobs + 1) * r.tasksPerCore
 
+/** The node that one more `cpuFloor` job costs least, of those short of CPU at most; the freer one on a tie. */
+const leastShared = <R extends Row>(rows: readonly R[]): R | undefined =>
+  rows
+    .filter(r => r.cpuShortOnly)
+    .sort(
+      (a, b) =>
+        floorShare(a) - floorShare(b) ||
+        b.h.effectiveFreeRatio - a.h.effectiveFreeRatio ||
+        b.h.freeCores - a.h.freeCores,
+    )[0]
+
+/**
+ * Many alike `cpuFloor` jobs at once (`evenly`): true when a node that is short of CPU, but runs few of them, costs the
+ * next one less than every node with room. Room alone drew a landing's whole burst onto the one or two nodes that had
+ * any: 11 container tests started together on one node took a median 327 s there, up to 4 took 39 s.
+ */
+export function roomIsOverShared(
+  rows: readonly (Row & { readonly eligible: boolean })[],
+): boolean {
+  const best = leastShared(rows)
+  return best !== undefined && !rows.some(r => r.eligible && floorShare(r) <= floorShare(best))
+}
+
 /** The wait of a pick whose `rows` (freest first, never empty) all fall short. `cpuFloor` is the profile's flag. */
 export function capacityWait(
   rows: readonly Row[],
@@ -59,16 +83,7 @@ export function capacityWait(
   const top = rows[0]
   const healthy = top.h.effectiveFreeRatio >= opts.healthyRatio
   // Stable sort: rows equal on every key keep the pick's own order (fewest slots, least recently placed).
-  const floor = opts.cpuFloor
-    ? rows
-        .filter(r => r.cpuShortOnly)
-        .sort(
-          (a, b) =>
-            floorShare(a) - floorShare(b) ||
-            b.h.effectiveFreeRatio - a.h.effectiveFreeRatio ||
-            b.h.freeCores - a.h.freeCores,
-        )[0]
-    : undefined
+  const floor = opts.cpuFloor ? leastShared(rows) : undefined
   return {
     action: 'wait',
     reason: !healthy ? 'pool_saturated' : top.coresFit ? 'insufficient_ram' : 'insufficient_cores',
