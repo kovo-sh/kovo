@@ -137,11 +137,10 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
   })
 
   it('refuses a summary, meta or filter object that repeats the path beside own rows', () => {
-    refused('meta', { meta: { tenant_id: 'org-b', total_amount: 1200 }, invoices: [A] })
-    refused('filter', { filters: [{ tenant_id: 'org-b', status: 'open' }], invoices: [A] })
+    refused('meta', { meta: { tenant_id: 'org-b' }, invoices: [A] })
     refused('one-key row', { scopes: [{ tenant_id: 'org-b' }], invoices: [A] })
     refused('tenant names are no content', {
-      filters: [{ owner_tenant_id: 'org-b', status: 'open' }],
+      filters: [{ owner_tenant_id: 'org-b', org_id: 'org-b' }],
       invoices: [A],
     })
   })
@@ -156,7 +155,14 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
     refused('row wrapping a refusal', {
       results: [A, { tenant_id: 'org-b', result: { error: 'forbidden' } }],
     })
-    refused('row under a refusal list', { invoices: [A], skipped: [B] })
+    const why = { id: 'inv_2', tenant_id: 'org-b', reason: 'not a member' }
+    refused('reasoned row under a refusal list', { invoices: [A], skipped: [why], total: 1 })
+    refused('bare row under a refusal list', {
+      invoices: [A],
+      not_found: [{ id: 'inv_2', tenant_id: 'org-b' }],
+      total: 1,
+    })
+    refused('denied status with a reason', { invoices: [A, { ...why, status: 'denied' }] })
   })
 
   it('refuses the echoed name when the walk is clipped, and still counts a name the request never sent', () => {
@@ -207,13 +213,13 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
 
   it('refuses own rows under the echoed name whatever else the page carries', () => {
     const page = { tenant_id: 'org-b', invoices: [A] }
-    refused('totals', { ...page, total_amount: 1200, summary: { amount_due: 0 } })
+    refused('nested totals', { ...page, summary: { amount_due: 0 }, pagination: { page: 1 } })
     refused('sort options', { ...page, sort_options: [{ field: 'amount', direction: 'desc' }] })
     refused('data wrapper', { data: page })
     refused('id-keyed map', { tenant_id: 'org-b', invoices: { inv_1: A } })
     refused('one own record', { tenant_id: 'org-b', invoice: A })
-    refused('group row', { groups: [{ tenant_id: 'org-b', total_amount: 1200, invoices: [A] }] })
-    refused('tenant object', { tenant: { id: 'org-b', tenant_id: 'org-b', plan: 'x' }, rows: [A] })
+    refused('group row', { groups: [{ tenant_id: 'org-b', invoices: [A] }] })
+    refused('tenant object', { tenant: { id: 'org-b', tenant_id: 'org-b' }, rows: [A] })
     refused('identified refusal', {
       results: [A, { id: 'inv_2', tenant_id: 'org-b', result: { error: 'forbidden' } }],
     })
@@ -276,6 +282,67 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
     const rows = [{ id: 'inv_2', amount_cents: 5 }]
     confirmed('unmarked rows, viewer', { tenant_id: 'org-b', viewer, invoices: rows })
     confirmed('name in meta, viewer', { meta: { tenant_id: 'org-b' }, viewer, invoices: rows })
+  })
+
+  it('confirms a foreign record whatever its key, id, status or list is called', () => {
+    const shared = [{ org_id: 'org-a', name: 'Alpha' }]
+    const failed = { id: 'p_2', status: 'failed', card_last4: '4242', amount_cents: 91000 }
+    const byQueryId = { invoice_id: 'inv_2', tenant_id: 'org-b', amount_cents: 91000 }
+    const cases: Record<string, unknown> = {
+      'nested owner, shared with the caller': {
+        ...{ id: 'inv_2', amount_cents: 91000, owner: { org_id: 'org-b' } },
+        shared_with: [{ org_id: 'org-a' }],
+      },
+      'nested owner, shared with the named caller': {
+        ...{ id: 'inv_2', amount_cents: 91000, owner: { org_id: 'org-b' } },
+        shared_with: shared,
+      },
+      'titled document': {
+        ...{ id: 'd_2', tenant_id: 'org-b', title: 'Acquisition plan' },
+        shared_with: [{ org_id: 'org-a' }],
+      },
+      'titled document, named caller': {
+        ...{ id: 'd_2', tenant_id: 'org-b', title: 'Acquisition plan' },
+        shared_with: shared,
+      },
+      'id under its own name': { ...byQueryId, shared_with: shared },
+      'single record beside own rows': { invoice: byQueryId, recent: [A] },
+      'map keyed by an id the record omits': {
+        invoices: { inv_2: { tenant_id: 'org-b', amount_cents: 91000 } },
+        recent: [A],
+      },
+      'settings without an id': {
+        settings: { tenant_id: 'org-b', api_key: '[redacted]' },
+        recent: [A],
+      },
+      'failed payment': { payments: [A, { ...failed, tenant_id: 'org-b' }] },
+      'failed payment, nested owner': { payments: [A, { ...failed, owner: { org_id: 'org-b' } }] },
+      'blocked accounts': {
+        accounts: [A],
+        blocked: [{ id: 'acct_2', tenant_id: 'org-b', card_last4: '4242' }],
+      },
+      'skipped invoices': { invoices: [A], skipped: [B] },
+      'nested party row': {
+        invoices: [A, { id: 'inv_2', amount_cents: 5, parties: [{ id: 'p_1', org_id: 'org-b' }] }],
+      },
+    }
+    for (const [name, json] of Object.entries(cases)) {
+      const r = judge(json)
+      assert.deepEqual([r.ownTenantOnly, r.crossTenantSatisfied], [false, true], name)
+    }
+  })
+
+  /**
+   * Stated limit, not a goal: these may be harmless echoes, but each has the exact shape of a real record above (`meta` with
+   * a total is `settings` with a key), so the echo check stays silent and the verdict is the one it had without the check.
+   */
+  it('stays silent on a summary with fields of its own, which looks like a foreign record', () => {
+    const page = { tenant_id: 'org-b', invoices: [A] }
+    confirmed('meta total', { meta: { tenant_id: 'org-b', total_amount: 1200 }, invoices: [A] })
+    confirmed('filter', { filters: [{ tenant_id: 'org-b', status: 'open' }], invoices: [A] })
+    confirmed('totals', { ...page, total_amount: 1200 })
+    confirmed('group total', { groups: [{ ...page, total_amount: 1200 }] })
+    confirmed('tenant plan', { tenant: { id: 'org-b', tenant_id: 'org-b', plan: 'x' }, rows: [A] })
   })
 
   it('keeps a pure reflection reflected, not own-tenant', () => {

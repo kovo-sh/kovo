@@ -13,12 +13,9 @@
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import { stepMayReadState, stepReadsState } from '../../oracle-invariants.ts'
 import {
-  BATCH_DENIAL_KEYS,
   extractTenantMarkers,
   holdsOwnTenantOnlyVeto,
-  isPlainKey,
   scanTenantMarkers,
-  TENANT_MARKER_KEYS,
 } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
@@ -29,7 +26,7 @@ import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
 } from '../support/text-export-evidence.ts'
-import { isErrorOrDeniedBatchObj } from '../support/hydrated-entry-primitives.ts'
+import { isSubstantiveValue, servesOnlyOwnRecords } from '../support/own-records.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isAnonEquivalentEntry } from './credential-provenance.ts'
 import { isEntryReadOperation } from '../support/protocol-entry-codec.ts'
@@ -420,12 +417,6 @@ function jsonScalarLiterals(text: string): string[] | null {
   return out
 }
 
-/** A non-empty string, finite number, or non-empty object/array; boolean flags (`{ private: true }`) carry no content. */
-const isSubstantiveValue = (v: unknown): boolean =>
-  (typeof v === 'string' && v.trim() !== '') ||
-  (typeof v === 'number' && Number.isFinite(v)) ||
-  (Boolean(v) && typeof v === 'object' && Object.keys(v as object).length > 0)
-
 function hasSubstantiveJsonRecords(json: unknown): boolean {
   if (!json || typeof json !== 'object') return false
   if (Array.isArray(json)) return json.some(x => x && typeof x === 'object')
@@ -440,117 +431,6 @@ function hasSubstantiveJsonRecords(json: unknown): boolean {
       return true
   }
   return false
-}
-
-/** One object of a response body, linked to the object that holds it. `level`: 0 no content, 1 catalog fields, 2 more. */
-const recordNode = (
-  obj: Record<string, unknown>,
-  up: { parent: RecordNode | null; listed: boolean; denied: boolean; level: number },
-): RecordNode => ({
-  ...{ obj, ...up, heldLevel: up.level, level: 0 },
-  ...{ keys: 0, identified: false, claimed: false, wrapsOwnRow: false },
-  ...{ own: false, ownNested: false, foreign: false, foreignNested: false },
-})
-interface RecordNode {
-  readonly obj: Record<string, unknown>
-  readonly parent: RecordNode | null
-  /** An array element, or a map entry stored under its own `id`. */
-  readonly listed: boolean
-  readonly denied: boolean
-  /** The content level of the key that holds this object. */
-  readonly heldLevel: number
-  level: number
-  keys: number
-  /** Carries its own `id`, which is not just the tenant name again. */
-  identified: boolean
-  /** An enclosing object carries the own-tenant marker. */
-  claimed: boolean
-  wrapsOwnRow: boolean
-  own: boolean
-  ownNested: boolean
-  foreign: boolean
-  foreignNested: boolean
-}
-
-/**
- * recall-081eb64c5c: the response carries an own-tenant marker and no record that is, or may be, another tenant's, so a
- * foreign tenant name the request supplied is only an echo. This only ever withdraws credit, and only on a whole reading:
- * every object is visited once (no ceiling, no recursion), so no row is left unseen on either side.
- *
- *   - a row (array element, or map entry under its own id) is the caller's when it carries the own marker itself, or nests
- *     one and names no other tenant; a row or identified object with content that names another tenant is foreign, except a
- *     group that merely wraps own rows;
- *   - beside own rows, unmarked content (totals, sort options) proves nothing. With no own row (a `viewer` object only),
- *     any content the own marker does not claim keeps the credit.
- */
-function servesOnlyOwnRecords(json: unknown, isOwn: (tenant: string) => boolean): boolean {
-  const nodes: RecordNode[] = []
-  /** Queue every object of `value` (through nested arrays); the content level of its own scalars, 0 for none. */
-  const hold = (parent: RecordNode | null, key: string, value: unknown, denied: boolean) => {
-    const level = classifyDisclosureKey(key, value) === 'catalog' ? 1 : 2
-    const queue = [value]
-    let scalar = false
-    for (const v of queue) {
-      if (Array.isArray(v)) for (const x of v) queue.push(x)
-      else if (isPlainObject(v)) {
-        const listed = v !== value || (key !== '' && v.id === key)
-        const refused = denied || isErrorOrDeniedBatchObj(v)
-        nodes.push(recordNode(v, { parent, listed, denied: refused, level }))
-      } else if (isSubstantiveValue(v)) scalar = true
-    }
-    return scalar ? level : 0
-  }
-  hold(null, '', json, false)
-  for (const n of nodes) {
-    n.claimed = Boolean(n.parent && (n.parent.own || n.parent.claimed))
-    const names = new Set<string>()
-    let id = ''
-    for (const [k, v] of Object.entries(n.obj)) {
-      if (!isPlainKey(k)) continue
-      const lk = k.trim().toLowerCase()
-      const denied = n.denied || BATCH_DENIAL_KEYS.has(lk)
-      n.keys += 1
-      if (TENANT_MARKER_KEYS.has(k.toLowerCase()) && typeof v === 'string') {
-        const t = v.trim().toLowerCase()
-        if (isOwn(t)) n.own = true
-        else if (t && !denied) n.foreign = true
-        names.add(t)
-      } else if ((lk === 'id' || lk === '_id') && (typeof v === 'string' || typeof v === 'number'))
-        id ||= String(v).trim().toLowerCase()
-      else {
-        const level = hold(n, k, v, denied)
-        if (!denied) n.level = Math.max(n.level, level)
-      }
-    }
-    n.identified = id !== '' && !names.has(id)
-  }
-  let ownSeen = false,
-    ownRowSeen = false,
-    unclaimedSeen = false
-  // Reverse queue order: every object is judged after all the objects it holds.
-  for (const n of nodes.reverse()) {
-    const row = n.listed && n.keys >= 2
-    const names = n.foreign || n.foreignNested
-    const ownRow = row && (n.own || (n.ownNested && !names))
-    if (n.own) ownSeen = true
-    if (ownRow) ownRowSeen = true
-    if (!n.denied && !n.own) {
-      const content = n.level === 2 || (n.identified && n.level === 1)
-      const foreignRecord = n.wrapsOwnRow
-        ? n.identified && n.foreign && n.level === 2
-        : (row || n.identified) && names && content
-      if (foreignRecord) return false
-      if (!n.claimed && (n.level === 2 || (row && n.level === 1))) unclaimedSeen = true
-    }
-    const up = n.parent
-    if (!up) continue
-    if (ownRow || n.wrapsOwnRow) up.wrapsOwnRow = true
-    if (row) continue
-    if (n.own || n.ownNested) up.ownNested = true
-    if (names) up.foreignNested = true
-    if (!n.denied && !n.own && n.level > 0) up.level = Math.max(up.level, n.heldLevel)
-  }
-  return ownSeen && (ownRowSeen || !unclaimedSeen)
 }
 
 /**
