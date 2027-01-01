@@ -13,6 +13,7 @@ import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
   ONE_WORKSPACE,
@@ -179,6 +180,20 @@ describe(
         })
   },
 )
+
+test('a write that carries a mutation canary shows itself against one read: no second look', async () => {
+  const { rows, counters, why } = await proveOnForks({
+    ...{ ...RBAC, guard: 'none' },
+    script: `
+await kovo.setup(() => kovo.user('olga').fetch('/api/reports', { method: 'POST', json: { note: 'plan', slug: 'rep_plan' } }))
+const note = kovo.mint('mutationCanary')
+await kovo.probe(() => kovo.user('mia').fetch('/api/reports/rep_plan', { method: 'PATCH', json: { note } })${observing('olga', `'/api/reports/rep_plan'`)})`,
+  })
+  const capsule = rows.at(-1)?.snapshot ?? assert.fail(why)
+  const wire = thinWireEffectOf(capsule, { runId: 'stored', port: { kind: 'wire_only' } })
+  assert.ok(wire.kind === 'live_effect' && wire.effect.kind === 'state_delta', why)
+  assert.equal(counters[STEADY_READS] ?? 0, 0, why)
+})
 
 describe('NONE: without a counterparty read the refusal stands', { concurrency: true }, () => {
   test('no read named: the host derives none, and the hint names the observer, not a second send', async () => {

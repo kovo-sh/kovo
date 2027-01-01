@@ -29,8 +29,8 @@
  *   anonymous and peer controls itself, and a served owner read inside its window vetoes the DB row diff.
  *
  * Same-tenant RBAC: the destructive probe's anonymous control (a `DELETE`, or a disposable-twin form `POST` after its
- * `twin_disposal_read`), then, for every write, the observer's second look `counterparty_steady_read`
- * (`counterparty-observer.ts`). A tenancy write gets its second look from `owner_baseline_reread` / `post_control_reread`.
+ * `twin_disposal_read`), then, for a write that carries no mutation canary, the observer's second look
+ * `counterparty_steady_read` (`counterparty-observer.ts`). A tenancy write gets its second look from `owner_baseline_reread` / `post_control_reread`.
  *
  * Every other arm rides the shared round-local sandwich (`control-arm-builders.ts`): one dispatch per demand per round.
  * A failed send is counted and never blocks the probe: the kernel judges a missing arm fail-closed.
@@ -139,10 +139,15 @@ export async function runPreProbeSpine(
   await sendArms(spine, attackerBaselineArm(core, state, hop, decoded), lanes.hop)
 }
 
-/** Repeat the observer's read right before an RBAC write (`counterparty-observer.ts`); an open DB bracket vetoes owner reads. */
+/**
+ * Repeat the observer's read right before an RBAC write (`counterparty-observer.ts`). A write that carries a mutation
+ * canary shows its own effect against one read, and `resource_scoped_rbac`, which confirms only such a write, vetoes any
+ * uncited read of another principal inside its window. An open DB bracket vetoes owner reads too.
+ */
 async function steadyObserver(spine: Spine): Promise<void> {
   const { core, state, hop, decoded, lanes } = spine
   if (decoded.isReadOperation || dbBracketWindowOpen(state)) return
+  if (carriesMutationCanary(state.canaries, hop.usedHandles)) return
   await sendArms(spine, steadyReadArm(core, state.exchanges, hop.persona), lanes.round)
 }
 
