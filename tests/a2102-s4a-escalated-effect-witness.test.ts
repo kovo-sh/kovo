@@ -524,7 +524,7 @@ describe('4. what an acquittal is reused for', () => {
   test('an acquittal of one obligation never dismisses a review that owes the other', () => {
     const review = (acquittalObligation: SealedReviewRef['acquittalObligation']) => ({
       ...{ lead: leadOf('POST', '/roles'), question: settledQuestionOf('access_control') },
-      ...{ shownDenials: [], acquittalObligation, storedSink: 'none' as const },
+      ...{ shownDenials: [], acquittalObligation },
     })
     const [grantOnly, ceiling] = [review('operation_grant'), review('privilege_ceiling')]
     for (const [stored, other] of [

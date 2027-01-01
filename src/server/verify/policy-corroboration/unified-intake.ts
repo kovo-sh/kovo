@@ -176,7 +176,7 @@ export type ReviewIntake =
 /** What a review's acquittal key covers (`acquittal-cache.ts`). */
 export type SealedReviewRef = Pick<
   Extract<ReviewIntake, { readonly kind: 'review' }>,
-  'lead' | 'question' | 'shownDenials' | 'acquittalObligation' | 'storedSink'
+  'lead' | 'question' | 'shownDenials' | 'acquittalObligation'
 >
 
 /** One `kovo-board lead` post, redacted at persistence. */
@@ -641,9 +641,9 @@ function chooseWitness(
 
 const reviewRefOf = (
   lead: StoredVerificationLead,
-  { witness, observedDenials, shown, settled, storedSink }: ArguedChoice,
+  { witness, observedDenials, shown, settled }: ArguedChoice,
 ): SealedReviewRef => ({
-  ...{ lead, storedSink },
+  lead,
   question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
   acquittalObligation: acquittalObligationOf(settled.effect),
   shownDenials: shownDenialKeysOf(
@@ -692,6 +692,7 @@ function decideLead(
   return {
     kind: 'review',
     ...review,
+    storedSink: choice.storedSink,
     shownIdentityKeys: shownIdentityKeysOf(shown),
     suspectedGrantIds,
     claims,
