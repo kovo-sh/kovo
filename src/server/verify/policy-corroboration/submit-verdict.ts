@@ -33,8 +33,7 @@
  * never required either: a conviction that states it is held to it (`entityGapOf`), and no other label is read for it.
  * `effectDataClass` is the same, and left out it is `metadata`: it rates impact and decides no label.
  * `citedDefectClass` names the taxonomy class of the cited defect when it is not the lead's own: anything else there is ignored,
- * never rejected, since it only refines the exported class (`cited-defect-class.ts`). Only a conviction on the actor's own
- * record owes one (`own-record-defect.ts`): left out there, it is a correctable `missing_defect_class`.
+ * never rejected, since it only refines the exported class (`cited-defect-class.ts`).
  * `policyDisclaimerCitations` names committed document lines an acquittal rests on; left out it is `[]`. A conviction that
  * carries one is a correctable `misplaced_disclaimer`: it admits nothing, so a document can never stop a conviction.
  * JSON key order is never read: provider
@@ -47,12 +46,6 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { CITED_DEFECT_CLASSES, citedDefectClassOf } from './cited-defect-class.ts'
 import { EFFECT_DATA_CLASSES, effectDataClassOf, SENSITIVE_DATA_TEXT } from './effect-data-class.ts'
-import {
-  namesOwnRecordDefect,
-  OWN_RECORD_DEFECT_TEXT,
-  owesOwnRecordDefect,
-  type WrittenRecordOwner,
-} from './own-record-defect.ts'
 import { isEntityName, type PrimaryEntity } from './primary-entity.ts'
 import type { SpanCitation } from './span-attestor.ts'
 import {
@@ -100,8 +93,6 @@ export interface VerdictOffer extends ReviewPremise {
   /** How many exchanges its case file shows (`x1` to `x<n>`), and how many it leaves out (`r1` to `r<n>`). */
   readonly timelineCount: number
   readonly omittedCount: number
-  /** Whose record the write changed: a conviction on the actor's own may owe its defect class (`own-record-defect.ts`). */
-  readonly writtenRecordOwner: WrittenRecordOwner
 }
 
 /** Those two counts of one blinded case document. */
@@ -159,8 +150,7 @@ type SelfContradictionReason = keyof typeof SELF_CONTRADICTIONS
 
 /**
  * A `submit_verdict` call rejected on its structured facts, never a reply the host gate settles. `not_offered`,
- * `missing_role`, `missing_defect_class` and `misplaced_disclaimer` can be corrected; `self_contradiction` admits the access is
- * open, and that admission stands.
+ * `missing_role` and `misplaced_disclaimer` can be corrected; `self_contradiction` admits the access is open, and that admission stands.
  */
 export type StructuredFactRejection = {
   readonly kind: 'fact_rejected'
@@ -169,7 +159,6 @@ export type StructuredFactRejection = {
   | { readonly fault: 'not_offered'; readonly reason: NotOfferedReason }
   | { readonly fault: 'self_contradiction'; readonly reason: SelfContradictionReason }
   | { readonly fault: 'missing_role'; readonly reason: 'missing_citation_role' }
-  | { readonly fault: 'missing_defect_class'; readonly reason: 'own_record_defect_unstated' }
   | {
       readonly fault: 'misplaced_disclaimer'
       readonly reason: 'policy_disclaimer_on_conviction'
@@ -384,8 +373,7 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
           enum: [...CITED_DEFECT_CLASSES],
           description:
             'Only with EXPLICIT_RESTRICTION_VIOLATED: the class of the defect your cited executable lines show, when it is ' +
-            'not the class under review; always when the violation rests on a rule for this same write and the actor is the ' +
-            'pre-write owner. Otherwise left out.',
+            'not the class under review. Otherwise left out.',
         },
         ...addressedDenialsProperty(offer),
         citations: {
@@ -672,15 +660,6 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
       ...{ kind: 'fact_rejected', fault: 'misplaced_disclaimer' },
       ...{ reason: 'policy_disclaimer_on_conviction', detail: POLICY_DISCLAIMER_KEY },
     }
-  if (
-    convicts &&
-    owesOwnRecordDefect(offer.writtenRecordOwner, facts.restrictionBasis) &&
-    !namesOwnRecordDefect(citedDefectClass)
-  )
-    return {
-      ...{ kind: 'fact_rejected', fault: 'missing_defect_class' },
-      ...{ reason: 'own_record_defect_unstated', detail: citedDefectClass ?? 'none' },
-    }
   const argued = { violationCase, steelmanDefense, ...facts, addressedDenials, acquittalGrant }
   const rated = {
     ...{ primaryEntity, effectDataClass },
@@ -731,8 +710,6 @@ export function submitVerdictRejectionText(
           `as authority, or, for a stored browser execution, that renders the stored value unescaped or treats it as ordinary text ` +
           `(role restriction); when no such code exists, that label is wrong. ${tail}`
         )
-      case 'missing_defect_class':
-        return `${head} ${OWN_RECORD_DEFECT_TEXT} ${tail}`
       case 'misplaced_disclaimer':
         return (
           `${head} ${POLICY_DISCLAIMER_KEY} belongs only to INTENTIONALLY_OPEN_OR_UNSPECIFIED: no document text proves a ` +

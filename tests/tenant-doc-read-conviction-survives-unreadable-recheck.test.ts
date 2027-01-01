@@ -7,8 +7,6 @@
  * Real pass, case files, git intake and live fact check (its own re-asks included); only the two model edges are scripted.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
@@ -28,18 +26,10 @@ import {
   SCOPED_LIST,
   type Review,
 } from './helpers/sibling-review-pass.ts'
-import { quotesMoreThanOneWord } from '../src/server/verify/policy-corroboration/span-claim-quotes.ts'
-import { G4_FIXTURE_ROOT } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { NOTHING_READ } from './helpers/review-offer.ts'
 
 const CONVICTS = convicts('same_entity_read_restricted', READ, SCOPED_LIST)
-const CONSISTENT = JSON.stringify({
-  ...{ contradictions: [], verdict: 'consistent' },
-  disclosedDataQuote: readFileSync(join(G4_FIXTURE_ROOT, 'apps', DOC.app, READ[0]), 'utf8')
-    .split('\n')
-    .slice(READ[1] - 1, READ[2])
-    .find(quotesMoreThanOneWord),
-})
+const CONSISTENT = JSON.stringify({ contradictions: [], verdict: 'consistent' })
 const CUT = '{"contradictions": [], "verdict": "consis'
 const CONTRADICTED = JSON.stringify({
   contradictions: [

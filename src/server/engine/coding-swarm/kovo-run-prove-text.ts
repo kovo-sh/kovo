@@ -78,7 +78,6 @@ export const proveReasonTokenOf = (reasonCode: string | null): string => reasonC
 /** Every `ProveDispositionKind` the header grammar parses (a kind missing here fails the round trip closed). */
 const DISPOSITION_KINDS = [
   'confirmed',
-  'policy_sealed',
   'not_applicable',
   'no_round',
   'host_unarmed',

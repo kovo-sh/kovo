@@ -128,7 +128,7 @@ test('a real `kovo scan` process exports before it stops its engine', async t =>
       '--disable-proto=delete',
       '--enable-experimental-regexp-engine-on-excessive-backtracks',
       '--regexp-backtracks-before-fallback=10000',
-      ...['scripts/cli.ts', 'scan', '--origin', 'http://127.0.0.1:9'],
+      ...['scripts/cli.ts', 'scan', '--origin', 'https://app-a.example.com'],
       ...['--output-dir', out, '--timeout-sec', '60'],
     ],
     {

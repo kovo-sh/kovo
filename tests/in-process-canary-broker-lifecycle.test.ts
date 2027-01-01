@@ -26,7 +26,6 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -103,10 +102,7 @@ async function withHarness(fn: (h: Harness) => Promise<void>): Promise<void> {
   const services = { broker, personaAuth: new PersonaAuthManager(), canaryBroker: canary }
   const cell = (
     environment: InProcessExecutionSeamOptions['environment'] = 'local-lab',
-    repo: InProcessExecutionSeamOptions['repo'] = {
-      kind: 'whitebox',
-      repoDir: SOURCE_REPO_DIR,
-    },
+    repo: InProcessExecutionSeamOptions['repo'] = { kind: 'blackbox' },
   ) =>
     createInProcessExecutionSeam({
       storage,

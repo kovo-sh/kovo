@@ -31,8 +31,6 @@ interface Launched {
   readonly tmpfs: readonly string[]
   /** What `exec <ctr> find` lists, each path only when a root it was given holds it: nothing until a test adds one. */
   readonly files: string[]
-  /** Whether a freeze holds it. */
-  paused: boolean
 }
 
 export interface BootedLabEngine {
@@ -69,8 +67,6 @@ const documentOf = (c: Launched): Record<string, unknown> =>
       Status: c.exitCode === null ? 'running' : 'exited',
       Running: c.exitCode === null,
       Restarting: false,
-      Paused: c.paused,
-      Pid: 4242,
       ExitCode: c.exitCode ?? 0,
       StartedAt: '2026-01-01T00:00:00Z',
     },
@@ -121,7 +117,6 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
       readonlyRootfs: argv.includes('--read-only'),
       tmpfs: flagValues(argv, '--tmpfs'),
       files: [],
-      paused: false,
     })
     if (labels['dev.kovo.role'] === 'proxy') {
       const mount = argv.find(arg => arg.startsWith(PROXY_SOURCE)) ?? ''
@@ -180,8 +175,6 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
       )
       return JSON.stringify(Object.fromEntries(members.map(c => [c.id, { Name: c.name }])))
     }
-    if (verb === 'pause' || verb === 'unpause')
-      for (const c of containers.values()) if (args.includes(c.id)) c.paused = verb === 'pause'
     if (verb === 'container' && args[1] === 'rm') for (const name of args) containers.delete(name)
     return ''
   }

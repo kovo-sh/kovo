@@ -133,10 +133,7 @@ const forkScopeOf = ({ resolvedUrl, dial }: HopPlace): RedeemedForkScope =>
 export const sameCopy = (a: RedeemedForkScope, b: RedeemedForkScope): boolean =>
   a.kind === 'fork' ? b.kind === 'fork' && a.forkId === b.forkId : b.kind === 'canonical'
 
-export const forms = (token: string): readonly string[] => [
-  token,
-  ...buildSecretEncodingVariants(token),
-]
+const forms = (token: string): readonly string[] => [token, ...buildSecretEncodingVariants(token)]
 
 const requestTexts = (f: HostExchangeFact): readonly string[] => [
   f.url,
@@ -148,7 +145,7 @@ const carriesAny = (texts: readonly string[], needles: readonly string[]): boole
   texts.some(text => needles.some(needle => text.includes(needle)))
 
 /** Whether the request of `f` carried the token: its text, or its credential atoms (`hmac: null`: its text alone). */
-export const requestCarries = (
+const requestCarries = (
   f: HostExchangeFact,
   needles: readonly string[],
   hmac: WireBindingHmac | null,
@@ -156,7 +153,7 @@ export const requestCarries = (
   carriesAny(requestTexts(f), needles) ||
   f.wireAuthCustody?.wireCredentialAtoms.some(a => a.valueHmac === hmac) === true
 
-export const responseCarries = (f: HostExchangeFact, needles: readonly string[]): boolean =>
+const responseCarries = (f: HostExchangeFact, needles: readonly string[]): boolean =>
   carriesAny([...Object.values(f.responseHeaders), f.rawResponseBody ?? ''], needles)
 
 /** Whether `f` carried the token on any plane. */

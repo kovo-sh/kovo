@@ -6,7 +6,7 @@
  * never through its own hand-rolled parser.
  *
  * `readRuntimeConfig()` is rebuilt from the LIVE env on every call (no memoization), so tests that
- * flip a `process.env` key between cases keep their exact semantics.
+ * flip `process.env.KOVO_ALLOW_LOCAL_LAB` between cases keep their exact semantics.
  */
 import { statSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -120,15 +120,18 @@ export function resolveSafetyConfig(env?: ConfigEnv): Readonly<SafetyConfig> {
   return buildSafetyConfig(env ?? runtimeEnv())
 }
 
-/** Always true: local labs are the only targets, so no process opt-in is left. Goes with its last callers. */
-export function isLocalLabAllowed(_env?: ConfigEnv): boolean {
-  return true
+/** Process-level local-lab opt-in (`KOVO_ALLOW_LOCAL_LAB=1`), read from `env`, else the live env. */
+export function isLocalLabAllowed(env?: ConfigEnv): boolean {
+  return resolveSafetyConfig(env).allowLocalLab
 }
 
-/** Whether the grant reaches local-lab addresses: only its own `allowLocalLab` says so, no process flag. */
+/**
+ * Effective local-lab gate: the grant must request it AND the operator must have opted in.
+ * Replaces every `Boolean(grant.allowLocalLab && process.env.KOVO_ALLOW_LOCAL_LAB === '1')`.
+ */
 export function grantAllowsLocalLab(
   grant: { readonly allowLocalLab?: boolean | null } | null | undefined,
-  _env?: ConfigEnv,
+  env?: ConfigEnv,
 ): boolean {
-  return Boolean(grant?.allowLocalLab)
+  return Boolean(grant?.allowLocalLab) && isLocalLabAllowed(env)
 }

@@ -351,8 +351,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       assert.ok(s0.pausedMs > 0)
       await dropOpaqueS0(io, r.runId, s0.held)
     }
-    // The sibling and the app, each in every round.
-    assert.equal(claims.filter(c => (c as { runId: string }).runId === r.runId).length, 10)
+    assert.equal(claims.filter(c => (c as { runId: string }).runId === r.runId).length, 5)
     // Hashing is Phase B: nothing but the copy, the commit and the ownership audit ran under the pause.
     const verbs = r.seen.map(args => (args.includes('-e') ? 'node' : (args[0] ?? '')))
     assert.ok(verbs.lastIndexOf('node') > verbs.lastIndexOf('unpause'))
@@ -601,9 +600,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const turns = r.seen
       .map(([verb]) => verb)
       .filter(verb => verb === 'pause' || verb === 'unpause')
-    // One `pause` holds the sibling and the app; each is resumed by its own `unpause`.
-    const turn = ['pause', 'unpause', 'unpause']
-    assert.deepEqual(turns, [...turn, ...turn])
+    assert.deepEqual(turns, ['pause', 'unpause', 'pause', 'unpause'])
   })
 
   test('an abort in the middle of the copy still resumes the sibling and removes the copy', async t => {
@@ -703,7 +700,7 @@ await freezeStackS0(
 
     assert.equal(await isPaused(id), true, 'the crash left the live sibling frozen')
     const record = readLabRunRecord(r.stateDir, r.runId)
-    assert.deepEqual(record?.pausedContainers, [id, primary?.id])
+    assert.deepEqual(record?.pausedContainers, [id])
     assert.deepEqual(record?.images, [image])
 
     // The host-wide label scan of a real recovery would reach other tests' labs: only this run's record is swept here.
@@ -715,7 +712,7 @@ await freezeStackS0(
       results.map(({ runId, residual }) => ({ runId, residual })),
       [{ runId: r.runId, residual: null }],
     )
-    assert.deepEqual([await isPaused(id), await isPaused(primary?.id ?? '')], [false, false])
+    assert.equal(await isPaused(id), false)
     assert.equal((await raw(['image', 'ls', '-q', image])).trim(), '')
     assert.deepEqual(await r.leftovers(), [])
     assert.equal(readLabRunRecord(r.stateDir, r.runId), null)

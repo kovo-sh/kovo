@@ -13,8 +13,7 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import type { BoardLeadRow } from './board-lead-lifecycle.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
-import { hasActed } from './acted-basis.ts'
-import type { UnprovedOperationRow } from './unproved-operations.ts'
+import { hasActed, type UnprovedOperationRow } from './unproved-operations.ts'
 
 /** One such lead: `op` is the route it names (never a served-id parameter), `origin` the one that answered. */
 export interface ServedLeadRow extends UnprovedOperationRow {

@@ -73,8 +73,6 @@ const HERMETIC_ENV = {
   KOVO_ALLOW_LOCAL_LAB: '1',
   KOVO_OFFLINE: undefined,
   KOVO_NETWORK_FIXTURE: undefined,
-  // `sim-provider.ts` prices a reply so that a budget counts turns: the money kept for one judging would take all of it.
-  KOVO_TIER2_ATTORNEY_PROFILE: 'off',
 }
 
 /** One page holds every event of a simulated run (hundreds). */
@@ -454,18 +452,19 @@ function terminalOf(events: readonly SimEvent[]) {
 }
 
 /**
- * A fresh approved run over the world's documented routes and the sample checkout `setupApprovedRun` mounts: no session
- * opens without readable source, and the simulated scan's own routes are the only ones it may find.
+ * A fresh approved run over the world's documented routes. Its checkout is taken away once the run exists: the session
+ * parses source on a worker thread, which the seed does not order, so a mounted scan has no repeatable schedule.
  */
 async function approveRun(storage: Store, world: SimWorld, budgetUsd: number): Promise<string> {
   const { origin } = world.target
-  const { runId } = await setupApprovedRun(storage, {
+  const { runId, repoDir } = await setupApprovedRun(storage, {
     environment: 'local-lab',
     seeds: [origin],
     tier: 3,
     budgetUsd,
     personas: world.personas.map(toApprovedRunPersona),
   })
+  rmSync(repoDir, { recursive: true })
   for (const [method, pathTemplate] of world.routes)
     storage.upsertEndpoint({ runId, origin, method, pathTemplate, source: 'openapi' })
   return runId

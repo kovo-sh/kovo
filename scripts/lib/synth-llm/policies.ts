@@ -128,7 +128,7 @@ function contentText(content: unknown): string {
 }
 
 /** The prompt text of one request body: what a script that branches on host prompts reads. */
-export function promptText(
+function promptText(
   body: JsonRecord,
 ): Pick<PromptRequest, 'systemPrompt' | 'userPrompt' | 'toolOutputs' | 'lastToolOutput'> {
   const system = typeof body.instructions === 'string' ? [body.instructions] : []

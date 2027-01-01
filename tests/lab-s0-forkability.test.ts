@@ -184,10 +184,8 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
       return { kind: 'ready' }
     },
     exec: { listSqliteFiles: noSqliteSearch, run },
-    survey: async (_runId, _started, exec, signal) => {
-      const finding = await findForkIsolation({ live: { ...io.live, exec } }, admission(signal))
-      return finding.kind === 'forkable' ? { kind: 'forkable', volatileSiblings: [] } : finding
-    },
+    survey: (_runId, _started, exec, signal) =>
+      findForkIsolation({ live: { ...io.live, exec } }, admission(signal)),
     originOf: () => template.origin,
     keyOf: () => (template.present ? { id: 'template' } : undefined),
     gradeOf: () => 'independent_boot',
@@ -325,7 +323,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
           ? { kind: 'ready' }
           : unsettled('db_discovery_incomplete', 'not now')
       },
-      survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
+      survey: async () => ({ kind: 'forkable' }),
       keyOf: () => undefined,
       gradeOf: () => 'independent_boot',
       sizing: testForkSizing(),
@@ -383,7 +381,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
         log.push('start')
         return { kind: 'ready' }
       },
-      survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
+      survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: template.origin ?? '' }),
       gradeOf: () => 'independent_boot',
       sizing: testForkSizing(),
@@ -707,7 +705,6 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
             runId: RUN,
             forkability: 'forkable',
             s0Epoch: value.s0Epoch,
-            volatileSiblings: [],
             trial_container_spawns: 0,
           },
         },

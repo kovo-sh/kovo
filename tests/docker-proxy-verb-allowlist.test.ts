@@ -91,7 +91,7 @@ describe('docker-proxy verb allowlist vs local lab', () => {
           err instanceof LabRequiresHostDockerError && err.code === 'LAB_REQUIRES_HOST_DOCKER',
       )
     })
-    // The same without the retired opt-in.
+    // Refused before the opt-in: the operator learns the topology is wrong, not just the missing flag.
     withEnv({ DOCKER_HOST: kovoEnv.DOCKER_HOST, KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
       assert.throws(
         () => assertLabRunnerAllowed('local-lab'),
@@ -126,7 +126,7 @@ describe('docker-proxy verb allowlist vs local lab', () => {
       assert.doesNotThrow(() => assertLocalLabAllowed('local-lab')),
     )
     withEnv({ DOCKER_HOST: kovoEnv.DOCKER_HOST, KOVO_ALLOW_LOCAL_LAB: undefined }, () =>
-      assert.doesNotThrow(() => assertLocalLabAllowed('local-lab')),
+      assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB=1/),
     )
   })
 

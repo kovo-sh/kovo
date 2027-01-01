@@ -8,8 +8,6 @@
 import { isWordIdentifierChain } from '../../core/text/word-chain.ts'
 import { CAPABILITY_FLOOR_CHARS } from '../../kernel/support/tenancy-visibility-helpers.ts'
 import { isWireCapabilityToken } from '../../kernel/support/wire-capability-tokens.ts'
-import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
-import { jsonScalarsIn } from './json-scalars.ts'
 
 const DATE_RE =
   // @syntactic-regex: rfc RFC 3339 5.6 / ISO 8601 — a calendar date (extended, basic or day-first), with its time and offset
@@ -82,18 +80,3 @@ export const readsAsIssued = (value: string): boolean =>
   value
     .split(/\s+/)
     .some(w => !isPlain(w) && (isWireCapabilityToken(w, CAPABILITY_FLOOR_CHARS) || isCode(w)))
-
-/** Every whole string of a JSON answer that a server may have issued as a capability: an export id, a code, a token. */
-export function capabilityStringsOf(body: unknown): readonly string[] {
-  const parsed = typeof body === 'string' ? parseJsonSafe(body) : { ok: true as const, value: body }
-  if (!parsed.ok) return []
-  const strings = jsonScalarsIn(parsed.value, null, () => null).flatMap(([, v]) =>
-    typeof v === 'string' && isCapabilityString(v) ? [v] : [],
-  )
-  return [...new Set(strings)]
-}
-
-const isCapabilityString = (value: string): boolean =>
-  value.length >= CAPABILITY_FLOOR_CHARS &&
-  isWireCapabilityToken(value, CAPABILITY_FLOOR_CHARS) &&
-  readsAsIssued(value.toLowerCase())

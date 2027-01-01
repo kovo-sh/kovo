@@ -24,7 +24,6 @@ import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { BudgetExceededError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -114,7 +113,7 @@ async function withCell<T>(engine: KovoEngine, fn: (r: Awaited<ReturnType<typeof
   try {
     const result = await runCell({
       storage,
-      repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
+      repo: { kind: 'blackbox' },
       llm: { kind: 'live' },
       services: {
         broker,
@@ -239,7 +238,7 @@ describe('the fork universe of an in-process cell', () => {
     try {
       const cellSeam = await createInProcessExecutionSeam({
         storage,
-        repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
+        repo: { kind: 'blackbox' },
         services: {
           broker: new RequestBroker({ storage, canaryBroker }),
           personaAuth: new PersonaAuthManager(),

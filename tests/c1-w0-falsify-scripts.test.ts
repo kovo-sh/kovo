@@ -4,7 +4,6 @@
  *   - `scripts/eval-tier2-stratified-live.mts` validates offline (`--dry-run`) and drives the production
  *     multi-turn reviewer + span-claim check live against a loopback provider (the only faked edge).
  */
-import { consistentReportOn } from './helpers/consistent-report.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -380,7 +379,7 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
             calls: [
               {
                 name: 'report_span_check',
-                arguments: consistentReportOn(ctx.userPrompt),
+                arguments: { contradictions: [], verdict: 'consistent' },
               },
             ],
           }

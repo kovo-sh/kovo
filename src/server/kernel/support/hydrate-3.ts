@@ -18,7 +18,6 @@ import {
   type SettledCeilingKeys,
   type SettledOrderCeiling,
 } from './settled-order-ceiling.ts'
-import { decodePartLenient } from './decoded-request-plane.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import { restReadbackOnTarget } from './evidence-binding.ts'
 import {
@@ -1161,7 +1160,12 @@ function withoutReplayedArtifact(e: HEntry, plane: CarrierPlane): HEntry {
 const CARRIED_VALUE_DELIMS = /[?&#;,\s]+/
 /** One text's nested readings: percent-decoded, and every string of the JSON document it spells (repeated keys kept). */
 function nestedReadings(text: string): string[] {
-  const out = [decodePartLenient(text, 'literal')]
+  const out: string[] = []
+  try {
+    out.push(decodeURIComponent(text))
+  } catch {
+    // An invalid percent escape has only its verbatim reading.
+  }
   const doc = text.trim()
   if (!doc.startsWith('{') && !doc.startsWith('[') && !doc.startsWith('"')) return out
   const wj = parseWireJsonText(doc)

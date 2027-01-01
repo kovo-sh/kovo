@@ -351,7 +351,6 @@ function settledOn(args: object, premise: ReviewPremise, thinWire: ThinWireSettl
   return settleTier2Assessment({
     ...{ operation: 'op', packetSha256: '', premise, intakeCommitSha: 'c', thinWire },
     preWriteOwner: 'none',
-    probeResponse: { kind: 'none' },
     outcome: {
       kind: 'replied',
       reply: parse.reply,

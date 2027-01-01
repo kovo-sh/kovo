@@ -306,8 +306,6 @@ function refusalPersistenceOf(
     case 's0_quiesce_broken':
       return 'passing'
     case 's0_freeze_refused':
-    // `S_0` is frozen once: every later fork of it differs from the live target in the same way.
-    case 'fork_state_diverged':
     case 'run_disposed':
     case 'run_has_no_lab':
     case 'engine_unforkable':

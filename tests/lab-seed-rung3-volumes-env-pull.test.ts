@@ -346,9 +346,9 @@ describe('kovo seed pin image pull', () => {
 })
 
 describe('kovo seed --help', () => {
-  it('asks for no local-lab opt-in: the lab runner needs none', () => {
+  it('documents the KOVO_ALLOW_LOCAL_LAB=1 opt-in the lab runner enforces', () => {
     const help = formatSeedCliHelp()
-    assert.ok(help.includes('KOVO_INSECURE_NO_SANDBOX=1'), 'the environment section is there')
-    assert.ok(!help.includes('KOVO_ALLOW_LOCAL_LAB'))
+    assert.ok(help.includes('KOVO_ALLOW_LOCAL_LAB=1'))
+    assert.ok(help.includes('Local-lab app runner requires KOVO_ALLOW_LOCAL_LAB=1.'))
   })
 })

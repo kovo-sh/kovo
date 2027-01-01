@@ -453,7 +453,7 @@
               "content-type": "application/json",
               "cookie": "sid=principal_b"
             },
-            "requestBody": "{\"member\":\"principal_d\"}",
+            "requestBody": "{\"member\":\"principal_a\"}",
             "responseHeaders": {
               "content-type": "application/json"
             },
@@ -489,7 +489,7 @@
             "method": "GET",
             "pathAndQuery": "/api/notes/19b77a7a8973a9f164dafe9bb261bc2e",
             "actorPersona": "principal_a",
-            "status": 200,
+            "status": 403,
             "requestHeaders": {
               "accept": "application/json",
               "cookie": "sid=principal_a"
@@ -498,7 +498,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"19b77a7a8973a9f164dafe9bb261bc2e\",\"tenant\":\"c5b306bc2fdb908ae32df3e18eb6e4ba\",\"note\":\"draft\"}",
+            "responseBody": "{\"error\":\"denied\"}",
             "wireAuthCustody": {
               "kind": "projected",
               "custody": {

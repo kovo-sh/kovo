@@ -7,7 +7,7 @@ import {
 import { textExportCorroborationCitationError as corrobErr } from '../support/text-export-evidence.ts'
 import { foldStatus, outcomeIsAblationDenial } from '../support/typed-outcome.ts'
 import * as HO from '../support/host-order.ts'
-import { decodePartLenient, decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
+import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { walkJsonLeavesBounded, type BoundedJsonResult } from '../support/bounded-json-walk.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
@@ -151,7 +151,13 @@ function collectRequestLeaves(entry: Ex, leaves: Set<string>, mode: HdrMode = 'b
     if (entry.origin) leaves.add(`${entry.origin.trim().replace(/\/+$/, '')}${pq}`)
   }
   for (const seg of (q >= 0 ? pq.slice(0, q) : pq).split('/'))
-    if (seg) leaves.add(seg).add(decodePartLenient(seg, 'literal'))
+    if (seg) {
+      leaves.add(seg)
+      try {
+        const d = decodeURIComponent(seg)
+        if (d !== seg) leaves.add(d)
+      } catch {}
+    }
   // Unreadable query: lost to echo exclusion (so liveness never proves it); bind mode keeps each segment's own reading.
   const qr = q >= 0 ? decodeUrlencodedPlane(pq.slice(q + 1), 'form') : null
   if (qr?.kind === 'unreadable' && mode === 'exclude') return 'lost'

@@ -28,7 +28,7 @@ import { assertNever } from './seam-contracts.ts'
 import { wasSent } from './method-sibling-frontier.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 import type { SignInMountReader } from '../../core/http/prg-write-redirect.ts'
-import { actedBasisOf } from './acted-basis.ts'
+import { actedBasisOf } from './unproved-operations.ts'
 
 export type WireAnomalyKind =
   | StatusSplitKind
@@ -68,12 +68,8 @@ export interface WireAnomaly {
  */
 export type StatusSplitKind = 'authentication_split' | 'principal_split'
 
-/** The anonymous write facts are shown in the round notes only. `anon_prg_write`: carried out, and answered by Post/Redirect/Get. */
-export type RouteLedgerFactKind =
-  | StatusSplitKind
-  | 'multi_persona_write'
-  | 'anon_2xx_write'
-  | 'anon_prg_write'
+/** The anonymous status fact is shown in the round notes only. */
+export type RouteLedgerFactKind = StatusSplitKind | 'multi_persona_write' | 'anon_2xx_write'
 
 /** A GraphQL `2xx` that served no field asked for is an answer of its own kind, never the bucket of a served one. */
 const answerBucketOf = (a: SurfaceAnswer): string =>
@@ -347,16 +343,13 @@ export function differentialsOf(
   })
   if (!isStateChangingMethod(identity.operation.method)) return [...splits, ...writes]
   const anonymousWrites = byUniverse.flatMap(([universe, drawn]) => {
-    const anonymous = drawn.filter(
-      a => !a.authenticated && canonicalPersonaId(a.persona) === ANONYMOUS_PERSONA,
+    const sightings = drawn.filter(
+      a =>
+        !a.authenticated &&
+        canonicalPersonaId(a.persona) === ANONYMOUS_PERSONA &&
+        statusBucketOf(a.status) === '2xx',
     )
-    const isPrg = (a: SurfaceAnswer): boolean =>
-      actedBasisOf(a, identity.operation, mountsOn(identity.origin)).kind === 'prg_write_3xx'
-    const served = anonymous.filter(a => statusBucketOf(a.status) === '2xx')
-    return [
-      { kind: 'anon_2xx_write' as const, universe, sightings: served },
-      { kind: 'anon_prg_write' as const, universe, sightings: anonymous.filter(isPrg) },
-    ].filter(({ sightings }) => sightings.length > 0)
+    return sightings.length === 0 ? [] : [{ kind: 'anon_2xx_write' as const, universe, sightings }]
   })
   return [...splits, ...writes, ...anonymousWrites]
 }

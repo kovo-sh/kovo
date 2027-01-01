@@ -5,7 +5,8 @@
  *
  *   - {@link planPhysicalObservers} names each database once, before the freeze. A SQLite file is known by where its bytes
  *     are ({@link PhysicalDbObserver} `physicalKey`): two containers that mount one volume hold one database, under
- *     whatever paths.
+ *     whatever paths. The freeze copies volumes in any case; it has to commit the root file system of the primary only when
+ *     a database is in it, since a commit also carries stale files (a PID file, say) into every fork.
  *   - It refuses a file no fork gets a true copy of: one in memory (`sqlite_tmpfs_unshareable`), one in the root file system of
  *     a container that runs as root (`sqlite_root_owned`: its clone does not), one on a host path a container may write, one
  *     whose journals lie elsewhere, and one whose app turned the journal on disk off.
@@ -57,6 +58,8 @@ export type PhysicalDbPlan =
   | {
       readonly kind: 'planned'
       readonly observers: readonly PhysicalDbObserver[]
+      /** `commit` only when a SQLite database is in the root file system of the primary. */
+      readonly primaryRootfs: 'commit' | 'keep_image'
     }
   | DbRefusal
 
@@ -218,9 +221,13 @@ export function planPhysicalObservers(input: {
     const known = sqlite.get(physicalKey)
     if (known === undefined || readsBetter(found, known)) sqlite.set(physicalKey, found)
   }
+  const inPrimary = [...sqlite.values()].some(
+    ({ place, observer }) => place.kind === 'rootfs' && observer.ownerId === members[0]?.id,
+  )
   return {
     kind: 'planned',
     observers: [...servers.values(), ...[...sqlite.values()].map(({ observer }) => observer)],
+    primaryRootfs: inPrimary ? 'commit' : 'keep_image',
   }
 }
 

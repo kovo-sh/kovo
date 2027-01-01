@@ -72,7 +72,6 @@ const atom = (name: string, valueHmac: string): WireCredentialAtom => ({
 /** A broker-projected atom with its PGI M2 vault stamp (`hostWireAuthCustodyOf` input). */
 const stamped = (name: string, valueHmac: string, vaultOrigin: VaultOrigin): VaultStampedAtom => ({
   ...atom(name, valueHmac),
-  jwsCustody: 'non_jws',
   vaultOrigin,
   jarOrigin: 'other',
 })

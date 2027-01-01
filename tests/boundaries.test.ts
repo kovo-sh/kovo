@@ -83,14 +83,14 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   )
   assert.equal(attempted.length, 0)
 
-  // A local-lab grant alone reaches this computer, and no process switch: a name that also resolves elsewhere is refused.
+  // local-lab requires BOTH grant.allowLocalLab=true AND KOVO_ALLOW_LOCAL_LAB=1
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () =>
     assert.rejects(
       privateBroker.executeHttp({
         hopCustody: 'host_choreography',
         egress: { plane: 'script_http', roundId: null },
         origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ allowLocalLab: true }), AbortSignal.timeout(5_000)),
-      /resolved to public address \(93\.184\.216\.34\); a lab is only on this computer/,
+      /public addresses/,
     ),
   )
   {

@@ -54,7 +54,6 @@ import { standaloneRecordsOf } from './prober-recipient.ts'
 import { acquittalObligationOf } from './escalated-effect.ts'
 import { personaProbeOf } from './sibling-facts.ts'
 import { besideGrants } from './beside-grants.ts'
-import { caseRouteOf, type CaseRoute } from './sibling-policy-reopen.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
@@ -148,7 +147,6 @@ export type ReviewIntake =
   | {
       readonly kind: 'review'
       readonly lead: StoredVerificationLead
-      readonly route: CaseRoute
       readonly case: SealedEffectCase
       readonly acquittalObligation: AcquittalObligation
       readonly storedSink: StoredSinkRoute | 'none'
@@ -688,7 +686,8 @@ function decideLead(
     kind: 'review',
     ...review,
     shownIdentityKeys: shownIdentityKeysOf(shown),
-    ...{ route: caseRouteOf(caseLead), suspectedGrantIds, claims },
+    suspectedGrantIds,
+    claims,
     case: {
       kind: 'sealed_effect',
       doc,

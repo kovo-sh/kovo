@@ -35,50 +35,28 @@ import {
 import type { CaseForkLabel } from './case-fork-label.ts'
 import { CITED_DEFECT_QUOTE_KEY, citedDefectQuestionOf } from './cited-defect-class.ts'
 import { SENSITIVE_CLAIM_QUESTION, SENSITIVE_QUOTE_KEY } from './effect-data-class.ts'
-import { numberedLinesOf, STRING_LITERAL_LEGEND } from './fact-check-tools.ts'
+import {
+  FACT_CHECK_READ_TOOLS,
+  numberedLinesOf,
+  STRING_LITERAL_LEGEND,
+} from './fact-check-tools.ts'
 import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
 import type { OmittedExchangeCatalog, OmittedExchangeId } from './omitted-exchange-tools.ts'
 import type { PolicyDisclaimerClaims } from './policy-disclaimer-check.ts'
-import {
-  OWN_RECORD_DEFECT_QUESTION,
-  owesOwnRecordDefect,
-  writtenRecordOwnerOf,
-} from './own-record-defect.ts'
 import type { PrivilegeCeilingClaims, VerifiedCeiling } from './privilege-ceiling-check.ts'
-import {
-  DISCLOSED_DATA_QUOTE_KEY,
-  READ_IMPACT_QUESTION,
-  reportedReadGapOf,
-  type ReadImpact,
-} from './read-impact.ts'
 import {
   fitProbe,
   requestBytesOf,
   type FittedProbe,
   type ProbeProjection,
 } from './span-claim-probe-fit.ts'
-import { QUOTE_SOURCE_RULE, quotesMoreThanOneWord, unheldQuoteOf } from './span-claim-quotes.ts'
-import {
-  SPAN_CLAIM_TOOL_NAME,
-  spanClaimToolsOf,
-  type OwedQuotes,
-  type SpanClaimTools,
-} from './span-claim-tools.ts'
+import { QUOTE_SOURCE_RULE, unheldQuoteOf } from './span-claim-quotes.ts'
 import {
   ATTRIBUTE_OR_COMMENT_MARK,
   MASKED_SOURCE_MARK,
   STRING_LITERAL_MARK,
 } from './span-attestor.ts'
 import type { CitationRole, SourceReviewFacts } from './verdict-facts-shared.ts'
-
-export {
-  SPAN_CLAIM_TOOL,
-  SPAN_CLAIM_TOOL_NAME,
-  SPAN_CLAIM_TOOLS,
-  spanClaimToolOf,
-  spanClaimToolsOf,
-  type SpanClaimTools,
-} from './span-claim-tools.ts'
 
 /** One cited span as the check sees it: its location, what it is cited for, and its committed lines, non-executable text masked. */
 export interface SpanClaimSpan {
@@ -197,8 +175,6 @@ export interface ConvictionClaims extends SourceReviewFacts {
   readonly effectDataClass: EffectDataClass
   /** Asked about only when the reviewer proposed one (`citedDefectQuestionOf`), and the answer withholds no verdict. */
   readonly citedDefectClass?: string
-  /** `quote_owed`: a consistent report carries the restricted data the read disclosed (`READ_IMPACT_QUESTION`). */
-  readonly readImpact: ReadImpact
   readonly citedSpans: readonly SpanClaimSpan[]
 }
 
@@ -219,8 +195,6 @@ export type SpanClaimFinding =
       readonly sensitiveQuote?: string
       /** The line it copied out for a proposed defect class, unchecked until `verifiedCitedDefectClassOf`. */
       readonly citedDefectQuote?: string
-      /** The disclosed data it copied out for a read, unchecked until `readImpactGapOf`. */
-      readonly disclosedDataQuote?: string
       /** The policy text that disclaims the boundary, held verbatim by a cited span. An acquittal's check alone states it. */
       readonly disclaimedBoundaryQuote?: string
       /** The line it copied out as the ceiling, unchecked until `checkPrivilegeCeilingClaim`. */
@@ -329,6 +303,126 @@ export function withRetrievedExchanges(
     }
   })
   return { ...probe, timeline: [...probe.timeline, ...steps] }
+}
+
+export const SPAN_CLAIM_TOOL_NAME = 'report_span_check'
+const VERDICTS = ['consistent', 'contradicted', 'not_established'] as const
+type SpanClaimVerdict = (typeof VERDICTS)[number]
+
+/** `items` of a list that is never empty: a variant that lists nothing is another variant. */
+const listOf = (description: string, fields: Readonly<Record<string, string>>) => ({
+  type: 'array',
+  minItems: 1,
+  description,
+  items: {
+    type: 'object',
+    properties: Object.fromEntries(
+      Object.entries(fields).map(([name, means]) => [name, { type: 'string', description: means }]),
+    ),
+    required: Object.keys(fields),
+    additionalProperties: false,
+  },
+})
+
+interface QuoteProperty {
+  readonly type: 'string'
+  readonly description: string
+}
+
+/** One variant of the report: its `verdict` tag and what that verdict carries, if anything. */
+const variantOf = (
+  verdict: SpanClaimVerdict,
+  carries: Readonly<Record<string, ReturnType<typeof listOf> | QuoteProperty>>,
+  mayAdd: Readonly<Record<string, QuoteProperty>> = {},
+) => ({
+  type: 'object',
+  properties: { verdict: { type: 'string', enum: [verdict] }, ...carries, ...mayAdd },
+  required: ['verdict', ...Object.keys(carries)],
+  additionalProperties: false,
+})
+
+/**
+ * Provider-neutral tool schema (the `{ name, description, parameters }` shape the attorney's tools use). The arguments are
+ * one union tagged by `verdict`: only `contradicted` can list contradictions, and it lists at least one.
+ */
+export const spanClaimToolOf = ({
+  must = {},
+  may = {},
+  description = 'Report whether the CLAIMS contradict the CITED SPANS, or the PROBE when one is given. The verdict decides what the ' +
+    'report carries: consistent carries nothing else, contradicted its contradictions, not_established the claims left open.',
+}: {
+  /** What a consistent report carries, and what it may add. */
+  readonly must?: Readonly<Record<string, QuoteProperty>>
+  readonly may?: Readonly<Record<string, QuoteProperty>>
+  readonly description?: string
+}) =>
+  Object.freeze({
+    name: SPAN_CLAIM_TOOL_NAME,
+    description,
+    parameters: {
+      type: 'object',
+      // The root names the tag as well: without it the live model sometimes filed an empty object.
+      properties: { verdict: { type: 'string', enum: [...VERDICTS] } },
+      required: ['verdict'],
+      anyOf: [
+        variantOf('consistent', must, may),
+        variantOf('contradicted', {
+          contradictions: listOf('Every factual contradiction, one entry each.', {
+            claim: 'The claim, quoted.',
+            opposingQuote: 'The exact bytes of the cited line or the PROBE that refute it.',
+            line: 'Where that quote stands: path:line of a cited line, or the exchangeId or field of the PROBE.',
+          }),
+        }),
+        variantOf('not_established', {
+          unestablished: listOf(
+            'Every claim the evidence neither shows nor refutes, one entry each.',
+            {
+              claim: 'The claim, quoted.',
+              evidence: 'What is missing.',
+            },
+          ),
+        }),
+      ],
+    },
+  })
+
+export const SPAN_CLAIM_TOOL = spanClaimToolOf({})
+
+/** Every tool the check of a conviction is offered. */
+export const SPAN_CLAIM_TOOLS = [SPAN_CLAIM_TOOL, ...FACT_CHECK_READ_TOOLS] as const
+/** What one check is offered: its report, and the reads its question allows. */
+export type SpanClaimTools = readonly [
+  ReturnType<typeof spanClaimToolOf>,
+  ...(typeof FACT_CHECK_READ_TOOLS)[number][],
+]
+
+const SENSITIVE_QUOTE: Readonly<Record<string, QuoteProperty>> = {
+  [SENSITIVE_QUOTE_KEY]: {
+    type: 'string',
+    description:
+      'Only as DATA CLASS asks: the exact bytes of one CITED SPANS line that names a sensitive field.',
+  },
+}
+const CITED_DEFECT_QUOTE: Readonly<Record<string, QuoteProperty>> = {
+  [CITED_DEFECT_QUOTE_KEY]: {
+    type: 'string',
+    description:
+      'Only as DEFECT CLASS asks: the exact bytes of one CITED SPANS line that shows the defect.',
+  },
+}
+
+/** The tools of one check: only a `sensitive` claim, or a proposed defect class, lets a consistent report add its quote. */
+export const spanClaimToolsOf = (
+  claimed: EffectDataClass,
+  citedDefectClass?: string,
+): SpanClaimTools => {
+  const may = {
+    ...(claimed === 'sensitive' ? SENSITIVE_QUOTE : {}),
+    ...(citedDefectClass === undefined ? {} : CITED_DEFECT_QUOTE),
+  }
+  return Object.keys(may).length === 0
+    ? SPAN_CLAIM_TOOLS
+    : [spanClaimToolOf({ may }), ...FACT_CHECK_READ_TOOLS]
 }
 
 /** The PROBE paragraph of the prompt: how the recorded exchange JSON reads. */
@@ -576,28 +670,11 @@ export const citedSpanLinesOf = (spans: readonly SpanClaimSpan[]): readonly stri
   ),
 ]
 
-/** The quotes a consistent report on these claims must carry. */
-export const owedQuotesOf = ({
-  readImpact,
-  restrictionBasis,
-  citedDefectClass,
-  review: { probe },
-}: Pick<
-  ConvictionClaims,
-  'readImpact' | 'restrictionBasis' | 'citedDefectClass' | 'review'
->): OwedQuotes => ({
-  disclosedData: readImpact === 'quote_owed',
-  ownRecordDefect:
-    citedDefectClass !== undefined &&
-    owesOwnRecordDefect(writtenRecordOwnerOf(probe.preWriteOwner), restrictionBasis),
-})
-
 /** The one user message of a conviction's check. */
 export function spanClaimPromptOf(
   input: ConvictionClaims,
   projection: ProbeProjection,
 ): SpanClaimPrompt {
-  const owed = owedQuotesOf(input)
   const rest = [
     'CLAIMS',
     `violationCase: ${JSON.stringify(input.violationCase)}`,
@@ -615,14 +692,12 @@ export function spanClaimPromptOf(
       : [
           `citedDefectClass: ${input.citedDefectClass}`,
           '',
-          citedDefectQuestionOf(input.citedDefectClass, owed.ownRecordDefect),
-          ...(owed.ownRecordDefect ? [OWN_RECORD_DEFECT_QUESTION] : []),
+          citedDefectQuestionOf(input.citedDefectClass),
         ]),
-    ...(owed.disclosedData ? ['', READ_IMPACT_QUESTION] : []),
     '',
     ...citedSpanLinesOf(input.citedSpans),
   ].join('\n')
-  const tools = spanClaimToolsOf(input.effectDataClass, input.citedDefectClass, owed)
+  const tools = spanClaimToolsOf(input.effectDataClass, input.citedDefectClass)
   return withProbe({ system: SPAN_CLAIM_SYSTEM_PROMPT, tools, rest }, input, projection)
 }
 
@@ -679,7 +754,6 @@ export function decodeSpanClaimReport(
   const {
     [SENSITIVE_QUOTE_KEY]: sensitiveQuote,
     [CITED_DEFECT_QUOTE_KEY]: citedDefectQuote,
-    [DISCLOSED_DATA_QUOTE_KEY]: disclosedDataQuote,
     verdict,
     contradictions = [],
     unestablished = [],
@@ -716,39 +790,10 @@ export function decodeSpanClaimReport(
     return { kind: 'not_established', detail: lines.join('; ') || '(no detail)' }
   }
   if (verdict !== 'consistent') return undecoded(`verdict ${String(verdict)}`)
-  // Whatever stands there costs the report nothing here: `decodeConvictionReport` holds it to the quotes it owes.
+  // Whatever stands there, it only rates impact or names the defect: it never costs the report its verdict.
   return {
     kind: 'consistent',
     ...(typeof sensitiveQuote === 'string' ? { sensitiveQuote } : {}),
     ...(typeof citedDefectQuote === 'string' ? { citedDefectQuote } : {}),
-    ...(typeof disclosedDataQuote === 'string' ? { disclosedDataQuote } : {}),
   }
 }
-
-/** Why a report of a defect on the actor's own record shows none (`null`: a cited line holds its quote). */
-function ownRecordGapOf(quote: string | undefined, spans: readonly SpanClaimSpan[]): string | null {
-  if (quote === undefined) return `consistent carries no ${CITED_DEFECT_QUOTE_KEY}`
-  const texts = spans.map(s => s.text)
-  return quotesMoreThanOneWord(quote) && unheldQuoteOf([quote], texts) === null
-    ? null
-    : `${CITED_DEFECT_QUOTE_KEY} is a single word or in no cited line`
-}
-
-/**
- * The decode of a report on a conviction: a `consistent` that lacks a quote it owes is no readable report, so the check is
- * asked again. The mint holds the quote to the spans the host resolved (`verdict.ts`).
- */
-export const decodeConvictionReport =
-  (input: ConvictionClaims): typeof decodeSpanClaimReport =>
-  (rawArguments, quotable) => {
-    const finding = decodeSpanClaimReport(rawArguments, quotable)
-    if (finding.kind !== 'consistent') return finding
-    const { citedSpans, review } = input
-    const owed = owedQuotesOf(input)
-    const detail =
-      (owed.disclosedData
-        ? reportedReadGapOf(finding.disclosedDataQuote, citedSpans, review.probe.response)
-        : null) ??
-      (owed.ownRecordDefect ? ownRecordGapOf(finding.citedDefectQuote, citedSpans) : null)
-    return detail === null ? finding : { kind: 'decode_failed', detail }
-  }

@@ -680,7 +680,6 @@ describe('a companion proof hop in the session lineage', () => {
 
 const atom = (name: string, value: string, carrier: WireCredentialAtom['carrier'] = 'cookie') => ({
   ...{ carrier, name, valueHmac: h(value) },
-  jwsCustody: 'non_jws' as const,
 })
 const SLOT = '["sid","/","app-a.example"]'
 const renewal = (sid: string, proofs?: readonly RefusalProof[]): CompanionRenewal => ({

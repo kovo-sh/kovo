@@ -187,12 +187,12 @@ export function labAppsOf(hostname: string): readonly string[] {
  * Zero-trust origin binding for local-lab auto-approval (invariant: a project labeled
  * `local-lab` must still never auto-approve probes against an external hostname).
  *
- * Accepted: loopback (127.0.0.0/8, localhost, ::1), single-label Docker/LabRunner service aliases
+ * Accepted: loopback (127.0.0.0/8, localhost, ::1), RFC1918 lab/container subnets
+ * (10/8, 172.16/12, 192.168/16), single-label Docker/LabRunner service aliases
  * such as `app` or `kovo-lab-web-1a2b3c4d5e`, and a lab's secure name ({@link secureLabAppOf}).
  *
- * Rejected: public hostnames (`EVIL.example.com`), any other `*.localhost` name, public IPs, RFC1918 addresses (a
- * private-LAN address may be a company's own staging or production server), link-local/metadata addresses
- * (169.254.0.0/16, fe80::/10), unspecified/other special-use ranges.
+ * Rejected: public hostnames (`EVIL.example.com`), any other `*.localhost` name, public IPs, link-local/metadata
+ * addresses (169.254.0.0/16, fe80::/10), unspecified/other special-use ranges.
  */
 export function isLocalLabAutoApprovalOrigin(origin: string): boolean {
   let url: URL
@@ -208,8 +208,9 @@ export function isLocalLabAutoApprovalOrigin(origin: string): boolean {
   if (host === 'localhost') return true
 
   const ip = ipRangeOf(host)
-  // Loopback only: `127.0.0.0/8` and `::1` (never an IPv4-mapped spelling). A lab container goes by its name.
-  if (ip) return ip.range === 'loopback'
+  // IPv4: loopback + RFC1918 only (169.254.0.0/16 link-local / cloud metadata is never a lab target). IPv6 lab
+  // containers would be ULA/link-local; only loopback `::1` is allowed (never an IPv4-mapped spelling).
+  if (ip) return ip.range === 'loopback' || (ip.kind === 'ipv4' && ip.range === 'private')
   if (host.includes(':')) return false
   if (secureLabAppOf(host) !== null) return true
 

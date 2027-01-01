@@ -78,7 +78,6 @@ const frozenBackend: OpaqueSiblingS0 = {
     { kind: 'volume', name: CONFIG.name, subpath: null, target: '/config', readOnly: false },
   ],
   readiness: { kind: 'process_up' },
-  volatility: { kind: 'on_disk' },
 }
 const KEY = `volume:${CONFIG.name}` as SourceKey
 /** The one copy of the volume, as every clone of the run is made from. */

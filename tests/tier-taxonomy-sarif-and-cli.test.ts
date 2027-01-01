@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { QUOTES_RECORD, SERVED_RECORD, bothRoles, LIVE_EFFECT } from './helpers/review-offer.ts'
+import { bothRoles, LIVE_EFFECT } from './helpers/review-offer.ts'
 import {
   buildCliTierSummary,
   determineExitCodeFromSarif,
@@ -100,7 +100,6 @@ function rowOf(runId: string, lead: VerificationLead): VerificationLeadInput {
 function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     preWriteOwner: 'none',
-    probeResponse: SERVED_RECORD,
     operation,
     packetSha256: 'a'.repeat(64),
     premise: {
@@ -144,7 +143,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         },
         executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
       })),
-      spanClaim: QUOTES_RECORD,
+      spanClaim: { kind: 'consistent' },
     },
   })
   assert.equal(verdict.tier, 'judged')

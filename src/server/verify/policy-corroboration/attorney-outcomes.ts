@@ -153,8 +153,6 @@ function abstainedReviewOf(reason: AbstainAssessment['reason'], detail: string):
     case 'span_claim_decode_failed':
     case 'effect_served_only':
     case 'actor_owns_record':
-    case 'own_record_defect_unverified':
-    case 'read_impact_unquoted':
     case 'probe_unrecorded':
     case 'probe_not_served':
     case 'intervening_state_pollution':

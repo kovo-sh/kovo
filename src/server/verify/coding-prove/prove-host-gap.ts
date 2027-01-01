@@ -46,7 +46,6 @@ import { capsuleCustodyOf, type CapsuleCustody } from './prove-prior-run-custody
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
 import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
-import { probeHeaderMintOf, type ProbeMint } from './prove-probe-header-mint.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import { sealedDeliveriesOf } from './prove-send-order-ports.ts'
@@ -245,24 +244,9 @@ function sealedRejectOf(
 }
 
 /**
- * The token the probe's own `kovo.jar({ bearer })` was served, when the jar still holds it and no other exchange of the run
- * shows it; or, for a probe on no such jar, the one a later request sent in a credential header (`prove-probe-header-mint.ts`).
- */
-function probeMintOf(core: ProveHostCore, state: RoundState, probeId: string): ProbeMint | null {
-  const factLog = evidenceFactLog(core.evidence)
-  if (factLog === undefined) return null
-  const mint = roundJarBearerMintOf(state, probeId, factLog.orderedExchanges())
-  const jarId = roundAuthJarIdOf(state, probeId)
-  if (mint === null || jarId === null) return probeHeaderMintOf(state, probeId, factLog)
-  if (!mint.freshAcrossRun) return null
-  const riderPersona = jarAccountPersonaOf(`${state.session}:auth-jar:${jarId}`)
-  return { tokenHmac: mint.valueHmac, riderPersona }
-}
-
-/**
- * `custody` beside the token the probe's own answer issued ({@link probeMintOf}). The jar keeps every settled mint by its
- * exchange; its adoption lock is never touched. Only the probe's own mint is named: no request can ride a token before its
- * answer, so it never reads as the probe's credential.
+ * `custody` beside the token the probe's own `kovo.jar({ bearer })` was served, when the jar still holds it and no other
+ * exchange of the run shows it. The jar keeps every settled mint by its exchange; its adoption lock is never touched. Only
+ * the probe's own mint is named: no request can ride a token before its answer, so it never reads as the probe's credential.
  */
 function withProbeMint(
   core: ProveHostCore,
@@ -270,22 +254,24 @@ function withProbeMint(
   custody: CapsuleCustody,
   probe: Pick<OracleExchange, 'exchangeId' | 'actorPersona'>,
 ): CapsuleCustody {
-  const mint = probeMintOf(core, state, probe.exchangeId)
-  if (mint === null) return custody
+  const run = evidenceFactLog(core.evidence)?.orderedExchanges() ?? []
+  const mint = roundJarBearerMintOf(state, probe.exchangeId, run)
+  const jarId = roundAuthJarIdOf(state, probe.exchangeId)
+  if (mint === null || jarId === null || !mint.freshAcrossRun) return custody
   core.onCounter?.('coding_prove.host_gap.probe_mint_sealed')
   return {
     ...custody,
     mintedBearers: new Map([
       ...custody.mintedBearers,
       [
-        mint.riderPersona,
+        jarAccountPersonaOf(`${state.session}:auth-jar:${jarId}`),
         {
           kind: 'minted_bearer',
           mintExchangeId: probe.exchangeId,
           mintActorPersona: isUnauthenticatedPersonaId(probe.actorPersona)
             ? null
             : probe.actorPersona,
-          tokenHmac: mint.tokenHmac,
+          tokenHmac: mint.valueHmac,
           sanitizedJwtClaims: null,
         },
       ],

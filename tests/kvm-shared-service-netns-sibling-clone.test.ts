@@ -159,7 +159,7 @@ const frozen = (
     ...{ env: {}, entrypoint: { kind: 'none' }, cmd: [], workdir: '', tmpfs: [] },
     quotas: { memoryBytes: UNLIMITED, cpus: UNLIMITED, pids: UNLIMITED },
   },
-  ...{ netnsOwner, readiness, volatility: { kind: 'on_disk' } },
+  ...{ netnsOwner, readiness },
 })
 const NET = 'net-app-a' as LiveNetworkId
 const own = (alias: string): SiblingNetnsOwner => ({

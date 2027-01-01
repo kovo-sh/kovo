@@ -38,7 +38,6 @@ import { bearerPersona, deny, type QuirkApp, type QuirkRequest } from './helpers
 import { checkShardBudget, measureShardCost } from './helpers/shard-cpu-budget.ts'
 import { loadScenarioCatalog } from './helpers/tp-scenarios/record-cell.ts'
 import { runTwinCell, smokeSelection } from './helpers/tp-scenarios/twin-cell.ts'
-import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -156,7 +155,7 @@ async function poolCell(
   const observed: Observed = { byPersona: {}, transportFailures: [] }
   const result = await runCell({
     storage: pool.storage,
-    repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
+    repo: { kind: 'blackbox' },
     llm: { kind: 'live' },
     services: pool.cellServices({ kind: 'tcp' }),
     engine: probeEngine(observed, () => origin),

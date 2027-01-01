@@ -54,7 +54,6 @@ import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
-import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -167,7 +166,7 @@ async function sharedHost(t: TestContext) {
   const open = async (tag: Tag): Promise<OpenRun> => {
     const cell = await createInProcessExecutionSeam({
       storage,
-      repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
+      repo: { kind: 'blackbox' },
       services,
       target: origin,
       environment: 'local-lab',

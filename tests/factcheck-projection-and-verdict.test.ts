@@ -90,7 +90,6 @@ const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput => ({
   requirementBasis: 'executable_production_code',
   kind: 'conviction',
   effectDataClass: 'metadata',
-  readImpact: 'settled_by_wire',
   citedSpans: [
     { path: 'src/a.js', startLine: 3, endLine: 3, role: 'unguarded_path', text: 'return rows\n' },
   ],

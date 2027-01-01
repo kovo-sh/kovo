@@ -109,14 +109,13 @@ test('an environment variable that changes how programs load, or is no plain nam
   }
 })
 
-test('a lab needs a local-lab project, and no operator switch', async () => {
+test('a lab needs a local-lab project and the operator switch', async () => {
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => {
     assert.throws(() => assertLocalLabAllowed('public'), /local-lab/i)
     assert.doesNotThrow(() => assertLocalLabAllowed('local-lab'))
   })
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
-    assert.throws(() => assertLocalLabAllowed('public'), /local-lab/i)
-    assert.doesNotThrow(() => assertLocalLabAllowed('local-lab'))
+    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
   })
 })
 

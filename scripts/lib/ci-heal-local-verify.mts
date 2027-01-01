@@ -29,7 +29,7 @@ import { withScratchWorktree } from './with-scratch-worktree.mts'
 export const LOCAL_CASE_TIMEOUT_MS = 25_000
 export const LOCAL_FILE_TIMEOUT_MS = 55_000
 
-export interface ExecResult {
+interface ExecResult {
   code: number
   stdout: string
   stderr?: string
@@ -37,7 +37,7 @@ export interface ExecResult {
   timedOut?: boolean
 }
 
-export type Exec = (
+type Exec = (
   cmd: string,
   args: string[],
   opts?: { cwd: string; timeout: number; maxBuffer: number },
@@ -227,11 +227,11 @@ function runHeadReady(
 // ---------------------------------------------------------------------------------------------
 
 /** Consecutive merge-gate re-runs that must ALL pass before a CI failure counts as CI-only. */
-export const CI_ONLY_RERUNS = 3
+const CI_ONLY_RERUNS = 3
 /** Wall budget of one merge-gate re-run of <= MAX_LOCAL_VERIFY_FILES files (run-fast-tests caps each file itself). */
-export const CI_ONLY_RERUN_TIMEOUT_MS = 15 * 60_000
+const CI_ONLY_RERUN_TIMEOUT_MS = 15 * 60_000
 /** The merge gate's own fast-test runner invocation (worker-gate.sh FAST_CMD), scoped to the failing files. */
-export const GATE_RUNNER = [
+const GATE_RUNNER = [
   'scripts/run-fast-tests.sh',
   '--suites-only',
   '--quarantine',
@@ -243,11 +243,11 @@ export const GATE_RUNNER = [
  * CI_ONLY re-run so its attested Node matches CI's. Local: this verifying checkout's copy; remote: the node's checkout
  * at the run head. A missing selector fails the re-run (inconclusive: red), never a run on whatever node PATH had.
  */
-export const PREFER_MISE_NODE = {
+const PREFER_MISE_NODE = {
   local: fileURLToPath(new URL('./prefer-mise-node.sh', import.meta.url)),
   remote: 'scripts/lib/prefer-mise-node.sh',
 } as const
-export const onPinnedNode = (argv: readonly string[], selector: string) => [
+const onPinnedNode = (argv: readonly string[], selector: string) => [
   'bash',
   '-c',
   '. "$1" && prefer_mise_node && shift && exec "$@"',
@@ -370,7 +370,7 @@ interface GateRunReport {
   failedFiles?: { file: string }[]
 }
 
-export function parseGateReport(stdout: string): GateRunReport | null {
+function parseGateReport(stdout: string): GateRunReport | null {
   try {
     const report: unknown = JSON.parse(stdout)
     return typeof report === 'object' && report !== null ? (report as GateRunReport) : null
@@ -648,7 +648,7 @@ interface RunCtx {
  * each command's budget + transport before it runs, so up to three 15-min re-runs never outlive the 5-min
  * `merge-gate` TTL), released when `fn` returns, and the result records where it ran (`ranOn`).
  */
-export function withHealRunner<R extends object>(ctx: RunCtx, fn: (run: TestRun) => R): R {
+function withHealRunner<R extends object>(ctx: RunCtx, fn: (run: TestRun) => R): R {
   const { exec, root, placement } = ctx
   if (placement.kind === 'local') {
     const opts = (cwd: string, timeout: number) => ({ cwd, timeout, maxBuffer: 32 * 1024 * 1024 })

@@ -15,7 +15,6 @@ import type { LeadJudgedOutcome } from './attorney-outcomes.ts'
 import type { AttorneyBrief, BriefedCase, Tier2JudgedPass } from './attorney-runner.ts'
 import { defenseAttorneySystemPromptOf, projectDefenseCaseFile } from './case-file.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
-import { writtenRecordOwnerOf } from './own-record-defect.ts'
 import { priorExchangeBodiesOf } from './prior-exchange-bodies.ts'
 import { packetOf, sha256Of } from './review-packet.ts'
 import { DEFENSE_ATTORNEY_LABELS, type LabelPermutation } from './reviewer-reply.ts'
@@ -99,12 +98,7 @@ export function briefOfCase(
   },
 ): AttorneyBrief {
   const { omittedExchanges, omittedCatalogSha256 } = doc
-  const offer: VerdictOffer = {
-    labels: call.labels,
-    ...exchangeCountsOf(doc),
-    writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
-    ...premise,
-  }
+  const offer: VerdictOffer = { labels: call.labels, ...exchangeCountsOf(doc), ...premise }
   return {
     leadId: call.leadId,
     system: defenseAttorneySystemPromptOf(),
@@ -261,7 +255,7 @@ export function* prepareInSteps(
         })
         break
       case 'review': {
-        const { lead, route, case: sealedCase, question, shownDenials, shownIdentityKeys } = entry
+        const { lead, case: sealedCase, question, shownDenials, shownIdentityKeys } = entry
         const probe = spanClaimProbeOf(sealedCase.doc)
         if (probe === null) {
           decided.push(PROBE_UNRESOLVED)
@@ -278,7 +272,6 @@ export function* prepareInSteps(
           ...packet.named,
           entry,
           lead,
-          route,
           question,
           shownDenials,
           shownIdentityKeys,

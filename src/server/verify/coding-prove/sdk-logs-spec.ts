@@ -34,9 +34,6 @@ const SQL_UNAVAILABLE: Record<SqlLogUnavailableReason, 1> = {
   query_log_ledger_untrusted: 1,
   query_log_ledger_unwritable: 1,
   target_log_reader_disposed: 1,
-  log_driver_none: 1,
-  read_timeout: 1,
-  read_error: 1,
 }
 const literalUnion = (keys: object): string =>
   Object.keys(keys)

@@ -37,7 +37,7 @@ const lib = (f: string) => JSON.stringify(pathToFileURL(join(REPO, 'scripts/lib'
  */
 const STUB = `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parseStaticCheckShard, STATIC_LANE_HEAP_ARG, staticCheckShardIndices } from ${lib('static-check-lanes.mts')}
+import { parseStaticCheckShard, staticCheckShardIndices } from ${lib('static-check-lanes.mts')}
 import { parseStaticCheckSpecs, specId } from ${lib('static-check-specs.mts')}
 const arg = (f) => process.argv[process.argv.indexOf(f) + 1]
 const specs = parseStaticCheckSpecs(readFileSync(arg('--specs'), 'utf8'))
@@ -46,10 +46,9 @@ const logDir = arg('--log-dir')
 mkdirSync(logDir, { recursive: true })
 const fault = String(shard.k) === process.env.FIXTURE_FAULT_LANE ? process.env.FIXTURE_FAULT : ''
 const failing = (process.env.FIXTURE_FAIL ?? '').split(',')
-// A lane gets its own heap (STATIC_LANE_HEAP_ARG) and never inherits one (staticLaneEnv); other NODE_OPTIONS reach it untouched.
+// A lane must never inherit a heap cap (staticLaneEnv); other NODE_OPTIONS reach it untouched.
 const nodeOptions = process.env.NODE_OPTIONS ?? ''
-const defaultHeap = !process.execArgv.includes(STATIC_LANE_HEAP_ARG)
-const heapCapped = defaultHeap || nodeOptions.includes('--max-old-space-size') || nodeOptions !== (process.env.FIXTURE_LANE_NODE_OPTIONS ?? '')
+const heapCapped = nodeOptions.includes('--max-old-space-size') || nodeOptions !== (process.env.FIXTURE_LANE_NODE_OPTIONS ?? '')
 if (fault === 'crash') process.kill(process.pid, 'SIGKILL')
 // The launch wrapper's \`echo "$?" >"$D/rc.tmp" && mv\` cannot write: the lane leaves no readable exit status.
 if (fault === 'unreadable-rc') mkdirSync(join(process.env.D, 'rc.tmp'))

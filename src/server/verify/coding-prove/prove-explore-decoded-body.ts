@@ -51,9 +51,8 @@ export function decodedBodyTextsOf(
   const members = scan.kind === 'members' ? scan.views.map(viewOf) : []
   const pdfTexts = [whole, ...members].filter(isPdf).flatMap(pdf => pdfTextsOf(pdf, onUnread))
   return [
-    // First: a PDF's shown text names its carrier better than the inflated stream it came from.
-    ...pdfTexts.map(text => ({ carrier: 'pdf_text' as const, text })),
     ...members.map(m => ({ carrier: 'archive_member' as const, text: m.toString('utf8') })),
+    ...pdfTexts.map(text => ({ carrier: 'pdf_text' as const, text })),
   ]
 }
 

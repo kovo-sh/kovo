@@ -488,7 +488,7 @@ async function admission(
 export async function findForkIsolation(
   io: Pick<ForkIo, 'live'>,
   input: IsolatedForkInput,
-): Promise<{ readonly kind: 'forkable' } | RefusedFinding> {
+): Promise<S0Finding> {
   const survey = await nextForkSurvey(io, input, 'attestation')
   switch (survey.kind) {
     case 'admitted':

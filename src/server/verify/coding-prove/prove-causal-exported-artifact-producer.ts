@@ -79,7 +79,7 @@ import { replayRequestOf } from './prove-control-replay.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { namesFileOf, repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
+import { repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import {
   outsiderGotOwnExport,
@@ -584,14 +584,21 @@ function peerTemplateOf(
     .sort((a, b) => b.seq - a.seq)
   for (const peer of foreign) {
     if (peer.method.toUpperCase() !== trigger.method.toUpperCase()) continue
-    const download = foreign.find(
-      e =>
+    const location = Object.entries(peer.responseHeaders).find(
+      ([name]) => name.toLowerCase() === 'location',
+    )
+    const named = `${peer.responseBody}\n${location?.[1] ?? ''}`
+    const download = foreign.find(e => {
+      const file = e.pathAndQuery.split('?')[0]!.split('/').at(-1)!
+      return (
         e.actorPersona === peer.actorPersona &&
         e.seq > peer.seq &&
         e.method.toUpperCase() === 'GET' &&
         isWireOk(e) &&
-        namesFileOf(peer, e),
-    )
+        file !== '' &&
+        named.includes(file)
+      )
+    })
     if (download !== undefined)
       return { peerExport: peer.exchangeId, peerDownload: download.exchangeId }
   }

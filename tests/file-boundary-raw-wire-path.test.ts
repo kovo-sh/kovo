@@ -133,13 +133,13 @@ test('admission fail-closed invariants: non-localLab, non-single-hop, non-http, 
   assert.equal(nonLab.reasonCode, 'malformed_path')
   assert.equal(nonLab.target, undefined)
 
-  // A lab origin under a grant without allowLocalLab is non-localLab -> malformed_path, whatever the env says.
-  const ungranted = labEngine.admit(
+  // Missing env opt-in with grant.allowLocalLab=true is non-localLab -> malformed_path.
+  const noEnvLab = pubEngine.admit(
     { kind: 'http', origin, method: 'GET', pathAndQuery: relPath, singleHop: true },
-    { ...labGrant, allowLocalLab: false },
+    labGrant,
   )
-  assert.equal(ungranted.allowed, false)
-  assert.equal(ungranted.reasonCode, 'malformed_path')
+  assert.equal(noEnvLab.allowed, false)
+  assert.equal(noEnvLab.reasonCode, 'malformed_path')
 
   // Generic localLab request that may follow redirects -> malformed_path.
   const noFlag = labEngine.admit(

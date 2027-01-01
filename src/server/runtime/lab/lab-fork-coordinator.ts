@@ -75,7 +75,6 @@ import type { ForkFsSentinel } from './lab-fork-shared-mounts.ts'
 import { refusedSqliteOf } from './lab-fork-sqlite-check.ts'
 import { heldMountOf } from './lab-fork-stack-mounts.ts'
 import type { AttestedCleanS0Heap } from './vm/vm-clone-gates.ts'
-import { volatileSiblingsOf } from './lab-fork-volatile-siblings.ts'
 import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
 import { RunForkTemplate } from './lab-fork-snapshot.ts'
 import type { ForkSnapshots, SnapshotCandidate } from './lab-fork-snapshot.ts'
@@ -535,9 +534,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     if (target.kind === 'unsettled') return target
     const live = { ...this.#deps.live, exec }
     const finding = await findForkIsolation({ live }, this.#admission(runId, target, s0, signal))
-    return finding.kind === 'forkable'
-      ? { kind: 'forkable', volatileSiblings: volatileSiblingsOf(s0.siblings) }
-      : this.#refusedOver(s0.observers, finding)
+    return finding.kind === 'forkable' ? finding : this.#refusedOver(s0.observers, finding)
   }
 
   /**

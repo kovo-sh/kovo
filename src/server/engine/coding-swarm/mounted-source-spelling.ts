@@ -192,7 +192,7 @@ const servesAsSpelled = (
   )
 
 /** Whether one file registers both operations, as far as the files of each are known. */
-export function sharesHandlerFile(a: SurfaceOperationRecord, b: SurfaceOperationRecord): boolean {
+function sharesHandlerFile(a: SurfaceOperationRecord, b: SurfaceOperationRecord): boolean {
   const [own, other] = [filesOf(a), filesOf(b)]
   return own.length === 0 || other.length === 0 || other.some(f => own.includes(f))
 }

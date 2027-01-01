@@ -475,7 +475,6 @@ describe('the check of a conviction’s claims', { concurrency: true }, () => {
           restrictionBasis: 'same_entity_same_operation_restricted',
           requirementBasis: 'executable_production_code',
           effectDataClass: 'metadata',
-          readImpact: 'settled_by_wire',
           citedSpans: [spanOf('unguarded_path', handler), spanOf('restriction', guard)],
         },
         'standard',

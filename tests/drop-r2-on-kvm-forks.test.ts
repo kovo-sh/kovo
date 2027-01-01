@@ -176,7 +176,7 @@ describe('(d) the stock of an armed run on a host that clones', () => {
         listSqliteFiles: noSqliteSearch,
         run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
       },
-      survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
+      survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: 'template-a' }),
       gradeOf: (_run, _started, _key, need) => {
         graded.push(need)

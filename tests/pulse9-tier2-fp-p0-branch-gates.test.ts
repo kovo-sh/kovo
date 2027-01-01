@@ -16,7 +16,7 @@
  *   4. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
  *      conviction as a clean-twin FP and reject one that admits the open branch ($0, no model).
  */
-import { SCRIPTED_SPAN_CLAIMS, scriptedConsistentOf } from '../scripts/lib/scripted-span-claims.mts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -283,7 +283,7 @@ test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a co
       seen.push(input)
       return finding(input)
         ? { kind: 'contradicted', detail: 'restricted_or_bypassed vs a conceded open override' }
-        : scriptedConsistentOf(input)
+        : { kind: 'consistent' }
     },
   })
   // A stand-in for the model: contradicted exactly when the restricted fact meets a steelman conceding an open override.

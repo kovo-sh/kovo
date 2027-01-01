@@ -5,7 +5,6 @@
  * `signed-url-exchange.ts`, `signed-url-traversal.ts` and the oracle entry `signed-url-mint.ts`.
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
-import { stripTrailingRun } from '../../core/http/auth-denial-codes.ts'
 import type { NormalizedRequestCarrier } from './wire-carrier-primitives.ts'
 
 export type SignedCloudStorageProvider = 'gcs' | 'aws_s3' | 'azure_blob' | 'cloudflare_r2'
@@ -302,7 +301,7 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
   return rawStoragePathHasDotSegment(trimmed) ? null : parseCollapsedSignedCloudUrl(trimmed, cloud)
 }
 
-const trimUrlCandidate = (rawUrl: string): string => stripTrailingRun(rawUrl.trim(), '),.;')
+const trimUrlCandidate = (rawUrl: string): string => rawUrl.trim().replace(/[),.;]+$/, '')
 
 interface CloudStorageUrl {
   readonly parsed: URL

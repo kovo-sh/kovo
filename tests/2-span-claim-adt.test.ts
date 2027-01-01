@@ -409,7 +409,6 @@ describe('3. every recorded exchange names the fork it ran on', () => {
         ...{ executedBranchPolicy: 'restricted_or_bypassed' },
         ...{ restrictionBasis: 'same_entity_read_restricted' },
         ...{ requirementBasis: 'executable_production_code', effectDataClass: 'metadata' },
-        readImpact: 'settled_by_wire',
       },
       'standard',
     ).user

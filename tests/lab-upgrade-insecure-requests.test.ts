@@ -108,7 +108,7 @@ describe('the header a lab page is handed', () => {
     assert.deepEqual(handed(headers), headers)
   })
 
-  test('no other target is: not granted, no lab, https, a public name, a private-LAN address, or loopback', () => {
+  test('no other target is: not granted, no lab, https, a public name, or loopback', () => {
     const headers = { [CSP]: POLICY }
     const all = { canRead: () => true }
     const anyLab = isGrantedLabOrigin({ allowLocalLab: true, grant: all })
@@ -119,9 +119,7 @@ describe('the header a lab page is handed', () => {
     assert.equal(handed(headers, 'http://app-a.example:3000', anyLab), headers)
     // Chromium itself never upgrades loopback.
     assert.equal(handed(headers, 'http://127.0.0.1:3000', anyLab), headers)
-    // A private-LAN address may be a company's own server: never a lab.
-    assert.equal(handed(headers, 'http://10.0.0.5:3000', anyLab), headers)
-    assert.deepEqual(handed(headers, 'http://other-web:3000', anyLab), { [CSP]: WITHOUT })
+    assert.deepEqual(handed(headers, 'http://10.0.0.5:3000', anyLab), { [CSP]: WITHOUT })
   })
 })
 

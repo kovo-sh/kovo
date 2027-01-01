@@ -78,11 +78,11 @@ const hexNibble = (code: number): number =>
         : -1
 
 /**
- * Lenient decode of one URL part (path, segment or `segmentPairs` half), as a server that keeps broken escapes reads it:
- * strict `DecodedParamPlane` decode first; if malformed, decodes `+` (in `form` mode) and valid `%XX` UTF-8 runs while
+ * Lenient per-part decode used only inside `unreadable.segmentPairs` (never a confirmed reading): strict
+ * `DecodedParamPlane` decode first; if malformed, decodes `+` (in `form` mode) and valid `%XX` UTF-8 runs while
  * preserving malformed `%` and invalid UTF-8 substrings literally.
  */
-export function decodePartLenient(raw: string, plus: UrlencodedPlusReading): string {
+function decodePartLenient(raw: string, plus: UrlencodedPlusReading): string {
   if (raw.length === 0) return ''
   const alone = planeEntries(parsePlane(raw.replaceAll('=', '%3D'), plus))
   if (alone?.length === 1) return alone[0]![0]
@@ -123,32 +123,6 @@ export function decodePartLenient(raw: string, plus: UrlencodedPlusReading): str
     i += 1
   }
   return out
-}
-
-/** `%uXXXX` units (IIS / ASP.NET, JS `unescape`) decoded; every other character is kept. */
-function decodeUnicodeUnits(s: string): string {
-  const [head, ...rest] = s.split('%u')
-  const unit = (p: string): string => {
-    const hex = [0, 1, 2, 3].map(i => hexNibble(p.charCodeAt(i)))
-    return hex.every(h => h >= 0)
-      ? String.fromCharCode(hex.reduce((n, h) => n * 16 + h, 0)) + p.slice(4)
-      : `%u${p}`
-  }
-  return head! + rest.map(unit).join('')
-}
-
-/**
- * Every reading a server may give one URL part, for a check that must find a second spelling: one when all its escapes
- * decode; else the good escapes alone, the raw text (a server that falls back whole), and `%uXXXX` units decoded too.
- */
-export function partReadings(
-  raw: string,
-  plus: UrlencodedPlusReading,
-): readonly [kept: string, ...others: string[]] {
-  const kept = decodePartLenient(raw, plus)
-  return decodeUrlencodedPlane(raw, plus).kind === 'pairs'
-    ? [kept]
-    : [kept, raw, decodeUnicodeUnits(kept)]
 }
 
 /**

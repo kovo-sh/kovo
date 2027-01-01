@@ -5,7 +5,7 @@
  *   that origin's `Set-Cookie` so the sign-in browser keeps the cookie and sends it back; `__Secure-` / `__Host-`
  *   cookies and every non-lab or trustworthy origin stay untouched;
  * - a sign-in whose `Secure` cookie the browser dropped reports that reason, never a rejected password (a real
- *   `PersonaAuthManager`; only the Playwright browser driver is faked); outside a local-lab project the same
+ *   `PersonaAuthManager`; only the Playwright browser driver is faked); with the server's lab flag off the same
  *   plain-HTTP sign-in is refused before any browser launch;
  * - a cookie test account whose protected page redirects to the project's recorded sign-in page reports `expired`
  *   (a real `RequestBroker` against a `127.0.0.1` loopback app).
@@ -39,7 +39,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { storeAsPublicProject, storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
+import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
@@ -200,18 +200,19 @@ test('the record keeps the attribute the app sent, whichever sign-in read the li
 /**
  * A real `PersonaAuthManager` form login (only the Playwright browser driver is faked, at the outer edge) whose submit
  * returns a `Set-Cookie` line from `origin` the browser never kept (`context.cookies()` stays empty), so the page stays
- * on the password form, under the plaintext lab grant (local-lab project). `cookieOrigin` = the
+ * on the password form, under the plaintext lab grant (local-lab project, lab-enabled server). `cookieOrigin` = the
  * allowlisted origin whose sign-in response set the dropped cookie (the lab origin itself by default).
- * `labProjectAtSignIn: false` signs in after the project stopped being a local-lab one (it is then HTTPS-only).
+ * `labEnabledAtSignIn: false` signs in after the server's lab flag is off (the same project is then HTTPS-only).
  */
 async function signInDroppingCookie(
   t: TestContext,
   line: string,
   cookieOrigin = LAB_ORIGIN,
-  opts: { labProjectAtSignIn: boolean; launches?: { count: number } } = {
-    labProjectAtSignIn: true,
+  opts: { labEnabledAtSignIn: boolean; launches?: { count: number } } = {
+    labEnabledAtSignIn: true,
   },
 ) {
+  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const origin = LAB_ORIGIN
   const { storage, projectId } = labStore(t, origin)
   storeLegacyLabScope(storage, projectId, cookieOrigin)
@@ -305,8 +306,8 @@ async function signInDroppingCookie(
     },
     resolveHost: async () => ['172.18.0.5'],
   })
-  // The project's environment at sign-in time decides the plaintext grant (public = HTTPS-only).
-  if (!opts.labProjectAtSignIn) storeAsPublicProject(storage, projectId)
+  // The server's lab flag at sign-in time decides the plaintext grant (off = HTTPS-only for the same project).
+  using _signInEnv = withEnv({ KOVO_ALLOW_LOCAL_LAB: opts.labEnabledAtSignIn ? '1' : undefined })
   return await manager.authenticatePersona(storage, projectId, persona.id)
 }
 
@@ -322,10 +323,10 @@ test('a Secure cookie dropped outside the lab scope is the failure reason, never
   )
 })
 
-test('HTTPS-only sign-in (not a local-lab project) refuses the plain-HTTP login before any browser launch', async t => {
+test('HTTPS-only sign-in (server lab flag off) refuses the plain-HTTP login before any browser launch', async t => {
   const launches = { count: 0 }
   await assert.rejects(
-    signInDroppingCookie(t, SESSION_LINE, LAB_ORIGIN, { labProjectAtSignIn: false, launches }),
+    signInDroppingCookie(t, SESSION_LINE, LAB_ORIGIN, { labEnabledAtSignIn: false, launches }),
     (err: unknown) =>
       err instanceof PersonaAuthError &&
       /credentials are never sent over plaintext HTTP/.test(err.message),

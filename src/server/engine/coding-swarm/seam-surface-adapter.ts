@@ -626,7 +626,7 @@ export class RunSurfaceAdapter {
         const { kind, sightings } = differential
         if (this.changed(key, differential))
           facts.push({ kind, route: this.shownRoute(identity), sightings })
-        if (kind === 'anon_2xx_write' || kind === 'anon_prg_write') continue
+        if (kind === 'anon_2xx_write') continue
         // A lead is decided on the operation's FULL sightings at every fold, never on the deduped delta fact.
         const exchangeIds = sightings.map(s => s.exchangeId)
         const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`

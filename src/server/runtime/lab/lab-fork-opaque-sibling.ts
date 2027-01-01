@@ -3,9 +3,9 @@
  * about, a document store, a cache, a queue. No driver asks one for a dump. The kernel stops its processes, its writable
  * state is copied as it stands, and a clone recovers from that copy as it would from a power cut.
  *
- *   - The app is frozen as its siblings are: its rootfs is committed when anything in it changed, whatever databases the
- *     stack has. An app keeps install state and runtime config there, and a fork without them is another app. It stands
- *     still with its siblings, so what it wrote there and what it told a sibling are of one instant.
+ *   - The app's rootfs is frozen only when a SQLite database is in it (`planPhysicalObservers`, `lab-fork-db-rebind.ts`).
+ *     The app stands still with its siblings while that or a mount of its own is copied, so what it wrote there and what it
+ *     told a sibling are of one instant.
  *   - What is copied, and as whom, is planned before anything is paused (`planStackMounts`, `lab-fork-stack-mounts.ts`):
  *     one copy per volume or host path, however many of the app and its siblings mount it. A refused plan touches nothing.
  *   - Phase A, under the cgroup freezer ({@link quiesced}): lock the containers, name each one paused in the run's crash
@@ -16,8 +16,7 @@
  *   - Phase B, with the stack running again: hash the copies, which nothing writes any more, into the digest.
  *   - Every volume and image is claimed before it is made. A freeze that fails removes its own; a finished one is the
  *     caller's to {@link dropOpaqueS0}.
- *   - State a sibling holds only in memory, or on a tmpfs, is not in `S_0`: its clone starts without it, and the `S_0`
- *     says so (`lab-fork-volatile-siblings.ts`).
+ *   - State a sibling holds only in memory, or on a tmpfs, is not in `S_0`: its clone starts without it.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -44,9 +43,6 @@ import { siblingNetnsOf } from './lab-fork-netns-peers.ts'
 import type { SiblingNetnsOwner } from './lab-fork-netns-peers.ts'
 import type { OpaqueReadiness } from './lab-fork-opaque-readiness.ts'
 import { contentDigestOf } from './lab-fork-opaque-volumes.ts'
-import type { VolumeContents } from './lab-fork-opaque-volumes.ts'
-import { volatilityOf } from './lab-fork-volatile-siblings.ts'
-import type { SiblingVolatility } from './lab-fork-volatile-siblings.ts'
 import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
 import { frozenCopyOf, strayWriterOf } from './lab-fork-stack-closure.ts'
 import type {
@@ -86,8 +82,6 @@ export interface OpaqueSiblingS0 {
   readonly netnsOwner: SiblingNetnsOwner
   readonly mounts: readonly CanonicalMount[]
   readonly readiness: OpaqueReadiness
-  /** What of its state the freeze could not copy, as far as its mounts and its rootfs tell. */
-  readonly volatility: SiblingVolatility
 }
 
 /** The app as every fork of the run launches it. */
@@ -113,7 +107,7 @@ export interface OpaqueS0 {
   readonly observers: readonly PhysicalDbObserver[]
   /** Everything the app and its siblings mount, each source once. */
   readonly sources: ReadonlyMap<SourceKey, FrozenSource>
-  /** Over the rootfs image and mounts of the app and of every sibling; `null`: no sibling, and nothing of the app to copy. */
+  /** Over every frozen sibling's rootfs image and mounts, and every copied app mount; `null` when nothing was copied. */
   readonly digest: Sha256Hex | null
   /** How long the live containers stood still. */
   readonly pausedMs: number
@@ -376,7 +370,7 @@ async function freezeRootfs(
 
 type PlannedStack = Extract<StackMountPlan, { readonly kind: 'planned' }>
 
-/** The live app, as far as freezing its rootfs needs it. */
+/** The live app, read because its rootfs is to be committed. */
 type LiveApp = Pick<LiveSibling, 'id' | 'launch' | 'labels'>
 
 /** Everything read and decided before the pause. */
@@ -387,7 +381,8 @@ interface LiveStack {
   readonly primary: ClosedStackMember
   readonly plan: PlannedStack
   readonly observers: readonly PhysicalDbObserver[]
-  readonly app: LiveApp
+  /** `null`: its forks run on its own image. */
+  readonly committedApp: LiveApp | null
   readonly paused: readonly RunningContainer[]
 }
 
@@ -396,7 +391,8 @@ interface FrozenCut {
   readonly sources: ReadonlyMap<SourceKey, FrozenSource>
   /** In the order of the siblings. */
   readonly rootfs: readonly RootfsImage[]
-  readonly appRootfs: RootfsImage
+  /** `null`: nothing asked for it. */
+  readonly appRootfs: RootfsImage | null
   readonly pausedMs: number
 }
 
@@ -501,7 +497,7 @@ async function copySource(
 async function copyPaused(
   io: FreezeIo,
   input: FreezeInput,
-  { siblings, stack, primary, plan, app, paused }: LiveStack,
+  { siblings, stack, primary, plan, committedApp, paused }: LiveStack,
   held: HeldOpaqueS0,
 ): Promise<Omit<FrozenCut, 'pausedMs'>> {
   const { runId, signal, mountCache, hostOwnedMounts, externalBridgePeerIds } = input
@@ -509,7 +505,7 @@ async function copyPaused(
   const planned = [...plan.sources.values()]
   const copies = planned.filter(isToCopy).map(source => copySource(io, input, source, held))
   const rootfs = siblings.map(sibling => freezeRootfs(io, input, sibling, held))
-  const ofApp = freezeRootfs(io, input, app, held)
+  const ofApp = committedApp === null ? null : freezeRootfs(io, input, committedApp, held)
   try {
     const [copied, images, appRootfs] = await settleForkSteps(
       [settleForkSteps(copies, context, signal), settleForkSteps(rootfs, context, signal), ofApp],
@@ -564,18 +560,15 @@ function cloneUserOf({ cloneUsers }: PlannedStack, id: LiveContainerId): NonRoot
 async function sealCut(
   io: FreezeIo,
   input: FreezeInput,
-  { siblings, primary, plan, observers, app: liveApp }: LiveStack,
+  { siblings, primary, plan, observers, committedApp, paused }: LiveStack,
   { sources, rootfs, appRootfs }: FrozenCut,
 ): Promise<Pick<OpaqueS0, 'siblings' | 'app' | 'observers' | 'sources' | 'digest'>> {
   const { signal } = input
-  const copied = new Map<SourceKey, VolumeContents>()
   const digestOf = async (source: FrozenSource): Promise<readonly [SourceKey, string]> => {
     // Nothing can write it: its name says what it holds.
     if (source.kind === 'writer_free_ro') return [source.key, `live:${source.liveVolume}`]
     const { key, s0Volume: name, ownerUser: user } = source
-    const read = await contentDigestOf(io, input, { name, user, layout: 'clone_subpath' })
-    copied.set(key, read.contents)
-    return [key, read.digest]
+    return [key, await contentDigestOf(io, input, { name, user, layout: 'clone_subpath' })]
   }
   const hashed = [...sources.values()].map(digestOf)
   const digests = new Map(await settleForkSteps(hashed, 'lab stack source digest', signal))
@@ -599,25 +592,17 @@ async function sealCut(
       inheritedLabels: held.image === ownImage ? [] : labels,
       ...{ netnsOwner, mounts },
       readiness: readinessOf(await hasHealthcheck(io.docker, held.image, signal), ports),
-      volatility: volatilityOf({
-        tmpfs: launch.tmpfs.map(({ target }) => target),
-        rootfsChanged: held.image !== ownImage,
-        writable: mounts.flatMap(mount =>
-          mount.readOnly ? [] : [copied.get(sourceKeyOfMount(mount)) ?? 'holds_entries'],
-        ),
-      }),
     })
   }
   const app: FrozenApp = {
     ...{ id: primary.id, user: cloneUserOf(plan, primary.id), mounts: primary.mounts },
     rootfs:
-      appRootfs.image === liveApp.launch.image
+      committedApp === null || appRootfs === null || appRootfs.image === committedApp.launch.image
         ? { kind: 'own_image' }
-        : { kind: 'committed', image: appRootfs.image, inheritedLabels: liveApp.labels },
+        : { kind: 'committed', image: appRootfs.image, inheritedLabels: committedApp.labels },
   }
-  const isCopied = siblings.length > 0 || copied.size > 0 || app.rootfs.kind === 'committed'
-  const ofApp = [manifestOf(app.mounts), appRootfs.imageId]
-  const digest = isCopied ? sha256OfParts([manifest, ...ofApp]) : null
+  const ofApp = [manifestOf(app.mounts), appRootfs?.imageId ?? null]
+  const digest = paused.length === 0 ? null : sha256OfParts([manifest, ...ofApp])
   return { siblings: frozen, app, observers, sources, digest }
 }
 
@@ -667,7 +652,9 @@ async function readStack(io: FreezeIo, input: FreezeInput): Promise<LiveStack> {
   const siblings: LiveSibling[] = []
   for (const member of others)
     if (member.role === 'sibling') siblings.push(await readSibling(io, input, member))
-  const read = await readApp(io, live, signal)
+  // Only what is said of a SQLite file depends on how the app was started.
+  const holdsFiles = databases.some(({ engine }) => engine === 'sqlite')
+  const read = holdsFiles ? await readApp(io, live, signal) : null
   const holders = new Map<LiveContainerId, DbHolderLaunch>(
     siblings.map(({ id, launch, user }) => [
       id,
@@ -677,17 +664,34 @@ async function readStack(io: FreezeIo, input: FreezeInput): Promise<LiveStack> {
       },
     ]),
   )
-  holders.set(live.id, { launch: read.live.launch, user: app.primaryUser })
+  if (read !== null) holders.set(live.id, { launch: read.live.launch, user: app.primaryUser })
   const dbs = planPhysicalObservers({ stack: input.stack, databases, holders })
   if (dbs.kind !== 'planned') throw new FreezeDatabaseRefusal(dbs)
+  const committedApp = dbs.primaryRootfs === 'commit' ? (read?.live ?? null) : null
   const users = new Map(siblings.map(({ id, user }) => [id, user]))
   users.set(primary.id, liveUserOf(app.primaryUser))
   const plan = await planStackMounts(io.exec, { stack, users, signal })
   if (plan.kind === 'refused') throw new FreezeRefusal(plan.reason, plan.detail)
+  const copiesOfApp = primary.mounts.some(mount => {
+    const source = plan.sources.get(sourceKeyOfMount(mount))
+    return source !== undefined && isToCopy(source)
+  })
+  const isCopied = copiesOfApp || committedApp !== null
+  const beside = isCopied
+    ? [read?.running ?? (await readRunning(io.docker, primary.id, signal))]
+    : []
   const { observers } = dbs
-  const paused = [...siblings, read.running]
-  return { siblings, stack, primary, plan, observers, app: read.live, paused }
+  const paused = [...siblings, ...beside]
+  return { siblings, stack, primary, plan, observers, committedApp, paused }
 }
+
+/** What a stack with nothing to copy froze to: it is never paused. */
+const uncopied = ({ plan }: LiveStack): FrozenCut => ({
+  sources: new Map(
+    [...plan.sources].flatMap(([key, s]) => (s.kind === 'writer_free_ro' ? [[key, s]] : [])),
+  ),
+  ...{ rootfs: [], appRootfs: null, pausedMs: 0 },
+})
 
 /**
  * Freeze the siblings of a closed stack, and everything the app and they mount, as one crash-consistent instant. A
@@ -702,9 +706,11 @@ export async function freezeStackS0(io: FreezeIo, input: FreezeInput): Promise<F
   const held: HeldOpaqueS0 = { volumes: [], images: [] }
   try {
     const { stateDir } = io.supervisor
+    // The app's lock is taken even when it has nothing to copy: whoever finds the stack paused waits for it.
     const { live, cut } = await withFreezeLocks(stateDir, ids, signal, async () => {
       const live = await readStack(io, input)
-      return { live, cut: await quiesced(io, input, live, held) }
+      const cut = live.paused.length === 0 ? uncopied(live) : await quiesced(io, input, live, held)
+      return { live, cut }
     })
     const sealed = await sealCut(io, input, live, cut)
     return { kind: 'frozen', s0: { ...sealed, pausedMs: cut.pausedMs, held } }

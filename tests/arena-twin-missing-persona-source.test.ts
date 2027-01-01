@@ -5,7 +5,7 @@
  * (arg parsing, persona resolution, persona gate, in-process cells, scorecard, exit code) over loopback targets.
  */
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import type { Server } from 'node:http'
 import { join } from 'node:path'
 import { after, before, describe, it, type TestContext } from 'node:test'
@@ -22,7 +22,6 @@ import {
   tempDir,
   type LoopbackTarget,
 } from './helpers/arena-bakeoff-loopback.ts'
-import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const APP = 'persona-app'
 const TWIN = 'persona-app-clean'
@@ -128,11 +127,7 @@ async function race(t: TestContext, personaFilesFor: readonly string[]): Promise
   const urls: Readonly<Record<string, string>> = { [APP]: app.url, [TWIN]: twin.url }
   const stateDir = tempDir('kovo-twin-persona-state-', roots)
   for (const name of personaFilesFor) writePersonas(stateDir, name, urls[name]!)
-  const repos = [APP, TWIN].map(n => {
-    const dir = tempDir('kovo-twin-persona-repo-', roots) // a twin may not share its app's checkout
-    cpSync(SOURCE_REPO_DIR, dir, { recursive: true })
-    return `${n}=${dir}`
-  })
+  const repos = [APP, TWIN].map(n => `${n}=${tempDir('kovo-twin-persona-repo-', roots)}`)
   const log = t.mock.method(console, 'log', () => {})
   const code = await main([
     ...['--engines', ENGINE, '--apps', APP, '--twins', TWIN],

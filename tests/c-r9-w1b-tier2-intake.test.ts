@@ -401,7 +401,6 @@ describe('the verdict', () => {
       ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise: WRITE_PREMISE },
       thinWire: { kind: 'live_effect', effect, bearing: 'wire_only' },
       preWriteOwner: { exchangeId: 'x1', references: [], actor: 'is_owner' },
-      probeResponse: { kind: 'none' },
       outcome: {
         ...{ kind: 'replied', reply, spanClaim: { kind: 'consistent' } },
         checks: citations.map(() => ({ kind: 'verified', span, executableText: span.text })),

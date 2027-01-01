@@ -56,9 +56,10 @@ async function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox
   mkdirSync(join(repoDir, 'src'), { recursive: true })
   writeFileSync(join(repoDir, FILE), SOURCE)
   writeFileSync(join(repoDir, 'README.md'), 'Every route checks the org.\n')
-  const { rt: opened, store, runId } = await realSwarmRuntime(t, { repoDir })
-  // No run opens without source, so the black-box board is the same run with its repo port taken away.
-  const rt = mode === 'whitebox' ? opened : { ...opened, repo: null }
+  const { rt, store, runId } = await realSwarmRuntime(
+    t,
+    mode === 'whitebox' ? { repoDir } : { withoutSource: true },
+  )
   const root = rt.repo?.rootDir ?? null
   const { board, counters } = factBoundBoard()
   const hostPlane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }

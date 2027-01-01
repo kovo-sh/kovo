@@ -105,7 +105,7 @@ function labOf(t: TestContext, { docker }: Engine, onClosed: () => void = () => 
     keyOf: () => ({ id: 'template-a' }),
     gradeOf: () => 'independent_boot',
     sizing: testForkSizing(),
-    survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
+    survey: async () => ({ kind: 'forkable' }),
     start: async (runId, signal) => {
       count.freezes += 1
       const of = {

@@ -45,7 +45,6 @@ import {
   type PlantedRowTwin,
 } from './helpers/seam-planted-row-factory.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
-import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -104,7 +103,7 @@ function cellOptions(
 ): InProcessExecutionSeamOptions {
   return {
     storage,
-    repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
+    repo: { kind: 'blackbox' },
     services,
     target,
     environment: 'local-lab',

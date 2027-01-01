@@ -13,9 +13,9 @@ import { signalGroupOrThrow } from './process-group-reaper.mts'
 type Env = NodeJS.ProcessEnv
 
 /**
- * A lane never inherits a heap size: `--max-old-space-size` in NODE_OPTIONS (run-fast-tests.sh exports a 2 GB test-child
- * heap) would also bound the processes a check starts (SIGABRT, every self-check INCONCLUSIVE). The runner's own heap is
- * `STATIC_LANE_HEAP_ARG`. Other NODE_OPTIONS pass through untouched.
+ * A lane runs on Node's default heap, like the merge gate's lanes (gate-static.sh under the daemon env): an inherited
+ * `--max-old-space-size` (run-fast-tests.sh exports a 2 GB test-child heap) OOM-aborts the shared-parse runner (SIGABRT,
+ * every self-check INCONCLUSIVE). Other NODE_OPTIONS pass through untouched.
  */
 function staticLaneEnv(env: Env): Env {
   const kept = (env.NODE_OPTIONS ?? '')

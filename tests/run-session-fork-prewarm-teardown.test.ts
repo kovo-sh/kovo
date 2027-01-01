@@ -355,12 +355,9 @@ test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks 
   // Hot checkout: Turn 1 gets the standby the prewarm booted, with no engine call of its own.
   const runs = argvs.filter(isForkRun)
   assert.equal(turn.kind, 'forked')
-  // The first fork is the host's own: it compared that one with the live target, and gave it back.
-  const parity = h.events().filter(e => e.kind === 'lab.fork.state_parity')
-  assert.equal(parity.length, 1)
   assert.equal(
     turn.kind === 'forked' && turn.containerName,
-    nameOf(runs[1]!),
+    nameOf(runs[0]!),
     'Turn 1 took the hot standby',
   )
   assert.deepEqual(
@@ -382,12 +379,11 @@ test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks 
   assert.equal(prewarm[1]!.detail.runId, h.runId)
   assert.equal(typeof prewarm[1]!.detail.elapsedMs, 'number')
 
-  // One launch record per fork, boots the teardown cut off included; the compared fork is the first, the standby Turn 1 took the next.
+  // One launch record per fork, boots the teardown cut off included; the standby Turn 1 took is the first.
   const launches = h.events().filter(e => e.kind === 'fork_launch.settled')
   assert.ok(launches.length >= runs.length)
   assert.equal(new Set(launches.map(e => e.detail.forkId)).size, launches.length)
-  assert.equal(launches[0]!.detail.forkId, parity[0]!.detail.forkId)
-  const { forkId, mode, backend, outcome, phases } = launches[1]!.detail
+  const { forkId, mode, backend, outcome, phases } = launches[0]!.detail
   assert.deepEqual(
     { forkId, mode, backend, outcome },
     {

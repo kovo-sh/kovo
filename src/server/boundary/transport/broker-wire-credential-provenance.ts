@@ -7,58 +7,28 @@ import type { IncomingHttpHeaders } from 'node:http'
 import {
   CREDENTIAL_HEADERS,
   isPrincipalCredentialHeader,
-  isRfcShapingHeader,
 } from '../../core/http/credential-headers.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   WireCredentialProvenance,
   WireCredentialSource,
 } from '../../core/ports/kernel-host-ports.ts'
-import {
-  clipWireHeaders,
-  joinedHeaderValue,
-  type LowerCaseHeaders,
-} from '../egress/wire-header-value.ts'
+import { clipWireHeaders, type LowerCaseHeaders } from '../egress/wire-header-value.ts'
 
 /** The headers of {@link clipWireHeaders} for a reader that needs no clipped state (evidence recorders read the plane). */
 export const normalizeHeaders = (
   headers: IncomingHttpHeaders | HeaderBag,
 ): Readonly<LowerCaseHeaders> => clipWireHeaders(headers).headers
 
-/** The whole (never clipped) joined value of every wire header, keyed by lower-cased name: the input of the hash only. */
-const wholeWireValues = (headers: HeaderBag): ReadonlyMap<string, string> => {
-  const out = new Map<string, string>()
-  for (const [name, raw] of Object.entries(headers ?? {}))
-    if (raw !== undefined) out.set(name.toLowerCase(), joinedHeaderValue(raw))
-  return out
-}
-
-/** Names of the wire headers that carry a principal credential, sorted. */
-const credentialHeaderNames = (
-  wire: ReadonlyMap<string, string>,
+/** Names of the normalized wire headers that carry a principal credential, sorted. */
+const identityHeaderNames = (
+  norm: Readonly<LowerCaseHeaders>,
   prov: WireCredentialProvenance,
 ): readonly string[] => {
   const attested = new Set([...prov.vaultHeaderNames, ...prov.callerAuthHeaderNames])
-  return [...wire.keys()].filter(k => isPrincipalCredentialHeader(k, attested)).sort()
-}
-
-/**
- * Vault-attested selector headers (tenant, role, impersonation) that join the identity when the only credential is a
- * `Cookie` the app itself set in the session jar. Such a cookie may be a constant (locale, theme) both jars hold, so the
- * selectors the vault sends are what tells two personas apart. Beside a vault or caller credential they stay request
- * shaping: one session used in two tenants is one principal.
- */
-const identitySelectorNames = (
-  wire: ReadonlyMap<string, string>,
-  credentials: readonly string[],
-  prov: WireCredentialProvenance,
-): readonly string[] => {
-  const jarCookiesOnly =
-    credentials.every(k => k === 'cookie') &&
-    prov.cookieNames.length > 0 &&
-    prov.cookieNames.every(n => prov.jarCookieNames.includes(n))
-  if (!jarCookiesOnly) return []
-  return prov.vaultHeaderNames.filter(k => wire.has(k) && !isRfcShapingHeader(k)).sort()
+  return Object.keys(norm)
+    .filter(k => isPrincipalCredentialHeader(k, attested))
+    .sort()
 }
 
 /**
@@ -71,30 +41,27 @@ export const fingerprintLabelOf = (
   persona: string | null,
   prov: WireCredentialProvenance,
 ): string | null =>
-  credentialHeaderNames(wholeWireValues(headers), prov).length > 0 ? null : persona
+  identityHeaderNames(normalizeHeaders(headers), prov).length > 0 ? null : persona
 
 /**
  * Principal fingerprint of one wire exchange: hashes only the identity projection (forwarding credentials plus the
- * broker-attested names in `prov`: vault custody headers and headers carrying a redeemed token), plus
- * {@link identitySelectorNames}. Values are hashed whole, so two sessions behind one long shared cookie prefix never
- * merge. A broker-injected anti-forgery header is a `csrf_bind` source, never attested custody, so rotating per-request
- * tokens never split one principal.
+ * broker-attested names in `prov`: vault custody headers and headers carrying a redeemed token). A broker-injected anti-forgery header is a `csrf_bind`
+ * source, never attested custody, so rotating per-request tokens never split one principal.
  */
 export const computeWireCredentialFingerprint = (
   headers: HeaderBag,
   persona: string | null,
   prov: WireCredentialProvenance,
 ): string => {
-  const wire = wholeWireValues(headers)
-  const credentials = credentialHeaderNames(wire, prov)
-  const identityKeys = [...credentials, ...identitySelectorNames(wire, credentials, prov)]
+  const norm = normalizeHeaders(headers)
+  const identityKeys = identityHeaderNames(norm, prov)
   return createHash('sha256')
     .update(
       JSON.stringify({
         persona: persona ?? 'anon',
         auth: prov.authenticated,
         sources: prov.sources.filter(src => src !== 'csrf_bind'),
-        headers: identityKeys.map(k => [k, wire.get(k)]),
+        headers: identityKeys.map(k => [k, norm[k]]),
       }),
     )
     .digest('hex')

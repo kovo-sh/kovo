@@ -173,8 +173,7 @@ class FrozenLab {
       originOf: () => at.origin,
       keyOf: () => key,
       start: (_runId, signal) => this.#start(signal),
-      // The gate copies the lab's disks and names no container of it.
-      survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
+      survey: async () => ({ kind: 'forkable' }),
       gradeOf: () => 'independent_boot',
       // The gate makes one copy at a time and knows what memory is left. One copy is kept ready beside those in use.
       sizing: (_runId, _started, _key, _grade, { armed }) => ({

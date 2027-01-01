@@ -25,7 +25,6 @@
 import { posix } from 'node:path'
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
-import { newPlaces, placeCode } from '../lib/new-places.mts'
 import { isTransparentExpressionWrapper, unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 export type InternalMockKind =
@@ -504,7 +503,12 @@ function scopeOf(d: NamedDeclaration): ts.Node {
 const lineOf = (sf: ts.SourceFile, n: ts.Node): number =>
   sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
 
-const codeOf = (n: ts.Node, sf: ts.SourceFile): string => placeCode(n.getText(sf))
+/** Without white space, and without the trailing comma the formatter adds when it breaks a line. */
+const codeOf = (n: ts.Node, sf: ts.SourceFile): string =>
+  n
+    .getText(sf)
+    .replace(/\s+/g, '')
+    .replace(/,(?=[)\]}])/g, '')
 
 /** `{ run, event }` or `class FakeStore`. */
 const outlineOf = (fake: ts.Node): string =>
@@ -591,6 +595,27 @@ function scanSourceFile(sf: ts.SourceFile, relPath: string): InternalMockHit[] {
   return hits
 }
 
+interface PlacedHit extends InternalMockHit {
+  readonly path: string
+}
+
+/** The hits of `now` that pair with no hit of `was`: by code in the same file, by code anywhere, then by file alone. */
+function newHits(now: readonly PlacedHit[], was: readonly PlacedHit[]): readonly PlacedHit[] {
+  let fresh = now
+  let spare = was
+  const pairings: ((h: PlacedHit) => string)[] = [
+    h => `${h.kind}\0${h.code}\0${h.path}`,
+    h => `${h.kind}\0${h.code}`,
+    h => `${h.kind}\0${h.path}`,
+  ]
+  for (const keyOf of pairings) {
+    const pool = Map.groupBy(spare, keyOf)
+    fresh = fresh.filter(h => pool.get(keyOf(h))?.shift() === undefined)
+    spare = [...pool.values()].flat()
+  }
+  return fresh
+}
+
 const isJudgedFile = (rel: string): boolean => rel.startsWith('tests/') && /\.m?ts$/.test(rel)
 
 function check(ctx: RepoInvariantContext): string[] {
@@ -604,7 +629,7 @@ function check(ctx: RepoInvariantContext): string[] {
   const was = [...old]
     .filter(([rel]) => isJudgedFile(rel))
     .flatMap(([path, text]) => scanInternalMockHits(text, path).map(h => ({ ...h, path })))
-  return [...newPlaces(now, was)]
+  return [...newHits(now, was)]
     .sort((x, y) => x.path.localeCompare(y.path) || x.line - y.line)
     .map(
       h =>

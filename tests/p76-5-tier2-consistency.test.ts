@@ -242,13 +242,12 @@ describe('1. whether the written record was the actor own', () => {
     const cite = { path: 'src/a.ts', startLine: 1, endLine: 1 }
     const span = {
       ...{ ...cite, spanId: 's', path: repoPath('src/a.ts'), commitSha: 'c' },
-      ...{ fileSha256: 'f', spanSha256: 's', text: 'if (!isAdmin(user)) deny()' },
+      ...{ fileSha256: 'f', spanSha256: 's', text: 't' },
     }
     const citations = bothRoles(cite)
     const settled = settleTier2Assessment({
       ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise: WRITE_PREMISE },
       ...{ thinWire: LIVE_EFFECT, preWriteOwner: shownOf(round, id).doc.preWriteOwner },
-      probeResponse: { kind: 'none' },
       outcome: {
         kind: 'replied',
         reply: {
@@ -257,7 +256,6 @@ describe('1. whether the written record was the actor own', () => {
           executedBranchPolicy: 'restricted_or_bypassed',
           ...{ restrictionBasis: basis, requirementBasis: 'executable_production_code' },
           effectDataClass: 'metadata',
-          citedDefectClass: 'bfla',
           policyDisclaimerCitations: [],
           ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', missingFact: null },
           ...{
@@ -268,8 +266,7 @@ describe('1. whether the written record was the actor own', () => {
           },
         },
         checks: citations.map(() => ({ kind: 'verified', span, executableText: span.text })),
-        // A conviction on the actor's own record names its defect (`own-record-defect.ts`); no other one is read for it.
-        spanClaim: { kind: 'consistent', citedDefectQuote: '!isAdmin(user)' },
+        spanClaim: { kind: 'consistent' },
       },
     })
     return settled.tier === 'judged' ? 'judged' : settled.reason
@@ -583,7 +580,7 @@ test('5. a violation explains why the restriction denies this actor, and the che
       'EXPLICIT_RESTRICTION_VIOLATED',
       'INSUFFICIENT_EVIDENCE',
     ],
-    ...{ timelineCount: 0, omittedCount: 0, writtenRecordOwner: 'not_settled_as_actor' },
+    ...{ timelineCount: 0, omittedCount: 0 },
     ...WRITE_PREMISE,
   })
   assert.ok(JSON.stringify(parameters).includes("why that restriction denies this actor's role"))

@@ -81,7 +81,6 @@ import {
   sameResourceSiblingsOf,
   settleWaveOne,
   settleWaveTwo,
-  type CaseRoute,
   type SettledTier2Outcome,
   type WaveOneReviewOutcome,
 } from './sibling-policy-reopen.ts'
@@ -333,7 +332,6 @@ export type BriefedCase = ReviewPacket & {
   /** What the span-claim check compares a conviction with (never part of the brief itself). */
   readonly review: SpanClaimReview
   readonly lead: StoredVerificationLead
-  readonly route: CaseRoute
   readonly question: ReviewQuestion
   /** The keys of the sibling facts its case file shows (its acquittal key covers them). */
   readonly shownDenials: readonly string[]

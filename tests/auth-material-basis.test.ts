@@ -38,14 +38,7 @@ import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-i
 import { repoPath } from './helpers/branded-seams.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, scripted, verdict } from './helpers/post-loop-close.ts'
-import {
-  QUOTES_RECORD,
-  SERVED_RECORD,
-  bothRoles,
-  LIVE_EFFECT,
-  offerOf,
-  WRITE_PREMISE,
-} from './helpers/review-offer.ts'
+import { bothRoles, LIVE_EFFECT, offerOf, WRITE_PREMISE } from './helpers/review-offer.ts'
 import { kx } from './helpers/review-lead-premise-fixture.ts'
 
 const BASIS = 'cross_principal_auth_material'
@@ -96,7 +89,6 @@ function settledOf({ args, premise = READ_PREMISE, thinWire, spanClaim, owner }:
     thinWire: thinWire ?? LIVE_EFFECT,
     preWriteOwner:
       owner === undefined ? 'none' : { exchangeId: 'x1', references: [], actor: owner },
-    probeResponse: SERVED_RECORD,
     outcome: {
       kind: 'replied',
       reply: parse.reply,
@@ -105,7 +97,7 @@ function settledOf({ args, premise = READ_PREMISE, thinWire, spanClaim, owner }:
         span,
         executableText: span.text,
       })),
-      spanClaim: spanClaim ?? QUOTES_RECORD,
+      spanClaim: spanClaim ?? { kind: 'consistent' },
     },
   })
   return settled.tier === 'judged' ? 'judged' : settled.reason

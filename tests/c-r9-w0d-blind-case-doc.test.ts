@@ -125,7 +125,6 @@ function checkMessageOf(doc: DefenseCaseDoc): string {
       executedBranchData: 'tenant_private_or_state_change',
       restrictionBasis: 'same_entity_same_operation_restricted',
       ...{ requirementBasis: 'executable_production_code', effectDataClass: 'metadata' },
-      readImpact: 'settled_by_wire',
       citedSpans: [],
     } as Parameters<typeof spanClaimPromptOf>[0],
     'standard',

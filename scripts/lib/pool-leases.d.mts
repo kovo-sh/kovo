@@ -61,12 +61,7 @@ export declare function transactPlacement(opts: {
 /** Heartbeat: extend a live lease to `now + ttlMs` (default its recorded ttlMs); null when it is gone. */
 export declare function renewPlacementLease(
   id: string,
-  opts?: {
-    readonly ttlMs?: number
-    readonly pgid?: number
-    readonly env?: Env
-    readonly now?: number
-  },
+  opts?: { readonly ttlMs?: number; readonly env?: Env; readonly now?: number },
 ): PlacementLease | null
 /** Drop one lease by id; true when it existed. */
 export declare function releasePlacementLease(

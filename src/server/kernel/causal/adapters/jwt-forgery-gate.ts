@@ -167,91 +167,46 @@ function atomInCarrier(c: HeaderJwtCarrier, carrier: string, name: string): bool
   }
 }
 
-/** The host's whole-value header scrub (`redactHeaders`): only the sealed custody atom still says what rode there. */
-const SCRUBBED_VALUE = '[redacted]'
-const BEARER: HeaderJwtCarrier = { kind: 'authorization_bearer' }
-
-/** The baseline's recorded credential header values in the carrier's position. */
-const carrierValues = (c: HeaderJwtCarrier, baseline: CustodyArm): readonly string[] => {
-  const want = carrierLine(c, '')[0]
-  return credentialHeaderEntries(baseline.fact)
-    .filter(([name]) => want !== '' && name.trim().toLowerCase() === want)
-    .map(([, value]) => value)
-}
-
-/** The baseline's sealed custody atoms in the carrier's position (`null`: unattested custody). */
-const carrierAtoms = (c: HeaderJwtCarrier, baseline: CustodyArm) =>
-  baseline.fact.wireAuthCustody?.wireCredentialAtoms.filter(a =>
-    atomInCarrier(c, a.carrier, a.name),
-  ) ?? null
-
-/**
- * The genuine baseline carried an unsecured JWS anywhere: the app may authenticate by it, so `alg: none` may be its own
- * scheme, whatever else rode beside it. Read off the sealed stamp of every header, cookie and query atom.
- */
-const isStampedUnsecured = (baseline: CustodyArm): boolean =>
-  (baseline.fact.wireAuthCustody?.wireCredentialAtoms ?? []).some(
-    a => a.jwsCustody === 'unsecured_jws',
-  )
-
-/** The same rule on the readable credential headers, whose atoms an older recording never stamped. */
-const showsUnsecuredJws = (baseline: CustodyArm): boolean =>
-  credentialHeaderEntries(baseline.fact)
-    .flatMap(([, value]) => jwsIn(value).map(readJws))
-    .some(j => j !== null && j.unsecured !== null && !j.signed)
-
-/**
- * Why the baseline's `Authorization` credential cannot be read off the recorded plane (`null`: it is readable, or none
- * rode). Its stamp vouches for a forgery in that same header only, so a request slot refuses on this gap.
- */
-function scrubbedAuthorizationGap(baseline: CustodyArm): string | null {
-  const values = carrierValues(BEARER, baseline)
-  if (values.some(v => v.trim() === SCRUBBED_VALUE)) return 'alg_none_baseline_unwitnessed'
-  const isUnrecorded = values.length === 0 && (carrierAtoms(BEARER, baseline)?.length ?? 0) > 0
-  return isUnrecorded ? 'alg_none_baseline_unattested' : null
-}
-
 /**
  * `alg_none` forges only against a genuine baseline whose own credential in the carrier is a signed JWS (legacy
  * `witnessesKind`: `!b || isSigned(b)`), so the baseline's carrier plane must be fully witnessed (fail closed):
- *  - every readable baseline credential header in the carrier's position reads one compact JWS, and every such JWS is
- *    signed (an unsigned one makes `alg: none` the app's own scheme; an opaque or ambiguous one witnesses nothing);
- *  - a credential the broker scrubbed (`[redacted]`, or an atom whose header the recorded plane never shows) is read off
- *    the `jwsCustody` stamp of every sealed atom in the same carrier: only all `signed_jws` is a signed baseline;
- *    `non_jws` (an older recording too) witnesses nothing;
- *  - a baseline that carried no credential there (a host-issued session, or a bearer beside a cookie or custom-header
- *    forgery) confirms only when the sealed broker wire-auth custody attests it. An unsecured one anywhere is refused
- *    before this ({@link isStampedUnsecured}), so a scrubbed bearer there hides no scheme of its own.
+ *  - every baseline credential header in the carrier's position reads one compact JWS, and every such JWS is signed
+ *    (an unsigned one makes `alg: none` the app's own scheme; a redacted, opaque or ambiguous one witnesses nothing);
+ *  - a baseline that carried no credential there (a host-issued session) confirms only when the sealed broker
+ *    wire-auth custody attests it: unattested custody, or a custody atom in the carrier whose header the sealed plane
+ *    no longer shows (scrubbed), may hide an unsigned genuine token.
  */
 function headerBaselineSignedGap(c: HeaderJwtCarrier, baseline: CustodyArm): string | null {
-  const values = carrierValues(c, baseline)
-  const readable = values.filter(v => v.trim() !== SCRUBBED_VALUE)
-  const isScrubbed = readable.length < values.length
+  const want = carrierLine(c, '')[0]
+  const carried = credentialHeaderEntries(baseline.fact)
+    .filter(([name]) => want !== '' && name.trim().toLowerCase() === want)
+    .map(([, value]) => carriedToken(c, value))
   const tokens: string[] = []
-  for (const t of readable.map(v => carriedToken(c, v))) {
+  for (const t of carried) {
     if (t.kind === 'ambiguous') return 'alg_none_baseline_unwitnessed'
     if (t.kind === 'token') tokens.push(t.token)
   }
   const jws = tokens.map(readJws)
   if (jws.some(j => j !== null && !j.signed)) return 'alg_none_baseline_unsigned'
   if (jws.some(j => j === null)) return 'alg_none_baseline_unwitnessed'
-  if (jws.length > 0 && !isScrubbed) return null
-  const unread = isScrubbed ? 'alg_none_baseline_unwitnessed' : 'alg_none_baseline_unattested'
-  const atoms = carrierAtoms(c, baseline)
-  if (atoms === null) return unread
-  // A scrubbed `Cookie` line names no cookie, so an atom-free one carried none of this name; any other scrubbed header
-  // is the carrier itself and must have its atom.
-  if (atoms.length === 0) return isScrubbed && c.kind !== 'cookie' ? unread : null
-  // The `authorization` stamp is read behind `Bearer `: it says nothing of a bare token in that header.
-  const isCarrierStamp = c.kind !== 'custom_header' || carrierLine(c, '')[0] !== 'authorization'
-  return isCarrierStamp && atoms.every(a => a.jwsCustody === 'signed_jws') ? null : unread
+  if (jws.length > 0) return null
+  const custody = baseline.fact.wireAuthCustody
+  const atoms: unknown = custody === null ? null : custody.wireCredentialAtoms
+  if (!Array.isArray(atoms)) return 'alg_none_baseline_unattested'
+  const inCarrier = (atoms as readonly unknown[]).some(a => {
+    if (typeof a !== 'object' || a === null) return true // a malformed sealed atom witnesses nothing: fail closed
+    const { carrier, name } = a as { readonly carrier?: unknown; readonly name?: unknown }
+    return (
+      typeof carrier !== 'string' || typeof name !== 'string' || atomInCarrier(c, carrier, name)
+    )
+  })
+  return inCarrier ? 'alg_none_baseline_unattested' : null
 }
 
 /**
  * C-44: the `alg_none` baseline of a request-slot forgery. The slot's own baseline token must be a signed JWS (an absent
  * slot is observed absent), and the baseline's `Authorization` plane and every JWS it carries in any other credential
- * header are held to the header rule too: the app's own unsecured scheme may ride there instead. A scrubbed
- * `Authorization` is another carrier's credential, so its stamp never vouches for the slot.
+ * header are held to the header rule too: the app's own unsecured scheme may ride there instead.
  */
 function slotBaselineSignedGap(
   p: FactEvidenceProjection,
@@ -264,7 +219,7 @@ function slotBaselineSignedGap(
   if (own.kind === 'token' && slot === null) return 'alg_none_baseline_unwitnessed'
   const headers = credentialHeaderEntries(baseline.fact).flatMap(([, v]) => jwsIn(v).map(readJws))
   if ([slot, ...headers].some(j => j !== null && !j.signed)) return 'alg_none_baseline_unsigned'
-  return scrubbedAuthorizationGap(baseline) ?? headerBaselineSignedGap(BEARER, baseline)
+  return headerBaselineSignedGap({ kind: 'authorization_bearer' }, baseline)
 }
 
 /**
@@ -294,13 +249,10 @@ function forgedJwsOf(
   if (!jws.unsecured) return { kind: 'signed' }
   if (!token.endsWith('.')) return 'tamper_kind_unwitnessed'
   if (baseline === null) return BASELINE_UNCITED
-  if (isStampedUnsecured(baseline)) return 'alg_none_baseline_unsigned'
   const gap = isRequestSlot(carrier)
     ? slotBaselineSignedGap(p, carrier, baseline)
     : headerBaselineSignedGap(carrier, baseline)
-  if (gap !== null) return gap
-  if (showsUnsecuredJws(baseline)) return 'alg_none_baseline_unsigned'
-  return { kind: 'unsecured', signedBaseline: baseline }
+  return gap ?? { kind: 'unsecured', signedBaseline: baseline }
 }
 
 /** The narrower JOSE shape a recorded label claimed (`null`: the token shows it, or the label claims nothing). */

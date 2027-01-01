@@ -3,7 +3,6 @@ import type { ReviewPacket, ReviewTimeline } from '../../observability/post-loop
 import type { CitedLines, VerdictCard } from '../../observability/post-loop-verdict-records.ts'
 import { unpaidError } from './attorney-outcomes.ts'
 import { hostReviewFaultOf } from './host-review-fault.ts'
-import type { ReadImpact } from './read-impact.ts'
 import type { DefenseAttorneyReply } from './reviewer-reply.ts'
 import {
   maskedSpanText,
@@ -121,11 +120,9 @@ export function checkSpanClaims(
     review,
     reply,
     verified,
-    readImpact,
   }: CheckedClaim & {
     /** Index-aligned: every citation of the reply verified, in order. */
     readonly verified: readonly CitedSpan[]
-    readonly readImpact: ReadImpact
   },
 ): Promise<SpanClaimOutcome> {
   const cited = verified.map(({ path, startLine, endLine }, i) => ({
@@ -143,7 +140,6 @@ export function checkSpanClaims(
     requirementBasis: reply.requirementBasis,
     effectDataClass: reply.effectDataClass,
     ...(reply.citedDefectClass === undefined ? {} : { citedDefectClass: reply.citedDefectClass }),
-    readImpact,
     citedSpans: verified.map((span, i) => ({
       ...cited[i]!,
       text: maskedSpanText(pass.liveness, pass.repo, span),

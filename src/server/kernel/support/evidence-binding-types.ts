@@ -15,7 +15,6 @@ import type {
   NecessityStatus,
   RefusalProof,
   SetCookieTransition,
-  StampedWireCredentialAtom,
   WireAuthCustodyPlane,
   WireBindingHmac,
   WireCredentialAtom,
@@ -44,8 +43,7 @@ export type SealedWireAuthCustody = Readonly<HostWireAuthCustody> | null
 const nonBlank = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === 'object' && v !== null
-/** An atom with no readable JWS stamp (a recording older than it) seals as `non_jws`: it witnesses no signed token. */
-const sealAtom = (a: Readonly<Record<string, unknown>>): StampedWireCredentialAtom | null =>
+const sealAtom = (a: Readonly<Record<string, unknown>>): WireCredentialAtom | null =>
   (a.carrier === 'header' || a.carrier === 'cookie' || a.carrier === 'query') &&
   nonBlank(a.name) &&
   nonBlank(a.valueHmac)
@@ -53,11 +51,7 @@ const sealAtom = (a: Readonly<Record<string, unknown>>): StampedWireCredentialAt
         carrier: a.carrier,
         name: a.name,
         valueHmac: a.valueHmac,
-        jwsCustody:
-          a.jwsCustody === 'signed_jws' || a.jwsCustody === 'unsecured_jws'
-            ? a.jwsCustody
-            : 'non_jws',
-      }) as StampedWireCredentialAtom)
+      }) as WireCredentialAtom)
     : null
 const sealTransition = (t: Readonly<Record<string, unknown>>): SetCookieTransition | null => {
   if (!nonBlank(t.name)) return null

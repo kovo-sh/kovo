@@ -441,9 +441,8 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     hasForgedCredential: isForgedCredentialCrossing(s, probe, refusals),
     isAnonDeniedOnSameObject: witness.anonDeniedOnSameObject,
   })
-  // The probe's own serve is no public one beside its bare request, nor is a new empty record that request was given.
-  const bareId = bareRefusalIdOf(anonCrossing)
-  const gatedServes = bareId === null ? [] : [probe.exchangeId, bareId]
+  // The probe's own serve is no public one where a bare request was refused, in this capsule or another that seals it.
+  const isOwnServeGated = bareRefusalIdOf(anonCrossing) !== null
   const code = rowCode(s)
   const latticeCls = classifyKernelRejectCode(code, witness)
   const stageE = stageEReadingOf(s, code)
@@ -485,7 +484,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     probeTarget: exactTargetKey(op, probe.path),
     // Any sealed credential-free serve in the capsule marks its own exact target public, whichever operation it probed.
     anonServedTargets: s.facts.flatMap(f => {
-      if (!servesWithoutCredential(s, f) || gatedServes.includes(f.exchangeId)) return []
+      if (!servesWithoutCredential(s, f) || (f === probe && isOwnServeGated)) return []
       const fop = f === probe || sameOp.includes(f) ? op : operationOf(f, s)
       if (fop === null) return []
       const target = exactTargetKey(fop, f.path)
@@ -497,7 +496,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
         },
       ]
     }),
-    anonScopedOut: [...scopedOut, ...gatedServes],
+    anonScopedOut: isOwnServeGated ? [...scopedOut, probe.exchangeId] : scopedOut,
     // A decoy-gated disclosure lifts the probe's own serve alone: an open door in another capsule still vetoes it.
     publicServeRefutes:
       publicServeRefutes(s) &&

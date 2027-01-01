@@ -144,21 +144,13 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
     const proved = forkAnswering(s, `POST ${NOTES}`)
     const written = forkAnswering(s, `POST ${FILES}`)
     assert.equal(new Set([explored, proved, written]).size, 3)
-    // Both `kovo.fork` entries asked for their fork while the explore checkout was still waiting for its own. Every round
-    // asks the lab itself only once the run's first fork was compared, so when it asked is read from its own checkout.
-    const roundAskedAtMs = (universe: string): number => {
-      const { atMs, detail } = only(
-        s.events.filter(
-          e =>
-            e.kind === 'fork_checkout.settled' && `fork:${String(e.detail['forkId'])}` === universe,
-        ),
-        `settled checkout of ${universe}`,
-      )
-      return atMs - Number(detail['waitMs'])
-    }
+    // Both `kovo.fork` entries asked for their fork while the explore checkout was still booting.
     const exploreReady = checkoutOf(forks, explored).atMs
     for (const universe of [proved, written])
-      assert.ok(roundAskedAtMs(universe) < exploreReady, `${universe} waited alongside`)
+      assert.ok(
+        checkoutOf(forks, universe).askedAtMs < exploreReady,
+        `${universe} waited alongside`,
+      )
     assert.ok(
       s.persisted.confirmed.some(f => f.operation.endsWith(`GET ${NOTES}/:id`)),
       'the forked proof confirms',

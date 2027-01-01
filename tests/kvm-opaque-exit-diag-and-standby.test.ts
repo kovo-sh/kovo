@@ -79,7 +79,7 @@ test('a fork whose container died before its hand-over says how it exited', asyn
     },
     ...{ originOf: () => 'http://127.0.0.1:3000', keyOf: () => ({ id: 'template-a' }) },
     ...{ gradeOf: () => 'independent_boot', sizing: testForkSizing() },
-    survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
+    survey: async () => ({ kind: 'forkable' }),
     start: async () => ({ kind: 'ready' }),
     dropStarted: async () => {},
     launch: async () => ({
@@ -144,7 +144,6 @@ const UNLIMITED = { kind: 'unlimited' } as const
 const WORKER: OpaqueSiblingS0 = {
   ...{ live: { id: 'c'.repeat(64), name: 'worker' }, image: 'worker:1', user: '1000:1000' },
   ...{ mounts: [], inheritedLabels: [], readiness: { kind: 'process_up' } },
-  volatility: { kind: 'on_disk' },
   launch: {
     ...{ env: {}, entrypoint: { kind: 'none' }, cmd: [], workdir: '', tmpfs: [] },
     quotas: { memoryBytes: UNLIMITED, cpus: UNLIMITED, pids: UNLIMITED },

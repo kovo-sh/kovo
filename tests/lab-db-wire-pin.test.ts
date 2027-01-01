@@ -180,7 +180,7 @@ describe('every client argv pins its wire', () => {
 
 const shimOf = (ctx: string) => `#!/bin/sh
 verb=$1
-while [ $# -gt 0 ]; do case "$1" in sqlite3|python3|node) break;; --env) export "$2"; shift;; esac; shift; done
+while [ $# -gt 0 ]; do case "$1" in sqlite3|python3|node) break;; esac; shift; done
 client=$1; [ "$verb" = run ] && client=helper
 case " $(cat '${ctx}/present') " in *" $client "*) ;; *) echo "$client: not found" >&2; exit 127;; esac
 "$@"

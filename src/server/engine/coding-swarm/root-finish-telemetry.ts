@@ -14,6 +14,7 @@ import type {
   ProofScriptOutcome,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { proofSettlementStateOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import {
@@ -108,7 +109,7 @@ export interface RejectClassCount {
 
 /** Settled non-confirmed proves by disposition (`proveDispositionOf`): the footer's `reject_split(...)`. */
 export interface RejectSplit {
-  /** Live effects the host attests sealed for the policy review (`policy_sealed`), never a failed `kernelOpen`. */
+  /** Live effects the host attests sealed for the policy review (`proofSettlementStateOf`), never a failed `kernelOpen`. */
   readonly policySealed: number
   readonly notApplicable: number
   readonly noRound: number
@@ -141,9 +142,6 @@ export class ProveRejectTally {
       // unreachable: a `confirmed` outcome returned above (a receipt-less one classifies as `host_unarmed`)
       case 'confirmed':
         return
-      case 'policy_sealed':
-        this.split.policySealed += 1
-        break
       case 'not_applicable':
         this.split.notApplicable += 1
         break
@@ -154,7 +152,9 @@ export class ProveRejectTally {
         this.split.hostUnarmed += 1
         break
       case 'kernel_open':
-        this.split.kernelOpen += 1
+        // `effect_policy_open` alone attests no seal: an unsealed round stays `kernel_open`
+        if (proofSettlementStateOf(outcome).kind === 'policy_sealed') this.split.policySealed += 1
+        else this.split.kernelOpen += 1
         break
       case 'transient':
         this.split.transient += 1

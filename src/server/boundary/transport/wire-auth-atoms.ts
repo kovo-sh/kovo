@@ -48,7 +48,6 @@ import {
   type ScopedCookieMint,
 } from './renewed-cookie-lineage.ts'
 import { companionRenewalOf, renewalOf } from './companion-renewal-record.ts'
-import { jwsCustodyOf } from '../../core/http/jws-custody.ts'
 import type { HmacDomainId } from '../../core/ports/arm-identity-port.ts'
 
 import type {
@@ -57,7 +56,6 @@ import type {
   NecessityProof,
   RefusalProof,
   SetCookieTransition,
-  StampedWireCredentialAtom,
   WireBindingHmac,
   WireCredentialAtom,
   WireCredentialCarrier,
@@ -97,7 +95,7 @@ export type JarOrigin = 'ephemeral_guest' | 'other'
  * One broker atom with its {@link VaultOrigin} and {@link JarOrigin} stamps (the stamps never reach the kernel-typed
  * atoms; `hostWireAuthCustodyOf` carries the guest stamp as `guestAtomHmacs`).
  */
-export type VaultStampedAtom = StampedWireCredentialAtom & {
+export type VaultStampedAtom = WireCredentialAtom & {
   readonly vaultOrigin: VaultOrigin
   readonly jarOrigin: JarOrigin
 }
@@ -560,7 +558,6 @@ export function wireCredentialAtomsOf(
       carrier,
       name,
       valueHmac,
-      jwsCustody: jwsCustodyOf(carrier, name, value),
       vaultOrigin: vaultOriginOf(input.vault, carrier, name, value),
       jarOrigin: guest ? 'ephemeral_guest' : 'other',
     }
@@ -754,9 +751,11 @@ export function hostWireAuthCustodyOf(
           }
         : { kind: 'unbound' }
   return {
-    wireCredentialAtoms: wireAuth.wireCredentialAtoms.map(
-      ({ carrier, name, valueHmac, jwsCustody }) => ({ carrier, name, valueHmac, jwsCustody }),
-    ),
+    wireCredentialAtoms: wireAuth.wireCredentialAtoms.map(({ carrier, name, valueHmac }) => ({
+      carrier,
+      name,
+      valueHmac,
+    })),
     setCookieTransitions: wireAuth.setCookieTransitions,
     livenessAblatedAtomHmac: wireAuth.livenessAblatedAtomHmac ?? null,
     hostPersonaBinding,

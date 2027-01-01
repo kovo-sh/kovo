@@ -172,7 +172,6 @@ export function rejectedProveOf(
   switch (kind) {
     case 'confirmed':
       return null
-    case 'policy_sealed':
     case 'not_applicable':
     case 'no_round':
     case 'host_unarmed':

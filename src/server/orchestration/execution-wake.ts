@@ -23,12 +23,7 @@ import {
   runTenantId,
   trackMaintenance,
 } from './execution-run-lifecycle.ts'
-import {
-  authorize,
-  currentCoordinator,
-  requireRunIntake,
-  RunIntakeRefusedError,
-} from './execution-grants.ts'
+import { authorize, currentCoordinator } from './execution-grants.ts'
 import {
   ensureEffectiveConfigRecorded,
   ensureRunPersonasAuthenticated,
@@ -362,10 +357,6 @@ function driveRunnableRun(
     }
   }
 
-  // Before the sign-in below sends a request. A live session keeps the source it opened with.
-  if (phaseRequiresLlmProfiles(run) && !ctx.threatModeling.has(run.id) && !admitRunIntake(ctx, run))
-    return
-
   const actor = ctx.ensureRunActor(run)
   const desiredState = deriveRunActorState(run)
   actor.reconcileWithPersisted(desiredState, `runnable:${run.status}:${run.phase}`)
@@ -424,23 +415,6 @@ function loadWakeProfiles(ctx: ExecutionContext): WakeProfileLoad {
     return { ok: true, resolution: resolveRuntimeModelProfiles(ctx.storage) }
   } catch (error) {
     return { ok: false, error }
-  }
-}
-
-/** Whether the run may start; one that may not is failed with the refusal. Any other fault is the wake step's to report. */
-function admitRunIntake(ctx: ExecutionContext, run: Run): boolean {
-  try {
-    requireRunIntake(ctx.storage, run)
-    return true
-  } catch (error) {
-    if (!(error instanceof RunIntakeRefusedError)) throw error
-    const { code, message } = error
-    ctx.storage.transaction(() => {
-      ctx.storage.setStatus(run, 'failed')
-      ctx.storage.event(run.id, 'threat_model.failed', message, { code })
-      ctx.storage.writeReport(ctx.storage.run(run.id), true)
-    })
-    return false
   }
 }
 

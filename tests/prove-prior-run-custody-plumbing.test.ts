@@ -208,10 +208,8 @@ describe('broker per-atom vaultOrigin stamp (PGI M2)', () => {
       personaHandle: 'alice',
       atomHmacs: [custody.bind(RUN, VAULT_A)],
     })
-    for (const atom of host.wireCredentialAtoms) {
-      assert.deepEqual(Object.keys(atom).sort(), ['carrier', 'jwsCustody', 'name', 'valueHmac'])
-      assert.equal(atom.jwsCustody, 'non_jws', 'an opaque token and a session id are no JWS')
-    }
+    for (const atom of host.wireCredentialAtoms)
+      assert.deepEqual(Object.keys(atom).sort(), ['carrier', 'name', 'valueHmac'])
     const jarOnly = projectWireAuthCustody(
       custody,
       undefined,

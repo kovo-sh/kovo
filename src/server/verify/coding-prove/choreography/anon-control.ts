@@ -581,7 +581,7 @@ function absentIdsOf(state: RoundState, id: string): readonly [string, string] |
 }
 
 /** A UUID for a UUID; nine digits for a shorter number, whose neighbours are other rows; else a same-shape decoy. */
-export function absentIdLike(id: string): string | null {
+function absentIdLike(id: string): string | null {
   if (isUuidSegment(id)) return randomUUID()
   if (isNumericSegment(id) && id.length < 9) return String(randomInt(10 ** 8, 10 ** 9))
   return synthesizeChainDecoy(id)

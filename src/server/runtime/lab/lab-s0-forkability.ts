@@ -21,7 +21,6 @@ import type {
   StandingUnforkableReason,
   TargetForkability,
   TransientForkFaultReason,
-  VolatileSibling,
 } from '../../core/ports/target-forkability.ts'
 import { deferRunCleanup } from '../../run-disposers.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
@@ -60,9 +59,7 @@ export interface UnsettledFinding {
 export type RefusedFinding = StandingFinding | UnsettledFinding
 
 /** What one survey of the engine says about the target. */
-export type S0Finding =
-  | { readonly kind: 'forkable'; readonly volatileSiblings: readonly VolatileSibling[] }
-  | RefusedFinding
+export type S0Finding = { readonly kind: 'forkable' } | RefusedFinding
 
 export const unsettled = (fault: LabForkFault, detail: string): UnsettledFinding => ({
   kind: 'unsettled',
@@ -326,10 +323,8 @@ export async function attestS0Forkability(input: {
       trialContainerSpawns: meter.spawns,
     })
   switch (finding.kind) {
-    case 'forkable': {
-      const { volatileSiblings } = finding
-      return attested({ kind: 'forkable', s0Epoch: randomUUID(), volatileSiblings })
-    }
+    case 'forkable':
+      return attested({ kind: 'forkable', s0Epoch: randomUUID() })
     case 'standing': {
       const { reason: standingReason, topology } = finding
       return attested({ kind: 'permanently_unforkable', standingReason, topology })

@@ -71,7 +71,6 @@ import type { SecondOriginHops, SiblingReplayPass } from './prove-fork-round-led
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
 import { countHostSensors } from './prove-host-sensor-digest.ts'
 import { countForkIsolation, type AttestedForkIsolation } from './prove-fork-isolation.ts'
-import { sendDecoyHandleRead } from './prove-decoy-handle-replay.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
 import {
@@ -437,7 +436,6 @@ async function runIsolatedRound(
         const result = await withSettlementPacing(() =>
           runner.settle(core, state, input, usedPlaintexts),
         )
-        await withSettlementPacing(() => sendDecoyHandleRead(core, state, result))
         roundOut.forkIsolation = countForkIsolation(state, core.onCounter)
         countHostSensors(core, state)
         return close(result)

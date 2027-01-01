@@ -6,6 +6,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
   assetOriginForEnvironment,
+  isLocalLabEnvEnabled,
   isSameSandboxWriteRule,
   LabSeedCommandRetiredError,
   legacyLabSeedCommandMigration,
@@ -153,7 +154,11 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
       const validatedSeeds = [...new Set(input.seeds.map(seed => originValidator.parse(seed)))]
       const labConfig =
         environment === 'local-lab' && input.labConfig
-          ? input.labConfig
+          ? (input.labConfig.enabled || input.labConfig.iastEnabled) && !isLocalLabEnvEnabled()
+            ? (() => {
+                throw new Error('Enabling local-lab execution requires KOVO_ALLOW_LOCAL_LAB=1.')
+              })()
+            : input.labConfig
           : input.labConfig?.enabled || input.labConfig?.iastEnabled
             ? (() => {
                 throw new Error(
@@ -354,6 +359,11 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
         if (project.environment !== 'local-lab') {
           throw new Error(
             'Local-lab app execution and IAST telemetry are forbidden on public projects.',
+          )
+        }
+        if (!isLocalLabEnvEnabled()) {
+          throw new Error(
+            'Local-lab app execution and IAST telemetry require KOVO_ALLOW_LOCAL_LAB=1 on the server.',
           )
         }
       }

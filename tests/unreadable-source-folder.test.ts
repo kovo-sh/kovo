@@ -28,6 +28,8 @@ import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { makeStore, makeTempDir, setupApprovedRun } from './v4-tier-helpers.ts'
 
+const UNREADABLE_EVENT = 'run.white_box_repo_unreadable'
+
 /** Takes every permission off `path` until the end of the block (the test's folder is removed right after it). */
 function lock(path: string): Disposable {
   chmodSync(path, 0o000)
@@ -110,7 +112,7 @@ describe(
     })
 
     for (const locked of [false, true])
-      test(`a session over ${locked ? 'an unreadable folder never opens, and says why' : 'a readable folder reads it'}`, async t => {
+      test(`a session over ${locked ? 'an unreadable' : 'a readable'} folder: what the run and the report say`, async t => {
         const { storage, runId, reposDir } = await approvedRun(t)
         placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
         const deps = {
@@ -125,8 +127,7 @@ describe(
         }
         using _locked = locked ? lock(reposDir) : null
         let mounted: readonly string[] | undefined
-        const workers = storage.workerList(runId).length
-        const session = runRunSession(composeRun(deps, storage.run(runId)), storage.run(runId), {
+        await runRunSession(composeRun(deps, storage.run(runId)), storage.run(runId), {
           kind: 'null',
           worker: { title: 'source', objective: 'open the seam' },
           prepare: (_graph, run) => run,
@@ -135,18 +136,18 @@ describe(
               ?.mountedRepos
           },
         })
-        if (!locked) {
-          await session
-          assert.deepEqual(mounted, ['acme/app'])
-          return
-        }
-        await assert.rejects(session, {
-          name: 'RunIntakeRefusedError',
-          code: 'source_unreadable',
-          message: /could not read the project's source code \(EACCES\)/,
-        })
-        assert.equal(mounted, undefined, 'no turn was driven')
-        assert.equal(storage.workerList(runId).length, workers, 'nothing was opened')
+        assert.deepEqual(mounted, locked ? [] : ['acme/app'])
+        const said = eventsOf(storage, runId, UNREADABLE_EVENT)
+        assert.deepEqual(
+          said.map(e => e.detail),
+          locked ? [{ errorName: 'EACCES' }] : [],
+        )
+        storage.writeReport(storage.run(runId), true)
+        const gaps = storage.runDetail(runId).reports[0]!.body.gaps
+        assert.equal(
+          gaps.filter(gap => /repository could not be read/.test(gap)).length,
+          locked ? 1 : 0,
+        )
       })
 
     test('Phase 0 names the folder it could not read, and the run goes on', async t => {

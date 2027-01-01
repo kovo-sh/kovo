@@ -14,7 +14,6 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   STATIC_LANE_CONCURRENCY,
-  STATIC_LANE_HEAP_ARG,
   parseStaticCheckShard,
   staticCheckLanes,
   staticCheckShardIndices,
@@ -85,9 +84,7 @@ test('longest-first: the heaviest checks open separate lanes; deterministic ties
 
 test('both callers run run-static-checks.ts --shard; the gate keeps no lane partitioner of its own', () => {
   const gate = read('scripts/lib/gate-static.sh')
-  // Both start a lane with the same heap (STATIC_LANE_HEAP_ARG).
-  const lane = `node ${STATIC_LANE_HEAP_ARG} scripts/run-static-checks.ts --specs "$tsv" --shard "$k/$n"`
-  assert.ok(gate.includes(lane), lane)
+  assert.match(gate, /node scripts\/run-static-checks\.ts --specs "\$tsv" --shard "\$k\/\$n"/)
   assert.match(gate, /node scripts\/run-static-checks\.ts --specs "\$tsv" --print-lanes "\$n"/)
   assert.doesNotMatch(gate, /static_lanes_pack|static_lane_range|weight_ms/)
   const lanes = /KOVO_GATE_STATIC_LANES:-(\d+)/.exec(gate)

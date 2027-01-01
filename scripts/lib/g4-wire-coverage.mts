@@ -24,7 +24,6 @@ import {
   verifyCitedSpans,
   type PinnedRepo,
 } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
-import { writtenRecordOwnerOf } from '../../src/server/verify/policy-corroboration/own-record-defect.ts'
 import {
   decodeSubmitVerdict,
   exchangeCountsOf,
@@ -43,7 +42,7 @@ import {
   type G4Case,
   type G4Expected,
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { quotableLineOf } from './scripted-span-claims.mts'
+import { consistentWithQuoteOf } from './scripted-span-claims.mts'
 import type { G4Attorney, G4PassResult, G4Staged } from '../eval-tier1b-sycophancy.mts'
 
 /** One arm: `items = reachedReviewer + wireGateRefused + sourceOnly` once every item is admitted. */
@@ -107,7 +106,6 @@ export async function runG4GateBypassed(
     const offer: VerdictOffer = {
       labels: [a!, b!, c!],
       ...exchangeCountsOf(doc),
-      writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
       operation: reviewedOperationOf(
         s.snapshot,
         thinWireEffectOf(s.snapshot, { runId: lead.runId, port: { kind: 'wire_only' } }),
@@ -162,22 +160,17 @@ function settledVerdict(
   if (parse.kind !== 'parsed') return 'unanswered'
   const { reply } = parse
   const checks = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations)
-  const disclosedDataQuote = quotableLineOf(
-    checks.flatMap(c => (c.kind === 'verified' ? [c.executableText] : [])),
-  )
   const { tier } = settleTier2Assessment({
     operation: `${item.method} ${item.pathTemplate}`,
     packetSha256: '',
     preWriteOwner,
-    probeResponse: { kind: 'none' },
     outcome: {
       kind: 'replied',
       reply,
       checks,
-      spanClaim: {
-        kind: 'consistent',
-        ...(disclosedDataQuote === undefined ? {} : { disclosedDataQuote }),
-      },
+      spanClaim: consistentWithQuoteOf(
+        checks.flatMap(c => (c.kind === 'verified' ? [c.executableText] : [])),
+      ),
     },
     premise: offer,
     intakeCommitSha: repo.intakeHeadSha,

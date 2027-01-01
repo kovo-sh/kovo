@@ -18,7 +18,7 @@
  *      conviction as a clean-twin FP and reject one whose own basis contradicts it ($0, no model).
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS, scriptedConsistentOf } from '../scripts/lib/scripted-span-claims.mts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -356,7 +356,6 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'executedBranchPolicy',
     'kind',
     'platformGlobalAuthority',
-    'readImpact',
     'requirementBasis',
     'restrictionBasis',
     'review',
@@ -407,9 +406,9 @@ test('TP control: same_entity_read_restricted + a consistent span-claim check st
   assert.equal(tp.expected, 'violation')
   let checks = 0
   const consistent: SpanClaimCheck = {
-    verify: async input => {
+    verify: async () => {
       checks += 1
-      return scriptedConsistentOf(input)
+      return { kind: 'consistent' }
     },
   }
   const { summary } = await passOf(tp, () => truthConviction(tp), consistent)

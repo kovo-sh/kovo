@@ -85,8 +85,6 @@ export interface ShimState {
   readonly engine: { readonly host: string; readonly rootDir: string }
   readonly topology: ShimTopology
   readonly fault: ShimFault
-  /** The containers a `pause` of a caller holds, by id. */
-  readonly held: Set<string>
 }
 
 type Doc = Readonly<Record<string, unknown>>
@@ -122,11 +120,7 @@ const addressOf = (at: number): string => `172.28.0.${at + 2}`
 const joinsContainer = (c: ShimContainer): boolean =>
   c.networkMode?.startsWith('container:') ?? false
 
-function containerDoc(
-  c: ShimContainer,
-  at: number,
-  { topology, held }: Pick<ShimState, 'topology' | 'held'>,
-): Doc {
+function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc {
   const running = c.state === 'running'
   const restarting = c.state === 'restarting'
   const { network } = topology
@@ -152,7 +146,7 @@ function containerDoc(
     RestartCount: c.restartCount ?? 0,
     State: {
       ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
-      Paused: c.paused === true || held.has(c.id),
+      Paused: c.paused ?? false,
       ...{ ExitCode: c.exitCode ?? 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
       FinishedAt: running ? '0001-01-01T00:00:00Z' : '2026-01-01T00:00:05Z',
     },
@@ -334,20 +328,12 @@ function answer(argv: readonly string[], state: ShimState, print: (line: string)
           c => c.name === ref || (ref.length >= 12 && c.id.startsWith(ref)),
         )
         const c = containers[at]
-        return c === undefined ? undefined : containerDoc(c, at, state)
+        return c === undefined ? undefined : containerDoc(c, at, topology)
       }
       const missing = (ref: string) => `Error response from daemon: No such container: ${ref}`
       inspect(positionals, values.format, find, missing, print)
       return
     }
-    case 'pause':
-    case 'unpause': {
-      for (const id of rest) verb === 'pause' ? state.held.add(id) : state.held.delete(id)
-      return
-    }
-    // No container of it ever wrote to its rootfs.
-    case 'diff':
-      return
     case 'network':
     case 'volume': {
       const [sub, ...args] = rest

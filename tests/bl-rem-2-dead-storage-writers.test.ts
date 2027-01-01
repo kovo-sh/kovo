@@ -79,7 +79,7 @@ test('run detail and the disposable-object seed no longer read writer-less table
   const project = store.createProject({
     requestId: randomUUID(),
     name: 'dead writers',
-    seeds: ['https://app-a.localhost'],
+    seeds: ['https://app-a.example.test'],
     environment: 'local-lab',
   })
   const run = store.createRun(

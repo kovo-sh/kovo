@@ -181,8 +181,8 @@ export interface ValidatedCredentialTarget {
 }
 
 /**
- * Plaintext credential custody of one sign-in: `local_lab` only when the persona's project is `local-lab`;
- * even then plaintext reaches only exactly allowlisted lab origins
+ * Plaintext credential custody of one sign-in: `local_lab` only when the persona's project is `local-lab` on a
+ * lab-enabled server (`KOVO_ALLOW_LOCAL_LAB=1`); even then plaintext reaches only exactly allowlisted lab origins
  * (`isLabCredentialOrigin`). Every other project is `https_only`.
  */
 export type CredentialPlaintextGrant = 'https_only' | 'local_lab'
@@ -419,7 +419,7 @@ export interface CredentialAuthRequest {
   readonly email: string
   readonly password: string
   readonly targetOrigin: string
-  /** `local_lab` only for a local-lab project (see `CredentialPlaintextGrant`). */
+  /** `local_lab` only for a local-lab project on a lab-enabled server (see `CredentialPlaintextGrant`). */
   readonly plaintext: CredentialPlaintextGrant
   /** The lab's registered sign-in identity providers for this persona (`lab-sign-in-providers.ts`). */
   readonly signIn: PersonaSignIn

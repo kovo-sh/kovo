@@ -6,14 +6,14 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Execution } from '../src/server/execution.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
-import { mountSourceRepo } from './helpers/source-repo.ts'
+import { withEnv } from './helpers/with-env.ts'
 import { placeRun } from './helpers/place-run.ts'
 
 interface RecordedEvent {
@@ -32,6 +32,7 @@ interface WakeInternals {
 }
 
 function setup(t: TestContext) {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-wake-per-run-iso-'))
   const store = new Store(dir)
   const project = store.createProject({
@@ -40,7 +41,6 @@ function setup(t: TestContext) {
     seeds: ['http://127.0.0.1:9'],
     environment: 'local-lab',
   })
-  const repoDir = mountSourceRepo(dir, project.id)
   const makeRun = (label: string) => {
     const { id } = store.createRun({
       requestId: randomUUID(),
@@ -83,11 +83,9 @@ function setup(t: TestContext) {
       /* already closed */
     }
     rmSync(dir, { recursive: true, force: true })
+    env[Symbol.dispose]()
   })
-  return {
-    ...{ store, execution, internals, runA, runB, events, spawned, spawnFaults },
-    ...{ dir, repoDir, projectId: project.id },
-  }
+  return { store, execution, internals, runA, runB, events, spawned, spawnFaults }
 }
 
 function wakeFailure(events: RecordedEvent[], runId: string) {
@@ -140,78 +138,4 @@ test('a startThreatModel fault on run A is isolated; run B advances and A stays 
   spawnFaults.clear()
   execution.wake()
   assert.deepEqual(spawned, [runB, runA, runB], 'run A launches on the next wake')
-})
-
-const refusal = (events: RecordedEvent[], runId: string) =>
-  events.find(e => e.runId === runId && e.kind === 'threat_model.failed')?.detail?.code
-
-test('a run without readable source fails before it starts; its project stays and can scan once it has source', async t => {
-  const { store, execution, dir, repoDir, projectId, runA, runB, events, spawned } = setup(t)
-  const only = (id: string) => void (store.runnable = () => [store.run(id)])
-
-  only(runA)
-  rmSync(repoDir, { recursive: true })
-  execution.wake()
-  assert.equal(store.run(runA).status, 'failed')
-  assert.equal(refusal(events, runA), 'source_missing')
-  assert.deepEqual(spawned, [])
-
-  assert.equal(store.project(projectId).name, 'Wake per-run isolation', 'the draft project is kept')
-  mountSourceRepo(dir, projectId)
-  only(runB)
-  execution.wake()
-  assert.deepEqual(spawned, [runB])
-  assert.equal(store.run(runB).status, 'running')
-})
-
-test('a checkout that is empty, holds only .git or cannot be listed is no source', async t => {
-  const { store, execution, repoDir, runA, runB, events, spawned } = setup(t)
-  rmSync(repoDir, { recursive: true })
-  mkdirSync(join(repoDir, '.git'), { recursive: true })
-  store.runnable = () => [store.run(runA)]
-  execution.wake()
-  assert.equal(refusal(events, runA), 'source_missing')
-
-  // root lists any directory, so the unreadable case needs an ordinary user.
-  if (process.getuid?.() !== 0) {
-    chmodSync(repoDir, 0o000)
-    store.runnable = () => [store.run(runB)]
-    execution.wake()
-    chmodSync(repoDir, 0o700)
-    assert.equal(refusal(events, runB), 'source_unreadable')
-  }
-  assert.deepEqual(spawned, [])
-})
-
-test('a run with a target outside this computer and its labs fails before it starts', async t => {
-  for (const origin of ['https://app-a.example', 'http://10.0.0.5:8080', 'http://192.168.1.9']) {
-    const { store, execution, runA, runB, events, spawned } = setup(t)
-    const asset = { id: randomUUID(), origin, source: 'Project seed', thirdParty: false }
-    store.updateRun(runA, { candidates: [asset], approved: [asset.id] })
-    execution.wake()
-    assert.equal(store.run(runA).status, 'failed', origin)
-    assert.equal(refusal(events, runA), 'target_not_local_lab', origin)
-    assert.deepEqual(spawned, [runB], 'the lab run beside it starts')
-  }
-})
-
-test('source that goes away after the wake still stops the run before Phase 0', async t => {
-  const { store, execution, internals, repoDir, runA, events } = setup(t)
-  store.runnable = () => [store.run(runA)]
-  let prepared = false
-  execution.reconPlanner.prepareRunForV9 = async () => {
-    prepared = true
-    throw new Error('Phase 0 started')
-  }
-  let task: Promise<void> = Promise.resolve()
-  internals.spawnRunTask = (_runId, _label, fn) => {
-    rmSync(repoDir, { recursive: true })
-    task = (fn as (signal: AbortSignal) => Promise<void>)(new AbortController().signal)
-    return { started: true, promise: task }
-  }
-  execution.wake()
-  await task
-  assert.equal(prepared, false)
-  assert.equal(store.run(runA).status, 'failed')
-  assert.ok(events.some(e => e.runId === runA && e.kind === 'threat_model.failed'))
 })

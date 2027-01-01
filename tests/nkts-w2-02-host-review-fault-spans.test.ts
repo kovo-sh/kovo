@@ -3,7 +3,6 @@
  * model gave; and the span-claim check always reads the probe its review rests on.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { scriptedConsistentOf } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -63,8 +62,7 @@ const submits: AttorneyPort['argue'] = async () => ({ kind: 'submitted', args: C
 /** One production pass over that case: its summary, what the span-claim check read, and the persisted verdicts. */
 async function passOf(
   argue: AttorneyPort['argue'],
-  verify: (input: SpanClaimCheckInput) => Promise<SpanClaimFinding> = async input =>
-    scriptedConsistentOf(input),
+  verify: () => Promise<SpanClaimFinding> = async () => ({ kind: 'consistent' }),
   signal: AbortSignal = new AbortController().signal,
   patch: Partial<Pick<Tier2JudgedPass, 'snapshotOf'>> = {},
 ) {
@@ -87,7 +85,7 @@ async function passOf(
       spanClaims: {
         verify: input => {
           checked.push(input)
-          return verify(input)
+          return verify()
         },
       },
     },

@@ -15,8 +15,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { defaultMaxRpsPerOrigin } from '../src/domain/primitives.ts'
-import { formatCliHelp, parseCliArgs } from '../scripts/lib/cli-args.ts'
-import { isScanTargetOrigin, parseSeedOrigin } from '../src/domain/project-inputs.ts'
+import { parseSeedOrigin } from '../src/domain/project-inputs.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = (rel: string): Promise<any> =>
@@ -476,7 +475,7 @@ test('the CLI live-origin rule matches the server public seed rule', async t => 
   ]
   for (const origin of origins) {
     const r = await confirmWith(dir, origin, '--environment', 'staging', '--owner-confirmed')
-    const server = parseSeedOrigin(new URL(origin).origin, 'public') !== null
+    const server = parseSeedOrigin(new URL(origin).origin, 'public', false) !== null
     assert.equal(r.code === 0, server, `${origin}: CLI ${r.code === 0}, server ${server}`)
   }
 })
@@ -685,42 +684,4 @@ test('review runs the strict policy and auto runs auto_review, never yolo, on st
     const run = fake.calls.find(c => c.name === 'createRun')?.data
     assert.equal(run.approvalPolicy, policy, flags.join(' '))
   }
-})
-
-test('a run may scan loopback and lab names, with no environment switch, and nothing else', () => {
-  assert.notEqual(process.env.KOVO_ALLOW_LOCAL_LAB, '1')
-  for (const origin of [
-    'http://localhost:3000',
-    'http://127.0.0.1:8080',
-    'https://127.8.9.1',
-    'http://[::1]:3000',
-    'http://web.app-a-0123abcd.localhost:3000',
-    'http://app-a-0123abcd-web:3000',
-  ])
-    assert.equal(isScanTargetOrigin(origin), true, origin)
-  for (const origin of [
-    'https://app-a.example',
-    'http://staging.app-a.example:8080',
-    'http://10.0.0.5:8080',
-    'http://172.16.0.1',
-    'http://192.168.1.1',
-    'http://169.254.169.254',
-    'http://metadata',
-    'http://93.184.216.34',
-    'http://user:pw@localhost',
-  ])
-    assert.equal(isScanTargetOrigin(origin), false, origin)
-})
-
-test('the engine CLI takes --local-lab as a no-op with a warning', t => {
-  const warned = t.mock.method(console, 'error', () => {})
-  const argv = ['scan', '--origin', 'http://127.0.0.1:3000', '--output-dir', 'out']
-  const plain = parseCliArgs(argv)
-  assert.equal(warned.mock.callCount(), 0)
-  assert.equal(plain.localLab, true)
-  assert.deepEqual(parseCliArgs([...argv, '--local-lab']), plain)
-  assert.equal(warned.mock.callCount(), 1)
-  assert.match(String(warned.mock.calls[0]?.arguments[0]), /--local-lab is deprecated/)
-  assert.match(formatCliHelp(), /--local-lab +Deprecated/)
-  assert.doesNotMatch(formatCliHelp(), /KOVO_ALLOW_LOCAL_LAB/)
 })

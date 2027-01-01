@@ -64,7 +64,7 @@ static_lanes_launch() {
   for (( k = 1; k <= n; k++ )); do
     log="$GATE_LOG_DIR/static-lane-$k.log"
     bg_launch "$log" "$GATE_LOG_DIR/static-lane-$k.rc" static_lane_run "$log" \
-      node --max-old-space-size=8192 scripts/run-static-checks.ts --specs "$tsv" --shard "$k/$n" --log-dir "$GATE_LOG_DIR"
+      node scripts/run-static-checks.ts --specs "$tsv" --shard "$k/$n" --log-dir "$GATE_LOG_DIR"
     for (( i = 0; i < m; i++ )); do
       [[ "${STATIC_LANE_OF[i]}" == "$k" ]] || continue
       watch_check "static-$i" "${STATIC_LABELS[$i]}" "$BG_LAST_PID" "$GATE_LOG_DIR/static-$i.rc"

@@ -6,8 +6,7 @@
  * (`origin_down` / `throttled` / `transient` / `client_error` / `healthy`) so broker,
  * recon, dispatch, and UI snapshots share one read-only contract without drifting.
  *
- * A run's targets are all `loopback` or `local_lab`. `external` is every other origin it may still touch (a sign-in
- * provider, a page's CDN, a private-LAN address): those keep the polite caps.
+ * Stage 1 is strictly value-preserving against existing local-lab and external defaults.
  */
 import ipaddr from 'ipaddr.js'
 import { defaultMaxRpsPerOrigin, maxWorkerConcurrency } from '../domain.ts'
@@ -34,8 +33,8 @@ export type AggregateBucketKind = 'apex' | 'ip'
 export interface ResolveTargetClassOptions {
   allowLocalLab?: boolean
   /**
-   * Explicit caller/test forcing knob (e.g. force `'external'` caps on a loopback fixture, which would otherwise get
-   * the loopback caps).
+   * Explicit caller/test forcing knob (e.g. force `'external'` caps on a loopback fixture
+   * without toggling process-wide `KOVO_ALLOW_LOCAL_LAB` flags).
    */
   targetClassOverride?: TargetClass
 }
@@ -264,7 +263,7 @@ export function isLoopbackOrigin(origin: string): boolean {
 /**
  * Resolve the effective `TargetClass` for an origin.
  * When `targetClassOverride` is provided, it takes precedence so tests/callers can force
- * `'external'` politeness caps against loopback fixtures.
+ * `'external'` politeness caps against loopback fixtures without toggling env-wide flags.
  */
 export function classifyTargetClass(
   origin: string,

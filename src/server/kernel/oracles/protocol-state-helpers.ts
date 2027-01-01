@@ -13,7 +13,6 @@ import type {
   TimelineEpoch,
   WindowPlacement,
 } from '../evidence-view/types.ts'
-import { partReadings, requestPlanesWitnessAbsence } from '../support/decoded-request-plane.ts'
 import { asJson, canonicalJson } from '../support/json-leaves.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
 import {
@@ -422,18 +421,17 @@ type ProbeWrite = ProtocolExchange & {
   readonly requestHeaders?: Readonly<Record<string, string>> | null
 }
 
-/**
- * R3-05: the canary rides the request target (raw or percent/`+`-decoded) or a header. A target with a broken escape has
- * several readings: it carries the canary unless every decoded view of each one is free of it.
- */
+/** R3-05: the canary rides the request target (raw or percent/`+`-decoded) or a header; malformed escapes fail closed. */
 function carriedOutsideBody(probe: ProbeWrite, canary: string): boolean {
-  const readings = partReadings(probe.pathAndQuery, 'form')
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(probe.pathAndQuery.split('+').join(' '))
+  } catch {
+    return true
+  }
   const hs = Object.entries(probe.requestHeaders ?? {}).flat()
   const c = canary.toLowerCase()
-  return (
-    [probe.pathAndQuery, ...readings, ...hs].some(x => String(x).toLowerCase().includes(c)) ||
-    (readings.length > 1 && !requestPlanesWitnessAbsence(readings, [canary]))
-  )
+  return [probe.pathAndQuery, decoded, ...hs].some(x => String(x).toLowerCase().includes(c))
 }
 
 /** Leaf or raw-body substring. */

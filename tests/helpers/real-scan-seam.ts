@@ -36,7 +36,6 @@ import { sessionSeamRunFields } from '../../src/server/orchestration/run-session
 import { holdEnv } from './env-hold.ts'
 import { realGrant, type RealGrantSetup } from './real-grant.ts'
 import { createTestSeamBridgeState } from './seam-test-factory.ts'
-import { mountSourceRepo } from './source-repo.ts'
 
 export interface RealScanSetup extends RealGrantSetup {
   /** The run's money in dollars; the store's default when absent. */
@@ -68,7 +67,6 @@ export function realScanSeam(t: Pick<TestContext, 'after'>, setup: RealScanSetup
     }, options)
   const granted = realGrant({ after }, operator)
   const { stored } = granted
-  mountSourceRepo(stored.store.directory, stored.projectId) // no session opens without readable source
   const graph: typeof granted.graph = stop
     ? {
         ...granted.graph,

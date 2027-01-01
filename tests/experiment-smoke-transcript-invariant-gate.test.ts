@@ -23,7 +23,6 @@ import {
 } from '../scripts/experiment-smoke.ts'
 import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
-import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const ENGINE_ID = 'smoke-transcript-lost-proof'
 const dirs: string[] = []
@@ -91,7 +90,7 @@ describe('experiment-smoke durable-transcript invariant gates liveness', () => {
   it('a cell with turns but zero durable transcript turns cannot be graded ALIVE', async () => {
     const opts = parseSmokeArgs([
       ...['--engine', ENGINE_ID, '--target', base, '--no-llm'],
-      ...['--repo-dir', SOURCE_REPO_DIR],
+      ...['--repo-dir', tmp('kovo-smoke-transcript-repo-')],
     ])
     const { telemetry, errors, cells } = await runLiveSmoke(opts)
     assert.deepEqual(errors, [])
@@ -133,7 +132,7 @@ describe('experiment-smoke durable-transcript invariant gates liveness', () => {
         '--no-llm',
         '--json',
         '--repo-dir',
-        SOURCE_REPO_DIR,
+        tmp('kovo-smoke-transcript-main-repo-'),
       ])
     } finally {
       console.log = origLog

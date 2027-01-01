@@ -60,8 +60,8 @@ await kovo.probe(async () => anon.fetch((await index.json()).files[0]))`,
 /**
  * Universal `kovo-run --prove` candidate: a round with one read probe and an owner canary whose role tags
  * name every export arm, or whose `kovo.setup` / `kovo.probe` bracket a queued export's job polls (an owned
- * `kovo.settle` series, or a ledger that pins every owner arm around plain repeated polls or a synchronous export:
- * the variant derives the owner arms from the host ledger). The kernel judges the rest.
+ * `kovo.settle` series, or a ledger that pins every owner arm around plain repeated polls: the variant derives the
+ * owner arms from the host ledger). The kernel judges the rest.
  */
 export const canSettle: RouteCanSettle = f =>
   minted(f, 'mutationCanary', 'victimCanary') &&

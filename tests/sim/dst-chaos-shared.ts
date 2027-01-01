@@ -90,13 +90,7 @@ function assertForkLedgerTruth(s: SimScan, forks: SimForks): void {
     .map(name => counters[`coding_prove.fork.${name}`] ?? 0)
     .reduce((a, b) => a + b, 0)
   const checkedOut = forks.events.filter(e => e.kind === 'checked_out').map(e => e.forkId)
-  // The first fork is the host's own, compared with the live target; the rounds counted every other.
-  const compared = s.persisted.events
-    .filter(e => e.kind === 'lab.fork.state_parity')
-    .map(e => e.detail['forkId'])
-  assert.deepEqual(compared, checkedOut.slice(0, 1), 'inv:fork_ledger_truth: one fork is compared')
-  const ofRounds = checkedOut.slice(compared.length)
-  assert.equal(counted, ofRounds.length, 'inv:fork_ledger_truth: every checkout is counted')
+  assert.equal(counted, checkedOut.length, 'inv:fork_ledger_truth: every checkout is counted')
   const dialed = new Set(
     forks.target.deliveries.map(d => d.universe).filter(u => u !== 'canonical'),
   )

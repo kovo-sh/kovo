@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -34,7 +34,6 @@ import type { RunSurfaceLedger } from '../../src/server/core/coverage/run-surfac
 import type { KovoEngine, KovoEngineResult } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { STOP_REASON_COUNTER_PREFIX } from '../../src/server/engine/coding-swarm/types.ts'
 import { registerExperimentEngine } from '../../src/server/experiments/registry.ts'
-import { SOURCE_REPO_DIR } from '../helpers/source-repo.ts'
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../../..')
 const BUDGET_USD = 2
@@ -142,14 +141,10 @@ function engine(
 }
 
 /**
- * Run one real in-process arena cell. Its repo declares no route, so only the engine records operations.
+ * Run one real in-process arena cell. Its repo is empty, so only the engine records operations.
  */
 async function runCell(engineId: string, target: string): Promise<ArenaCellResult> {
-  const repos = [APP, TWIN].map(name => {
-    const dir = tmp('kovo-earned-repo-') // a twin may not share its app's checkout
-    cpSync(SOURCE_REPO_DIR, dir, { recursive: true })
-    return `${name}=${dir}`
-  })
+  const repos = [APP, TWIN].map(name => `${name}=${tmp('kovo-earned-repo-')}`)
   const opts: ArenaOptions = {
     ...parseArenaArgs([
       ...['--engines', engineId, '--apps', APP, '--twins', TWIN, '--no-llm'],
@@ -251,7 +246,7 @@ describe('early stops through real arena cells (host surface counts beside Arena
   it('experiment-smoke grades the clean twin by host-persisted findings, never the engine self-report', async () => {
     const opts = parseSmokeArgs([
       ...['--engine', lazy, '--target', base, '--twin', base, '--no-llm'],
-      ...['--repo-dir', SOURCE_REPO_DIR],
+      ...['--repo-dir', tmp('kovo-earned-smoke-repo-')],
     ])
     const { telemetry, errors, cells } = await runLiveSmoke(opts)
     assert.deepEqual(errors, [])

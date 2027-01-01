@@ -31,19 +31,19 @@ export const AUTH_DENIAL_CODE_KINDS: Readonly<Record<string, AuthDenialKind>> = 
  * `NOT_FOUND`). The whole string is the code: prose around a code word never normalizes onto a table key.
  */
 export function wireCodeOf(raw: string): string {
-  return stripTrailingRun(raw.trim(), '.!')
+  return stripTrailingSentencePunctuation(raw.trim())
     .replace(/([a-z\d])([A-Z])/g, '$1_$2')
     .toUpperCase()
     .replace(/[\s.-]+/g, '_')
 }
 
 /**
- * Drops the trailing run of `chars` (single UTF-16 units) with one linear backward scan. Wire strings reach the callers
- * whole (up to the codec body ceilings), so an end-anchored `/[.!]+$/` would backtrack O(n^2) over a long interior run.
+ * Drops a trailing `.` / `!` run with one linear backward scan. Wire strings reach {@link wireCodeOf} whole (up to the
+ * codec body ceilings), so an end-anchored `/[.!]+$/` would backtrack O(n^2) over a long interior punctuation run.
  */
-export function stripTrailingRun(text: string, chars: string): string {
+function stripTrailingSentencePunctuation(text: string): string {
   let end = text.length
-  while (end > 0 && chars.includes(text[end - 1]!)) end -= 1
+  while (end > 0 && (text[end - 1] === '.' || text[end - 1] === '!')) end -= 1
   return text.slice(0, end)
 }
 

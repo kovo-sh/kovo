@@ -137,8 +137,7 @@ export function defaultExec(cmd, args, opts = {}) {
   const maxBuffer = opts.maxBuffer ?? MAX_LOG_BYTES
   // A timed exec runs in its own process group: spawnSync's timeout SIGTERMs only the direct child (`npx`), so the
   // group is reaped afterwards and `tsx` / `node --test` grandchildren never outlive the budget as orphans.
-  // A caller that is ended as a group itself keeps it in its own one (`detached: false`).
-  const detached = opts.detached ?? opts.timeout !== undefined
+  const detached = opts.timeout !== undefined
   const r = spawnSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8', maxBuffer, stdio, env: opts.env, timeout: opts.timeout, detached })
   if (detached) signalGroupOrThrow(r.pid, 'SIGKILL')
   if (opts.reportStderr && r.stderr) process.stderr.write(redact(r.stderr))

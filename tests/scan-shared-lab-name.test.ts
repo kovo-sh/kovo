@@ -19,7 +19,6 @@ import { Execution } from '../src/server/execution.ts'
 import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { ServerPlace } from '../src/server/runtime/lab/lab-shared-names.ts'
 import type { Assignment } from '../src/server/store.ts'
-import { mountSourceRepo } from './helpers/source-repo.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -129,7 +128,6 @@ async function server(
   const project = store.createProject({
     ...{ requestId: randomUUID(), name: 'app-a', seeds, environment },
   })
-  mountSourceRepo(dir, project.id)
   for (const at of signInAt) storeLegacyLabScope(store, project.id, at)
   if (linked) {
     mkdirSync(join(dir, 'lab-ext', MINE.project), { recursive: true })
@@ -318,6 +316,7 @@ for (const [what, broken] of [
   })
 
 for (const [what, origin, environment] of [
+  ['a public project', 'https://app.example.com', 'public'],
   ['a project at an address of this computer', 'http://127.0.0.1:9', 'local-lab'],
   ['a lab whose addresses are all its own names', OWN_API, 'local-lab'],
 ] as const)
@@ -330,19 +329,6 @@ for (const [what, origin, environment] of [
     assert.ok(kovo.sent.includes('scan'), String(kovo.sent))
     assert.deepEqual(fake.asked, [])
   })
-
-test('a public project is refused before it sends anything, without a question to Docker', async t => {
-  const fake = docker(new Set([MINE, OTHER]))
-  fake.broken = 'no Docker here'
-  const kovo = await server(t, 'https://app.example.com', fake.place, { environment: 'public' })
-  kovo.approve()
-  await kovo.settled()
-  assert.deepEqual([...kovo.sent], [])
-  assert.equal(kovo.store.run(kovo.runId).status, 'failed')
-  const [refused] = kovo.events('threat_model.failed')
-  assert.deepEqual(refused?.detail, { code: 'target_not_local_lab' })
-  assert.deepEqual(fake.asked, [])
-})
 
 test('a retest sends nothing while another lab has the name, and says why in whole', async t => {
   const running = new Set([MINE, OTHER])

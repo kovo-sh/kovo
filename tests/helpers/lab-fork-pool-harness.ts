@@ -103,7 +103,7 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
       listSqliteFiles: noSqliteSearch,
       run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
     },
-    survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
+    survey: async () => ({ kind: 'forkable' }),
     keyOf: () => (sim.template === null ? undefined : { id: sim.template }),
     gradeOf: () => 'independent_boot',
     sizing: (...args) => testForkSizing(sim.forkBytes, free, hostCpus)(...args),

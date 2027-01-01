@@ -3,11 +3,7 @@ import type {
   SealedEffectSource,
   ThinWireSettlement,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import type { CaseBody } from '../../src/server/verify/policy-corroboration/blindness.ts'
-import type {
-  SpanClaimFinding,
-  SpanClaimProbe,
-} from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
+import type { SpanClaimProbe } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { FactCheckToolContext } from '../../src/server/verify/policy-corroboration/fact-check-tools.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type {
@@ -32,13 +28,7 @@ export const WRITE_PREMISE: ReviewPremise = {
 export const offerOf = (
   labels: LabelPermutation,
   premise: ReviewPremise = WRITE_PREMISE,
-): VerdictOffer => ({
-  labels,
-  timelineCount: 0,
-  omittedCount: 0,
-  writtenRecordOwner: 'not_settled_as_actor',
-  ...premise,
-})
+): VerdictOffer => ({ labels, timelineCount: 0, omittedCount: 0, ...premise })
 
 /** One span cited for both sides: a check on this path that is misapplied. */
 export const bothRoles = (cite: SpanCitation): RoledCitation[] =>
@@ -83,16 +73,6 @@ export const NOTHING_READ = (): FactCheckToolContext => ({
   liveness: LEXICAL_SPAN_LIVENESS,
   probe: BARE_PROBE,
 })
-
-/** SYNTHETIC: what a read served, and a check's report that quotes the restricted field in it. */
-export const SERVED_RECORD: CaseBody = {
-  kind: 'full',
-  text: '{"owner":"bea","phone":"555-0100"}',
-}
-export const QUOTES_RECORD = {
-  kind: 'consistent',
-  disclosedDataQuote: '"phone":"555-0100"',
-} as const satisfies SpanClaimFinding
 
 /** A settled live effect (a whole served read). */
 export const LIVE_EFFECT: ThinWireSettlement = {
