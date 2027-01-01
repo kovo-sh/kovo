@@ -15,7 +15,7 @@ import { Store } from '../src/server/store.ts'
 import { runNode } from './helpers/drainer-fixture.ts'
 import { HARDENED_NODE_FLAGS, spawnKovoServer } from './helpers/kovo-server.ts'
 import { placeRun } from './helpers/place-run.ts'
-import { admitTestRepos } from './helpers/repo-admission.ts'
+import { admitTestRepos, makeTestRepo } from './helpers/repo-admission.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -158,7 +158,7 @@ for (const recovery of ['works', 'fails'] as const)
       t,
       [
         ...[...HARDENED_NODE_FLAGS, join(ROOT, 'scripts/cli.ts'), ...scan],
-        ...['--repo', join(ROOT, 'tests/helpers'), '--output-dir', join(root, 'out')],
+        ...['--repo', makeTestRepo(t), '--output-dir', join(root, 'out')],
       ],
       scanEnv,
       ROOT,

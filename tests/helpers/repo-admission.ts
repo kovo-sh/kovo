@@ -1,6 +1,8 @@
 /** The two operator manifests that `kovo scan --repo` reads before anything starts: no repo of a test is on either list. */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { TestContext } from 'node:test'
 
 const MANIFESTS = {
   'frozen-blind-targets.json': { targets: ['example/sealed-app'] },
@@ -14,4 +16,15 @@ export function admitTestRepos(env: NodeJS.ProcessEnv): void {
     for (const [name, doc] of Object.entries(MANIFESTS))
       writeFileSync(join(dir, name), JSON.stringify(doc), { mode: 0o600 })
   }
+}
+
+/**
+ * A small app to scan, outside any git checkout. The scan also checks the `origin` remote of its repo, and refuses one
+ * that is a local path, so a directory of this checkout would pass or fail by where the checkout was cloned from.
+ */
+export function makeTestRepo(t: TestContext): string {
+  const repo = mkdtempSync(join(tmpdir(), 'kovo-test-repo-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  writeFileSync(join(repo, 'index.js'), '// the source of a small app\n')
+  return repo
 }

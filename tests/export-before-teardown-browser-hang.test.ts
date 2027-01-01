@@ -26,7 +26,7 @@ import {
   teardownSteps,
   visit,
 } from './helpers/hung-browser-scan.ts'
-import { admitTestRepos } from './helpers/repo-admission.ts'
+import { admitTestRepos, makeTestRepo } from './helpers/repo-admission.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -132,7 +132,7 @@ test('a real `kovo scan` process exports before it stops its engine', async t =>
       '--enable-experimental-regexp-engine-on-excessive-backtracks',
       '--regexp-backtracks-before-fallback=10000',
       ...['scripts/cli.ts', 'scan', '--origin', 'http://127.0.0.1:9'],
-      ...['--repo', 'tests/helpers', '--output-dir', out, '--timeout-sec', '60'],
+      ...['--repo', makeTestRepo(t), '--output-dir', out, '--timeout-sec', '60'],
     ],
     {
       cwd: REPO_ROOT,

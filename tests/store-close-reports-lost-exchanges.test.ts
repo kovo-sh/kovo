@@ -11,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { AppRuntime, Store } from '../src/server/app-runtime.ts'
 import { runNode } from './helpers/drainer-fixture.ts'
-import { admitTestRepos } from './helpers/repo-admission.ts'
+import { admitTestRepos, makeTestRepo } from './helpers/repo-admission.ts'
 import { HARDENED_NODE_FLAGS, spawnKovoServer } from './helpers/kovo-server.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -176,7 +176,7 @@ for (const disk of ['fine', 'full'] as const) {
         ...[...HARDENED_NODE_FLAGS, ...PRELOAD, join(ROOT, 'scripts/cli.ts')],
         // An unknown run to resume ends the scan before it asks a model.
         ...['scan', '--origin', 'http://127.0.0.1:9', '--resume-run', 'no-such-run'],
-        ...['--repo', join(ROOT, 'tests/helpers'), '--output-dir', join(root, 'out')],
+        ...['--repo', makeTestRepo(t), '--output-dir', join(root, 'out')],
       ],
       scanEnv,
       ROOT,

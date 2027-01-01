@@ -32,7 +32,7 @@ import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
-import { admitTestRepos } from './helpers/repo-admission.ts'
+import { admitTestRepos, makeTestRepo } from './helpers/repo-admission.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -238,7 +238,7 @@ process.exitCode = 1
           '--enable-experimental-regexp-engine-on-excessive-backtracks',
         ],
         ...['--regexp-backtracks-before-fallback=10000', join(ROOT, 'scripts/cli.ts')],
-        ...['scan', '--origin', origin, '--repo', join(ROOT, 'tests/helpers')],
+        ...['scan', '--origin', origin, '--repo', makeTestRepo(t)],
         ...['--output-dir', join(dir, 'out')],
       ],
       {
