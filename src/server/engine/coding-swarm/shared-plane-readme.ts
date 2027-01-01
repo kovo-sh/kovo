@@ -242,7 +242,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unvisitedDirs: the topmost source directories with live code and no verified file:line anywhere below them; one that ' +
       'holds an anchoredDirs entry further down is listed for its own files alone; ' +
       'open_operations: a proof family no prove of this run settled is still open there (confirmed, refuted or, for access ' +
-      'control, sealed for policy review settles it: a seal only the claims its sealedClaims names, and a signed-out verdict ' +
+      'control, sealed for policy review settles it for the persona that sent it, and a signed-out verdict ' +
       'only requests with the anonymousCarriers it was sent with; a reject that faults only its own attempt settles nothing): the OP ' +
       'rows of kovo-board open, claimed ones included; every row is asked authz, input_execution and header_contract; ' +
       'protocol_state only where a 2xx or redirect issued a credential or a write set a value a later request was issued one ' +
