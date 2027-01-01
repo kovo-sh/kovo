@@ -196,7 +196,8 @@ export function fanoutReply(
   const result = parseTreeResult(JSON.stringify(outcome.value.result))
   // A red checks step may settle the check before there is a plan.
   const tests = plan ? parseShardTestList(JSON.stringify(plan.tests), result?.ok === false) : null
-  const { testsBeforePrimaryMs, checksNodeOs, macWaitMs, linuxLeaseMs } = outcome.value.result ?? {}
+  const { testsBeforePrimaryMs, checksNodeOs, macWaitMs, linuxLeaseMs, extraFiles } =
+    outcome.value.result ?? {}
   if (
     !tests ||
     typeof plan?.selection !== 'string' ||
@@ -213,5 +214,6 @@ export function fanoutReply(
     ...(checksNodeOs === undefined ? {} : { checksNodeOs }),
     ...(macWaitMs === undefined ? {} : { macWaitMs }),
     ...(linuxLeaseMs === undefined ? {} : { linuxLeaseMs }),
+    ...(extraFiles === undefined ? {} : { extraFiles }),
   })
 }

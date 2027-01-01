@@ -47,7 +47,10 @@ function planShards(
 ): ShardPlan | null {
   const pick = selectPreEnqueueScope(wt, diff, env, gateFailures)
   if (!canShardPreEnqueue(pick.tests, env)) return null
-  return isDocsLane(main, preEnqueueCommand(wt, env, spawn)) ? null : pick
+  if (isDocsLane(main, preEnqueueCommand(wt, env, spawn))) return null
+  const { tests, selection, deferred } = pick
+  const widened = gateFailures.kind === 'sent' && gateFailures.ownGateFailed === true
+  return { tests, selection, ...(widened && deferred.length ? { extra: deferred } : {}) }
 }
 
 const defaultGit: Git = (cwd, args, timeout) => {
