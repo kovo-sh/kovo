@@ -77,7 +77,15 @@ describe('the longest work that pays', () => {
   ) => {
     const me = { slots: 4, heldMs: Math.max(0, ...held.map(msOf)) }
     const pool = Array.from({ length: shards }, () => ({ slots: 4, clockMs: 0 }))
-    const shared = { queued: d.pending(), pool, machines: [me], coming: [], may, msOf, leaveUntilMs: null }
+    const shared = {
+      queued: d.pending(),
+      pool,
+      machines: [me],
+      coming: [],
+      may,
+      msOf,
+      leaveUntilMs: null,
+    }
     const now = judgeQueue(shared)
     return d.takeLongest(may, files => now.pays(me, files), msOf)
   }
@@ -179,6 +187,12 @@ describe('what a pool shard gets beside machines', () => {
       judgeQueue(later(10_000, { ...part, pool: [{ slots: 4, clockMs }] })).poolTurn()
     assert.deepEqual(turnAt(75_000), { kind: 'wait' })
     assert.deepEqual(turnAt(75_001), { kind: 'next' })
+  })
+
+  test('the rest is too short for a machine that is due: it would decline it, so the pool does not wait', () => {
+    const short = (n: number) => judgeQueue(later(0, { queued: [REST.slice(0, n)] })).poolTurn()
+    assert.deepEqual(short(18), { kind: 'wait' })
+    assert.deepEqual(short(17), { kind: 'next' })
   })
 
   test('near the end it takes what every machine declines', () => {
@@ -923,6 +937,7 @@ describe('a real gate that plans itself', { concurrency: 4 }, () => {
       assert.ok(!t.signal.aborted)
       await Promise.race([delay(20), gate])
     }
+    // The entry stays, as of a gate that hangs: near the end nobody waits for what no machine would take any more.
     for (const back of giveBack) back()
     const g = await gate
     assert.match(g.stderr, /TESTS_ONLY_PLAN nodes=- shards=\d\/2 coming_s=\d+,\d+,\d+ /)

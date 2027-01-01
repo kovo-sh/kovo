@@ -82,13 +82,20 @@ export interface QueueJudgment {
   poolTurn(): PoolTurn
 }
 
-/** The part of `order` (slowest first) that the machines can finish by `untilMs`, the longest twice. */
+/**
+ * The part of `order` (slowest first) that the machines can finish by `untilMs`, the longest twice. None of a file they
+ * would decline when they come, for the rest is too short for its second run (`QueueJudgment.pays`).
+ */
 function partInTime(
   order: readonly { readonly f: string; readonly ms: number }[],
   machines: readonly { readonly slots: number; readonly fromMs: number }[],
   untilMs: number,
 ): string[] {
-  const from = order.findIndex(o => machines.some(m => m.fromMs + 2 * o.ms <= untilMs))
+  const sum = sumOf(order.map(o => o.ms))
+  const slots = sumOf(machines.map(m => m.slots))
+  const from = order.findIndex(
+    o => (sum - o.ms) / slots > 2 * o.ms && machines.some(m => m.fromMs + 2 * o.ms <= untilMs),
+  )
   if (from < 0) return []
   const second = order[from].ms
   let roomMs = sumOf(machines.map(m => m.slots * Math.max(0, untilMs - second - m.fromMs)))
@@ -170,8 +177,7 @@ export function judgeQueue(q: QueueNow): QueueJudgment {
   return {
     leaves,
     left,
-    lastsMs:
-      paying.length === 0 ? 0 : theirMs / (leaves ? machineSlots : poolSlots + machineSlots),
+    lastsMs: paying.length === 0 ? 0 : theirMs / (leaves ? machineSlots : poolSlots + machineSlots),
     pays: paysWhen(leaves),
     poolTurn() {
       const nobody = q.machines.length + q.coming.length === 0
