@@ -394,13 +394,14 @@ interface SetupWrite {
 
 /**
  * One fact a setup's response states. `text` may name something minted for the run; a `quantity` (a number, or text that
- * reads as one) may only name a renamed object; a `literal` (a flag, a body no JSON codec reads) names nothing. A `clock`
- * is a number that states when this very response was made ({@link readsOwnClock}): no state of the object.
+ * reads as one) may only name a renamed object; a `literal` (a flag, a body no JSON codec reads) names nothing. A
+ * `clock_ms` or `clock_s` is a plain decimal number stating, in that unit, when this very response was made
+ * ({@link clockUnit}): no state of the object.
  */
 interface AnsweredFact {
   readonly at: string
   readonly value: string
-  readonly reads: 'text' | 'quantity' | 'clock' | 'literal'
+  readonly reads: 'text' | 'quantity' | 'clock_ms' | 'clock_s' | 'literal'
 }
 /** A setup's whole sealed response (`facts: null`: not whole, so it never equals another run's). */
 interface SetupAnswer {
@@ -408,8 +409,13 @@ interface SetupAnswer {
   readonly facts: readonly AnsweredFact[] | null
 }
 
+/** Earliest `Date` read as a real wall-clock epoch (excludes near-epoch clocks where small counts match). */
+const MIN_CLOCK_MS = Date.UTC(2000, 0, 1)
 /** How long before its response's `Date` a create may have stamped its object. */
 const STAMP_LEAD_MS = 2_000
+
+const isClock = (reads: AnsweredFact['reads']): boolean =>
+  reads === 'clock_ms' || reads === 'clock_s'
 
 /** The instant of the response's one `Date` line (RFC 9110 IMF-fixdate, exact round trip; `null`: absent or not one). */
 function answeredAt(p: FactEvidenceProjection, { ref }: CustodyArm): number | null {
@@ -417,16 +423,33 @@ function answeredAt(p: FactEvidenceProjection, { ref }: CustodyArm): number | nu
   if ('kind' in lines || lines.length !== 1) return null
   const text = p.view.read(lines[0]!)
   const at = Date.parse(text)
-  return Number.isFinite(at) && new Date(at).toUTCString() === text ? at : null
+  return Number.isFinite(at) && at >= MIN_CLOCK_MS && new Date(at).toUTCString() === text
+    ? at
+    : null
+}
+
+/** Plain unsigned decimal digits with at most one fractional dot and no leading zero (excludes `0x...`, spaces, `e`). */
+function isPlainDecimal(text: string): boolean {
+  const parts = text.split('.')
+  return (
+    parts.length <= 2 &&
+    parts.every(part => part.length > 0 && [...part].every(c => within(c, '0', '9'))) &&
+    parts[0]![0] !== '0'
+  )
 }
 
 /**
- * The number is the epoch time, in seconds or milliseconds, at which its own response was made: never after the second
- * its `Date` names, and at most {@link STAMP_LEAD_MS} before it. Digits alone prove no time (a capacity and a counter
- * differ per run too), and a deadline lies later, so both stay quantities.
+ * The unit (`clock_ms` or `clock_s`) in which `value` is the epoch time at which its own response was made: never after
+ * the second its `Date` names, and at most {@link STAMP_LEAD_MS} before it (`null` otherwise). Digits alone prove no
+ * time (a capacity and a counter differ per run too), and a deadline lies later, so both stay quantities.
  */
-const readsOwnClock = (value: number, date: number | null): boolean =>
-  date !== null && [value, value * 1000].some(ms => ms >= date - STAMP_LEAD_MS && ms < date + 1000)
+function clockUnit(value: number, date: number | null): 'clock_ms' | 'clock_s' | null {
+  if (date === null) return null
+  const inWindow = (ms: number) => ms >= date - STAMP_LEAD_MS && ms < date + 1000
+  if (inWindow(value)) return 'clock_ms'
+  if (inWindow(value * 1000)) return 'clock_s'
+  return null
+}
 
 function setupAnswer(p: FactEvidenceProjection, arm: CustodyArm): SetupAnswer {
   const { ref } = arm
@@ -450,8 +473,9 @@ function setupAnswer(p: FactEvidenceProjection, arm: CustodyArm): SetupAnswer {
     const at = JSON.stringify([typeof value, path])
     if (typeof value === 'boolean') return { at, value: String(value), reads: 'literal' }
     const quantity = typeof value === 'number' || readsAsNumber(value)
-    const number = readsOwnClock(Number(value), date) ? 'clock' : 'quantity'
-    return { at, value: String(value), reads: quantity ? number : 'text' }
+    const decimal = typeof value === 'number' || isPlainDecimal(value)
+    const clock = decimal ? clockUnit(Number(value), date) : null
+    return { at, value: String(value), reads: clock ?? (quantity ? 'quantity' : 'text') }
   })
   // The walk visits no `null` and no empty container, yet both state something (`limit: null` is no limit at all).
   const shape = JSON.stringify(document.root, (_, v: unknown) =>
@@ -709,10 +733,11 @@ function freshSlot(
 function answeredAlike(
   b: SetupAnswer,
   t: SetupAnswer,
-  { to }: Renaming,
+  { to, from }: Renaming,
   runs: readonly RunSetup[],
 ): boolean {
   if (b.status !== t.status || b.facts === null || t.facts === null) return false
+  const renamed = new Set([...to.keys(), ...from.keys()])
   /** Each run's readings (`read`) of the fact at `at`. */
   const readings = (at: string, read: (value: string) => string | undefined) =>
     runs.map(r =>
@@ -730,7 +755,12 @@ function answeredAlike(
       if (x.at !== y.at) return false
       if (x.value === y.value) return true
       if (x.reads === 'literal' || y.reads === 'literal') return false
-      if (x.reads === 'clock' && y.reads === 'clock') return true
+      if (
+        isClock(x.reads) &&
+        x.reads === y.reads &&
+        (!(renamed.has(x.value) || renamed.has(y.value)) || to.get(x.value) === y.value)
+      )
+        return true
       const whole = readings(x.at, v => v)
       if (!once(whole, x.value) || !once(whole, y.value)) return false
       if (to.get(x.value) === y.value) return true
@@ -750,7 +780,27 @@ function answeredAlike(
   )
 }
 
-const quantities = (w: SetupWrite) => (w.answer.facts ?? []).filter(f => f.reads === 'quantity')
+/**
+ * Paired non-clock quantity facts in aligned positions: filtering each side alone would shift later positions whenever
+ * one run's constant timestamp happens to match that run's own `Date` and not another run's.
+ */
+function alignedQuantities(
+  b: SetupWrite,
+  t: SetupWrite,
+): readonly [readonly AnsweredFact[], readonly AnsweredFact[]] {
+  const [bf, tf] = [b.answer.facts ?? [], t.answer.facts ?? []]
+  if (bf.length !== tf.length) return [[], []]
+  const bs: AnsweredFact[] = []
+  const ts: AnsweredFact[] = []
+  for (const [i, x] of bf.entries()) {
+    const y = tf[i]!
+    if (x.reads === 'quantity' || y.reads === 'quantity') {
+      bs.push(x)
+      ts.push(y)
+    }
+  }
+  return [bs, ts]
+}
 
 /** The write sends or was answered one of `objects`. */
 function namesAny(w: SetupWrite, objects: ReadonlySet<string>): boolean {
@@ -823,7 +873,7 @@ function setupsDiverge(
     }) &&
     !namesAnotherObject(b.op.stated, t.op.stated, { to, from }) &&
     !inStep(b.op.atoms, t.op.atoms) &&
-    !inStep(quantities(b), quantities(t)) &&
+    !inStep(...alignedQuantities(b, t)) &&
     answeredAlike(b.answer, t.answer, known, runs)
   return bs.length !== ts.length || !bs.every((b, i) => same(b, ts[i]!, mintedBefore(i)))
 }

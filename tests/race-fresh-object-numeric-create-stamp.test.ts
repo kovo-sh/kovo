@@ -228,4 +228,63 @@ describe('mixed_op_race: a numeric time in the create answer of each fresh objec
     assertUncovered(at => ({ created_at: at }), { date: ms => new Date(ms).toISOString() })
     assertUncovered(at => ({ created_at: at }), { date: ms => dateOf(ms + 60_000) })
   })
+
+  test('FP: near-epoch Date does not read small state counts as clocks', () => {
+    assertUncovered((_at, run) => ({ capacity: run === 2 ? 2 : 1 }), {
+      at: [1_000, 1_000, 2_000],
+    })
+  })
+
+  test('FP: seconds and milliseconds at the same field do not match', () => {
+    assertUncovered((at, run) => ({ expires_at: run === 2 ? at : seconds(at) }))
+  })
+
+  test('FP: non-decimal string encodings do not read as clocks', () => {
+    assertUncovered((at, run) => ({
+      tag: run === 2 ? String(seconds(at)) : `0x${seconds(at).toString(16)}`,
+    }))
+  })
+
+  test('FP: a clock value naming a renamed timestamp id must still obey the object renaming', () => {
+    const ids = AT.map(seconds)
+    const runWith = (parentOf: (id: number, run: number) => number) => {
+      const created = (run: number): Setup[] => [
+        {
+          path: '/shifts',
+          body: { capacity: 1 },
+          res: { id: ids[run], parent_id: parentOf(ids[run]!, run), capacity: 1 },
+          date: dateOf(AT[run]!),
+        },
+      ]
+      const [a, b, c] = ids.map(String)
+      const arming = buildMixedOpRaceCausalRequest(
+        roundOf([
+          { role: 'serial', setups: created(0), slots: [seat(a!, 'al'), seat(a!, 'bo', false)] },
+          { role: 'serial', setups: created(1), slots: [seat(b!, 'bo'), seat(b!, 'al', false)] },
+          { role: 'parallel', setups: created(2), slots: [seat(c!, 'al'), seat(c!, 'bo')] },
+        ]),
+      )
+      assert.ok(arming.kind === 'armed', JSON.stringify(arming))
+      return kernel.evaluateCausalProof(arming.request)
+    }
+    for (const v of [
+      runWith((id, run) => (run === 2 ? id : id - 1)),
+      runWith((id, run) => (run === 2 ? id - 1 : id)),
+    ]) {
+      assert.ok(!v.ok, 'confirmed')
+      assert.equal(v.rejectCode, 'causal_boundary_uncontrolled')
+      assert.ok('reason' in v.unsat)
+      assert.equal(v.unsat.reason, 'sequential_order_uncovered')
+    }
+  })
+
+  test('TP: a constant epoch timestamp matching one run Date does not shift later quantity positions', () => {
+    assertConfirmed(at => ({
+      starts_at: seconds(AT[0]!),
+      min_seats: 1,
+      assigned: 0,
+      capacity: 1,
+      created_at: at,
+    }))
+  })
 })
