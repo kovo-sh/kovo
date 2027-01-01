@@ -4,8 +4,7 @@
  * the commits home. `ssh`, `scp` and `git` are stand-ins that run on this machine and stop the process at a named step.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { once } from 'node:events'
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
@@ -25,6 +24,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { runRemoteJob } from '../scripts/lib/pool-remote-job.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const NODE = 'kovo-test-a'
@@ -116,17 +116,10 @@ function sandbox(t: TestContext) {
     if (stop) writeFileSync(join(ctl, 'stop'), stop)
     const args = ['remote-exec', '--host', NODE, '--node-name', NODE, '--branch', BRANCH, '--json']
     args.push('--base-ref', hasBranch() ? BRANCH : 'HEAD', '--cmd', cmd)
-    const child = spawn(process.execPath, [join(ROOT, 'scripts/pool-scheduler.mjs'), ...args], {
-      cwd: local,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let [stdout, stderr] = ['', '']
-    child.stdout.on('data', c => (stdout += String(c)))
-    child.stderr.on('data', c => (stderr += String(c)))
-    const [status, signal] = (await once(child, 'close')) as [number | null, string | null]
+    const argv = [join(ROOT, 'scripts/pool-scheduler.mjs'), ...args]
+    const r = await spawnAsync(t, process.execPath, argv, { cwd: local, env, signal: t.signal })
     if (stop) assert.equal(existsSync(join(ctl, 'stop')), false, `never came to ${stop}`)
-    return { status, signal, stdout, stderr }
+    return r
   }
   const bundles = () => globSync(join(kt, 'kovo-remote-??????', 'out.bundle'))
   const files = () => {
