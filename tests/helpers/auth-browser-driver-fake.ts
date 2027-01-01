@@ -87,6 +87,7 @@ export const elementOf = (field: FakeField): AuthBrowserElement => ({
   waitForElementState: async () => {},
   type: async text => void (await field.pressSequentially?.(text)),
   press: async key => void (await field.press?.(key)),
+  hover: async () => {},
   click: async options => void (await field.click?.(options)),
 })
 
