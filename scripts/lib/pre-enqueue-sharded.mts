@@ -898,26 +898,37 @@ export function tryPreEnqueueFanout(
   return fanoutReply(r, stats)
 }
 
-const invokedAs = process.argv[1]
-if (invokedAs && existsSync(invokedAs) && realpathSync(invokedAs) === CLI) {
+/** The CLI: its words (`argv`), and the process's stdin and stdout. Resolves to the exit code; a bad invocation rejects. */
+export async function main(
+  argv: readonly string[],
+  io: { readonly readStdin: () => string; readonly stdout: { write(text: string): unknown } },
+): Promise<number> {
+  const { readStdin, stdout } = io
   /** Set: the check waits for its primary, and request and reply are files there. */
-  const dir = process.argv[3] ?? null
-  const text = dir === null ? readFileSync(0, 'utf8') : readUnplacedRequest(dir)
+  const dir = argv[1] ?? null
+  const text = dir === null ? readStdin() : readUnplacedRequest(dir)
   const req = JSON.parse(text) as Request
   const isSha = (sha: string) => /^[0-9a-f]{40}$/.test(sha)
   const gateFailures = parseSentGateFailures(req.gateFailures)
   const shas = [req.main, req.tip, req.merged].every(isSha)
-  if (process.argv[2] !== 'pre-enqueue-fanout' || !shas || !gateFailures)
+  if (argv[0] !== 'pre-enqueue-fanout' || !shas || !gateFailures)
     throw new Error('invalid pre-enqueue fanout invocation')
   const from: Primary = dir ? { kind: 'awaited', dir } : { kind: 'placed', node: req.primary }
-  dispatchPreEnqueue({ ...req, gateFailures }, from).then(
+  return dispatchPreEnqueue({ ...req, gateFailures }, from).then(
     result => {
       if (dir !== null) replyToCoordinator(dir, JSON.stringify(result))
-      else process.stdout.write(`${JSON.stringify(result)}\n`)
+      else stdout.write(`${JSON.stringify(result)}\n`)
+      return 0
     },
     err => {
       say(`pre-enqueue fanout: ${String(err)}`)
-      process.exitCode = 1
+      return 1
     },
   )
+}
+
+const invokedAs = process.argv[1]
+if (invokedAs && existsSync(invokedAs) && realpathSync(invokedAs) === CLI) {
+  const io = { readStdin: () => readFileSync(0, 'utf8'), stdout: process.stdout }
+  void main(process.argv.slice(2), io).then(code => void (process.exitCode = code))
 }
