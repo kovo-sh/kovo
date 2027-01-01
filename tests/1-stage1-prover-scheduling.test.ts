@@ -187,7 +187,7 @@ describe('(b) nobody owns an open row', () => {
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
-    assert.match(brief, /^Open work: kovo-board open lists every row nobody else holds/m)
+    assert.match(brief, /^Open work: kovo-board open lists every row with work left and who holds it \(open, held_by_you, held_by:<worker>\)/m)
     assert.doesNotMatch(brief, /finish_scan/)
   })
 })

@@ -151,7 +151,11 @@ describe('one lease table', () => {
     assert.equal(posted.exitCode, 0, posted.text)
     assert.equal(h.run('w1', 'claim', '1').exitCode, 0)
     assert.match(h.run('w2', 'claim', OP).text, / is claimed by w1$/)
-    assert.ok(!h.rows('w2').some(([, name]) => name?.startsWith(OP)))
+    const held = h.rows('w2').filter(([, name]) => name?.startsWith(OP))
+    assert.deepEqual(
+      held.map(([, , state]) => state),
+      ['held_by:w1'],
+    )
     assert.equal(h.run('w1', 'claim', OP).exitCode, 0)
   })
 

@@ -104,8 +104,8 @@ const OWN_FLAW_LINE =
 
 /** Where every prover finds its next work once its area's leads are settled. */
 const AREA_COVERED_LINE =
-  'Area covered: `kovo-board open` lists the operations with proofs left that nobody else holds; ' +
-  "`kovo-board claim 'METHOD /path'` takes one."
+  'Area covered: `kovo-board open` lists the operations with proofs left and who holds each; ' +
+  "`kovo-board claim 'METHOD /path'` takes an open one and gives back the one you were on."
 
 const PROVER_LINE =
   '[prover] Settle the lead this brief names; without one, take the gravest open one of your area ' +

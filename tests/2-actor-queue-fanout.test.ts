@@ -263,8 +263,8 @@ describe('prompt facts, never gates', () => {
     const lines = brief.split('\n')
     const [open, ...others] = lines.filter(l => l.startsWith('Open work: '))
     assert.ok(open !== undefined && others.length === 0)
-    assert.match(open, /kovo-board open lists every row nobody else holds/)
-    assert.match(open, /kovo-board claim 'METHOD \/path' takes a row for one session/)
+    assert.match(open, /kovo-board open lists every row with work left and who holds it \(open, held_by_you, held_by:<worker>\)/)
+    assert.match(open, /kovo-board claim 'METHOD \/path' takes a row for one session, one at a time: claiming the next gives the last back/)
     const pull = lines.find(l => l.startsWith('Warm workers pull their own next row')) ?? ''
     assert.match(pull, /Spawn into an idle slot for an independent area/)
     assert.doesNotMatch(brief, /unownedOperations|do not brief it twice|spawn replacements/)
