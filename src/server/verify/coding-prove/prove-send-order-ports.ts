@@ -103,7 +103,7 @@ function runRowOf(log: HostFactLog, fact: Readonly<HostExchangeFact>): DeliveryR
 export function sealedDeliveriesOf(
   core: ProveHostCore,
   state: RoundState,
-  gap: Omit<RejectedRoundGap, 'deliveries'>,
+  gap: Omit<RejectedRoundGap, 'deliveries' | 'rejection'>,
 ): readonly SealedDeliveryFact[] {
   const log = evidenceFactLog(core.evidence)
   const { planeCaptures: captures } = core

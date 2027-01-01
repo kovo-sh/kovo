@@ -106,6 +106,7 @@ import { selectionClassOf } from './lead-admission-control-gap.ts'
 import { addsWitness, objectAttemptOf, type ObjectAttempt } from './lead-object-attempts.ts'
 import { isLivePrgProbe } from './lead-prg-probe.ts'
 import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
+import { claimViewsOf } from '../replay/kis-sealed-claims-codec.ts'
 import { vetoDisjointSelection } from './lead-admission-contracts.ts'
 import { leadDecisionOf, type WireLeadDecision } from './lead-decisions.ts'
 import { confirmationCovers, leadOrigin, provedOperationOf } from './confirmed-operation.ts'
@@ -628,7 +629,8 @@ export interface WireLeadAccumulator {
 export function createWireLeadAccumulator(secrets: readonly NamedSecret[]): WireLeadAccumulator {
   const rows: WireLeadRowSummary[] = []
   return {
-    add: row => void rows.push(summaryOf(row, secrets)),
+    add: ({ id, snapshot: s }) =>
+      void rows.push(...claimViewsOf(s).map(snapshot => summaryOf({ id, snapshot }, secrets))),
     select: confirmed => selectFromSummaries(rows, confirmed),
   }
 }
