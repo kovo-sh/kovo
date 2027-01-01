@@ -104,6 +104,7 @@ async function stopRunsBeforeDelete(
   for (const runId of runIds) {
     exec.oobDrain.cancel(runId)
     try {
+      await db.forceBlobs(runId)
       const current = db.run(runId)
       if (!isTerminalRunStatus(current.status)) {
         db.command({ requestId: randomUUID(), runId, action: 'stop' })

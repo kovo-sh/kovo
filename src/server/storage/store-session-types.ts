@@ -471,6 +471,8 @@ export interface DbSession {
     tenantId?: string,
   ): { id: string; sha256: string }
   writeBinaryBlob(bytes: Uint8Array, runId: string): { id: string; sha256: string }
+  forceBlobs(runId: string): Promise<void> | null
+  forceBlobsAtCommit(runId: string): void
   readBlobBytes(blobId: string, runId?: string, tenantId?: string): Buffer
   readBlob(blobId: string, runId?: string, tenantId?: string): string
   collectRunCleanupFiles(runId: string): { sessionIds: string[]; artifactIds: Set<string> }

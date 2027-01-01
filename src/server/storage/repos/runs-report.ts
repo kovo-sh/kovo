@@ -35,6 +35,7 @@ import {
   PRICE_LOOKUP_FAILED_EVENT,
 } from '../../core/ports/llm-spend.ts'
 import { WHITE_BOX_REPO_UNREADABLE_EVENT } from '../../core/fs/white-box-repo-root.ts'
+import { STORED_ANSWERS_LOST_EVENT } from './lost-answers.ts'
 import { restrictAccessVerification } from './runs-access-verification.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import type { RunsRepository } from './runs.ts'
@@ -428,6 +429,7 @@ export function recordedGapsOf(session: RunsFacadeHost['session'], runId: string
           MAIN_PART_ENDED_EARLY_EVENT,
           JUDGING_SHORT_OF_MONEY_EVENT,
           WHITE_BOX_REPO_UNREADABLE_EVENT,
+          STORED_ANSWERS_LOST_EVENT,
         ]),
       ),
     )

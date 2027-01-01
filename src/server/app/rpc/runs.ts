@@ -84,6 +84,7 @@ async function commandRun({ store, execution }: ActionContext, data: z.output<ty
     assertModelReadyForScan(db)
     await assertScanWorkerLimits()
   }
+  if (data.action === 'stop') await db.forceBlobs(data.runId)
   const result = db.command(data, data.action !== 'message' || modelReady(db))
   const exec = execution()
   exec.wake()

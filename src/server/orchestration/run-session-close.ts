@@ -81,6 +81,7 @@ type CloseStep =
   | 'settle_post_loop_review'
   | 'session_closed_event'
   | 'close_unsettled_run'
+  | 'force_stored_answers'
 
 /**
  * Structured failure class of a close step: a SQLite lock (`SQLITE_BUSY` / `SQLITE_LOCKED`) on the run store, or any
@@ -644,8 +645,15 @@ export function closeRunSession(
       )
       reviewTimeline.recordBeside()
     }
+    // A run that ends waits for its stored answers to be on the disk, here and not in the transaction that ends it.
+    const forceAnswers = (): Promise<void> | null =>
+      input.runStatus === null || input.runStatus === 'budget_paused'
+        ? null
+        : (guard('force_stored_answers', () => storage.forceBlobs(run.id)) ?? null)
     if (review === null) {
       releaseReview()
+      const forced = forceAnswers()
+      if (forced !== null) return forced.then(finalizeRun)
       finalizeRun()
       return null
     }
@@ -654,7 +662,7 @@ export function closeRunSession(
         throw err
       })
     })
-    return settled.finally(releaseReview).then(finalizeRun)
+    return settled.finally(releaseReview).then(forceAnswers).then(finalizeRun)
   }
   const standing = standingNow()
   // Without standing nothing of the evidence is read.

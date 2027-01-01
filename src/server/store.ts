@@ -449,6 +449,7 @@ export class Store {
   event(...args: Parameters<DbSession['event']>) { return this.session.event(...args) }
   message(...args: Parameters<DbSession['message']>) { return this.session.message(...args) }
   writeBlob(...args: Parameters<DbSession['writeBlob']>) { return this.session.writeBlob(...args) }
+  forceBlobs(...args: Parameters<DbSession['forceBlobs']>) { return this.session.forceBlobs(...args) }
   readBlobBytes(...args: Parameters<DbSession['readBlobBytes']>) { return this.session.readBlobBytes(...args) }
   readBlob(...args: Parameters<DbSession['readBlob']>) { return this.session.readBlob(...args) }
 

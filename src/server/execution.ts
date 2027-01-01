@@ -39,6 +39,7 @@ import type { LabRunner } from './lab-runner.ts'
 import type { ServerPlace } from './runtime/lab/lab-shared-names.ts'
 import { assertV9ModelConfigured } from './engine/live-adapters.ts'
 import { runRunSession } from './orchestration/run-session.ts'
+import { recordLostAnswers } from './storage/repos/lost-answers.ts'
 import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
@@ -583,6 +584,7 @@ export class Execution {
       const worldState = openV9RunWorldState(run.id) // run's WireTemplateCatalog registered BEFORE Phase-0 (prepareRunForV9) and adopted by the v9 seam; released on every exit path below
       try { if (useV9) assertV9ModelConfigured(this.storage, run, profiles)
         await requireOwnAddresses(this, run.id, signal)
+        await recordLostAnswers(this.storage.session, run.id) // what a power cut took is known before anything reads the record
         await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
         const concurrency = {
@@ -598,6 +600,7 @@ export class Execution {
         const source = useV9 ? createLlmTurnSource(concurrency, this.engine) : createNullTurnSource(this.engine)
         await runRunSession(graph, prepared, source)
       } catch (error) {
+        await this.storage.forceBlobs(run.id)
         if (!currentCoordinator(this, run.id, task)) return
         const msg = redact(error instanceof Error ? error.message : String(error)).slice(0, 300)
         this.storage.transaction(() => {

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   computeFindingFingerprint,
   normalizeEndpointTemplate,
@@ -11,7 +11,7 @@ import {
   withOperationSuffix,
 } from '../protocol/operation-key.ts'
 import { decodeRows, sqlNullable, sqlText, type RowCodec } from './repos/decode-row.ts'
-import { readArtifactFileOnDisk, tenantBlobFile } from './store-session-files.ts'
+import { artifactShardFile, readBlobFile, tenantBlobFile } from './store-session-files.ts'
 import type { MigrationContext, MigrationStep } from './store-session.ts'
 
 const isLowercaseWord = (v: string): boolean => [...v].every(ch => ch >= 'a' && ch <= 'z')
@@ -81,7 +81,7 @@ function formerTemplateOf(template: string): string {
   return withOperationSuffix(folded, opId)
 }
 
-/** Stored request body of one exchange, or `undefined` when it had none or its blob is gone. */
+/** Stored request body of one exchange, or `undefined` when it had none or its blob is gone or damaged. */
 function requestBodyOf(
   directory: string,
   runId: string,
@@ -89,9 +89,16 @@ function requestBodyOf(
 ): string | undefined {
   const blobId = parseBlobRef(row.bodyId)
   if (blobId === null) return undefined
-  const partitioned = tenantBlobFile(directory, row.tenantId, blobId)
-  if (existsSync(partitioned)) return readFileSync(partitioned, 'utf8')
-  return readArtifactFileOnDisk(directory, runId, blobId, 'blobs') ?? undefined
+  const places = [
+    tenantBlobFile(directory, row.tenantId, blobId),
+    artifactShardFile(directory, runId, blobId, 'blobs'),
+    join(directory, 'artifacts', `${blobId}.txt`),
+  ]
+  for (const place of places) {
+    const bytes = readBlobFile(place, blobId)
+    if (bytes !== null) return bytes.toString('utf8')
+  }
+  return undefined
 }
 
 /** Protocol opId a recorded exchange decodes to (the shared decoder confirmations use); `''` for REST. */
