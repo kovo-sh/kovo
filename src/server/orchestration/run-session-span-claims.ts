@@ -57,7 +57,8 @@ import {
   privilegeCeilingPromptOf,
 } from '../verify/policy-corroboration/privilege-ceiling-check.ts'
 import {
-  decodeSpanClaimReport,
+  decodeConvictionReport,
+  owedQuotesOf,
   SPAN_CLAIM_SYSTEM_PROMPT,
   SPAN_CLAIM_TOOL_NAME,
   spanClaimPromptOf,
@@ -66,6 +67,7 @@ import {
   type SpanClaimCheckInput,
   type SpanClaimFinding,
   type SpanClaimTools,
+  type decodeSpanClaimReport,
 } from '../verify/policy-corroboration/span-claim-check.ts'
 import {
   QUOTE_SOURCE_RULE,
@@ -115,9 +117,9 @@ export const judgedSpanClaimMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput>
       return {
         system: SPAN_CLAIM_SYSTEM_PROMPT,
         user,
-        tools: spanClaimToolsOf(input.effectDataClass, input.citedDefectClass),
+        tools: spanClaimToolsOf(input.effectDataClass, input.citedDefectClass, owedQuotesOf(input)),
         quotable: () => quotableTextsOf(input.citedSpans, probeJson),
-        decode: decodeSpanClaimReport,
+        decode: decodeConvictionReport(input),
       }
     }
     case 'policy_disclaimer_acquittal': {

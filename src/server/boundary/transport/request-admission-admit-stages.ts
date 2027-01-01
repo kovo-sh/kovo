@@ -13,7 +13,7 @@ import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { evaluateScopeRequest } from '../../core/scope/policy.ts'
 import type { ScopeDecisionCode, ScopePolicy } from '../../core/scope/policy.ts'
-import { computeStateChangeBodyHash } from './approval-judge.ts'
+import { authorizeStateChange, computeStateChangeBodyHash } from './approval-judge.ts'
 import type { AdmittedRequestTarget } from './admitted-request-target.ts'
 import { admitUploadBody, type AdmittedUploadBody } from './admitted-upload-body.ts'
 import type {
@@ -527,6 +527,30 @@ export function admitScopeContract(
   return { contractApproved, approvedReasonCode, approvedRule }
 }
 
+const STATE_CHANGE_APPROVED = { kind: 'approved' } as const
+
+/**
+ * The host's own local-lab approval, for a write no operator rule or grant approver decides: the shared recon guard
+ * (`authorizeStateChange`) refuses a `shared_explore` hop's destructive write; every other custody is approved.
+ */
+function localLabDefaultDecision(
+  origin: CanonicalOrigin,
+  method: string,
+  pathAndQuery: string,
+  context: StateChangeApprovalContext,
+) {
+  const { refusal } = authorizeStateChange({
+    origin,
+    method,
+    pathAndQuery,
+    context,
+    localLabAutoApproval: true,
+  })
+  return refusal === undefined
+    ? STATE_CHANGE_APPROVED
+    : ({ kind: 'denied', reason: refusal.code, message: refusal.reason } as const)
+}
+
 /** Tier 3 state-change approval gate and the final allow decision (step 9 tail). */
 export function admitStateChange(
   ctx: AdmitClassifiedContext,
@@ -574,7 +598,39 @@ export function admitStateChange(
           )
         : localLab)
 
+    const approvalContext: StateChangeApprovalContext = {
+      personaHandle: request.personaHandle ?? null,
+      body: hasMultipartParts ? null : (request.body ?? null),
+      bodyHash: computeStateChangeBodyHash(request.body, request.multipartParts),
+      headers: decisionHeaders ?? {},
+      headersDigest: computeApprovalHeadersDigest(decisionHeaders ?? {}),
+      hasMultipart: classification.hasMultipart,
+      multipartKind,
+      isRaceBurst: request.isRaceBurst === true,
+      hasCompressedBody: classification.hasCompressedBody,
+      hasMethodOverride: classification.hasMethodOverride,
+      effectiveMethod: classification.effectiveMethod,
+      hostFloor,
+      ...(request.assignmentId ? { assignmentId: request.assignmentId } : {}),
+      ...(request.hopCustody !== undefined ? { hopCustody: request.hopCustody } : {}),
+    }
+    const denialFacts = {
+      normalizedOrigin: initialOrigin,
+      normalizedPath,
+      localLab,
+      parsedUrl: url,
+      classification,
+      approvalContext,
+    }
+
     if (sandboxPostAllowed) {
+      // An operator's allowlist names the route; the local-lab default names none, so the hop's custody decides.
+      const decision =
+        grant.sandboxWriteAllowlist === undefined
+          ? localLabDefaultDecision(initialOrigin, normalizedMethod, canonical, approvalContext)
+          : STATE_CHANGE_APPROVED
+      if (decision.kind === 'denied')
+        return build('deny', decision.reason, decision.reason, decision.message, denialFacts)
       approvedReasonCode =
         grant.sandboxWriteAllowlist !== undefined
           ? 'allowed_sandbox_allowlist'
@@ -603,40 +659,16 @@ export function admitStateChange(
           },
         )
       }
-      const approvalContext: StateChangeApprovalContext = {
-        personaHandle: request.personaHandle ?? null,
-        body: hasMultipartParts ? null : (request.body ?? null),
-        bodyHash: computeStateChangeBodyHash(request.body, request.multipartParts),
-        headers: decisionHeaders ?? {},
-        headersDigest: computeApprovalHeadersDigest(decisionHeaders ?? {}),
-        hasMultipart: classification.hasMultipart,
-        multipartKind,
-        isRaceBurst: request.isRaceBurst === true,
-        hasCompressedBody: classification.hasCompressedBody,
-        hasMethodOverride: classification.hasMethodOverride,
-        effectiveMethod: classification.effectiveMethod,
-        hostFloor,
-        ...(request.assignmentId ? { assignmentId: request.assignmentId } : {}),
-        ...(request.hopCustody !== undefined ? { hopCustody: request.hopCustody } : {}),
-      }
       if (evaluateConsuming) {
         const decision: StateChangeDecision = grant.isStateChangeApproved
           ? grant.isStateChangeApproved(initialOrigin, normalizedMethod, canonical, approvalContext)
           : localLab
-            ? { kind: 'approved' }
+            ? localLabDefaultDecision(initialOrigin, normalizedMethod, canonical, approvalContext)
             : {
                 kind: 'denied',
                 reason: 'tier3_approval_required',
                 message: `Tier 3 operator approval required for ${classification.effectiveMethod} ${initialOrigin}${canonical}`,
               }
-        const denialFacts = {
-          normalizedOrigin: initialOrigin,
-          normalizedPath,
-          localLab,
-          parsedUrl: url,
-          classification,
-          approvalContext,
-        }
         if (decision.kind === 'denied') {
           switch (decision.reason) {
             case 'shared_recon_destructive_refused':

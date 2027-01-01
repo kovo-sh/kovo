@@ -12,7 +12,7 @@ import { test, type TestContext } from 'node:test'
 import { Execution } from '../src/server/execution.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
-import { withEnv } from './helpers/with-env.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { placeRun } from './helpers/place-run.ts'
 
 interface RecordedEvent {
@@ -27,7 +27,6 @@ interface WakeInternals {
 }
 
 function setup(t: TestContext) {
-  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-wake-profile-iso-'))
   const store = new Store(dir)
   const project = store.createProject({
@@ -36,6 +35,7 @@ function setup(t: TestContext) {
     seeds: ['http://127.0.0.1:9'],
     environment: 'local-lab',
   })
+  mountSourceRepo(dir, project.id)
   const makeRun = (phase: Run['phase']) => {
     const { id } = store.createRun({
       requestId: randomUUID(),
@@ -73,7 +73,6 @@ function setup(t: TestContext) {
       /* already closed */
     }
     rmSync(dir, { recursive: true, force: true })
-    env[Symbol.dispose]()
   })
   return { store, execution, threatRunId, verifyRunId, events, launched, driven }
 }

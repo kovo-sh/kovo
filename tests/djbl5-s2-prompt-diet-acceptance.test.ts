@@ -182,7 +182,10 @@ const fullFacts: RootFooterFacts = {
     unsentAllowedPaths: 1,
     siblings: {
       unsentMutating: [
-        { op: 'POST /e', origin, sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
+        {
+          ...{ op: 'POST /e', origin, sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
+          handlerFileSiblingsActed: [],
+        },
       ],
       unsentSourceReads: [],
       getOnlyPaths: [{ path: '/a', origin, statuses: [200, 404] }],

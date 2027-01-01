@@ -396,6 +396,7 @@ describe('triple-quoted strings', () => {
           restrictionBasis: 'same_entity_read_restricted',
           requirementBasis: 'executable_production_code',
           effectDataClass: 'metadata',
+          readImpact: 'settled_by_wire',
           citedSpans: [
             { path: 'app/db.py', startLine: 1, endLine: 1, role: 'unguarded_path', text },
           ],
