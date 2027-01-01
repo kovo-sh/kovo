@@ -677,12 +677,7 @@ function settleWorkerRow(
 
 /** Durable frontier rows this run persisted on the run DB (`RunGraph.frontierStore`); a throw is a guarded close step. */
 function countPersistedFrontier(graph: LiveRunGraph): number {
-  const store = new FrontierStore(graph.frontierStore)
-  try {
-    return store.count()
-  } finally {
-    store.close()
-  }
+  return new FrontierStore(graph.frontierStore).count()
 }
 
 /**
