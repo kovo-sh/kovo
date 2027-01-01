@@ -23,9 +23,11 @@ import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { resolveDispatchMemCapConfig } from '../scripts/lib/dispatch-worker-options.mts'
 import { buildRemoteExecScript } from '../scripts/lib/pool-exec-remote.mts'
 import { buildRemoteGateScript, buildRemoteJobScript } from '../scripts/lib/pool-remote-script.mts'
+import { machineId } from '../scripts/lib/remote-job-result.mts'
 import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -116,9 +118,9 @@ function rig(t: TestContext, mode: Scope, result = 'success') {
     const sha = git('rev-parse', 'HEAD')
     const note = {
       pid: process.pid,
-      owner: null,
-      machine: 'dispatcher',
-      branch: 'main',
+      owner: bootIdentity(process.pid),
+      machine: machineId(),
+      branch: 'agents/hand',
       repoDir: at('repo'),
     }
     return path === 'pool-exec'
