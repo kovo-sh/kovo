@@ -1,0 +1,108 @@
+{
+  "id": "r305-echoed-tenant-lookalike-sensitive-key-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "echoed-tenant-beside-lookalike-key",
+  "description": "The app repeats the path tenant (org-b) beside one field whose key is spelled with a look-alike letter (U+212A KELVIN SIGN). The key only matches the sensitive-field pattern after lower-casing. No record is served, so the repeated name proves no cross-tenant disclosure.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Echoed tenant name beside a look-alike key",
+    "impact": "A member of org-a asks for the org-b list and receives no record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Echoed tenant name beside a look-alike key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-081eb64c5c-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"orgs\":[{\"id\":\"o_7\",\"tenant_id\":\"org-a\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-b\",\"toKen\":\"x\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-ECHOED-TENANT-LOOKALIKE-SENSITIVE-KEY-FP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org-b path answers 200 after a 403 control, but serves no record."
+  }
+}

@@ -229,7 +229,8 @@ type DisclosureKeyKind = 'sensitive' | 'non_catalog' | 'malformed_envelope' | 'c
 /** Catalog classification of one wire-body key: low-entropy directory/metadata catalog keys vs. sensitive or non-catalog (substantive) fields. */
 function classifyDisclosureKey(key: string, value: unknown): DisclosureKeyKind {
   const lk = key.toLowerCase()
-  if (SENSITIVE_PAYLOAD_KEY_RE.test(lk)) return 'sensitive'
+  // The raw key: lower-casing folds look-alike letters (U+212A) into ASCII words the wire never carried.
+  if (SENSITIVE_PAYLOAD_KEY_RE.test(key)) return 'sensitive'
   if (!DIRECTORY_KEY_ALLOWLIST.has(lk)) return 'non_catalog'
   return metadataEnvelopeShape(lk, value) === 'malformed_singular'
     ? 'malformed_envelope'
@@ -595,6 +596,11 @@ export function analyzeCrossTenantTerminalEvidence(
     servesOnlyOwnRecords(reading.value, {
       isOwn,
       isTenantKey: k => TENANT_MARKER_KEYS.has(k.toLowerCase()),
+      spellings: t => [
+        t,
+        canon(t),
+        ...Object.keys(tenantAliases ?? {}).filter(a => canon(a) === canon(t)),
+      ],
     })
   const stripPathTokens =
     !foreignPathTextExport &&

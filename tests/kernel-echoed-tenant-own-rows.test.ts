@@ -123,7 +123,7 @@ const confirmed = (name: string, json: unknown, path = PATH): void => {
 }
 const A = invoice('org-a')
 const B = { ...invoice('org-b'), id: 'inv_2' }
-const PAD = Array.from({ length: 4200 }, () => 0)
+const PAD = Array.from({ length: 4200 }, () => [])
 
 describe('which object carries the tenant name of the path (@kernel)', () => {
   it("refuses an echoed envelope over the caller's own rows, with and without an own query parameter", () => {
@@ -333,6 +333,64 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
       tenant_id: 'org-b',
       invoices: [{ ...bare, bill_to: { org_id: 'org-a' } }],
     })
+  })
+
+  it("confirms another tenant's data inside a record the caller's own marker stamps", () => {
+    const job = (held: Record<string, unknown>) => ({
+      tenant_id: 'org-b',
+      exports: [{ id: 'exp_1', org_id: 'org-a', ...held }],
+    })
+    const row = { id: 'inv_2', amount_cents: 91000 }
+    confirmed('nested tenant object', job({ rows: [{ ...row, tenant: { id: 'org-b' } }] }))
+    confirmed('nested third tenant', job({ rows: [{ ...row, tenant: { id: 'org-c' } }] }))
+    confirmed('tenant list', job({ rows: [{ ...row, org_id: ['org-b'] }] }))
+    confirmed('any other key', job({ rows: [{ ...row, customer: 'org-b' }] }))
+    confirmed('hyphenated key', job({ rows: [{ ...row, 'tenant-id': 'org-b' }] }))
+    confirmed('map keyed by tenant', job({ by_tenant: { 'org-b': { revenue_cents: 91000 } } }))
+    confirmed('CSV text', job({ csv: 'invoice_id,tenant_id\ninv_2,org-b\n' }))
+    confirmed('JSON text', job({ payload: JSON.stringify([B]) }))
+    confirmed('other letter case', job({ csv: 'invoice_id,tenant_id\ninv_2,ORG-B\n' }))
+    refused(
+      'own names only',
+      job({ org: { id: 'org-a', name: 'Alpha' }, rows: [A], csv: 'inv_1,org-a' }),
+    )
+  })
+
+  it('reads every name the host knows for the echoed tenant', () => {
+    const held = (customer: string) => ({
+      tenant_id: 'org-b',
+      exports: [
+        { id: 'exp_1', org_id: 'org-a', rows: [{ id: 'inv_2', customer, amount_cents: 5 }] },
+      ],
+    })
+    const satisfied = (customer: string) =>
+      analyzeCrossTenantTerminalEvidence(
+        read('term', PATH, held(customer), 2),
+        new Set(['org-a']),
+        false,
+        true,
+        [],
+        false,
+        false,
+        { beta: 'org-b', alpha: 'org-a' },
+      ).crossTenantSatisfied
+    assert.equal(satisfied('beta'), true)
+    assert.equal(satisfied('alpha'), false)
+  })
+
+  it('confirms a record under a key JavaScript reserves, and a list of zeros', () => {
+    confirmed('constructor', {
+      tenant_id: 'org-b',
+      constructor: { id: 'c_2', points: 5 },
+      rows: [A],
+    })
+    confirmed('prototype', { tenant_id: 'org-b', prototype: { id: 'p_2', notes: 'x' }, rows: [A] })
+    confirmed('zeros', { tenant_id: 'org-b', monthly_totals: [0, 0, 0], invoices: [A] })
+  })
+
+  it('reads a sensitive key as the wire spells it, never through a case fold', () => {
+    const r = judge({ tenant_id: 'org-b', 'to\u212Aen': 'x' }, [])
+    assert.equal(r.crossTenantSatisfied, false)
   })
 
   /**
