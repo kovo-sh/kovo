@@ -32,11 +32,15 @@ const CREDIT = /credit|balance|openrouter/i
 function withProviders(t, h, more = {}) {
   /** @type {Record<string, any>[]} */
   const models = []
+  /** When each was switched on or off last. */
+  const changed = new Map()
+  let at = 0
   const asked = []
   const printed = []
   h.setup.browserSignIn = waitingSignIn
   h.setup.prepareOpenRouter = undefined // The real ones.
   h.setup.saveOpenRouter = undefined
+  h.setup.listSavedModels = undefined
   const save = ({ key = '', ...data }) => {
     if (key === NO_SCOPE) throw new Error(SCOPE_SAYS)
     const known = models.find(({ id }) => id === data.id)
@@ -46,13 +50,16 @@ function withProviders(t, h, more = {}) {
     return model
   }
   const answers = {
-    listModels: () => models.map(({ key: _, ...model }) => model),
+    // As the server: of the same rank, the one changed last comes first.
+    listModels: () =>
+      models
+        .toSorted((a, b) => (changed.get(b.id) ?? 0) - (changed.get(a.id) ?? 0))
+        .map(({ key: _, ...model }) => model),
     saveModel: data => ({ ok: true, id: save(data).id }),
-    toggleModelProfile: ({ profileId, enabled }) =>
-      void Object.assign(
-        models.find(({ id }) => id === profileId),
-        { enabled },
-      ),
+    toggleModelProfile: ({ profileId, enabled }) => {
+      changed.set(profileId, (at += 1))
+      models.find(({ id }) => id === profileId).enabled = enabled
+    },
   }
   const request = async (url, { headers, body }) => {
     const { pathname, searchParams } = new URL(url)
@@ -433,7 +440,7 @@ test('after setup another provider takes over, the old one stays switched off, a
 })
 
 for (const { id, name, endpoint, model } of MODEL_PROVIDERS)
-  test(`${name}: a new key for the provider in use leaves every model the user switched on as it is`, async t => {
+  test(`${name}: a new key for the provider in use takes the place of the one before, and leaves what the user added`, async t => {
     const h = withProviders(t, harness(t))
     const first = await h.pipe(KEY, '--app-current', '--model-provider', id)
     assert.equal(first.data.complete, true, first.stdout)
@@ -453,10 +460,39 @@ for (const { id, name, endpoint, model } of MODEL_PROVIDERS)
 
     const out = await h.pipe(SECOND)
     assert.equal(out.data.complete, true, out.stdout)
-    assert.doesNotMatch(out.stdout, /switched off/)
+    assert.equal(out.data.message.split('switched off').length, 2, out.data.message)
     assert.ok(h.models.some(saved => saved.key === SECOND && saved.model === model))
-    assert.deepEqual(inUse(h), [endpoint, own.endpoint, address, endpoint])
+    assert.deepEqual(inUse(h), [own.endpoint, address, endpoint])
+    assert.equal(h.models.find(saved => saved.key === KEY).enabled, false)
+
+    // Another provider and back: the last key counts, not the one it took the place of.
+    await h.pipe(KEY, '--model-provider', other.id)
+    await h.agent('--model-provider', id)
+    assert.deepEqual(
+      h.models.filter(({ enabled }) => enabled).map(({ key }) => key),
+      [SECOND],
+    )
   })
+
+test('after `kovo setup --reset` a new key takes the place of the one before, and the answer says so', async t => {
+  const h = withProviders(t, harness(t))
+  const first = await h.pipe(KEY, '--app-current')
+  assert.equal(first.data.complete, true, first.stdout)
+  assert.doesNotMatch(first.stdout, /switched off|takes the place/)
+  await h.agent('--reset')
+  const out = await h.pipe(SECOND)
+  assert.match(
+    out.data.message,
+    /The new OpenRouter key takes the place of the one before\. "OpenRouter DeepSeek V4\.1 Flash" stays in Kovo with the key, switched off\./,
+  )
+  assert.deepEqual(
+    h.models.map(({ key, enabled }) => [key, enabled]),
+    [
+      [KEY, false],
+      [SECOND, true],
+    ],
+  )
+})
 
 test('a provider named after "later" is asked for, and an install after an uninstall finds its key', async t => {
   const h = withProviders(t, harness(t))

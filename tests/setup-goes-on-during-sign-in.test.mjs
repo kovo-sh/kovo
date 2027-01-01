@@ -120,7 +120,10 @@ for (const moment of ['before', 'during', 'after'])
     h.sandbox.open()
     await h.serverStarts()
     if (moment === 'during') {
+      const began = h.clock.now()
       const out = await bring()
+      // This call is the first to read that the sandbox is ready. It does not wait for the server as well.
+      assert.ok(h.clock.now() - began < 10_000, `${h.clock.now() - began} ms`)
       assert.deepEqual([out.data.next.step, out.data.next.command], ['start', WAIT])
     }
     h.server.open()
@@ -281,6 +284,9 @@ test('in a terminal without an agent the prompt for the code holds nothing up, a
     h.sandbox.open()
     await h.serverStarts()
     assert.deepEqual(h.started, ['runtime', 'start'])
+    await h.until('the sandbox job ends', () => h.job('runtime').kind === 'finished')
+    // The user takes their time.
+    await h.clock.sleep(5 * 60_000)
     seen.atCode = printed
     isGiven = true
     return { kind: 'line', text: h.openRouter.approve(readSignInState(h.home).url) }
@@ -301,6 +307,7 @@ test('in a terminal without an agent the prompt for the code holds nothing up, a
   assert.ok(seen.afterCode.includes(received), seen.afterCode)
   assert.equal(printed.split(received).length, 2, 'said once')
   assert.match(out.stdout, /Kovo is ready/)
+  assert.match(printed, /Preparing the sandbox - \d+ s\n/, 'the time of the work, without the wait')
   assert.equal(h.started.filter(name => name === 'start').length, 1)
 })
 
@@ -318,8 +325,12 @@ test('`kovo wait` goes on while Kovo does, and ends once with both steps', async
   assert.ok(looks >= 4, out.stdout)
   assert.match(out.data.message, /^Preparing the sandbox is done\. Starting Kovo is done\. /)
   assert.equal(out.data.next.command, 'kovo setup --json')
-  // The user brings the code into the chat: the agent ends its turn.
-  assert.match(out.data.message, /Not over yet: the code of the OpenRouter sign-in/)
+  // The user brings the code into the chat: the agent ends its turn, and has the link as in the answer of setup.
+  const { url } = readSignInState(h.home)
+  assert.equal(out.data.signInUrl, url)
+  assert.equal(out.data.message.split(url).length, 2, out.data.message)
+  assert.match(out.data.message, /The page then shows a code/)
+  assert.ok(out.envelope.remediation.some(({ command }) => command.includes('--signin-code')))
   assert.doesNotMatch(out.data.message, /do not end your turn/)
   assert.ok(!out.envelope.remediation.some(({ command }) => command === WAIT))
 })

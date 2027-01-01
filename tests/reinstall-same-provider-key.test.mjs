@@ -1,5 +1,5 @@
 // A plain uninstall keeps the data of the Kovo server, with every AI model in it. After the reinstall, a new key for the provider that was
-// in use is no change of provider, so the models the user had switched on stay on. Hermetic: the setup harness with temp homes, and one
+// in use takes the place of the key before, and the models the user has added stay on. Hermetic: the setup harness with temp homes, and one
 // stand-in for the providers and the Kovo server; every key is made up.
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -21,6 +21,7 @@ async function reinstalled(t, id) {
     browserSignIn: waitingSignIn,
     prepareOpenRouter: undefined,
     saveOpenRouter: undefined,
+    listSavedModels: undefined,
   })
   const models = []
   const answers = {
@@ -67,7 +68,8 @@ async function reinstalled(t, id) {
   return { run, pipe, saved, on }
 }
 
-const ALL_ON = ['model-1', 'own', 'failover', 'model-4']
+/** All but the model with the key before. */
+const STAY_ON = ['own', 'failover', 'model-4']
 
 for (const id of ['openrouter', 'fireworks']) {
   const { name, variables } = provider(id)
@@ -76,22 +78,22 @@ for (const id of ['openrouter', 'fireworks']) {
     'that is piped': h => h.pipe(SECOND),
   }
   for (const [way, give] of Object.entries(ways))
-    test(`${name}: after a reinstall, a new key ${way} leaves the other models switched on`, async t => {
+    test(`${name}: after a reinstall, a new key ${way} leaves the models the user added switched on`, async t => {
       const h = await reinstalled(t, id)
       const out = await give(h)
       assert.ok(h.saved(), out.stdout)
-      assert.deepEqual(h.on(), ALL_ON, out.data.message)
-      assert.doesNotMatch(out.stdout, /switched off/)
+      assert.deepEqual(h.on(), STAY_ON, out.data.message)
+      assert.equal(out.data.message.split('switched off').length, 2, out.data.message)
     })
 }
 
-test('Fireworks: after a no to the kept key, a new key leaves the other models switched on', async t => {
+test('Fireworks: after a no to the kept key, a new key leaves the models the user added switched on', async t => {
   const h = await reinstalled(t, 'fireworks')
   const no = await h.run(['--found-key', 'no'])
   assert.equal(no.envelope.status, 'needs_human', no.stdout)
   const out = await h.pipe(SECOND)
   assert.ok(h.saved(), out.stdout)
-  assert.deepEqual(h.on(), ALL_ON, out.data.message)
+  assert.deepEqual(h.on(), STAY_ON, out.data.message)
 })
 
 test('after a reinstall, a key of another provider the user names still switches the others off', async t => {
