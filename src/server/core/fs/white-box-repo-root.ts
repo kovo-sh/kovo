@@ -9,9 +9,6 @@
 import { join } from 'node:path'
 import { mountedRepoReaderPort } from '../ports/storage-boundary-ports.ts'
 
-/** Run event: the source folder is there but could not be read, so the run goes on without it. The report repeats it. */
-export const WHITE_BOX_REPO_UNREADABLE_EVENT = 'run.white_box_repo_unreadable'
-
 const MOUNT_PREFIX = '/repos/'
 
 export function resolveWhiteBoxRepoRoot(reposDir: string): string | null {

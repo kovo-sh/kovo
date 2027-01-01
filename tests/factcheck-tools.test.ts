@@ -287,6 +287,7 @@ const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput => ({
   requirementBasis: 'executable_production_code',
   kind: 'conviction',
   effectDataClass: 'metadata',
+  readImpact: 'settled_by_wire',
   citedSpans: [
     { path: 'src/keys.js', startLine: 1, endLine: 1, role: 'unguarded_path', text: 'rotate' },
   ],

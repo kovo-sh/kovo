@@ -184,14 +184,15 @@ function appA(t: TestContext) {
 }
 
 describe('open_work', () => {
-  it('states its counts once, and the pushed frontier names the rows', async t => {
+  it('states its counts on every turn while any stands, and the pushed frontier names the rows', async t => {
     const { adapter, progress, frontier, finish } = appA(t)
     const counts = `untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 ${OTHER_FAMILIES}`
     assert.equal(openWorkOf(adapter), counts)
     const line = progress()
     assert.ok(line.includes(` open_work(${counts})`), line)
     assert.ok(!/modules|\.php|\/invoices|\/accounts/.test(line), line)
-    for (let turn = 0; turn < 2; turn += 1) assert.doesNotMatch(progress(), /open_work/)
+    for (let turn = 0; turn < 2; turn += 1)
+      assert.ok(progress().includes(` open_work(${counts})`), 'unchanged and still stated')
     const s = frontier()
     assert.deepEqual(s.untriedServedWrites, ['POST /invoices'])
     assert.deepEqual(s.untriedFamilyWrites, [

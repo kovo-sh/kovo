@@ -105,7 +105,10 @@ function run(t: TestContext) {
         ...{ caller: rootCaller('w1'), routeStamp: { round: 0, wireRoute: path } },
       })
       assert.equal(res.status, status, `${persona} ${path}`)
-      const answer = { bytes: 13, preview: '', bodyDigest: 'sha256:1', foreignCanaryHits: [] }
+      const answer = {
+        ...{ bytes: 13, preview: '', bodyDigest: 'sha256:1', foreignCanaryHits: [] },
+        universe: { kind: 'canonical' as const },
+      }
       adapter.foldExplore({
         ...{ workerId: 'w1', roundId: `r${(round += 1)}`, personaCount: 3, plane },
         exchanges: [{ exchangeId, persona, method: 'GET', path, status, ...answer, ...extra }],

@@ -100,6 +100,7 @@ it('a served document adds the row that names the unread input, once', t => {
     }
     const exchange = {
       ...{ exchangeId, persona: 'member', method: 'GET', path: '/openapi.json', status: 200 },
+      universe: { kind: 'canonical' as const },
       ...{ bytes: spec.length, preview: '', bodyDigest, foreignCanaryHits: [], archive },
     }
     adapter.foldServedSpecs({ exchanges: [exchange], exchangesDir, plane })

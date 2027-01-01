@@ -17,7 +17,6 @@ import type {
   AgentWarning,
 } from '../../../shared/agent-contract/index.ts'
 import { LAB_BOOT_SPEC_PATH } from '../../../shared/agent-contract/index.ts'
-import { isLocalLabAllowed } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/schema.ts'
 import { resolveKovoDataDir } from '../../core/config/kovo-paths.ts'
 import { readLabBootSpec } from '../../runtime/lab/lab-boot-plan.ts'
@@ -125,7 +124,7 @@ export interface DoctorProbePorts {
 
 const pass = (detail: string): DoctorFinding => ({ status: 'pass', detail })
 
-/** The agent-facing environment checks: container engine, data dir, local-lab opt-in, `.kovo/lab-boot.json`. */
+/** The agent-facing environment checks: container engine, data dir, `.kovo/lab-boot.json`. */
 export function createDoctorProbes(ports: DoctorProbePorts): DoctorProbe[] {
   return [
     {
@@ -159,17 +158,10 @@ export function createDoctorProbes(ports: DoctorProbePorts): DoctorProbe[] {
       },
     },
     {
+      // No opt-in is left to check: the code stays because callers of the `kovo.agent/v1` envelope read it.
       code: 'local_lab_opt_in',
       required: false,
-      run: async () =>
-        isLocalLabAllowed(ports.env)
-          ? pass('loopback lab targets are allowed')
-          : {
-              status: 'warn',
-              detail: 'loopback lab targets are refused (KOVO_ALLOW_LOCAL_LAB is not set)',
-              remediation: 'Set KOVO_ALLOW_LOCAL_LAB=1 to scan or retest a local lab.',
-              command: null,
-            },
+      run: async () => pass('loopback lab targets are allowed'),
     },
     {
       code: 'lab_boot_spec',

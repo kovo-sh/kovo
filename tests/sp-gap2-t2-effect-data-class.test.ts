@@ -162,6 +162,7 @@ describe('2. what the check is asked', () => {
     restrictionBasis: 'same_entity_read_restricted',
     requirementBasis: 'executable_production_code',
     effectDataClass,
+    readImpact: 'settled_by_wire',
     citedSpans: [],
   })
   const askedOf = (input: ConvictionClaims) => spanClaimPromptOf(input, 'standard').user

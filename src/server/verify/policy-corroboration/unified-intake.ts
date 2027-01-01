@@ -21,6 +21,7 @@
  * (`AttorneyBrief`), so handing the reviewer a reject code, a hint, a board post or a verifier's own commentary is a
  * `tsc` error, not a convention.
  */
+import { gatedCredentialOf } from './gated-credential.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { isLeadAdmitClass, type LeadAdmitClass, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -54,6 +55,7 @@ import { standaloneRecordsOf } from './prober-recipient.ts'
 import { acquittalObligationOf } from './escalated-effect.ts'
 import { personaProbeOf } from './sibling-facts.ts'
 import { besideGrants } from './beside-grants.ts'
+import { caseRouteOf, type CaseRoute } from './sibling-policy-reopen.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
@@ -147,6 +149,7 @@ export type ReviewIntake =
   | {
       readonly kind: 'review'
       readonly lead: StoredVerificationLead
+      readonly route: CaseRoute
       readonly case: SealedEffectCase
       readonly acquittalObligation: AcquittalObligation
       readonly storedSink: StoredSinkRoute | 'none'
@@ -686,8 +689,7 @@ function decideLead(
     kind: 'review',
     ...review,
     shownIdentityKeys: shownIdentityKeysOf(shown),
-    suspectedGrantIds,
-    claims,
+    ...{ route: caseRouteOf(caseLead), suspectedGrantIds, claims },
     case: {
       kind: 'sealed_effect',
       doc,
@@ -697,6 +699,7 @@ function decideLead(
         operation: reviewedOperationOf(snapshot, settled),
         effectPlane: sealedEffectAxisOf(effect),
         acquittalObligation: review.acquittalObligation,
+        gatedCredential: gatedCredentialOf(snapshot, input.secrets)?.credential ?? 'none',
         conflictingDenials: conflictingDenialsOf(
           factScopeOf(kisOracleIdentityOf(snapshot)),
           doc.observedDenials,

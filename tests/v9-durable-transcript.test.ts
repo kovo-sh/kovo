@@ -510,7 +510,7 @@ test('redaction: explore archives scrub every cookie pair, not only the first Co
       'set-cookie': `lang=en; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/, s2=${second}; HttpOnly\nauth=${third}; Path=/`,
     },
     responseBody: `${second} ${third} ${PCT_DECODED}`,
-  }, text => text)
+  }, { kind: 'canonical' }, text => text)
   for (const leaked of [second, third, PCT_DECODED]) assert.ok(!summary.preview.includes(leaked), `${leaked} scrubbed: ${summary.preview}`)
 })
 

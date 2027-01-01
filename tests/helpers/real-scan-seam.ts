@@ -33,21 +33,25 @@ import {
 } from '../../src/server/engine/worker-shell-pool.ts'
 import { openRunSession, type RunSession } from '../../src/server/orchestration/run-session.ts'
 import { sessionSeamRunFields } from '../../src/server/orchestration/run-session-turn-sources.ts'
+import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { holdEnv } from './env-hold.ts'
 import { realGrant, type RealGrantSetup } from './real-grant.ts'
 import { createTestSeamBridgeState } from './seam-test-factory.ts'
+import { mountSourceRepo } from './source-repo.ts'
 
 export interface RealScanSetup extends RealGrantSetup {
   /** The run's money in dollars; the store's default when absent. */
   readonly budgetUsd?: number
   /** The container program its workers' shells run in; absent: the run has none. */
   readonly containers?: WorkerShellBackendPort
+  /** The disposable copies of the app its lab hands out; absent: what the session itself finds. */
+  readonly forkUniverse?: ProveForkUniversePort
   /** Aborts when the operator stops the run; absent: it runs until the test ends. */
   readonly stop?: AbortSignal
 }
 
 export function realScanSeam(t: Pick<TestContext, 'after'>, setup: RealScanSetup) {
-  const { budgetUsd, containers, stop, ...operator } = setup
+  const { budgetUsd, containers, forkUniverse, stop, ...operator } = setup
   const env = holdEnv({
     DOCKER_HOST: 'unix:///nonexistent/kovo-test-docker.sock',
     ...(setup.environment === 'public' ? {} : { KOVO_ALLOW_LOCAL_LAB: '1' }),
@@ -67,6 +71,7 @@ export function realScanSeam(t: Pick<TestContext, 'after'>, setup: RealScanSetup
     }, options)
   const granted = realGrant({ after }, operator)
   const { stored } = granted
+  mountSourceRepo(stored.store.directory, stored.projectId) // no session opens without readable source
   const graph: typeof granted.graph = stop
     ? {
         ...granted.graph,
@@ -85,6 +90,7 @@ export function realScanSeam(t: Pick<TestContext, 'after'>, setup: RealScanSetup
     ...sessionSeamRunFields(session, {
       ...{ approvedHosts: () => setup.origins.length, mountedRepos: () => 0 },
     }),
+    ...(forkUniverse ? { v9ForkUniverse: forkUniverse } : {}),
   }
   const pool =
     containers &&

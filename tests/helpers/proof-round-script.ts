@@ -47,6 +47,7 @@ export function proofRoundScriptRunner(options: CodingProveHostOptions) {
           exchanges,
           consoleSnapshot: () => state.console.snapshot(),
           redirectCanaryOrigins: () => new Set<string>(),
+          universeOf: () => ({ kind: 'canonical' as const }),
           personaCanaries: () => [],
           sensors: () => exploreSensorsOf(core, state),
           scrub: t => scrubMintedSecretsFromBody(t, state),

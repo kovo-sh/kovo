@@ -45,6 +45,7 @@ const OUTCOME: ExploreScriptOutcome = {
       bytes: 12,
       preview: '{"id":7}',
       bodyDigest: 'sha256:0',
+      universe: { kind: 'canonical' as const },
       foreignCanaryHits: [],
     },
   ],

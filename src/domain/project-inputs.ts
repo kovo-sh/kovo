@@ -120,8 +120,9 @@ export const labConfigSchema = z.object({
 })
 export type LabConfig = z.output<typeof labConfigSchema>
 
+/** Always true: a lab on this computer is the only target Kovo scans, so no opt-in is left. Goes with its last callers. */
 export function isLocalLabEnvEnabled(): boolean {
-  return typeof process !== 'undefined' && process.env?.KOVO_ALLOW_LOCAL_LAB === '1'
+  return true
 }
 
 /** `127.0.0.0/8` only: a private-LAN address may be a company's own staging or production server, never a Kovo lab. */
@@ -181,7 +182,7 @@ function parseLabOrigin(input: string): string | null {
     if (/^[\d.]+$/.test(host)) {
       return isLoopbackIpv4(host) ? url.origin : null
     }
-    // A cloud metadata name is refused even in local-lab mode.
+    // A cloud metadata name has one label too, but is never a lab.
     if (host === 'metadata') return null
     const labels = host.split('.')
     if (labels.length > 1 && labels.at(-1) !== 'localhost') return null
@@ -196,19 +197,23 @@ function parseLabOrigin(input: string): string | null {
 export type SeedEnvironment = 'public' | 'local-lab'
 
 /**
- * The one seed-origin rule shared by the server schemas below and the client chip editor:
- * local-lab projects accept lab http/port origins (`parseLabOrigin`) only when the lab env is enabled;
- * everything else must be a strict public HTTPS hostname. Returns the normalized origin or null.
+ * The one seed-origin rule shared by the server schemas below and the client chip editor: a local-lab project takes lab
+ * origins (`parseLabOrigin`), any other a strict public HTTPS hostname, which a draft may hold but no run may scan
+ * ({@link isScanTargetOrigin}). Returns the normalized origin or null. `_labEnabled` is ignored, for callers that still
+ * pass the retired opt-in.
  */
 export function parseSeedOrigin(
   input: string,
   environment: SeedEnvironment,
-  labEnabled: boolean,
+  _labEnabled?: boolean,
 ): string | null {
   const trimmed = input.trim()
-  return environment === 'local-lab' && labEnabled
-    ? parseLabOrigin(trimmed)
-    : parsePublicOrigin(trimmed)
+  return environment === 'local-lab' ? parseLabOrigin(trimmed) : parsePublicOrigin(trimmed)
+}
+
+/** Whether a run may scan this origin: an app on this computer or in one of its labs, and nothing else. */
+export function isScanTargetOrigin(origin: string): boolean {
+  return parseLabOrigin(origin) !== null
 }
 
 export const publicAssetOrigin = z
@@ -217,7 +222,7 @@ export const publicAssetOrigin = z
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    const parsed = parseSeedOrigin(input, 'public', false)
+    const parsed = parseSeedOrigin(input, 'public')
     if (!parsed) {
       ctx.addIssue({
         code: 'custom',
@@ -234,15 +239,12 @@ export const labAssetOrigin = z
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    const labEnabled = isLocalLabEnvEnabled()
-    const parsed = parseSeedOrigin(input, 'local-lab', labEnabled)
+    const parsed = parseSeedOrigin(input, 'local-lab')
     if (!parsed) {
       ctx.addIssue({
         code: 'custom',
-        message: labEnabled
-          ? 'Enter an allowed local-lab HTTP/HTTPS origin (localhost, 127.0.0.1, a .localhost name or a lab container name, with an optional port).'
-          : // Without KOVO_ALLOW_LOCAL_LAB=1 only strict public HTTPS hostnames are accepted.
-            'Local-lab http/port/IP origins are blocked unless KOVO_ALLOW_LOCAL_LAB=1.',
+        message:
+          'Enter an allowed local-lab HTTP/HTTPS origin (localhost, 127.0.0.1, a .localhost name or a lab container name, with an optional port).',
       })
       return z.NEVER
     }
@@ -252,16 +254,14 @@ export const labAssetOrigin = z
 /** Backwards-compatible public origin schema (strict HTTPS hostname, no port, no IP). */
 export const assetOrigin = publicAssetOrigin
 
-/** Accepts public HTTPS origins always, and lab HTTP/port origins ONLY when KOVO_ALLOW_LOCAL_LAB=1. */
+/** A public HTTPS origin or a lab origin: where a project signs in, loads page parts from, or is scanned. */
 export const scopedAssetOrigin = z
   .string()
   .trim()
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    const parsed =
-      parseSeedOrigin(input, 'public', false) ??
-      parseSeedOrigin(input, 'local-lab', isLocalLabEnvEnabled())
+    const parsed = parseSeedOrigin(input, 'public') ?? parseSeedOrigin(input, 'local-lab')
     if (parsed) return parsed
     ctx.addIssue({
       code: 'custom',

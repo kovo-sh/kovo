@@ -6,8 +6,6 @@
 import assert from 'node:assert/strict'
 import fs, {
   chmodSync,
-  cpSync,
-  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -18,13 +16,16 @@ import fs, {
 } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { createFileDurable, writeFileDurable } from '../src/server/core/fs/durable-file.ts'
-import { createPersona, updatePersona } from '../src/domain.ts'
+import { createPersona, updatePersona, type Finding } from '../src/domain.ts'
 import { loadOrCreateReceiptSigningKeyPair } from '../src/server/app/export/receipt-export-signing.ts'
+import { exchangeOperationId } from '../src/server/app/export/coverage-gaps/coverage-gaps-operation.ts'
+import { loadRequests } from '../src/server/app/export/reproduction/recorded-requests.ts'
+import { readRunFileSlice, resolveRunFsDir, RunFsError } from '../src/server/app/rpc/run-fs-jail.ts'
 import { runsRpc } from '../src/server/app/rpc/runs.ts'
 import {
   createProjectPersona,
@@ -32,6 +33,12 @@ import {
   updateProjectPersona,
 } from '../src/server/boundary/custody/vault.ts'
 import { OobDrainCoordinator } from '../src/server/core/ports/oob-drain.ts'
+import {
+  hydrateWireCatalogFromStoredExchanges,
+  type WorldStateStore,
+} from '../src/server/engine/run-world-state.ts'
+import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
+import { Execution } from '../src/server/execution.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { commitFinalReport } from '../src/server/orchestration/assignments/report-finalizer.ts'
 import {
@@ -47,11 +54,24 @@ import {
   privateModelProfiles,
   saveModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
+import {
+  recordLostAnswers,
+  STORED_ANSWERS_LOST_EVENT,
+} from '../src/server/storage/repos/lost-answers.ts'
+import { reports } from '../src/server/storage/schema.ts'
+import { artifactShardFile } from '../src/server/storage/store-session-files.ts'
 import { Store } from '../src/server/store.ts'
+import {
+  hydrateWireFact,
+  streamRunWireSummaries,
+} from '../src/server/verify/leads/run-wire-rows.ts'
 import { closeScan } from './helpers/close-scan.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 
+const APP = 'https://app.power-cut.example'
+const JSON_TYPE = { 'content-type': 'application/json' }
 const KEY = 'sk-test-power-cut-key-111111'
 const MODEL = {
   name: 'Model A',
@@ -388,23 +408,42 @@ test('an edit that replaces the sign-in of an account removes the old one only a
 })
 
 /**
- * What a power cut at any moment leaves of the folder of `store`: each file and folder as it was when it was last forced. SQLite forces
- * its log inside of COMMIT when `synchronous` is FULL; whatever else it forces is left out, so the real disk holds this or more.
+ * What a power cut at any moment leaves of `directory`: the bytes of each file and the names in each folder as they were when that one
+ * was last forced, so a file whose name lasts and whose bytes do not is empty. SQLite forces its log inside of COMMIT when `synchronous`
+ * is FULL; whatever else it forces is left out, so the real disk holds this or more.
  */
-function diskOf(t: TestContext, { directory }: Store) {
+function diskOf(t: TestContext, { directory }: Pick<Store, 'directory'>) {
   const disk = dataDir(t)
-  const settled = join(disk, 'settled')
-  cpSync(directory, settled, { recursive: true })
+  const settled = new Map<number, Buffer | ReadonlyMap<string, number>>()
+  const settle = (path: string) => {
+    const info = statSync(path)
+    settled.set(
+      info.ino,
+      info.isDirectory()
+        ? new Map(readdirSync(path).map(name => [name, statSync(join(path, name)).ino]))
+        : readFileSync(path),
+    )
+  }
+  settle(directory)
+  for (const name of readdirSync(directory, { recursive: true }))
+    settle(join(directory, String(name)))
   const force = (path: string) => {
-    const name = relative(directory, path)
-    if (name.startsWith('..')) return
-    const copy = (file: string) => {
-      rmSync(join(settled, file), { recursive: true, force: true })
-      cpSync(join(directory, file), join(settled, file), { recursive: true })
-    }
+    if (relative(directory, path).startsWith('..')) return
     // A checkpoint moves the log into the database file, so the two are one.
-    if (name.endsWith('.sqlite-wal')) copy(name.slice(0, -'-wal'.length))
-    copy(name)
+    if (path.endsWith('.sqlite-wal')) settle(path.slice(0, -'-wal'.length))
+    settle(path)
+  }
+  /** `null`: no such name. */
+  const bytesOf = (name: string): Buffer | null => {
+    let ino = statSync(directory).ino
+    for (const part of name.split('/')) {
+      const folder = settled.get(ino)
+      const next = folder instanceof Map ? folder.get(part) : undefined
+      if (next === undefined) return null
+      ino = next
+    }
+    const held = settled.get(ino)
+    return Buffer.isBuffer(held) ? held : Buffer.alloc(0)
   }
   const paths = new Map<number, string>()
   const { openSync, fsyncSync } = fs
@@ -412,6 +451,7 @@ function diskOf(t: TestContext, { directory }: Store) {
   const { exec } = DatabaseSync.prototype
   let full = false
   let refuses = false
+  let waits = 0
   const refuse = () => {
     if (refuses) throw Object.assign(new Error('i/o error'), { code: 'EIO' })
   }
@@ -423,6 +463,7 @@ function diskOf(t: TestContext, { directory }: Store) {
     }),
     t.mock.method(fs, 'fsyncSync', (fd: number) => {
       refuse()
+      waits++
       fsyncSync(fd)
       force(paths.get(fd)!)
     }),
@@ -449,14 +490,18 @@ function diskOf(t: TestContext, { directory }: Store) {
   })
   let cuts = 0
   return {
-    refuse: () => void (refuses = true),
-    holds: (name: string) => existsSync(join(settled, name)),
+    refuse: (on = true) => void (refuses = on),
+    holds: (name: string) => bytesOf(name) !== null,
+    bytesOf: (path: string) => bytesOf(relative(directory, path)),
+    /** How often the event loop had to wait for the disk. */
+    waits: () => waits,
     /** The first row of `sql` in the database that a start after a cut now finds. */
     row(sql: string, ...values: string[]): Record<string, unknown> | undefined {
       const after = join(disk, `cut-${cuts++}.sqlite`)
-      for (const end of ['', '-wal'])
-        if (existsSync(join(settled, `kovo.sqlite${end}`)))
-          cpSync(join(settled, `kovo.sqlite${end}`), after + end)
+      for (const end of ['', '-wal']) {
+        const bytes = bytesOf(`kovo.sqlite${end}`)
+        if (bytes !== null) writeFileSync(after + end, bytes)
+      }
       const db = new DatabaseSync(after)
       try {
         const row = db.prepare(sql).get(...values)
@@ -466,6 +511,26 @@ function diskOf(t: TestContext, { directory }: Store) {
       }
     },
   }
+}
+
+/** One more exchange of the run, and where its answer and its request are stored. */
+function answer(storage: Store, runId: string, text = `answer ${crypto.randomUUID()}`) {
+  const run = storage.run(runId)
+  const { id: assignmentId } =
+    storage.workerList(runId)[0] ??
+    storage.makeWorker(run, 'investigation', undefined, 'Worker', 'Look.')
+  const sent = JSON.stringify({ query: `mutation { rename(to: "${text}") { id } }` })
+  const row = storage.recordExchange({
+    ...{ runId, assignmentId, scopeRevision: run.scopeRevision, method: 'POST', status: 200 },
+    ...{ origin: APP, finalOrigin: APP, redirectOrigins: [], pathAndQuery: '/graphql' },
+    ...{ reqHeaders: JSON_TYPE, respHeaders: JSON_TYPE, mediaType: 'application/json' },
+    ...{ body: JSON.stringify({ text }), extent: 'whole', durationMs: 1, personaHandle: 'user-a' },
+    reqBody: { text: sent, truncated: false, wireBytes: sent.length },
+  })
+  const files = [row.bodyArtifactId, row.reqBodyArtifactId].map(id =>
+    artifactShardFile(storage.directory, runId, id!, 'blobs'),
+  )
+  return { row, files }
 }
 
 const ENDED = `SELECT r.status, r.spent_usd AS usd, (SELECT count(*) FROM reports WHERE run_id = r.id) AS reports,
@@ -480,6 +545,7 @@ async function endsOnTheDisk(
   wanted: { status: string; reports: number },
 ) {
   const disk = diskOf(t, storage)
+  const { files } = answer(storage, runId)
   storage.recordLlmSpend(runId, { usd: 1.5 })
   storage.event(runId, 'found.before', 'Found before the end.')
   const before = disk.row(ENDED, runId)
@@ -488,9 +554,13 @@ async function endsOnTheDisk(
     [0, 0],
     'a write of a scan under way is not forced',
   )
+  assert.deepEqual(files.map(disk.bytesOf), [null, null])
+  const whole = files.map(file => readFileSync(file))
   const seen: unknown[] = []
   const look = () => {
-    if (storage.run(runId).status === wanted.status) seen.push(disk.row(ENDED, runId))
+    if (storage.run(runId).status !== wanted.status) return
+    seen.push(disk.row(ENDED, runId))
+    assert.deepEqual(files.map(disk.bytesOf), whole, 'its stored answers are on the disk too')
   }
   t.after(storage.onRunEvent(runId, look))
   const ended = end()
@@ -558,6 +628,187 @@ for (const [how, { phase, status, reports, end }] of Object.entries(ENDS))
     })
     await endsOnTheDisk(t, store, 'run-a', () => end(store), { status, reports })
   })
+
+test('the end of a scan waits only for the answers of its last moment, and says what the disk refused before', async t => {
+  const { store } = realRunStore(fn => t.after(fn), { runs: ['run-a', 'run-b'] })
+  const disk = diskOf(t, store)
+  const early = answer(store, 'run-a').files
+  const waits = disk.waits()
+  const forcing = store.forceBlobs('run-a')
+  const late = answer(store, 'run-a').files
+  await forcing
+  assert.equal(disk.waits(), waits, 'nothing so far held the event loop')
+  assert.ok(early.every(file => disk.bytesOf(file)?.length))
+  assert.ok(!late.some(file => disk.bytesOf(file)?.length))
+  store.setStatus(store.run('run-a'), 'failed')
+  assert.ok(late.every(file => disk.bytesOf(file)?.length))
+  assert.equal(store.forceBlobs('run-a'), null)
+
+  answer(store, 'run-b')
+  disk.refuse()
+  await store.forceBlobs('run-b')
+  disk.refuse(false)
+  assert.throws(() => store.setStatus(store.run('run-b'), 'failed'), { code: 'EIO' })
+  assert.equal(store.run('run-b').status, 'failed')
+})
+
+test('a scan that is stopped after a restart has the answers of the server before on the disk', t => {
+  const dir = dataDir(t)
+  const disk = diskOf(t, { directory: dir })
+  let storage = new Store(dir)
+  t.after(() => storage.close())
+  const runId = someRun(storage)
+  const { files } = answer(storage, runId)
+  storage.close()
+  storage = new Store(dir)
+  assert.deepEqual(files.map(disk.bytesOf), [null, null])
+  storage.command({ action: 'stop', runId, requestId: crypto.randomUUID() })
+  assert.deepEqual(
+    files.map(disk.bytesOf),
+    files.map(file => readFileSync(file)),
+  )
+})
+
+/** What each reader of stored answers says of one exchange. */
+function readersOf(storage: Store, runId: string, { row, files }: ReturnType<typeof answer>) {
+  const said = (read: () => unknown) => {
+    try {
+      return read()
+    } catch (error) {
+      return error instanceof RunFsError ? error.code : String(error)
+    }
+  }
+  const events: unknown[] = []
+  const catalog = new WireTemplateCatalog()
+  const world: WorldStateStore = {
+    searchExchanges: (...args) => storage.searchExchanges(...args),
+    readBlobBytes: (...args) => storage.readBlobBytes(...args),
+    event: (_run, kind, _message, detail) => {
+      events.push([kind, detail])
+      return storage.event(runId, kind, '', detail)
+    },
+  }
+  hydrateWireCatalogFromStoredExchanges(catalog, world, runId, [APP], [])
+  const rows: string[] = []
+  for (const _ of streamRunWireSummaries(storage, runId, event => rows.push(event))) continue
+  const folder = resolveRunFsDir(storage.directory, 'artifacts', runId)
+  const load = loadRequests(storage, runId, [row.id], new Set())
+  return {
+    bytes: [row.bodyArtifactId, row.reqBodyArtifactId].map(id =>
+      said(() => storage.readBlob(id!, runId)),
+    ),
+    dashboard: storage.getExchange(runId, row.id).sealedBody,
+    dashboardFiles: files.map(file =>
+      said(
+        () =>
+          readRunFileSlice(folder, relative(folder.path, file), { secrets: [], zdr: false }).text,
+      ),
+    ),
+    export: load,
+    report: exchangeOperationId(storage, runId, row),
+    replay: hydrateWireFact(storage, runId, row.id),
+    review: rows,
+    scan: events,
+  }
+}
+
+test('no reader takes an empty, cut-off or changed answer for one, and the same answer again makes it whole', async t => {
+  const { store } = realRunStore(fn => t.after(fn), { runs: ['run-a'] })
+  const text = 'the same answer, long enough to be cut off'
+  const stored = answer(store, 'run-a', text)
+  const whole = readersOf(store, 'run-a', stored)
+  assert.equal(whole.dashboard.kind, 'complete')
+  assert.equal(whole.export.kind, 'loaded')
+  assert.equal(whole.report.kind, 'decoded')
+  const again = () => answer(store, 'run-a', text)
+  assert.deepEqual(
+    (await callsOf(t, again)).filter(call => call.startsWith('force')),
+    [],
+    'an answer that is there is not forced',
+  )
+  store.client.prepare('DELETE FROM broker_exchanges WHERE id <> ?').run(stored.row.id)
+
+  for (const file of stored.files) rmSync(file)
+  const missing = readersOf(store, 'run-a', stored)
+  assert.deepEqual(missing.bytes, Array(2).fill('BlobMissingError: Artifact not found.'))
+  assert.deepEqual(missing.dashboard, {
+    ...{ kind: 'truncated', reason: 'blob_unreadable' },
+    preview: { clippedText: JSON.stringify({ text }) },
+  })
+  assert.deepEqual(missing.dashboardFiles, ['RUN_FS_NOT_FOUND', 'RUN_FS_NOT_FOUND'])
+  assert.deepEqual(missing.export, { kind: 'unreadable' })
+  assert.deepEqual(missing.report, { kind: 'request_body_unreadable' })
+  assert.equal(missing.replay, null)
+  assert.ok(missing.review.includes('request_unreadable'))
+
+  for (const [how, damage] of Object.entries(DAMAGE)) {
+    again()
+    store.client.prepare('DELETE FROM broker_exchanges WHERE id <> ?').run(stored.row.id)
+    assert.deepEqual(readersOf(store, 'run-a', stored), whole, `whole again before: ${how}`)
+    for (const file of stored.files) damage(file)
+    assert.deepEqual(readersOf(store, 'run-a', stored), missing, how)
+  }
+  again()
+  for (const file of stored.files)
+    assert.deepEqual(readdirSync(dirname(file)), [basename(file)], 'nothing is left beside it')
+})
+
+/** A run of a store that no test seeded, so it is there after a restart too. */
+function someRun(storage: Store): string {
+  const { id: projectId } = storage.createProject({
+    ...{ requestId: crypto.randomUUID(), name: 'App A', seeds: [APP], environment: 'public' },
+  })
+  return storage.createRun({
+    ...{ requestId: crypto.randomUUID(), projectId, goal: 'Look for broken access rules.' },
+  } as Parameters<Store['createRun']>[0]).id
+}
+
+test('a scan that goes on after a power cut first says which answers are lost and which findings rest on them', async t => {
+  const dir = dataDir(t)
+  const storage = openStore(t, dir)
+  const runId = someRun(storage)
+  const kept = answer(storage, runId)
+  const cut = [answer(storage, runId), answer(storage, runId)]
+  const found = (exchangeIds: string[]): string => {
+    const id = crypto.randomUUID()
+    const finding = {
+      ...{ id, origin: APP, title: `Read ${id}`, severity: 'high', status: 'static_verified' },
+      ...{ category: 'broken-access-control', cwe: 'CWE-639', reason: 'r', remediation: 'm' },
+      ...{ evidenceIds: [], exchangeIds, scopeRevision: 0, verificationTier: 'static_verified' },
+      ...{ endpoint: `/${id}`, method: 'GET', fingerprintHash: id },
+    } as unknown as Finding
+    storage.upsertChainFinding(storage.run(runId), APP, finding, '', [APP])
+    return id
+  }
+  found([kept.row.id])
+  const resting = found([kept.row.id, cut[1]!.row.id])
+  const execution = new Execution(storage, { deterministicOnly: true })
+  t.after(() => execution.stop())
+  const told = () =>
+    storage.eventsOfKinds(runId, [STORED_ANSWERS_LOST_EVENT]).map(({ detail }) => detail)
+  await recordLostAnswers(storage.session, runId)
+  assert.deepEqual(told(), [], 'nothing is lost')
+
+  truncateSync(cut[0]!.files[0]!, 0)
+  truncateSync(cut[1]!.files[1]!, 5)
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
+  const cursor = storage.eventsAfter(runId, 0).at(-1)?.id ?? 0
+  execution.startThreatModel(storage.run(runId), [])
+  while (execution.threatModeling.has(runId)) await new Promise(resolve => setImmediate(resolve))
+  const lost = { answers: 2, requests: 2, findingIds: [resting] }
+  assert.deepEqual(told(), [lost])
+  const [first] = storage.eventsAfter(runId, cursor)
+  assert.equal(first?.kind, STORED_ANSWERS_LOST_EVENT, 'it is known before the work goes on')
+  const report = storage.db.select().from(reports).all().at(-1)!
+  assert.deepEqual(
+    report.body.gaps.filter(gap => gap.includes('stored answers')),
+    [
+      'When this scan went on, 2 stored answers were gone or damaged, as after a power cut. Kovo takes them for missing in the ' +
+        '2 recorded requests that used them. 1 finding rests on them and may not be shown again in full from the record. ' +
+        `Test again before you rely on it: ${resting}.`,
+    ],
+  )
+})
 
 test('only a commit that asks for it forces the log, and a disk that refuses is said after everybody heard of the commit', t => {
   const { store } = realRunStore(fn => t.after(fn), { runs: ['run-a'] })

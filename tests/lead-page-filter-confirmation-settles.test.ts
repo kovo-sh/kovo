@@ -83,6 +83,7 @@ function harness(t: TestContext) {
       const [method, path] = split(op)
       const exchange = {
         ...{ exchangeId: `x${++seq}`, persona: 'mia', method, path, status: 403 },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${seq}`, foreignCanaryHits: [] },
       }
       adapter.foldExplore({

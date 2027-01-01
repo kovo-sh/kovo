@@ -163,7 +163,7 @@ describe('1. finish wording and the open-work counts', () => {
     }
   })
 
-  it('counts every open kind once, repeats no unchanged count, and never holds finish_scan', async t => {
+  it('counts every open kind once, repeats the open work alone while unchanged, and never holds finish_scan', async t => {
     const s = run(t)
     s.adapter.seedDeclaredRoutes([{ method: 'DELETE', pathTemplate: '/orders/{id}' }])
     s.adapter.seedDeclaredGraphql([
@@ -187,8 +187,8 @@ describe('1. finish wording and the open-work counts', () => {
       'unproved_3xx_ops=1 unproved_input_execution=2 unproved_header_contract=3 ' +
       'untried_input_execution_writes=1 untried_header_contract_writes=1 unplaced_graphql_ops=1 open_leads=1)'
     for (const segment of ['unsent_mutating_ops=1 (sibling_2xx=0)', work])
-      assert.ok(first.text.includes(` ${segment}`), first.text)
-    assert.doesNotMatch(again.text, /open_work|unsent_mutating_ops|verbs_sent/, 'nothing changed')
+      for (const { text } of [first, again]) assert.ok(text.includes(` ${segment}`), text)
+    assert.doesNotMatch(again.text, /verbs_sent/, 'nothing changed')
     s.send('PUT /orders', 200)
     const { text } = renderRootFooterDelta(s.root.footerSegments(), again.state)
     assert.match(text, / open_work\(untried_2xx_writes=2 /, 'a changed count is stated again')

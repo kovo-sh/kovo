@@ -570,6 +570,7 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
 
 // --- Child entries ------------------------------------------------------------------------------------------------
 
+type Stdout = { write(text: string): unknown }
 const sayOnStderr: Say = line => void process.stderr.write(`${line}\n`)
 
 async function reviewChildMain(inputFile: string, outputFile: string): Promise<void> {
@@ -587,7 +588,7 @@ async function reviewChildMain(inputFile: string, outputFile: string): Promise<v
   writeFileSync(outputFile, JSON.stringify({ review, state }))
 }
 
-async function fuzzChildMain(input: string): Promise<void> {
+async function fuzzChildMain(input: string, stdout: Stdout): Promise<void> {
   const { job, repoRoot, head } = JSON.parse(input) as {
     job: CleanTwinPrecheckJob
     repoRoot: string
@@ -609,20 +610,21 @@ async function fuzzChildMain(input: string): Promise<void> {
     'kind' in verdict
       ? verdict
       : { kind: 'failed', detail: formatWorktreeAddFailure(verdict), rejection: null }
-  process.stdout.write(JSON.stringify(answer))
+  stdout.write(JSON.stringify(answer))
+}
+
+/** The child entries by flag; a fault rejects. A review talks to its dispatcher on this process's stdin and `EVENT_FD`. */
+export function main(argv: readonly string[], { stdout }: { stdout: Stdout }): Promise<void> {
+  const [flag, a = '', b = ''] = argv
+  if (flag === REVIEW_CHILD_FLAG) return reviewChildMain(a, b)
+  if (flag === FUZZ_CHILD_FLAG) return fuzzChildMain(a, stdout)
+  return Promise.reject(new Error(`unknown entry ${flag}`))
 }
 
 const entry = process.argv[1]
 if (entry && existsSync(entry) && realpathSync(entry) === realpathSync(SELF)) {
-  const [flag, a = '', b = ''] = process.argv.slice(2)
-  const main =
-    flag === REVIEW_CHILD_FLAG
-      ? () => reviewChildMain(a, b)
-      : flag === FUZZ_CHILD_FLAG
-        ? () => fuzzChildMain(a)
-        : () => Promise.reject(new Error(`unknown entry ${flag}`))
   // Never a top-level await: the modules these entries load import this one back.
-  main().catch((err: Error) => {
+  main(process.argv.slice(2), process).catch((err: Error) => {
     process.stderr.write(`${err.stack ?? err.message}\n`)
     process.exitCode = 1
   })

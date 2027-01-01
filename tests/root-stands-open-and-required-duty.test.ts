@@ -92,7 +92,10 @@ describe('the footer delta of an unchanged turn', () => {
     r.turn()
     for (let i = 0; i < 3; i++) {
       const text = r.turn()
-      assert.match(text, / active_children=0 open_leads=1 \(.*\) idle_worker_slots=4$/)
+      assert.match(
+        text,
+        / active_children=0 open_leads=1 \([^)]*\) idle_worker_slots=4 open_work\(open_leads=1\)$/,
+      )
       assert.doesNotMatch(text, /active_auditors|active_provers|max_children/)
     }
 
@@ -103,18 +106,23 @@ describe('the footer delta of an unchanged turn', () => {
     for (let i = 0; i < 3; i++)
       assert.match(
         r.turn(),
-        / active_children=3 open_leads=1 \(.*\) idle_worker_slots=1 active_auditors=2 active_provers=1$/,
+        / active_children=3 open_leads=1 \([^)]*\) idle_worker_slots=1 active_auditors=2 active_provers=1 open_work\(open_leads=1\)$/,
       )
 
     r.running.clear()
     assert.match(r.turn(), / active_children=0 .* active_auditors=none active_provers=none$/)
-    assert.match(r.turn(), / active_children=0 open_leads=1 \(.*\) idle_worker_slots=4$/)
+    assert.match(
+      r.turn(),
+      / active_children=0 open_leads=1 \([^)]*\) idle_worker_slots=4 open_work\(open_leads=1\)$/,
+    )
   })
 
   it('is what the legend says a later line carries', () => {
-    assert.match(
-      renderRootProgressLegend(),
-      /later ones only left, worker and open lead counts, route_coverage and changed facts/,
+    assert.ok(
+      renderRootProgressLegend().includes(
+        'later ones only left, worker and open lead counts, open_work, unsent_mutating_ops, ' +
+          'probed_unserved_ops, route_coverage and changed facts',
+      ),
     )
   })
 })

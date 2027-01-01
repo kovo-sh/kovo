@@ -171,8 +171,8 @@ export function evaluatePolicyStage(input: Tier3ApprovalInput): Tier3ApprovalEva
   // 3. Auto-Review policy (Default — 2-Stage Hybrid Gate)
 
   // 3a. Authorized local-lab auto-approval — ONLY for environment === 'local-lab' AND a
-  //     resolved loopback / lab-internal origin. The KOVO_ALLOW_LOCAL_LAB flag alone can
-  //     never relax approvals for public or unspecified environments, and an external hostname
+  //     resolved loopback / lab-internal origin. Nothing relaxes approvals
+  //     for public or unspecified environments, and an external hostname
   //     mislabeled as local-lab falls through to the public hard-escalation rules below.
   //     Hard broker invariants (destructive denylist, webshell filter, private-IP/metadata SSRF
   //     guards, RPS/budget caps) stay fully enforced; this gate only replaces the human approval.

@@ -15,6 +15,20 @@ import { macPaths } from '../../packages/cli/src/runtime/macos-host.mjs'
 import { clearMachineOff } from '../../packages/cli/src/runtime/own-machine.mjs'
 import { dockerOf } from './lab-docker.mjs'
 
+/** What a boot writes down of a lab. @param {string} home @param {string} repo */
+export function recordLab(home, repo) {
+  const project = labProjectName(repo)
+  rememberLabFolder(home, project, repo)
+  writeLabRecord(home, project, {
+    ...{ projectId: '00000000-0000-4000-8000-0000000000ca', origin: 'http://always:3000' },
+    ...{ hostPorts: [], database: { kind: 'none' } },
+    restore: {
+      ...{ args: ['-p', project], override: '{"services":{}}', service: 'always' },
+      ...{ network: 'n', alias: 'a', root: repo, composeFile: LAB_COMPOSE_FILE },
+    },
+  })
+}
+
 /** @param {import('node:test').TestContext} t @param {(t: import('node:test').TestContext) => any} make */
 export async function labComputer(t, make) {
   const pc = make(t)
@@ -74,22 +88,8 @@ export async function labComputer(t, make) {
     projects.add(project)
     mkdirSync(join(repo, '.kovo'), { recursive: true })
     writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services:\n  always:\n    image: web:1\n')
-    rememberLabFolder(pc.home, project, repo)
     labs.up(project)
-    writeLabRecord(pc.home, project, {
-      ...{ projectId: '00000000-0000-4000-8000-0000000000ca', origin: 'http://always:3000' },
-      ...{ hostPorts: [], database: { kind: 'none' } },
-      restore: {
-        ...{
-          args: ['-p', project],
-          override: '{"services":{}}',
-          service: 'always',
-          network: 'n',
-          alias: 'a',
-        },
-        ...{ root: repo, composeFile: LAB_COMPOSE_FILE },
-      },
-    })
+    recordLab(pc.home, repo)
     return project
   }
   lab(desk)
