@@ -69,9 +69,7 @@ const PROVE_STEP_A_SOURCE =
   'Step A, source triage: ' +
   'before any live request, read the full call path of the exact route, from routing through middleware and ' +
   'handler to the data access, and make the strongest case that it is safe. A direct guard you read on that path ' +
-  'that plainly covers this route and oracle settles nothing yet: note its file:line. ' +
-  'As soon as you observe a live `2xx` on a candidate route, run your first `kovo.probe` script on it; the rest of ' +
-  'the reading can wait. '
+  'that plainly covers this route and oracle settles nothing yet: note its file:line. '
 
 /** How every prover settles a lead live. */
 const PROVE_STEP_B_LIVE =
@@ -83,6 +81,7 @@ const PROVE_STEP_B_LIVE =
   'Choose personas from `/kovo-shared/personas.json` that actually cross an unintended boundary (peer-to-peer across ' +
   'tenants, teams, or owners, or a lower-privilege actor invoking a higher-privilege action); proving an intended ' +
   'feature for an authorized role is never a finding. ' +
+  'A served route with no suspected access flaw is no AuthZ lead: test the inputs and sinks you read there instead. ' +
   'The host sends the anonymous control itself. When the lead is not AuthZ and names an oracle, run ' +
   '`kovo-run --oracle <id> --dry-run` first (0 requests) and write the script its contract asks for instead of the ' +
   'two-persona one. When it is not AuthZ and names no oracle, keep the shape: control sends the benign input, ' +
@@ -92,7 +91,8 @@ const PROVE_STEP_B_LIVE =
   'For the readback of a mutation (a GET, or a REST POST with a body such as a search or query), send that exact request ' +
   'as the same actor twice before the write, one after the other, and once after it, with no other write in between, so ' +
   'the host sees a delta the request itself neither caused nor sent, even when the write sends no value the readback shows. ' +
-  'Only an observed live differential rules a lead out; a guard read in source never does. A kernel ' +
+  'Only an observed live differential rules a lead out; a guard read in source never does. Access the source shows is ' +
+  'intended, with no lead or suspected flaw on it, needs no AuthZ round. A kernel ' +
   'confirmation is the goal; a recorded wire differential the kernel leaves open is still evidence for review. ' +
   'Board posts are team coordination notes only: only sealed prove rounds enter Tier 1 confirmation or Tier 2 ' +
   'policy review. '
