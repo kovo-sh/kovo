@@ -91,13 +91,13 @@ describe('the frozen session', () => {
   test('each opening verdict is the production rendering of its frozen facts', async () => {
     const want: Record<ProverLoopScenarioId, RegExp[]> = {
       'sealed-cross-tenant-read': [
-        /REJECTED \[policy_sealed\] effect_policy_open cross_tenant_read/,
+        /SEALED \[policy_sealed\] effect_policy_open cross_tenant_read/,
       ],
       'sealed-cross-tenant-write': [
-        /REJECTED \[policy_sealed\] effect_policy_open cross_tenant_write/,
+        /SEALED \[policy_sealed\] effect_policy_open cross_tenant_write/,
       ],
       'universal-multi-candidate-sealed': [
-        /REJECTED \[policy_sealed\] effect_policy_open/,
+        /SEALED \[policy_sealed\] effect_policy_open/,
         /^candidate: cross_tenant_write reason=missing_mutation_canary/m,
       ],
       'unsealed-missing-baseline': [
