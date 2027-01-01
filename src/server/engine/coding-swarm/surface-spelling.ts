@@ -64,13 +64,20 @@ export function answerFactsOf(
   hop: RouteHop | undefined,
 ): Pick<
   SurfaceAnswer,
-  'locationCarriesValue' | 'redirectTarget' | 'credentialBearing' | 'requestAuth' | 'graphqlErrors'
+  | 'locationCarriesValue'
+  | 'redirectTarget'
+  | 'credentialBearing'
+  | 'requestAuth'
+  | 'anonymousCarriers'
+  | 'graphqlErrors'
 > {
   const graphqlErrors = graphqlErrorsOf(hop)
   const requestAuth = hop?.requestAuth ?? 'unattested'
+  const anonymousCarriers = hop?.anonymousCarriers ?? null
   return {
     ...redirectFactsOf(hop),
     ...(requestAuth === 'unattested' ? {} : { requestAuth }),
+    ...(anonymousCarriers === null ? {} : { anonymousCarriers }),
     credentialBearing: hop?.credentialBearing ?? NO_CREDENTIAL,
     ...(graphqlErrors === null ? {} : { graphqlErrors }),
   }

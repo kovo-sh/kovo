@@ -28,6 +28,7 @@ import {
   type ScopedOperationKey,
 } from './operation-identity.ts'
 import {
+  carrierNamesOf,
   surfaceOutcomeOf,
   type CredentialBearing,
   type DeclaredParamSlot,
@@ -144,6 +145,7 @@ const answerSlot = (a: SurfaceAnswer, slotOf: (u: SightingUniverse) => string): 
     slotOf(a.universe),
     a.persona,
     a.requestAuth ?? 'unattested',
+    a.anonymousCarriers === undefined ? null : carrierNamesOf(a.anonymousCarriers),
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,

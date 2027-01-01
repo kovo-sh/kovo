@@ -116,7 +116,7 @@ export type RootOpenWorkKey =
 const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
   unproved_served_claims:
     'writes the app carried out, reads it served and redirects that set a cookie, one row per operation and ' +
-    'served-id parameters sent (its open claim classes); untested=anonymous: never asked signed out; ' +
+    'served-id parameters sent (its open claim classes); untested=anonymous: no keyless request yet; ' +
     'servedOwners=(<served>,<owner>): whose canary the answer showed; siblingWrites: open writes there',
   traced_sinks:
     '<write>(<persona>)-><read>(<persona>): a marker the write stored, shown by the read; raw, no verdict',
