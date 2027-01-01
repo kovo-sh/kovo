@@ -90,9 +90,13 @@ async function commandRun({ store, execution }: ActionContext, data: z.output<ty
     await assertScanWorkerLimits()
   }
   const asksModel = data.action === 'message' || data.action === 'inject_hint'
-  const result = db.command(data, !asksModel || modelReady(db))
+  const command = () => db.command(data, !asksModel || modelReady(db))
+  // First no more requests, then the disk: a stop holds before the stored answers are forced.
+  const isStop = data.action === 'stop'
+  const result = isStop ? db.lostAnswers.endBeforeForcing(data.runId, command) : command()
   const exec = execution()
   exec.wake()
+  if (isStop) await db.lostAnswers.settleEnd(data.runId)
   if (startsRequests(data)) await requireOwnAddresses(exec, data.runId, new AbortController().signal)
   return result
 }

@@ -261,8 +261,9 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
         { id, status: statusOf(from) },
         statusOf(to),
       )
-      // Once anybody can read that the run is over, a power cut must not take back the end, its report or what was found before.
-      if (isTerminalRunStatus(statusOf(to))) this.session.dbContext.forceAtCommit()
+      // Once anybody can read that the run is over, a power cut must not take back the end, its report, what was found before or
+      // the stored answers that it rests on.
+      if (isTerminalRunStatus(statusOf(to))) this.session.forceBlobsAtCommit(id)
     },
   })
 

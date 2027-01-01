@@ -24,6 +24,7 @@ import { runCli } from '../packages/cli/src/cli.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { labsToBringBack, yesTo } from '../packages/cli/src/lab-folders.mjs'
+import { isStartedByUp, planOf } from '../packages/cli/src/lab-now.mjs'
 import { stopRunningLabs } from '../packages/cli/src/lab-stop.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { jobDeps, startStoppedLabs } from '../packages/cli/src/setup-jobs.mjs'
@@ -973,7 +974,9 @@ for (const policy of ['always', 'unless-stopped'])
     isReady(await lab.boot())
     lab.policy(policy)
     const down = await stopRunningLabs(clock, pc.engine, pc.home, true)
-    assert.deepEqual(down.labs, [{ name: lab.repo, stop: { kind: 'stopped' }, returns: true }])
+    const { repo } = lab
+    assert.deepEqual(down.labs, [{ name: repo, repo, stop: { kind: 'stopped' } }])
+    assert.ok(isStartedByUp(planOf({ now: Date.now, platform: 'linux' }, pc.home, repo)))
     isHeld(lab)
     assert.deepEqual(labsToBringBack(pc.home), [{ project: lab.project, repo: lab.repo }])
     // The start looks at the folder first: with another one there, the lab stays as it is.

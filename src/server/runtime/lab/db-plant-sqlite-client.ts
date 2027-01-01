@@ -12,7 +12,9 @@
  *      a probe, a read and a session mount them `:ro`, so an `S_0` freeze never takes Kovo's own reader for a writer.
  *
  * Rungs 2-4 never splice anything into code: the file, the access mode and the SQL text ride as positional arguments
- * of a fixed script (the same argv channel and byte ceiling as the CLI's SQL positional), with no shell anywhere. Every rung keeps the CLI's semantics: a `read` opens the file read-only
+ * of a fixed script (the same argv channel and byte ceiling as the CLI's SQL positional), with no shell anywhere. Rung 3
+ * also gets them as `--env` values and reads those first: an image may link `node` to Bun, whose `-e` drops every
+ * argument after `--`. Every rung keeps the CLI's semantics: a `read` opens the file read-only
  * and refuses an absent file (never creates one); a `write` runs every statement fail-stop (`-bail`), and stdout is
  * the CLI's list mode (one line per row, cells joined by `|`, NULL as the empty string; rungs 2-4 print a BLOB as
  * lowercase hex, as the driver's `asText` does).
@@ -162,7 +164,10 @@ const NODE_CELL =
 const NODE_SCRIPT = [
   "const fs = require('node:fs')",
   "const { DatabaseSync } = require('node:sqlite')",
-  'const [f, a, q] = process.argv.slice(1)',
+  'const { env, argv } = process',
+  'const f = env.KOVO_SQLITE_FILE || argv[1]',
+  'const a = env.KOVO_SQLITE_ACCESS || argv[2]',
+  'const q = env.KOVO_SQLITE_SQL || argv[3]',
   "const w = a === 'write'",
   "if (!fs.statSync(f).isFile()) throw new Error('not a regular file: ' + f)",
   NODE_CELL,
@@ -177,7 +182,8 @@ const NODE_SCRIPT = [
 const NODE_SESSION_SCRIPT = [
   "const fs = require('node:fs')",
   "const { DatabaseSync } = require('node:sqlite')",
-  'const [f] = process.argv.slice(1)',
+  'const { env, argv } = process',
+  'const f = env.KOVO_SQLITE_FILE || argv[1]',
   "if (!fs.statSync(f).isFile()) throw new Error('not a regular file: ' + f)",
   NODE_CELL,
   'const db = new DatabaseSync(f, { readOnly: true })',
@@ -191,6 +197,13 @@ const NODE_SESSION_SCRIPT = [
   "    process.stdout.write(rows.join('') + end + '\\n')",
   '  }',
   '})',
+].join('\n')
+
+/** Rung 3's probe: the module loads, and a value given by `--env` arrives (the scripts above take theirs that way). */
+const NODE_PROBE_SCRIPT = [
+  "require('node:sqlite')",
+  'const { env } = process',
+  "if (env.KOVO_SQLITE_PROBE !== 'ok') process.exit(1)",
 ].join('\n')
 
 /** Helper probe: the file's owner `uid:gid` as the helper (sharing the app volumes) sees it. */
@@ -277,6 +290,12 @@ export function sqliteClientArgv(
         'exec',
         '--env',
         'NODE_OPTIONS=',
+        '--env',
+        `KOVO_SQLITE_FILE=${conn.file}`,
+        '--env',
+        `KOVO_SQLITE_ACCESS=${access}`,
+        '--env',
+        `KOVO_SQLITE_SQL=${sql}`,
         conn.container,
         'node',
         '--experimental-sqlite',
@@ -312,7 +331,8 @@ export function sqliteSessionArgv(conn: SqliteConnection, client: SqliteClient):
       return ['exec', '-i', conn.container, ...python(PYTHON_OPEN)]
     case 'node_sqlite':
       return [
-        ...['exec', '-i', '--env', 'NODE_OPTIONS=', conn.container],
+        ...['exec', '-i', '--env', 'NODE_OPTIONS=', '--env', `KOVO_SQLITE_FILE=${conn.file}`],
+        conn.container,
         ...['node', '--experimental-sqlite', '-e', NODE_SESSION_SCRIPT, '--', conn.file],
       ]
     case 'helper_container':
@@ -350,11 +370,13 @@ export function sqliteClientProbeArgv(
         'exec',
         '--env',
         'NODE_OPTIONS=',
+        '--env',
+        'KOVO_SQLITE_PROBE=ok',
         conn.container,
         'node',
         '--experimental-sqlite',
         '-e',
-        "require('node:sqlite')",
+        NODE_PROBE_SCRIPT,
       ]
     case 'helper_container':
       return [...helperRun(conn, probeUser, 'read'), 'python3', '-I', '-c', STAT_SCRIPT, conn.file]

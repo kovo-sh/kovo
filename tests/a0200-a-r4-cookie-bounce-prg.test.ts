@@ -72,7 +72,10 @@ function postedAs(t: TestContext, answers: Readonly<Record<string, Answer>>) {
   const exchanges = Object.entries(answers).map(([persona, answer], i) => {
     const sent = { method: 'POST', persona, exchangeId: `x${i}`, status: answer.status }
     adapter.recordHop(tappedHop({ ...sent, ...answer, url: `${APP}/orders`, round: 0 }))
-    const body = { bytes: 0, preview: '', bodyDigest: `sha256:${i}`, foreignCanaryHits: [] }
+    const body = {
+      ...{ bytes: 0, preview: '', bodyDigest: `sha256:${i}`, foreignCanaryHits: [] },
+      universe: { kind: 'canonical' as const },
+    }
     return { ...sent, path: '/orders', ...body }
   })
   return adapter.foldExplore({

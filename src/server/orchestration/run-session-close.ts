@@ -78,6 +78,7 @@ type CloseStep =
   | 'settle_post_loop_review'
   | 'session_closed_event'
   | 'close_unsettled_run'
+  | 'force_stored_answers'
 
 /**
  * Structured failure class of a close step: a SQLite lock (`SQLITE_BUSY` / `SQLITE_LOCKED`) on the run store, or any
@@ -427,8 +428,8 @@ export function openCloseTimeline(
  * The evidence is read in slices (`sliced-steps.ts`), so the event loop turns while a long run closes; whether the session
  * still stands to the run is asked after it. How many slices that takes is the host's clock, so the end of the forks, which
  * run beside it, is recorded at a place of its own (`PostLoopReviewRecorder.recordBeside`).
- * Returns `null` when nothing was reviewable and the close finished synchronously (the forks' teardown still settles in
- * the session's `dispose`), else the promise `dispose` awaits before it drains the run scope. `startReview` is the
+ * Returns `null` when nothing was reviewable, no stored file waited for the disk, and the close finished synchronously (the
+ * forks' teardown still settles in the session's `dispose`), else the promise `dispose` awaits before it drains the run scope. `startReview` is the
  * session's Phase 2 starter (the streaming coordinator's `drainAndFinalize` in production).
  */
 export function closeRunSession(
@@ -633,8 +634,15 @@ export function closeRunSession(
       )
       reviewTimeline.recordBeside()
     }
+    // A run that ends waits for its stored answers to be on the disk, here and not in the transaction that ends it.
+    const forceAnswers = (): Promise<void> | null =>
+      input.runStatus === null || input.runStatus === 'budget_paused'
+        ? null
+        : (guard('force_stored_answers', () => storage.forceBlobs(run.id)) ?? null)
     if (review === null) {
       releaseReview()
+      const forced = forceAnswers()
+      if (forced !== null) return forced.then(finalizeRun)
       finalizeRun()
       return null
     }
@@ -643,7 +651,7 @@ export function closeRunSession(
         throw err
       })
     })
-    return settled.finally(releaseReview).then(finalizeRun)
+    return settled.finally(releaseReview).then(forceAnswers).then(finalizeRun)
   }
   const standing = standingNow()
   // Without standing nothing of the evidence is read.

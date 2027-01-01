@@ -19,23 +19,27 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { FanoutPorts } from '../../scripts/lib/pre-enqueue-sharded.mts'
 import type { PreEnqueueResult } from '../../scripts/lib/pre-enqueue-check.mts'
 import { KERNEL_MANIFEST_REL } from '../../scripts/lib/kernel-lane.mts'
+import { ensureKovoTmpEnv } from '../../scripts/lib/kovo-tmpdir.mjs'
 import { formatPlanLine, PLAN_SCRIPT } from '../../scripts/lib/pre-enqueue-plan-overlap.mts'
 import { RESULT_MARKER } from '../../scripts/lib/pre-enqueue-tree-result.mts'
+import { spawnShardProcess } from '../../scripts/lib/remote-sharded-gate.mts'
 import type { SecondRunRow, SuiteCases } from '../../scripts/lib/tests-only-failures.mts'
 import { fakeTool } from './fake-tool.ts'
 import { IDLE_PROBE, probeFixture } from './pool-probe-fixture.ts'
 import { serveFromPool } from './pool-served-repo.ts'
-import { exactEnv, ownEnv, runCliInProcess } from './run-cli-in-process.ts'
+import { runCliBeside } from './run-cli-in-process.ts'
 import { spawnAsync } from './spawn-async.ts'
 
 const CLI = fileURLToPath(new URL('../../scripts/lib/pre-enqueue-sharded.mts', import.meta.url))
+const SCHEDULER = fileURLToPath(new URL('../../scripts/pool-scheduler.mjs', import.meta.url))
 export const PRIMARY = 'rig-primary'
 export const LINUX = 'rig-linux'
 export const MAC = 'rig-mac'
@@ -86,6 +90,8 @@ export interface NodeScript {
   readonly holdChecksFor?: string
   /** Printed as it is before its receipt, on stdout and on stderr. */
   readonly prints?: { readonly stdout?: string; readonly stderr?: string }
+  /** Where shards run in the test process (`shardsHere`), its own are processes all the same. */
+  readonly ownProcess?: true
 }
 /**
  * What a checks step that runs alone (`--checks-only`) answers. `lose`: no receipt; `die`: killed; `twice`: two receipts;
@@ -278,7 +284,37 @@ export type Fanned =
  * its own on PATH, so there a shim gives the answer of a shell that finds no command.
  */
 export const missingCiBusy = (): string | null =>
-  spawnSync('sh', ['-c', 'command -v ci-busy'], { env: ownEnv() }).status === 0 ? 'exit 127' : null
+  spawnSync('sh', ['-c', 'command -v ci-busy']).status === 0 ? 'exit 127' : null
+
+/**
+ * Each remote run starts node twice to end what still works in its worktree and once to collect old temporary folders,
+ * and mostly finds neither. This `node` of a rig's machines looks first: the real one starts when there is a process to
+ * end or a folder past the age it is given, when it cannot tell, and for every other program. Until a program has passed
+ * once in this test process (noted in the folder `passed`) it always starts, so that a broken one fails every run.
+ */
+const nodeOfMachines = (passed: string) => `
+case "$1 $2" in
+"-e "*'worktree cleanup: SIGKILLed'*) what=end ;;
+"-e "*'remote-tmp-gc: removed'*) what=collect ;;
+*) exec '${process.execPath}' "$@" ;;
+esac
+if [ ! -e '${passed}'/$what ]; then
+  '${process.execPath}' "$@" || exit
+  : > '${passed}'/$what
+  exit
+fi
+case $what in
+end)
+  if root=$(cd -P -- "\${4%/*}" && pwd -P); then
+    case "$(readlink /proc/[0-9]*/cwd)" in *"$root/\${4##*/}"*) ;; *) exit 0 ;; esac
+  fi ;;
+collect)
+  if old=$(find "$4/" -maxdepth 1 -name 'kovo-remote-*' -mmin "+$(($5 / 60000 - 1))"); then
+    [ -n "$old" ] || exit 0
+  fi ;;
+esac
+exec '${process.execPath}' "$@"
+`
 
 const gitIn = (cwd: string, ...args: string[]) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -290,7 +326,10 @@ const gitIn = (cwd: string, ...args: string[]) => {
 }
 /** Write `files` into the repository `local` and commit them; returns the new head. */
 const commitIn = (local: string, files: Readonly<Record<string, string>>) => {
-  for (const [rel, text] of Object.entries(files)) writeFileSync(join(local, rel), text)
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(local, rel)), { recursive: true })
+    writeFileSync(join(local, rel), text)
+  }
   gitIn(local, 'add', '-A')
   gitIn(local, 'commit', '-qm', 'work')
   return gitIn(local, 'rev-parse', 'HEAD')
@@ -302,11 +341,14 @@ interface Repositories {
   readonly nodes: readonly string[]
   readonly loseChecks: boolean
   readonly served: boolean
+  /** Commits on top, which the nodes do not have. */
+  readonly more: readonly Readonly<Record<string, string>>[]
 }
 interface Prepared {
   readonly dir: string
   readonly main: string
-  readonly tip: string
+  /** The commits on `main`, the newest last. */
+  readonly tips: readonly string[]
 }
 const preparedRigs = new Map<string, Prepared>()
 after(() => {
@@ -320,7 +362,7 @@ function repositories(o: Repositories): Prepared {
   if (known) return known
   const dir = mkdtempSync(join(tmpdir(), 'kovo-tests-only-repos-'))
   const local = join(dir, 'local')
-  for (const sub of ['scripts/lib', 'tests']) mkdirSync(join(local, sub), { recursive: true })
+  mkdirSync(local)
   gitIn(local, 'init', '-q', '--template=', '-b', 'main')
   // A handful of commits: no process per commit or fetch that finds nothing to tidy.
   gitIn(local, 'config', 'maintenance.auto', 'false')
@@ -342,30 +384,42 @@ function repositories(o: Repositories): Prepared {
   gitIn(first!, 'config', 'maintenance.auto', 'false')
   for (const other of others) cpSync(first!, other, { recursive: true })
   if (o.served) serveFromPool(local)
-  const made = { dir, main, tip }
+  const made = { dir, main, tips: [tip, ...o.more.map(files => commitIn(local, files))] }
   preparedRigs.set(key, made)
   return made
 }
 
-const SCHEDULER = fileURLToPath(new URL('../../scripts/pool-scheduler.mjs', import.meta.url))
-
-/** Starts a shard's `remote-gate` as the fan-out does, but runs the `main` of pool-scheduler.mjs here. */
-async function loadShardsHere(): ReturnType<FanoutPorts['loadSpawn']> {
+/**
+ * Starts a shard's `remote-gate` as a gate does, but runs the `main` of pool-scheduler.mjs here, unless the script of its node
+ * wants a process.
+ */
+export async function shardsHere(
+  script: Readonly<Record<string, { readonly ownProcess?: true } | undefined>>,
+): ReturnType<FanoutPorts['loadSpawn']> {
   const { main } = (await import(SCHEDULER)) as {
     main: (argv: readonly string[], io: object) => Promise<number>
   }
-  return ([node, script, ...args], logPath) => {
-    assert.deepEqual([node, script], [process.execPath, SCHEDULER])
+  return (argv, logPath) => {
+    const [node, file, ...args] = argv
+    assert.deepEqual([node, file], [process.execPath, SCHEDULER])
+    if (script[args[args.indexOf('--node-name') + 1]!]?.ownProcess)
+      return spawnShardProcess(argv, logPath)
     const fd = openSync(logPath, 'a')
-    const log = { write: (chunk: string | Uint8Array) => appendFileSync(fd, chunk) }
+    const log = (text: string) => appendFileSync(fd, text)
     const signalTarget = new EventEmitter()
-    const done = main(args, { stdout: log, stderr: log, signalTarget })
+    const run = (words: readonly string[]) =>
+      main(words, { stdout: process.stdout, stderr: process.stderr, signalTarget })
+    const at = { script: SCHEDULER, env: ensureKovoTmpEnv(process.env), cwd: process.cwd() }
+    const done = runCliBeside(run, args, { ...at, stdout: log, stderr: log })
     return {
-      done: done.finally(() => closeSync(fd)),
+      done: done.then(r => r.status).finally(() => closeSync(fd)),
       cancel: () => void signalTarget.emit('SIGTERM'),
     }
   }
 }
+
+/** The last fan-out here. Its blocking git calls could hold up the ssh timer of one beside it. */
+let lastHere: Promise<unknown> = Promise.resolve()
 
 /** `probes`: node -> probe line (null: offline). Unnamed nodes are idle. */
 export function fanoutRig(
@@ -383,11 +437,15 @@ export function fanoutRig(
     readonly served?: true
     /** Keep every ssh / scp call, with its environment, for `calls`. */
     readonly keepsCalls?: true
+    /** Its machines start no clean-up program that has nothing to do (`nodeOfMachines`). */
+    readonly quickCleanUp?: true
+    /** Commits on top of the plan's files, which no node has. */
+    readonly more?: readonly Readonly<Record<string, string>>[]
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-tests-only-'))
-  // A cancelled run's stand-in may still write its last file.
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
+  // A cancelled run's stand-in may still write its last file. Not `rmSync`: it would block the runs of other cases.
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
   const local = join(dir, 'local')
   const runsLog = join(dir, 'runs.jsonl')
   const scriptPath = join(dir, 'script.json')
@@ -398,9 +456,10 @@ export function fanoutRig(
     nodes: entries.map(n => n.name),
     loseChecks: o.loseChecks === true,
     served: o.served === true,
+    more: o.more ?? [],
   })
-  const { main } = made
-  let { tip } = made
+  const { main, tips } = made
+  let tip = tips.at(-1)!
   cpSync(made.dir, dir, { recursive: true })
   mkdirSync(join(dir, 'tmp'))
   const nodes = entries.map(entry => {
@@ -416,6 +475,10 @@ export function fanoutRig(
     mkdirSync(join(dir, 'bin'))
     fakeTool(join(dir, 'bin/ci-busy'), ciBusy)
   }
+  if (o.quickCleanUp && process.platform === 'linux') {
+    mkdirSync(join(dir, '.local/bin'), { recursive: true })
+    fakeTool(join(dir, '.local/bin/node'), nodeOfMachines(made.dir))
+  }
   /** Every ssh / scp call, when they are kept: its arguments, then the names and values of its environment. */
   const wire = join(dir, 'wire')
   mkdirSync(wire)
@@ -425,7 +488,12 @@ export function fanoutRig(
     fakeTool(join(dir, tool), `${o.keepsCalls ? kept : ''}${past}${send}\n`)
     return join(dir, tool)
   }
-  const { NODE_TEST_CONTEXT: _c, KOVO_POOL_LEASES_OFF: _l, KOVO_POOL_NODE: _n, ...base } = ownEnv()
+  const {
+    NODE_TEST_CONTEXT: _c,
+    KOVO_POOL_LEASES_OFF: _l,
+    KOVO_POOL_NODE: _n,
+    ...base
+  } = process.env
   const env: NodeJS.ProcessEnv = {
     ...base,
     HOME: dir,
@@ -475,10 +543,13 @@ export function fanoutRig(
   const fanoutHere = async (script: Script) => {
     const { main } = await import('../../scripts/lib/pre-enqueue-sharded.mts')
     return run(script, input => {
-      const signalTarget = new EventEmitter()
-      const ports = { readStdin: () => input, signalTarget, loadSpawn: loadShardsHere }
-      const here = { cwd: local, env: exactEnv(env), script: CLI }
-      return runCliInProcess(argv => main(argv, ports), ['pre-enqueue-fanout'], here)
+      const loadSpawn = () => shardsHere(script)
+      const ports = { readStdin: () => input, signalTarget: new EventEmitter(), loadSpawn }
+      const at = { cwd: local, env, script: CLI }
+      const start = () => runCliBeside(argv => main(argv, ports), ['pre-enqueue-fanout'], at)
+      const ended = lastHere.then(start)
+      lastHere = ended.catch(() => undefined)
+      return ended
     })
   }
   const record = (): SecondRunRow[] => {
@@ -507,6 +578,7 @@ export function fanoutRig(
     git: (...args: string[]) => gitIn(local, ...args),
     local,
     main,
+    tips,
     runsLog,
     scriptPath,
     fanout,

@@ -13,6 +13,8 @@ export function verdictRecorder(o: {
   readonly origin: string
   readonly actor: string
   readonly n: number
+  /** The headers each probe was recorded with (default: none recorded). */
+  readonly requestHeaders?: Readonly<Record<string, string>>
 }) {
   const ledger = new RunSurfaceLedger()
   const counters: Record<string, number> = {}
@@ -22,6 +24,7 @@ export function verdictRecorder(o: {
     factLog.recordExchange({
       ...{ exchangeId: `ex-${i}`, origin: o.origin, method: 'GET', pathAndQuery: pathOf(i) },
       ...{ status: 200, actor: o.actor },
+      ...(o.requestHeaders === undefined ? {} : { requestHeaders: o.requestHeaders }),
     })
   const bump = (name: string): void => void (counters[name] = (counters[name] ?? 0) + 1)
   /** The probe facts the prove host attaches to a verdict on `ex-<i>`. */

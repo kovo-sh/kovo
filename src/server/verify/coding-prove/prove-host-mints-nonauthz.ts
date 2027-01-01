@@ -4,18 +4,20 @@
  * password canaries, on a round-keyed ledger disposed at round close. `prove-host-mints.ts` is the facade and `kovo.mint` entry point.
  */
 import { createHash, randomBytes, randomInt } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { basename, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostSecretMint } from '../../kernel/causal/effects/read-disclosure-effect.ts'
+import { RUN_FS_BUDGETS } from '../../core/budgets/run-safety-budgets-run-fs.ts'
 import { TYPED_STATE_DELTA_ENTROPY_BAR_BITS } from '../../run-safety-budgets.ts'
 import { registerWatchedRunSecret } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import {
   snapshotFsSentinelTree,
   type FsSentinelTreeEntry,
 } from '../../runtime/lab/fs-sentinel-snapshot.ts'
+import { walkInRootlessUserns } from '../../runtime/lab/fs-sentinel-userns.ts'
 import { EXCHANGE_ID_HEADER } from './prove-exchange-views.ts'
 import { evidenceFactLog, FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'
 import { handshakeActorOf } from './prove-handshake-ledger.ts'
@@ -215,12 +217,9 @@ export function plantFsSentinel(
   watchRunSecret(core, state, { secretKind: 'fs_sentinel', value: secret })
   const mountedName = site.shared ? basename(root) : null
   const snapshots: FsDropListing[] = []
-  if (mountedName === null) {
-    writeFileSync(join(root, secretName), secret, { mode: 0o444 })
-    mkdirSync(join(root, 'drop'), { mode: 0o777 })
-  } else {
-    // A lab container runs as its own uid: every bit is pinned past the host umask.
-    writeSentinelTree(root, secretName, secret)
+  // The target may run as its own uid (a lab container, a colocated service): every bit is pinned past the host umask.
+  writeSentinelTree(root, secretName, secret)
+  if (mountedName !== null) {
     const tree = { name: mountedName, secretName, secret, snapshots }
     trackPlantedSentinel(state.fork.sentinels, tree)
     core.onCounter?.('coding_prove.fs_sentinel.mounted_lab_minted')
@@ -314,21 +313,27 @@ export function snapshotFsSentinel(
       FS_SENTINEL_READ_ONLY,
     )
   }
-  // Descriptor-pinned O_NOFOLLOW walk. The 64-byte bound retains the bare nonce and a canonical blind-exec product (<= 59
-  // digits plus CRLF); a larger file (a templated or wrapped write) is scanned for the nonce, its bytes never retained.
+  // Descriptor-pinned O_NOFOLLOW walk. A file past the registered slice bound is scanned for the nonce, its bytes never
+  // retained.
   const dropDir =
     rec.mountedName === null
       ? rec.hostDropDir
       : sentinelDropDirOf(state.fork.sentinels, rec.mountedName, rec.hostDropDir)
   const tree = snapshotFsSentinelTree(dropDir, {
-    maxCanonicalExpectedBytes: rec.nonce.length,
+    maxCanonicalExpectedBytes: RUN_FS_BUDGETS.defaultSliceBytes,
     nonce: rec.nonce,
+    inUserns: walkInRootlessUserns,
   })
   if (tree.kind === 'inconclusive') {
     const why = `kovo.mint("fsSnapshot"): drop tree inconclusive (${tree.reason}); no snapshot recorded`
     throw new ProveSandboxApiMisuseError(why, FS_SENTINEL_USAGE, 'fs_sentinel_unavailable')
   }
-  const entries = [...tree.entries]
+  // The host lists one dir many times a round: an entry that did not change shares the bytes already retained for it.
+  const held = new Map(rec.snapshots.at(-1)?.entries.map(e => [e.name, e]))
+  const entries = tree.entries.map(e => {
+    const prior = held.get(e.name)
+    return prior?.content.kind === 'whole' && prior.contentSha256 === e.contentSha256 ? prior : e
+  })
   const snap: FsDropListing = { seq: ++state.seq, atMs: tree.atMs, entries }
   if (rec.snapshots.length === 0) {
     const handle = mintHandle('')

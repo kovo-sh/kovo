@@ -163,6 +163,7 @@ const check = async (
       requirementBasis: 'executable_production_code',
       kind: 'conviction',
       effectDataClass: 'metadata',
+      readImpact: 'settled_by_wire',
       citedSpans,
     },
     new AbortController().signal,

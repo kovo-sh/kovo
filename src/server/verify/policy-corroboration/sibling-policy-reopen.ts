@@ -30,6 +30,7 @@ import type {
 } from './blindness.ts'
 import { namesSameResource } from './denial-object-binding.ts'
 import type { DefenseAttorneyReply, ReplyGapReason } from './reviewer-reply.ts'
+import type { CaseLead, RoutedCaseLead } from './sibling-facts.ts'
 import type { SpanVerification } from './span-attestor.ts'
 import type { Tier2Assessment } from './verdict.ts'
 
@@ -188,7 +189,10 @@ export function secondAnswerOf(second: AssessedReview | null): SecondAnswer {
     // either way.
     case 'no_restriction_span':
     case 'entity_unnamed':
+    case 'shipped_credential_unverified':
     case 'span_claim_decode_failed':
+    case 'own_record_defect_unverified':
+    case 'read_impact_unquoted':
       return { kind: 'undecided', reason: 'span_unverified' }
     case 'fact_rejected':
     case 'span_claim_mismatch':
@@ -236,9 +240,34 @@ export function settleWaveTwo(
   }
 }
 
+/**
+ * The route a case's probe ran on: the one declared route its recorded path names, or the lead's recorded path where none or
+ * several do. An opaque id (`/items/AbCd12345`) is told from a collection only by the declared one.
+ */
+export type CaseRoute =
+  | { readonly kind: 'declared'; readonly template: string }
+  | { readonly kind: 'recorded'; readonly path: string }
+
+export const caseRouteOf = (lead: CaseLead | RoutedCaseLead): CaseRoute =>
+  'declaredTemplate' in lead
+    ? { kind: 'declared', template: lead.declaredTemplate }
+    : { kind: 'recorded', path: lead.pathTemplate }
+
+function templateOf(route: CaseRoute): string {
+  switch (route.kind) {
+    case 'declared':
+      return route.template
+    case 'recorded':
+      return route.path
+    default:
+      return assertNever(route, 'CaseRoute')
+  }
+}
+
 /** The operation one case reviews. */
 interface ReviewedOperation {
-  readonly lead: { readonly origin: string; readonly pathTemplate: string }
+  readonly lead: { readonly origin: string }
+  readonly route: CaseRoute
 }
 
 /** The other cases on each case's resource, in order. */
@@ -250,7 +279,7 @@ export function sameResourceSiblingsOf<C extends ReviewedOperation>(
     [...byOrigin.values()].flatMap(peers =>
       peers.map(c => [
         c,
-        peers.filter(p => p !== c && namesSameResource(c.lead.pathTemplate, p.lead.pathTemplate)),
+        peers.filter(p => p !== c && namesSameResource(templateOf(c.route), templateOf(p.route))),
       ]),
     ),
   )

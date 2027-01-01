@@ -1,4 +1,4 @@
-import { isLocalLabAllowed, resolveSafetyConfig } from '../../core/config/index.ts'
+import { resolveSafetyConfig } from '../../core/config/index.ts'
 import {
   ContainerSupervisor,
   getSharedContainerSupervisor,
@@ -60,7 +60,11 @@ export class LabRequiresHostDockerError extends Error {
   }
 }
 
-function assertLocalLabEnvironment(environment: string): void {
+/**
+ * Gate for scanning a lab that already runs. Launches no lab containers, so it stays valid under the compose
+ * `docker-proxy` topology (`kovo scan --origin ...`).
+ */
+export function assertLocalLabAllowed(environment: string): void {
   if (environment !== 'local-lab') {
     throw new Error(
       `Local-lab app runner is forbidden on "${environment}" projects. Requires project.environment === 'local-lab'.`,
@@ -68,31 +72,15 @@ function assertLocalLabEnvironment(environment: string): void {
   }
 }
 
-function assertLocalLabOptIn(): void {
-  if (!isLocalLabAllowed()) {
-    throw new Error('Local-lab app runner requires KOVO_ALLOW_LOCAL_LAB=1.')
-  }
-}
-
-/**
- * Local-lab opt-in for scanning operator-run loopback/private origins. Launches no lab containers, so
- * it stays valid under the compose `docker-proxy` topology (`kovo scan --local-lab --origin ...`).
- */
-export function assertLocalLabAllowed(environment: string): void {
-  assertLocalLabEnvironment(environment)
-  assertLocalLabOptIn()
-}
-
 /**
  * Gate for paths that launch lab containers (networks, volumes, image builds). Refuses every
- * non-`unix:///` DOCKER_HOST before (and regardless of) the KOVO_ALLOW_LOCAL_LAB opt-in.
+ * non-`unix:///` DOCKER_HOST.
  */
 export function assertLabRunnerAllowed(environment: string): void {
-  assertLocalLabEnvironment(environment)
+  assertLocalLabAllowed(environment)
   const { dockerHost } = resolveSafetyConfig()
   if (dockerHost !== null && !dockerHost.startsWith('unix:///'))
     throw new LabRequiresHostDockerError(dockerHost)
-  assertLocalLabOptIn()
 }
 
 export type LabPrimaryVolume = LabPrimaryData & { readonly kind: 'volume' }

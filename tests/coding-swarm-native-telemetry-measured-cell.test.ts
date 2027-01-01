@@ -144,6 +144,7 @@ describe('raw Law-3 live worker facts', () => {
             bytes: 2,
             preview: '{}',
             bodyDigest: 'sha256:0',
+            universe: { kind: 'canonical' as const },
             foreignCanaryHits:
               i === 0
                 ? [

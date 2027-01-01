@@ -11,6 +11,7 @@ import {
   workspacePathCustodyOf,
   type WithheldTally,
 } from '../core/fs/secret-workspace-path.ts'
+import { isTestFile, isTestTreeDir } from '../core/fs/non-production-path.ts'
 import { sourceFileKindOf } from '../core/fs/source-code-extensions.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
@@ -89,37 +90,6 @@ const errnoOf = (err: unknown): string =>
 
 /** Directory pruned before descent: the shared vendored / build-output / fixture registry, or the repo's own `.gitignore`. */
 const isPrunedDir = (name: string): boolean => PRUNED_DIRS.has(name) || NOISE_DIRS.has(name)
-/**
- * Test-runner tree (`test/`, `tests/`, `spec/`, `specs/`, `__tests__/`): the directory form of the same `test` / `spec`
- * discovery markers {@link isTestFile} applies to file names (underscores and a plural `s` folded away).
- */
-const isTestTreeDir = (name: string): boolean => {
-  const n = name.toLowerCase().split('_').join(''),
-    stem = n.endsWith('s') ? n.slice(0, -1) : n
-  return stem === 'test' || stem === 'spec'
-}
-/**
- * Test-runner file names. The JUnit / PHPUnit `*Test` suffix is a PascalCase word, so it is matched case-sensitively:
- * `OrderTest.java` is a test, `Latest.java` and `Contest.php` are production source.
- */
-const isTestFile = (name: string): boolean => {
-  const n = name.toLowerCase()
-  return (
-    n.includes('.test.') ||
-    n.includes('.spec.') ||
-    n.endsWith('_test.go') ||
-    n.startsWith('test_') ||
-    n.endsWith('_test.py') ||
-    n.endsWith('_spec.rb') ||
-    name.endsWith('Test.java') ||
-    name.endsWith('Test.php') ||
-    n.endsWith('.d.ts') ||
-    n.includes('.stories.') ||
-    n.includes('.story.') ||
-    n.includes('.cy.') ||
-    n.endsWith('.min.js')
-  )
-}
 const extOf = (name: string): string => {
   const dot = name.lastIndexOf('.')
   return dot > 0 ? name.slice(dot).toLowerCase() : ''

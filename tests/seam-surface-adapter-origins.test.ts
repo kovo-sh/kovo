@@ -65,6 +65,7 @@ describe('(a) an operation is its origin and its route', () => {
           bytes: 2,
           preview: '{}',
           bodyDigest: `sha256:${i}`,
+          universe: { kind: 'canonical' as const },
           foreignCanaryHits: [],
         }
       }),

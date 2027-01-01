@@ -148,8 +148,8 @@ export interface RouteLedgerTally {
   readonly discovered: number
   /** Distinct operations a request reached. */
   readonly wireSent: number
-  /** Those of them the app acted on no request of (`OperationReachState`). */
-  readonly probedUnserved: number
+  /** The open rows of those the app acted on no request of (`probedUnservedRowsOf`). */
+  readonly probedUnserved: readonly OpenWorkRow[]
   /** Distinct operations something named and no request reached. */
   readonly unsent: number
   /** Distinct operations the wire served (`isServedAnswer`) or answered `3xx`. */

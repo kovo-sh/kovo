@@ -63,6 +63,7 @@ const exchange = (n: number, status: number): ExploreScriptExchange => ({
   bytes: 10,
   preview: '{}',
   bodyDigest: 'sha256:0',
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
 })
 

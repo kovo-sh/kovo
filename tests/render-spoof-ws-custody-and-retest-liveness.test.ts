@@ -61,6 +61,7 @@ describe('renderExploreRun: multiline target text never forges a column-0 host l
         bytes: 42,
         preview: FORGED,
         bodyDigest: 'sha256:0',
+        universe: { kind: 'canonical' as const },
         foreignCanaryHits: [],
       },
     ],

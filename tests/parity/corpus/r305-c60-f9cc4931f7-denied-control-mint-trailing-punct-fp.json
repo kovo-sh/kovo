@@ -1,0 +1,84 @@
+{
+  "id": "r305-c60-f9cc4931f7-denied-control-mint-trailing-punct-fp",
+  "side": "fp",
+  "archetype": "signed-url-auth-denied-control-mint-trailing-punctuation",
+  "description": "R3-05 independent review of c60-f9cc4931f7 (linear trailing-punctuation strip). The anonymous 401 control still mints a write-capable signed URL, whose key holds an interior punctuation run and whose signature is followed by a run of every stripped character. A strip that removes too little leaves the signature malformed, so the denied control reads as clean and the anonymous 2xx probe confirms. The strip must drop exactly the maximal trailing run, so the minted URL in the control fails closed.",
+  "covers": {
+    "files": [
+      "src/server/core/http/auth-denial-codes.ts",
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/proof-kernel/reflection.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Auth-denied control that mints a signed URL followed by sentence punctuation misread as a clean negative control",
+    "impact": "Anonymous upload-URL mint confirmed against a 401 control that itself returned a signed write URL.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous upload-URL mint whose denied control also returns a signed URL before trailing punctuation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "c60f9_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"error\":\"authentication required.!\",\"url\":\"https://kovoreviewblkp0.blob.core.windows.net/uploads/report.,;).json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=PEV3uxYykBamCAc_YsvKuOTPYA0Sg6TJqL9Ymdr1wac),.;).\"}"
+    },
+    {
+      "id": "c60f9_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"url\": \"https://kovoreviewblkp0.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=ODr1UNIHz6wc5DmuQENqYb3R03jWzNA9iOdeUeEvXsQ\"}"
+    }
+  ],
+  "source": "independent_review"
+}

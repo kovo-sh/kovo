@@ -39,6 +39,7 @@ import type { LabRunner } from './lab-runner.ts'
 import type { ServerPlace } from './runtime/lab/lab-shared-names.ts'
 import { assertV9ModelConfigured } from './engine/live-adapters.ts'
 import { runRunSession } from './orchestration/run-session.ts'
+import { recordLostAnswers } from './storage/repos/lost-answers.ts'
 import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
@@ -111,6 +112,7 @@ import {
   permitted,
   projectReposMount,
   readReposMount,
+  requireRunIntake,
 } from './orchestration/execution-grants.ts'
 import { drainPendingOob, driveVerification, scheduleFinalReport } from './orchestration/execution-scheduling.ts'
 import { wakeExecution } from './orchestration/execution-wake.ts'
@@ -583,7 +585,9 @@ export class Execution {
       const worldState = openV9RunWorldState(run.id) // run's WireTemplateCatalog registered BEFORE Phase-0 (prepareRunForV9) and adopted by the v9 seam; released on every exit path below
       try { if (useV9) assertV9ModelConfigured(this.storage, run, profiles)
         await requireOwnAddresses(this, run.id, signal)
+        await recordLostAnswers(this.storage.session, run.id) // what a power cut took is known before anything reads the record
         await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
+        requireRunIntake(this.storage, this.storage.run(run.id)) // the sync above can change the checkout
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
         const concurrency = {
           approvedHosts: () => approvedOriginsSet(run).size,
@@ -600,12 +604,13 @@ export class Execution {
       } catch (error) {
         if (!currentCoordinator(this, run.id, task)) return
         const msg = redact(error instanceof Error ? error.message : String(error)).slice(0, 300)
-        this.storage.transaction(() => {
+        // First no more requests, then the disk: the wake below forces what the run stored.
+        this.storage.lostAnswers.endBeforeForcing(run.id, () => this.storage.transaction(() => {
           const current = this.storage.run(run.id)
           this.storage.setStatus(current, 'failed')
           this.storage.event(run.id, 'threat_model.failed', `Threat modeling failed: ${msg}`)
           this.storage.writeReport(this.storage.run(run.id), true)
-        })
+        }))
       } finally {
         // owner-checked: never evict a resumed successor's task slot or its armed hard stop (run-scoped disposal)
         if (releaseOwnedTaskSlot(this.threatModeling, run.id, task)) this.runHardStops.delete(run.id)

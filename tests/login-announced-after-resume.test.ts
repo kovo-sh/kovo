@@ -27,9 +27,9 @@ import { SIM_GATE_NO_CHROMIUM } from './sim/cassette-replay-harness.ts'
 import { simWorkerBackend } from './sim/sim-engine-exec.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
-const ORIGIN = 'https://app.persona-lab.example'
+const ORIGIN = 'http://127.0.0.1:9'
 const PASSWORD = 'AlicePassword!42'
-const ADDRESS = '93.184.216.34'
+const ADDRESS = '127.0.0.1'
 /** Longer than the fence waits before it lets one request through, as any person who fixes a login takes. */
 const OPERATOR_MS = 60_000
 
@@ -187,7 +187,7 @@ async function scan(t: TestContext) {
     { skipConnectionCheck: true },
   )
   const { runId, assetIds, personaIds } = await setupApprovedRun(store, {
-    ...{ environment: 'public', seeds: [ORIGIN], tier: 2 },
+    ...{ environment: 'local-lab', seeds: [ORIGIN], tier: 2 },
     personas: [
       {
         ...{ handle: 'alice', roleLabel: 'member', authKind: 'login', secret: PASSWORD },
