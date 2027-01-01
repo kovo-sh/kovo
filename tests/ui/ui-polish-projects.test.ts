@@ -25,6 +25,7 @@ import { HARDENED_NODE_FLAGS, spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { placeRun } from '../helpers/place-run.ts'
 import { seedEnabledModelProfile, setModelProfileEnabled } from '../helpers/seed-model-profile.ts'
+import { mountSourceRepo } from '../helpers/source-repo.ts'
 import { ensureUiBuilt, resolveSharedChromium } from './shared-browser-fixture.ts'
 
 const GITHUB_MOCK_ENV = 'KOVO_UI_POLISH_GITHUB_MOCK'
@@ -192,6 +193,8 @@ async function seedMainWorkspace(dataDir: string): Promise<SeedIds> {
     for (let i = 1; i <= 1_200; i += 1) addAsset.run(randomUUID(), grouped.id, `https://h${i}.grouped.example.com`, 'DNS export')
     db.prepare("UPDATE projects SET seeds = '[]' WHERE id = ?").run(zeroSeeds.id)
     db.exec('COMMIT')
+    // A run needs source code; the grouped project stays without any.
+    for (const project of [workbench, unbroken]) mountSourceRepo(dataDir, project.id)
     return { workbench: workbench.id, unbroken: unbroken.id, zeroSeeds: zeroSeeds.id, grouped: grouped.id }
   } finally {
     s.close()
@@ -577,12 +580,6 @@ function defineSuite(): void {
         if (vp.mobile) assert.ok(fit.input >= fit.column - 80, `${ctx}: input ${fit.input}px of ${fit.column}px column`)
         else assert.ok(fit.input >= 240, `${ctx}: input width ${fit.input}`)
         assert.deepEqual(await spillingDescendants(page, 'main form'), [], `${ctx}: onboarding form children`)
-        const overlap = await page.$eval('[data-slot=include-subdomains-text]', text => {
-          const a = text.getBoundingClientRect()
-          const b = text.parentElement!.querySelector('code')!.getBoundingClientRect()
-          return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
-        })
-        assert.equal(overlap, false, `${ctx}: include-subdomains copy never overlaps the *.domain chip`)
         assert.deepEqual(await horizontalOverflow(page, 'main, main form'), [], ctx)
         const gh = await connectGithubCardGeometry(page, 'main')
         assert.equal(gh.badgeClipped, false, `${ctx}: Recommended badge unclipped`)
@@ -595,7 +592,7 @@ function defineSuite(): void {
       await withPage(empty!, desktop, 'light', async page => {
         await page.goto(empty!.origin + '/', { waitUntil: 'domcontentloaded' })
         await page.getByLabel('Project name').fill('Modal check project')
-        await page.getByLabel('Sites').fill('https://modal-check.example.com')
+        await page.getByLabel('Sites').fill('http://localhost:4173')
         await page.getByRole('button', { name: 'Create project', exact: true }).click()
         await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
       })
@@ -661,24 +658,6 @@ function defineSuite(): void {
         assert.equal(await filledPrimaryCount(page), 1, `${ctx}: one filled primary on Overview`)
         await shot(page, 'project-overview', vp, theme)
 
-        await openProject(page, main!, ids!.workbench, 'inventory')
-        const deletes = page.locator('[aria-label^="Delete host"]')
-        assert.equal(await deletes.count(), 31, `${ctx}: 31 hosts`)
-        const tone = await deletes.first().evaluate(el => {
-          const probe = document.createElement('span')
-          probe.className = 'text-danger'
-          document.body.appendChild(probe)
-          const danger = getComputedStyle(probe).color
-          probe.remove()
-          return { color: getComputedStyle(el).color, danger, text: (el.textContent ?? '').trim() }
-        })
-        assert.notEqual(tone.color, tone.danger, `${ctx}: no red at rest (A-070)`)
-        assert.equal(tone.text, '', `${ctx}: icon-only delete`)
-        assert.equal(await filledPrimaryCount(page), 1, `${ctx}: one filled primary on Inventory`)
-        assert.deepEqual(await spillingDescendants(page, 'section[aria-label="Project inventory"]'), [], `${ctx}: inventory children`)
-        assert.deepEqual(await horizontalOverflow(page, 'section[aria-label="Project inventory"]'), [], ctx)
-        await shot(page, 'project-inventory', vp, theme)
-
         await openProject(page, main!, ids!.workbench, 'personas')
         const personaRow = page.locator('section[aria-label="Test accounts"] .border-b', { hasText: LONG_HANDLE }).first()
         const rowGeo = await personaRow.evaluate(el => {
@@ -719,8 +698,8 @@ function defineSuite(): void {
         assert.doesNotMatch(rowsText, /\bnull\b|\bundefined\b/, ctx)
         await shot(page, 'project-personas', vp, theme)
 
-        await openProject(page, main!, ids!.workbench, 'guardrails')
-        assert.equal(await filledPrimaryCount(page), 1, `${ctx}: one filled primary on Guardrails`)
+        await openProject(page, main!, ids!.workbench, 'lab')
+        assert.equal(await filledPrimaryCount(page), 1, `${ctx}: one filled primary on Local Lab`)
       }))
     })
 

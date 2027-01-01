@@ -1,15 +1,13 @@
 import { Link } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
-import { listProjectReposAction } from '../../actions-sources.ts'
 import { cn } from '../../lib/cn.ts'
 import { isRunInProgress } from '../../shared/run-status.ts'
 import { Icon } from '../run/icons.tsx'
 import { runStatusLabel } from '../run/meta.ts'
 import { formatCount, formatUsd, lifecycleBreakdown, phaseNames, runLifecycleMeta, runLifecycleOf, runModeMeta, runModeOf } from '../run-state.ts'
 import { formatFullDateTime, formatRelativeTime, useNow } from '../shell/AppShell.tsx'
-import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
 import { EmptyState } from '../ui/empty-state.tsx'
+import { SOURCE_REQUIRED_TITLE } from './project-source-status.ts'
 import { RunLifecycleBadge, useProjectRunActions } from './RunRowActions.tsx'
 import type { ProjectLoaderData, ProjectTabId } from './types.ts'
 import { formatGithubPatBadge } from './types.ts'
@@ -40,16 +38,15 @@ function describeRunLifecycle(runs: readonly Pick<ProjectRun, 'status'>[]): {
 function describePosture(input: {
   runs: readonly Pick<ProjectRun, 'status'>[]
   inProgress: readonly Pick<ProjectRun, 'status'>[]
-  /** Hosts approved in the project's default scope — the ones a run will actually assess. */
+  /** Hosts in the project's default scope — the ones a run will actually assess. */
   hostCount: number
-  /** Every inventory host, approved or not (third-party and discovered hosts included). */
-  assetCount: number
+  sourceMissing: boolean
 }): { title: string; dot: string | undefined } {
-  const { runs, inProgress, hostCount, assetCount } = input
+  const { runs, inProgress, hostCount, sourceMissing } = input
   if (runs.length === 0) {
-    const title = hostCount > 0
-      ? `Ready to assess ${plural(hostCount, 'host')}`
-      : assetCount > 0 ? 'Approve a host in Inventory to start assessing' : 'Add a host to start assessing'
+    const title = hostCount === 0
+      ? 'Add a host to start assessing'
+      : sourceMissing ? SOURCE_REQUIRED_TITLE : `Ready to assess ${plural(hostCount, 'host')}`
     return { title, dot: undefined }
   }
   if (inProgress.length > 0) {
@@ -210,35 +207,17 @@ export function ProjectOverviewTab({ data, onSelectTab, onNewRun }: Props) {
   const { project, assets, personas, specs, runs, githubPatStatus } = data
   const now = useNow()
   const runActions = useProjectRunActions(data)
-  // Linked GitHub checkouts are not in the loader payload; null = still loading or unavailable.
-  const [linkedRepoCount, setLinkedRepoCount] = useState<number | null>(null)
-  const [linkedReposError, setLinkedReposError] = useState('')
-
-  useEffect(() => {
-    let active = true
-    setLinkedReposError('')
-    listProjectReposAction({ data: { projectId: project.id } }).then(
-      repos => {
-        if (active) setLinkedRepoCount(repos.length)
-      },
-      err => {
-        if (active) setLinkedReposError(err instanceof Error ? err.message : 'Could not load linked repositories.')
-      },
-    )
-    return () => { active = false }
-  }, [project.id])
+  const { source } = runActions
 
   const latestRun = runs[0]
   const completedRuns = runs.filter(r => r.status === 'complete').length
   const inProgressRuns = runs.filter(r => isRunInProgress(r.activity ?? r.status))
-  const wildcardCount = assets.filter(a => a.includeSubdomains && !a.thirdParty).length
   const thirdPartyCount = assets.filter(a => a.thirdParty).length
-  const allowlistCount = (project.sandboxWriteAllowlist ?? []).length
   const approvedHostCount = project.defaultScope.length
-  const repoCount = linkedRepoCount ?? 0
+  const repoCount = source.kind === 'linked' ? source.repoCount : source.kind === 'missing' ? 0 : null
   // Repos and specs are separate sources: an uploaded spec never counts as a linked repo.
   const sourcesSummary = [
-    linkedRepoCount === null ? '' : plural(repoCount, 'repo'),
+    repoCount === null ? '' : plural(repoCount, 'repo'),
     plural(specs.length, 'spec'),
   ].filter(Boolean).join(' · ')
 
@@ -253,18 +232,19 @@ export function ProjectOverviewTab({ data, onSelectTab, onNewRun }: Props) {
     },
     {
       id: 'sources' as const,
-      done: repoCount > 0,
+      done: source.kind === 'linked',
       title: sourcesSummary,
       pending: 'Connect GitHub repos',
       description: specs.length > 0
-        ? `${plural(specs.length, 'spec')} uploaded — link repos to add source code to the analysis.`
-        : 'Add source code to enrich vulnerability analysis.',
+        ? `${plural(specs.length, 'spec')} uploaded — a scan also needs the app’s source code.`
+        : 'A scan needs the app’s source code.',
       art: <GithubSetupSvg ready={false} />,
     },
   ]
   const pendingSetup = setupItems.filter(item => !item.done)
   const completedSetup = setupItems.length - pendingSetup.length
-  const posture = describePosture({ runs, inProgress: inProgressRuns, hostCount: approvedHostCount, assetCount: assets.length })
+  const sourceMissing = source.kind === 'missing'
+  const posture = describePosture({ runs, inProgress: inProgressRuns, hostCount: approvedHostCount, sourceMissing })
   const postureSub = latestRun
     ? [
       runModeMeta[runModeOf(latestRun)].label,
@@ -291,7 +271,6 @@ export function ProjectOverviewTab({ data, onSelectTab, onNewRun }: Props) {
               data-slot="posture-title"
             >
               {posture.title}
-              {project.environment === 'local-lab' && <Badge variant="warn">Local Lab</Badge>}
             </div>
             {/* postureSub embeds a useNow() relative time; SSR and hydration clocks can straddle a minute. */}
             <div className="text-[12px] leading-[18px] text-fg-subtle" suppressHydrationWarning>{postureSub}</div>
@@ -301,29 +280,23 @@ export function ProjectOverviewTab({ data, onSelectTab, onNewRun }: Props) {
           <span>
             <b className="font-semibold text-fg-muted">{formatCount(assets.length)}</b> hosts
             {approvedHostCount !== assets.length ? ` · ${formatCount(approvedHostCount)} in scope` : ''}
-            {wildcardCount > 0 ? ` · ${formatCount(wildcardCount)} *.domain` : ''}
           </span>
           <span>
             <b className="font-semibold text-fg-muted">{formatCount(personas.length)}</b> accounts
           </span>
-          {linkedReposError && (
-            <span className="text-fg-subtle" title={linkedReposError} data-slot="posture-repo-count">
+          {source.kind === 'unavailable' && (
+            <span className="text-fg-subtle" title={source.error} data-slot="posture-repo-count">
               Repos unavailable
             </span>
           )}
-          {linkedRepoCount !== null && (
+          {repoCount !== null && (
             <span data-slot="posture-repo-count">
-              <b className="font-semibold text-fg-muted">{formatCount(linkedRepoCount)}</b> {linkedRepoCount === 1 ? 'repo' : 'repos'}
+              <b className="font-semibold text-fg-muted">{formatCount(repoCount)}</b> {repoCount === 1 ? 'repo' : 'repos'}
             </span>
           )}
           <span data-slot="posture-spec-count">
             <b className="font-semibold text-fg-muted">{formatCount(specs.length)}</b> {specs.length === 1 ? 'spec' : 'specs'}
           </span>
-          {allowlistCount > 0 && (
-            <span>
-              <b className="font-semibold text-fg-muted">{formatCount(allowlistCount)}</b> write rules
-            </span>
-          )}
           {thirdPartyCount > 0 && (
             <span>
               <b className="font-semibold text-fg-muted">{formatCount(thirdPartyCount)}</b> third-party
@@ -459,7 +432,7 @@ export function ProjectOverviewTab({ data, onSelectTab, onNewRun }: Props) {
                     className="h-7 flex-none px-2 text-[12px] text-fg-muted hover:text-fg"
                     disabled={runActions.rerunDisabled}
                     aria-label={`Re-run: ${runTitle}`}
-                    title={data.hasModel ? undefined : 'Configure an AI model provider to re-run this scan.'}
+                    title={runActions.rerunHint}
                     onClick={() => runActions.handleRerun(run)}
                   >
                     <Icon name="replay" size={12} />

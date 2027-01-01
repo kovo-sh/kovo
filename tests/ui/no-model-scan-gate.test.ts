@@ -394,8 +394,6 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
     await page.getByLabel('Project name').fill('No Model Gate Lab')
     // Local-lab loopback target: auto-discovery is skipped, so creating a run sends zero external traffic.
     await page.getByLabel('Sites').fill('http://127.0.0.1:9')
-    await page.getByRole('button', { name: /Advanced configuration/ }).click()
-    await page.locator('select[name="environment"]').selectOption('local-lab')
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
     projectId = /\/projects\/([a-f0-9-]+)/.exec(page.url())?.[1] ?? ''
@@ -562,7 +560,7 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
     // Start the run (local-lab loopback seed, auto-discovery skipped) and land in scope review.
     await start.click()
     await page.waitForURL(/\/runs\/[a-f0-9-]+/, { timeout: 15_000 })
-    await page.getByRole('heading', { name: 'Review scope', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
+    await page.getByRole('heading', { name: 'Start the scan', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
 
@@ -577,7 +575,7 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
     for (const vp of [{ width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
       await page.setViewportSize(vp)
       await page.reload({ waitUntil: 'domcontentloaded' })
-      await page.getByRole('heading', { name: 'Review scope', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
+      await page.getByRole('heading', { name: 'Start the scan', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
       const approve = page.getByTestId('consent-approve')
       await waitInteractive(page, page.getByTestId('consent-sticky-bar').getByRole('button', { name: 'Configure a model', exact: true }))
       await page.getByTestId('model-required-callout').waitFor({ state: 'visible', timeout: 10_000 })
