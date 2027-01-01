@@ -77,7 +77,7 @@ export interface Lab {
   readonly app: App
   /** What the fork of a checkout that needs no container of its own is. */
   readonly fresh?: 'container' | 'template_clone'
-  readonly restart?: 'works' | 'fails'
+  readonly restart?: 'works' | 'fails' | 'shared_network'
 }
 
 export async function labOf(t: TestContext, { app, fresh = 'container', restart = 'works' }: Lab) {
@@ -103,6 +103,8 @@ export async function labOf(t: TestContext, { app, fresh = 'container', restart 
           )
         const coldRestart = async (): Promise<ForkColdRestartOutcome> => {
           if (restart === 'fails') return { kind: 'failed', stage: 'health', detail: 'app exited' }
+          if (restart === 'shared_network')
+            return { kind: 'unsupported', reason: restart, containers: ['auth-proxy', 'cache'] }
           await served.restart()
           return {
             kind: 'restarted',
