@@ -20,7 +20,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
-import { recordedFacts } from './helpers/real-prove-host-b.ts'
+import { GUEST_ATOMS_STRIPPED_COUNTER } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+import { recordedFacts, withPromotedGuestCookies } from './helpers/real-prove-host-b.ts'
 import type { HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -42,7 +43,10 @@ interface Arm {
 }
 
 const custodyOf = brokerWireCustody('run-temporal-revocation')
-function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boolean } = {}) {
+function round(
+  arms: readonly Arm[],
+  opts: { factLog?: boolean; scrubbed?: boolean; guestFirst?: boolean } = {},
+) {
   const facts: HostExchangeFactInput[] = []
   const exchanges = arms.map((a, i) => {
     const seq = i + 1
@@ -106,6 +110,7 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
       usedHandles: [] as string[],
     }
   })
+  const counters: string[] = []
   const core = testProveHostCore({
     runId: 'run-temporal-revocation',
     targetOrigin: ORIGIN,
@@ -113,7 +118,8 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
     evidence:
       opts.factLog === false
         ? { kind: 'unbound', reason: 'fact_log_unbound' }
-        : recordedFacts(facts),
+        : recordedFacts(opts.guestFirst ? facts.map(withPromotedGuestCookies) : facts),
+    onCounter: name => void counters.push(name),
     personas: [{ ...testProvePersona('alice', 't1'), credentialFingerprint: 'fp-alice' }],
   })
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
@@ -124,7 +130,7 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
     deltaMints: new Map(),
     fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
-  return { core, state }
+  return { core, state, counters }
 }
 
 const S1 = 'sid=S1-original-session'
@@ -202,6 +208,18 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     const r = await settleRound(core, state, INPUT, new Set())
     assert.equal(r.confirmed, true, r.hint ?? '')
     assert.equal(r.receipt?.['oracle'], 'temporal_revocation')
+  })
+
+  test('a session cookie a guest held first is no guest credential at settlement', () => {
+    const { core, state, counters } = round(v1Arms(), { guestFirst: true })
+    assert.equal(settleTemporalSameSurface(core, state, INPUT).confirmed, true)
+    assert.ok(counters.includes(GUEST_ATOMS_STRIPPED_COUNTER), counters.join('\n'))
+  })
+
+  test('a round served on no broker login asks for no session check before it settles', async () => {
+    const { core, state, counters } = round(v1Arms())
+    await settleRound(core, state, INPUT, new Set())
+    assert.ok(!counters.includes('coding_prove.session_gap.round_check_unbound'))
   })
 
   test('C1: replay refused 401 (revocation enforced) -> rejected', () => {

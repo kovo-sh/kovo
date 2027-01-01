@@ -420,6 +420,13 @@ describe('sensitive_disclosure prove route: role-tagged arms + bound paths -> ca
     }
   })
 
+  it('a probe that shows no planted canary asks for no page twins', async () => {
+    const round = tagged(secretSteps(), SECRET_ROLES)
+    round.state.bindings.params.set('fieldPath', '/memo')
+    await settle(round)
+    assert.ok(!round.counters.includes('coding_prove.anon_control.made_up_twin_unobserved'))
+  })
+
   it('fails closed on a missing path, a missing role, an unknown mode, or an unarmed citation', async () => {
     const noPath = await settle(tagged(secretSteps(), SECRET_ROLES))
     assert.ok(!noPath.confirmed && noPath.reasonCode === 'missing_disclosure_claim')

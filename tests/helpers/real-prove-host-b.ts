@@ -48,3 +48,11 @@ export function recordedDenials(denials: readonly RecordedDenial[] = []): ProveR
   })
   return createRoleWitnessPort(ledger)
 }
+
+/** `fact` of a persona whose session cookies the target had first handed to a guest: the broker stamped them as a guest's. */
+export function withPromotedGuestCookies(fact: HostExchangeFactInput): HostExchangeFactInput {
+  const custody = fact.wireAuthCustody
+  if (!custody || custody.hostPersonaBinding.kind !== 'persona') return fact
+  const guestAtomHmacs = custody.wireCredentialAtoms.map(a => a.valueHmac)
+  return { ...fact, wireAuthCustody: { ...custody, guestAtomHmacs } }
+}

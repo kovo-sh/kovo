@@ -33,7 +33,8 @@ import {
 } from './helpers/temporal-legacy-causal.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
-import { recordedFacts } from './helpers/real-prove-host-b.ts'
+import { GUEST_ATOMS_STRIPPED_COUNTER } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+import { recordedFacts, withPromotedGuestCookies } from './helpers/real-prove-host-b.ts'
 import type { HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 
 const CASE_ID = 'temporal-unit'
@@ -541,7 +542,7 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
   /** One recorded settlement round: [role, persona|null, method, path, status, body, cookie]. */
   type ArmRow = readonly [string, string | null, string, string, number, string, string | null]
   const custodyOf = brokerWireCustody('run-temporal-kinds')
-  function settle(rows: readonly ArmRow[], revocationKind: string) {
+  function settle(rows: readonly ArmRow[], revocationKind: string, guestFirst?: string[]) {
     const facts: HostExchangeFactInput[] = []
     const exchanges = rows.map(([role, persona, method, path, status, body, cookie], i) => {
       const seq = i + 1
@@ -596,7 +597,8 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
       runId: 'run-temporal-kinds',
       targetOrigin: T,
       kernel: createProveHostKernel(),
-      evidence: recordedFacts(facts),
+      evidence: recordedFacts(guestFirst ? facts.map(withPromotedGuestCookies) : facts),
+      onCounter: name => void guestFirst?.push(name),
     })
     const state = {
       choreography: newRoundChoreographyState(),
@@ -639,6 +641,13 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
     )
     assert.equal(noGrant.confirmed, false)
     assert.equal(noGrant.reasonCode, 'grant_witness_missing')
+  })
+
+  it('settlement: a session cookie a guest held first is no guest credential', () => {
+    const counters: string[] = []
+    const r = settle(grantRows, 'grant_revoke', counters)
+    assert.match(r.hint ?? '', /primitive:read_replay_unrevoked\)/)
+    assert.ok(counters.includes(GUEST_ATOMS_STRIPPED_COUNTER), counters.join('\n'))
   })
 
   it('settlement: an unknown kind is rejected before any arm reaches the kernel', () => {

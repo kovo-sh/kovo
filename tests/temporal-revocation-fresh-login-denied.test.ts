@@ -26,7 +26,8 @@ import {
   type LegacyTemporalInput as TemporalRevocationInput,
 } from './helpers/temporal-legacy-causal.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
-import { recordedFacts } from './helpers/real-prove-host-b.ts'
+import { GUEST_ATOMS_STRIPPED_COUNTER } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+import { recordedFacts, withPromotedGuestCookies } from './helpers/real-prove-host-b.ts'
 import type { WireBindingHmac } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import type { HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 
@@ -178,6 +179,7 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
       role: string,
       persona: string | null,
     ) => Partial<HostExchangeFactInput> = () => ({}),
+    guestFirst?: string[],
   ) {
     const facts: HostExchangeFactInput[] = []
     const exchanges = arms.map(
@@ -225,7 +227,8 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
       runId: 'run-gen10-w2',
       targetOrigin: T,
       kernel: createProveHostKernel(),
-      evidence: recordedFacts(facts),
+      evidence: recordedFacts(guestFirst ? facts.map(withPromotedGuestCookies) : facts),
+      onCounter: name => void guestFirst?.push(name),
     })
     const state = {
       choreography: newRoundChoreographyState(),
@@ -245,6 +248,13 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
     const r = settle(rows, 'password_reset')
     assert.equal(r.confirmed, true, `${r.reasonCode ?? ''} ${r.hint ?? ''}`)
     assert.equal((r.receipt?.['exchangeIds'] as string[]).length, 8)
+  })
+
+  it('a session cookie a guest held first is no guest credential at settlement', () => {
+    const counters: string[] = []
+    const r = settle(rows, 'password_reset', undefined, counters)
+    assert.equal(r.confirmed, true, `${r.reasonCode ?? ''} ${r.hint ?? ''}`)
+    assert.ok(counters.includes(GUEST_ATOMS_STRIPPED_COUNTER), counters.join('\n'))
   })
 
   it('password_reset without the fresh-login arms is a host refusal before the kernel', () => {

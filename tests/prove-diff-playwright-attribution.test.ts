@@ -49,6 +49,12 @@ import {
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { runTestArms, type TestArms } from './helpers/diff-arms.ts'
+import { sendWarmUp } from '../src/server/verify/coding-prove/choreography/csrf-surface-custody.ts'
+import {
+  releaseRoundQuiesce,
+  roundQuiesceLeaseOf,
+} from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const APP = 'https://app.example'
@@ -743,5 +749,28 @@ describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page prob
     assert.ok(!counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
     assert.ok(counters.includes('coding_prove.control_first.armed'), counters.join('\n'))
     assert.ok(atHook >= 1)
+  })
+})
+
+describe('anti-forgery warm-up on an origin the round holds', () => {
+  test('it carries the lease of that hold', async () => {
+    const leases: (string | undefined)[] = []
+    const core = testProveHostCore({
+      targetOrigin: APP,
+      send: async (_persona, req) => {
+        leases.push(req.leaseToken)
+        throw new Error('the target is down')
+      },
+    })
+    const { state } = roundOf()
+    const clock = new ProveRoundClock(core.runtime)
+    const round = { session: state.session, clock, caller: state.caller }
+    const signal = new AbortController().signal
+    const lease = await roundQuiesceLeaseOf(core, round, APP, signal, CANONICAL_DIAL)
+    assert.equal(typeof lease, 'string')
+    const hop = { url: `${APP}/form`, dial: CANONICAL_DIAL, session: 'warm-up' }
+    await assert.rejects(sendWarmUp(core, state, { ...hop, headers: H({}) }), /the target is down/)
+    releaseRoundQuiesce(core, state.session)
+    assert.deepEqual(leases, [lease])
   })
 })

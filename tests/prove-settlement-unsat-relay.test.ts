@@ -127,7 +127,7 @@ interface RedirectArm {
   readonly target: (canary: string) => string
 }
 
-async function settleRedirect(arms: readonly RedirectArm[]) {
+async function settleRedirect(arms: readonly RedirectArm[], counters: string[] = []) {
   const origin = 'https://qa-host.invalid'
   const headers = { 'content-type': 'text/plain', origin: 'null' }
   const state = {
@@ -172,6 +172,7 @@ async function settleRedirect(arms: readonly RedirectArm[]) {
   const core = testProveHostCore({
     runId: 'run-settlement-unsat-relay',
     targetOrigin: origin,
+    onCounter: name => void counters.push(name),
   })
   return settlePrepared(core, state, {
     oracle: 'header_contract',
@@ -212,5 +213,13 @@ describe('header_contract relays the round Before ObligationUnsat onto the round
     assert.equal(unordered.confirmed, false)
     assert.notEqual(unordered.reasonCode, 'redirect_control_before_variant')
     assert.equal(Object.hasOwn(unordered, 'obligationUnsat'), false)
+  })
+  it('a redirect the wire already decides asks for no live browser', async () => {
+    const counters: string[] = []
+    assert.equal((await settleRedirect([variant, control(2)], counters)).confirmed, true)
+    assert.deepEqual(
+      counters.filter(c => c.startsWith('coding_prove.live_nav_witness.')),
+      [],
+    )
   })
 })

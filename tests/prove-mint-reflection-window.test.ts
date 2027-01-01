@@ -16,6 +16,7 @@ import {
 } from '../src/server/kernel/fact-graph/index.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 /** Does the kernel read `needle` in a request whose JSON body carries `carried`? */
@@ -99,5 +100,16 @@ describe('host canary mint: no two canaries of one prove call share a kernel ref
     const [first, second] = mintPlaintexts('mutationCanary', 2, { format: 'email' })
     assert.ok(first!.startsWith('1111'), first)
     assert.ok(second!.startsWith('2222'), second)
+  })
+})
+
+describe('host mint entry point: the lock on a shared lab sentinel mount', () => {
+  it('a proof round asks for it at round open, an explore round never does', () => {
+    const mount = { hostDir: '/mnt/s', writeDir: '/s/w', readPath: '/s/r', readSecret: 'unread' }
+    const shared = testProveHostCore({ fsSentinels: labFsSentinelPortOf(mount, 'unused') })
+    roundMintApi(shared, exploreRound(), new Set(), 'out_of_root_read')
+    assert.equal(shared.fsSentinelHolds.size, 0)
+    roundMintApi(shared, { ...exploreRound(), explore: false }, new Set(), 'out_of_root_read')
+    assert.equal(shared.fsSentinelHolds.size, 1)
   })
 })
