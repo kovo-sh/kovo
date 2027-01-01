@@ -58,7 +58,7 @@ const ASKS = {
   },
   /** A plane only the live target serves was refused. */
   L: ({ fork }: RoundState) => {
-    const failure = { kind: 'unavailable', reason: 'not_started' } as const
+    const failure = { kind: 'launch_failed', detail: 'not started' } as const
     fork.send(On.CheckoutStarted({ checkout: Promise.resolve({ kind: 'failed', failure }) }))
     fork.send(On.LiveRefused())
   },
@@ -189,7 +189,9 @@ function rounds(
   return { core, run, ran, opened, counted, ended: () => ended }
 }
 const warned = ({ out }: ProveRoundAttempt) =>
-  out.cleanupWarnings.map(w => w.message.match(/cleanup (\d+)/)?.[1]).join('')
+  out.cleanupWarnings
+    .map(w => ('message' in w ? w.message : '').match(/cleanup (\d+)/)?.[1])
+    .join('')
 
 /**
  * What one attempt asks for | the replays when no later attempt asks | when each asks the same again: how many finished
