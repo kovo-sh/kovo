@@ -56,7 +56,7 @@ import { prepare } from '../verify/policy-corroboration/prepared-pass.ts'
 import { canonicalSealedEffectKeyOf } from '../verify/policy-corroboration/sealed-effect-claims.ts'
 import type { SettledChoice } from '../verify/policy-corroboration/unified-intake.ts'
 import { judgingPricesOf, judgingRequestBytes, seriousnessOf } from './judging-money.ts'
-import { reviewEvent, type ReviewerProviderHealth } from './pinned-repo-reviewer.ts'
+import type { ReviewerProviderHealth } from './pinned-repo-reviewer.ts'
 import { reviewChoicesByOperation } from './review-choices-by-operation.ts'
 import {
   createRunEvidenceHistory,
@@ -81,10 +81,15 @@ import {
 } from './run-session-judged.ts'
 import { reconcileOpenLeads } from './run-session-leads.ts'
 import type { RunSession } from './run-session.ts'
+import {
+  readWitnessesOf,
+  reportLeadFault,
+  reportReviewFault,
+  type OnLeadFault,
+} from './tier2-lead-faults.ts'
 import { assertNever } from '../../shared/run-status.ts'
 
-/** A step of the stream failed; the close reviews whatever it left. `{ step, errorName }`. */
-export const TIER2_STREAM_FAULT_EVENT = 'policy.tier2_stream.fault'
+export { TIER2_STREAM_FAULT_EVENT } from './tier2-lead-faults.ts'
 
 export interface StreamingTier2Coordinator {
   /** Pin the intake and start listening. A session that can review nothing starts nothing. */
@@ -319,11 +324,14 @@ export function createStreamingTier2Coordinator(
   let queued = 0
 
   const fault = (step: string, error: unknown): void =>
-    reviewEvent(session, TIER2_STREAM_FAULT_EVENT, `Streaming Tier 2 review: ${step} failed.`, {
-      step,
-      errorName: error instanceof Error ? error.name : typeof error,
-      ciExitPolicy: 0,
-    })
+    reportReviewFault(session, step, error)
+  /** Leads whose own step threw: no pass reads them again, and the close settles them. */
+  const faulted = new Set<string>()
+  const onLeadFault: OnLeadFault = (lead, error) => {
+    reportLeadFault(session, 'review_open_lead', lead, error)
+    faulted.add(lead.id)
+    passes.readSoon() // a sibling that stood behind this lead gets its turn
+  }
 
   /** One pass, each step on its own turn of the event loop; a stop ends it at the step it is in. */
   const passOver = async (pinned: PinnedRepo): Promise<void> => {
@@ -459,9 +467,11 @@ export function createStreamingTier2Coordinator(
     )
     try {
       yield* evidence.readInSteps()
-      const waiting = reconcileOpenLeads(graph, run, evidence).filter(l => !reviews.has(l.id))
+      const unread = reconcileOpenLeads(graph, run, evidence).filter(
+        l => !reviews.has(l.id) && !faulted.has(l.id),
+      )
+      const waiting = yield* readWitnessesOf(evidence, unread, onLeadFault)
       if (waiting.length === 0) return money.setWaiting(new Map())
-      yield* evidence.readWitnessesInSteps(waiting)
       const routes = judgedRoutesOf(session)
       const observedDenialsOf = observedDenialsReaderOf(session, evidence, routes)
       yield
@@ -470,6 +480,7 @@ export function createStreamingTier2Coordinator(
         { evidence, routes, observedDenialsOf },
         waiting,
         pinned.intakeHeadSha,
+        onLeadFault,
       )
       const { next, busy } = unreviewedOf(leads, settledChoices)
       /** What the case of each lead sends first; one that waits for its operation is taken to be as large as the case there. */
@@ -498,7 +509,11 @@ export function createStreamingTier2Coordinator(
       const cases: BriefedCase[] = []
       for (const lead of next) {
         yield
-        cases.push(...prepare({ ...pass, leads: [lead] }, draw).briefed)
+        try {
+          for (const sealed of prepare({ ...pass, leads: [lead] }, draw).briefed) cases.push(sealed)
+        } catch (error) {
+          onLeadFault(lead, error)
+        }
       }
       keepFor(cases)
       cases.sort((a, b) => seriousnessOf(b) - seriousnessOf(a))
@@ -610,6 +625,7 @@ export function createStreamingTier2Coordinator(
     takeHistory()
     await Promise.all([...reviews.values()].map(r => r.ended))
     reviews.clear()
+    faulted.clear()
     const { held } = life
     hold({ kind: 'nothing' })
     if ('lanes' in held) held.lanes.dispose()
