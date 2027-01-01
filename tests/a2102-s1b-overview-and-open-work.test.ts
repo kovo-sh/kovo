@@ -96,7 +96,7 @@ function soloRoot(t: TestContext) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 1 } },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
@@ -175,13 +175,13 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     ])
   }
 
-  test('TP: the first turn names the writes and directories, and points at the rows it counts', async t => {
+  test('TP: the first turn names the writes, reads and directories, and points at the rows it counts', async t => {
     const s = soloRoot(t)
     seed(s)
     assert.deepEqual(s.turn(), [
       '[host facts] unsent_mutating_ops=1 [POST /servers/new]',
       `[host facts] unvisited_source_dirs=10 [${['proxy/', ...SERVICES.map(d => `${d}/`)].join('; ')}]`,
-      '[host facts] unsent_source_reads=2 (rows: .unsent_source_reads in route-coverage.json)',
+      '[host facts] unsent_source_reads=2 [GET /messages/hook; GET /reports]',
       '[host facts] unplaced_graphql_ops=1 (rows: .unplaced_graphql_operations in route-coverage.json)',
     ])
     assert.deepEqual(s.turn(), [], 'nothing changed')
@@ -206,7 +206,7 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     assert.deepEqual(s.turn(), [
       '[host facts] unsent_mutating_ops=none',
       '[host facts] unvisited_source_dirs=9 -[proxy/]',
-      '[host facts] unsent_source_reads=1 +0 -1',
+      '[host facts] unsent_source_reads=1 -[GET /messages/hook]',
     ])
     assert.equal((await finish(s.root)).kind, 'finished')
   })
@@ -217,7 +217,9 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     s.turn()
     s.send('GET /reports', 403)
     s.adapter.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/exports' }])
-    assert.deepEqual(s.turn(), ['[host facts] unsent_source_reads=2 +1 -1'])
+    assert.deepEqual(s.turn(), [
+      '[host facts] unsent_source_reads=2 +[GET /exports] -[GET /reports]',
+    ])
   })
 
   test('an unsent write says which personas its path already served', t => {

@@ -49,7 +49,7 @@ const call = (name: string, args: unknown): SwarmLlmToolCall => ({
 })
 
 function harness(topology: KovoConcurrencyTopology, provesRun = 0, confirmed = 0) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const launched: RootWorkerSpec[] = []
   const counters: string[] = []
   const host: RootOrchestrationHost = {
@@ -282,7 +282,7 @@ describe('SwarmBoard scoped deltas and canonical areas', () => {
   })
 
   it('delivers only confirmations, own messages and overlapping-area lifecycle (O(N), not full fan-out)', () => {
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const spawn = (id: string, area: string) => {
       board.recordWorkerLifecycle(id, { phase: 'spawned', area })
     }
@@ -339,7 +339,7 @@ describe('raw board lead counts', () => {
 
 describe('W5-5: Root refused writes and whole-target leads', () => {
   it("the Root's refused DELETE becomes a tier0Open obligation, never a board lead (root_agent caller)", async t => {
-    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+    const board = new SwarmBoard()
     const frontier = new RefusedWriteFrontier()
     const counters: string[] = []
     const sink = refusedWriteLeadSink(board, frontier, 'root', n => void counters.push(n))
@@ -374,7 +374,7 @@ describe('W5-5: Root refused writes and whole-target leads', () => {
     assert.equal(leaseAreasOverlap(WHOLE_TARGET_LEASE_AREA, 'src/api'), true)
     assert.equal(leaseAreasOverlap('src/api', ` ${WHOLE_TARGET_LEASE_AREA} `), true)
     assert.equal(leaseAreasOverlap('src/api', 'web'), false)
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/api' })
     const lead = board.postLead(
       'host',
@@ -399,6 +399,6 @@ describe('W5-5: Root refused writes and whole-target leads', () => {
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":3367,"child_auditor":564,"child_prover":2177/)
+    assert.match(r.stdout, /"root":3424,"child_auditor":564,"child_prover":2177/)
   })
 })

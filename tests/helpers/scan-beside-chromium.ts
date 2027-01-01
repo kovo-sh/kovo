@@ -22,12 +22,10 @@ import {
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../../src/server/boundary/browser/scoped-browser-types.ts'
 import { HOP_LEASE_ONLY } from '../../src/server/boundary/browser/wire-tap.ts'
-import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
-import { makeLabGrant } from '../v4-tier-helpers.ts'
 import { PLAIN_LIVE_PAGE } from './live-page-test-fakes.ts'
+import { realGrant } from './real-grant.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
 
@@ -123,7 +121,7 @@ export async function plainPage(t: TestContext, options: BesideOptions): Promise
 export type ContextHook = (context: BrowserContext) => void
 
 /** Chromium answers a proxy's `407` for a page load alone: with one (refused) load first, a context's sockets dial. */
-const openedWith = (browser: Browser, hook: ContextHook) =>
+const openedWith = (browser: Browser, hook: ContextHook): PlaywrightBrowserLike =>
   new Proxy(browser, {
     get(target, key) {
       const member: unknown = Reflect.get(target, key)
@@ -137,7 +135,7 @@ const openedWith = (browser: Browser, hook: ContextHook) =>
         return context
       }
     },
-  }) as unknown as PlaywrightBrowserLike
+  })
 
 export async function scanPage(
   t: TestContext,
@@ -149,24 +147,12 @@ export async function scanPage(
     ...cookie,
     issuedSameSite: cookie.sameSite,
   }))
-  const viewer = {
-    ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
-    ...{ privilege: 'member', originAllowlist: origins, canaryMarkers: [] },
-    ...{ authKind: 'login', headerName: null, secret: '' },
-    session: {
-      ...{ headerType: 'cookie', adapterUsed: 'browser_session' },
-      value: [...new Set(cookies.map(({ name, value }) => `${name}=${value}`))].join('; '),
-      bundle: { cookies, headers: {} },
-    },
-  } as unknown as ResolvedPersona
-  const runId = `run-beside-${t.name.replace(/\W+/g, '-')}`
-  const grant = {
-    ...makeLabGrant(origins[0]!, { tier: 3, personas: new Map([['viewer', viewer]]) }),
-    canRead: (o: string) => origins.includes(o),
-    audit: (...a: unknown[]) => process.env.SHOW && console.log('AUDIT', ...a),
-    scopePolicy: { mode: 'ephemeral_lab', targetOrigins: origins, runId },
-    isStateChangeApproved: () => ({ kind: 'approved' }),
-  } as unknown as Grant
+  const [target, ...others] = origins
+  assert.ok(target)
+  const { grant } = realGrant(t, {
+    origins: [target, ...others],
+    personas: [{ handle: 'viewer', tenantRef: 'org-a', authKind: 'login', signedIn: { cookies } }],
+  })
   const broker = new SealedRunBroker({
     rejectUnauthorized: false,
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],

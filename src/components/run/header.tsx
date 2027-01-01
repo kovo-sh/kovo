@@ -26,6 +26,7 @@ import { useNav } from './nav.tsx'
 import { Num } from './num.tsx'
 import { useOverlays } from './overlays.tsx'
 import { useToast } from './toast.tsx'
+import { leftOnDiskMessage } from '../left-on-disk.ts'
 import { cn, runBtn, runDdItem, RW } from './tw.ts'
 
 /** Window event the run hero / banners dispatch to open the header's budget popover. */
@@ -470,6 +471,7 @@ function DeleteRunDialog({ open, activity: activityIn, hasRunningLab, onClose, o
   const activity: RunActivity = activityIn ?? { lifecycle: r.status, hasLiveWork: false, hasParkedApprovals: false, blockingReasons: [] }
   const [deleting, setDeleting] = useState(false)
   const [err, setErr] = useState('')
+  const [leftOnDisk, setLeftOnDisk] = useState<readonly string[]>([])
   const totalFindings = model.findings.length
   const confirmedFindings = model.findings.filter(f => normFStatus(f.status) === 'confirmed').length
   const stopNeeded = activity.hasLiveWork || activity.hasParkedApprovals
@@ -489,22 +491,32 @@ function DeleteRunDialog({ open, activity: activityIn, hasRunningLab, onClose, o
     setDeleting(false)
     setErr('')
   }, [open])
-  useShortcuts([{ key: 'Escape', allowInInput: true, run: () => { if (!deleting) onClose() } }], { priority: 100, exclusive: true, enabled: open })
+  useShortcuts([{ key: 'Escape', allowInInput: true, run: close }], { priority: 100, exclusive: true, enabled: open })
+
+  function close() {
+    if (deleting) return
+    // The run of this page is gone: leave the page, now that the person has read what is left.
+    if (leftOnDisk.length > 0) void onDeleted()
+    else onClose()
+  }
 
   async function handleConfirm() {
     if (deleting) return
     setDeleting(true)
     setErr('')
     try {
-      await removeRun({ data: { runId: r.id, stopActive: isBlocked } })
-      await onDeleted()
+      const result = await removeRun({ data: { runId: r.id, stopActive: isBlocked } })
+      if (result.leftOnDisk.length > 0) {
+        setLeftOnDisk(result.leftOnDisk)
+        setDeleting(false)
+      } else await onDeleted()
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not delete the run.')
       setDeleting(false)
     }
   }
 
-  return <Dialog open={open} closeOnEscape={!deleting} onOpenChange={open => { if (!open && !deleting) onClose() }}>
+  return <Dialog open={open} closeOnEscape={!deleting} onOpenChange={open => { if (!open) close() }}>
     <DialogContent className="max-w-[460px] overflow-hidden rounded-2xl border-line-2 p-0" role="alertdialog">
       <div className={RW.sheetH}>
         <Icon name="trash" className="text-danger" />
@@ -513,7 +525,7 @@ function DeleteRunDialog({ open, activity: activityIn, hasRunningLab, onClose, o
           type="button"
           className={cn(runBtn({ variant: 'ghost' }), 'ml-auto px-1.5')}
           disabled={deleting}
-          onClick={onClose}
+          onClick={close}
           aria-label="Close"
         >
           <Icon name="close" />
@@ -538,11 +550,20 @@ function DeleteRunDialog({ open, activity: activityIn, hasRunningLab, onClose, o
           <Icon name="alert" className="mt-0.5 flex-none text-warn" />
           <span>{activeWarning}</span>
         </div>}
-        {err && <p className="m-0 text-[12px] text-danger" role="alert">{err}</p>}
+        {(err || leftOnDisk.length > 0) && <p className="m-0 text-[12px] text-danger [overflow-wrap:anywhere]" role="alert">
+          {err || leftOnDiskMessage('run', leftOnDisk)}
+        </p>}
       </div>
       <div className={cn(RW.sheetF, 'justify-end')}>
-        <button type="button" className={runBtn({ variant: 'ghost' })} disabled={deleting} onClick={onClose}>Cancel</button>
-        <button type="button" className={runBtn({ variant: 'dangerSolid' })} disabled={deleting} onClick={() => void handleConfirm()}>
+        <button type="button" className={runBtn({ variant: 'ghost' })} disabled={deleting} onClick={close}>
+          {leftOnDisk.length > 0 ? 'Close' : 'Cancel'}
+        </button>
+        <button
+          type="button"
+          className={runBtn({ variant: 'dangerSolid' })}
+          disabled={deleting || leftOnDisk.length > 0}
+          onClick={() => void handleConfirm()}
+        >
           <Icon name="trash" />
           {deleting ? confirmBusyLabel : dialogTitle}
         </button>

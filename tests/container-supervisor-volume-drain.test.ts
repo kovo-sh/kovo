@@ -15,7 +15,6 @@ import { LAB_LABELS } from '../src/server/lab-proxy.ts'
 import {
   ContainerSupervisor,
   labRunRecordPath,
-  readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import type {
@@ -23,6 +22,7 @@ import type {
   LabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { LAB_DOCKER_ARGV_BATCH_SIZE } from '../src/server/runtime/sandbox/container-supervisor-contract.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 interface FakeContainer {
   /** `''` = carries no lab labels, so label scans never list it. */

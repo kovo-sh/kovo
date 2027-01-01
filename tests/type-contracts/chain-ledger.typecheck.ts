@@ -8,14 +8,14 @@ import type {
   AblationOutcome,
   BuildableChainEdge,
   ChainEdge,
-  ChainEdgeBuildability,
-  ChainLedger,
+  ChainEdgeIntent,
   ChainSettlementOutcome,
   ChainValueHandle,
   NotSentAblation,
   ObservedChainEdge,
   SentAblation,
 } from '../../src/server/verify/coding-prove/prove-chain-types.ts'
+import type { RoundChainState } from '../../src/server/verify/coding-prove/prove-round-state.ts'
 
 declare const rawString: string
 declare const handle: ChainValueHandle
@@ -30,19 +30,14 @@ requiresHandle(rawString)
 requiresHandle('__KOVO_MINT_0123456789abcdef__')
 const handleAsString: string = handle
 
-// --- ChainLedger: the declared arm requires its edge list; the undeclared arm carries none ---
-const undeclared: ChainLedger = { kind: 'undeclared' }
-const declared: ChainLedger = {
-  kind: 'declared',
-  edges: [{ producer: exchange, consumerStep: 1, value: handle }],
-}
-// @ts-expect-error a declared ledger must carry its edges
-const declaredWithoutEdges: ChainLedger = { kind: 'declared' }
-const rawValueLedger: ChainLedger = {
-  kind: 'declared',
-  // @ts-expect-error an edge intent cannot carry a raw string value
-  edges: [{ producer: exchange, consumerStep: 1, value: rawString }],
-}
+// --- RoundChainState / ChainEdgeIntent: a declared chain requires its edge list; an edge carries a handle, never raw text ---
+const undeclared: RoundChainState = { kind: 'undeclared' }
+const declared: RoundChainState = { kind: 'declared', hops: [], values: [], edges: [] }
+// @ts-expect-error a declared chain must carry its edges
+const declaredWithoutEdges: RoundChainState = { kind: 'declared', hops: [], values: [] }
+const intent: ChainEdgeIntent = { producer: exchange, consumerStep: 1, value: handle }
+// @ts-expect-error an edge intent cannot carry a raw string value
+const rawValueIntent: ChainEdgeIntent = { producer: exchange, consumerStep: 1, value: rawString }
 
 // --- AblationOutcome: a not_sent ablation has no exchange to cite ---
 const sentAblation: AblationOutcome = { kind: 'sent', exchange, ablatedWith: handle }
@@ -66,29 +61,17 @@ if (observedEdge.ablation.kind === 'sent') {
   const narrowedBuildable: BuildableChainEdge = narrowed
 }
 
-// --- ChainEdgeBuildability: not_sent resolves to the chain_ablation_unsent refusal, never buildable ---
-const sentVerdict: ChainEdgeBuildability<typeof sentEdge> = { kind: 'buildable', edge: sentEdge }
-const unsentVerdict: ChainEdgeBuildability<typeof unsentEdge> = {
-  kind: 'refused',
-  code: 'chain_ablation_unsent',
-  edge: unsentEdge,
-}
-const unsentAsBuildable: ChainEdgeBuildability<typeof unsentEdge> = {
-  // @ts-expect-error a not_sent edge cannot build into a buildable verdict
-  kind: 'buildable',
-  edge: unsentEdge,
-}
-// @ts-expect-error an un-narrowed edge has no buildability verdict at all
-const observedVerdict: ChainEdgeBuildability<typeof observedEdge> = {
-  kind: 'buildable',
-  edge: observedEdge,
-}
-
 // --- ChainSettlementOutcome: a buildable settlement admits only sent edges ---
 const settled: ChainSettlementOutcome = { kind: 'buildable', edges: [sentEdge] }
 const refusedUnsent: ChainSettlementOutcome = {
   kind: 'refused',
   code: 'chain_ablation_unsent',
+  edge: unsentEdge,
+}
+const refusedUndeclared: ChainSettlementOutcome = {
+  kind: 'refused',
+  // @ts-expect-error an undeclared chain is refused at the sandbox call, never as a settlement outcome
+  code: 'chain_ledger_undeclared',
   edge: unsentEdge,
 }
 const settledWithUnsent: ChainSettlementOutcome = {

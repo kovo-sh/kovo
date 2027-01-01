@@ -1,72 +1,105 @@
 // Rung-1 guard: overlapping `startRunLab` calls during an in-flight boot (and a failed relaunch) must never tear
 // down the out-of-root FS sentinel that an active lab boot / running stack is bind-mounted to.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
-import test from 'node:test'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import test, { type TestContext } from 'node:test'
 import type { ActionContext } from '../src/server/app/action-context.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { labRpc } from '../src/server/app/rpc/lab.ts'
-import { registerMountedRepoReader } from '../src/server/core/ports/storage-boundary-ports.ts'
-import type { Execution } from '../src/server/execution.ts'
+import { Execution } from '../src/server/execution.ts'
 import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
-import type { Store } from '../src/server/store.ts'
+import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { LabRunner } from '../src/server/lab-runner.ts'
+import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
+import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 delete process.env.DOCKER_HOST
-registerMountedRepoReader({
-  listMountedRepos: () => [],
-  projectReposDir: (dataDir, projectId) => `${dataDir}/${projectId}`,
-})
-
 interface Deferred {
   resolve: () => void
   reject: (err: Error) => void
 }
 
-function harness(runId: string) {
+/** The lab RPCs of a stored run, over the real runner and a container engine that holds each boot until the test lets it go. */
+function harness(t: TestContext, runId: string) {
   const mounts: LabFsSentinelMount[] = []
   const pending: Deferred[] = []
   const stopped: string[] = []
-  const store = {
-    directory: '/nonexistent-kovo-data',
-    run: (id: string) => ({ id, projectId: 'proj_lab' }),
-    project: () => ({ id: 'proj_lab', environment: 'local-lab', labConfig: { enabled: true } }),
-  } as unknown as Store
-  const labRunner = {
-    startLabTarget: (params: { runId: string; fsSentinelMount: LabFsSentinelMount }) => {
-      mounts.push(params.fsSentinelMount)
-      return new Promise((resolve, reject) => {
-        pending.push({
-          resolve: () =>
-            resolve({
-              targetId: 't',
-              runId: params.runId,
-              origin: 'http://127.0.0.1:1',
-              healthPath: '/',
-            }),
-          reject,
-        })
-      })
-    },
-    stopLabTarget: async (id: string) => {
-      stopped.push(id)
-    },
+  // Short, so that the proxy's socket paths fit under it.
+  const workspace = mkdtempSync('/tmp/klr-')
+  const env = withEnv({ KOVO_TMPDIR: workspace, TMPDIR: workspace })
+  const engine = bootedLabEngine(t)
+  let boot = Promise.resolve()
+  /** The first boot has asked for the app's container. */
+  const launching = Promise.withResolvers<void>()
+  const docker: DockerRunner = async (args, signal, role) => {
+    // The app's own container: every other one of a lab is labelled with its role.
+    if (args[0] === 'run' && !args.some(arg => arg.startsWith('dev.kovo.role='))) {
+      launching.resolve()
+      await boot
+    }
+    return engine.docker(args, signal, role)
   }
+  class WatchedRunner extends LabRunner {
+    override startLabTarget(params: Parameters<LabRunner['startLabTarget']>[0]) {
+      assert.ok(params.fsSentinelMount)
+      mounts.push(params.fsSentinelMount)
+      const held = Promise.withResolvers<void>()
+      boot = held.promise
+      boot.catch(() => {})
+      pending.push(held)
+      return super.startLabTarget(params)
+    }
+    override stopLabTarget(id: string) {
+      stopped.push(id)
+      return super.stopLabTarget(id)
+    }
+  }
+  const { listSqliteFiles } = engine
+  const labRunner = new WatchedRunner({
+    ...{ docker, listSqliteFiles, stateDir: join(workspace, 'state') },
+  })
+  const closes: (() => void)[] = []
+  const { store, projectId } = realRunStore(close => void closes.push(close), {
+    project: {
+      environment: 'local-lab',
+      labConfig: {
+        ...{ enabled: true, image: 'node:24-bookworm-slim', startCommand: 'node /app/server.js' },
+        ...{ internalPort: 8080, healthPath: '/health' },
+      },
+    },
+    runs: [runId],
+  })
+  const repo = join(projectReposDir(store.directory, projectId), 'acme', 'api')
+  mkdirSync(repo, { recursive: true })
+  writeFileSync(join(repo, 'server.js'), '')
+  const execution = new Execution(store, { labRunner, deterministicOnly: true })
+  t.after(async () => {
+    for (const held of pending) held.resolve()
+    await execution.stop()
+    await labRunner.stopAll()
+    for (const close of closes) close()
+    env[Symbol.dispose]()
+    rmSync(workspace, { recursive: true, force: true })
+  })
   const ctx: ActionContext = createActionContext({
     store: () => store,
-    execution: () => ({ labRunner }) as unknown as Execution,
+    execution: () => execution,
   })
   const start = () => labRpc.startRunLab(ctx, { runId })
-  return { ctx, mounts, pending, stopped, start }
+  return { ctx, mounts, pending, stopped, start, launching: launching.promise }
 }
 
 test(
   'overlapping startRunLab during an in-flight boot is refused without touching the active sentinel',
   { timeout: 5_000 },
-  async () => {
+  async t => {
     const runId = 'run_inflight_overlap'
-    const h = harness(runId)
+    const h = harness(t, runId)
     const first = h.start()
     assert.equal(h.mounts.length, 1)
     const activeDir = h.mounts[0]!.hostDir
@@ -88,9 +121,9 @@ test(
 test(
   'failed relaunch releases only its own sentinel; the running stack sentinel stays intact',
   { timeout: 5_000 },
-  async () => {
+  async t => {
     const runId = 'run_failed_relaunch'
-    const h = harness(runId)
+    const h = harness(t, runId)
     const first = h.start()
     h.pending[0]!.resolve()
     await first
@@ -123,11 +156,12 @@ test(
 test(
   'run disposed mid-boot releases the in-flight sentinel and the late boot is stopped, never re-owned',
   { timeout: 5_000 },
-  async () => {
+  async t => {
     const runId = 'run_disposed_mid_boot'
-    const h = harness(runId)
+    const h = harness(t, runId)
     const boot = h.start()
     const inflightDir = h.mounts[0]!.hostDir
+    await h.launching
     runAllRunDisposers(runId)
     assert.equal(existsSync(inflightDir), false, 'run disposer removes the in-flight sentinel')
     h.pending[0]!.resolve()

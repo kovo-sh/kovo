@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { after } from 'node:test'
 import { isSecretWorkspacePath } from '../src/server/core/fs/secret-workspace-path.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import { isPatchWithheldPath } from '../src/server/remediation/patch-path-custody.ts'
 import { parseRipgrepJsonRecords } from '../src/server/remediation/patch-search-records.ts'
 import { runAuthorTool } from '../src/server/remediation/patch-workflow-author-tools.ts'
@@ -65,11 +66,11 @@ test('author read and the repo jail refuse every canonical secret and still read
   for (const rel of WITHHELD) {
     assert.equal(isSecretWorkspacePath(rel), true, rel)
     assert.equal((await authorRead(rel)).error, 'path refused (sensitive)', rel)
-    assert.equal(safeReadRepoFile(repo, hostParsedRepoRelPath(rel)), null, rel)
+    assert.deepEqual(safeReadRepoFile(repo, hostParsedRepoRelPath(rel)), err('absent'), rel)
   }
   for (const rel of READABLE) {
     assert.equal((await authorRead(rel)).content, BODY, rel)
-    assert.equal(safeReadRepoFile(repo, hostParsedRepoRelPath(rel)), BODY, rel)
+    assert.deepEqual(safeReadRepoFile(repo, hostParsedRepoRelPath(rel)), ok(BODY), rel)
   }
 })
 

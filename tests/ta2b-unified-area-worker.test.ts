@@ -26,7 +26,7 @@ const PROVER_LINE = workerDutyLine('prover', 'mounted')
 const BLACK_BOX_LINE = workerDutyLine('prover', 'black_box')
 
 function rootHarness(agents = 4) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const launched: RootWorkerSpec[] = []
   const host: RootOrchestrationHost = {
     ...emptySurfaceHost(),

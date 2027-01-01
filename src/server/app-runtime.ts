@@ -15,6 +15,7 @@
 import { resolve } from 'node:path'
 import { loadKovoConfig } from './app/config/index.ts'
 import { runtimeConfigEnv } from './core/config/index.ts'
+import { isErr, tryResult, tryResultAsync, unwrapOrThrow, type Result } from './core/fx/result.ts'
 import {
   composeExecutionServices,
   type BrokerFactory,
@@ -39,7 +40,7 @@ import { getSharedLabRunner, type LabRunner } from './lab-runner.ts'
 import {
   consumeStoreStartupReclaimedContainers,
   isStoreStartupRecovered,
-  markStoreStartupRecovered,
+  recordStoreStartupReclaimedContainers,
   type ReclaimedLabContainerRef,
 } from './lifecycle.ts'
 import { licenseAllows, readLicense, type LicenseOptions } from './license.ts'
@@ -50,7 +51,7 @@ import { assertValidRunId, InvalidRunIdError, RunContext } from './run-context.t
 import type { RunContextOptions, RunDrainReport } from './run-context.ts'
 import { StorageMaintenanceController } from './storage/storage-maintenance.ts'
 import type { StorageMaintenanceOptions } from './storage/storage-maintenance.ts'
-import { dataDirectory, Store, store as legacyStore, type RecoveryReport, type Run } from './store.ts'
+import { dataDirectory, describeStoreCloseFailure, Store, store as legacyStore, type RecoveryReport, type Run } from './store.ts'
 
 export interface AppRuntimeOptions {
   /** Resolved data directory for SQLite store, OOB relay, and kill-switch backing file. */
@@ -119,8 +120,24 @@ export interface AppRuntimeStartupRecoveryOptions {
 export interface AppRuntimeStartupRecoveryReport {
   storeReport: RecoveryReport
   reclaimedContainers: ReclaimedLabContainerRef[]
-  labResults: LabRecoveryResult[]
+  /** A lab clean-up that failed leaves containers behind; the store is recovered all the same. */
+  labResults: Result<LabRecoveryResult[], { kind: 'lab_reap_failed'; cause: unknown }>
   alreadyRecovered: boolean
+}
+
+/** Runs a dead process left `running` are still `running`: nothing may be scheduled over this store. */
+export interface StoreRecoveryFailure {
+  kind: 'store_recovery_failed'
+  cause: unknown
+}
+
+const NOTHING_TO_RECOVER: RecoveryReport = {
+  pausedRuns: 0,
+  requeuedAssignments: 0,
+  resetBoardMembers: 0,
+  expiredApprovals: 0,
+  reclaimedContainers: [],
+  changed: false,
 }
 
 const APP_RUNTIME_SYMBOL = Symbol.for('kovo.appRuntime')
@@ -246,14 +263,12 @@ export class AppRuntime {
         this.storeFactory ? this.storeFactory(this.dataDir) : new Store(this.dataDir, { autoRecover: this.autoRecoverStore }),
       )
     }
-    if (isShared) {
-      // If an external caller closed the shared Store directly, re-acquire cleanly.
-      const registry = (globalThis as Record<symbol, Map<string, Store> | undefined>)[STORE_SINGLETON_SYMBOL]
-      if (registry && registry.get(this.dataDir) !== slot.store) {
-        const shared = getSharedStoreSlot(this.dataDir, this.autoRecoverStore)
-        if (slot.kind === 'maintained') slot.maintenance.stop()
-        return this.adoptStore(shared)
-      }
+    // If an external caller closed the shared Store directly, re-acquire cleanly. An open one is kept even when it is in
+    // no registry: `kovo scan` hands its own in, and a second Store over that directory is refused.
+    if (isShared && slot.store.isClosed) {
+      const shared = getSharedStoreSlot(this.dataDir, this.autoRecoverStore)
+      if (slot.kind === 'maintained') slot.maintenance.stop()
+      return this.adoptStore(shared)
     }
     return slot.store
   }
@@ -372,6 +387,7 @@ export class AppRuntime {
    *  3. Hands every reclaimed container row to `labRunner.ensureStartupRecovery(store, { persistedContainers })`
    *     so web, CLI, and test entry points never leak Docker lab containers after a crash.
    * Coalesces concurrent calls and is idempotent across restarts (pass `{ force: true }` to re-run).
+   * Rejects when the store cannot be recovered, and then the next call tries again.
    */
   startupRecover(options: AppRuntimeStartupRecoveryOptions = {}): Promise<AppRuntimeStartupRecoveryReport> {
     const { recovery } = this.open()
@@ -379,48 +395,46 @@ export class AppRuntime {
       return recovery.value.then(report => ({ ...report, alreadyRecovered: true }))
     }
     const task = this.performStartupRecover(options)
-    this.update({ recovery: { kind: 'built', value: task } })
+    const slot = { kind: 'built', value: task } as const
+    this.update({ recovery: slot })
+    task.catch(() => {
+      if (this.state.phase !== 'closed' && this.state.recovery === slot) this.update({ recovery: NONE })
+    })
     return task
+  }
+
+  /** Step 1 of `startupRecover()`, once per Store. Reclaimed containers wait for the lab step. */
+  recoverStore(
+    options: Pick<AppRuntimeStartupRecoveryOptions, 'now' | 'force'> = {},
+  ): Result<RecoveryReport, StoreRecoveryFailure> {
+    this.open()
+    return tryResult(
+      () => {
+        const storeInstance = this.store
+        if (!options.force && isStoreStartupRecovered(storeInstance)) return NOTHING_TO_RECOVER
+        const report = storeInstance.recover(options.now)
+        recordStoreStartupReclaimedContainers(storeInstance, report.reclaimedContainers)
+        return report
+      },
+      cause => ({ kind: 'store_recovery_failed', cause }),
+    )
   }
 
   private async performStartupRecover(
     options: AppRuntimeStartupRecoveryOptions,
   ): Promise<AppRuntimeStartupRecoveryReport> {
+    const storeReport = unwrapOrThrow(this.recoverStore(options), storeRecoveryError)
     const storeInstance = this.store
-    const stashed = consumeStoreStartupReclaimedContainers(storeInstance)
-    const shouldRunSqlRecover = Boolean(options.force) || !isStoreStartupRecovered(storeInstance)
-    const storeReport: RecoveryReport = shouldRunSqlRecover
-      ? storeInstance.recover(options.now)
-      : {
-          pausedRuns: 0,
-          requeuedAssignments: 0,
-          resetBoardMembers: 0,
-          expiredApprovals: 0,
-          reclaimedContainers: [],
-          changed: false,
-        }
-    markStoreStartupRecovered(storeInstance)
     const dedup = new Map<string, ReclaimedLabContainerRef>()
-    for (const ref of [...stashed, ...storeReport.reclaimedContainers]) {
+    for (const ref of consumeStoreStartupReclaimedContainers(storeInstance)) {
       dedup.set(`${ref.runId}\0${ref.containerName}`, ref)
     }
     const reclaimedContainers = [...dedup.values()]
-    const labRunner: StartupRecoveryLabRunner = options.labRunner ?? getSharedLabRunner()
-    const labOpts = {
-      persistedContainers: reclaimedContainers,
-      ...(options.includeLiveOwners !== undefined ? { includeLiveOwners: options.includeLiveOwners } : {}),
-    }
-    const labResults = labRunner.recoverOnStartup
-      ? await labRunner.recoverOnStartup(storeInstance, labOpts)
-      : labRunner.ensureStartupRecovery
-        ? await labRunner.ensureStartupRecovery(storeInstance, labOpts)
-        : []
-    return {
-      storeReport,
-      reclaimedContainers,
-      labResults,
-      alreadyRecovered: false,
-    }
+    const labResults = await tryResultAsync(
+      () => this.handToLab(storeInstance, reclaimedContainers, options),
+      cause => ({ kind: 'lab_reap_failed' as const, cause }),
+    )
+    return { storeReport, reclaimedContainers, labResults, alreadyRecovered: false }
   }
 
   /**
@@ -435,13 +449,17 @@ export class AppRuntime {
     if (slot.kind === 'none') return []
     const stashed = consumeStoreStartupReclaimedContainers(slot.store)
     if (stashed.length === 0) return []
-    const labRunner: StartupRecoveryLabRunner = options.labRunner ?? getSharedLabRunner()
-    const labOpts = {
-      persistedContainers: stashed,
-      ...(options.includeLiveOwners !== undefined ? { includeLiveOwners: options.includeLiveOwners } : {}),
-    }
-    if (labRunner.recoverOnStartup) return await labRunner.recoverOnStartup(slot.store, labOpts)
-    if (labRunner.ensureStartupRecovery) return await labRunner.ensureStartupRecovery(slot.store, labOpts)
+    return await this.handToLab(slot.store, stashed, options)
+  }
+
+  private async handToLab(
+    storeInstance: Store,
+    persistedContainers: ReclaimedLabContainerRef[],
+    { labRunner = getSharedLabRunner(), includeLiveOwners }: AppRuntimeStartupRecoveryOptions,
+  ): Promise<LabRecoveryResult[]> {
+    const labOpts = { persistedContainers, ...(includeLiveOwners !== undefined ? { includeLiveOwners } : {}) }
+    if (labRunner.recoverOnStartup) return await labRunner.recoverOnStartup(storeInstance, labOpts)
+    if (labRunner.ensureStartupRecovery) return await labRunner.ensureStartupRecovery(storeInstance, labOpts)
     return []
   }
 
@@ -672,8 +690,9 @@ export class AppRuntime {
     if (slot.kind !== 'none') {
       this.update({ store: NONE })
       try {
-        slot.store.close()
+        const closed = slot.store.close()
         storeClosed = true
+        if (isErr(closed)) errors.push(describeStoreCloseFailure(closed.error))
       } catch (err) {
         errors.push(`store-close: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -749,6 +768,12 @@ export function getAppRuntime(options: AppRuntimeOptions = {}): AppRuntime {
   })
   registry.set(dir, created)
   return created
+}
+
+/** For callers that cannot go on without a recovered store. */
+export function storeRecoveryError({ cause }: StoreRecoveryFailure): Error {
+  const detail = cause instanceof Error ? cause.message : String(cause)
+  return new Error(`Crash recovery of the store failed, so no scan can run: ${detail}`, { cause })
 }
 
 /** Thin backward-compatible delegate returning the active `AppRuntime`'s `Store`. */

@@ -46,6 +46,8 @@ type Decision =
 const scheduler = (await import(new URL('../pool-scheduler.mjs', import.meta.url).href)) as {
   probePool(opts: {
     nodes: readonly object[]
+    sshTimeoutMs?: number
+    env: Record<string, string | undefined>
     deps: { reap: { claim(nodes: readonly object[]): Set<string> } }
   }): Promise<{ nodes: ProbedNode[] }>
   resolveProfile(jobKind: string): { cores: number; ramGb: number; containers?: number }
@@ -77,9 +79,17 @@ const { withContainerReservations } = (await import(
  * Probe every configured node. The drainer is an observer: it never runs the scheduler's orphan reaper (that
  * belongs to placing callers), so its probe is telemetry only.
  */
-export async function probeFleetNodes(env: Record<string, string | undefined>) {
+export async function probeFleetNodes(
+  env: Record<string, string | undefined>,
+  {
+    nodes: listed = loadPoolConfig({ env }),
+    sshTimeoutMs,
+  }: { nodes?: readonly object[]; sshTimeoutMs?: number } = {},
+) {
   const { nodes } = await scheduler.probePool({
-    nodes: loadPoolConfig({ env }),
+    nodes: listed,
+    ...(sshTimeoutMs === undefined ? {} : { sshTimeoutMs }),
+    env,
     deps: { reap: { claim: () => new Set() } },
   })
   return nodes

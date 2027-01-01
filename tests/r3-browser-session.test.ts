@@ -275,7 +275,8 @@ test('R3-H-3: live createBrowserSessionProxy denies out-of-scope CONNECT and HTT
     allowLocalLab: true,
     allowedOrigins: [allowedOrigin],
     idpOrigins: [idpOrigin],
-    resolveHost: async () => ['93.184.216.34'],
+    // As the real resolver answers: an address is its own answer, every name is public.
+    resolveHost: async host => [host === '127.0.0.1' ? host : '93.184.216.34'],
   })
   t.after(() => proxy.close())
 

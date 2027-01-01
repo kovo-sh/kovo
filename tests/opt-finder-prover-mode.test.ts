@@ -215,7 +215,7 @@ describe('area workers through the real engine', () => {
 })
 
 describe('spawn arguments and framing', () => {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const { seq: lead } = board.postLead('w9', 'src/items', 'owner check skipped', {
     kind: 'model_authored',
   }).event

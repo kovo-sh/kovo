@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createPersona, newProject, newRun } from '../src/domain.ts'
-import type { ActionContext } from '../src/server/app/action-context.ts'
+import { createActionContext } from '../src/server/app/action-context.ts'
 import { redactDeep } from '../src/server/app/export/sarif-export-redact.ts'
 import type { SarifFix } from '../src/server/app/export/sarif-export-types.ts'
 import { buildCoverageGapReport } from '../src/server/app/export/coverage-gaps/coverage-gaps.ts'
@@ -221,7 +221,7 @@ test('P0-2: large exports are redacted chunk-by-chunk, never truncated', () => {
 test('P0-3: Markdown and SARIF RPC downloads share KOVO_ZDR_MODE; unset falls back to the env', t => {
   const { store } = makeStore(t)
   const { runId, reportId } = setupReportedRun(store, `Assess contact ${PII_EMAIL}`, false)
-  const ctx = { store: () => store } as unknown as ActionContext
+  const ctx = createActionContext({ store: () => store })
   const download = () => ({
     md: reportsRpc.downloadReportMarkdown(ctx, { runId, reportId }).content,
     sarif: reportsRpc.exportSarif(ctx, { runId, reportId }).content,
@@ -270,7 +270,7 @@ test('Markdown report and SARIF RPC: a reviewed Tier 3 row ships redacted; an un
     pathTemplate: '/api/webhooks/billing',
     vulnerabilityCase: `The handler accepts ${PERSONA_SECRET} from any caller.`,
   })
-  const ctx = { store: () => store } as unknown as ActionContext
+  const ctx = createActionContext({ store: () => store })
   const md = reportsRpc.downloadReportMarkdown(ctx, { runId, reportId }).content
   assert.match(md, /### Tier 3: Source-Evidenced \(1\)/)
   assert.ok(md.includes('src/routes/webhooks.ts:42-68'))
@@ -327,7 +327,7 @@ test('plain-text report export scrubs exact stored secrets the client pattern re
 test('plain-text report export honours KOVO_ZDR_MODE through the RPC like Markdown and SARIF', t => {
   const { store } = makeStore(t)
   const { runId, reportId } = setupReportedRun(store, `Assess contact ${PII_EMAIL}`, false)
-  const ctx = { store: () => store } as unknown as ActionContext
+  const ctx = createActionContext({ store: () => store })
   const rpc = () => reportsRpc.exportReportText(ctx, { runId, reportId }).content
   const zdrOn = withZdrEnv('1', rpc)
   assert.doesNotMatch(zdrOn, new RegExp(PII_EMAIL.replace(/\./g, '\\.')))

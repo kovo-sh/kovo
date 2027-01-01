@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { check, engineHost, FAIL, firstLine, isProbeFailure, LIMITS_TITLE, PASS, SCAN_WORKER_TITLE, WARN } from './doctor-scan-checks.mjs'
 import { inspectGate } from './lab-copy-gate.mjs'
+import { labsStandingStill } from './lab-standstill.mjs'
 import { halfLabs } from './labs-after-restart.mjs'
 import { resolveHome } from './rpc.mjs'
 import { checkBuildx, updateDockerTool } from './runtime/docker-tools.mjs'
@@ -145,6 +146,14 @@ export async function wslKeeperChecks(ctx, before, engineRuns) {
 export const halfLabChecks = async (ctx, home, docker) =>
   (await halfLabs(ctx, () => ({ docker }), home, null)).map(({ what, next }) =>
     check('lab-part-off', 'Labs run with all their parts', false, WARN, what, next))
+
+/**
+ * The labs that stand still with nobody at work on them: a row for each. @param {Parameters<typeof labsStandingStill>[0]} ctx
+ * @param {string} home @param {import('./lab-network.mjs').LabEngine['docker']} docker @param {string} kovoProject
+ */
+export const standingLabChecks = async (ctx, home, docker, kovoProject) =>
+  (await labsStandingStill(ctx, () => ({ docker, kovoProject }), home)).map(({ what, next }) =>
+    check('lab-stands-still', 'No lab stands still', false, WARN, what, next))
 
 /** Whose Docker answers, for a Kovo that is on this Linux computer and not in its VM. @param {boolean} inUse */
 export async function reusedNote(ctx, home, inUse, probes) {

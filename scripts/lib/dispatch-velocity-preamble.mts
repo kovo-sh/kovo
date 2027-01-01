@@ -159,7 +159,8 @@ export function buildVelocityPreamble({
     ...(has(SESSION_TESTS_SCRIPT)
       ? [
           `  - More than a handful of test files: run them with \`node ${SESSION_TESTS_SCRIPT} <files>\`, not \`node --test\`; ` +
-            'it uses a free Mac when there is one, else it runs them here.',
+            'it uses a free Mac when there is one, else it runs them here. In the shell of a Claude session a plain ' +
+            '`node --test <files>` does the same; `KOVO_SESSION_TESTS=off` in front of it keeps that run here.',
         ]
       : []),
     ...WORKER_SPEED_RULE_LINES,

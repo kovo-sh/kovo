@@ -17,7 +17,6 @@
  * Navigation, ID resolution, parameter discovery and payload synthesis belong to the agent (`kovo.get`, `kovo.browser`,
  * `/repos` `rg` / `ast-grep`), never to a pre-LLM crawler.
  */
-import { existsSync } from 'node:fs'
 import { assertNever } from '../../../shared/run-status.ts'
 import { UntrustedComputeAbortedError } from '../../core/ports/runtime-discovery.ts'
 import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
@@ -46,7 +45,7 @@ function normalizeOrigins(raw: readonly string[]): string[] {
 function resolveStaticSnapshot(params: Phase0ReconParams): StaticWorkspaceSnapshot | undefined {
   const { staticSnapshot, reposDir, timeline } = params
   if (staticSnapshot) return traceRepositoryRead(timeline, () => staticSnapshot)
-  if (!reposDir || !existsSync(reposDir)) {
+  if (!reposDir) {
     recordSkippedStep(timeline, 'mounted_repos_read', 'no_repository')
     return undefined
   }
