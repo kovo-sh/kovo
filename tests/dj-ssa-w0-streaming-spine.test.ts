@@ -128,6 +128,7 @@ async function harness(t: TestContext) {
       const [method = '', path = ''] = op.split(' ')
       const exchange: ExploreScriptExchange = {
         ...{ exchangeId: `${workerId}-${roundId}`, persona, method, path, status },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${roundId}`, foreignCanaryHits: [] },
       }
       routeLedger.foldExplore({
@@ -326,6 +327,7 @@ describe('2. reader -> Root -> prover -> reader, through the production engine',
                 path: '/admin/a',
                 status: 403,
               },
+              universe: { kind: 'canonical' as const },
               ...{ bytes: 2, preview: '{}', bodyDigest: 'sha256:1', foreignCanaryHits: [] },
             },
           ],

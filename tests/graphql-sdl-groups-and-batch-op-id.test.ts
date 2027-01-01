@@ -244,6 +244,7 @@ function session(t: TestContext, repoDir: string) {
     const exchanges = [
       {
         ...{ exchangeId, persona: 'mia', method: 'POST', path, status: 200, preview: '' },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: responseBody.length, bodyDigest, foreignCanaryHits: [] },
         archive: {
           ...{ origin: TARGET, contentType: 'application/json', bodyTruncated: false, bodyDigest },

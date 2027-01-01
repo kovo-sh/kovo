@@ -139,6 +139,7 @@ describe('RunSurfaceAdapter', () => {
       bytes: body.length,
       preview: body,
       bodyDigest: 'sha256:spec',
+      universe: { kind: 'canonical' as const },
       foreignCanaryHits: [],
       archive: {
         origin: TARGET,
@@ -168,6 +169,7 @@ describe('RunSurfaceAdapter', () => {
       bytes: 2,
       preview: '{}',
       bodyDigest: `sha256:${seq}`,
+      universe: { kind: 'canonical' as const },
       foreignCanaryHits: [],
     })
     ledger.foldExplore({

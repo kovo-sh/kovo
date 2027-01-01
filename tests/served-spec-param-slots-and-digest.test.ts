@@ -41,6 +41,7 @@ function harness(t: TestContext) {
     const exchanges = [
       {
         ...{ exchangeId: stem, persona: 'alice', method, path, status: 200 },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: body.length, preview: '', bodyDigest, foreignCanaryHits: [] },
         archive: {
           origin: TARGET,

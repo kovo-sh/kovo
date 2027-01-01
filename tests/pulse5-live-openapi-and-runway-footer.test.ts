@@ -74,6 +74,7 @@ function harness() {
       bytes: Buffer.byteLength(body),
       preview: body.slice(0, 1024),
       bodyDigest: `sha256:body-${seq}`,
+      universe: { kind: 'canonical' as const },
       foreignCanaryHits: [],
       ...(archive === 'none' ? {} : { archive: ref }),
     }

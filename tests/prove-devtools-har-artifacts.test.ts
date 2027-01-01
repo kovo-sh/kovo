@@ -156,6 +156,7 @@ function openRound(opts: { readonly hostRecorded?: boolean } = {}) {
       exchanges,
       consoleSnapshot: () => [],
       redirectCanaryOrigins: () => new Set<string>(),
+      universeOf: () => ({ kind: 'canonical' as const }),
       personaCanaries: () => [],
       sensors: () => UNARMED_SENSORS,
       // The host mint scrub: a minted plaintext never leaves the round.
