@@ -91,22 +91,7 @@ export const TEST_FILE_RE = /(?:^|\/)(?:tests?|__tests__)\/|(?:\.test|\.spec)\.[
  * Known precision-sensitive / gate-tracked unwired primitives preserved across baseline refreshes.
  * These MUST NEVER be rushed live without their measured-gate ticket.
  */
-export const DEFAULT_KEEP_UNWIRED: readonly KeepUnwiredEntry[] = [
-  {
-    key: 'src/server/core/scope/policy.ts::signScopeManifest',
-    disposition: 'keep-unwired',
-    ticket: 'MEASURED-GATE-SIGNED-SCOPE',
-    reason:
-      'Precision-sensitive signed-scope manifest signing; keep unwired until measured-gate ticket lands.',
-  },
-  {
-    key: 'src/server/core/scope/policy.ts::evaluateSignedScopeRequest',
-    disposition: 'keep-unwired',
-    ticket: 'MEASURED-GATE-SIGNED-SCOPE',
-    reason:
-      'Precision-sensitive signed-scope request enforcement; keep unwired until measured-gate ticket lands.',
-  },
-]
+export const DEFAULT_KEEP_UNWIRED: readonly KeepUnwiredEntry[] = []
 
 /** Exact-path production entrypoint files (resolved through move-ledger aliases). */
 export const PRODUCTION_ENTRYPOINT_FILES: readonly string[] = ['src/server.ts', 'src/actions.ts']

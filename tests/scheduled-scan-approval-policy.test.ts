@@ -15,6 +15,7 @@ import { runControlsRpc } from '../src/server/app/rpc/run-controls.ts'
 import { schedulesRpc } from '../src/server/app/rpc/schedules.ts'
 import { AppRuntime } from '../src/server/app-runtime.ts'
 import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
+import { tier3ApprovalInput } from './helpers/tier3-approval-input.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { Execution } from '../src/server/execution.ts'
 import { activateLicense } from '../src/server/license.ts'
@@ -85,13 +86,14 @@ async function scheduledAfter(t: TestContext, policy: ApprovalPolicy) {
 
   const origin = toCanonicalOrigin(LAB_ORIGIN)
   assert.ok(origin)
-  const write = await evaluateTier3Approval({
-    policy: run.approvalPolicy ?? 'auto_review',
-    ...{ origin, method: 'POST', pathAndQuery: '/api/orders', bodyPreview: '{"note":"qa"}' },
-    ...tier3JudgeRunBindings(db, run, 'local-lab'),
-    offline: true,
-  })
-  return { approvalPolicy: run.approvalPolicy, decision: write.decision, stage: write.stage }
+  const write = evaluateTier3Approval(
+    tier3ApprovalInput({
+      ...{ policy: run.approvalPolicy ?? 'auto_review', origin, environment: 'local-lab' },
+      ...{ pathAndQuery: '/api/orders', bodyPreview: '{"note":"qa"}' },
+      ...tier3JudgeRunBindings(db, run, 'local-lab'),
+    }),
+  )
+  return { approvalPolicy: run.approvalPolicy, decision: write.decision }
 }
 
 describe('approval policy of a scheduled scan', () => {
@@ -99,13 +101,15 @@ describe('approval policy of a scheduled scan', () => {
     assert.deepEqual(await scheduledAfter(t, 'strict'), {
       approvalPolicy: 'strict',
       decision: 'escalate_human',
-      stage: 'strict',
     })
   })
 
   for (const policy of ['yolo', 'auto_review'] as const) {
     it(`uses Auto-Review after a run with ${policy}`, async t => {
-      assert.equal((await scheduledAfter(t, policy)).approvalPolicy, 'auto_review')
+      assert.deepEqual(await scheduledAfter(t, policy), {
+        approvalPolicy: 'auto_review',
+        decision: 'approve',
+      })
     })
   }
 })

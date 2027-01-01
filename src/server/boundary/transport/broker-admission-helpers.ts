@@ -1,5 +1,5 @@
 /**
- * Request-broker circuit layer: aggregate (apex / IP) rate buckets, the run's origin quiesce barrier, and
+ * Request-broker circuit layer: the run's origin quiesce barrier, and
  * origin/route circuit breakers with exponential half-open backoff.
  *
  * Split out of `broker-admission.ts` (behavior-preserving, verbatim moves; `private` -> `protected`
@@ -9,12 +9,8 @@
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import {
-  type AggregateBucketKind,
-  classifyTargetClass,
   classifyTargetLoadStatus,
-  normalizeIpBucketKey,
   TARGET_LOAD_POLICY_DEFAULTS,
-  type TargetClass,
   throttleBackoffMs,
 } from '../../target-load-policy.ts'
 import { type OriginBudgetEvent, recordOriginWireFailure } from './origin-budget-breaker.ts'
@@ -22,7 +18,6 @@ import { BrokerJarBase } from './broker-jar.ts'
 import { type OriginQuiesceHop, releaseHopLease } from './origin-quiesce-barrier.ts'
 import { BrokerOriginQuiesce } from './broker-origin-quiesce.ts'
 import {
-  type AggregateRateBucket,
   BrokerCircuitOpen,
   normalizeRunKey,
   type OriginHealth,
@@ -92,119 +87,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     { readonly gate: OriginRecoveryGate; readonly unsubscribe: () => void }
   >()
 
-  private isAggregateKeyReferenced(kind: AggregateBucketKind, key: string): boolean {
-    for (const runKinds of this.activeAggregateKeysByRun.values()) {
-      if (runKinds.get(kind)?.has(key)) return true
-    }
-    return false
-  }
-
-  private evictAggregateBucketsIfNeeded(kind: AggregateBucketKind, now: number): void {
-    const map = this.aggregateBuckets[kind]
-    if (map.size < TARGET_LOAD_POLICY_DEFAULTS.maxAggregateBuckets) return
-    for (const [key, bucket] of map) {
-      if (
-        bucket.inFlight <= 0 &&
-        now - bucket.lastUsed >= TARGET_LOAD_POLICY_DEFAULTS.aggregateBucketIdleTtlMs &&
-        !this.isAggregateKeyReferenced(kind, key)
-      ) {
-        map.delete(key)
-      }
-    }
-    while (map.size >= TARGET_LOAD_POLICY_DEFAULTS.maxAggregateBuckets) {
-      let evicted = false
-      for (const [key, bucket] of map) {
-        if (bucket.inFlight <= 0) {
-          map.delete(key)
-          evicted = true
-          break
-        }
-      }
-      if (!evicted) break
-    }
-  }
-
-  protected acquireAggregateBucket(
-    kind: AggregateBucketKind,
-    key: string,
-    rps: number,
-    now: number,
-    runKey?: string,
-  ): AggregateRateBucket {
-    const map = this.aggregateBuckets[kind]
-    let bucket = map.get(key)
-    if (!bucket) {
-      this.evictAggregateBucketsIfNeeded(kind, now)
-      bucket = { tokens: rps, lastRefill: now, lastUsed: now, inFlight: 0 }
-      map.set(key, bucket)
-    } else {
-      map.delete(key)
-      bucket.lastUsed = now
-      map.set(key, bucket)
-      refillTokenBucket(bucket, rps, now)
-    }
-    if (runKey) {
-      let runKinds = this.activeAggregateKeysByRun.get(runKey)
-      if (!runKinds) {
-        runKinds = new Map()
-        this.activeAggregateKeysByRun.set(runKey, runKinds)
-      }
-      let keys = runKinds.get(kind)
-      if (!keys) {
-        keys = new Set()
-        runKinds.set(kind, keys)
-      }
-      keys.add(key)
-    }
-    return bucket
-  }
-
-  protected disposeAggregateBuckets(runKey: string, now: number): void {
-    const runKinds = this.activeAggregateKeysByRun.get(runKey)
-    this.activeAggregateKeysByRun.delete(runKey)
-    for (const kind of ['apex', 'ip'] as const) {
-      const map = this.aggregateBuckets[kind]
-      const keys = runKinds?.get(kind)
-      if (keys) {
-        for (const key of keys) {
-          if (!this.isAggregateKeyReferenced(kind, key)) {
-            const bucket = map.get(key)
-            if (!bucket || bucket.inFlight <= 0) {
-              map.delete(key)
-              this.lastAggregateWaitEventAt.delete(`${kind}:${key}`)
-            }
-          }
-        }
-      }
-      for (const [key, bucket] of map) {
-        if (
-          bucket.inFlight <= 0 &&
-          now - bucket.lastUsed >= TARGET_LOAD_POLICY_DEFAULTS.aggregateBucketIdleTtlMs &&
-          !this.isAggregateKeyReferenced(kind, key)
-        ) {
-          map.delete(key)
-          this.lastAggregateWaitEventAt.delete(`${kind}:${key}`)
-        }
-      }
-    }
-  }
-
-  /** Read-only count of active external registrable-apex rate buckets (diagnostics/tests). */
-  getApexBucketCount(): number {
-    return this.aggregateBuckets.apex.size
-  }
-
-  /** Read-only count of active external per-IP aggregate rate/concurrency buckets (diagnostics/tests). */
-  getIpBucketCount(): number {
-    return this.aggregateBuckets.ip.size
-  }
-
-  /** Read-only aggregate in-flight count for an external IP bucket (diagnostics/tests). */
-  getIpInFlight(ipAddress: string): number {
-    const key = normalizeIpBucketKey(ipAddress)
-    return key ? (this.aggregateBuckets.ip.get(key)?.inFlight ?? 0) : 0
-  }
-
   /** Read-only per-origin in-flight slot count (diagnostics/tests). */
   getOriginInFlight(origin: string): number {
     return this.origins.get(origin)?.inFlight ?? 0
@@ -237,7 +119,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     /** Load event emitted once per entered origin (`waitMs` = barrier wait; reason names the lease owner). */
     readonly event: {
       readonly kind: 'broker.quiesce.race_exclusive_grants' | 'broker.quiesce.ws_gated'
-      readonly targetClass: (origin: string) => TargetClass
       readonly reason: string
       readonly storage: SecondOrderStore | undefined
     }
@@ -270,14 +151,13 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         }
         const { lockWaitMs } = barrier.snapshotLease(leaseToken)
         entered.push({ origin, leaseToken, ownLease, hop, lockWaitMs })
-        const { kind, targetClass, reason, storage } = input.event
+        const { kind, reason, storage } = input.event
         const runId = input.runKey === 'default' ? null : input.runKey
         const owner = ownLease ? 'broker lease' : 'caller lease'
         const event = {
           kind,
           runId,
           origin,
-          targetClass: targetClass(origin),
           waitMs: Math.round(lockWaitMs),
         }
         this.emitLoadEvent({ ...event, reason: `${reason} (${owner})` }, storage)
@@ -509,10 +389,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       }
     } else {
       this.origins.clear()
-      this.aggregateBuckets.apex.clear()
-      this.aggregateBuckets.ip.clear()
-      this.activeAggregateKeysByRun.clear()
-      this.lastAggregateWaitEventAt.clear()
       this.routeCircuits.clear()
     }
   }
@@ -557,7 +433,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     audit: Grant['audit'],
     meta: {
       runId?: string | null
-      targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
     },
     why: (cooldownSec: number) => string,
@@ -575,7 +450,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         kind: 'broker.route_breaker_open',
         runId: meta.runId ?? null,
         origin,
-        targetClass: meta.targetClass ?? classifyTargetClass(origin),
         status,
         statusClass: classifyTargetLoadStatus(status),
         routeTemplate,
@@ -613,7 +487,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     audit: Grant['audit'],
     meta: {
       runId?: string | null
-      targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
       status?: number
       retryAfterSec?: number
@@ -639,7 +512,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         kind: 'broker.origin_breaker_open',
         runId: meta.runId ?? null,
         origin,
-        targetClass: meta.targetClass ?? classifyTargetClass(origin),
         ...(meta.status !== undefined
           ? { status: meta.status, statusClass: classifyTargetLoadStatus(meta.status) }
           : { statusClass: 'origin_down' as const }),
@@ -660,7 +532,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     audit: Grant['audit'],
     meta: {
       runId?: string | null
-      targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
       lane: string
     },
@@ -703,7 +574,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     audit: Grant['audit'],
     meta: {
       runId?: string | null
-      targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
       err?: unknown
       /** The admission lane that failed (`ForkAdmissionLanes`): a fork hop's own, else the origin itself. */
@@ -714,7 +584,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       meta.runId,
       requireCanonicalOrigin(origin),
       meta.err,
-      this.originBudgetEmitter(origin, meta.runId ?? null, meta.storage, meta.targetClass),
+      this.originBudgetEmitter(origin, meta.runId ?? null, meta.storage),
     )
     const state = this.health(meta.lane ?? origin)
     const now = this.now()
@@ -739,20 +609,12 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     origin: string,
     runId: string | null,
     storage?: SecondOrderStore,
-    targetClass?: TargetClass,
   ): (e: OriginBudgetEvent) => void {
     return e =>
       this.emitLoadEvent(
         {
           ...e,
           runId,
-          targetClass:
-            targetClass ??
-            classifyTargetClass(origin, {
-              ...(this.options.targetClassOverride !== undefined
-                ? { targetClassOverride: this.options.targetClassOverride }
-                : {}),
-            }),
         },
         storage,
       )

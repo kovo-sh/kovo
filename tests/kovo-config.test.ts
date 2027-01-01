@@ -19,7 +19,7 @@ import {
   RequestAdmissionEngine,
 } from '../src/server/boundary/transport/request-admission.ts'
 import {
-  resolveExternalApexRpsCap,
+  resolveBrokerPerOriginConcurrencyCap,
   resolveTargetLoadPolicy,
   TARGET_LOAD_POLICY_ENV_KEYS,
 } from '../src/server/target-load-policy.ts'
@@ -31,7 +31,7 @@ describe('KovoConfig schema', () => {
       KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: '1',
       KOVO_ALLOWED_PORTS: '8443, 99999, x, 3000',
       KOVO_DATA_DIR: '/data',
-      KOVO_EXTERNAL_IP_MAX_RPS: ' 12 ',
+      KOVO_BROKER_LOOPBACK_IN_FLIGHT: ' 12 ',
       KOVO_PHASE0_ORIGIN_CONCURRENCY: 'nope',
     })
     assert.deepEqual(config.safety, {
@@ -41,7 +41,7 @@ describe('KovoConfig schema', () => {
       dockerHost: null,
     })
     assert.deepEqual(config.operational.targetLoad, {
-      externalIpMaxRps: 12,
+      loopbackOriginMaxInFlight: 12,
       phase0OriginConcurrency: null,
     })
   })
@@ -60,12 +60,12 @@ describe('KovoConfig schema', () => {
   it('target-load knobs keep per-knob legacy parse semantics', () => {
     const { targetLoad } = loadKovoConfig({
       KOVO_PHASE0_BROWSER_CONCURRENCY: '3abc',
-      KOVO_EXTERNAL_APEX_MAX_RPS: '1e1',
+      KOVO_BROKER_LOOPBACK_IN_FLIGHT: '1e1',
       KOVO_PHASE_B_CONCURRENCY: '  ',
       KOVO_WORKER_CONCURRENCY: '5',
     }).operational
     assert.deepEqual(targetLoad, {
-      externalApexMaxRps: 10,
+      loopbackOriginMaxInFlight: 10,
       phase0BrowserConcurrency: 3,
       phaseBConcurrency: null,
       workerConcurrency: 5,
@@ -168,10 +168,11 @@ describe('canonical parsers', () => {
   })
 
   it('clamped target-load knobs keep the fallback on blank / invalid / below-min input', () => {
-    const apex = (raw: string) => resolveExternalApexRpsCap({ KOVO_EXTERNAL_APEX_MAX_RPS: raw })
-    for (const raw of ['  ', 'NaN', '0']) assert.equal(apex(raw), 45, raw)
-    assert.equal(apex('4.9'), 4)
-    assert.equal(apex('500'), 200)
+    const inFlight = (raw: string) =>
+      resolveBrokerPerOriginConcurrencyCap({ KOVO_BROKER_LOOPBACK_IN_FLIGHT: raw })
+    for (const raw of ['  ', 'NaN', '0', '1']) assert.equal(inFlight(raw), 24, raw)
+    assert.equal(inFlight('4.9'), 4)
+    assert.equal(inFlight('500'), 32)
   })
 
   it('port lists drop out-of-range and non-integer entries', () => {
@@ -224,17 +225,15 @@ describe('local-lab gate routes through core/config', () => {
 
 describe('target-load policy reads knobs through core/config', () => {
   it('falls back to the live env and prefers an injected env', () => {
-    withEnv({ KOVO_EXTERNAL_APEX_MAX_RPS: '9' }, () => {
-      assert.equal(resolveExternalApexRpsCap(), 9)
-      assert.equal(resolveTargetLoadPolicy().broker.externalApexMaxRps, 9)
+    withEnv({ KOVO_BROKER_LOOPBACK_IN_FLIGHT: '9' }, () => {
+      assert.equal(resolveBrokerPerOriginConcurrencyCap(), 9)
       assert.equal(
-        resolveTargetLoadPolicy({ env: { KOVO_EXTERNAL_APEX_MAX_RPS: '11' } }).broker
-          .externalApexMaxRps,
+        resolveBrokerPerOriginConcurrencyCap({ KOVO_BROKER_LOOPBACK_IN_FLIGHT: '11' }),
         11,
       )
     })
-    withEnv({ KOVO_EXTERNAL_APEX_MAX_RPS: undefined }, () => {
-      assert.equal(resolveExternalApexRpsCap(), 45)
+    withEnv({ KOVO_BROKER_LOOPBACK_IN_FLIGHT: undefined }, () => {
+      assert.equal(resolveBrokerPerOriginConcurrencyCap(), 24)
     })
   })
 })

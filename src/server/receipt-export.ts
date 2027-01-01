@@ -18,7 +18,7 @@ import { buildCoverageGapReport } from './app/export/coverage-gaps/coverage-gaps
 import { FindingCodec } from './core/dedup/finding-codec.ts'
 import type { ProofReceipt } from './core/receipts/receipt-schemas.ts'
 import { brokerExchanges, facts as factsTable, findings as findingsTable, replaySpecs, retestRuns } from './storage/schema.ts'
-import { canonicalJson } from './core/scope/policy.ts'
+import { canonicalJson } from './core/json/canonical-json.ts'
 import type { Store } from './store.ts'
 import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
 import { recordDigest, scrubText, sha256Hex } from './app/export/receipt-export-common.ts'

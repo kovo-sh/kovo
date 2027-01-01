@@ -11,7 +11,6 @@ import { type CanonicalOrigin, requireCanonicalOrigin } from '../../core/ports/f
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
-import { classifyTargetClass } from '../../target-load-policy.ts'
 import { classifyBrokerSession } from './broker-session-liveness.ts'
 import {
   personaLoginKey,
@@ -138,11 +137,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
   ): Promise<Pick<WireRequest, 'address' | 'admitted'>> {
     s.hopRouteTemplate = routeScopeForHop(lease.method, s.url.pathname, s.outboundHeaders)
     const chosenAddress = preferredPinnedAddress(s.addresses)
-    const targetClassOverride = this.resolveTargetClassOverride(grant)
-    s.hopTargetClass = classifyTargetClass(s.url.origin, {
-      allowLocalLab: s.localLab,
-      ...(targetClassOverride !== undefined ? { targetClassOverride } : {}),
-    })
     const scopeRunKey = this.resolveScopeRunKey(req, grant)
     s.telemetryRunId = scopeRunKey === 'default' ? null : scopeRunKey
     const personaHandle = s.includePersona ? (s.personaHandle ?? null) : null
@@ -186,11 +180,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         s.deadline,
         lease.slot.bypassConcurrency,
         s.hopRouteTemplate,
-        s.localLab,
         scopeRunKey,
         {
-          resolvedIp: chosenAddress.address,
-          targetClassOverride,
           storage: grant.storage,
           admissionBudgetMs: s.timeoutMs,
           rawRateLimitProbe: req.rawRateLimitProbe === true,
@@ -447,7 +438,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       probeClass: req.probeClass,
       rawRateLimitProbe: req.rawRateLimitProbe === true,
       runId: s.telemetryRunId,
-      targetClass: s.hopTargetClass,
       storage: grant.storage,
       lane: s.admissionLane,
     })
@@ -868,7 +858,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     if (!callerSignal.aborted && !(err instanceof KillSwitchTrippedError)) {
       this.recordTransportFailure(s.url.origin, grant.audit, {
         runId: s.telemetryRunId,
-        targetClass: s.hopTargetClass,
         storage: grant.storage,
         err,
         lane: s.admissionLane,

@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
 import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
-import { canonicalJson } from '../src/server/core/scope/policy.ts'
+import { canonicalJson } from '../src/server/core/json/canonical-json.ts'
 import * as facade from '../src/server/receipt-export.ts'
 import type { ProofReceiptExportPayload } from '../src/server/receipt-export.ts'
 import { sha256Hex } from '../src/server/app/export/receipt-export-common.ts'

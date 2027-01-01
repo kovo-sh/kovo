@@ -574,9 +574,12 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
   assert.equal(labGrant.approvalPolicy, 'auto_review')
 
   // Case C: Live approvalPolicy switch mid-run still takes precedence on an existing Grant
-  const t3 = createProjectAndRun(storage, { tier: 3, approvalPolicy: 'yolo' })
+  const t3 = createProjectAndRun(storage, {
+    ...{ origin: 'http://127.0.0.1:41234', environment: 'local-lab' as const },
+    ...{ tier: 3, approvalPolicy: 'yolo' },
+  })
   approveScopeForRun(storage, t3.runId)
-  const { grant: t3Grant } = buildExecutionGrant(execution, storage, t3.runId)
+  const { grant: t3Grant } = buildExecutionGrant(execution, storage, t3.runId, 'http://127.0.0.1:41234')
   assert.equal(t3Grant.approvalPolicy, 'yolo')
 
   // Switch live run to strict -> existing grant must now escalate writes with BrokerApprovalRequired!
@@ -590,7 +593,7 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
     execution.broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },
-      origin: APP_ORIGIN,
+      origin: 'http://127.0.0.1:41234',
       method: 'POST',
       pathAndQuery: '/api/items',
       headers: { 'Content-Type': 'application/json' },
