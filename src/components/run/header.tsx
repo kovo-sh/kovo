@@ -558,7 +558,12 @@ function DeleteRunDialog({ open, activity: activityIn, hasRunningLab, onClose, o
         <button type="button" className={runBtn({ variant: 'ghost' })} disabled={deleting} onClick={close}>
           {leftOnDisk.length > 0 ? 'Close' : 'Cancel'}
         </button>
-        <button type="button" className={runBtn({ variant: 'dangerSolid' })} disabled={deleting || leftOnDisk.length > 0} onClick={() => void handleConfirm()}>
+        <button
+          type="button"
+          className={runBtn({ variant: 'dangerSolid' })}
+          disabled={deleting || leftOnDisk.length > 0}
+          onClick={() => void handleConfirm()}
+        >
           <Icon name="trash" />
           {deleting ? confirmBusyLabel : dialogTitle}
         </button>

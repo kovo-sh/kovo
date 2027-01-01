@@ -1,7 +1,13 @@
 /**
  * Portable ProofReceipt export — workspace Ed25519 signing-key custody and bundle signing bytes.
  */
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID } from 'node:crypto'
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomUUID,
+} from 'node:crypto'
 import type { KeyObject } from 'node:crypto'
 import {
   chmodSync,
@@ -94,7 +100,9 @@ export function loadOrCreateReceiptSigningKeyPair(storage: Store): ReceiptSignin
     const movedTo = `${privateKeyPath}.unreadable-${randomUUID()}`
     renameSync(privateKeyPath, movedTo)
     const { code } = kept.error.cause as NodeJS.ErrnoException
-    console.warn(JSON.stringify({ type: 'receipt.signing_key.replaced', code, movedTo, newKeyId: keyId }))
+    console.warn(
+      JSON.stringify({ type: 'receipt.signing_key.replaced', code, movedTo, newKeyId: keyId }),
+    )
   }
 
   const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()

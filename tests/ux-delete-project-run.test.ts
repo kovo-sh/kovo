@@ -484,10 +484,10 @@ test('deleteRun cascades every SQLite run table, cleans disk files, and preserve
   assert.equal(before.runs.find(r => r.id === target.runId)?.confirmedCount, 1)
 
   const res = store.deleteRun(target.runId)
-  assert.deepEqual(res, { deleted: true, projectId: project.id, runId: target.runId })
+  assert.deepEqual(res, { deleted: true, projectId: project.id, runId: target.runId, leftOnDisk: [] })
 
   // Idempotent on second delete
-  assert.deepEqual(store.deleteRun(target.runId), { deleted: false, projectId: '', runId: target.runId })
+  assert.deepEqual(store.deleteRun(target.runId), { deleted: false, projectId: '', runId: target.runId, leftOnDisk: [] })
 
   // Every run-scoped table must have 0 rows for target.runId
   const runTables = [

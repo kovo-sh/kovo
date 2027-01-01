@@ -323,7 +323,8 @@ async function syncLinkedReposUnguarded(
           fullName: repo.fullName, reasonCode: 'restore_failed', reason: message, fallbackCommitSha: null,
         }
         emit(store, run.id, 'repo.scan_sync_warning',
-          `Could not refresh ${repo.fullName}, and its source is not scanned: the old clone could not be put back and is kept in ${error.backupDir}.`,
+          `Could not refresh ${repo.fullName}, and its source is not scanned: `
+          + `the old clone could not be put back and is kept in ${error.backupDir}.`,
           { ...warning, backupDir: error.backupDir })
         return { warning }
       }

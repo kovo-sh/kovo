@@ -203,7 +203,8 @@ export async function deleteProjectWithActiveGuard(
 ): Promise<ReturnType<Store['deleteProject']>> {
   // `null` only when the project row is already gone; tenant/storage errors propagate (no blanket catch).
   const allRunIds = db.projectsRepo.projectRunIdsForDelete(input.projectId)
-  if (!allRunIds) return { deleted: false, projectId: input.projectId, deletedRuns: 0, leftOnDisk: [] }
+  if (!allRunIds)
+    return { deleted: false, projectId: input.projectId, deletedRuns: 0, leftOnDisk: [] }
   const blockedRunIds = allRunIds.filter(runId =>
     isRunDeleteBlocked(getRunDeleteActivity(db, exec, labRunner, runId)),
   )

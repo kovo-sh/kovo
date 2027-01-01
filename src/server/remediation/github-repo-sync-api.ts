@@ -39,10 +39,8 @@ export { listMountedRepos }
 const safeSegmentPattern = /^[a-zA-Z0-9_.-]{1,128}$/
 export const activeStagingDirs = new Set<string>()
 
-const stagingNamePattern = /^\.(?:tmp|old)-(.+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
-
-/** The repo that a sync's `.tmp-<repo>-<uuid>` or `.old-<repo>-<uuid>` folder belongs to. */
-const repoOfStagingDir = (name: string): string | undefined => stagingNamePattern.exec(name)?.[1]
+/** The repo that a sync's `.tmp-<repo>-<uuid>` or `.old-<repo>-<uuid>` folder belongs to; empty for a shorter name. */
+const repoOfStagingDir = (name: string): string => name.slice('.old-'.length, -'-'.length - 36)
 
 /**
  * Deterministically remove orphaned `.tmp-*` and `.old-*` checkout directories left behind
@@ -544,7 +542,7 @@ export function unlinkProjectMountedRepoUnlocked(
   // The staging and backup folders of this repo go first: without its checkout, a backup is kept as the last copy.
   for (const name of readdirSync(ownerDir)) {
     const orphanPath = join(ownerDir, name)
-    if (repoOfStagingDir(name) === repo && !activeStagingDirs.has(resolve(orphanPath))) {
+    if ((name.startsWith('.tmp-') || name.startsWith('.old-')) && repoOfStagingDir(name) === repo && !activeStagingDirs.has(resolve(orphanPath))) {
       rmSync(orphanPath, { recursive: true, force: true })
     }
   }

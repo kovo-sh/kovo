@@ -228,19 +228,32 @@ test('a checkout that can be neither replaced nor put back is kept, until a late
   await sync()
   publish('version 2\n')
 
-  await withFailingRename(t, checkout, name => name.startsWith('.tmp-'), async () => {
-    await assert.rejects(sync, /EIO/)
-  })
+  await withFailingRename(
+    t,
+    checkout,
+    name => name.startsWith('.tmp-'),
+    async () => {
+      await assert.rejects(sync, /EIO/)
+    },
+  )
   assert.deepEqual(readdirSync(owner), ['app'], 'the old checkout is back in its place')
   assert.equal(readFileSync(join(checkout, 'README.md'), 'utf8'), 'version 1\n')
 
   const run = makeRun(store, project.id)
-  const outcome = await withFailingRename(t, checkout, () => true, () =>
-    syncLinkedReposAtScanStart(store, { id: run.id, projectId: project.id }, {
-      env: {},
-      hasCredential: () => true,
-      syncOptions: options,
-    }),
+  const outcome = await withFailingRename(
+    t,
+    checkout,
+    () => true,
+    () =>
+      syncLinkedReposAtScanStart(
+        store,
+        { id: run.id, projectId: project.id },
+        {
+          env: {},
+          hasCredential: () => true,
+          syncOptions: options,
+        },
+      ),
   )
   const [kept, ...others] = readdirSync(owner)
   assert.ok(kept?.startsWith('.old-app-') && others.length === 0, 'only the old checkout is left')
@@ -255,9 +268,14 @@ test('a checkout that can be neither replaced nor put back is kept, until a late
   assert.ok(events[0]!.message.includes(backup))
   assert.doesNotMatch(events[0]!.message, /scanning cached clone/)
 
-  await withFailingRename(t, checkout, () => true, async () => {
-    await assert.rejects(sync, /EIO/)
-  })
+  await withFailingRename(
+    t,
+    checkout,
+    () => true,
+    async () => {
+      await assert.rejects(sync, /EIO/)
+    },
+  )
   assert.equal(existsSync(backup), true, 'the next sync does not sweep the last copy')
 
   await sync()
@@ -277,7 +295,11 @@ test('unlinking a repo removes its own leftovers first, and never the last copy 
 
   chmodSync(dirname(own), 0o500)
   await assert.rejects(unlink, /EACCES/)
-  assert.equal(existsSync(checkout), true, 'the repo stays listed, so that it can be unlinked again')
+  assert.equal(
+    existsSync(checkout),
+    true,
+    'the repo stays listed, so that it can be unlinked again',
+  )
 
   chmodSync(dirname(own), 0o700)
   assert.deepEqual(await unlink(), { unlinked: true, fullName: 'acme/app' })
