@@ -31,6 +31,7 @@ import {
   pgForkEngine,
 } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const NETWORK = 'app-a_default'
 const SERVER = { container: 'app-a-db-1', aliases: ['db'] }
@@ -110,7 +111,9 @@ async function cloneAndInit(
   const inspected = { live, networkNames: [NETWORK], fronts: () => [], signal }
   const spec = await inspectClonedServerSpec(adapter, exec, inspected)
   const io = hostForkIo({ docker, exec, supervisor })
-  await freezeServerS0(adapter, io, { runId: 'run-pid1', spec, identities: [live], signal })
+  clonedOrThrow(
+    await freezeServerS0(adapter, io, { runId: 'run-pid1', spec, identities: [live], signal }),
+  )
   const [init] = scripted.inits
   assert.ok(init, 'the S_0 init container ran')
   return { command: adapter.serverCommand(spec), initEnv: flagValues(init, '--env').join('\n') }

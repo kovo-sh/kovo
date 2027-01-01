@@ -16,6 +16,8 @@
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { isErr, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { independentBootOf } from '../../core/ports/fork-entropy.ts'
 import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
 import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
@@ -60,7 +62,8 @@ import {
   removeForkSentinelWriteDir,
 } from './lab-fork-shared-mounts.ts'
 import type { ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
-import { reapForkClones, settleForkSteps } from './lab-fork-volume-clone.ts'
+import { reapForkClones, settleCloneSteps } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { backendOf } from './lab-fork-run-s0.ts'
 import type { RunS0 } from './lab-fork-run-s0.ts'
 import type { LiveContainerId } from './lab-fork-stack-closure.ts'
@@ -163,7 +166,7 @@ function phaseClock(runId: string, forkId: string) {
 export async function runLaunchPipeline(
   deps: LabForkCoordinatorDeps,
   launch: ForkLaunch,
-): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> {
+): Promise<Result<PoolLaunchOutcome<LaunchedForkUniverse>, VolumeCloneFault>> {
   const { mode, forkId, build, signal } = launch
   const { runId } = build
   const { timed, phases, elapsedMs } = phaseClock(runId, forkId)
@@ -172,12 +175,14 @@ export async function runLaunchPipeline(
     const record: ForkLaunchSettled = { runId, forkId, mode, backend: backendOf(build.s0), ...end }
     launchSettled.publish(record)
   }
+  const unfinished = () => (signal.aborted ? 'aborted' : 'failed')
   try {
     const out = await runLaunchStages(deps, launch, timed)
-    settled(out.kind === 'launched' ? 'launched' : 'refused')
+    if (isErr(out)) settled(unfinished())
+    else settled(out.value.kind === 'launched' ? 'launched' : 'refused')
     return out
   } catch (error) {
-    settled(signal.aborted ? 'aborted' : 'failed')
+    settled(unfinished())
     throw error
   }
 }
@@ -186,7 +191,7 @@ async function runLaunchStages(
   deps: LabForkCoordinatorDeps,
   launch: ForkLaunch,
   timed: TimedStage,
-): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> {
+): Promise<Result<PoolLaunchOutcome<LaunchedForkUniverse>, VolumeCloneFault>> {
   const { mode, target, forkId, build, lifetime, signal } = launch
   const { runId, s0, containerName, ledger, clones } = build
   const { supervisor, pod } = deps
@@ -195,7 +200,7 @@ async function runLaunchStages(
 
   const admission = await timed('admit', () => admitIsolatedFork(deps, launch.admission))
   if (admission.kind === 'unavailable')
-    return forkRefusal(checkoutFaultOf(admission.reason), admission.detail)
+    return ok(forkRefusal(checkoutFaultOf(admission.reason), admission.detail))
   const { peers } = admission
   const readmit = (s: AbortSignal) =>
     readmitIsolatedFork(deps, { ...launch.admission, signal: s }, peers)
@@ -211,15 +216,17 @@ async function runLaunchStages(
     servers: s0.servers,
     readyTimeoutMs: healthTimeoutMs,
   }
-  const [binding, isolation, sources] = await settleForkSteps(
+  const started = await settleCloneSteps(
     [
-      timed('ingress', () => launch.openIngress(signal)),
+      timed('ingress', async () => ok(await launch.openIngress(signal))),
       timed('isolation', () => startForkIsolation(deps, isolated, ledger)),
       copied,
     ],
     `lab fork ${forkId} launch`,
     signal,
   )
+  if (isErr(started)) return started
+  const [binding, isolation, sources] = started.value
   const ownMounts = appOwnMounts(launch.admission.primaryMounts, s0.app, sources)
   const { sentinelDir } = build
   const argv = target.runArgs({
@@ -231,7 +238,7 @@ async function runLaunchStages(
   })
   assertSandboxRuleArgv(argv, 'lab')
   const readmission = await timed('readmit', () => readmit(signal))
-  if (readmission.kind === 'unavailable') return readmission
+  if (readmission.kind === 'unavailable') return ok(readmission)
   supervisor.claimArtifact(runId, { kind: 'container', name: containerName, scope: 'fork' })
   build.claimed = true
   const whole = await timed('app_boot', async () => {
@@ -282,7 +289,7 @@ async function runLaunchStages(
   }
   // Without its proxy a fork answers nobody, so its proxy counts as part of it.
   const vitality = (s: AbortSignal) => readForkVitality(docker, [...own, binding.proxyContainer], s)
-  return { kind: 'launched', lease: { universe, readmit, vitality, lifetime } }
+  return ok({ kind: 'launched', lease: { universe, readmit, vitality, lifetime } })
 }
 
 /** The boot of a launched fork's app container, as the host's engine reports it. */

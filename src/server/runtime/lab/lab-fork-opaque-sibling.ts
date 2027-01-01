@@ -21,6 +21,8 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
+import { err, isErr, mapResult, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { LAB_S0_UNPAUSE_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { resumeContainer } from '../sandbox/container-supervisor-artifact-helpers.ts'
 import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
@@ -61,12 +63,20 @@ import type {
   SourceKey,
 } from './lab-fork-stack-closure.ts'
 import { copyStackSource, planStackMounts } from './lab-fork-stack-mounts.ts'
-import type { LiveUser, PlannedCopy, StackMountPlan } from './lab-fork-stack-mounts.ts'
+import type {
+  LiveUser,
+  PlannedCopy,
+  StackMountPlan,
+  StackSourceCopy,
+} from './lab-fork-stack-mounts.ts'
 import {
   LAB_VOLUME_CLONE_TIMEOUT_MS,
   reapForkClones,
+  settleCloneSteps,
   settleForkSteps,
+  volumeCloneError,
 } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { sha256OfParts } from './lab-s0-universe.ts'
 import type { Sha256Hex } from './lab-s0-universe.ts'
@@ -145,28 +155,29 @@ export type FreezeOutcome =
     }
   /** No fork can have a true copy of one of its databases. */
   | { readonly kind: 'database_refused'; readonly refusal: DatabaseRefusal }
+  /** The engine made no copy this time. */
+  | VolumeCloneFault
 
 type DatabaseRefusal = Exclude<PhysicalDbPlan, { readonly kind: 'planned' }>
 
-/** Unwinds a freeze to {@link freezeStackS0}, which answers it as `refused`. */
-class FreezeRefusal extends Error {
-  readonly reason: FreezeRefusalReason
+type FreezeFailure = Exclude<FreezeOutcome, { readonly kind: 'frozen' }>
+/** What a step of the freeze answers. */
+type Step<T> = Result<T, FreezeFailure>
 
-  constructor(reason: FreezeRefusalReason, detail: string) {
-    super(detail)
-    this.name = 'FreezeRefusal'
-    this.reason = reason
-  }
-}
+const refused = (reason: FreezeRefusalReason, detail: string) =>
+  err({ kind: 'refused', reason, detail } as const)
 
-/** The same for a stack one of whose databases refused it. */
-class FreezeDatabaseRefusal extends Error {
-  readonly refusal: DatabaseRefusal
-
-  constructor(refusal: DatabaseRefusal) {
-    super(refusal.detail)
-    this.name = 'FreezeDatabaseRefusal'
-    this.refusal = refusal
+/** `failure` beside the error of the clean-up after it. */
+function freezeError(failure: FreezeFailure): Error {
+  switch (failure.kind) {
+    case 'refused':
+      return new Error(failure.detail)
+    case 'database_refused':
+      return new Error(failure.refusal.detail)
+    case 'unsettled':
+      return volumeCloneError(failure)
+    default:
+      return assertNever(failure)
   }
 }
 
@@ -293,11 +304,8 @@ const declaredTcpPorts = (doc: Record<string, unknown>): number[] =>
 async function readRunning(docker: DockerRunner, id: string, signal: AbortSignal) {
   const { doc, run, running, paused, name } = await inspectContainer(docker, id, signal)
   if (!running || paused)
-    throw new FreezeRefusal(
-      's0_quiesce_broken',
-      `${name} is ${paused ? 'already paused' : 'not running'}`,
-    )
-  return { id, doc, run, name }
+    return refused('s0_quiesce_broken', `${name} is ${paused ? 'already paused' : 'not running'}`)
+  return ok({ id, doc, run, name })
 }
 
 /** Read a live sibling, or refuse it: nothing here has touched it yet. */
@@ -305,38 +313,40 @@ async function readSibling(
   io: FreezeIo,
   { host, signal, stack }: FreezeInput,
   member: ClosedStackMember,
-): Promise<LiveSibling> {
+): Promise<Step<LiveSibling>> {
   const { id } = member
-  const { doc, run, name } = await readRunning(io.docker, id, signal)
+  const running = await readRunning(io.docker, id, signal)
+  if (isErr(running)) return running
+  const { doc, run, name } = running.value
   const cgroup = await host.resolveCgroup(io.docker, id, signal)
   if (cgroup.kind === 'unmapped')
-    throw new FreezeRefusal(
+    return refused(
       await unmappedRefusal(io.docker, { id, run }, cgroup.reason, signal),
       `${name}: ${cgroup.detail}`,
     )
   // An engine in another pid namespace reports pids that name unrelated processes here.
   if (!cgroup.cgroupPath.includes(id))
-    throw new FreezeRefusal(
+    return refused(
       's0_quiesce_unsupported',
       `${name}: pid ${run.pid} of this host runs in ${cgroup.cgroupPath}, not in the container`,
     )
   const { users, listening } = await host.processes(cgroup.cgroupPath, run.pid)
   const uids = new Set(users.map(user => user.uid))
   if (uids.size > 1)
-    throw new FreezeRefusal('sibling_multi_uid', `${name} runs as uids ${[...uids].join(', ')}`)
+    return refused('sibling_multi_uid', `${name} runs as uids ${[...uids].join(', ')}`)
   const read = containerLaunchSpec(doc)
   if (read.kind === 'unsupported_mounts') {
     const [{ type, target }] = read.mounts
-    throw new FreezeRefusal('sibling_mount_unsupported', `${name} has a ${type} mount at ${target}`)
+    return refused('sibling_mount_unsupported', `${name} has a ${type} mount at ${target}`)
   }
   const declared = new Set(declaredTcpPorts(doc))
-  return {
+  return ok({
     ...{ id, name, run, launch: read.launch, mounts: member.mounts, user: users[0] },
     labels: Object.keys(member.labels),
     readonlyRootfs: hasReadonlyRootfs(doc),
     netnsOwner: siblingNetnsOf(member, stack),
     ports: listening.filter(port => declared.has(port)),
-  }
+  })
 }
 
 /** Who the live app runs as: only root is told apart from the one user its forks run as. */
@@ -405,27 +415,22 @@ interface FrozenCut {
 const isToCopy = (source: { readonly kind: string }): source is PlannedCopy =>
   source.kind !== 'writer_free_ro'
 
-/** The first refusal among the failures {@link settleForkSteps} folded together. */
-function refusalIn(err: unknown): FreezeRefusal | null {
-  if (err instanceof FreezeRefusal) return err
-  const nested = err instanceof AggregateError ? (err.errors as unknown[]) : []
-  return nested.map(refusalIn).find(found => found !== null) ?? null
-}
-
-async function assertHeldPaused(
+/** Whether every container stood still, as the one run it was, until now. */
+async function heldPaused(
   io: FreezeIo,
   paused: readonly RunningContainer[],
   signal: AbortSignal,
-): Promise<void> {
+): Promise<Step<void>> {
   for (const { id, name, run } of paused) {
     const now = await inspectContainer(io.docker, id, signal)
     const same = now.run.pid === run.pid && now.run.startedAt === run.startedAt
     if (!now.paused || !same)
-      throw new FreezeRefusal(
+      return refused(
         's0_quiesce_broken',
         `${name} was ${same ? 'unpaused' : 'restarted'} by something else while it was copied`,
       )
   }
+  return ok(undefined)
 }
 
 /** Resume every one of `ids` and release its claim; one that may still be paused keeps it and rejects. */
@@ -452,12 +457,12 @@ async function quiesced(
   input: FreezeInput,
   live: LiveStack,
   held: HeldOpaqueS0,
-): Promise<FrozenCut> {
+): Promise<Step<FrozenCut>> {
   const { runId, signal } = input
   const ids = live.paused.map(container => container.id)
   const claimed: string[] = []
   const pausedAt = performance.now()
-  let cut: Omit<FrozenCut, 'pausedMs'>
+  let cut: Step<Omit<FrozenCut, 'pausedMs'>>
   let failed: { readonly error: unknown } | null = null
   try {
     signal.throwIfAborted()
@@ -469,6 +474,7 @@ async function quiesced(
     await admitted(io.docker, ['pause', ...ids], AbortSignal.timeout(LAB_S0_UNPAUSE_TIMEOUT_MS))
     signal.throwIfAborted()
     cut = await copyPaused(io, input, live, held)
+    if (isErr(cut)) failed = { error: freezeError(cut.error) }
   } catch (error) {
     failed = { error }
     throw error
@@ -485,19 +491,37 @@ async function quiesced(
       throw stuck
     }
   }
-  return { ...cut, pausedMs: Math.round(performance.now() - pausedAt) }
+  const pausedMs = Math.round(performance.now() - pausedAt)
+  return mapResult(cut, made => ({ ...made, pausedMs }))
 }
 
-/** Copy one planned source, whose every writer is paused; a source its clones could not own refuses the freeze. */
+/** One planned source, and its copy or why its clones could not own one. */
+interface SettledCopy {
+  readonly planned: PlannedCopy
+  readonly copy: Exclude<StackSourceCopy, VolumeCloneFault>
+}
+
+/** Copy one planned source, whose every writer is paused. */
 async function copySource(
   io: FreezeIo,
   input: FreezeInput,
   planned: PlannedCopy,
   held: HeldOpaqueS0,
-): Promise<readonly [SourceKey, FrozenSource]> {
+): Promise<Result<SettledCopy, VolumeCloneFault>> {
   const copy = await copyStackSource(io, input, planned, held.volumes)
-  if (copy.kind === 'refused') throw new FreezeRefusal(copy.reason, copy.detail)
-  return [planned.key, frozenCopyOf(planned, copy.s0Volume)]
+  return copy.kind === 'unsettled' ? err(copy) : ok({ planned, copy })
+}
+
+/** The first refusal among `copies`, whatever became of the others. */
+async function refusedAmong(
+  copies: readonly Promise<Result<SettledCopy, VolumeCloneFault>>[],
+): Promise<Step<void>> {
+  for (const step of await Promise.allSettled(copies)) {
+    if (step.status === 'rejected' || isErr(step.value)) continue
+    const { copy } = step.value.value
+    if (copy.kind === 'refused') return refused(copy.reason, copy.detail)
+  }
+  return ok(undefined)
 }
 
 async function copyPaused(
@@ -505,34 +529,42 @@ async function copyPaused(
   input: FreezeInput,
   { siblings, stack, primary, plan, app, paused }: LiveStack,
   held: HeldOpaqueS0,
-): Promise<Omit<FrozenCut, 'pausedMs'>> {
+): Promise<Step<Omit<FrozenCut, 'pausedMs'>>> {
   const { runId, signal, mountCache, hostOwnedMounts, externalBridgePeerIds } = input
   const context = 'lab opaque sibling freeze'
   const planned = [...plan.sources.values()]
   const copies = planned.filter(isToCopy).map(source => copySource(io, input, source, held))
   const rootfs = siblings.map(sibling => freezeRootfs(io, input, sibling, held))
   const ofApp = freezeRootfs(io, input, app, held)
-  try {
-    const [copied, images, appRootfs] = await settleForkSteps(
-      [settleForkSteps(copies, context, signal), settleForkSteps(rootfs, context, signal), ofApp],
-      context,
-      signal,
-    )
+  const copying = async (): Promise<Step<Omit<FrozenCut, 'pausedMs'>>> => {
+    const images = settleForkSteps(rootfs, context, signal).then(ok)
+    const steps = [settleCloneSteps(copies, context, signal), images, ofApp.then(ok)] as const
+    const made = await settleCloneSteps(steps, context, signal)
+    if (isErr(made)) return made
+    const sources = new Map<SourceKey, FrozenSource>()
+    const [copied, rootfsImages, appRootfs] = made.value
+    for (const { planned, copy } of copied) {
+      if (copy.kind === 'refused') return refused(copy.reason, copy.detail)
+      sources.set(planned.key, frozenCopyOf(planned, copy.s0Volume))
+    }
     const closing = {
       ...{ runId, primary, mountCache, hostOwnedMounts, externalBridgePeerIds, signal },
       serverIds: new Set(stack.members.flatMap(m => (m.role === 'server' ? [m.id] : []))),
     }
     const stray = await strayWriterOf(io.exec, closing, stack)
-    if (stray !== null) throw new FreezeRefusal('s0_quiesce_broken', stray)
-    await assertHeldPaused(io, paused, signal)
-    const live = planned.flatMap(s => (s.kind === 'writer_free_ro' ? [[s.key, s] as const] : []))
-    return { sources: new Map([...copied, ...live]), rootfs: images, appRootfs }
-  } catch (err) {
-    if (signal.aborted) throw err
-    // A copy that failed because a container was let go says so; a refused copy outranks the ones it doomed.
-    await assertHeldPaused(io, paused, signal)
-    throw refusalIn(err) ?? err
+    if (stray !== null) return refused('s0_quiesce_broken', stray)
+    for (const source of planned) if (!isToCopy(source)) sources.set(source.key, source)
+    return ok({ sources, rootfs: rootfsImages, appRootfs })
   }
+  const [cut] = await Promise.allSettled([copying()])
+  if (signal.aborted && cut.status === 'rejected') throw cut.reason
+  // A copy that failed because a container was let go says so; a refused copy outranks the ones it doomed.
+  const still = await heldPaused(io, paused, signal)
+  if (isErr(still)) return still
+  const owned = await refusedAmong(copies)
+  if (isErr(owned)) return owned
+  if (cut.status === 'rejected') throw cut.reason
+  return cut.value
 }
 
 /** Whether `image` carries a health check of its own, which every container run from it inherits. */
@@ -650,30 +682,37 @@ export async function dropOpaqueS0(io: FreezeIo, runId: string, held: HeldOpaque
 
 /** The running app as it was launched; its mounts were read when the stack was closed. */
 async function readApp(io: FreezeIo, { id, labels }: ClosedStackMember, signal: AbortSignal) {
-  const running = await readRunning(io.docker, id, signal)
-  const read = containerLaunchSpec(running.doc)
+  const read = await readRunning(io.docker, id, signal)
+  if (isErr(read)) return read
+  const running = read.value
+  const spec = containerLaunchSpec(running.doc)
   const readonlyRootfs = hasReadonlyRootfs(running.doc)
-  if (read.kind === 'launch')
-    return {
+  if (spec.kind === 'launch')
+    return ok({
       running,
-      live: { id, launch: read.launch, labels: Object.keys(labels), readonlyRootfs },
-    }
-  const [{ type, target }] = read.mounts
-  const detail = `${running.name} has a ${type} mount at ${target}`
-  throw new FreezeRefusal('sibling_mount_unsupported', detail)
+      live: { id, launch: spec.launch, labels: Object.keys(labels), readonlyRootfs },
+    })
+  const [{ type, target }] = spec.mounts
+  return refused('sibling_mount_unsupported', `${running.name} has a ${type} mount at ${target}`)
 }
 
 /** Read everything the freeze needs of the live containers, and plan its copies, before one is paused. */
-async function readStack(io: FreezeIo, input: FreezeInput): Promise<LiveStack> {
+async function readStack(io: FreezeIo, input: FreezeInput): Promise<Step<LiveStack>> {
   const { app, databases, signal } = input
   const [live, ...others] = input.stack.members
   if (live === undefined) throw new Error('lab opaque freeze: a closed stack has no primary')
   const primary = { ...live, mounts: app.mounts }
   const stack: ClosedStack = { ...input.stack, members: [primary, ...others] }
   const siblings: LiveSibling[] = []
-  for (const member of others)
-    if (member.role === 'sibling') siblings.push(await readSibling(io, input, member))
-  const read = await readApp(io, live, signal)
+  for (const member of others) {
+    if (member.role !== 'sibling') continue
+    const sibling = await readSibling(io, input, member)
+    if (isErr(sibling)) return sibling
+    siblings.push(sibling.value)
+  }
+  const ofApp = await readApp(io, live, signal)
+  if (isErr(ofApp)) return ofApp
+  const read = ofApp.value
   const holders = new Map<LiveContainerId, DbHolderLaunch>(
     siblings.map(({ id, launch, user }) => [
       id,
@@ -685,14 +724,14 @@ async function readStack(io: FreezeIo, input: FreezeInput): Promise<LiveStack> {
   )
   holders.set(live.id, { launch: read.live.launch, user: app.primaryUser })
   const dbs = planPhysicalObservers({ stack: input.stack, databases, holders })
-  if (dbs.kind !== 'planned') throw new FreezeDatabaseRefusal(dbs)
+  if (dbs.kind !== 'planned') return err({ kind: 'database_refused', refusal: dbs })
   const users = new Map(siblings.map(({ id, user }) => [id, user]))
   users.set(primary.id, liveUserOf(app.primaryUser))
   const plan = await planStackMounts(io.exec, { stack, users, signal })
-  if (plan.kind === 'refused') throw new FreezeRefusal(plan.reason, plan.detail)
+  if (plan.kind === 'refused') return refused(plan.reason, plan.detail)
   const { observers } = dbs
   const paused = [...siblings, read.running]
-  return { siblings, stack, primary, plan, observers, app: read.live, paused }
+  return ok({ siblings, stack, primary, plan, observers, app: read.live, paused })
 }
 
 /**
@@ -706,24 +745,27 @@ export async function freezeStackS0(io: FreezeIo, input: FreezeInput): Promise<F
   if (!ids.every(isFullContainerId))
     throw new Error('lab opaque freeze: containers are named by their full 64-hex ids')
   const held: HeldOpaqueS0 = { volumes: [], images: [] }
-  try {
-    const { stateDir } = io.supervisor
-    const { live, cut } = await withFreezeLocks(stateDir, ids, signal, async () => {
-      const live = await readStack(io, input)
-      return { live, cut: await quiesced(io, input, live, held) }
+  const dropAfter = (error: unknown): Promise<void> =>
+    dropOpaqueS0(io, runId, held).catch((left: unknown) => {
+      const text = `${String(error)}; then its cleanup: ${String(left)}`
+      throw new AggregateError([error, left], text)
     })
-    const sealed = await sealCut(io, input, live, cut)
-    return { kind: 'frozen', s0: { ...sealed, pausedMs: cut.pausedMs, held } }
-  } catch (err) {
-    try {
-      await dropOpaqueS0(io, runId, held)
-    } catch (left) {
-      throw new AggregateError([err, left], `${String(err)}; then its cleanup: ${String(left)}`)
-    }
-    if (err instanceof FreezeRefusal)
-      return { kind: 'refused', reason: err.reason, detail: err.message }
-    if (err instanceof FreezeDatabaseRefusal)
-      return { kind: 'database_refused', refusal: err.refusal }
-    throw err
+  const freeze = async (): Promise<Step<OpaqueS0>> => {
+    const taken = await withFreezeLocks(io.supervisor.stateDir, ids, signal, async () => {
+      const live = await readStack(io, input)
+      if (isErr(live)) return live
+      const cut = await quiesced(io, input, live.value, held)
+      return mapResult(cut, cut => ({ live: live.value, cut }))
+    })
+    if (isErr(taken)) return taken
+    const { live, cut } = taken.value
+    return ok({ ...(await sealCut(io, input, live, cut)), pausedMs: cut.pausedMs, held })
   }
+  const frozen = await freeze().catch(async (error: unknown) => {
+    await dropAfter(error)
+    throw error
+  })
+  if (!isErr(frozen)) return { kind: 'frozen', s0: frozen.value }
+  await dropAfter(freezeError(frozen.error))
+  return frozen.error
 }

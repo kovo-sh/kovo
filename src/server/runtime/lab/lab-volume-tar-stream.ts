@@ -12,6 +12,8 @@ import { posix } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { err, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import type { DisposableChild } from '../disposable-handles.ts'
 import { spawnEngineArgv } from './container-engine-runner.ts'
@@ -21,10 +23,11 @@ import {
   LAB_MOUNT_CLONE_ROOT,
   LAB_MOUNT_CLONE_SUBPATH,
   LAB_VOLUME_CLONE_TIMEOUT_MS,
-  LabVolumeCloneError,
   removeCloneHelper,
   settleForkSteps,
+  volumeCloneFault,
 } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { assertSafeLabImageReference } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { SLICE_READER_JS, slicePlanOf } from './lab-volume-user-slice.ts'
@@ -164,7 +167,7 @@ export async function copyRootOnlyVolume(
     readonly context: string
   },
   signal: AbortSignal,
-): Promise<void> {
+): Promise<Result<void, VolumeCloneFault>> {
   const { volume, volumeName, user, labels, context } = input
   const image = assertSafeLabImageReference(input.imageName, context)
   const nonce = randomBytes(6).toString('hex')
@@ -223,11 +226,12 @@ export async function copyRootOnlyVolume(
       }),
     ])
     if (halves.some(({ status }) => status === 'rejected')) throw bounded.reason
-  } catch (err) {
+    return ok(undefined)
+  } catch (error) {
     // One that outlived its bound is reported, never left filling a volume the caller is about to remove.
-    const removals = [readerName, writerName].map(name => removeCloneHelper(docker, name, err))
+    const removals = [readerName, writerName].map(name => removeCloneHelper(docker, name, error))
     await settleForkSteps(removals, context, signal)
-    if (signal.aborted) throw err
-    throw new LabVolumeCloneError(context, err)
+    if (signal.aborted) throw error
+    return err(volumeCloneFault(context, error))
   }
 }

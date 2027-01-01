@@ -22,12 +22,13 @@
  * Sources compare by {@link sourceKeyOfMount}, and host paths by overlap. A host path that reaches into a volume's own
  * directory on the host is `hasSharedPgMount`'s to find (`lab-fork-pg-mounts.ts`).
  */
+import { err, flatMapResult, isErr, mapResult, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import { labelsOfDoc } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
 import {
-  engineItems,
   listContainers,
   listThenInspect,
   readEngineStrings,
@@ -41,7 +42,7 @@ import { overlaps } from './lab-fork-pg-mounts.ts'
 import { joinsNetns, netnsOwnerOf } from './lab-netns-owner.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { unsettled } from './lab-s0-forkability.ts'
-import type { LabForkFault, UnsettledFinding } from './lab-s0-forkability.ts'
+import type { UnsettledFinding } from './lab-s0-forkability.ts'
 import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { fullContainerId } from './target-log-arm-ledger.ts'
@@ -212,16 +213,20 @@ export interface CloseStackInput {
   readonly signal: AbortSignal
 }
 
-/** Why no closed stack comes out of this walk. */
-class StackRefusal extends Error {
-  readonly fault: LabForkFault
-  constructor(fault: LabForkFault, detail: string) {
-    super(detail)
-    this.fault = fault
+/** A value of the walk, or why no closed stack comes out of it for now. */
+type Walked<T> = Result<T, UnsettledFinding>
+const peersRefusal = (detail: string) => err(unsettled('fork_peers_unattested', detail))
+const mountsRefusal = (detail: string) => err(unsettled('fork_mounts_unattested', detail))
+
+/** Every value, or the first refusal. */
+function allOf<T>(walked: readonly Walked<T>[]): Walked<readonly T[]> {
+  const values: T[] = []
+  for (const one of walked) {
+    if (isErr(one)) return one
+    values.push(one.value)
   }
+  return ok(values)
 }
-const peersRefusal = (detail: string) => new StackRefusal('fork_peers_unattested', detail)
-const mountsRefusal = (detail: string) => new StackRefusal('fork_mounts_unattested', detail)
 
 type Doc = Readonly<Record<string, unknown>>
 type RunState = 'running' | 'paused' | 'restarting' | 'stopped'
@@ -248,26 +253,26 @@ const asString = (value: unknown): string => (typeof value === 'string' ? value 
 const NETNS_PATH = 'ns:'
 
 /** A paused container is `Running` on Docker and not on Podman, and a restarting one may be either. */
-function runStateOf(doc: Doc, name: string): RunState {
+function runStateOf(doc: Doc, name: string): Walked<RunState> {
   const { Running, Paused, Restarting } = asRecord(doc.State)
-  if (typeof Running !== 'boolean') throw peersRefusal(`${name} answers no State.Running`)
-  if (Restarting === true) return 'restarting'
-  if (Paused === true) return 'paused'
-  return Running ? 'running' : 'stopped'
+  if (typeof Running !== 'boolean') return peersRefusal(`${name} answers no State.Running`)
+  if (Restarting === true) return ok('restarting')
+  if (Paused === true) return ok('paused')
+  return ok(Running ? 'running' : 'stopped')
 }
 
-function containerOf(raw: unknown, mountsOf: (doc: Doc) => ForkMountsRead): Container {
+function containerOf(raw: unknown, mountsOf: (doc: Doc) => ForkMountsRead): Walked<Container> {
   const doc = asRecord(raw)
   const id = asString(doc.Id)
   if (!fullContainerId.safeParse(id).success)
-    throw peersRefusal(`inspect answered container id ${JSON.stringify(doc.Id)}`)
+    return peersRefusal(`inspect answered container id ${JSON.stringify(doc.Id)}`)
   const spelled = asString(doc.Name)
   const name = spelled.startsWith('/') ? spelled.slice(1) : spelled
-  if (name === '') throw peersRefusal(`${shortId(id)} has no name`)
+  if (name === '') return peersRefusal(`${shortId(id)} has no name`)
   const networkMode = asRecord(doc.HostConfig).NetworkMode
-  if (typeof networkMode !== 'string') throw peersRefusal(`${name} answers no NetworkMode`)
+  if (typeof networkMode !== 'string') return peersRefusal(`${name} answers no NetworkMode`)
   const read = mountsOf(doc)
-  if (read.kind === 'unattested') throw mountsRefusal(`${name}: ${read.detail}`)
+  if (read.kind === 'unattested') return mountsRefusal(`${name}: ${read.detail}`)
   const apart =
     networkMode === 'none' ||
     networkMode === 'host' ||
@@ -276,45 +281,54 @@ function containerOf(raw: unknown, mountsOf: (doc: Doc) => ForkMountsRead): Cont
   // Go renders an empty map as `null`; any other shape would hide the container's neighbours.
   const answered = asRecord(doc.NetworkSettings).Networks ?? {}
   if (typeof answered !== 'object' || Array.isArray(answered))
-    throw peersRefusal(`${name} answers no map of networks`)
+    return peersRefusal(`${name} answers no map of networks`)
   const networks = apart ? {} : asRecord(answered)
-  return {
-    ...{ id: id as LiveContainerId, name, state: runStateOf(doc, name), networkMode, doc },
+  const state = runStateOf(doc, name)
+  if (isErr(state)) return state
+  return ok({
+    ...{ id: id as LiveContainerId, name, state: state.value, networkMode, doc },
     ...{ mounts: read.mounts, unsupported: read.unsupported },
     networks: Object.entries(networks).map(([network, ep]) => [network, asRecord(ep)] as const),
-  }
+  })
 }
 
-/** Every container on the engine, running or stopped, from one inspect. */
+/** Every container on the engine, running or stopped, from one inspect; an answer that settles nothing is a refusal. */
 async function readEngine(
   exec: DbPlantExecutor,
   input: CloseStackInput,
-): Promise<readonly Container[]> {
+): Promise<Walked<readonly Container[]>> {
   const { signal, primary, mountCache, hostOwnedMounts } = input
-  const locality = await mountCache.locality(exec, signal)
-  if (locality.kind === 'unsettled') throw new StackRefusal(locality.fault, locality.detail)
-  const listing = await listThenInspect({
-    list: () => listContainers(exec, 'any', signal),
-    select: listed => listed.map(({ id }) => id),
-    inspect: async ids => {
-      const argv = ['inspect', '--type', 'container', ...ids]
-      assertSandboxRuleArgv(argv, 'lab')
-      const docs = JSON.parse((await exec.run(argv, signal)).trim()) as unknown
-      if (!Array.isArray(docs)) throw new Error('inspect answered no list of containers')
-      const byId = Map.groupBy(docs.map(asRecord), doc => doc.Id)
-      // A document counts only for the id it names, never for its position.
-      const answered = ids.flatMap(id => byId.get(id) ?? [])
-      if (docs.length !== ids.length || new Set(answered).size !== ids.length)
-        throw new Error(`inspect answered ${ids.length} containers otherwise`)
-      return answered
-    },
-    afterRefusal: 'fresh_listing',
-    isProtected: id => id === primary.id,
-    signal,
-  })
-  return settledListing(listing).read.map(doc =>
-    containerOf(doc, d => readForkMounts(d, locality, hostOwnedMounts)),
-  )
+  let docs: readonly Doc[]
+  let locality: Awaited<ReturnType<typeof mountCache.locality>>
+  try {
+    locality = await mountCache.locality(exec, signal)
+    if (locality.kind === 'unsettled') return err(locality)
+    const listing = await listThenInspect({
+      list: () => listContainers(exec, 'any', signal),
+      select: listed => listed.map(({ id }) => id),
+      inspect: async ids => {
+        const argv = ['inspect', '--type', 'container', ...ids]
+        assertSandboxRuleArgv(argv, 'lab')
+        const docs = JSON.parse((await exec.run(argv, signal)).trim()) as unknown
+        if (!Array.isArray(docs)) throw new Error('inspect answered no list of containers')
+        const byId = Map.groupBy(docs.map(asRecord), doc => doc.Id)
+        // A document counts only for the id it names, never for its position.
+        const answered = ids.flatMap(id => byId.get(id) ?? [])
+        if (docs.length !== ids.length || new Set(answered).size !== ids.length)
+          throw new Error(`inspect answered ${ids.length} containers otherwise`)
+        return answered
+      },
+      afterRefusal: 'fresh_listing',
+      isProtected: id => id === primary.id,
+      signal,
+    })
+    docs = settledListing(listing).read
+  } catch (error) {
+    signal.throwIfAborted()
+    return peersRefusal(error instanceof Error ? error.message : String(error))
+  }
+  const held = locality
+  return allOf(docs.map(doc => containerOf(doc, d => readForkMounts(d, held, hostOwnedMounts))))
 }
 
 /** Whether both are on one network: by its id, or by its name while an endpoint has none (a container that restarts). */
@@ -390,20 +404,22 @@ function walk(primary: Container, live: readonly Container[], input: CloseStackI
   return { members, boundary }
 }
 
-function endpointsOf({ id, name, networks }: Container): StackEndpoint[] {
-  return networks.map(([network, ep]) => {
-    const networkId = asString(ep.NetworkID)
-    if (networkId === '') throw peersRefusal(`${name} has no network id on ${network}`)
-    const listed = [
-      ...engineItems(readEngineStrings(ep.Aliases, 'Aliases')),
-      ...engineItems(readEngineStrings(ep.DNSNames, 'DNSNames')),
-    ]
-    const aliases = [...new Set([...listed, name, shortId(id)])].sort()
-    const unplain = aliases.filter(alias => !isPlainHostAlias(alias))
-    if (unplain.length > 0)
-      throw peersRefusal(`${name} answers names ${unplain.join(', ')} no fork can alias`)
-    return { network: networkId as LiveNetworkId, aliases }
-  })
+function endpointsOf({ id, name, networks }: Container): Walked<readonly StackEndpoint[]> {
+  return allOf(
+    networks.map(([network, ep]): Walked<StackEndpoint> => {
+      const networkId = asString(ep.NetworkID)
+      if (networkId === '') return peersRefusal(`${name} has no network id on ${network}`)
+      const own = readEngineStrings(ep.Aliases, 'Aliases')
+      if (own.kind === 'malformed') return peersRefusal(own.detail)
+      const dns = readEngineStrings(ep.DNSNames, 'DNSNames')
+      if (dns.kind === 'malformed') return peersRefusal(dns.detail)
+      const aliases = [...new Set([...own.items, ...dns.items, name, shortId(id)])].sort()
+      const unplain = aliases.filter(alias => !isPlainHostAlias(alias))
+      if (unplain.length > 0)
+        return peersRefusal(`${name} answers names ${unplain.join(', ')} no fork can alias`)
+      return ok({ network: networkId as LiveNetworkId, aliases })
+    }),
+  )
 }
 
 /** The namespace `member` runs in, through every container that only joined another's. */
@@ -411,16 +427,21 @@ function netnsOf(
   member: Container,
   live: readonly Container[],
   members: ReadonlySet<Container>,
-): ClosedNetns {
+): Walked<ClosedNetns> {
   const { name, doc, networkMode } = member
   if (networkMode === 'host' || networkMode.startsWith(NETNS_PATH))
-    throw peersRefusal(`${name} runs in network namespace ${networkMode}, which no clone may join`)
+    return peersRefusal(`${name} runs in network namespace ${networkMode}, which no clone may join`)
   if (!joinsNetns(networkMode)) {
     const { Hostname, Domainname } = asRecord(doc.Config)
     const hostname = asString(Hostname)
-    if (hostname === '') throw peersRefusal(`${name} answers no hostname`)
+    if (hostname === '') return peersRefusal(`${name} answers no hostname`)
     const hostIdentity = { hostname, domainname: asString(Domainname) }
-    return { kind: 'segments', endpoints: endpointsOf(member), hostIdentity }
+    const at = endpointsOf(member)
+    return mapResult(at, (endpoints): ClosedNetns => ({
+      kind: 'segments',
+      endpoints,
+      hostIdentity,
+    }))
   }
   const seen = new Set<Container>()
   let at = member
@@ -428,30 +449,34 @@ function netnsOf(
     seen.add(at)
     const [owner, ...others] = live.filter(other => joins(at, other))
     if (owner === undefined || others.length > 0 || seen.has(owner) || !members.has(owner))
-      throw peersRefusal(`${name} runs in a network namespace no member of the stack owns`)
+      return peersRefusal(`${name} runs in a network namespace no member of the stack owns`)
     at = owner
   }
-  return { kind: 'joined', owner: at.id }
+  return ok({ kind: 'joined', owner: at.id })
 }
 
 /** Refuse a member no pause and copy can stand for. */
-function demandFreezable({ name, state, unsupported }: Container): void {
-  if (state === 'restarting') throw peersRefusal(`${name} is restarting`)
+function demandFreezable({ name, state, unsupported }: Container): Walked<void> {
+  if (state === 'restarting') return peersRefusal(`${name} is restarting`)
   if (state === 'paused')
-    throw new StackRefusal('s0_freeze_refused', `s0_quiesce_broken: ${name} is already paused`)
+    return err(unsettled('s0_freeze_refused', `s0_quiesce_broken: ${name} is already paused`))
   const [mount] = unsupported
-  if (mount !== undefined)
-    throw mountsRefusal(`${name} has a ${mount.type} mount at ${mount.target} no fork can copy`)
+  return mount === undefined
+    ? ok(undefined)
+    : mountsRefusal(`${name} has a ${mount.type} mount at ${mount.target} no fork can copy`)
 }
 
 /** Refuse data two members share that one pause and one copy would not hold still. */
-function demandQuiescedShares(members: readonly Container[], serverIds: ReadonlySet<string>): void {
+function demandQuiescedShares(
+  members: readonly Container[],
+  serverIds: ReadonlySet<string>,
+): Walked<void> {
   for (const [at, a] of members.entries())
     for (const b of members.slice(at + 1))
       for (const { mine, theirs } of writtenPairs(a, b)) {
         const key = sourceKeyOfMount(mine)
         if (mine.kind === 'bind')
-          throw mountsRefusal(`${a.name} and ${b.name} share writable host path ${key}`)
+          return mountsRefusal(`${a.name} and ${b.name} share writable host path ${key}`)
         const server =
           serverIds.has(a.id) && !mine.readOnly
             ? a
@@ -459,8 +484,9 @@ function demandQuiescedShares(members: readonly Container[], serverIds: Readonly
               ? b
               : null
         if (server !== null)
-          throw mountsRefusal(`live SQL server ${server.name} writes ${key}, which others mount`)
+          return mountsRefusal(`live SQL server ${server.name} writes ${key}, which others mount`)
       }
+  return ok(undefined)
 }
 
 /** The sources of `members` that `container` mounts writable, by the keys the members know them by. */
@@ -493,16 +519,17 @@ function unplacedAmong(
 function stoppedWritersOf(
   stopped: readonly Container[],
   members: readonly Container[],
-): StoppedWriter[] {
-  return stopped.flatMap(container => {
+): Walked<readonly StoppedWriter[]> {
+  const writers = stopped.flatMap((container): readonly Walked<StoppedWriter>[] => {
     const sources = sourcesWrittenBy(container, members)
     if (sources.length === 0) return []
     const { id, name, doc } = container
     const { StartedAt: startedAt, FinishedAt: finishedAt } = asRecord(doc.State)
     if (typeof startedAt !== 'string' || typeof finishedAt !== 'string')
-      throw mountsRefusal(`stopped writer ${name} answers no start and finish time`)
-    return [{ id, name, startedAt, finishedAt, sources }]
+      return [mountsRefusal(`stopped writer ${name} answers no start and finish time`)]
+    return [ok({ id, name, startedAt, finishedAt, sources })]
   })
+  return allOf(writers)
 }
 
 function sourcesOf(members: readonly Container[]): ReadonlyMap<SourceKey, StackSourceUse> {
@@ -519,48 +546,52 @@ function sourcesOf(members: readonly Container[]): ReadonlyMap<SourceKey, StackS
   return sources
 }
 
-function closedStackOf(engine: readonly Container[], input: CloseStackInput): ClosedStack {
+function closedStackOf(engine: readonly Container[], input: CloseStackInput): Walked<ClosedStack> {
   const { serverIds } = input
   const live = engine.filter(({ state }) => state !== 'stopped')
   const primary = live.find(({ id }) => id === input.primary.id)
   if (primary === undefined || primary.name !== input.primary.name)
-    throw new StackRefusal(
-      'fork_primary_drifted',
-      `primary ${input.primary.name} stopped or was replaced`,
+    return err(
+      unsettled('fork_primary_drifted', `primary ${input.primary.name} stopped or was replaced`),
     )
   const { members, boundary } = walk(primary, live, input)
-  members.forEach(demandFreezable)
-  demandQuiescedShares(members, serverIds)
+  const freezable = allOf(members.map(demandFreezable))
+  if (isErr(freezable)) return freezable
+  const quiesced = demandQuiescedShares(members, serverIds)
+  if (isErr(quiesced)) return quiesced
   for (const { at } of boundary) {
     const [written] = sourcesWrittenBy(at, members)
     if (written !== undefined)
-      throw mountsRefusal(`${at.name}, which no fork may pause, writes ${written}`)
+      return mountsRefusal(`${at.name}, which no fork may pause, writes ${written}`)
   }
   const inStack = new Set(members)
-  const closed = members.map((member): ClosedStackMember => {
+  const placed = members.map((member): Walked<ClosedStackMember> => {
     const { id, name, mounts } = member
     const role = member === primary ? 'primary' : serverIds.has(id) ? 'server' : 'sibling'
     const labels = labelsOfDoc(member.doc)
-    return { id, name, role, mounts, labels, netns: netnsOf(member, live, inStack) }
+    const netns = netnsOf(member, live, inStack)
+    return mapResult(netns, netns => ({ id, name, role, mounts, labels, netns }))
   })
-  const networks = closed.flatMap(({ netns }) =>
+  const closed = allOf(placed)
+  if (isErr(closed)) return closed
+  const networks = closed.value.flatMap(({ netns }) =>
     netns.kind === 'segments' ? netns.endpoints.map(({ network }) => network) : [],
   )
-  return {
-    [CLOSED_STACK]: true,
-    members: closed,
-    networks: [...new Set(networks)],
-    sources: sourcesOf(members),
-    boundary: boundary.map(({ kind, at }) => ({
-      ...{ kind, id: at.id, name: at.name, endpoints: endpointsOf(at) },
-      role: asString(labelsOfDoc(at.doc)[LAB_LABELS.role]) || null,
-    })),
-    unplaced: unplacedAmong(live, new Set([...members, ...boundary.map(({ at }) => at)])),
-    stoppedWriters: stoppedWritersOf(
-      engine.filter(({ state }) => state === 'stopped'),
-      members,
+  const around = allOf(
+    boundary.map(({ kind, at }) =>
+      mapResult(endpointsOf(at), (endpoints): StackBoundary => {
+        const role = asString(labelsOfDoc(at.doc)[LAB_LABELS.role]) || null
+        return { kind, id: at.id, name: at.name, role, endpoints }
+      }),
     ),
-  }
+  )
+  if (isErr(around)) return around
+  const stopped = engine.filter(({ state }) => state === 'stopped')
+  return mapResult(stoppedWritersOf(stopped, members), stoppedWriters => ({
+    ...{ [CLOSED_STACK]: true, members: closed.value, networks: [...new Set(networks)] },
+    ...{ sources: sourcesOf(members), boundary: around.value, stoppedWriters },
+    unplaced: unplacedAmong(live, new Set([...members, ...boundary.map(({ at }) => at)])),
+  }))
 }
 
 /** The closed stack around the live primary as the engine describes it now, or why there is none (an abort rejects). */
@@ -568,13 +599,10 @@ export async function closeStack(
   exec: DbPlantExecutor,
   input: CloseStackInput,
 ): Promise<StackClosure> {
-  try {
-    return { kind: 'closed', stack: closedStackOf(await readEngine(exec, input), input) }
-  } catch (err) {
-    input.signal.throwIfAborted()
-    const fault = err instanceof StackRefusal ? err.fault : 'fork_peers_unattested'
-    return unsettled(fault, err instanceof Error ? err.message : String(err))
-  }
+  const closed = flatMapResult(await readEngine(exec, input), read => closedStackOf(read, input))
+  if (!isErr(closed)) return { kind: 'closed', stack: closed.value }
+  input.signal.throwIfAborted()
+  return closed.error
 }
 
 /**
@@ -589,21 +617,21 @@ export async function strayWriterOf(
 ): Promise<string | null> {
   const paused = new Set<string>(members.map(({ id }) => id))
   const unseen = new Map<string, StoppedWriter>(stoppedWriters.map(w => [w.id, w]))
-  try {
-    for (const container of await readEngine(exec, input)) {
-      const { id, name, state, doc } = container
-      const [source] = paused.has(id) ? [] : sourcesWrittenBy(container, members)
-      if (source === undefined) continue
-      const before = unseen.get(id)
-      if (before === undefined) return `${name} may have written ${source} while it was copied`
-      const { StartedAt, FinishedAt } = asRecord(doc.State)
-      const same = StartedAt === before.startedAt && FinishedAt === before.finishedAt
-      if (state !== 'stopped' || !same) return `${name} ran again while ${source} was copied`
-      unseen.delete(id)
-    }
-  } catch (err) {
+  const read = await readEngine(exec, input)
+  if (isErr(read)) {
     input.signal.throwIfAborted()
-    return err instanceof Error ? err.message : String(err)
+    return read.error.detail
+  }
+  for (const container of read.value) {
+    const { id, name, state, doc } = container
+    const [source] = paused.has(id) ? [] : sourcesWrittenBy(container, members)
+    if (source === undefined) continue
+    const before = unseen.get(id)
+    if (before === undefined) return `${name} may have written ${source} while it was copied`
+    const { StartedAt, FinishedAt } = asRecord(doc.State)
+    const same = StartedAt === before.startedAt && FinishedAt === before.finishedAt
+    if (state !== 'stopped' || !same) return `${name} ran again while ${source} was copied`
+    unseen.delete(id)
   }
   const [gone] = unseen.values()
   return gone === undefined ? null : `${gone.name}, which writes a copied source, left meanwhile`

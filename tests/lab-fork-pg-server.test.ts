@@ -89,6 +89,7 @@ import { wholeInspect } from './helpers/whole-inspect.ts'
 import type { ForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import type { LiveNetworkId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -100,7 +101,7 @@ const inspectPgServerSpec = (
     readonly signal: AbortSignal
   },
 ) => inspectClonedServerSpec(PG_ADAPTER, exec, input)
-const freezePgServerS0 = (
+const freezePgServerS0 = async (
   io: ForkIo,
   input: {
     readonly runId: string
@@ -108,7 +109,7 @@ const freezePgServerS0 = (
     readonly identities: readonly PgLiveConnection[]
     readonly signal: AbortSignal
   },
-) => freezeServerS0(PG_ADAPTER, io, input)
+) => clonedOrThrow(await freezeServerS0(PG_ADAPTER, io, input))
 
 /** An isolated fork on the engine resolver (no run sinkhole: an attached stack). */
 const ENGINE = { kind: 'engine_internal' } as const
@@ -460,13 +461,15 @@ for (const major of [12, 13])
   test(`PostgreSQL ${major}: the clone starts with the journal settings its live server has`, async t => {
     const h = harness(t, { major })
     const s0 = await frozen(h)
-    await startForkIsolation(
-      h.io,
-      {
-        ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
-        ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
-      },
-      { runId: 'run-iso', created: [] },
+    clonedOrThrow(
+      await startForkIsolation(
+        h.io,
+        {
+          ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
+          ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
+        },
+        { runId: 'run-iso', created: [] },
+      ),
     )
     const [clone = []] = h.engine.clones
     const settings = flagValues(clone, '-c')
@@ -488,18 +491,20 @@ test('startForkIsolation runs a hardened clone only on a fresh --internal bridge
   const h = harness(t)
   const s0 = await frozen(h)
   const ledger: ForkLedger = { runId: 'run-iso', created: [] }
-  const iso = await startForkIsolation(
-    h.io,
-    {
-      runId: 'run-iso',
-      servers: [s0],
-      peers: [],
-      resolver: ENGINE,
-      ...noSiblings(LIVE_NET),
-      readyTimeoutMs: 2_000,
-      signal: signal(),
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      h.io,
+      {
+        runId: 'run-iso',
+        servers: [s0],
+        peers: [],
+        resolver: ENGINE,
+        ...noSiblings(LIVE_NET),
+        readyTimeoutMs: 2_000,
+        signal: signal(),
+      },
+      ledger,
+    ),
   )
   assert.match(iso.network, /^kovo-lab-forknet-[0-9a-f]{12}$/)
   const create = h.calls.find(a => a[0] === 'network' && a[1] === 'create')
@@ -715,13 +720,15 @@ test('exposeFork joins the run proxy to the bridge, dials the fork address on it
   const h = harness(t)
   const s0 = await frozen(h)
   const ledger: ForkLedger = { runId: 'run-iso', created: [] }
-  const iso = await startForkIsolation(
-    h.io,
-    {
-      ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
-      ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      h.io,
+      {
+        ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
+        ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
+      },
+      ledger,
+    ),
   )
   const x = await exposable(t, h, iso.network)
   const { origin } = await exposeFork(h.io, { ...x.input, peers: [] }, ledger, x.lifetime)
