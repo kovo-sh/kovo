@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { err, ok } from '../../src/server/core/fx/result.ts'
-import { own } from '../../src/server/interlock/owner.ts'
-import { DbContext } from '../../src/server/storage/db-context.ts'
-import { Ended, lab, Lab, No, On } from './lab.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
+import { own } from '../src/server/interlock/owner.ts'
+import { DbContext } from '../src/server/storage/db-context.ts'
+import { Ended, lab, Lab, No, On } from './helpers/interlock-lab.ts'
 
 const open = (stored: readonly (readonly [string, string])[] = []) => {
   const client = new DatabaseSync(':memory:'),
