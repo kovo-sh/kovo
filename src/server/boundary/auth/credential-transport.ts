@@ -3,6 +3,7 @@
  * the form login's loopback proxy. Beside it, the linear JWT scan the request broker reads response text with.
  */
 import { normalizeHostname } from '../../public-suffix.ts'
+import { err as failure, isErr, ok, type Result } from '../../core/fx/result.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import {
@@ -25,7 +26,12 @@ import {
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import { keepLabSecureCookiesOf } from './lab-secure-cookie.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import type { CredentialTargetScope, ValidatedCredentialTarget } from './persona-auth-types.ts'
+import type {
+  CredentialTargetScope,
+  HostLookupFailure,
+  HostSafety,
+  ValidatedCredentialTarget,
+} from './persona-auth-types.ts'
 
 const MAX_PINNED_RESPONSE_BYTES = 2 * 1024 * 1024
 
@@ -97,8 +103,11 @@ async function fetchWithInjectedTransport(
 }
 
 /** A stopped lab's name leads to no address a sign-in may reach: read as one that did not resolve. */
-function noAddressOfStoppedLab(err: unknown): string[] {
-  if (err instanceof EgressDeniedError && err.code === 'lab_not_running') return []
+function refusedLookup(err: unknown): Result<string[], HostLookupFailure> {
+  if (err instanceof EgressDeniedError) {
+    if (err.code === 'lab_not_running') return ok([])
+    if (err.code === 'dns_failed') return failure({ kind: err.code, reason: err.message })
+  }
   throw err
 }
 
@@ -286,20 +295,22 @@ export class CredentialTransport {
   async browserHostSafety(
     origin: string,
     policy: AuthOriginPolicy,
-  ): Promise<{ safe: boolean; addresses: string[] }> {
+  ): Promise<Result<HostSafety, HostLookupFailure>> {
     let host: string
     try {
       host = normalizeHostname(new URL(origin).hostname)
     } catch {
-      return { safe: false, addresses: [] }
+      return ok({ safe: false, addresses: [] })
     }
-    if (!host) return { safe: false, addresses: [] }
+    if (!host) return ok({ safe: false, addresses: [] })
     const cached = this.hostSafety.get(host)
-    const addresses =
+    const looked =
       cached && Date.now() - cached.at < 5_000
-        ? cached.addresses
-        : (await this.resolveHost(host).catch(noAddressOfStoppedLab)).map(stripBracketsAndZone)
-    if (cached?.addresses !== addresses) this.hostSafety.set(host, { at: Date.now(), addresses })
+        ? ok(cached.addresses)
+        : await this.resolveHost(host).then(ok, refusedLookup)
+    if (isErr(looked)) return looked
+    const addresses = looked.value.map(stripBracketsAndZone)
+    if (cached?.addresses !== looked.value) this.hostSafety.set(host, { at: Date.now(), addresses })
     const exactAllowlisted = policy.targetOrigins.some(entry => {
       try {
         return normalizeHostname(new URL(entry).hostname) === host
@@ -312,7 +323,7 @@ export class CredentialTransport {
     const safe =
       addresses.length > 0 &&
       addresses.every(address => isCredentialAddressAdmitted(address, grant))
-    return { safe, addresses }
+    return ok({ safe, addresses })
   }
 
   /** The `form_login` loopback proxy: the shared auth proxy, dialing only the launch-validated DNS pins. */

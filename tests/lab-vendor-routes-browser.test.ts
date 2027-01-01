@@ -17,8 +17,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import net from 'node:net'
-import type { AddressInfo } from 'node:net'
+import net, { type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
@@ -30,7 +29,8 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 after(() => rmSync(DATA, { recursive: true, force: true }))
 
 const { registerLabVendorRoutesSchema } = await import('../src/domain.ts')
-const { LabVendorSession, matchLabVendorHost, answerLabVendorHop } =
+const { answerLabVendorHop } = await import('../src/server/boundary/egress/lab-vendor-hop.ts')
+const { LabVendorSession, matchLabVendorHost } =
   await import('../src/server/boundary/egress/lab-vendor-route.ts')
 const { registerLabVendorRoutes, projectLabVendorRoutes } =
   await import('../src/server/boundary/custody/lab-vendor-routes.ts')
