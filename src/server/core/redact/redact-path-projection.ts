@@ -17,6 +17,7 @@ import {
   redactForExport,
   redactSignedUrlQueryParams,
 } from '../../redact.ts'
+import { splitPathTail } from '../url/host-marker-path.ts'
 import { isLongHexSegment } from '../url/id-segment-shape.ts'
 import { holdsPlaceholder } from './redact-export.ts'
 
@@ -76,10 +77,13 @@ function isSignedToken(segment: string): boolean {
   if (parts.some(isOpaqueMac)) return true
   const mac = parts.at(-1)!
   const isMac = MAC160.test(mac) && (isLongHexSegment(mac) || isRandomBase64url(mac))
-  return isMac && parts.slice(0, -1).some(p => {
-    const seen = new Set(Array.from(p, classOf))
-    return seen.has('upper') && seen.has('digit')
-  })
+  return (
+    isMac &&
+    parts.slice(0, -1).some(p => {
+      const seen = new Set(Array.from(p, classOf))
+      return seen.has('upper') && seen.has('digit')
+    })
+  )
 }
 
 function holdsSecret(segment: string): boolean {
@@ -91,12 +95,11 @@ function holdsSecret(segment: string): boolean {
 
 /** `[origin, pathname, query + fragment]` of a path or an absolute URL, each as spelled. */
 function partsOf(path: string): readonly [string, string, string] {
-  const end = path.search(/[?#]/)
-  const routed = end === -1 ? path : path.slice(0, end)
+  const [routed, tail] = splitPathTail(path)
   const scheme = routed.indexOf('://')
   const slash = scheme === -1 ? 0 : routed.indexOf('/', scheme + 3)
   const root = slash === -1 ? routed.length : slash
-  return [routed.slice(0, root), routed.slice(root), path.slice(routed.length)]
+  return [routed.slice(0, root), routed.slice(root), tail]
 }
 
 const foldPathname = (pathname: string): string =>
