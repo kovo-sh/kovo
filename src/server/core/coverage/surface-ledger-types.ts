@@ -214,8 +214,8 @@ export interface SurfaceProve extends OperationSpelling {
   /** What the decisive probe presented signed out (`SurfaceSighting.anonymousCarriers`): the round settles access with those alone. */
   readonly anonymousCarriers?: AnonymousCarrierFootprint | undefined
   /**
-   * The claims a `policy_sealed` round sealed, by the names their capsules are sealed under: it settles those alone. Left out:
-   * any other verdict, or the host named none (it then speaks for access control as a whole).
+   * The claims a `policy_sealed` round sealed, by the names their capsules are sealed under. One on access
+   * control settles all of it for the round's persona and carriers. Left out: any other verdict, or the host named none.
    */
   readonly sealedClaims?: readonly string[] | undefined
   /** `SurfaceSighting.wireObservedServedIdParams` of the decisive probe: the round settles that set alone. */

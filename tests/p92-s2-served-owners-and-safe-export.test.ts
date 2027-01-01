@@ -123,7 +123,7 @@ describe('one projection of the owners served on a path', () => {
       served.get('PUT /notes/:id')?.includes(` ${PAIR}`),
       String(served.get('PUT /notes/:id')),
     )
-    assert.deepEqual([...unsent], [['DELETE /notes/:id', `(sibling_2xx=bob) ${PAIR}`]])
+    assert.deepEqual([...unsent], [['DELETE /notes/:id', `(sibling_acted=bob) ${PAIR}`]])
   })
 
   it('TP: the pair stays on the write after the read is settled, and is stated once', t => {
@@ -135,7 +135,7 @@ describe('one projection of the owners served on a path', () => {
     const shown = s.root()
     assert.match(
       renderRootOpenWork(shown, plain),
-      /unsent_mutating_ops=1 \+\[DELETE \/notes\/:id \(sibling_2xx=bob\) siblingReadOwners=\(bob,ada\)\]/,
+      /unsent_mutating_ops=1 \+\[DELETE \/notes\/:id \(sibling_acted=bob\) siblingReadOwners=\(bob,ada\)\]/,
     )
     assert.equal(renderRootOpenWork(s.root(), shown), '')
     s.settleRead('GET /notes/7')

@@ -177,7 +177,7 @@ class MinimalCodingWorker {
   private readonly session: WorkerSession
   private turns = 0
   private toolCalls = 0
-  private finished = false // the accepted `finish_scan` / `end_task` (ends the session after the batch commits)
+  private taskEnded = false // a sub-worker's `end_task` was accepted
   /** Last explore round number (`r<N>`); the round's script is persisted as `exchanges/r<N>.js`. */
   private exploreSeq = 0
   /** Last staged `--prove` execution number (`p<N>`): each is staged as `exchanges/p<N>.{js,out,json}`. */
@@ -347,7 +347,7 @@ class MinimalCodingWorker {
       // The first turn after a checkpoint reset had only pointers to the archived results: it read no delivery yet.
       const resumed = session.checkpointResets > 0 && session.sessionTurns === 0
       if (!resumed) role.acknowledgeRoleDeliveries(this.o.role)
-      acknowledgeWorkerEvents(this.o.role, this.shown, res)
+      acknowledgeWorkerEvents(this.o.role, res)
       this.o.board.reads.acknowledge(workerId, session.seenSeq)
       session.noteResponse(res) // re-bases the proactive overflow estimate on the provider-reported usage
       this.o.ledger.turns += 1
@@ -399,7 +399,7 @@ class MinimalCodingWorker {
       await runToolCallBatch(res.toolCalls, this.toolBatch)
       this.breach.rethrow()
       if (!signal.aborted && res.finishReason !== 'length') session.publishContext()
-      if (this.finished) break // an accepted finish_scan / end_task (stopReason stays `finished`)
+      if (this.isFinished()) break // stopReason stays `finished`
     }
     // The `end_task` report, or the prose a session stopped by something else leaves.
     if (!this.o.board.isDisposed()) this.leads.finalReply(this.turnShape.lastWord)
@@ -467,9 +467,7 @@ class MinimalCodingWorker {
         const control = await role.dispatchRootControl(this.o.role, call, decision =>
           facts.settle(() => ({ kind: 'result', result: decision })),
         )
-        if (control === null) return dispatchCodingSwarmToolCall(call, this.handlersFor(facts))
-        this.finished ||= control.finished
-        return control.output
+        return control ?? dispatchCodingSwarmToolCall(call, this.handlersFor(facts))
       }),
     commit: async (call, out) => {
       const content = await this.shellExec.shape(out)
@@ -479,7 +477,7 @@ class MinimalCodingWorker {
       this.o.ledger.sourceRoutes.noteServedText(shellWordsOf(call), content)
       if (!this.o.signal.aborted) this.usage.noteActive(this.now())
     },
-    stopped: () => this.finished || this.o.signal.aborted, // an abort mid-batch skips every later call
+    stopped: () => this.isFinished() || this.o.signal.aborted, // an abort mid-batch skips every later call
     counter: name => this.swarmCounter(name),
   }
 
@@ -726,10 +724,15 @@ class MinimalCodingWorker {
   private endTask(summary: string): ToolOutput {
     if (this.o.role.kind === 'root')
       return usageError("end_task: a sub-worker's tool; the Root ends the scan with finish_scan")
-    this.finished = true
+    this.taskEnded = true
     this.turnShape.endTask(summary)
     this.counter('end_task')
     return { exitCode: 0, text: 'end_task accepted: your report is with the Root' }
+  }
+
+  /** An accepted `finish_scan` / `end_task` ends the session once its batch is committed. */
+  private isFinished(): boolean {
+    return this.taskEnded || role.isScanFinished(this.o.role)
   }
 
   private refuseOutsideDuty(call: DutyCall): ToolOutput | null {

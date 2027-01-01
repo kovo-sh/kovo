@@ -39,13 +39,16 @@ describe('open work with source mounted', () => {
   it('the Root brief carries the two open-work lines', () => {
     const lines = openWork()
     assert.equal(lines.length, 2)
-    assert.match(lines[0]!, /^Open work: kovo-board open lists every row nobody else holds/)
+    assert.match(
+      lines[0]!,
+      /^Open work: kovo-board open lists every row with work left and who holds it \(open, held_by_you, held_by:<worker>\)/,
+    )
   })
 
   it('every prover brief ends on the open rows, and an auditor is never sent to claim one', () => {
     const covered =
-      'Area covered: `kovo-board open` lists the operations with proofs left that nobody else holds; ' +
-      "`kovo-board claim 'METHOD /path'` takes one."
+      'Area covered: `kovo-board open` lists the operations with proofs left and who holds each; ' +
+      "`kovo-board claim 'METHOD /path'` takes an open one and gives back the one you were on."
     for (const line of [workerDutyLine('prover'), FORKED_PROVER_LINE])
       assert.ok(line.endsWith(` ${covered}`), line.slice(-200))
     for (const text of [workerDutyLine('auditor'), SESSION_STATIC_HEAD.child_auditor])

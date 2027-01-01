@@ -169,7 +169,7 @@ describe('(d) each mount keeps its own personas', () => {
     app.name(ON_A)
     app.send('GET /b/items/7', 'max', 200)
     assert.deepEqual(
-      app.unsent().map(r => [r.op, r.sibling2xxPersonas]),
+      app.unsent().map(r => [r.op, r.siblingActedPersonas]),
       [
         [ON_A, ['mia']],
         [ON_B, ['mia', 'max']],

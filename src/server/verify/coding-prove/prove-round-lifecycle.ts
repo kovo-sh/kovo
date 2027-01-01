@@ -11,7 +11,12 @@
  * post-`await` script loop is terminated at the deadline, never freezing the host) and is paused while the
  * round queues behind a foreign origin quiesce hold.
  */
-import { roundProbeAnchorOf, type RoundProbeSource } from './prove-round-probe.ts'
+import type { HostHopCarrier } from './prove-host-hop.ts'
+import {
+  roundProbeAnchorOf,
+  sentInScriptPhase,
+  type RoundProbeSource,
+} from './prove-round-probe.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from 'node:vm'
@@ -326,7 +331,8 @@ type ProbeOrderedExchange = Pick<
   | 'roleTag'
   // The recorded response status (`0` / non-HTTP: no refusal attested, judged fail-closed).
   | 'status'
->
+> &
+  HostHopCarrier
 
 /**
  * Explicit server refusals of a write (unauthenticated / forbidden / not found): the request was rejected, so it never
@@ -407,9 +413,9 @@ function isRefusedSiblingWrite(e: ProbeOrderedExchange, probe: ProbeOrderedExcha
  * script's recorded readback and host settlement, so settlement would read the restored state instead of the probe's
  * effect; the round fails closed (`post_probe_mutation_before_settlement`) and the restore belongs in `afterEach(fn)`,
  * which runs after settlement. Never judged (left to the paths that already own them): tagged exchanges (declared
- * evidence roles); an untagged write still inside the tagged readback window (the kernel's window-mutation veto,
- * `intervening_mutation`); and an unauthenticated-persona request (no custody to restore with: the host's anonymous
- * control / body-parity surface). A round with no probe anchor has no probe order to judge (`null`): the host
+ * evidence roles); a request the host's own settlement sent, its decoy read included (`sentInScriptPhase`); an untagged
+ * write still inside the tagged readback window (the kernel's window-mutation veto, `intervening_mutation`); and an
+ * unauthenticated-persona request (no custody to restore with: the host's anonymous control / body-parity surface). A round with no probe anchor has no probe order to judge (`null`): the host
  * re-judges a tag-free round once its settlement adjudicated one (`adjudicatedProbeMutationRejectOf`). An explicitly
  * refused (401 / 403 / 404) write to a sibling's different concrete path is exempt (an exploratory write the server
  * rejected restores nothing), and so is a write that provably reaches another handler of a front controller or a
@@ -428,6 +434,8 @@ export function postProbeMutationOf<E extends ProbeOrderedExchange>(
   // An adjudicated slot is declared evidence exactly like a tagged one (the settlement bound it).
   const evidence = (e: E): boolean =>
     e.roleTag !== undefined || (anchor.kind === 'adjudicated' && anchor.slots.has(e.exchangeId))
+  const sentByHost = (e: E): boolean =>
+    anchor.kind === 'adjudicated' && !sentInScriptPhase(anchor.scriptPhase, e)
   const lastTaggedSeq = Math.max(...[...probes, ...exchanges.filter(evidence)].map(e => e.seq))
   const restores = (e: E) => (probe: E) =>
     e.origin === probe.origin &&
@@ -436,7 +444,7 @@ export function postProbeMutationOf<E extends ProbeOrderedExchange>(
     !dispatchesApart(e, probe)
   for (const e of exchanges) {
     if (e.seq <= lastTaggedSeq || evidence(e) || !isCrudMutationMethod(e.method)) continue
-    if (isUnauthenticatedPersonaId(e.actorPersona)) continue
+    if (sentByHost(e) || isUnauthenticatedPersonaId(e.actorPersona)) continue
     if (probes.some(restores(e))) return e
   }
   return null

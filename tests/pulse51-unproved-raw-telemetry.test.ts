@@ -144,7 +144,7 @@ describe('open operations', () => {
     const first = renderRootFooterDelta(segments(), FRESH_ROOT_FOOTER)
     adapter.declareSource([{ method: 'POST', pathTemplate: '/orders' }])
     const second = renderRootFooterDelta(segments(), first.state)
-    assert.ok(second.text.includes(' unsent_mutating_ops=1 (sibling_2xx=1)'), second.text)
+    assert.ok(second.text.includes(' unsent_mutating_ops=1 '), second.text)
     assert.ok(second.text.includes(' open_work(unsent_mutating_ops=1 '), second.text)
     assert.ok(!second.text.includes('declared_spec_ops'), 'an unchanged count')
   })

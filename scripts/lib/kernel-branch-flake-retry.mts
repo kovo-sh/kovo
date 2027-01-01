@@ -10,6 +10,7 @@
  *     cause, and at least one does (a typecheck / lint / static / kernel-check phase is never a flake);
  *   - the original sections name >= 1 failing test file, and each one RAN in a clean cross-host retry section: its
  *     `GATE_CROSS_HOST_RETRY` line says exit=0, failed_again=0, passed=files, a different host, nothing lost;
+ *   - every failure of the original sections names a file (gate-failure-naming.mts): a retry re-runs files only;
  *   - every failing test file is non-kernel (`test-impact-kernel-tests.mts`; unknown = kernel). The verdict needs a parser:
  *     a host without one asks a pool node, and no answer is a stop that names the infrastructure.
  * The gate log is the only record of the cross-host retry (no structured gate-result field carries it), so its
@@ -19,7 +20,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
-import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
+import { readGateFailures } from './gate-failure-naming.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { rootCauseFastOnly } from './kovo-dispatch-unrelated-flake.mts'
@@ -77,8 +78,10 @@ export function crossHostClearedFailures(log: string): CrossHostEvidence {
   const phased = originals.map(s => parseFailedPhases(s)).filter(p => p.length > 0)
   if (phased.length === 0) return no('gate log names no FAILED_PHASES')
   if (!phased.every(rootCauseFastOnly)) return no('a non-test gate phase failed')
-  const failing = failingTestFilesFromGateLog(originals.join('\n'))
+  const { named: failing, unattributed } = readGateFailures(originals.join('\n'), 'log')
   if (failing.length === 0) return no('gate log names no failing test file')
+  if (unattributed.length > 0)
+    return no(`failure(s) no test file names: ${unattributed.join(' | ')}`)
   const cleared = new Set<string>()
   const why: string[] = []
   for (const s of retries) {
