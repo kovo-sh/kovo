@@ -36,6 +36,8 @@ import {
 } from '../support/protocol-state-arms-view.ts'
 import { burstOverlaps, type OverlapArm } from '../support/protocol-state-fresh-state.ts'
 import { scalarLeaves } from '../support/credential-redemption-own-value.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { percentDecodedOnce } from '../causal/entity-slot-codec.ts'
 import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
@@ -897,25 +899,39 @@ const isLiteralRoute = (path: string): boolean =>
   path.startsWith('/') && ![...'{}[]()<>:*;?#%'].some(c => path.includes(c))
 
 type PlainBodyKind = 'json' | 'form'
-/** Each `Content-Type` that says only how the body is encoded, byte for byte (the last is the one `fetch` itself writes). */
-const PLAIN_CONTENT_TYPES: ReadonlyMap<string, PlainBodyKind> = new Map([
-  ['application/json', 'json'],
-  ['application/x-www-form-urlencoded', 'form'],
-  ['application/x-www-form-urlencoded;charset=UTF-8', 'form'],
-])
-/** Each `Accept` that says nothing about its sender, byte for byte: a `q=` or any other parameter can spell a secret. */
-const PLAIN_ACCEPTS: ReadonlySet<string> = new Set([
-  ...['*/*', 'application/json', 'text/plain', 'text/html'],
-])
+/** The encoding a `Content-Type` declares when it says nothing else, byte for byte (`fetch` itself writes the last one). */
+function plainBodyKind(contentType: string | undefined): PlainBodyKind | null {
+  switch (contentType) {
+    case 'application/json':
+      return 'json'
+    case 'application/x-www-form-urlencoded':
+    case 'application/x-www-form-urlencoded;charset=UTF-8':
+      return 'form'
+    default:
+      return null
+  }
+}
+/** An `Accept` that says nothing about its sender, byte for byte: a `q=` or any other parameter can spell a secret. */
+function isPlainAccept(value: string): boolean {
+  switch (value) {
+    case '*/*':
+    case 'application/json':
+    case 'text/plain':
+    case 'text/html':
+      return true
+    default:
+      return false
+  }
+}
 /** A header that says nothing about its sender; every other name, name spelling or value may be a credential. */
 function isPlainHeader(ex: ProbeWrite, name: string, value: string): boolean {
   switch (name) {
     case 'content-type':
     case 'Content-Type':
-      return PLAIN_CONTENT_TYPES.has(value)
+      return plainBodyKind(value) !== null
     case 'accept':
     case 'Accept':
-      return PLAIN_ACCEPTS.has(value)
+      return isPlainAccept(value)
     case 'origin':
     case 'Origin':
       return value === ex.origin
@@ -931,10 +947,23 @@ function plainBodyKindOf(ex: ProbeWrite): PlainBodyKind | null {
   const lines = Object.entries(ex.requestHeaders ?? {})
   const names = new Set(lines.map(([name]) => name.toLowerCase()))
   if (names.size !== lines.length || !lines.every(([k, v]) => isPlainHeader(ex, k, v))) return null
-  return PLAIN_CONTENT_TYPES.get(wireFields(ex).get('content-type') ?? '') ?? null
+  return plainBodyKind(wireFields(ex).get('content-type'))
 }
-/** `text` is exactly the encoding of its fields: no `?` prefix, lossy byte (`%80`), spare `&` or second escape spelling. */
-const isCanonicalForm = (text: string): boolean => new URLSearchParams(text).toString() === text
+/** `text` is exactly the encoding of `fields`: no `?` prefix, lossy byte (`%80`), spare `&` or second escape spelling. */
+const isCanonicalForm = (fields: FormFields, text: string): boolean =>
+  new URLSearchParams([...Object.entries(fields)]).toString() === text
+/** `ex` went to the host-attested literal `route`: the same operation, and the same path byte for byte. */
+function onDeclaredRoute(ex: ProbeWrite, route: DeclaredRoute | null | undefined): boolean {
+  if (route?.hostVerified !== true || !isLiteralRoute(route.pathTemplate)) return false
+  const { origin, requestHeaders, requestBody } = ex
+  const sent = { origin, requestHeaders, requestBody }
+  const declared = { ...sent, method: route.method, pathAndQuery: route.pathTemplate }
+  const actual = { ...sent, method: ex.method, pathAndQuery: ex.pathAndQuery }
+  return (
+    route.pathTemplate === ex.pathAndQuery &&
+    bindEvidence([operationRequirement(declared, actual)]).bound
+  )
+}
 
 /**
  * All that a request nobody signed said: the leaves of its body (`null`: it may have said more, or was signed). The
@@ -951,19 +980,14 @@ function bareAnonymousBody(
   const isAnonymous =
     id?.kind === 'attested' && id.principal.kind === 'anonymous' && id.atoms.length === 0
   if (!isAnonymous || principal(ex) || fingerprint(ex) || ex.credentialCarrier) return null
-  const isRoute =
-    route?.hostVerified === true &&
-    isLiteralRoute(route.pathTemplate) &&
-    route.pathTemplate === ex.pathAndQuery &&
-    normalizeMethod(route.method) === normalizeMethod(ex.method)
-  const declared = isRoute ? plainBodyKindOf(ex) : null
+  const declared = onDeclaredRoute(ex, route) ? plainBodyKindOf(ex) : null
   const { body, text, observed } = sealedBody(ex)
   if (!observed || text === null || body.kind !== declared) return null
   switch (body.kind) {
     case 'json':
       return JSON.stringify(body.value) === text ? leavesOf(body.value) : null
     case 'form':
-      return isCanonicalForm(text) ? leavesOf(body.fields) : null
+      return isCanonicalForm(body.fields, text) ? leavesOf(body.fields) : null
     default:
       return assertNeverBody(body)
   }
@@ -1028,13 +1052,9 @@ function alphanumericsOf(text: string): string {
   return out
 }
 
-/** `text` with each percent escape as its byte: total, unlike `decodeURIComponent`, as a page may hold a bare `%`. */
-const percentBytes = (text: string): string =>
-  text.replace(/%([0-9a-f]{2})/gi, (_, hex: string) =>
-    String.fromCharCode(Number.parseInt(hex, 16)),
-  )
-/** {@link percentBytes} for a text that was escaped again and again (`%252D`), in one pass. */
+/** The percent escapes of a text that was escaped again and again (`%252D`), as bytes, in one pass. */
 const nestedPercentBytes = (text: string): string =>
+  // @syntactic-regex: rfc RFC 3986 §2.1 pct-encoded — `%25` is an escaped `%`, so a run of them is one nested escape
   text.replace(/%(?:25)*([0-9a-f]{2})/gi, (_, hex: string) =>
     String.fromCharCode(Number.parseInt(hex, 16)),
   )
@@ -1048,7 +1068,7 @@ const withoutTags = (text: string): string =>
 /** Every form in which a reader may see `text`: as sent, without tags, and with its HTML, percent and JSON escapes read. */
 function shownForms(text: string): ReadonlySet<string> {
   const markup = [text, withoutTags(text)].flatMap(t => [t, decodeHtmlCharRefs(t, 'text')])
-  const plain = [...new Set(markup)].flatMap(t => [t, percentBytes(t), nestedPercentBytes(t)])
+  const plain = [...new Set(markup)].flatMap(t => [t, percentDecodedOnce(t), nestedPercentBytes(t)])
   return new Set([...new Set(plain)].flatMap(t => [t, jsonUnescaped(t)]))
 }
 
