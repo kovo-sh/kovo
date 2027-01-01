@@ -65,7 +65,7 @@ function openRows(sent: readonly Sent[], judged = true) {
   return {
     // Only the source route and its mounted twin are ever a `DELETE` here.
     source: accessOpenOps(c.open_operations).filter(op => op.startsWith('DELETE ')),
-    unsent: c.unsent_mutating_ops.map(r => [r.op, r.sibling2xxPersonas]),
+    unsent: c.unsent_mutating_ops.map(r => [r.op, r.siblingActedPersonas]),
   }
 }
 

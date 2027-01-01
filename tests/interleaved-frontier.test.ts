@@ -157,7 +157,7 @@ describe('the open work', () => {
     s.allow('/uploads', ['GET', 'DELETE'])
     const names = s.names()
     for (const op of [...SPEC, 'GET /uploads', 'DELETE /uploads']) assert.ok(names.includes(op), op)
-    assert.match(s.line('PUT /settings'), /\tsibling2xxPersonas=root(\t|$)/)
+    assert.match(s.line('PUT /settings'), /\tsiblingActedPersonas=root(\t|$)/)
     assert.equal(new Set(names).size, names.length, 'every row has a name of its own')
     // The reads, the admin's read, the spec's writes, `OPTIONS /uploads` and the two methods it allows.
     assert.equal(names.length, 100 + 1 + SPEC.length + 3, 'nothing is clipped')

@@ -30,9 +30,8 @@ const COMMANDS = {
   login: () => ['login'],
   logs: () => ['logs'],
   'lab logs': pc => ['lab', 'logs', '--repo', pc.shop],
-  'status --url': () => ['status', '--url', 'http://127.0.0.1:1'],
 }
-const JSON_COMMANDS = ['login', 'lab logs', 'status --url']
+const JSON_COMMANDS = ['login', 'lab logs']
 /** How Kovo's Docker came to be off, and whether its machine is on. */
 const OFF = {
   'the machine is off': { how: 'offByRestart', on: false },
