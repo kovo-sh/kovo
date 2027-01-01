@@ -18,8 +18,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createSecretMask, redact, redactLine } from '../scripts/lib/log-redact.mts'
 import { ATTACH_MAX_BYTES } from '../scripts/lib/dispatch-attachments.mts'
 import { snapshotRunLog } from '../scripts/lib/run-babysitter-log-snapshot.mts'
-import { babysitDispatchArgv } from '../scripts/run-babysitter.mjs'
 import { spawnDisposable } from './helpers/disposable.ts'
+
+const { babysitDispatchArgv } = (await import('../scripts/run-babysitter.mjs' as string)) as {
+  babysitDispatchArgv: (o: {
+    tag: string
+    model: string
+    reportPath: string
+    briefPath: string
+    attach: readonly string[]
+  }) => string[]
+}
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CONTRACT = 'verify.kis.live_replay_parity'
@@ -263,7 +272,7 @@ test('the diagnosis dispatch is accepted where local is parked and ships the log
   const { briefPath, reportPath } = attempt.babysitter
   assert.match(readFileSync(briefPath, 'utf8'), /`run-snapshot\.log`/)
 
-  const argv: string[] = babysitDispatchArgv({
+  const argv = babysitDispatchArgv({
     tag: 'pool-auto',
     model: 'sol',
     reportPath,
