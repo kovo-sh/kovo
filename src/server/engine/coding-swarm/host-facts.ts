@@ -156,7 +156,9 @@ export function renderWorkerEventsLegend(): string {
   return (
     'Sub-worker results come to you by themselves, as a [worker events] message before your next turn. Its rows: ' +
     'report (a settled worker, its slot free: workerId, area, status, turns, wireHops: host-recorded wire exchanges, ' +
-    'proves: host-run prove rounds, confirmed: kernel confirmations, elapsedSec, summary), running (the same live ' +
+    "proves: host-run prove rounds, confirmed: kernel confirmations, elapsedSec, summary; an auditor's summary ends with one " +
+    '[host facts] route_file=<path> unread=<lines bash showed no session>/<all lines> line per file it registered a ' +
+    'route in), running (the same live ' +
     'counters of every running worker; activeForks on an auditor: the running provers forked from it), quiet_worker ' +
     '(no turn, wire hop, prove or board post for silent_sec), open_lead ' +
     '(an open lead posted, or given back by a stopped worker, since you were last told), held_lead (a lead a session is ' +

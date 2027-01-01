@@ -11,7 +11,7 @@ import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { FindingProvenance, FindingVerificationClass } from '../../report-summary.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
 import type { NamedSecret } from '../redact.ts'
-import type { DbContext } from './db-context.ts'
+import type { DbContext, DbWriteOptions } from './db-context.ts'
 import type { ReplayProofReceiptRow } from './schema.ts'
 import type * as tables from './schema.ts'
 
@@ -405,14 +405,18 @@ export interface DbSession {
   readonly dbContext: DbContext
   /** Optional tenant boundary enforced on every project/run/blob read and write when set. */
   readonly tenantId?: string
-  transaction<T>(fn: () => T, options?: { behavior?: 'deferred' | 'immediate' | 'exclusive' }): T
+  transaction<T>(fn: () => T, options?: Pick<DbWriteOptions, 'behavior' | 'durable'>): T
   /**
    * Register a post-commit side-effect (such as disk file deletion) that runs strictly AFTER
    * the outermost SQLite `COMMIT` succeeds. Discarded automatically if the transaction or
    * enclosing savepoint rolls back. When called outside a transaction, executes immediately.
    */
   afterCommit(fn: () => void): void
-  operate<Result extends { id: string }>(input: { requestId: string }, apply: () => Result): Result
+  operate<Result extends { id: string }>(
+    input: { requestId: string },
+    apply: () => Result,
+    options?: Pick<DbWriteOptions, 'durable'>,
+  ): Result
   ensureHighConcurrencyPragmas(minBusyTimeoutMs?: number): {
     journalMode: string
     busyTimeoutMs: number

@@ -45,12 +45,11 @@ import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.
 import { getOwnImage } from './lab-own-images.mjs'
 import { foreignAddresses, foreignRefusal, readNamedLab, recordedLab } from './lab-own-names.mjs'
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
-import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
+import { labClerkSecrets, labClerkWiring, noteClerkStart, noteClerkStarted, storedLabClerk } from './lab-clerk.mjs'
 import {
   LAB_FILE, labCompose, labEnvProblem, labPullText, labSecretsToHide, liveKeysText, liveLabKeys, liveModelKeysText, notCoveredReports,
-  readLabManifest, scrubLabSecrets,
+  bootSecrets, readLabManifest, scrubLabSecrets,
 } from './lab-repo-config.mjs'
-import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labFirestore } from './lab-firebase.mjs'
 import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
 import { proveEmulatorHidden } from './lab-firestore-emulator.mjs'
@@ -311,22 +310,24 @@ async function restoreAndReport(ctx, input) {
     ...notCoveredReports(manifest.notCovered),
   ]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
-  const secrets = { lab: labSecretsToHide(input.repo), clerk: clerked.secrets, clerkFrom: clerked.from }
+  const running = labClerkSecrets(input.home, labProjectName(input.repo), input.repo)
+  const secrets = { lab: labSecretsToHide(input.repo), clerk: [...clerked.secrets, ...running] }
   const { result } = await blamingDeadEngine(input.engine, engine =>
-    restoreLab(ctx, { ...input, engine }, clerked, { signIn, supabase, signInServices, secrets }, copyDue),
+    restoreLab(ctx, { ...input, engine }, { ...clerked, clerk }, { signIn, supabase, signInServices, secrets }, copyDue),
   )
-  return scrubLabSecrets(scrubLabSecrets(result, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
+  return scrubLabSecrets(result, bootSecrets(secrets))
 }
 
 /**
  * @param {Clock} ctx @param {LabRestoreInput} input
- * @param {ReturnType<typeof labClerkWiring>} clerked the lab's external services and vendors, with the compose env
+ * @param {ReturnType<typeof labClerkWiring> & { clerk: import('./lab-clerk.mjs').LabClerk }} clerked
+ *   the lab's Clerk keys, external services and vendors, with the compose env
  * @param {Pick<import('./lab-up-failure.mjs').FailedUp, 'signIn' | 'supabase' | 'secrets'>
  *   & { signInServices: import('./lab-sign-in-services.mjs').ServiceOn[] }} config
  * @param {boolean} copyDue the engine's copy of the repo is older than `.kovo/`
  * @returns {Promise<LabBootResult>}
  */
-async function restoreLab(ctx, input, { externalServices, vendors, env }, { signIn, supabase, signInServices, secrets }, copyDue) {
+async function restoreLab(ctx, input, { clerk, externalServices, vendors, env }, { signIn, supabase, signInServices, secrets }, copyDue) {
   const { engine } = input
   const naming = recordedNaming(input)
   const { project } = naming
@@ -495,6 +496,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (here.kind === 'refused') return { ...fail('start', 'kovo', [], here.reason), fixes: here.fixes }
   const begun = await beginStart(engine, input.home, project, hostRoot, spec.composeFile, here.place)
   if (begun.kind === 'failed') return fail('start', 'kovo', [], redactText(begun.reason))
+  noteClerkStart(input.home, project, clerk)
   await stopHalfFirestore(engine, project, override)
   // The time the lab has to start, as in a boot: a long download, or a private copy that has to end first, uses up none of it.
   const deadline = ctx.now() + file.leftMs
@@ -521,6 +523,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     const result = { ...fail(why.stage, why.fixBy, why.services, why.hint + halfFilledNote(started.halfFilled)), fixes: why.fixes }
     return saved === null && refusedMount(up, mounted.services) ? refuse(result) : result
   }
+  noteClerkStarted(input.home, project, clerk)
   input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })
   // Another lab may have started meanwhile: `kovo up` brings all of them back at once. Asked before Kovo joins, so that this
   // lab takes no name from a scan of one that is up already.

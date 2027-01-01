@@ -86,7 +86,7 @@ import {
   type RenderSweepHost,
 } from './prove-browser-render-sweep.ts'
 import { silentCandidateOf, unreadTracedPagesOf } from './prove-run-render-targets.ts'
-import { withRejectFacts } from './prove-reject-facts-types.ts'
+import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import {
   type LiveJudged,
@@ -125,6 +125,7 @@ import {
   type InertControlReject,
   type Page,
 } from './prove-browser-exec-twin-controls.ts'
+import { twinHydrationUnsettledFactsOf } from './prove-browser-exec-twin-unsettled.ts'
 import { sameWireDocument } from './prove-browser-wire-document.ts'
 
 export {
@@ -328,7 +329,11 @@ const settledReject = (
   // Closed union: a pre-kernel reject code not registered in `reject-codes/browser.ts` is a compile error.
   code: BrowserExecSettlementRejectCode,
   hint = '',
-): SealedBrowserExecRound => ({ kind: 'settled', result: rejectedSettlement(path, code, hint) })
+  facts: RoundRejectFacts | null = null,
+): SealedBrowserExecRound => ({
+  kind: 'settled',
+  result: withRejectFacts(rejectedSettlement(path, code, hint), facts),
+})
 
 /** `browser_exec` -> host custody -> the causal `browser_exec` request of the recorded navigations alone. */
 export function sealBrowserExecRound(
@@ -413,8 +418,7 @@ function sealBrowserExecNavigations(
   const crossPage = drift?.dimension === 'route_template' && twin !== null && settledSilent(twin)
   if (drift !== null && !crossPage) {
     const hint = storedTwinParityHint(drift)
-    const result = rejectedSettlement(fallbackPath, 'browser_exec_twin_parity_drift', hint)
-    return { kind: 'settled', result: withRejectFacts(result, drift) }
+    return settledReject(fallbackPath, 'browser_exec_twin_parity_drift', hint, drift)
   }
   // Read only to word a reject's hint: a confirming round never computes it.
   const blockerOf = () => storedPrewriteTwinBlockerOf(state, { probe, twin }, write)
@@ -422,7 +426,8 @@ function sealBrowserExecNavigations(
   if (twin !== null && silenceUnobserved(twin)) {
     const storedWrite = vulnClass === XSS_STORED
     const hint = twinHydrationUnsettledHint(twin, { probe, blocker: blockerOf(), storedWrite })
-    return reject('browser_exec_twin_hydration_unsettled', fallbackPath, hint)
+    const facts = twinHydrationUnsettledFactsOf(twin)
+    return settledReject(fallbackPath, 'browser_exec_twin_hydration_unsettled', hint, facts)
   }
   const settled = browserExecVulnClassOf(vulnClass)
   if (settled === null) return reject('browser_exec_unsupported_class')
@@ -634,6 +639,20 @@ export async function sealBrowserExecRoundWithRenderSweep(
       () => pair.unread ?? unreadTracedPagesOf(state, pair.probe, sweep),
       text => scrubMintedSecretsFromBody(text, state),
     )
+  // An execution whose viewer's (or twin's) session was voided names no viewer. A public page shows the stored copy to
+  // the credential-free visitor too, so that visitor's own twin and view are judged; no execution there changes nothing.
+  const voided = (r: BrowserAttestationRecord) =>
+    state.exchanges.some(e => e.sessionOver === true && e.exchangeId === sealedDocumentLoadOf(r))
+  const sealViewed = async (pair: JudgedNavigations): Promise<SealedBrowserExecRound> => {
+    const { probe: viewed, twin } = pair
+    const sealed = seal(pair)
+    if (sealed.kind !== 'armed' || sweep.kind !== 'bound' || viewed.callbackCount === 0)
+      return sealed
+    if (twin === null || twin.callbackCount + twin.rejectedAttempts > 0) return sealed
+    if (!voided(viewed) && !voided(twin)) return sealed
+    const visitor = await sweptNavigationsOf(state, { ...sweep, personas: [ANONYMOUS_PERSONA] })
+    return visitor !== null && visitor.probe.callbackCount > 0 ? seal(visitor) : sealed
+  }
   const prewrite = prewriteTwinsOf(state)
   const controlBrowser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
   const rejectedGate = ({ code, hint }: InertControlReject) =>
@@ -648,7 +667,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
       if (gate?.kind === 'failed') return rejectedGate(gate.reject)
       const prewriteTwin = prewriteTwinForProbe(state, judged, mint, prewrite)
       const twin = cleanTwinOf(judged, twinSlot, prewriteTwin, 'control') ?? gate?.inertTwin ?? null
-      return seal({ probe: judged, twin })
+      return sealViewed({ probe: judged, twin })
     }
     return manualProbeReopens(state, input, probe)
       ? sealOnSettledVisit(state, probe, PROBE_TAG, controlBrowser, sealManual)
@@ -700,7 +719,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
       null
     )
   }
-  const sealLive = ({ probe: judged, twin: hostTwin }: LiveJudged) => {
+  const sealLive = async ({ probe: judged, twin: hostTwin }: LiveJudged) => {
     const page = controlPageOf(judged)
     if (page !== null && calledBinding(judged, page)) return seal({ probe: judged, twin: page })
     const { attestationNonce } = judged
@@ -716,7 +735,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
     // recorded `control` visit. Either way the chosen twin is held to every clean-twin gate.
     const ownDocument = host !== null && sameWireDocument(judged, host)
     const twin = cleanTwinOf(judged, twinSlot, host, ownDocument ? 'host' : 'control')
-    return seal({ probe: judged, twin: twin ?? settledPage ?? page })
+    return sealViewed({ probe: judged, twin: twin ?? settledPage ?? page })
   }
   if (live.kind === 'witnessed') return sealLive(live)
   // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page closed with its

@@ -183,6 +183,73 @@ test('kovo lab stop is killed right after it wrote down the wish of the user: no
   )
 })
 
+/** People in `count` terminals wait for this lab's start, which is at work. @returns {Promise<any[]>} their answers, once it has ended */
+async function waiting(t, pc, task, count) {
+  publishJob(pc.home, labJobName(pc.shop), jobOf(task, RUNNING))
+  await atWork(t, pc, pc.shop)
+  let begun = 0
+  const screen = { kind: 'plain' }
+  const terminal = { interactive: true, screen, askLabVendors: async () => void (begun += 1) }
+  const before = pc.world.setup
+  pc.world.setup = { ...before, ...terminal }
+  const waits = Array.from({ length: count }, () => pc.cli('lab', 'boot', '--repo', pc.shop))
+  pc.world.setup = before
+  // A restore is waited for before anything else of that call.
+  while (task.kind === 'lab_boot' && begun < count) await delay(2)
+  return waits
+}
+const stop = pc => pc.cli('lab', 'stop', '--app-folder', pc.shop, '--json')
+const STOPS = {
+  'kovo lab stop': {
+    run: stop,
+    said: /The lab was stopped with `kovo lab stop`\./,
+    mark: [false, false],
+  },
+  'kovo down': {
+    run: pc => pc.cli('down'),
+    said: /The lab was stopped with `kovo down`\./,
+    mark: [false, true],
+  },
+  'kovo lab down': {
+    run: pc => pc.cli('lab', 'down', '--repo', pc.shop, '--json'),
+    said: /The lab boot was stopped by `kovo lab down/,
+    mark: [false, false],
+  },
+}
+for (const [name, { run, said, mark }] of Object.entries(STOPS))
+  for (const count of [1, 3])
+    test(`${name} ends the start that ${count} calls wait for: each says so and starts nothing, and a new boot starts`, async t => {
+      const pc = await labComputer(t, SYSTEMS.macOS.make)
+      const jobs = withJobs(pc)
+      const waits = await waiting(t, pc, bootOf(pc.shop), count)
+      const ended = await run(pc)
+      assert.equal(ended.code, 0, ended.said)
+      for (const answer of await Promise.all(waits)) {
+        assert.equal(answer.code, 0, answer.said)
+        assert.match(answer.said, said)
+      }
+      assert.deepEqual([jobs, labOf(pc)], [[], mark])
+      assert.equal(readJob(pc.home, labJobName(pc.shop)), null, 'for everybody else it is gone')
+
+      if (name === 'kovo down') await up(pc)
+      else await pc.cli('lab', 'boot', '--repo', pc.shop, '--json')
+      assert.deepEqual([jobs.filter(({ repo }) => repo !== undefined).length, labOf(pc)], [1, BACK])
+    })
+
+test('a boot that waits for a restore starts nothing when the user stops the lab meanwhile', async t => {
+  const pc = await labComputer(t, SYSTEMS.macOS.make)
+  const jobs = withJobs(pc)
+  const [boot] = await waiting(t, pc, restoreOf(pc.shop), 1)
+  const wait = pc.cli('wait', '--json')
+  await delay(50)
+  assert.equal((await stop(pc)).code, 0)
+  for (const answer of [await boot, await wait])
+    assert.match(answer.said, STOPS['kovo lab stop'].said)
+  assert.deepEqual([jobs, labOf(pc)], [[], [false, false]])
+  await up(pc)
+  assert.equal(pc.labs.runs(pc.shopProject), false, 'the wish of the user is still noted')
+})
+
 test('kovo down while the start of a lab ends: the next kovo up brings the lab back', async t => {
   const pc = await labComputer(t, SYSTEMS.macOS.make)
   const jobs = withJobs(pc)

@@ -72,6 +72,7 @@ import {
 } from './pool-gate-core-reserve.mts'
 import { nodeLifecycle } from './pool-registry.mts'
 import { leaseCpuDemand } from './pool-lease-cpu-floor.mts'
+import { tasksPerCore } from './pool-cpu-pressure-rank.mts'
 import { capacityWait } from './pool-cpu-floor.mts'
 import { byPlacementTier } from './pool-placement-tier.mts'
 import { admitByPriorityReservation, priorityHold } from './pool-admission-order.mts'
@@ -621,6 +622,7 @@ export function selectNodeForProfile(
       return
     }
     const reserveOnly = cpuMargin === 'reserve' && !node.interactive
+    const perCore = tasksPerCore(node)
     const fit = hv => {
       const cpuNeed = Math.min(needCores, hv.usableCores)
       const coresFit = hv.freeCores >= cpuNeed
@@ -634,7 +636,8 @@ export function selectNodeForProfile(
       return {
         coresFit,
         cpuShortOnly: restOk,
-        eligible: coresFit && cpuOk && restOk,
+        // A `cpuFloor` job never waits for CPU, so a node past one task per core is no room for it: the floor ranks it.
+        eligible: coresFit && cpuOk && restOk && !(prof.cpuFloor === true && perCore > 1),
       }
     }
     // Live merge-gate cores stay off-limits to lower classes (pool-gate-core-reserve.mts).
@@ -649,7 +652,7 @@ export function selectNodeForProfile(
     const placedAt = Number(lastPlacedAt?.[node.name]) || 0
     const headlessFirstRatio = floor ? floor.ratio : HEADLESS_FIRST_MIN_RATIO
     const cpuFloorJobs = inflight?.cpuFloorJobs ?? 0
-    const verdict = { coresFit, cpuShortOnly, eligible, cpuFloorJobs }
+    const verdict = { coresFit, cpuShortOnly, eligible, cpuFloorJobs, tasksPerCore: perCore }
     rows.push({ node, order, h, placedAt, headlessFirstRatio, ...verdict })
   })
   if (rows.length === 0)

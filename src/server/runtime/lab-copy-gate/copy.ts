@@ -7,7 +7,7 @@
  * Nothing is published on the computer.
  */
 import { setTimeout as delay } from 'node:timers/promises'
-import type { CopyId, LabCopyAnswer, LabCopyDatabase } from '../../../domain/lab-copies.ts'
+import type { CopyId, LabCopyAnswer } from '../../../domain/lab-copies.ts'
 import {
   answering,
   seesEveryDatabase,
@@ -22,6 +22,7 @@ import type { Frozen, FrozenPart } from './freeze.ts'
 import { Refused, asList, asRecord, asText } from './refusal.ts'
 import { demandDisk, demandMemory } from './room.ts'
 import type { Room } from './room.ts'
+import type { Send } from './row-sums.ts'
 import { inReader, sqliteFilesNow } from './sqlite-files.ts'
 import { ASK_AGAIN_MS, keptFolder, settled } from './workshop.ts'
 import type { Owner, Workshop } from './workshop.ts'
@@ -215,24 +216,25 @@ export async function startCopy(
 const OF_THE_COPY = "The copy's database does not answer Kovo's questions."
 
 /**
- * Every row the copy holds at one moment. A server's tables are read one statement after the other, and SQLite's files are
- * looked for anew each time and copied out, all while the app stands still. Then it goes on, and the files are read.
+ * Sends every row the copy holds at one moment, as it is read. A server's tables are read one statement after the other, and
+ * SQLite's files are looked for anew each time and copied out, all while the app stands still. Then it goes on, and the files
+ * are read.
  */
 export async function readCopy(
   shop: Workshop,
   { owner, app, startedAs, database }: Copy,
+  send: Send,
   signal: AbortSignal,
 ): Promise<Extract<LabCopyAnswer, { readonly kind: 'rows' }>> {
   const { engine, log } = shop
-  const ofServer = async (): Promise<LabCopyDatabase[]> => {
-    if (database.kind === 'sqlite') return []
+  const ofServer = async (): Promise<void> => {
+    if (database.kind === 'sqlite') return
     const { container, login } = database
-    const read = (within: AbortSignal) => serverRows(engine, container, login, 'text', within)
+    const read = (within: AbortSignal) => serverRows(engine, container, login, send, within)
     const ask = () => unlessLocked(engine, container, login, signal, read)
-    return answering(ask, OF_THE_COPY, log, signal)
+    await answering(ask, OF_THE_COPY, log, signal)
   }
-  let served: LabCopyDatabase[] = []
-  const inFiles = await inReader(
+  await inReader(
     shop,
     owner,
     signal,
@@ -242,15 +244,17 @@ export async function readCopy(
         const [serving, searching] = [ofServer(), sqliteFilesNow(engine, app, startedAs, signal)]
         // An archive that is still open would keep the app from going on.
         await Promise.allSettled([serving, searching])
-        served = await serving
+        await serving
         await take(await searching)
       }),
     (reader, file, name) =>
-      answering(() => sqliteRows(engine, reader, file, name, signal), OF_THE_COPY, log, signal),
+      answering(
+        () => sqliteRows(engine, reader, file, name, send, signal),
+        OF_THE_COPY,
+        log,
+        signal,
+      ),
   )
-  return {
-    kind: 'rows',
-    databases: [...served, ...inFiles],
-    everyDatabase: database.kind === 'sqlite' || seesEveryDatabase(database.login),
-  }
+  const everyDatabase = database.kind === 'sqlite' || seesEveryDatabase(database.login)
+  return { kind: 'rows', everyDatabase }
 }

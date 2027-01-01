@@ -51,7 +51,14 @@ export interface BoundaryStore extends RealStore {
   readonly session: { listProjectPersonas(projectId: string): PublicPersona[] }
   /** Persona / canary / project-asset / run-write rows (`storage/repos/boundary-rows.ts`). */
   readonly boundaryRows: BoundaryRowsPort
-  operate<Result extends { id: string }>(input: { requestId: string }, apply: () => Result): Result
+  /** `durable`: it returns once the result is on the disk, so a power cut cannot take it back. */
+  operate<Result extends { id: string }>(
+    input: { requestId: string },
+    apply: () => Result,
+    options?: { durable?: boolean },
+  ): Result
+  /** Run `fn` once the transaction that is open now has committed. */
+  afterCommit(fn: () => void): void
   event(
     runId: string | null,
     kind: string,

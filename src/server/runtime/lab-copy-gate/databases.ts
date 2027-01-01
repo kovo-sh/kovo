@@ -8,20 +8,21 @@
  */
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { LabCopyDatabase } from '../../../domain/lab-copies.ts'
+import type { LabCopyReadLine } from '../../../domain/lab-copies.ts'
 import { DRIVERS } from '../lab/db-engine/driver.ts'
 import type { ResolvedClient } from '../lab/db-engine/driver.ts'
 import { DbPlantProtocolError, decodeStreamQuery, textOf } from '../lab/db-engine/stream.ts'
 import type { StreamQuery } from '../lab/db-engine/stream.ts'
-import { readSelectMany, tableScanSpec } from '../lab/db-plant-reads.ts'
-import type { CellMode, QueryRows, SelectSpec } from '../lab/db-plant-reads.ts'
+import { selectStatements, tableScanSpec } from '../lab/db-plant-reads.ts'
+import type { QueryRows, SelectSpec } from '../lab/db-plant-reads.ts'
 import { buildSchemaGraph } from '../lab/db-plant-schema-graph.ts'
 import type { DbConnection, DbEngine, DbPlantExecutor, DbSchemaGraph } from '../lab/db-plant.ts'
 import { EngineError, isMissing } from './engine.ts'
-import type { Command, Engine } from './engine.ts'
+import type { Command, Engine, TakePiece } from './engine.ts'
 import type { Original } from './original.ts'
 import { Refused } from './refusal.ts'
-import { RowSums, linesOf } from './row-sums.ts'
+import { RowSums, linesOf, rowsInto } from './row-sums.ts'
+import type { Send } from './row-sums.ts'
 import { tarFiles } from './tar-files.ts'
 import { ASK_AGAIN_MS } from './workshop.ts'
 
@@ -220,7 +221,7 @@ const connectionIn = (container: string, login: ServerLogin): DbConnection => ({
       : { kind: 'password_env', password: login.password },
 })
 
-/** One open database: a statement's plain output, its rows by name, and its lines one by one. */
+/** One open database: a statement's plain output, its rows by name, and its output as it comes. */
 async function opened(engine: Engine, conn: DbConnection, signal: AbortSignal) {
   const exec = executorIn(engine, conn.container)
   const { wire } = DRIVERS[conn.engine]
@@ -230,15 +231,22 @@ async function opened(engine: Engine, conn: DbConnection, signal: AbortSignal) {
     exec.run(wire.argv(conn, client, { kind: 'one_shot', access, sql }), signal)
   const query: QueryRows = async <K extends string>(q: StreamQuery<K>, what: string) =>
     decodeStreamQuery(q, await run(q.sql), what)
-  /** Hands on each line as it comes, so an answer of any size is never held. */
-  const lines = async (sql: string, take: (line: Buffer) => void): Promise<void> => {
-    const { add, whole } = linesOf(take)
-    const command = commandIn(conn.container, wire.argv(conn, client, { kind: 'row_by_row', sql }))
-    const { exitCode } = await engine.run(conn.container, command, add, signal)
+  /** Hands each piece of the output to `into` as it comes, so an answer of any size is never held. */
+  const printed = async (
+    sql: string,
+    into: { readonly add: TakePiece; readonly whole: () => boolean },
+  ): Promise<void> => {
+    // The client of a SQLite file prints row by row anyway.
+    const mode =
+      conn.engine === 'sqlite'
+        ? ({ kind: 'one_shot', access: 'read', sql } as const)
+        : ({ kind: 'row_by_row', sql } as const)
+    const command = commandIn(conn.container, wire.argv(conn, client, mode))
+    const { exitCode } = await engine.run(conn.container, command, into.add, signal)
     if (exitCode !== 0) throw new ClientEnded(exitCode)
-    if (!whole()) throw new DbPlantProtocolError('the last row is cut')
+    if (!into.whole()) throw new DbPlantProtocolError('the last row is cut')
   }
-  return { run, query, lines }
+  return { run, query, printed }
 }
 
 /** What the catalog of an open database says. */
@@ -275,29 +283,31 @@ function scanOf(graph: DbSchemaGraph, table: string, columns: readonly string[])
   return [spec]
 }
 
-/** Every row of every table of one database. */
-async function databaseRows(
+/** Sends one database: its line, then for each statement the line of its tables and the rows as its client prints them. */
+async function sendDatabase(
   engine: Engine,
   conn: DbConnection,
   name: string,
-  cells: CellMode,
+  send: Send,
   signal: AbortSignal,
-): Promise<LabCopyDatabase> {
-  const { sql } = DRIVERS[conn.engine]
+): Promise<void> {
+  const line = (said: LabCopyReadLine): Promise<void> =>
+    send(Buffer.from(`${JSON.stringify(said)}\n`))
   const database = await opened(engine, conn, signal)
   const { answers, graph } = await catalogOf(conn.engine, database, signal)
-  const tables = [...graph.tables].flatMap(([table, { columns }]) =>
+  await line({
+    ...{ kind: 'database', engine: conn.engine, name, catalog: answers },
+    unreadable: [...graph.unreadableTables].sort(),
+  })
+  const scans = [...graph.tables].flatMap(([table, { columns }]) =>
     scanOf(graph, table, [...columns.keys()]),
   )
-  const rows = await readSelectMany(sql, graph, tables, database.query, signal, cells)
-  return {
-    ...{ engine: conn.engine, name, catalog: answers },
-    tables: tables.map(({ table, columns }, at) => ({
-      name: table,
-      columns,
-      rows: rows[at] ?? [],
-    })),
-    unreadable: [...graph.unreadableTables].sort(),
+  const { sql } = DRIVERS[conn.engine]
+  const { statements, cellKeys } = selectStatements(sql, graph, scans, 'text')
+  for (const { query, parts } of statements) {
+    const tables = parts.map(({ spec }) => ({ name: spec.table, columns: spec.columns }))
+    await line({ kind: 'rows_of', tables, cells: cellKeys.length })
+    await database.printed(query.sql, rowsInto(send))
   }
 }
 
@@ -315,20 +325,18 @@ async function databaseNames(
   return [login.database, ...others.map(row => plainName(textOf(row, 'n', 'databases')))]
 }
 
-/** Every row of every database the login sees on a server. */
+/** Sends every row of every database the login sees on a server. */
 export async function serverRows(
   engine: Engine,
   container: string,
   login: ServerLogin,
-  cells: CellMode,
+  send: Send,
   signal: AbortSignal,
-): Promise<LabCopyDatabase[]> {
-  const out: LabCopyDatabase[] = []
+): Promise<void> {
   for (const database of await databaseNames(engine, container, login, signal)) {
     const conn = connectionIn(container, { ...login, database })
-    out.push(await databaseRows(engine, conn, database, cells, signal))
+    await sendDatabase(engine, conn, database, send, signal)
   }
-  return out
 }
 
 /**
@@ -395,14 +403,16 @@ export async function serverDigest(
       .flatMap(table =>
         scanOf(graph, table, [...(graph.tables.get(table)?.columns.keys() ?? [])].sort()),
       )
-    /** Answers no row: each is counted already. The statement names its tables and columns, in the order of its rows' tags. */
-    const counted: QueryRows = async ({ sql }) => {
+    // A statement names its tables and columns, in the order of its rows' tags.
+    const { sql } = DRIVERS[conn.engine]
+    for (const { query } of selectStatements(sql, graph, tables, 'digest').statements) {
       const sums = new RowSums()
-      await database.lines(sql, line => sums.add(line))
-      digest.update(JSON.stringify([sql, sums.result()]))
-      return []
+      await database.printed(
+        query.sql,
+        linesOf(row => sums.add(row)),
+      )
+      digest.update(JSON.stringify([query.sql, sums.result()]))
     }
-    await readSelectMany(DRIVERS[conn.engine].sql, graph, tables, counted, signal, 'digest')
   }
   return digest.digest('hex')
 }
@@ -453,16 +463,17 @@ async function settledSqlite(
   return { conn, run }
 }
 
-/** Every row of the SQLite database at `file` in a reader container, for the database the lab knows as `name`. */
+/** Sends every row of the SQLite database at `file` in a reader container, for the database the lab knows as `name`. */
 export async function sqliteRows(
   engine: Engine,
   reader: string,
   file: string,
   name: string,
+  send: Send,
   signal: AbortSignal,
-): Promise<LabCopyDatabase> {
+): Promise<void> {
   const { conn } = await settledSqlite(engine, reader, file, signal)
-  return databaseRows(engine, conn, name, 'text', signal)
+  await sendDatabase(engine, conn, name, send, signal)
 }
 
 /**

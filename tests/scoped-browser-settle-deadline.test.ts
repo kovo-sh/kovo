@@ -7,7 +7,7 @@
  * (`launchBrowser` -> `FakeCdpBrowserPage`, whose host CDP `Page.getFrameTree` read is held open).
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type {
@@ -18,17 +18,13 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const TARGET = 'https://target.example'
 const NONCE = 'settle-deadline-nonce-7f3a9c'
 
-function makeGrant(): Grant {
-  return {
-    canRead: (origin: string) => origin === TARGET,
-    audit: () => undefined,
-    allowLocalLab: false,
-    tier: 3,
-  } as Grant
+function makeGrant(t: TestContext): Grant {
+  return realGrant(t, { environment: 'public', origins: [TARGET] }).grant
 }
 
 /** A Playwright-shaped stand-in: named members are explicit, every other method resolves to `undefined`. */
@@ -93,7 +89,7 @@ describe('isolated visit bounds the callback settle by its deadline', () => {
           waitAfterLoadMs: 0,
           attestationNonce: NONCE,
         },
-        makeGrant(),
+        makeGrant(t),
         caller.signal,
       ),
     )

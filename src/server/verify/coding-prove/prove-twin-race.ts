@@ -36,7 +36,6 @@
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { type RaceFirstArm, withSyncTwinMode, type SyncTwinMode } from './prove-actor-surface.ts'
-import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
 import * as H from '../../kernel/oracles/protocol-state-helpers.ts'
 import { foldRequestKey } from '../../kernel/support/protocol-state-fresh-state.ts'
 import type { SetupRowChange, SetupStateChange } from '../../kernel/support/twin-state-binding.ts'
@@ -46,10 +45,9 @@ import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { burstReleasesOf } from './prove-burst.ts'
 import type { ChoreographyDeps, ScriptCallback } from './prove-exchange-scope.ts'
 import { KOVO_FORK_USAGE, forkMisuse } from './prove-auto-fork.ts'
-import { FORK_COUNTER, targetProvenForkable } from './prove-fork-checkout.ts'
+import { FORK_COUNTER, hasServedFork, targetProvenForkable } from './prove-fork-checkout.ts'
 import {
   roundUniverseUseOf,
-  type ForkRows,
   type RaceTwinReplay,
   type RaceTwinPlan,
   type TwinSetupRun,
@@ -60,6 +58,7 @@ import {
   runTwinForks,
   type TwinForkRole,
 } from './prove-fork-universe.ts'
+import { readForkRows, rowChangeOf, type ForkRows } from './prove-fork-rows.ts'
 import { effectiveProveArgs, type SlotArm } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
@@ -326,6 +325,9 @@ const RACE_LEFT_FORK =
   'fork_unavailable — the setup ended on a second origin, which no fork of the target serves: make its last request ' +
   'create the raced record on the target'
 
+const RACE_WITHOUT_COPIES =
+  'fork_unavailable — this run has no private copies of the lab any more, and a race is proved only on two of them'
+
 type RaceReplay = Extract<RaceTwinReplay, { readonly kind: 'replaying' }>
 
 /**
@@ -398,6 +400,8 @@ export function runMetRace(
         const forkable = await targetProvenForkable(core, state)
         const { explore } = state.fork
         const witness = explore.kind === 'shared_recon_readonly' ? explore.unforkable : null
+        if (witness !== null && hasServedFork(core))
+          throw raceMisuse(RACE_WITHOUT_COPIES, 'fork_unavailable')
         const unforked = witness === null ? UNPROVEN_LIVE : liveTwinUniverse(witness)
         const live = forkable ? OFF_TARGET_LIVE : unforked
         const runTwin = twinRunnerOf(deps, opts, mark)
@@ -477,89 +481,11 @@ export async function runRaceTwinPasses(
   )
 }
 
-const unread = (reason: string): Extract<ForkRows, { readonly kind: 'unread' }> => ({
-  kind: 'unread',
-  reason,
-})
-
-/**
- * The rows of a fork's keyless tables, each under a key two reads of the twins' forks compare by: its cell tuple with
- * every instant read alike (`NULL` stays apart: no clock explains it), numbered among the rows of that tuple, so a
- * second copy is a row of its own. The NUL prefix keeps the key from ever spelling an id a setup served.
- */
-function keyedKeylessRows(rows: readonly DbRowObservation[]): DbRowObservation[] {
-  const seen = new Map<string, number>()
-  const cellsText = (r: DbRowObservation): string => JSON.stringify([r.table, r.cells])
-  const sorted = rows
-    .map(r => [cellsText(r), r] as const)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return sorted.map(([, row]) => {
-    const tuple = JSON.stringify(
-      row.cells.map(c => {
-        if (c.value.kind === 'null') return [c.column, null]
-        return [c.column, c.valueClass === 'temporal' ? 'instant' : c.value.spelling]
-      }),
-    )
-    const group = JSON.stringify([row.table, tuple])
-    const occurrence = seen.get(group) ?? 0
-    seen.set(group, occurrence + 1)
-    return { ...row, pk: `\u0000keyless:${occurrence}:${tuple}` }
-  })
-}
-
-async function forkRowsOf(
-  deps: Pick<TwinProveDeps, 'core' | 'state'>,
+const forkRowsOf = (
+  { core, state }: Pick<TwinProveDeps, 'core' | 'state'>,
   db: ProveDbSnapshotPort,
-): Promise<ForkRows> {
-  if (db.kind === 'unavailable') return unread(db.reason)
-  const signal = effectiveRoundSignal(deps.state.signal)
-  const scope = await heldForDbSnapshot(deps.core, deps.state.clock, () => db.captureScope(signal))
-  if (scope.kind !== 'complete') return unread(`fork_db_${scope.kind}`)
-  const rows = new Map<string, readonly [number, DbRowObservation]>()
-  for (const [database, { capture }] of scope.byPlant) {
-    if (capture.kind !== 'complete') return unread(`fork_db_${capture.kind}`)
-    // A table the read left out may hold what tells the twins' objects apart.
-    const keyless = scope.keylessByPlant.get(database)
-    const readKeyless = (t: DbOmittedTable) =>
-      t.reason === 'no_primary_key' && keyless !== undefined
-    if (!capture.omittedTables.every(readKeyless)) return unread('fork_db_table_unread')
-    for (const row of [...capture.rows, ...keyedKeylessRows(keyless ?? [])])
-      rows.set(JSON.stringify([database, row.table, row.pk]), [database, row])
-  }
-  return { kind: 'read', rows, uniqueColumns: scope.uniqueColumnsByPlant }
-}
-
-/** One key spelling whatever its letter case or dashes (a UUID also reads as its raw bytes' hex). */
-const foldedKey = (v: string): string => v.toLowerCase().replaceAll('-', '')
-
-/** The rows that moved between two whole reads of one twin's fork. */
-function rowChangeOf(universe: ProveTwinUniverse, pre: ForkRows, post: ForkRows): SetupStateChange {
-  if (universe.kind !== 'fork') return unread(universe.forkUnavailable)
-  if (pre.kind === 'unread') return pre
-  if (post.kind === 'unread') return post
-  const held = [...pre.rows.values()].flatMap(([, r]) =>
-    r.cells.flatMap(c => (c.value.kind === 'text' ? [foldedKey(c.value.spelling)] : [])),
-  )
-  const rows = [...new Set([...pre.rows.keys(), ...post.rows.keys()])].flatMap(key => {
-    const [was, now] = [pre.rows.get(key), post.rows.get(key)]
-    const [before, after] = [was?.[1].cells ?? null, now?.[1].cells ?? null]
-    if (JSON.stringify(before) === JSON.stringify(after)) return []
-    const [database, { table, pk }] = (now ?? was)!
-    const heldBefore = (v: string): boolean => {
-      const folded = foldedKey(v)
-      return held.some(h => h.includes(folded))
-    }
-    const unique = post.uniqueColumns.get(database)?.get(table) ?? []
-    const newUniqueColumns = (before === null ? (after ?? []) : []).flatMap(c =>
-      unique.includes(c.column) && c.value.kind === 'text' && !heldBefore(c.value.spelling)
-        ? [c.column]
-        : [],
-    )
-    const change = { database, table, pk, before, after, keyHeldBefore: heldBefore(pk) }
-    return [{ ...change, newUniqueColumns }]
-  })
-  return { kind: 'observed', forkId: universe.forkId, rows }
-}
+): Promise<ForkRows> =>
+  heldForDbSnapshot(core, state.clock, () => readForkRows(db, effectiveRoundSignal(state.signal)))
 
 /** The values of an inserted row's new unique columns: the public names it may be served by. */
 const newCodesOf = (r: SetupRowChange): readonly string[] =>
@@ -576,12 +502,12 @@ const newCodesOf = (r: SetupRowChange): readonly string[] =>
  * reads as created. A served row key decides before a served public code does: a side row's own unique value never hides
  * an object made earlier. The kernel re-proves the object from either one.
  */
-function twinSetupChangeOf(
+async function twinSetupChangeOf(
   universe: ProveTwinUniverse,
   fresh: RecordedProveExchange,
   reads: { readonly checkout: ForkRows; readonly setup: ForkRows; readonly now: ForkRows },
-): SetupStateChange {
-  const bySetup = rowChangeOf(universe, reads.setup, reads.now)
+): Promise<SetupStateChange> {
+  const bySetup = await rowChangeOf(universe, reads.setup, reads.now)
   const inserts = (change: SetupStateChange, namesOf: (r: SetupRowChange) => readonly string[]) =>
     change.kind === 'observed' &&
     change.rows.some(
@@ -591,7 +517,7 @@ function twinSetupChangeOf(
     )
   const keyOf = (r: SetupRowChange) => [r.pk]
   if (inserts(bySetup, keyOf)) return bySetup
-  const sinceCheckout = rowChangeOf(universe, reads.checkout, reads.now)
+  const sinceCheckout = await rowChangeOf(universe, reads.checkout, reads.now)
   return !inserts(sinceCheckout, keyOf) && inserts(bySetup, newCodesOf) ? bySetup : sinceCheckout
 }
 
@@ -630,7 +556,9 @@ async function runOneTwin(
   if (fresh === undefined)
     throw raceMisuse(`setup sent no request in the ${step.role} twin: it creates the fresh state`)
   const reads = { checkout, setup: setup.before, now: await readScope() }
-  const setupChange = twinSetupChangeOf(universe, fresh, reads)
+  const setupChange = await heldForDbSnapshot(deps.core, deps.state.clock, () =>
+    twinSetupChangeOf(universe, fresh, reads),
+  )
   setupValue = setup.value
   const { readbacks } = opts
   const marked = readbacks.kind === 'script' ? await one('before', readbacks.before) : null

@@ -12,6 +12,7 @@ import type { TracedSink } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
+import { rangesText } from './source-read-ranges.ts'
 import type { RouteFileRow, RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
 import {
   namedOpenRowsOf,
@@ -86,8 +87,7 @@ function tracedSinkRowsOf(tracedSinks: readonly TracedSink[]): NamedRows {
 
 function readOf({ read }: RouteFileRow): string {
   if (read === null) return 'none'
-  const ranges = read.ranges.map(({ start, end }) => `${start}-${end}`)
-  return `${ranges.join(',')}/${read.totalLines}`
+  return `${rangesText(read.ranges)}/${read.totalLines}`
 }
 
 /** Each unsent write, with the personas another operation on its path answered `2xx`. */

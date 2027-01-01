@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { constantTimeEquals, writeOwnerOnlyFile } from './serve-local-session.ts'
+import { writeFileDurable } from '../../src/server/core/fs/durable-file.ts'
+import { constantTimeEquals } from './serve-local-session.ts'
 
 const purposeSchema = z.union([
   z.strictObject({ for: z.literal('run'), runId: z.string() }),
@@ -98,7 +99,7 @@ export class SignInLinks {
   #saveRun(links: readonly (readonly [string, OpenLink])[]): void {
     if (links.length === this.#run.size) return
     if (links.length === 0) rmSync(join(this.#directory, runLinksFilename), { force: true })
-    else writeOwnerOnlyFile(this.#directory, runLinksFilename, JSON.stringify(links))
+    else writeFileDurable(join(this.#directory, runLinksFilename), JSON.stringify(links))
     this.#run = new Map(links)
   }
 }

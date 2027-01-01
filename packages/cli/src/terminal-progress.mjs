@@ -236,9 +236,9 @@ export function liveBlock({ screen, print, onExit = realOnExit }) {
 export function stepLines({ screen, print, margin, now, every = realEvery, onExit = realOnExit, goesOn = '' }) {
   /**
    * `standing`: its first line is above a question the user got and is not redrawn; `peak`: the highest amount shown so far;
-   * `hasJob`: a background job does it
-   * @type {{ step: Step, began: number, label: string | null, amount: Amount | null, peak: Amount | null, standing: boolean,
-   *   hasJob: boolean } | null}
+   * `hasJob`: a background job does it; `stoodStill`: since when the user has their turn, which is no time of the work
+   * @type {{ step: Step, began: number, stoodStill: number | null, label: string | null, amount: Amount | null,
+   *   peak: Amount | null, standing: boolean, hasJob: boolean } | null}
    */
   let open = null
   /** The lines of the open step. */
@@ -249,6 +249,9 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
   let paused = false
   let stopFrames = () => {}
   let forget = () => {}
+
+  /** How long the work of a step has taken. @param {NonNullable<typeof open>} at */
+  const spentOn = at => elapsedText((at.stoodStill ?? now()) - at.began)
 
   /** @param {Marks} marks @param {string} mark */
   const pad = (marks, mark) => mark.padEnd(Math.max(...Object.values(marks).map(m => m.length)))
@@ -267,7 +270,7 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
   const livingLine = (on, at) => {
     const columns = on.columns()
     const size = columns >= 70 ? 16 : columns >= 50 ? 10 : 0
-    const spent = elapsedText(now() - at.began)
+    const spent = spentOn(at)
     const parts = [SIGNS[frame % SIGNS.length]]
     if (at.amount !== null) {
       if (size > 0) parts.push(barText(at.amount, size))
@@ -286,7 +289,7 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
   }
 
   /** The last line of a step. @param {NonNullable<typeof open>} at @param {StepEnd} end */
-  const lastText = (at, end) => `${at.step.head} ${shortTitle(at.step.title)} - ${endText(end, elapsedText(now() - at.began))}`
+  const lastText = (at, end) => `${at.step.head} ${shortTitle(at.step.title)} - ${endText(end, spentOn(at))}`
 
   /** @param {StepEnd} how */
   const end = how => {
@@ -317,7 +320,7 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
     /** Open `step`. One that is still open waits for it. @param {Step} step */
     begin(step) {
       end('left')
-      open = { step, began: now(), label: null, amount: null, peak: null, standing: false, hasJob: false }
+      open = { step, began: now(), stoodStill: null, label: null, amount: null, peak: null, standing: false, hasJob: false }
       if (screen.kind === 'plain') print(step.line)
       if (screen.kind !== 'silent') forget = onExit(interrupted)
       if (screen.kind !== 'console') return
@@ -347,6 +350,28 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
     /** A background job does the open step: it goes on when this command ends. */
     hasJob() {
       if (open !== null) open.hasJob = true
+    },
+    /** The job of the open step has ended, maybe a while ago: the step took as long as that. @param {number} ms */
+    jobTook(ms) {
+      if (open === null) return
+      open.began = now() - ms
+      open.hasJob = false
+    },
+    /**
+     * Wait for the user while a step is open. That counts for the step only while a background job works on it.
+     * @template T @param {() => Promise<T>} wait @returns {Promise<T>}
+     */
+    async userTurn(wait) {
+      const at = open
+      if (at === null || at.hasJob) return wait()
+      const since = now()
+      at.stoodStill = since
+      try {
+        return await wait()
+      } finally {
+        at.stoodStill = null
+        at.began += now() - since
+      }
     },
     /** From now on Ctrl+C says this, where the caller learns only on its way what the job is about. @param {string} text */
     goesOnWith(text) {

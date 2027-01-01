@@ -495,7 +495,10 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       ]
     }),
     anonScopedOut: isOwnServeGated ? [...scopedOut, probe.exchangeId] : scopedOut,
-    publicServeRefutes: publicServeRefutes(s) && refusalId === null,
+    // A decoy-gated disclosure lifts the probe's own serve alone: an open door in another capsule still vetoes it.
+    publicServeRefutes:
+      publicServeRefutes(s) &&
+      (refusalId === null || anonCrossing?.kind === 'decoy_gated_disclosure'),
   }
 }
 

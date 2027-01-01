@@ -14,7 +14,7 @@ import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { controlGapEffectOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   authorityFlipReader,
@@ -270,7 +270,7 @@ describe('1. a peer manager stripped of its groups', () => {
   test('TP: is selected and reviewed, and the case states who lost what', async () => {
     const wire = await wireOf(WITHDRAWN)
     const snapshot = capsuleOf(wire)
-    assert.deepEqual(controlGapEffectOf(snapshot, probeOf(snapshot)), { kind: 'authority_gain' })
+    assert.equal(admissibleKindOf(snapshot, probeOf(snapshot)), 'authority_gain')
     assert.deepEqual(selectedOf(snapshot), ['control_gap'])
     const intake = intakeOf(snapshot, wire)
     assert.ok(intake.kind === 'review', JSON.stringify(intake))

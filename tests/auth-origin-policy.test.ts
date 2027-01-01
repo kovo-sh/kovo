@@ -1,8 +1,4 @@
 /** Which auth policy holds its browser's writes to a sign-in, and what a sign-in page is still doing (`sign-in-page-activity.ts`). */
-import type {
-  AuthBrowserContext,
-  AuthBrowserPage,
-} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -48,11 +44,11 @@ describe('what the sign-in page is still doing', () => {
     const onPage = new Map<string, () => void>()
     const page = {
       on: (event: string, listener: () => void) => void onPage.set(event, listener),
-    } as unknown as AuthBrowserPage
+    }
     const activity = new SignInPageActivity(liveHostRuntime, listening)
     activity.attach({
       on: (event: string, listener: (value: never) => void) => void listeners.set(event, listener),
-    } as unknown as AuthBrowserContext)
+    })
     activity.attachPage(page)
     activity.begin(null)
     return {

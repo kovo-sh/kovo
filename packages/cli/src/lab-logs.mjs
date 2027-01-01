@@ -10,12 +10,11 @@ import { gitTopLevel } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, labProjectName } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { CLERK_ENV, KOVO_CLERK_KEYS, personaClerk } from './lab-clerk.mjs'
+import { labClerkSecrets } from './lab-clerk.mjs'
 import { isInEveryLab, isVendorCopy } from './lab-helpers.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES, lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
-import { labSecretsToHide } from './lab-repo-config.mjs'
+import { bootSecrets, labSecretsToHide } from './lab-repo-config.mjs'
 import { refusedCall } from './lab-refused-calls.mjs'
-import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { wrongNames, wrongNamesText } from './lab-wrong-names.mjs'
@@ -38,15 +37,8 @@ import { CliError } from './util.mjs'
  */
 
 /** Every value Kovo keeps for this lab. @param {string} home @param {string} repo @returns {NamedSecret[]} */
-function labSecrets(home, repo) {
-  const clerk = personaClerk(home, labProjectName(repo), repo)
-  const from = clerk.kind === 'clerk' && clerk.devApp === 'user' ? "the app's Clerk keys" : KOVO_CLERK_KEYS
-  const keys = clerk.kind === 'none' ? [] : [
-    { name: CLERK_ENV.secret, value: clerk.secretKey, from },
-    ...(clerk.signIn === null ? [] : [{ name: CLERK_ENV.publishable, value: clerk.signIn.publishableKey, from }]),
-  ]
-  return [...labSecretsToHide(repo).map(secret => ({ ...secret, from: LAB_ENV_FILE })), ...keys]
-}
+const labSecrets = (home, repo) =>
+  bootSecrets({ lab: labSecretsToHide(repo), clerk: labClerkSecrets(home, labProjectName(repo), repo) })
 
 /** What only its name brings up: a copy of a vendor, or the container of Kovo's stand-ins. @param {string} name a service's */
 export const isReadByName = name => isVendorCopy(name) || name === LAB_EXT_SERVICE

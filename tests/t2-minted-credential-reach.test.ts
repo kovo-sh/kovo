@@ -11,7 +11,7 @@ import { after, before, describe, test, type TestContext } from 'node:test'
 import { settleDbEffect } from '../src/server/core/ports/sealed-effect-witness.ts'
 import type { MintedCredentialReachWitness } from '../src/server/core/ports/sealed-effect-witness.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { controlGapEffectOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { withMintedCredentialReach } from '../src/server/verify/policy-corroboration/effect-upgrade.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
@@ -237,7 +237,7 @@ describe('an issued token opens another user data, sealed by the production prov
     assert.equal(effect.control.kind, 'refused_before_issuance')
     assert.equal(factOf(s, effect.readExchangeId).status, 200)
     assert.equal(factOf(s, effect.control.exchangeId).status, 401)
-    assert.deepEqual(controlGapEffectOf(s, probeOf(s)), { kind: 'minted_credential_reach' })
+    assert.equal(admissibleKindOf(s, probeOf(s)), 'minted_credential_reach')
 
     const lead = {
       ...{ id: 'lead-1', origin: probeOf(s).origin, method: 'POST', pathTemplate: EXCHANGE },

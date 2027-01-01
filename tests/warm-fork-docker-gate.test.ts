@@ -157,6 +157,8 @@ if [[ "$1" == */docker-owner-sweep.mts ]]; then
   echo "sweep \${*:2} started=$([[ -z "\${HANG:-}" ]] || grep -c . "$HANG") alive=$alive" >>"$CALLS"
   exit "\${SWEEP_RC:-0}"
 fi
+# No landing stands, and it says no more: it is no suite.
+[[ "$1" != */docker-landing-stand.mts ]] || exit 0
 echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*\${KOVO_WORKER_IMAGE:+ image=$KOVO_WORKER_IMAGE}\${KOVO_REQUIRE_KVM_TESTS:+ kvm=$KOVO_REQUIRE_KVM_TESTS}" >>"$CALLS"
 if [[ -n "\${HANG:-}" ]]; then
   [[ -z "\${IGNORES_TERM:-}" ]] || trap '' TERM
@@ -699,6 +701,19 @@ kill -s TERM "$run"; wait "$run"`
     assert.equal(aborted.rc, 143, aborted.err)
     assert.match(aborted.err, /^the output so far$/m)
     assert.deepEqual(aborted.sweeps, bothSweeps)
+    // Beside another suite, only what its own processes owned is swept, once they are gone.
+    const gaveWay = await run(2 * reserve, { abort: true, beside: true })
+    const own = readFileSync(pids, 'utf8').split('\n').filter(Boolean)
+    assert.deepEqual(outlived(pids), [], gaveWay.err)
+    assert.equal(gaveWay.rc, 143, gaveWay.err)
+    assert.equal(gaveWay.sweeps.length, 1, gaveWay.sweeps.join('\n'))
+    const swept = /^sweep --pids ([\d ]+) docker started=3 alive=0$/.exec(gaveWay.sweeps[0] ?? '')
+    const named = (swept?.[1] ?? '').split(' ')
+    assert.deepEqual(
+      own.filter(pid => !named.includes(pid)),
+      [],
+      gaveWay.sweeps[0],
+    )
     const late = await run(reserve)
     assert.deepEqual([late.rc, readFileSync(pids, 'utf8')], [INFRA_FAULT_EXIT, ''], late.err)
     assert.match(late.err, /no time left to run the suite/)
