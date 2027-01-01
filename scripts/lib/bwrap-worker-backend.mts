@@ -349,6 +349,8 @@ export interface BwrapEngine {
   readonly docker: DockerRunner
   /** The worker backend's `sessionSpawner`: start a created sandbox with its stdio attached. */
   readonly start: (name: string) => ChildProcess
+  /** The command line that starts a created sandbox under its limits. */
+  readonly launchArgv: (name: string) => readonly [string, ...string[]]
   /** Sandboxes started so far. */
   readonly started: () => number
 }
@@ -372,15 +374,17 @@ export function createBwrapEngine(entrypoint: readonly string[] = WORKER_ENTRYPO
       writeFileSync(join(cgroup, file), `${value}`)
   }
 
-  const launchArgs = (name: string): string[] => {
+  const launchArgv = (name: string): [string, ...string[]] => {
     const sandbox = sandboxes.get(name)
     if (!sandbox) throw new Error(`bwrap engine: no sandbox ${name}`)
-    started += 1
-    return ['-c', JOIN_AND_EXEC, sandbox.cgroup, 'bwrap', ...bwrapArgs(sandbox.spec, entrypoint)]
+    const { cgroup, spec } = sandbox
+    return ['/bin/sh', '-c', JOIN_AND_EXEC, cgroup, 'bwrap', ...bwrapArgs(spec, entrypoint)]
   }
 
   const runOnce = async (name: string, input: string, signal: AbortSignal): Promise<string> => {
-    const running = run('/bin/sh', launchArgs(name), {
+    const [command, ...args] = launchArgv(name)
+    started += 1
+    const running = run(command, args, {
       ...{ env: { PATH: HOST_PATH }, signal, maxBuffer: ONE_SHOT_REPLY_BYTES },
     })
     running.child.stdin?.on('error', () => {
@@ -399,10 +403,14 @@ export function createBwrapEngine(entrypoint: readonly string[] = WORKER_ENTRYPO
 
   return {
     started: () => started,
-    start: name =>
-      spawn('/bin/sh', launchArgs(name), {
+    launchArgv,
+    start: name => {
+      const [command, ...args] = launchArgv(name)
+      started += 1
+      return spawn(command, args, {
         ...{ env: { PATH: HOST_PATH }, stdio: ['pipe', 'pipe', 'pipe'] },
-      }),
+      })
+    },
     docker: async (args, signal, input = '') => {
       signal.throwIfAborted()
       const verb = args[0] === 'container' ? args[1] : args[0]
