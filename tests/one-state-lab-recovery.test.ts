@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
@@ -114,16 +115,19 @@ describe('a boot that fails', () => {
   test('gives everything back though one step throws, and says why it failed', async t => {
     const lab = labOf(t)
     const { supervisor } = lab.runner
-    t.mock.method(supervisor, 'sweepFailedBoot', async () => {
-      throw new Error('the sweep broke')
-    })
     lab.on(call => {
-      if (call.startsWith('run ') && call.includes('dev.kovo.role=proxy'))
-        throw new Error('the proxy did not start')
+      if (!call.startsWith('run ') || !call.includes('dev.kovo.role=proxy')) return
+      // The first step closes the port of the lab: that step throws, once.
+      const close = t.mock.method(Server.prototype, 'close', function (this: Server) {
+        close.mock.restore()
+        this.close()
+        throw new Error('the port did not close')
+      })
+      throw new Error('the proxy did not start')
     })
     await assert.rejects(lab.start(), (error: unknown) => {
       assert.match(String(error), /the proxy did not start/)
-      assert.match(String(error), /the sweep broke/)
+      assert.match(String(error), /the port did not close/)
       return true
     })
     const made = lab.calls

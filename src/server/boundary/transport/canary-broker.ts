@@ -453,6 +453,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       attestation = this.oobRelayInstance.attestRelayListener(server)
       if (!attestation) throw new Error('Canary relay listener is not bound to an AF_UNIX socket path.')
     } catch (error) {
+      server.closeAllConnections()
       await closeServer(server)
       throw error
     }

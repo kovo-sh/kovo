@@ -485,13 +485,16 @@ export abstract class CanaryBrokerListenerBase {
     stop: AbortSignal,
     tls: CanaryTlsCredentials | null = null,
   ): Promise<BoundCallbackListener> {
-    const create = (): CallbackServer =>
-      tls ? createHttpsServer(tls, handler) : createServer(handler)
+    const create = (): CallbackServer => {
+      const server = tls ? createHttpsServer(tls, handler) : createServer(handler)
+      return server
+    }
     const server = await listenCanaryServer(kind, create, port, host, stop)
     this.listenerErrors.attach(server, kind)
     server.unref()
     const addr = server.address()
     if (!addr || typeof addr === 'string') {
+      server.closeAllConnections()
       server.close()
       throw new Error('Could not bind local canary listener.')
     }
