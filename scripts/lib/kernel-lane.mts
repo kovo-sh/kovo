@@ -21,7 +21,7 @@ export function kernelLaneFilesTouched(
 }
 
 /** The manifest members of `root` (empty without a manifest: the path rule alone); a corrupt manifest throws. */
-function kernelManifestFiles(root: string): Set<string> {
+export function kernelManifestFiles(root: string): Set<string> {
   const p = join(root, KERNEL_MANIFEST_REL)
   if (!existsSync(p)) return new Set()
   const files = (JSON.parse(readFileSync(p, 'utf8')) as { files?: unknown }).files
