@@ -11,9 +11,10 @@ import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
 import { classifyKnownSettlementRace } from '../src/server/run-disposers.ts'
 import * as facade from '../src/server/run-actor.ts'
 import type { Tier3ApprovalCoordinatorHost } from '../src/server/run-actor.ts'
-import { assignments, chainSteps } from '../src/server/storage/schema.ts'
+import { chainSteps } from '../src/server/storage/schema.ts'
 import { ActiveJobs } from '../src/server/orchestration/active-jobs.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 
 /** A run whose one running step a canceled worker still owns, beside a worker that waits on no request: both reconciled. */
 function reconcileCanceledOwner(outcome: string) {
@@ -24,13 +25,8 @@ function reconcileCanceledOwner(outcome: string) {
     phase: 'investigation',
     ...{ parentFactIds: [], sourceOrigins: [] },
   } as const
-  store.db
-    .insert(assignments)
-    .values([
-      { ...worker, id: 'w-1', sessionId: 's-w-1', status: 'canceled', outcome },
-      { ...worker, id: 'w-2', sessionId: 's-w-2', status: 'waiting_approval' },
-    ])
-    .run()
+  insertWorker(store, { ...worker, id: 'w-1', sessionId: 's-w-1', status: 'canceled', outcome })
+  insertWorker(store, { ...worker, id: 'w-2', sessionId: 's-w-2', status: 'waiting_approval' })
   store.db
     .insert(chainSteps)
     .values({

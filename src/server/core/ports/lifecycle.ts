@@ -1,7 +1,7 @@
 /**
  * Authoritative persisted lifecycle transition contract (`R3-20`), hosted in `core` so the storage
  * layer enforces it without importing `app`:
- *  1. Total transition tables for persisted entities (`run`, `worker`, `chainStep`,
+ *  1. Total transition tables for persisted entities (`run`, `chainStep`,
  *     `approval`, `lease`, `boardMember`) in warn mode by default (structured telemetry)
  *     or enforced mode (`KOVO_LIFECYCLE_ENFORCE=1` -> `TransitionEnforcement` `{ mode: 'enforce' }`).
  *  2. The per-store startup-recovery marker and reclaimed `lab_containers` stash.
@@ -9,7 +9,7 @@
  * SQL co-transitions and startup crash recovery live in `storage/repos/lifecycle-persistence.ts`;
  * `src/server/lifecycle.ts` re-exports both and adds the emit-only liveness checker.
  */
-import type { RunStatus, WorkerStatus } from '../../../domain.ts'
+import type { RunStatus } from '../../../domain.ts'
 import { STEP_STATUS, type ChainStepStatus } from '../../../step-status.ts'
 import { assertNever } from '../../run-status.ts'
 
@@ -19,7 +19,6 @@ export type BoardMemberLifecycleState = 'waiting' | 'working' | 'retired'
 
 export type LifecycleEntityKind =
   | 'run'
-  | 'worker'
   | 'chainStep'
   | 'approval'
   | 'lease'
@@ -84,7 +83,7 @@ const CHAIN_STEP_STATUSES = Object.keys(STEP_STATUS) as ChainStepStatus[]
 const TERMINAL_STEP_EXITS: readonly ChainStepStatus[] = ['tainted', 'ready']
 
 /**
- * Total persisted transition tables for all 6 lifecycle entities.
+ * Total persisted transition tables for the 5 lifecycle entities checked here. A worker's own rules are in `storage/assignment-machine.ts`.
  * Terminal run statuses (`stopped`, `failed`, `complete`) have ZERO outgoing edges.
  */
 export const LIFECYCLE_TRANSITION_TABLES = Object.freeze({
@@ -96,15 +95,6 @@ export const LIFECYCLE_TRANSITION_TABLES = Object.freeze({
     stopped: [],
     failed: [],
     complete: [],
-  }),
-  worker: transitionTable<WorkerStatus>({
-    queued: ['running', 'paused', 'waiting_approval', 'complete', 'canceled', 'failed'],
-    running: ['queued', 'paused', 'waiting_approval', 'complete', 'canceled', 'failed'],
-    paused: ['queued', 'running', 'canceled', 'failed'],
-    waiting_approval: ['queued', 'running', 'paused', 'canceled', 'failed'],
-    complete: [],
-    canceled: [],
-    failed: [],
   }),
   chainStep: transitionTable<ChainStepStatus>({
     pending: ['ready', 'blocked', 'tainted', 'canceled', 'running'],

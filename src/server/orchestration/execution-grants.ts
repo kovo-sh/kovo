@@ -2,6 +2,7 @@
  * `Execution` grant helpers: origin admission, per-worker broker grant hooks (tier-3 state-change approval, broker
  * audit + circuit handling), and capability vaults.
  */
+import { isFixTrial } from '../../domain.ts'
 import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { AssignmentNotFoundError, RunNotFoundError } from '../core/ports/oob-drain.ts'
@@ -107,7 +108,7 @@ export function authorize(ctx: ExecutionContext, job: Active): boolean {
   }
   if (current.lease !== job.assignment.lease) return false
   if (!['running', 'waiting_approval'].includes(current.status)) return false
-  if (current.phase === 'retest') {
+  if (isFixTrial(current.phase)) {
     return [...job.origins].every(origin => permitted(run, origin))
   }
   return (

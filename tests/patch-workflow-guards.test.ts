@@ -54,6 +54,7 @@ import {
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { NoWorker, type OnWorker } from '../src/server/storage/assignment-machine.ts'
 
 type T = { after: (fn: () => void) => void }
 
@@ -223,11 +224,12 @@ test('a patch that fails for another reason keeps the words of that failure', as
 
 test('Gate-6 setup failure: event,failed claim settle or queued-row cancel, proposal withheld', () => {
   const events: Array<{ kind: string; detail?: Record<string, unknown> }> = []
-  const updates: Array<{ id: string; status: unknown }> = []
+  const updates: Array<{ id: string; event: OnWorker['kind'] }> = []
   const host = {
     storage: {
-      updateWorker: (id: string, state: { status?: unknown }) => {
-        updates.push({ id, status: state.status })
+      sendWorker: (id: string, event: OnWorker) => {
+        updates.push({ id, event: event.kind })
+        return { ok: false, error: NoWorker.Ended } as const
       },
     },
     safeEvent: (_r: string, kind: string, _m: string, detail?: Record<string, unknown>) => {
@@ -259,7 +261,7 @@ test('Gate-6 setup failure: event,failed claim settle or queued-row cancel, prop
     claim: null,
     queuedAssignmentId: 'a-queued',
   })
-  assert.deepEqual(updates, [{ id: 'a-queued', status: 'canceled' }])
+  assert.deepEqual(updates, [{ id: 'a-queued', event: 'Cancel' }])
   assert.deepEqual(
     events.map(e => [e.kind, e.detail?.assignmentId]),
     [

@@ -37,6 +37,7 @@ import { Store } from '../src/server/store.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 
 // ----------------------------------------------------------------------------
 // Structural v4 Contracts & Dynamic Module Loader (TS-safe before M1–M6 merge)
@@ -156,10 +157,11 @@ function setupProjectAndRun(dir: string, env: 'public' | 'local-lab', origin: st
     workerMaxTurns: 20,
   })
   const assignmentId = randomUUID()
-  storage.client.prepare(
-    `INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at)
-     VALUES (?, ?, 'investigation', 'running', 1, 1, ?, '[]', ?, 'Boundary Check', 'Verify boundary', ?)`,
-  ).run(assignmentId, runId, randomUUID(), JSON.stringify([origin]), Date.now())
+  insertWorker(storage, {
+    ...{ id: assignmentId, runId, phase: 'investigation', status: 'running' },
+    ...{ scopeRevision: 1, goalRevision: 1, sessionId: randomUUID(), parentFactIds: [], sourceOrigins: [origin] },
+    ...{ title: 'Boundary Check', objective: 'Verify boundary', createdAt: Date.now() },
+  })
   return { storage, projectId, runId, assignmentId }
 }
 

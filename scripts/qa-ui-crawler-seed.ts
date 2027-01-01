@@ -6,6 +6,7 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { seedCompleteRun } from './qa-ui-crawler-seed-complete-run.ts'
 import { placeRun } from '../tests/helpers/place-run.ts'
+import { placeWorker } from '../tests/helpers/place-worker.ts'
 
 // ============================================================================
 // Stress-Seeded Realistic SQLite Fixture (using Store)
@@ -350,7 +351,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       'Round-0 Surface Prioritization',
       'Synthesize endpoint inventory and rank high-value verification targets.',
     )
-    storage.updateWorker(tmWorker.id, { status: 'running', turnsUsed: 3, requestsUsed: 18 })
+    placeWorker(storage, tmWorker.id, { status: 'running', turnsUsed: 3, requestsUsed: 18 })
     storage.event(
       threatModelRunId,
       'threat_model.started',
@@ -428,10 +429,10 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
         'Verify role-update and SSO configuration boundaries.',
       ),
     ]
-    storage.updateWorker(invWorkers[0]!.id, { status: 'complete', turnsUsed: 8, requestsUsed: 64 })
-    storage.updateWorker(invWorkers[1]!.id, { status: 'running', turnsUsed: 6, requestsUsed: 52 })
-    storage.updateWorker(invWorkers[2]!.id, { status: 'running', turnsUsed: 3, requestsUsed: 41 })
-    storage.updateWorker(invWorkers[3]!.id, { status: 'running', turnsUsed: 2, requestsUsed: 33 })
+    placeWorker(storage, invWorkers[0]!.id, { status: 'complete', turnsUsed: 8, requestsUsed: 64 })
+    placeWorker(storage, invWorkers[1]!.id, { status: 'running', turnsUsed: 6, requestsUsed: 52 })
+    placeWorker(storage, invWorkers[2]!.id, { status: 'running', turnsUsed: 3, requestsUsed: 41 })
+    placeWorker(storage, invWorkers[3]!.id, { status: 'running', turnsUsed: 2, requestsUsed: 33 })
 
     // 10 pending approval requests including duplicate route cards
     const pendingApprovalSpecs: Array<{
@@ -611,7 +612,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       'Initial Surface Discovery',
       'Collect baseline routes and response headers.',
     )
-    storage.updateWorker(freshWorker.id, { status: 'running', turnsUsed: 1, requestsUsed: 9 })
+    placeWorker(storage, freshWorker.id, { status: 'running', turnsUsed: 1, requestsUsed: 9 })
 
     storage.flushNow()
 

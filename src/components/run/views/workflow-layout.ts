@@ -6,7 +6,7 @@
 // layered by in-phase causal depth, wrapped into sub-columns of WF.R rows, and
 // pulled toward the rows of their parents so handoffs read left to right.
 import { useMemo, useSyncExternalStore } from 'react'
-import { workerHistory } from '../../../domain.ts'
+import { isFixTrial, workerHistory } from '../../../domain.ts'
 import { isLiveWorkerStatus } from '../../../shared/run-status.ts'
 import { isTerminalStepStatus } from '../../../step-status.ts'
 import { useRunModel } from '../data.tsx'
@@ -193,7 +193,7 @@ export function buildLayout(m: RunModel, stacks: Stacks, expanded: ReadonlySet<s
 
   let report: WfNode | null = null
   if (m.report) {
-    let ins = nodes.filter(n => (n.phase === 'verification' || n.phase === 'retest') && n.kind !== 'queue')
+    let ins = nodes.filter(n => (n.phase === 'verification' || isFixTrial(n.phase)) && n.kind !== 'queue')
     if (!ins.length) { const maxPi = Math.max(...nodes.map(n => n.pi)); ins = nodes.filter(n => n.pi === maxPi && n.kind !== 'queue') }
     const avg = ins.length ? Math.round(ins.reduce((s, n) => s + n.row, 0) / ins.length) : 0
     report = { id: 'report', kind: 'report', phase: 'report', pi: heads.length, row: avg, x, y: rowY(Math.min(avg, WF.R - 1)), createdAt: m.report.createdAt }

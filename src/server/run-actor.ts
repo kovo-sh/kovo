@@ -28,6 +28,8 @@ import type { Grant, RequestBroker } from './boundary/transport/broker.ts'
 import { isTerminalStepStatus, type ChainStepTerminalStatus } from '../step-status.ts'
 import { classifyWorkerErrorToStepStatus } from './orchestration/assignments/exec-dispatch.ts'
 import { RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
+import { sendAsHolder } from './assignment-claim.ts'
+import { OnWorker } from './storage/assignment-machine.ts'
 import { approvalRequests, findings } from './storage/schema.ts'
 import type { Assignment, Run, Store } from './store.ts'
 import { RunTier3ApprovalCoordinatorBase } from './orchestration/run-actor-handlers.ts'
@@ -82,7 +84,6 @@ export {
   resolveAutoApprovalDecidedBy,
   resolvePhaseAFloorWallClockMs,
   resolveRunTenantId,
-  rollbackRejectedWorkerSpawn,
 } from './orchestration/run-actor-helpers.ts'
 
 const DEFAULT_HISTORY_LIMIT = 64
@@ -310,18 +311,12 @@ export function recordVerificationOrRetestFailure(
   const isVerification = eventPrefix === 'worker' && claimed.phase === 'verification'
   const nextAttempt = (claimed.attempt ?? 0) + 1
   storage.transaction(() => {
-    const current = storage.worker(claimed.id)
-    const ownsClaim =
-      (current.status === 'running' || current.status === 'waiting_approval') && current.lease === claimed.lease
-    if (!ownsClaim) return
     if (isVerification && nextAttempt < MAX_VERIFICATION_WORKER_ATTEMPTS) {
-      storage.updateWorker(claimed.id, {
-        status: 'queued',
+      const retried = sendAsHolder(storage, claimed, OnWorker.PutBack(), {
         attempt: nextAttempt,
         outcome: `Attempt ${nextAttempt}/${MAX_VERIFICATION_WORKER_ATTEMPTS} failed (retrying): ${msg}`,
-        lease: null,
-        leaseExpiresAt: null,
       })
+      if (!retried.ok) return
       storage.event(
         run.id,
         'worker.retrying',
@@ -330,13 +325,8 @@ export function recordVerificationOrRetestFailure(
       )
       return
     }
-    storage.updateWorker(claimed.id, {
-      status: 'failed',
-      attempt: nextAttempt,
-      outcome: msg,
-      lease: null,
-      leaseExpiresAt: null,
-    })
+    const failed = sendAsHolder(storage, claimed, OnWorker.Fail(), { attempt: nextAttempt, outcome: msg })
+    if (!failed.ok) return
     storage.event(run.id, `${eventPrefix}.failed`, `${failureLabel}: ${msg}`, {
       assignmentId: claimed.id,
       attempt: nextAttempt,

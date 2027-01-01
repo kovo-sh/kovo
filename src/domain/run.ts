@@ -151,7 +151,15 @@ export type RunStatus =
   | 'stopped'
   | 'failed'
   | 'complete'
-export type WorkerPhase = 'discovery' | 'threat_model' | 'investigation' | 'verification' | 'retest'
+export type WorkerPhase =
+  | 'discovery'
+  | 'threat_model'
+  | 'investigation'
+  | 'verification'
+  | 'retest'
+  | 'patch_trial'
+/** The check of the user's fix, and the trial of a patch Kovo proposes: both also run on a completed run. */
+export const isFixTrial = (phase: string): boolean => phase === 'retest' || phase === 'patch_trial'
 export type WorkerStatus =
   | 'queued'
   | 'running'

@@ -9,7 +9,9 @@ import { deriveRunActorState, type TerminalRunActorState } from '../run-actor.ts
 import type { RunAbortError } from '../run-context.ts'
 import { settleOrReport } from '../run-disposers.ts'
 import type { Run } from '../store.ts'
+import { sendAsHolder } from '../assignment-claim.ts'
 import { RunNotFoundError } from '../core/ports/oob-drain.ts'
+import { OnWorker } from '../storage/assignment-machine.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import {
@@ -17,7 +19,7 @@ import {
   disposeWorkerSessionClones,
   emitRunLiveness,
   evictCapabilityVault,
-  hasActiveRetest,
+  hasActiveFixTrial,
   runTenantId,
   trackMaintenance,
 } from './execution-run-lifecycle.ts'
@@ -133,9 +135,9 @@ export function wakeExecution(ctx: ExecutionContext): void {
       current.phase === 'complete'
     ) {
       const settled = wakeStep(ctx, runId, 'terminal_disposal', () => {
-        // Stopping or failing a run cancels its retests, and step 1 above dropped those jobs: one that is still
+        // Stopping or failing a run cancels its fix trials, and step 1 above dropped those jobs: one that is still
         // listed was started on the ended run and owns the run's lab until it settles.
-        if (hasActiveRetest(ctx, runId)) return 'retest_active'
+        if (hasActiveFixTrial(ctx, runId)) return 'fix_trial_active'
         const terminalState: TerminalRunActorState =
           current.status === 'failed'
             ? 'failed'
@@ -146,7 +148,7 @@ export function wakeExecution(ctx: ExecutionContext): void {
         ctx.scheduleRunDisposal(runId, terminalState, `run ${current.status}`)
         return 'disposing'
       })
-      if (settled === 'retest_active') continue
+      if (settled === 'fix_trial_active') continue
     } else {
       const actor = ctx.actors.get(runId)
       if (actor && !actor.isTerminal && actor.state !== 'stopping') {
@@ -197,26 +199,18 @@ function revokeIfUnauthorized(ctx: ExecutionContext, id: string, job: ExecActive
     job.assignment.runId,
     'worker.cancel_unauthorized',
     () => {
-      const current = ctx.storage.worker(id)
-      if (
-        (current.status === 'running' || current.status === 'waiting_approval') &&
-        current.lease === job.assignment.lease
-      ) {
-        ctx.storage.transaction(() => {
-          ctx.storage.updateWorker(id, {
-            status: 'canceled',
-            lease: null,
-            leaseExpiresAt: null,
-            outcome: 'Assignment authorization changed.',
-          })
-          ctx.storage.event(
-            current.runId,
-            'worker.canceled',
-            'Assignment canceled after scope or status change.',
-            { assignmentId: id },
-          )
+      ctx.storage.transaction(() => {
+        const canceled = sendAsHolder(ctx.storage, job.assignment, OnWorker.Cancel(), {
+          outcome: 'Assignment authorization changed.',
         })
-      }
+        if (!canceled.ok) return
+        ctx.storage.event(
+          canceled.value.runId,
+          'worker.canceled',
+          'Assignment canceled after scope or status change.',
+          { assignmentId: id },
+        )
+      })
     },
     (rid, k, m, d) => ctx.safeEvent(rid, k, m, d),
     { assignmentId: id },
