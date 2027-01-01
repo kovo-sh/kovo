@@ -109,9 +109,9 @@ function assertProvedBy({ vulnerable, clean }: Twins, oracle: string): void {
   assert.equal(clean.counter('coding_prove.universal.unconfirmed'), 1, clean.report)
 }
 
-/** An effect nobody was refused is an open policy: the prover rejects it, and the Phase 2 reviewer upholds it as Tier 2. */
+/** An effect nobody was refused is an open policy: the prover seals it, and the Phase 2 reviewer upholds it as Tier 2. */
 function assertOpenPolicyUpheld({ vulnerable, clean }: Twins, family: Family): void {
-  const open = /REJECTED \[[^]*effect_policy_open/
+  const open = /SEALED \[policy_sealed\] effect_policy_open /
   assert.match(vulnerable.outputs.proved[0]!, open, vulnerable.report)
   assert.match(clean.outputs.proved[0]!, /REJECTED \[/, clean.report)
   const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
@@ -447,7 +447,7 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     assert.match(vulnerable.outputs.proved[0]!, /served: \[200,403,200\]/)
     assert.match(clean.outputs.proved[0]!, /served: \[403,403,200\]/)
     // The kernel seals each proof and names no Tier 1 flaw: open where `ann` is served, no premise where refused.
-    assert.match(vulnerable.outputs.proved[0]!, /^REJECTED \[policy_sealed\] effect_policy_open /m)
+    assert.match(vulnerable.outputs.proved[0]!, /^SEALED \[policy_sealed\] effect_policy_open /m)
     assert.match(clean.outputs.proved[0]!, /^REJECTED \[kernel_open\] rbac_probe_not_served /m)
     const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
     assert.equal(judged?.['tier'], 'tier_2_live_verified')

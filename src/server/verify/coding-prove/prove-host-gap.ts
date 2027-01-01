@@ -42,6 +42,7 @@ import { jarAccountPersonaOf } from './persona-aliases.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { zeroMutationPostPlaneOf } from './prove-post-read-bracket.ts'
 import { unfetchedListingPlaneOf } from './choreography/refuters.ts'
+import { withoutCandidateReasons } from './choreography/universal-set.ts'
 import { capsuleCustodyOf, type CapsuleCustody } from './prove-prior-run-custody.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
@@ -294,6 +295,16 @@ function withProbeMint(
   }
 }
 
+/** How many candidates of a universal round were judged on `claim` (a declared round: one). */
+const claimSharersOf = (
+  { witness }: RoundExecutionResult,
+  claimOf: (oracle: string) => string,
+  claim: string,
+): number =>
+  witness?.kind === 'unconfirmed'
+    ? witness.rejects.filter(r => claimOf(r.oracle) === claim).length
+    : 1
+
 function hostGapOf(
   core: ProveHostCore,
   state: RoundState,
@@ -314,6 +325,11 @@ function hostGapOf(
   const sealed = sealedRejectOf(called, result, policy)
   // Two routes of one sealed family (a read and a write of the tenancy kernel) are one claim of the capsule.
   const openClaims = [...new Set(policy.open.map(claimOf))]
+  const claim = claimOf(sealed.called)
+  const shared = claimSharersOf(result, claimOf, claim)
+  // The sealed claim is one capsule, whichever of its modes settled it.
+  if (sealed.reasonCode === EFFECT_POLICY_OPEN && openClaims.includes(claim) && shared > 1)
+    core.onCounter?.('coding_prove.universal.authz_kis_deduped', shared - 1)
   // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
   const others = hops.filter(h => h.exchangeId !== probe)
   const probed = wire.facts.find(f => f.exchangeId === probe)
@@ -325,7 +341,7 @@ function hostGapOf(
   const slot = (roleTag: string): string | null =>
     hops.find(h => h.roleTag === roleTag)?.exchangeId ?? null
   return {
-    oracle: claimOf(sealed.called),
+    oracle: claim,
     openClaims,
     scopedVetoes: policy.vetoed.map(v => v.by),
     reasonCode: sealed.reasonCode,
@@ -468,6 +484,7 @@ function withReviewStanding(
   if (moved.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return moved
   const result = withRecordedRefusal(core, moved, shown)
   const { facts } = result
+  const sealed = withoutCandidateReasons(result)
   const sealedClaims = [...new Set(admitted.map(i => i.oracle))]
   // Read before an unborn address or a mint-free miss, each a missing premise of its own, gives way to the sealed effect.
   const tier1Reach = tier1ReachOf(
@@ -478,14 +495,14 @@ function withReviewStanding(
   if (tier1Reach !== null) core.onCounter?.('coding_prove.host_gap.tier1_unreachable_named')
   switch (facts?.kind) {
     case 'role_premise_gap':
-      return withRejectFacts(result, { ...facts, wireEffectSealed: true, sealedClaims, tier1Reach })
+      return withRejectFacts(sealed, { ...facts, wireEffectSealed: true, sealedClaims, tier1Reach })
     case 'unlisted_hop_reject':
-      return withRejectFacts(result, { ...facts, wireEffectSealed: true, sealedClaims })
+      return withRejectFacts(sealed, { ...facts, wireEffectSealed: true, sealedClaims })
     case undefined:
     case 'unwitnessed':
     case 'mint_free_write_miss':
     case 'unborn_address_gap':
-      return withRejectFacts(result, {
+      return withRejectFacts(sealed, {
         kind: 'policy_effect_sealed',
         effect: intake.effect.kind,
         sealedClaims,

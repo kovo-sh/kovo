@@ -6,7 +6,9 @@
  * settleUniversalSet} over the candidates `GENERATED_ROUTE_CAN_SETTLE` admits.
  */
 import { isVerdictBearingReject } from '../../../core/coverage/prove-outcome-classifier.ts'
+import { EFFECT_POLICY_OPEN } from '../../../core/ports/reject-reason-codes.ts'
 import { assertNever } from '../../../run-status.ts'
+import { isAttemptDefect, readRejectCode } from '../../leads/reject-lattice.ts'
 import type { UniversalRoleSlots } from '../oracle-module-contract.ts'
 import { GENERATED_ROUTE_CAN_SETTLE } from '../oracles/generated-oracle-specs.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../prove-oracle-routing.ts'
@@ -22,7 +24,7 @@ import {
 import { protocolRoundShapeOf } from '../protocol-round-claim.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
 import { confirmedPairingOf } from '../oracle-spec-compile.ts'
-import { scopedVetoesOf } from '../scoped-candidate-veto.ts'
+import { openPolicyClaimsOf, scopedVetoesOf } from '../scoped-candidate-veto.ts'
 import {
   type ConfirmedClaim,
   principalPremiseOf,
@@ -92,6 +94,19 @@ export function unsettledCandidatesOf(
 const PREMISE_CONFLICT = 'premise_conflict'
 const ROUND2_DIVERGENCE = 'round2_divergence'
 const UNIVERSAL_NO_CANDIDATE = 'universal_no_candidate'
+
+const CANDIDATES_REJECTED = 'universal candidates rejected ('
+
+/**
+ * `r` without the line that lists its candidates' rejections: a round sealed for the policy review rejected nothing. Every
+ * other candidate's reason and raw facts stay on the witness.
+ */
+export function withoutCandidateReasons(r: RoundExecutionResult): RoundExecutionResult {
+  const { hint = '', ...bare } = r
+  const [first = '', ...rest] = hint.split('\n')
+  if (!first.startsWith(CANDIDATES_REJECTED)) return r
+  return rest.length === 0 ? bare : { ...bare, hint: rest.join('\n') }
+}
 
 /** A round names its claim by a `kovo.prove` call or by an explicit `kovo.crossSite` recording; without either, none. */
 const settlesUniversally = (facts: SealedRoundFacts): boolean =>
@@ -266,9 +281,7 @@ export async function settleUniversalSet(
   const rejects = [primary, ...settled.filter(s => s !== primary)].map(candidateRejectOf)
   return {
     ...head,
-    hint: [`universal candidates rejected (${reasons})`, ...(head.hint ? [head.hint] : [])].join(
-      '\n',
-    ),
+    hint: [`${CANDIDATES_REJECTED}${reasons})`, ...(head.hint ? [head.hint] : [])].join('\n'),
     witness: {
       kind: 'unconfirmed',
       candidates: names,
@@ -298,7 +311,8 @@ function settledResult(
  * policy claim included. The first one a send failure left unjudged (a sibling's kernel reject never retires a claim no
  * kernel judged), else the first the kernel gave a verdict on, else the first. A write candidate that lacks a
  * `mutationCanary` the script never minted judged nothing, and a round whose mints name a non-AuthZ claim alone is worded by
- * its non-AuthZ candidates.
+ * its non-AuthZ candidates. A claim another mode left open speaks before one whose attempt only fell short
+ * ({@link openClaimBeside}).
  */
 function headlineOf(facts: SealedRoundFacts, settled: readonly Confirmation[]): Confirmation {
   const unjudged = settled.find(s => isUnjudged(s.result))
@@ -312,7 +326,36 @@ function headlineOf(facts: SealedRoundFacts, settled: readonly Confirmation[]): 
   const pool = claimed.length > 0 ? claimed : settled
   const isJudged = ({ result }: Confirmation) =>
     isVerdictBearingReject(result) && result.reasonCode !== 'missing_mutation_canary'
-  return pool.find(isJudged) ?? pool[0]!
+  const primary = pool.find(isJudged) ?? pool[0]!
+  return openClaimBeside(facts, settled, primary) ?? primary
+}
+
+/** The name a candidate's claim is sealed under: a read and a write route of one kernel are one claim. */
+const sealedClaimOf = (oracle: string): string =>
+  resolveOracleRoute(oracle)?.spec.sealedAs ?? oracle
+
+/**
+ * The candidate that left the very claim `primary` failed to set up open to policy review (`null`: none, or the round's wire
+ * answers it). Only a registered attempt defect gives way: one that shows the target safe or a tainted value is a fact
+ * against the claim, and keeps its say.
+ */
+function openClaimBeside(
+  facts: SealedRoundFacts,
+  settled: readonly Confirmation[],
+  primary: Confirmation,
+): Confirmation | null {
+  const code = readRejectCode(primary.result.reasonCode)
+  if (code.kind === 'unregistered' || !isAttemptDefect(code.cls, code.code)) return null
+  const rejects = settled.map(candidateRejectOf)
+  const { open } = openPolicyClaimsOf(rejects, scopedVetoesOf(facts, rejects))
+  return (
+    settled.find(
+      ({ oracle, result }) =>
+        result.reasonCode === EFFECT_POLICY_OPEN &&
+        open.includes(oracle) &&
+        sealedClaimOf(oracle) === sealedClaimOf(primary.oracle),
+    ) ?? null
+  )
 }
 
 /** A rejected candidate's raw settlement facts (verbatim; the rejection boundary scrubs, redacts and clips them). */
