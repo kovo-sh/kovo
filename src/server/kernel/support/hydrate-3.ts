@@ -165,28 +165,42 @@ export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefin
 export const paidCeilingInCents = (root: unknown): SettledOrderCeiling | undefined =>
   settledOrderCeiling(root, { equation: 'over_refund', keys: SETTLED_CEILING_KEYS })
 
-/** What one balance read holds per unit (currency label and money field kind), summed over its rows. */
-type UnitTotals = Map<string, number>
-/** `balance_cents` holds minor units and `credits` may hold points; every other money field holds major units. */
-const addToUnit = (units: UnitTotals, label: string, key: string, amount: number): void => {
-  const unit = canonicalJson([label, isCents(key) ? 'cents' : key === 'credits' ? key : 'major'])
-  units.set(unit, (units.get(unit) ?? 0) + amount)
+/** One balance read, per account (a ledger: per unit): its currency label, money kind, amount in that kind, amount as listed. */
+type UnitTotals = Map<string, { label: string; kind: string; amount: number; listed: number }>
+/** A `_cents` field holds hundredths of the major unit every other money field holds; `credits` may hold points. */
+const addToUnit = (units: UnitTotals, label: string, key: string, v: number, acct?: string) => {
+  const kind = key === 'credits' ? key : 'major',
+    slot = acct ?? canonicalJson([label, kind]),
+    was = units.get(slot)
+  const amount = (was?.amount ?? 0) + (isCents(key) ? v / 100 : v)
+  units.set(slot, { label, kind, amount, listed: (was?.listed ?? 0) + v })
 }
 /**
- * c60-a2ea31a322: two balance sums compare unless one unit's total fell while another's rose: that may be a transfer or
- * an exchange that conserves value (50 out of `balance`, 5000 into `balance_cents`). Where no unit fell, value rose
- * whatever the units are, so rows that merely differ in label or field never make the read unreadable.
+ * c60-a2ea31a322: two balance sums compare unless one unit's total fell while another's rose (that may be an exchange
+ * that conserves value), or the listed sum rose where no unit did (50 out of `balance`, 5000 into `balance_cents`).
+ * An account labelled in one read only keeps that label in both: a label that first shows up in a later transaction
+ * never moves its balance to another unit.
  */
 function unitsCompare(baseRec: HRec | undefined, finRec: HRec | undefined): boolean {
   const before: UnitTotals = new Map(),
-    after: UnitTotals = new Map()
+    after: UnitTotals = new Map(),
+    moved = new Map<string, number>()
   extractBalanceMap(baseRec, [], before)
   extractBalanceMap(finRec, [], after)
-  const moved = [...new Set([...before.keys(), ...after.keys()])].map(
-    u => (after.get(u) ?? 0) - (before.get(u) ?? 0),
-  )
-  // 1e-9: the rounding noise of a sum, below the smallest step of a listed balance
-  return !(moved.some(d => d < -1e-9) && moved.some(d => d > 1e-9))
+  let listed = 0
+  for (const [read, other, sign] of [
+    [before, after, -1],
+    [after, before, 1],
+  ] as const)
+    for (const [slot, u] of read) {
+      const unit = canonicalJson([u.label || (other.get(slot)?.label ?? ''), u.kind])
+      moved.set(unit, (moved.get(unit) ?? 0) + sign * u.amount)
+      listed += sign * u.listed
+    }
+  // 1e-9 / 1e-6: the rounding noise of a sum; a rise must also clear the noise of the cents conversion
+  const ds = [...moved.values()],
+    rose = ds.some(d => d > 1e-6)
+  return rose ? !ds.some(d => d < -1e-9) : listed <= 1e-6
 }
 export function extractBalanceMap(
   rec: HRec | undefined,
@@ -202,7 +216,7 @@ export function extractBalanceMap(
     if (isPlainRec(sub)) {
       const map = completeBalanceMap(sub), // BH87: a skipped account makes it no read
         label = unitLabelOf(obj, obj, LEDGER_CURRENCY_KEYS)
-      for (const v of Object.values(map ?? {})) addToUnit(units, label, 'balance', v)
+      for (const [acct, v] of Object.entries(map ?? {})) addToUnit(units, label, 'balance', v, acct)
       return map
     }
     if (Array.isArray(sub)) {
@@ -217,7 +231,7 @@ export function extractBalanceMap(
           return undefined
         pairs.set(acct, bal.value)
         const label = envelope || unitLabelOf(item as StrRec, bal.holder, LEDGER_CURRENCY_KEYS)
-        addToUnit(units, label, bal.key, bal.value)
+        addToUnit(units, label, bal.key, bal.value, acct)
       }
       return Object.fromEntries(pairs)
     }
@@ -226,8 +240,10 @@ export function extractBalanceMap(
   if (single === undefined) return (ledgers.push(json), extractLedgerBalanceMap(json, units)) // BH87: a ledger read
   const rawAcct = findBfsField(json, SINGLE_ACCT_ID_KEYS, acctKeyOf, false)
   if (rawAcct === null) return undefined // n6: an id no key can name never reads as the placeholder account
-  addToUnit(units, unitLabelOf(json, single.holder, LEDGER_CURRENCY_KEYS), single.key, single.value)
-  return { [rawAcct && !FORBIDDEN_KEYS.has(rawAcct) ? rawAcct : 'default']: single.value }
+  const acct = rawAcct && !FORBIDDEN_KEYS.has(rawAcct) ? rawAcct : 'default',
+    label = unitLabelOf(json, single.holder, LEDGER_CURRENCY_KEYS)
+  addToUnit(units, label, single.key, single.value, acct)
+  return { [acct]: single.value }
 }
 /**
  * n6 (BH87): an account id as its balance-map key: a trimmed string, or a safe integer as `String(v)` (the key a transfer

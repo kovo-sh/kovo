@@ -170,10 +170,42 @@ const MINTED: Record<string, [unknown, unknown]> = {
   ],
 }
 
+Object.assign(MINTED, {
+  'a balance map whose new transfer first names the currency': [
+    { balances: { w1: 100, w2: 50 }, last_transfer: null },
+    { balances: { w1: 100, w2: 100 }, last_transfer: { amount: 50, currency: 'USD' } },
+  ],
+  'a wallet whose new transfer first names the currency': [
+    wallets({ balance: 100, last: null }, { balance: 50, last: null }),
+    wallets({ balance: 100, last: null }, { balance: 100, last: { currency: 'USD' } }),
+  ],
+  'a debit in major units worth less than the credit in cents': [
+    wallets({ balance: 100 }, { balance_cents: 5000 }),
+    wallets({ balance: 90 }, { balance_cents: 10000 }),
+  ],
+  'a ledger debit in major units worth less than its credit in cents': [
+    ledger(credit('w1', { amount: 100 }), credit('w2', { amount_cents: 5000 })),
+    ledger(
+      credit('w1', { amount: 100 }),
+      credit('w2', { amount_cents: 5000 }),
+      debit('w1', { amount: 10 }),
+      credit('w2', { amount_cents: 5000 }),
+    ),
+  ],
+} satisfies typeof MINTED)
+
 const CONSERVED: Record<string, [unknown, unknown]> = {
   'a debit in major units, a credit in cents': [
     wallets({ balance: 100 }, { balance_cents: 50000 }),
     wallets({ balance: 50 }, { balance_cents: 55000 }),
+  ],
+  'large fractional balances, a credit in cents': [
+    wallets({ balance: 98765432.17 }, { balance_cents: 1234567891 }),
+    wallets({ balance: 98765431.84 }, { balance_cents: 1234567924 }),
+  ],
+  'a conserved transfer that first names the currency': [
+    { balances: { w1: 100, w2: 50 }, last_transfer: null },
+    { balances: { w1: 50, w2: 100 }, last_transfer: { amount: 50, currency: 'USD' } },
   ],
   'money spent on credits': [
     wallets({ balance: 100 }, { credits: 0 }),
