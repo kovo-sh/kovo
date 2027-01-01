@@ -195,3 +195,25 @@ test(
     assert.equal(docker.live.size, 0)
   },
 )
+
+test(
+  'a boot whose run record cannot be settled on disk still releases the stop waiting on it',
+  { timeout: 5_000 },
+  async t => {
+    const { docker, runner, boot } = startGatedBoot(t, 'kovo-lab-stop-settle-throws-')
+    const bootRejected = assert.rejects(boot, /record write failed/)
+    await docker.primaryReached
+    const clearBooting = runner.supervisor.clearBooting.bind(runner.supervisor)
+    t.mock.method(runner.supervisor, 'clearBooting', (id: string) => {
+      clearBooting(id)
+      throw new Error('record write failed')
+    })
+
+    const stopping = runner.stopLabTarget(runId)
+    docker.releasePrimary()
+    await bootRejected
+    await stopping
+    assert.equal(runner.supervisor.isBooting(runId), false)
+    assert.equal(docker.live.size, 0, 'the cancelled boot still tore its containers down')
+  },
+)
