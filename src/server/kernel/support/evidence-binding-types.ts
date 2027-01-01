@@ -1,6 +1,6 @@
 /**
  * C60 S3a: the pure evidence-binding vocabulary (dimensions, unbound reasons, results, reject suffixes) and the one
- * shared fold from per-dimension reasons to a binding result. Type-only imports, so both `evidence-binding.ts`
+ * shared fold from per-dimension reasons to a binding result. Only type imports and the leaf wire-outcome fold, so both `evidence-binding.ts`
  * (requirement matching over host transcripts) and `kernel/evidence-view/` (`view.bind()` over sealed exchanges)
  * depend on it without either importing the other: the evidence-view tree never reaches `evidence-binding.ts` or the
  * `composite-terminal.ts` cycle behind it. C104a W0-A1: also the one fail-closed kernel seal of the host's broker
@@ -10,12 +10,20 @@ import type {
   CompanionRenewal,
   HostPersonaBinding,
   HostWireAuthCustody,
+  NecessityCookie,
+  NecessityProof,
   RefusalProof,
   SetCookieTransition,
   WireAuthCustodyPlane,
   WireBindingHmac,
   WireCredentialAtom,
 } from '../../core/ports/kernel-host-ports.ts'
+import {
+  foldStatus,
+  outcomeIsClientRejection,
+  outcomeIsOk,
+  outcomeIsRedirect,
+} from '../../protocol/wire-outcome.ts'
 
 export type EvidenceBindingDimension =
   | 'object'
@@ -139,11 +147,69 @@ function sealRenewal(
     ...(refusalProofs.length > 0 ? { refusalProofs } : {}),
   }) as CompanionRenewal
 }
+const sealNecessityCookie = (c: Readonly<Record<string, unknown>>): NecessityCookie | null =>
+  nonBlank(c.name) && nonBlank(c.valueHmac) && nonBlank(c.rootHmac)
+    ? (Object.freeze({
+        ...{ name: c.name, valueHmac: c.valueHmac, rootHmac: c.rootHmac },
+      }) as NecessityCookie)
+    : null
+function sealNecessityProof(p: Readonly<Record<string, unknown>>): NecessityProof | null {
+  const withheld = isRecord(p.withheld) ? sealNecessityCookie(p.withheld) : null,
+    renewed = sealAll(p.renewed, sealNecessityCookie),
+    steady = sealAll(p.steady, c => sealAtom({ carrier: 'cookie', ...c })),
+    { status, proofExchangeId } = p
+  if (!withheld || !renewed || !steady || !nonBlank(proofExchangeId)) return null
+  if (typeof status !== 'number') return null
+  // The app answered, rather than being too busy or down to: an outage names nobody either.
+  const answer = foldStatus(status)
+  if (answer.kind === 'throttled') return null
+  if (![outcomeIsOk, outcomeIsRedirect, outcomeIsClientRejection].some(is => is(answer)))
+    return null
+  const sent = steady.map(({ name, valueHmac }) => Object.freeze({ name, valueHmac }))
+  return Object.freeze({
+    ...{ withheld, renewed, steady: Object.freeze(sent), status, proofExchangeId },
+  })
+}
+/** One spelling per member, in one order: equal for two lists that hold the same members, each as often. */
+const bagOf = (xs: readonly (readonly string[])[]): string =>
+  JSON.stringify(xs.map(x => JSON.stringify(x)).sort())
 /**
- * Seal a `companionRenewal` beside the vault values `steady`: exactly one cookie of the hop moved, and it is the one the
- * host asked about. An answer to several renewed cookies at once does not say which of them signs the persona in, so a
- * mere preference could move among them. The steady, renewed and root values are disjoint, and no steady or renewed value
- * rides off the cookie plane: next to a vault token the renewed cookie may be a preference too. Anything else: `null`.
+ * Seal the reads that showed each of several renewed `cookies` is needed: one stored read per cookie, that left out this
+ * one and carried every steady cookie at its value on this hop and every other renewed one, under one value each in all of
+ * them. Without a whole set a mere preference may ride among them. Anything else: `null`.
+ */
+function sealNecessity(
+  raw: unknown,
+  cookies: readonly WireCredentialAtom[],
+  rootHmacs: readonly string[],
+  steady: readonly WireCredentialAtom[],
+): readonly NecessityProof[] | null {
+  const proofs = sealAll(raw, sealNecessityProof)
+  if (proofs === null || proofs.length !== cookies.length) return null
+  if (new Set(proofs.map(p => p.proofExchangeId)).size !== proofs.length) return null
+  const all = proofs.map(p => p.withheld)
+  const keyOf = (c: NecessityCookie) => [c.name, c.valueHmac, c.rootHmac]
+  const names = bagOf(cookies.map(c => [c.name])),
+    roots = bagOf(rootHmacs.map(h => [h])),
+    beside = bagOf(steady.map(a => [a.name, a.valueHmac]))
+  if (bagOf(all.map(c => [c.name])) !== names || bagOf(all.map(c => [c.rootHmac])) !== roots)
+    return null
+  const values = new Set<string>([...all.map(c => c.valueHmac), ...steady.map(a => a.valueHmac)])
+  if (values.size !== all.length + new Set(steady.map(a => a.valueHmac)).size) return null
+  const isWhole = proofs.every(
+    p =>
+      bagOf([p.withheld, ...p.renewed].map(keyOf)) === bagOf(all.map(keyOf)) &&
+      bagOf(p.steady.map(c => [c.name, c.valueHmac])) === beside,
+  )
+  return isWhole ? proofs : null
+}
+/**
+ * Seal a `companionRenewal` beside the vault values `steady`: the cookies of the hop that moved are exactly those the host
+ * asked about, one value, one vault value and one slot each. An answer to several renewed cookies at once does not say
+ * which of them signs the persona in, so a mere preference could move among them: several seal only with a read for each
+ * that left it out and named nobody ({@link sealNecessity}). The steady, renewed and root values are disjoint, and no
+ * steady or renewed value rides off the cookie plane: next to a vault token a renewed cookie may be a preference too.
+ * Anything else: `null`.
  */
 function sealCompanion(
   raw: unknown,
@@ -151,18 +217,24 @@ function sealCompanion(
   atoms: readonly WireCredentialAtom[],
 ): CompanionRenewal | null {
   const companion = isRecord(raw) ? sealRenewal(raw, atoms) : null
-  if (companion === null) return null
+  if (!isRecord(raw) || companion === null) return null
   const { atomHmacs, rootHmacs, cookieScopes } = companion
-  const [renewed] = atomHmacs,
-    [root] = rootHmacs,
-    [slot] = cookieScopes
-  if (atomHmacs.length !== 1 || rootHmacs.length !== 1 || cookieScopes.length !== 1) return null
+  const count = atomHmacs.length
+  const isEachOnce = (xs: readonly string[]) => xs.length === count && new Set(xs).size === count
+  if (![atomHmacs, rootHmacs, cookieScopes].every(isEachOnce)) return null
   // One value under two names is two cookies: both would move as the one the host asked about.
-  const [cookie, ...more] = atoms.filter(a => a.valueHmac === renewed)
-  if (!cookie || more.length > 0 || !slot?.startsWith(`[${JSON.stringify(cookie.name)},`))
+  const cookies = atoms.filter(a => atomHmacs.some(h => h === a.valueHmac))
+  if (!isEachOnce(cookies.map(c => c.name)) || !isEachOnce(cookies.map(c => c.valueHmac)))
     return null
-  if (steady.some(h => h === renewed || h === root)) return null
-  return atoms.some(a => a.carrier !== 'cookie' && steady.includes(a.valueHmac)) ? null : companion
+  const slotsOf = (c: WireCredentialAtom) =>
+    cookieScopes.filter(s => s.startsWith(`[${JSON.stringify(c.name)},`))
+  if (!cookies.every(c => slotsOf(c).length === 1)) return null
+  if (steady.some(h => [...atomHmacs, ...rootHmacs].some(r => r === h))) return null
+  const beside = atoms.filter(a => steady.includes(a.valueHmac))
+  if (beside.some(a => a.carrier !== 'cookie')) return null
+  if (count === 1) return companion
+  const necessityProofs = sealNecessity(raw.necessityProofs, cookies, rootHmacs, beside)
+  return necessityProofs && Object.freeze({ ...companion, necessityProofs })
 }
 /**
  * Seal a `persona` binding. A `companionRenewal` that does not seal is left out, as if the host had proven none: the

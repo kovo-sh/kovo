@@ -190,7 +190,7 @@ export type SetCookieTransition =
   | { readonly kind: 'cleared'; readonly name: string }
 
 /**
- * One renewed cookie a refused read stands behind. A `403` / `404` answer minted `mintedHmac` for cookie `name`, and the
+ * One renewed cookie a refused read stands behind. A `401` / `403` / `404` answer minted `mintedHmac` for cookie `name`, and the
  * host then read the persona's own identity with that cookie as its only credential: the app answered with the id it had
  * attested for the persona before, and gives no visitor. `valueHmac` is that value, or the one the identity read renewed
  * it into. In a {@link CompanionRenewal} the answer that minted it may also be a plain `2xx`.
@@ -203,11 +203,32 @@ export interface RefusalProof {
   readonly proofExchangeId?: string
 }
 
+/** One cookie of a {@link NecessityProof}: its value when that read was sent, and the vault value it descends from. */
+export interface NecessityCookie {
+  readonly name: string
+  readonly valueHmac: WireBindingHmac
+  readonly rootHmac: WireBindingHmac
+}
+
 /**
- * The one session cookie the server renewed beside vault cookies that never change (`theme=dark` beside a rolling `sid`).
- * The host asked an identity page twice before it wrote this: the steady vault cookies alone did not name the persona, and
- * the renewed one alone did. Two renewed cookies are never written: asked together, either may be a preference. The fields read as those of a `renewed_persona` binding; a `refusalProofs` entry here may also
- * name the value that identity read itself renewed.
+ * What the host's identity read `proofExchangeId` carried when it left out one renewed cookie, `withheld`: every steady
+ * vault cookie, every other renewed one, and no other credential. The app answered `status` and named nobody.
+ */
+export interface NecessityProof {
+  readonly withheld: NecessityCookie
+  readonly renewed: readonly NecessityCookie[]
+  readonly steady: readonly { readonly name: string; readonly valueHmac: WireBindingHmac }[]
+  readonly status: number
+  readonly proofExchangeId: string
+}
+
+/**
+ * The session cookies the server renewed beside vault cookies that never change (`theme=dark` beside a rolling `sid`, or
+ * beside a session split over several rolling cookies). The host asked an identity page before it wrote this: the steady
+ * vault cookies alone did not name the persona, and the renewed ones alone did. Several are written only with one
+ * `necessityProofs` entry each: asked together alone, any of them may be a preference. The fields read as those of a
+ * `renewed_persona` binding, one value, one root and one slot per cookie; a `refusalProofs` entry here may also name the
+ * value that identity read itself renewed.
  */
 export interface CompanionRenewal {
   readonly atomHmacs: readonly WireBindingHmac[]
@@ -215,12 +236,14 @@ export interface CompanionRenewal {
   readonly jarId: WireBindingHmac
   readonly cookieScopes: readonly string[]
   readonly refusalProofs?: readonly RefusalProof[]
+  /** Absent: one cookie was renewed, so there is none to tell it from. */
+  readonly necessityProofs?: readonly NecessityProof[]
 }
 
 /**
  * C104a W0-A2: the persona whose vault custody the broker put on one hop's wire. `persona`: the broker transmitted
  * persona credentials and `atomHmacs` are exactly the request atoms on the carriers the vault contributed;
- * `companionRenewal` names the one session cookie proven to have been renewed beside them (absent: none was proven).
+ * `companionRenewal` names the session cookies proven to have been renewed beside them (absent: none was proven).
  * `renewed_persona`: no vault atom rode, but `atomHmacs` are session cookies the server renewed, link by link, from the
  * persona's vault values `rootHmacs`, inside the one session jar `jarId` (HMAC) and the exact vault slots `cookieScopes`
  * (`[name, path, domain]` JSON); a rule that needs the vault value itself keeps reading `persona` only. The link between
@@ -278,13 +301,24 @@ export type WireAuthCustodyPlane =
       readonly reason: 'fact_log_unbound' | 'exchange_unrecorded' | 'broker_unprojected'
     }
 
-/** Frozen copies of the array fields of a renewal; `refusalProofs` stays absent when it was. */
+const frozenNecessity = (p: NecessityProof): NecessityProof =>
+  Object.freeze({
+    ...{ status: p.status, proofExchangeId: p.proofExchangeId },
+    withheld: Object.freeze({ ...p.withheld }),
+    renewed: Object.freeze(p.renewed.map(c => Object.freeze({ ...c }))),
+    steady: Object.freeze(p.steady.map(c => Object.freeze({ ...c }))),
+  })
+
+/** Frozen copies of the array fields of a renewal; the proofs stay absent when they were. */
 const frozenRenewalLists = (r: CompanionRenewal) => ({
   rootHmacs: Object.freeze([...r.rootHmacs]),
   cookieScopes: Object.freeze([...r.cookieScopes]),
   ...(r.refusalProofs === undefined
     ? {}
     : { refusalProofs: Object.freeze(r.refusalProofs.map(p => Object.freeze({ ...p }))) }),
+  ...(r.necessityProofs === undefined
+    ? {}
+    : { necessityProofs: Object.freeze(r.necessityProofs.map(frozenNecessity)) }),
 })
 
 /** Deep-frozen copy of one exchange's wire-auth custody (the host fact never aliases the caller's arrays). */

@@ -2,7 +2,7 @@
 /**
  * Fault B (rung 1, < 15s, $0): a vault cookie that never changes (`theme=dark`) rides beside a session cookie the app
  * renews on every answer (`sid`). The host asks the persona's check page twice: `theme` alone must name nobody, `sid`
- * alone must name the persona. Only then do the renewed values join the hop's `persona` binding (`companionRenewal`).
+ * alone must name the persona (a session split over several: `chunked-session-companion-renewal.test.ts`). Only then do the renewed values join the hop's `persona` binding (`companionRenewal`).
  *
  *   - Real host path (`createSeamScanRuntime` -> `RequestBroker` -> `HostFactLog` -> kernel) against a 127.0.0.1 `app-a`:
  *     the leak confirms; the fixed app, a bearer login with a rotating view, a fixed session with a rotating view, and two
@@ -412,9 +412,9 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
         assert.deepEqual(custody.companions, [])
         assert.deepEqual(custody.standings, standings)
       })
-  // Asked together, the session cookie and the view name the persona; nothing says which of them does.
+  // Asked together, the session cookie and the view name the persona; asked without the view, the session still does.
   for (const lead of [0, 1, 2])
-    it(`clean twin: a view that turns beside a renewed session cookie and a steady theme is never asked about (${lead} reads before)`, async t => {
+    it(`clean twin: a view that turns beside a renewed session cookie and a steady theme is refuted (${lead} reads before)`, async t => {
       const rt = await rig(t, viewApp(true), u => ({
         cookies: { sid: SID[u], view: `start.${u}`, theme: THEME[u] },
       }))
@@ -424,7 +424,8 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
       assert.equal(out.confirmed, false, why(out))
       const { bindings, companions, standings } = custodyOf(rt)
       assert.ok(bindings.length > 0 && bindings.every(b => b.kind === 'persona'))
-      assert.deepEqual([companions, standings], [[], []])
+      assert.deepEqual(companions, [])
+      assert.deepEqual(standings, ['alice refuted', 'bob refuted'], 'asked once per persona')
     })
   it('clean twin: two personas that share a login cookie stay one principal', async t => {
     const shared = (u: User): Login => ({ cookies: { sid: SID[u], theme: 'sso-user-7-20c4d1' } })
@@ -484,10 +485,10 @@ describe('a companion proof hop in the session lineage', () => {
     } = {},
   ): void => {
     const { request = { kind: 'read' }, status = 200, sid, clears = false } = over
-    const isSteady = request.kind === 'companion_proof' && request.rides === 'steady'
+    const isSteady = request.kind === 'companion_proof' && request.rides !== 'renewed'
     ledger.notePersonaHop(hopOf(isSteady), sent, {
       ...{ request, status, inRedirectChain: false, setCookieUnparseable: false },
-      sessionVerifiedAlive: false,
+      ...{ sessionVerifiedAlive: false, sessionEnded: false },
       clearedNames: clears ? ['sid'] : [],
       mints: sid === undefined ? [] : [{ name: 'sid', valueHmac: h(sid), scope }],
     })
@@ -502,10 +503,11 @@ describe('a companion proof hop in the session lineage', () => {
   }
   const unnamed = { kind: 'companion_proof', rides: 'renewed', isNamed: false } as const
   const steady = { kind: 'companion_proof', rides: 'steady' } as const
+  const partial = { kind: 'companion_proof', rides: 'partial' } as const
   it('an answer that does not name the persona ends nothing and attests nothing', () => {
     for (const status of [200, 302, 401, 403, 404, 407, 503])
       for (const clears of [false, true])
-        for (const request of [unnamed, steady]) {
+        for (const request of [unnamed, steady, partial]) {
           const ledger = rolled()
           const sent = request === steady ? cookie('theme', 'dark') : cookie('sid', 's2')
           send(ledger, [sent], { request, status, sid: 'visitor', clears })
@@ -534,7 +536,7 @@ describe('a companion proof hop in the session lineage', () => {
     const ledger = new RenewedCookieLedger()
     const asked = { personaHandle: 'bob', origin: store.origin }
     const cookies = { ...asked, steady: [h('dark'), h('en')], roots: [h('s1')] }
-    ledger.settleCompanion(cookies, 'proven')
+    ledger.settleCompanion(cookies, 'proven', [])
     assert.equal(ledger.companionStanding({ ...cookies, steady: [h('en'), h('dark')] }), 'proven')
     for (const other of [
       { personaHandle: 'alice' },
