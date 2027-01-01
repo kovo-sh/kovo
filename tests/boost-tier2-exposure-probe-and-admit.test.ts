@@ -59,15 +59,17 @@ interface Case {
   readonly shape: Shape
   /** The run's ledger attests the owner outranks the viewer. */
   readonly ranked: boolean
+  /** The app refuses the viewer the card until the plant: a cross-tenant read nobody refused is no Tier 1 claim. */
+  readonly refusedFirst: boolean
 }
 const caseOf = (reason: Reason, over: Partial<Omit<Case, 'reason'>> = {}): Case => ({
-  ...{ reason, ownerTenant: 'tenant-a', shape: SHAPE, ranked: false },
+  ...{ reason, ownerTenant: 'tenant-a', shape: SHAPE, ranked: false, refusedFirst: false },
   ...over,
 })
 const TIER1_ONLY: readonly Case[] = [
   caseOf('secret_mint_unbound', { shape: { ...SHAPE, plant: "{ memo: 'plain text' }" } }),
   caseOf('secret_mint_ambiguous', { shape: { ...SHAPE, plant: `{ memo: ${MINT}, b: ${MINT} }` } }),
-  caseOf('third_tenant_control_missing', { ownerTenant: 'tenant-b' }),
+  caseOf('third_tenant_control_missing', { ownerTenant: 'tenant-b', refusedFirst: true }),
   caseOf('outranked_peer_denial_missing'),
   caseOf('withheld_pair_untagged', { ranked: true }),
   caseOf('victim_tenancy_unattested', { ownerTenant: '' }),
@@ -101,6 +103,7 @@ async function rejectedRound(t: TestContext, c: Case, anonymousCard: AnonymousCa
       memo = json['memo']
       return [200, { ok: true }]
     }
+    if (c.refusedFirst && actor === 'viewer' && memo === null) return [403, { error: 'denied' }]
     return [200, { id: 'n-1', title: 'roadmap', memo }]
   })
   const kept: KernelInputSnapshotV1[] = []

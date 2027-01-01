@@ -28,6 +28,8 @@ import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import type { TenancyCanaryMode } from '../../../kernel/index.ts'
+import { isWireIdentityValue } from '../../../kernel/support/wire-identity-floor.ts'
+import type { KisUnfetchedListingPlane } from '../../replay/kis-unfetched-listing-codec.ts'
 import { classifyTargetLoadStatus } from '../../../target-load-policy.ts'
 import { slugSafeParentCollectionOf } from './path-parent.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
@@ -257,6 +259,13 @@ function ownerProbeReadbackOf(
   return existing ? presentOrHeld(state, arm) : arm
 }
 
+/** Neither the prober's own exchange nor an anonymous one. */
+const isOwnerSide = (e: RecordedRoundExchange, probe: RecordedRoundExchange): boolean =>
+  !isProberExchange(e, probe) && e.actorPersona !== ANONYMOUS_PERSONA
+
+const servedScalarsOf = (e: RecordedRoundExchange): readonly string[] =>
+  scalarLeaves(e.responseJson ?? tryParseJson(e.responseBody)).map(([, v]) => String(v))
+
 /**
  * Scalar values owner-side custody holds: every value a non-prober principal sent (JSON body) or was served, plus the
  * probe's served owner object. Throws `NonAuthzLeafDepthExceededError` past the registered leaf-depth ceiling.
@@ -267,14 +276,9 @@ function victimSideValues(
 ): Set<string> {
   const out = new Set<string>()
   for (const e of exchanges) {
-    if (
-      e.exchangeId !== probe.exchangeId &&
-      (isProberExchange(e, probe) || e.actorPersona === ANONYMOUS_PERSONA)
-    )
-      continue
+    if (e.exchangeId !== probe.exchangeId && !isOwnerSide(e, probe)) continue
     for (const v of requestStringLeaves(e)) out.add(v)
-    for (const [, v] of scalarLeaves(e.responseJson ?? tryParseJson(e.responseBody)))
-      out.add(String(v))
+    for (const v of servedScalarsOf(e)) out.add(v)
     // An id past the double range decodes rounded: its wire spelling is the value a path segment carries.
     const wire = parseWireJsonText(e.responseBody)
     if (wire.kind === 'unique') for (const id of wire.exactNumerals.values()) out.add(id)
@@ -284,7 +288,9 @@ function victimSideValues(
 
 /**
  * The parent keeps an owner-side path param: a dynamic id segment, or a value owner-side custody holds in a segment
- * ABOVE the collection the item id addresses. That last parent segment is the static collection name (bodies echo it,
+ * ABOVE the collection the item id addresses. Such a value is a scope when it reads as an issued identity, or when no
+ * answer to the prober (the probe aside) or to an anonymous caller held it: a prefix every caller is told, as an
+ * `apiVersion`, is none. That last parent segment is the static collection name (bodies echo it,
  * e.g. a JSON:API `type`), never a param, so it is never value-matched and a flat catalog keeps its E2 witness.
  */
 function isVictimScopedCollection(
@@ -301,7 +307,14 @@ function isVictimScopedCollection(
   if (segments.length === 0) return false
   try {
     const victim = victimSideValues(exchanges, probe)
-    return segments.some(s => victim.has(s))
+    const held = segments.filter(s => victim.has(s))
+    if (held.length === 0) return false
+    const told = new Set(
+      exchanges
+        .filter(e => e !== probe && !isOwnerSide(e, probe))
+        .flatMap(e => servedScalarsOf(e)),
+    )
+    return held.some(s => isWireIdentityValue(s) || !told.has(s))
   } catch (err) {
     // An unwalkable owner body is no proof the parent is the prober's own: fail closed (no witness).
     if (err instanceof NonAuthzLeafDepthExceededError) return true
@@ -340,6 +353,15 @@ function proberListingOf(
   const arm = postProbeArm('prober_listing', probe.actorPersona, 'control', request)
   return existing ? presentOrHeld(state, arm) : arm
 }
+
+/** The parent listing of `probeId` the host chose not to read, as its capsule seals it (none: no plane). */
+export const unfetchedListingPlaneOf = (
+  { choreography }: RoundState,
+  probeId: string,
+): KisUnfetchedListingPlane =>
+  choreography.unfetchedListings.has(probeId)
+    ? { unfetchedListing: { probe: probeId, reason: 'owner_scoped_path' } }
+    : {}
 
 /** A path segment the host may append verbatim (no separator, query, fragment or dot-segment). */
 export const isPathSafeSegment = (v: string): boolean => /^[^/?#\\\s]+$/.test(v) && !/^\.+$/.test(v)
@@ -453,6 +475,9 @@ export async function completeTenancyCausalArms(
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const replay = afterReadReplayOf(core, probe, plan)
   const refuters = tenancyRefutersOf(core, state, probe, plan)
+  if (refuters.some(([, d]) => d.kind === 'skipped.victim_scope'))
+    state.choreography.unfetchedListings.add(probe.exchangeId)
+  else state.choreography.unfetchedListings.delete(probe.exchangeId)
   const readbacks: readonly (readonly [PostProbeArmCode, ArmDecision<ReadbackArm>])[] = [
     ['after_read_replay', replay],
     ['after_read_reread', afterReadRereadOf(core, state, plan, replay)],
