@@ -219,7 +219,7 @@ class FrozenLab {
 
   async #readOriginal(signal: AbortSignal): Promise<AppAnswers> {
     const { origin, reads } = this.#at
-    const policy = { allowLocalLab: true, allowedOrigins: [origin] }
+    const policy = { allowLocalLab: true, allowedOrigins: [origin], labTargetOrigin: () => true }
     try {
       const found = await untilAborted(resolveAndValidateHost(origin, policy), signal)
       const addresses = found.addresses.map(({ address }) => address)

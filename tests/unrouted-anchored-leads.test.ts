@@ -29,7 +29,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { leadWitnessesOf } from './helpers/lead-witness.ts'
 
-const ORIGIN = 'https://app-a.example'
+const ORIGIN = 'https://app-a.localhost'
 const FILE = 'src/notes.ts'
 const ROUTE = 'POST /api/notes/:id'
 const LEAD = ['lead', '--at', `${FILE}:3`, '--oracle', 'cross_tenant_write', 'body is stored raw']

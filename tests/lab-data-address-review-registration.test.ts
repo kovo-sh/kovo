@@ -139,7 +139,7 @@ describe('who may register one', () => {
       ...{ requestId: randomUUID(), name: 'No lab', seeds: ['https://app-a.example.com'] },
       environment: 'public',
     })
-    const own = gatewayAt('https://app-a.example.com')
+    const own = gatewayAt('http://app-a-firestore:8080')
     await assert.rejects(register(id, own), /Only a local-lab project/)
     const before = addressesOf(id)
     const boot = await registerLabProject(
@@ -164,13 +164,13 @@ describe('who may register one', () => {
       `http://${hostname}`,
       `https://${hostname}:8080`,
       `http://x${hostname}:8080`,
-      GOOGLE,
     ])
       await assert.rejects(
         register(one.id(), gatewayAt(origin)),
         /not one of the project's own/,
         origin,
       )
+    await assert.rejects(register(one.id(), gatewayAt(GOOGLE)), /allowed local-lab HTTP/)
     assert.deepEqual(projectLabGateway(store(), one.id()), one.gateways.firestore)
     // Another spelling is the same address, and is kept as the one that requests are compared with.
     for (const origin of [own.toUpperCase().replace('HTTP', 'http'), `${own}/`]) {

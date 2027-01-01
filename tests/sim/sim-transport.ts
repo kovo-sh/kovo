@@ -1,7 +1,7 @@
 /**
  * In-process target for the real `RequestBroker`: a `BrokerOptions.transport` + `resolve` pair over the records twin
  * (`synth-records-twin.ts`), vulnerable or hardened. Only the network edge is replaced; no socket is opened, and the
- * origin, tokens and record ids are all functions of `(mode, seed)`. {@link createSimTarget} is a remote host;
+ * origin, tokens and record ids are all functions of `(mode, seed)`. {@link createSimTarget} is a lab container without forks;
  * {@link createLoopbackSimTarget} is a local lab whose forks answer on their own loopback ports.
  */
 import type {
@@ -33,8 +33,9 @@ export interface SimTarget extends SimEndpoint {
   readonly tokens: { readonly a: string; readonly b: string }
 }
 
-const HOST = 'records.kovo-sim.example'
-const ADDRESS: PublicAddress = { address: '93.184.216.34', family: 4 }
+/** A lab's container: one label, on the private address Docker gave it. */
+const HOST = 'records-kovo-sim'
+const ADDRESS: PublicAddress = { address: '172.18.0.5', family: 4 }
 
 /** A socket error as Node raises it. */
 export const netError = (code: string, detail: string): Error =>
@@ -100,11 +101,11 @@ export function createSimTarget(
 ): SimTarget {
   const tokens = tokensOf(seed)
   const app = createRecordsApp(mode, tokens, collections)
-  return { tokens, ...remoteEdge((url, address, options) => serve(app, url, address, options)) }
+  return { tokens, ...containerEdge((url, address, options) => serve(app, url, address, options)) }
 }
 
-/** The public host every remote target answers on; no other name resolves. */
-function remoteEdge(
+/** The one container every target without forks answers on; no other name resolves. */
+function containerEdge(
   answer: (url: URL, address: PublicAddress, options: TransportOptions) => RawResponse,
 ): SimEndpoint {
   const requests: string[] = []
@@ -138,7 +139,7 @@ export interface AppSimTarget extends SimEndpoint, Disposable {
   readonly personas: readonly SynthStaticTargetPersona[]
 }
 
-/** A fault app (`fault-apps/`) as a remote host on `disk`, its members signed in; the caller owns `disk`. */
+/** A fault app (`fault-apps/`) as a lab container on `disk`, its members signed in; the caller owns `disk`. */
 export async function createAppSimTarget(
   app: FaultApp,
   mode: TwinMode,
@@ -157,7 +158,7 @@ export async function createAppSimTarget(
   })
   machines.armed = true
   const running = opening.move()
-  const edge = remoteEdge((url, address, options) => {
+  const edge = containerEdge((url, address, options) => {
     const { status, headers, body } = answer({
       method: options.method ?? 'GET',
       path: new URL(requestTargetOf(url, options), url).pathname,

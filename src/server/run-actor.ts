@@ -25,7 +25,6 @@
  */
 import { and, eq } from 'drizzle-orm'
 import type { Grant, RequestBroker } from './boundary/transport/broker.ts'
-import { cleanupStagedEntities } from './discovery/detectors/deterministic-engine.ts'
 import { isTerminalStepStatus, type ChainStepTerminalStatus } from '../step-status.ts'
 import { classifyWorkerErrorToStepStatus } from './orchestration/assignments/exec-dispatch.ts'
 import { RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
@@ -387,47 +386,6 @@ export async function drainTimedOutRunActor(
     resourceErrors: [],
     durationMs: drain.durationMs,
   }
-}
-
-export async function teardownRunStaging(input: {
-  runId: string
-  storage: Store
-  broker: RequestBroker
-  stagingGrants: Map<string, Grant>
-  stagingTaggedMutations: Map<string, number>
-  stagingUntaggedSkipped: Map<string, number>
-  stagingCleaned: Map<string, number>
-  stagingCreatedEntities: Map<string, Set<string>>
-}): Promise<void> {
-  const { runId } = input
-  const grant = input.stagingGrants.get(runId)
-  if (!grant) return
-  input.stagingGrants.delete(runId)
-  try {
-    if ((input.stagingTaggedMutations.get(runId) ?? 0) > 0) {
-      const removed = await cleanupStagedEntities({
-        // Teardown is never inferred from discovered routes; no run config declares a hook yet.
-        teardownHooks: [],
-        runId,
-        broker: input.broker,
-        grant,
-        signal: AbortSignal.timeout(8_000),
-        log: (kind, message, data) => {
-          try { input.storage.event(runId, kind, message, data ?? {}) } catch { /* run may be gone */ }
-        },
-      })
-      if (removed > 0) input.stagingCleaned.set(runId, (input.stagingCleaned.get(runId) ?? 0) + removed)
-      input.storage.event(runId, 'staging.teardown', `Staging teardown cleaned ${removed} tagged entit${removed === 1 ? 'y' : 'ies'}.`, {
-        stagingTaggedMutations: input.stagingTaggedMutations.get(runId) ?? 0,
-        stagingUntaggedSkipped: input.stagingUntaggedSkipped.get(runId) ?? 0,
-        stagingCleaned: input.stagingCleaned.get(runId) ?? 0,
-      })
-    }
-  } catch { /* teardown is best-effort; never block shutdown */ }
-  input.stagingCreatedEntities.delete(runId)
-  input.stagingTaggedMutations.delete(runId)
-  input.stagingUntaggedSkipped.delete(runId)
-  input.stagingCleaned.delete(runId)
 }
 
 /**

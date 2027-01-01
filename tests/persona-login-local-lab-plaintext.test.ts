@@ -30,6 +30,7 @@ import {
   type ProxyConfig,
 } from './helpers/persona-loopback-login-lab.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 
 /** `http://127.0.0.1:<port>` → the lab service origin `http://app:<port>` (resolved by the injected lab DNS). */
 const labOrigin = (loopback: string) => `http://app:${new URL(loopback).port}`
@@ -49,9 +50,10 @@ function labProject(
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
     name: 'Lab plaintext login',
-    seeds: [origin],
+    seeds: ['http://app:3000'],
     environment: 'local-lab',
   })
+  storeLegacyLabScope(storage, projectId, origin)
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),
     projectId,

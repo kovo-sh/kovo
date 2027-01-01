@@ -30,6 +30,8 @@ export type EgressDenyCode =
   | 'dns_empty'
   | 'metadata_blocked'
   | 'private_ip_blocked'
+  /** A local lab's scan target (`EgressPolicy.labTargetOrigin`) leads to a public address. */
+  | 'public_ip_blocked'
   | 'loopback_blocked'
   /** A lab's name leads out of the lab, to this computer or anywhere else: its service is stopped. */
   | 'lab_not_running'
