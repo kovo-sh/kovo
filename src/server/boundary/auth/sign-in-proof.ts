@@ -132,10 +132,15 @@ export function refusalCode({ kind }: SignInProof): PersonaAuthErrorCode {
 /** The page asks to sign in again although the account gave its proof. */
 export function askedAgain(
   proof: SignInProof,
-  /** `otherwise`: what helps an account whose form Kovo cannot get past. */
-  at: { readonly account: string; readonly loginUrl: string; readonly otherwise: string },
+  /** `otherwise`: what helps an account whose form Kovo cannot get past. `atProvider`: the page that asks is a provider's own. */
+  at: {
+    readonly account: string
+    readonly loginUrl: string
+    readonly otherwise: string
+    readonly atProvider: boolean
+  },
 ): NoSessionError {
-  const { account, loginUrl, otherwise } = at
+  const { account, loginUrl, otherwise, atProvider } = at
   switch (proof.kind) {
     case 'mailed':
       return new NoSessionError(refusalCode(proof), refusedMailMessage(account, proof.secret))
@@ -143,8 +148,10 @@ export function askedAgain(
     case 'provider_page':
       return new NoSessionError(
         refusalCode(proof),
-        `The lab's sign-in provider signed the account in, but the app came back to its sign-in page ${loginUrl}: the app ` +
-          "refused the provider's answer (its log says why).",
+        atProvider
+          ? `The sign-in of ${account} on ${loginUrl} did not complete: the provider's own page still asks to sign in.`
+          : `The lab's sign-in provider signed the account in, but the app came back to its sign-in page ${loginUrl}: the app ` +
+              "refused the provider's answer (its log says why).",
       )
     case 'password':
     case 'one_time_code':

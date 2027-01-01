@@ -3,8 +3,8 @@
  * (`bindCsrfCarrier`) from the RAW outbound plane, before `scrubOutboundRequestPlane` redacts the injected header to
  * `[redacted]` and every jar token value to `[redacted:csrf:...]`. Names only, never a value:
  *   - `headerName`: the anti-forgery header the binder itself injected (a caller-supplied value never counts);
- *   - `mirroredCookie`: `N` only when that header's raw value equals the raw value of exactly one outgoing cookie, `N`,
- *     the token was read from a session-jar cookie (`sourceKind === 'cookie'`), `N` is no vault cookie, and every jar
+ *   - `mirroredCookie`: `N` only when that header's value equals the value of exactly one outgoing cookie, `N`, as sent or as
+ *     the binder's own decoder reads it (app script echoes a percent-encoded cookie decoded), the token was read from a session-jar cookie (`sourceKind === 'cookie'`), `N` is no vault cookie, and every jar
  *     entry named `N` is readable by app script (not `HttpOnly`);
  *   - `bodyFields`: the field names the binder attached to the body (its carrier field and same-`<form>` companions);
  *   - `literalPlaceholderCarriers`: carriers whose echoed custody placeholder stayed literal on the wire.
@@ -34,6 +34,8 @@ export interface CsrfWireStampInput {
   readonly injectedHeaderName: string | null
   /** The raw value the binder wrote into that header. */
   readonly headerValue: string
+  /** The decoder the binder read the cookie-carried token with. */
+  readonly decodeToken: (raw: string) => string
   readonly outgoingCookies: ReadonlyMap<string, string>
   readonly vaultCookies: ReadonlyMap<string, string>
   /** The binder's own form carrier field name (every other attached form field is a companion; `null` = none). */
@@ -69,7 +71,9 @@ function mirroredJarCookie(i: CsrfWireStampInput): string | null {
   const name = i.token.detectedName
   if (i.injectedHeaderName === null || i.token.sourceKind !== 'cookie' || name === undefined)
     return null
-  const equal = [...i.outgoingCookies].filter(([, raw]) => raw === i.headerValue)
+  const equal = [...i.outgoingCookies].filter(
+    ([, raw]) => raw === i.headerValue || i.decodeToken(raw) === i.headerValue,
+  )
   if (equal.length !== 1 || equal[0]![0] !== name || i.vaultCookies.has(name)) return null
   const entries = [...i.jar.cookies.values()].filter(c => c.cookie.name === name)
   return entries.length > 0 && entries.every(c => !c.cookie.httpOnly) ? name : null

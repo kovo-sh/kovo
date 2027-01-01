@@ -201,6 +201,26 @@ describe('TP: a grant only the window ties to the probe is shown, not dropped', 
     }
   })
 
+  test('of an overlapping attempt, only the grants not on the run record after the argued probe are attached', () => {
+    const early = grant({}, 'early', '/api/folders/32/shares')
+    const late = grant({}, 'late', '/api/folders/33/shares')
+    const overlapping = round([early, late], { probeId: 'p2' })
+    const listedUnder = (order: readonly string[]): readonly string[] => {
+      const at = (id: string): number => order.indexOf(id)
+      const recordedBefore: RunAuthority['recordedBefore'] = (a, b) =>
+        at(a.exchangeId) >= 0 && at(a.exchangeId) < at(b.exchangeId)
+      const authority = { ...NO_RUN_AUTHORITY, recordedBefore }
+      const { doc, probe } = argued([round([], { probeId: 'clean' }), overlapping], { authority })
+      assert.equal(probe, 'clean')
+      return listedIn(doc).toSorted()
+    }
+    const [first, second] = ['POST /api/folders/32/shares', 'POST /api/folders/33/shares']
+    assert.deepEqual(listedUnder(['early', 'clean', 'late', 'p2']), [first])
+    // TP twins: a grant recorded before the probe, or one the run cannot place, still reaches the reviewer.
+    assert.deepEqual(listedUnder(['early', 'late', 'clean', 'p2']), [first, second])
+    assert.deepEqual(listedUnder(['early', 'clean', 'p2']), [first, second])
+  })
+
   test('a grant on a fork the argued probe never ran on is not attached', () => {
     const onFork = round([grant({ stateUniverse: FORK_B })], { at: FORK_B })
     const { doc, probe } = argued([onFork, round([], { probeId: 'clean' })])
