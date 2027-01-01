@@ -4,7 +4,7 @@
  */
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { isScanTargetOrigin } from '../../domain/project-inputs.ts'
+import { scanTargetRefusal } from '../../domain/project-inputs.ts'
 import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { AssignmentNotFoundError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
@@ -141,18 +141,28 @@ export function requireRunSource(storage: Store, projectId: string): string {
   return source.dir
 }
 
+function requireScanTargets(origins: Iterable<string>): void {
+  const refusal = scanTargetRefusal(origins)
+  if (refusal !== null) throw new RunIntakeRefusedError('target_not_local_lab', refusal)
+}
+
+/** What a project needs before a run of it is created, so a refused one leaves no run behind: lab seeds and source. */
+export function requireProjectIntake(storage: Store, projectId: string): void {
+  requireScanTargets(storage.project(projectId).seeds)
+  requireRunSource(storage, projectId)
+}
+
+/** What a run needs before it sends any request at all: approved targets that are all on this computer or in its labs. */
+export function requireRunTargets(run: Run): void {
+  requireScanTargets(approvedOriginsSet(run))
+}
+
 /**
- * What every run needs before it sends a request: targets that are all on this computer or in its labs, and readable
- * source. Asked at the wake that starts the run, before any sign-in, and again before Phase 0.
+ * What a scan needs before it sends a request: {@link requireRunTargets}, and readable source. Asked at the wake that starts
+ * the run, before any sign-in, and again before Phase 0.
  */
 export function requireRunIntake(storage: Store, run: Run): void {
-  const outside = [...approvedOriginsSet(run)].filter(origin => !isScanTargetOrigin(origin))
-  if (outside.length > 0)
-    throw new RunIntakeRefusedError(
-      'target_not_local_lab',
-      `Not started: Kovo scans only an app on this computer or in a local lab, not ${outside.join(', ')}. ` +
-        'Start the app with `kovo lab boot` and scan that address.',
-    )
+  requireRunTargets(run)
   requireRunSource(storage, run.projectId)
 }
 

@@ -44,10 +44,10 @@ import { Store } from '../src/server/store.ts'
 import { licensePublicKeys, mintLicense } from './helpers/license-keys.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
 
-// `.test` has no public apex, so starting a run looks up no subdomains.
-const ORIGIN = 'https://app-a.test'
+const ORIGIN = 'http://app-a.localhost:3000'
 const SECRET_PATH = '/services/T000/B000/hush-hush-token'
 const TEST_POLICY = { allowLoopback: true }
 const PROD_POLICY = { allowLoopback: false }
@@ -68,7 +68,7 @@ const newProjectId = (store: Store, name = 'app-a'): string =>
   store.createProject({
     requestId: randomUUID(),
     name,
-    environment: 'public',
+    environment: 'local-lab',
     seeds: [ORIGIN],
   }).id
 
@@ -613,10 +613,11 @@ describe('schedule RPC on the real runtime', () => {
     db.addProjectAsset({
       requestId: randomUUID(),
       projectId,
-      origin: 'https://cdn.example.net',
+      origin: 'http://cdn.localhost:3000',
       source: 'Manual entry',
       thirdParty: true,
     })
+    mountSourceRepo(db.directory, projectId)
     const earlier = db.createRun(
       newRun.parse({
         requestId: randomUUID(),

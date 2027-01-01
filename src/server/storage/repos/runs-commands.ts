@@ -10,6 +10,7 @@ import {
   workerHistory,
   type RunCommand,
 } from '../../../domain.ts'
+import { scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
@@ -284,6 +285,9 @@ export function retestFindingCommand(
       'Cannot retest because one or more origins in this replay spec are no longer in approved scope.',
     )
   }
+  // The retest asks only approved origins; any other origin of the spec is a sign-in or page-part host it passed through.
+  const refusal = scanTargetRefusal(approvedOrigins)
+  if (refusal !== null) throw new Error(refusal)
   const asset = run.candidates.find(c => c.id === row.assetId)
   // kovo-cap: render:worker title preview
   const worker = host.makeWorker(

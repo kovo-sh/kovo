@@ -3,12 +3,13 @@
  * reconciles tracked runs, dispatches pending retests and drives every runnable run into its current phase.
  */
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
+import { scanTargetRefusal } from '../../domain/project-inputs.ts'
 import { WAKE_STEP_FAILED_EVENT_KIND } from '../../shared/run-events.ts'
 import { redact } from '../redact.ts'
 import { deriveRunActorState, type TerminalRunActorState } from '../run-actor.ts'
 import type { RunAbortError } from '../run-context.ts'
 import { settleOrReport } from '../run-disposers.ts'
-import type { Run } from '../store.ts'
+import type { Assignment, Run } from '../store.ts'
 import { RunNotFoundError } from '../core/ports/oob-drain.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
 import type { ExecutionContext } from './execution-contract.ts'
@@ -22,9 +23,11 @@ import {
   trackMaintenance,
 } from './execution-run-lifecycle.ts'
 import {
+  approvedOriginsSet,
   authorize,
   currentCoordinator,
   requireRunIntake,
+  requireRunTargets,
   RunIntakeRefusedError,
 } from './execution-grants.ts'
 import {
@@ -282,10 +285,28 @@ function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
   const retests = ctx.storage
     .workerList(run.id)
     .filter(w => w.phase === 'retest' && w.status === 'queued')
+  // A retest asks only approved origins, and needs no source. Its run has ended: a refusal fails the retest alone.
+  const refusal = scanTargetRefusal(approvedOriginsSet(run))
   for (const worker of retests) {
     if (ctx.active.has(worker.id)) continue
-    startRetestWorker(ctx, run, worker)
+    if (refusal === null) startRetestWorker(ctx, run, worker)
+    else refuseRetest(ctx, run, worker, refusal)
   }
+}
+
+function refuseRetest(
+  ctx: ExecutionContext,
+  run: Run,
+  worker: Assignment,
+  refusal: string,
+): void {
+  ctx.storage.transaction(() => {
+    ctx.storage.updateWorker(worker.id, { status: 'failed', outcome: refusal })
+    ctx.storage.event(run.id, 'retest.failed', `Verify Fix retest failed: ${refusal}`, {
+      assignmentId: worker.id,
+      code: 'target_not_local_lab',
+    })
+  })
 }
 
 /**
@@ -368,9 +389,8 @@ function driveRunnableRun(
     }
   }
 
-  // Before the sign-in below sends a request. A live session keeps the source it opened with.
-  if (phaseRequiresLlmProfiles(run) && !ctx.threatModeling.has(run.id) && !admitRunIntake(ctx, run))
-    return
+  // Before the sign-in below or a verification sends a request. A live session keeps the source it opened with.
+  if (!ctx.threatModeling.has(run.id) && !admitRunIntake(ctx, run)) return
 
   const actor = ctx.ensureRunActor(run)
   const desiredState = deriveRunActorState(run)
@@ -433,10 +453,11 @@ function loadWakeProfiles(ctx: ExecutionContext): WakeProfileLoad {
   }
 }
 
-/** Whether the run may start; one that may not is failed with the refusal. Any other fault is the wake step's to report. */
+/** Whether the run may start or go on; one that may not is failed with the refusal. Any other fault is the wake step's to report. */
 function admitRunIntake(ctx: ExecutionContext, run: Run): boolean {
   try {
-    requireRunIntake(ctx.storage, run)
+    if (phaseRequiresLlmProfiles(run)) requireRunIntake(ctx.storage, run)
+    else requireRunTargets(run) // a verification replays requests and reads no source
     return true
   } catch (error) {
     if (!(error instanceof RunIntakeRefusedError)) throw error

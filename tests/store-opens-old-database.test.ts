@@ -24,7 +24,7 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { placeRun } from './helpers/place-run.ts'
 
-const ORIGIN = 'https://app.old-store.example'
+const ORIGIN = 'https://app.old-store.localhost'
 const NOW = 1_700_000_000_000
 
 /**
@@ -367,7 +367,7 @@ function approvedRun(t: TestContext) {
   t.after(() => storage.close())
   const requestId = () => ({ requestId: randomUUID() })
   const { id: projectId } = storage.createProject({
-    ...{ ...requestId(), name: 'Old', seeds: [ORIGIN], environment: 'public' },
+    ...{ ...requestId(), name: 'Old', seeds: [ORIGIN], environment: 'local-lab' },
   })
   const { id: runId } = storage.createRun({
     ...{ ...requestId(), projectId, goal: 'g', sourceMode: 'public', capabilityTier: 2 },
@@ -416,7 +416,7 @@ test('a run an older Kovo left waiting for a replay finishes: the replay is reti
   let sent = 0
   const execution = new Execution(storage, {
     broker: new SealedRunBroker({
-      resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
       transport: async () => {
         sent += 1
         throw new Error('a retired replay sends nothing')
