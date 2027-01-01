@@ -983,7 +983,12 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       masks: after,
     })
   }
-  if ([low, ...after].some(m => sharesSealedLineage(m.wireAuthCustody, mintEx.wireAuthCustody))) {
+  // recall-8e7f587989: only the masks that bracket `low` speak for it here. An earlier replay of its persona with one more
+  // cookie binds nothing and earns no credit, so a value it shares with the mint says nothing about `low`'s own session.
+  const lineageMasks = after.filter(m => bindMask(view, priv, low, m).bound)
+  const aliasesMint = (m: FactExchange) =>
+    sharesSealedLineage(m.wireAuthCustody, mintEx.wireAuthCustody)
+  if ([low, ...lineageMasks].some(aliasesMint)) {
     return reject('canary_owned_by_low', 'canary minted by p_low (persona alias)', {
       ...ctx,
       masks: after,
