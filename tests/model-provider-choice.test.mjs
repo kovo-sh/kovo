@@ -1312,7 +1312,7 @@ test('the region the user asks for cannot be compared while the server does not 
     assert.equal(out.envelope.status, 'error', out.stdout)
     assert.equal(
       out.envelope.remediation[0].command,
-      'kovo setup --json --model-region us',
+      'kovo setup --model-region us --json',
       out.stdout,
     )
   }

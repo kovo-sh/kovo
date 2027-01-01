@@ -270,7 +270,7 @@ export async function wantsOtherKey(ctx, home, state, flags, deps, notKnown) {
     if (saved === null)
       throw new CliError('Kovo cannot check in which region its AI model runs: its server does not list the models now.', {
         remediation: [
-          { code: 'try_again', message: 'Try again', command: kovoCommand(['setup', '--json', '--model-region', String(flags['model-region'])]) },
+          { code: 'try_again', message: 'Try again', command: kovoCommand(['setup', '--model-region', String(flags['model-region'])]) },
         ],
       })
     const used = modelAt(saved, wantedPlace(state), state)
