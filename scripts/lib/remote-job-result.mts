@@ -103,6 +103,8 @@ interface JobResult extends BundleOnNode {
 
 export const RUN_ID_RE = /^[A-Za-z0-9._-]+$/
 export const SHA_RE = /^[0-9a-f]{40}$/
+/** The branches a job works on. The node writes the note, so it must not be able to move any other branch here. */
+const JOB_BRANCH_RE = /^(?:agents|kovo-remote)\//
 
 function ownerOf(text: string): Found['owner'] {
   const rec = parseOwnerRecord(text)
@@ -117,6 +119,7 @@ function readResult(remoteTmp: string, text: string): JobResult {
   if (typeof runId !== 'string' || !RUN_ID_RE.test(runId)) throw new Error('no run id')
   if (typeof sha !== 'string' || !SHA_RE.test(sha)) throw new Error('no commit')
   if (typeof repoDir !== 'string') throw new Error('no repository')
+  if (!JOB_BRANCH_RE.test(String(branch))) throw new Error(`not the branch of a job: ${branch}`)
   return {
     runId,
     remoteTmp,

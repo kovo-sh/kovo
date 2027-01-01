@@ -225,6 +225,7 @@ const LEFT_ALONE: Record<string, (dir: string) => void> = {
   'it names no dispatcher': edit(({ pid: _, owner: __, ...n }) => n),
   'its dispatcher has no identity': edit(n => ({ ...n, owner: null })),
   'it belongs to another checkout': edit(n => ({ ...n, repoDir: '/elsewhere' })),
+  'its note names a branch no job works on': edit(n => ({ ...n, branch: 'main' })),
   'its note is torn': dir => writeFileSync(join(dir, 'out.json'), '{"pid":1,"own'),
   'its note is empty': dir => writeFileSync(join(dir, 'out.json'), ''),
   'nothing says whose it is': dir => rmSync(join(dir, 'out.json')),
@@ -235,11 +236,13 @@ describe('a result that is not ours to take', { concurrency: 4 }, () => {
     it(`${why}: it stays as it is`, async t => {
       const s = sandbox(t)
       const dir = await s.strand()
+      const main = git(s.local, 'rev-parse', 'main')
       change(dir)
       const next = await s.run('true')
       assert.equal(next.status, 0, next.stderr)
       assert.deepEqual(s.bundles(), [join(dir, 'out.bundle')])
       assert.equal(s.hasBranch(), false)
+      assert.equal(git(s.local, 'rev-parse', 'main'), main)
       // One line says why, except where nothing of ours is involved.
       const silent = why === 'it belongs to another checkout' || why === 'nothing says whose it is'
       assert.equal(/REMOTE_RESULT_LEFT \S+ \(its? /.test(next.stderr), !silent, next.stderr)
