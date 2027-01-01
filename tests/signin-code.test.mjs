@@ -2,10 +2,11 @@
 // a code, which comes back through the chat or a prompt. The setup harness with a temp home, the real listener code in this process, and a
 // stand-in for OpenRouter that keeps its documented rules.
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import test from 'node:test'
+import { JOB_SCHEMA, publishJob } from '../packages/cli/src/background-job.mjs'
 import { readHiddenLine } from '../packages/cli/src/openrouter-auth.mjs'
 import {
   giveSignInCode,
@@ -14,6 +15,7 @@ import {
   signInStatePath,
 } from '../packages/cli/src/openrouter-signin.mjs'
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
+import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { looksLikeKey } from '../packages/cli/src/signin-code.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { withCodeSignIn } from './helpers/code-sign-in.mjs'
@@ -93,6 +95,7 @@ test('a code that is wrong, too old, used or from an earlier link is refused, an
     )
     assert.notEqual(out.data.signInUrl, before)
     assert.ok(out.data.message.includes(out.data.signInUrl))
+    assert.match(out.data.message, /This is a fresh link: the earlier one has ended\./)
     assert.equal(h.openRouter.seen.exchanges.at(-1), 403)
     return out.data.signInUrl
   }
@@ -162,6 +165,79 @@ test('after the key step was skipped a code brings the key all the same', async 
   const done = await h.agent('--signin-code', code)
   assert.equal(done.data.complete, true, done.stdout)
   assert.deepEqual([h.saved, done.data.skipped], [[KEY], []])
+})
+
+/** The link is there and the agent is not told to wait, because the user answers in the chat. */
+function assertNamesLink(out, link, first = 'kovo setup --json --signin-code <code>') {
+  assert.equal(out.data.signInUrl, link, out.stdout)
+  assert.equal(out.data.message.split(link).length, 2, out.data.message)
+  assert.match(out.data.message, /The page then shows a code/)
+  assert.doesNotMatch(out.data.message, /do not end your turn|kovo wait/)
+  const commands = out.envelope.remediation.map(({ command }) => command)
+  assert.ok(!commands.includes('kovo wait --json'))
+  assert.equal(commands[0], first)
+  assert.equal(commands.filter(command => command.includes('--signin-code')).length, 1)
+}
+
+test('while a code is awaited `kovo status` has the link and sends nobody to a wait, whatever else goes on', async t => {
+  const h = agentOverSsh(t)
+  const status = () => h.cli(['status', '--json', '--full'], { env: SSH })
+  const link = (await h.agent('--app-current')).data.signInUrl
+  assertNamesLink(await status(), link)
+
+  // Kovo works: a job of an earlier call, and then another setup.
+  const state = loadSetupState(h.home, 0)
+  const open = { status: 'pending' }
+  saveSetupState(h.home, { ...state, steps: { ...state.steps, start: open, model_key: open } })
+  const start = {
+    ...{ schema: JOB_SCHEMA, pid: process.pid, identity: null, startedAt: Date.now() },
+    task: { kind: 'start' },
+  }
+  const progress = { label: 'starting the Kovo server', step: 3, total: 3 }
+  publishJob(h.home, 'start', { ...start, kind: 'running', progress })
+  const atWork = await status()
+  assertNamesLink(atWork, link)
+  assert.match(atWork.data.message, /starting the Kovo server/)
+  assert.deepEqual(
+    [atWork.data.next.kind, atWork.data.next.step, atWork.data.next.command],
+    ['needs_human', 'model_key', 'kovo setup --json'],
+  )
+  const lock = acquireSetupLock(h.home, Date.now(), process.ppid)
+  assertNamesLink(await status(), link)
+  lock.release()
+
+  // Nothing works, and setup has to be called first.
+  rmSync(join(runDir(h.home), 'start.json'))
+  const idle = await status()
+  assertNamesLink(idle, link, 'kovo setup --json')
+  assert.match(idle.data.message, /^Next setup step: start\. /)
+  assert.equal(idle.data.next.command, 'kovo setup --json')
+
+  // The key step has passed without a key.
+  const later = agentOverSsh(t)
+  await later.agent('--app-current', '--skip-model-key')
+  const other = (await later.agent('--model-key')).data.signInUrl
+  const done = await later.cli(['status', '--json', '--full'], { env: SSH })
+  assertNamesLink(done, other)
+  assert.match(done.data.message, /^Kovo setup is complete\. /)
+})
+
+test('`kovo wait` with such a link says in a terminal which code it waits for', async t => {
+  const h = agentOverSsh(t)
+  const code = h.openRouter.approve((await h.agent('--app-current')).data.signInUrl)
+  const { pid } = readSignInState(h.home)
+  const sleep = async () => {
+    if (existsSync(join(runDir(h.home), 'openrouter-signin-code'))) return
+    if (readSignInState(h.home).kind === 'waiting') giveSignInCode(h.home, pid, code)
+    await new Promise(done => setTimeout(done, 2))
+  }
+  const out = await h.cli(['wait'], { env: SSH, sleep })
+  assert.equal(
+    out.stderr,
+    'Kovo waits for the code of your OpenRouter sign-in: paste it into the chat with your agent, or run ' +
+      '`kovo setup --signin-code <code>`. Ctrl+C ends only this wait.\n',
+  )
+  assert.match(out.stdout, /^Your OpenRouter key was received/)
 })
 
 test('a code comes through while another setup is at work, and two with the same code use it once', async t => {
