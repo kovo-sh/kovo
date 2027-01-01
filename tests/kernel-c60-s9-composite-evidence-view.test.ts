@@ -27,6 +27,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
+import { compactJws } from './helpers/compact-jws.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -533,11 +534,12 @@ const DC_ORIGIN = 'https://api.c60s9-dc.example.test'
 const SALT_CAP = 'cap:hop_1:signing_salt'
 const JWT_CAP = 'cap:hop_2:derived_jwt'
 const ROUTE = '/api/settlement/execute'
+const DERIVED_JWS = compactJws({ sub: 'service', scope: 'settlement' })
 const ATTESTATION = {
   derivedFromCapabilityId: SALT_CAP,
   derivedCapabilityId: JWT_CAP,
   alg: 'HS256',
-  artifactDigest: sha256Hex('{"sub":"service","scope":"settlement"}'),
+  artifactDigest: sha256Hex(DERIVED_JWS),
   timestampMs: 1200,
 }
 /** `ctrlAt`: host position of the terminal-hop control (1400 = after the mint, 950 = before it). */
@@ -598,6 +600,7 @@ function derivedCrypto(
         method: 'POST',
         status: 200,
         pathAndQuery: ROUTE,
+        requestHeaders: { 'x-service-token': DERIVED_JWS },
         json: { settlementId: 'stl-1', amountCents: 25000, status: 'settled' },
       },
       {

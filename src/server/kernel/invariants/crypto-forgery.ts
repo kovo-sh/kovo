@@ -60,7 +60,10 @@ import {
 } from '../support/typed-outcome.ts'
 import { actorOfEntry } from '../support/hydrate-1.ts'
 import { observedOrAbsent, persistedDeltaOf } from '../support/typed-baseline.ts'
-import { SHA256_RE } from '../../core/receipts/host-record-hmac.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
+import { jwsIn, requestSlotJws } from '../support/jwt-wire-carrier.ts'
+import { sha256Hex } from '../support/host-record-signature.ts'
 export {
   sha256Hex,
   signHostRecord,
@@ -135,8 +138,8 @@ export const receiptTerminalExchange = (
         .map(id => byId.get(id)!)
         .find(e => e.step.arm === 'probe' && isProtocolSucceedingEntry(e))
 /**
- * `derived_crypto_binding` destination. Into the terminal hop the edge waives the clean-denied-control requirement, so
- * it binds only the context's terminal exchange; when none resolves there is no target (fail closed).
+ * `derived_crypto_binding` destination. Into the terminal hop the edge stands for the forged credential's own use, so it
+ * binds only the context's terminal exchange; when none resolves there is no target (fail closed).
  */
 export function derivedCryptoEdgeTargets(
   receipt: Pick<CompositeProofReceipt, 'terminalImpact'>,
@@ -150,8 +153,58 @@ export function derivedCryptoEdgeTargets(
 }
 
 /**
+ * Every value one header line carries: the line, each `;` / `,` part (a cookie pair, a `t=..,v1=..` signature), and what
+ * follows that part's auth scheme or `name=` (quotes dropped).
+ */
+const headerArtifacts = (line: string): readonly string[] => [
+  line,
+  ...line
+    .split(';')
+    .flatMap(part => part.split(','))
+    .map(part => part.trim())
+    .flatMap(part => [
+      part,
+      part.slice(part.indexOf(' ') + 1),
+      part.slice(part.indexOf('=') + 1).replaceAll('"', ''),
+    ]),
+]
+
+/**
+ * SHA-256 of every artifact the recorded request put on the wire: each header value, path segment, query value and body
+ * leaf, plus each compact JWS inside one. The declared `alg` never picks the carrier: a signed cookie, an opaque bearer
+ * and a signed URL carry HMAC artifacts, and `EdDSA` signs a JWS too.
+ */
+function sentArtifactDigests(entry: HostTranscriptEntry): ReadonlySet<string> {
+  const headers = entry.step.requestHeaders ?? {}
+  const pathAndQuery = entry.step.pathAndQuery ?? ''
+  const body = stepRequestBody(entry)
+  const contentType = headerCI(headers, 'content-type')
+  const lines = Object.values(headers)
+  const slots = requestSlotJws({
+    pathAndQuery,
+    mediaType: contentType.split(';', 1)[0]!.trim().toLowerCase(),
+    body,
+  })
+  const [path = '', ...rest] = pathAndQuery.split('?')
+  const query = decodeUrlencodedPlane(rest.join('?'), 'form')
+  return new Set(
+    [
+      ...lines.flatMap(headerArtifacts),
+      ...lines.flatMap(jwsIn),
+      ...path.split('/'),
+      ...(query.kind === 'pairs' ? query.pairs : query.segmentPairs).map(([, v]) => v),
+      ...extractWireLeafSet({ body, contentType }).leaves.map(l => l.value),
+      ...slots.map(j => j.token),
+    ]
+      .filter(v => v !== '')
+      .map(sha256Hex),
+  )
+}
+
+/**
  * Layer-1 `derived_crypto_binding` witness: some `toEntries` exchange carries a host attestation deriving its artifact
- * from `edge.sourceCapabilityId` (matching `derivedCapabilityId` / `alg` when declared, sha256 artifact digest), and a
+ * from `edge.sourceCapabilityId` (matching `derivedCapabilityId` / `alg` when declared; `artifactDigest` is the exact
+ * SHA-256 of an artifact that exchange sent, so attesting a token that never reached the wire binds nothing), and a
  * source emission precedes the derivation which precedes the request. QA-14E6205D7: in host order
  * (`HO.instantBetweenSpans`): the source span completed before the derivation instant, which is no later than the
  * request was sent; a derivation inside a straddling request span fails closed.
@@ -176,8 +229,8 @@ export function verifyDerivedCryptoBindingWitness(
       if (att.derivedFromCapabilityId !== edge.sourceCapabilityId) continue
       if (edge.derivedCapabilityId && att.derivedCapabilityId !== edge.derivedCapabilityId) continue
       if (edge.alg && att.alg.toLowerCase() !== edge.alg.toLowerCase()) continue
-      if (!SHA256_RE.test(att.artifactDigest.toLowerCase()) || !isFiniteTs(att.timestampMs))
-        continue
+      if (!isFiniteTs(att.timestampMs)) continue
+      if (!sentArtifactDigests(entry).has(att.artifactDigest.toLowerCase())) continue
       const src = sources.find(o =>
         HO.instantBetweenSpans(
           { span: o.span ?? 'unstamped', timestampMs: o.timestampMs },
