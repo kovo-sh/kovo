@@ -23,14 +23,15 @@ import { labEngine } from './lab-engine.mjs'
 import { keepHeldInUpdate, labsHeldInUpdate } from './lab-folders.mjs'
 import { giveLabsBack } from './lab-stop.mjs'
 import { labsInTheWay, leaveSandbox, whyNotNow } from './sandbox-folders.mjs'
-import { refusalBefore } from './server-refusal.mjs'
+import { databaseWork, refusalBefore, stopFailedServer } from './server-refusal.mjs'
+import { ownDockerOff } from './sandbox-stop.mjs'
 import { ask, confirm } from './setup-host.mjs'
 import { withJsonFlag } from './setup-state.mjs'
 import { compose, dockerFailure, requireStack, resolveStackConfig, stackRuntime } from './stack-engine.mjs'
 import { SERVICES, renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
 import { inTerminal } from './terminal-jobs.mjs'
 import { kovoCommand, printedCommand } from './user-command.mjs'
-import { capital, CliError, readState } from './util.mjs'
+import { assertNever, capital, CliError, isQuestion, readState } from './util.mjs'
 
 /** The server's name in the Compose file; Compose knows its image. */
 const [SERVER] = SERVICES
@@ -103,6 +104,41 @@ export function refusedStart(home, command) {
     ? 'Kovo is not running: its server did not start.'
     : 'An update of Kovo is not finished: its new server did not start.'
   return `${what} ${refusal} Once this is solved, \`${command}\` goes on.`
+}
+
+/**
+ * What there is to say of an update whose server is not healthy, for `kovo status`: why it did not start, that it is still at work on
+ * the database, or that it is stopped. Null when no update is under way, or nobody can say. It starts no Docker.
+ * @param {object} ctx @param {string} home @param {string} command what goes on with it @returns {Promise<string | null>}
+ */
+export async function unfinishedStart(ctx, home, command) {
+  const refused = refusedStart(home, command)
+  if (refused !== null || formerServers(home).from === null) return refused
+  const what = 'An update of Kovo is not finished:'
+  const work = await workSeen(ctx, home)
+  switch (work.kind) {
+    case 'at_work':
+      return `${what} its new server is still at work on Kovo's database, and ${work.how}. \`${command}\` goes on waiting for it.`
+    case 'stopped':
+      return `${what} its new server is stopped, so nothing changes Kovo's database now. \`${command}\` starts it again.`
+    case 'not_at_work':
+      return `${what} its new server is not healthy. \`${command}\` goes on with it.`
+    case 'unknown':
+      return null
+    default:
+      return assertNever(work, 'work on the database')
+  }
+}
+
+/** {@link databaseWork} for a command that only looks. @returns {ReturnType<typeof databaseWork>} */
+async function workSeen(ctx, home) {
+  try {
+    if (await ownDockerOff(ctx, home)) return { kind: 'unknown' }
+    return await databaseWork(ctx, resolveStackConfig(ctx, home))
+  } catch (error) {
+    if (!(error instanceof CliError) || isQuestion(error)) throw error
+    return { kind: 'unknown' }
+  }
 }
 
 /** A start that fails later is no failed update. @param {string} home */
@@ -178,19 +214,35 @@ function installEarlier(ctx, config, flags, pin) {
 }
 
 /**
- * The error of a server that did not become healthy. After an update it says what gets the user back.
+ * The error of a server that did not become healthy. After an update it says what gets the user back, and only once the server is
+ * stopped: what the database is like then, it stays. One that is still changing the database stays on, and no way back is named.
  * @param {object} ctx @param {ReturnType<typeof resolveStackConfig>} config @param {{ dir?: string, json?: boolean }} flags
- * @param {string} failure a clause without its period @param {string} hint @returns {Promise<CliError>}
+ * @param {string} failure a clause without its period @param {string} inspect where to look for the cause @returns {Promise<CliError>}
  */
-export async function unhealthyError(ctx, config, flags, failure, hint) {
+export async function unhealthyError(ctx, config, flags, failure, inspect) {
+  const work = await databaseWork(ctx, config)
+  if (work.kind === 'at_work') {
+    const text = `The update of Kovo takes longer: its new server is still at work on Kovo's database, and ${work.how}.`
+    return new CliError(`${text} Nothing has failed, and Kovo did not stop it.`, { hint: 'Run the same command again: it goes on waiting.' })
+  }
   // Before the labs are looked at, so that the answer names none that is as it was.
   await giveLabsBack(labEngine(ctx, config.home, config), config.home)
   const { from } = formerServers(config.home)
-  if (from === null) return new CliError(`${failure}.`, { hint })
-  const look = await onDatabase(ctx, config, 'look')
+  if (from === null) return new CliError(`${failure}.`, { hint: inspect })
   const back = backCommand(ctx, flags)
   const next = (/** @type {string} */ message, /** @type {string} */ command) =>
     ({ code: 'next_step', message, command: flags.json ? withJsonFlag(command) : command })
+  // Who cannot read its log cannot know that it is not in the middle of a long change.
+  const stop = work.kind === 'unknown'
+    ? { kind: 'failed', reason: 'Docker did not say whether it is at work on the database' }
+    : await stopFailedServer(ctx, config)
+  if (stop.kind === 'failed') {
+    const text = `The new server was not stopped (${stop.reason}), so it may still change Kovo's database. To go back, run \`${back}\`, ` +
+      'which stops it first.'
+    return new CliError(`${failure}. ${text}`, { hint: inspect, remediation: [next('Take the update back', back)] })
+  }
+  const hint = `Kovo stopped the new server, so that it changes nothing any more; the same command starts it again. ${inspect}`
+  const look = await onDatabase(ctx, config, 'look')
   if (look.kind !== 'database') {
     const text = `To go back, install the version you had before; if that one cannot open the database, run \`${back}\` first.`
     return new CliError(`${failure}. ${text}`, { hint })
@@ -256,13 +308,23 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
       remediation: [{ code: 'next_step', message: 'Go back once more', command: flags.json ? withJsonFlag(again) : again }],
     })
   }
+  const stopping = { verb: 'go back', doing: 'going back', does: 'Going back stops Kovo', say }
   if (copy === null && !(mayBeLeft && (opens || labs.due))) {
+    // A new server that is not healthy may still change the database: what is said here has to be true afterwards too.
+    const isOpen = look.kind === 'database' && formerServers(home).from !== null &&
+      !(await checkHealth(ctx, { url: config.url, origin: config.origin })).ok
+    if (isOpen) {
+      await refuseWhileScanning(ctx, config, flags, stopping)
+      say('[kovo] Stopping the Kovo server ...')
+      await stopServer(ctx, config)
+      if (await isChangedSince(ctx, config, look.form)) return cmdBack(ctx, flags, emit, overrides)
+    }
     const { text, fixes } = look.kind === 'none' ? { text: '', fixes: [] } : installEarlier(ctx, config, flags, serverAt(config, look.form))
     const earlier = fixes.length === 0 ? '' : ` The version before can open the database as it is. ${text}`
-    const none = `There is no copy of an older database to go back to, so Kovo changed nothing.${earlier}`
+    const none = `There is no copy of an older database to go back to, so Kovo ${isOpen ? 'only stopped its server' : 'changed nothing'}.${earlier}`
     throw new CliError([none, ...labs.stay.map(lab => heldText(ctx, lab, again))].join(' '))
   }
-  await refuseWhileScanning(ctx, config, flags, { verb: 'go back', doing: 'going back', does: 'Going back stops Kovo', say })
+  await refuseWhileScanning(ctx, config, flags, stopping)
   if (opens) {
     const busy = await whyNotNow(ctx, config, async () => ({ kind: 'none' }))
     if (busy !== null) {
@@ -275,6 +337,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
   if (copy === null) {
     say('[kovo] Stopping the Kovo server ...')
     await stopServer(ctx, config)
+    if (await isChangedSince(ctx, config, look.form)) return cmdBack(ctx, flags, emit, overrides)
     noServerNow(home)
     return leaveToEarlier(ctx, config, flags, emit, { form: look.form, kept: null, opens, files })
   }
@@ -383,6 +446,13 @@ async function removeCommand(ctx, config, kept) {
   const words = ['exec', `${config.project}-${SERVER}-1`, 'rm', `${DATA}/${kept}`]
   const [program, ...args] = runtime.dockerArgv([...(isNamed ? [] : ['--host', host]), ...words])
   return printedCommand(program, args, ctx)
+}
+
+/** With the server stopped: did it change the database after the look that found it in this form? @param {number} form */
+async function isChangedSince(ctx, config, form) {
+  const now = await onDatabase(ctx, config, 'look')
+  if (now.kind === 'failed') throw new CliError(now.reason)
+  return now.kind === 'database' && now.form !== form
 }
 
 async function stopServer(ctx, config) {

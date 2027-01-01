@@ -32,7 +32,7 @@ import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
 import { serverStatus, unfinishedUpdate } from './server-pin.mjs'
-import { refusedStart } from './stack-back.mjs'
+import { unfinishedStart } from './stack-back.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
@@ -186,7 +186,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
       // Not a crash that a stopped machine could have caused either: the user stopped Kovo.
       const why = off
         ? { message: `${offText(ctx)} That is no fault: run setup to start it again.`, job: {} }
-        : downBecause('start', refusedStart(home, command) ??
+        : downBecause('start', (await unfinishedStart(ctx, home, command)) ??
           'Kovo is not running (for example after a restart). Run setup to start it again.')
       return emit(
         'ok',

@@ -78,6 +78,10 @@ function withDatabase(pc, form) {
       Object.assign(data, { form: 7, copy: null })
       return ok('{"kind":"back","form":7,"kept":"kovo.sqlite.newer-form-8.at"}\n')
     }
+    // A server that ends again and again, without a word about its database.
+    if (args.includes('{{json .State}}'))
+      return ok('{"Running":true,"Restarting":true,"StartedAt":"2026-12-31T00:00:00Z"}\n')
+    if (args.includes('stop') && args.at(-1) === 'kovo-kovo-1') return ok('')
     return runner(cmd, args, options)
   }
   // The restore of a lab is no process of its own here.

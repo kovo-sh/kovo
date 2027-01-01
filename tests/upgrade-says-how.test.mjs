@@ -56,6 +56,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
   const load = name => import(pathToFileURL(join(cli, 'src', name)).href)
   const { cmdUpgrade } = await load('stack-upgrade.mjs')
   const { materializeStack, startStack, writeState } = await load('stack.mjs')
+  const { unfinishedStart } = await load('stack-back.mjs')
   const { createContext, readState, CliError } = await load('util.mjs')
   const home = join(homedir, 'stack')
   materializeStack(home)
@@ -79,19 +80,36 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
     /** The container's starts, each with its log, as Docker keeps them. */
     log: [],
     asked: [],
+    /** Does the server's container run? One that is off changes nothing any more. */
+    on: false,
+    stopFails: false,
+    /** For each look at the database: did the server's container run then? */
+    looks: [],
+    /** What the server does when the command stops it, before it ends. */
+    onStop: () => {},
+  }
+  const stop = () => {
+    if (docker.stopFails) return { code: 1, stdout: '', stderr: 'tried to kill it, but got no exit' }
+    docker.onStop()
+    docker.on = false
+    return ok()
   }
   /** What the server's own program answers, in a container of the new image. */
-  const onDatabase = action =>
-    action === 'back'
-      ? goBack(docker.data)
-      : lookAtStore(docker.data, STORE_SCHEMA_VERSION, () => docker.room)
+  const onDatabase = action => {
+    if (action === 'back') return goBack(docker.data)
+    docker.looks.push(docker.on)
+    return lookAtStore(docker.data, STORE_SCHEMA_VERSION, () => docker.room)
+  }
   let waited = 0
+  const isAtWork = () => docker.on && docker.after === Infinity
   const runner = async (_command, args) => {
     const last = docker.log.at(-1)
     if (args.includes('{{json .State}}')) {
       if (last === undefined) return { code: 1, stdout: '', stderr: 'No such container' }
       const ended = last.says !== null && waited >= last.endsAt
-      return ok(JSON.stringify({ Running: true, Restarting: ended, StartedAt: last.at }))
+      return ok(
+        JSON.stringify({ Running: docker.on, Restarting: docker.on && ended, StartedAt: last.at }),
+      )
     }
     if (args[0] === 'logs') {
       const since = args[args.indexOf('--since') + 1]
@@ -103,12 +121,12 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
     }
     if (args[0] === 'stop') {
       docker.stopped = args.slice(1)
-      return ok()
+      return stop()
     }
     if (args[0] === 'version')
       return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
     if (args[0] === 'compose' && args.includes('version')) return ok('v2.40.0\n')
-    if (args[0] === 'ps') return ok(docker.serverUp ? 'kovoid\n' : '')
+    if (args[0] === 'ps') return ok(docker.serverUp || isAtWork() ? 'kovoid\n' : '')
     if (args.includes('ps')) return ok('kovoid\n')
     if (args[0] === 'inspect') {
       // An image says the version of its tag, and the container the one of the image the stack files name.
@@ -117,9 +135,15 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
     }
     if (args.includes('run') && docker.data !== null)
       return ok(`${JSON.stringify(onDatabase(args.at(-1)))}\n`)
-    if (args.includes('stop')) docker.stops += 1
+    if (args.includes('stop')) {
+      docker.stops += 1
+      return stop()
+    }
     if (args.includes('up')) {
       if (docker.upFails) return { code: 1, stdout: '', stderr: 'no space' }
+      // Compose leaves a container alone that runs already.
+      if (isAtWork()) return ok()
+      docker.on = true
       docker.onStart()
       if (docker.data !== null && docker.changes) new Store(docker.data).close()
       docker.serverUp = !docker.sick
@@ -153,6 +177,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       ...{ kind: 'ready', engine: 'docker', dockerHost: null },
       ...{ dockerArgv: argv(['docker']), composeArgv: argv(['docker', 'compose']) },
     }
+    if (overrides.status) return unfinishedStart(ctx, home, 'kovo setup --json')
     if (overrides.up) {
       const error = await startStack(ctx, { dir: home, json: true }).then(
         () => null,
@@ -584,6 +609,135 @@ test('a server that refuses says why at once, in its own words, and is stopped; 
 
   Object.assign(pc.docker, { sick: false, changes: true, says: null })
   assert.equal((await pc.json()).status, 'ok')
+})
+
+const UP = 'up'
+const UPGRADE = 'upgrade'
+/** One start with this command: what it says to do, and the commands it names. */
+async function started(pc, command) {
+  if (command === UPGRADE) {
+    const { data, remediation } = await pc.json()
+    const hint = remediation.filter(fix => fix.command === null).map(fix => fix.message)
+    return { said: [data.message, ...hint].join(' '), named: commands({ remediation }) }
+  }
+  const { error } = await pc.upgrade({}, { up: true })
+  return { said: `${error.message} ${error.hint}`, named: commands(error) }
+}
+const status = pc => pc.upgrade({}, { status: true })
+
+/** What a real change of the database says in its log: all lines, and those before its last step is over. */
+function wordsOf(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-change-words-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const client = openSqliteDatabase(join(dir, 'kovo.sqlite'))
+  client.exec('CREATE TABLE one (x); PRAGMA user_version = 3')
+  const said = t.mock.method(console, 'error', () => {})
+  const step = version => ({ version, name: 'x', up() {} })
+  changeStoreForm(client, join(dir, 'kovo.sqlite'), [2, 4, 5].map(step))
+  client.close()
+  const lines = said.mock.calls.map(call => `${call.arguments[0]}\n`)
+  said.mock.restore()
+  assert.equal(lines.length, 4)
+  return lines
+}
+
+for (const command of [UP, UPGRADE])
+  test(`a server that could not start stays off once Kovo has named the way back, and the next command starts it (${command})`, async t => {
+    const pc = await updated(t)
+    Object.assign(pc.docker, { sick: true, changes: false })
+    const { said, named } = await started(pc, command)
+    assert.match(said, /did not change Kovo's database, so going back needs no more than/)
+    assert.match(said, /Kovo stopped the new server, .*; the same command starts it again\./)
+    assert.equal(named[0]?.replace(/ --json$/, ''), EARLIER)
+    assert.equal(pc.docker.looks.at(-1), false, 'the database is looked at once nothing changes it')
+    assert.equal(pc.docker.on, false, 'nobody is left to change it once it could')
+    assert.match(await status(pc), /^An update .*: its new server is stopped, .*`kovo setup --json`/)
+
+    Object.assign(pc.docker, { stopFails: true })
+    const still = await started(pc, command)
+    assert.match(still.said, /was not stopped \(.*got no exit\), so it may still change/)
+    assert.doesNotMatch(still.said, /did not change|as it is|To install|Kovo stopped/)
+    assert.deepEqual(
+      still.named.map(line => line.replace(/ --json$/, '')),
+      [`kovo upgrade --back --dir ${pc.home}`],
+    )
+
+    Object.assign(pc.docker, { stopFails: false, sick: false, changes: true })
+    assert.equal((await pc.upgrade({}, { up: true })).error, null)
+    assert.equal(pc.saved().formerServers.from, null)
+    assert.equal(await status(pc), null)
+  })
+
+test('a change of the database that takes longer than the wait goes on, and the same command sees it through', async t => {
+  const pc = await updated(t)
+  const words = wordsOf(t)
+  const work = { sick: true, changes: false, after: Infinity }
+  for (const [count, how] of [
+    [1, /and it saves a copy of the database before it changes it/],
+    [2, /and it is at step 1 of 2 of the change/],
+    [3, /and it is at step 2 of 2 of the change/],
+  ]) {
+    Object.assign(pc.docker, { ...work, says: { stdout: '', stderr: words.slice(0, count).join('') } })
+    pc.docker.on = false
+    for (const command of [UPGRADE, UP]) {
+      const { said, named } = await started(pc, command)
+      assert.match(said, how)
+      assert.match(said, /Nothing has failed.* Run the same command again: it goes on waiting\.$/)
+      assert.doesNotMatch(said, /--back|go back|version before/i)
+      assert.deepEqual(named, [])
+      assert.equal(pc.docker.on, true)
+    }
+    assert.equal(pc.docker.starts, count, 'the second command waits for the same start')
+    assert.match(await status(pc), how)
+  }
+  assert.equal(pc.docker.stopped, undefined)
+
+  // It gets healthy while the next command waits.
+  new Store(pc.docker.data).close()
+  const { stdout } = await pc.upgrade({ json: true }, { serverUp: true })
+  assert.equal(JSON.parse(stdout).status, 'ok', stdout)
+  assert.deepEqual([pc.docker.starts, pc.saved().formerServers.from, pc.name()], [3, null, 'before'])
+
+  // Over, and still not healthy: that is a failed start of a changed database.
+  const late = await updated(t)
+  Object.assign(late.docker, { ...work, changes: true })
+  late.docker.says = { stdout: '', stderr: words.join('') }
+  const { named } = await started(late, UPGRADE)
+  assert.deepEqual(named, [`kovo upgrade --back --dir ${late.home} --json`])
+  assert.deepEqual([late.docker.on, late.docker.looks.at(-1)], [false, false])
+})
+
+test('a server that was killed in the change is at work no more: the database is as before, and the next start changes it', async t => {
+  const pc = await updated(t)
+  const says = { stdout: '', stderr: wordsOf(t).slice(0, 2).join('') }
+  const die = () => void (pc.docker.on = false)
+  Object.assign(pc.docker, { sick: true, changes: false, says, onStart: die })
+  const { said, named } = await started(pc, UPGRADE)
+  assert.match(said, /did not change Kovo's database/)
+  assert.equal(named[0], EARLIER)
+  assert.match(await status(pc), /its new server is stopped/)
+  Object.assign(pc.docker, { sick: false, changes: true, says: null, onStart: () => {} })
+  assert.equal((await pc.json()).status, 'ok')
+  assert.equal(pc.name(), 'before')
+})
+
+test('--back stops a server that is still at work on the database before it says that the version before can open it', async t => {
+  const stderr = wordsOf(t)[0]
+  for (const finishes of [false, true]) {
+    const pc = await updated(t)
+    const work = { sick: true, changes: false, after: Infinity, says: { stdout: '', stderr } }
+    Object.assign(pc.docker, work)
+    await started(pc, UPGRADE)
+    // Between the look and the stop the change can come about.
+    if (finishes) pc.docker.onStop = () => new Store(pc.docker.data).close()
+    const back = await pc.json({ back: true })
+    assert.deepEqual([pc.docker.stops, pc.docker.on, pc.docker.looks.at(-1)], [1, false, false])
+    if (finishes) {
+      assert.equal(back.status, 'needs_human', 'the copy is what gets back now')
+      continue
+    }
+    assert.match(back.data.message, /so Kovo only stopped its server\. The version before can open/)
+  }
 })
 
 test('a start from before this command, which Docker still repeats, is not taken for the new one', async t => {

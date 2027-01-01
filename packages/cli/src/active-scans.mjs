@@ -2,6 +2,7 @@
 import { redactText } from './fix-prompt.mjs'
 import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection } from './rpc.mjs'
 import { machineOf } from './runtime/own-machine.mjs'
+import { databaseWork } from './server-refusal.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import {
   engineHome, ManagedEngineError, readContainerSessionToken, runStackDocker, stackRuntime, UsersDockerDownError,
@@ -100,7 +101,8 @@ export async function listActiveScans(ctx, conn, token) {
 }
 
 /**
- * Refuse a command that would end scans at work, unless `--force`. A server that nobody could ask counts as one with scans.
+ * Refuse a command that would end scans at work, unless `--force`. A server that nobody could ask counts as one with scans, but for
+ * one that says it is still changing its database: no scan runs before that is over.
  * @param {object} ctx @param {object} config @param {{ url?: string, force?: boolean }} flags
  * @param {{ verb: string, doing: string, does: string, say: (line: string) => void }} words the command, as in "upgrade", "upgrading"
  *   and "Upgrading restarts Kovo"
@@ -116,6 +118,7 @@ export async function refuseWhileScanning(ctx, config, flags, { verb, doing, doe
     }
     say(`[kovo] --force: ${doing} with ${scans.active.length} active scan(s); they will be interrupted.`)
   } else if (!scans.checked) {
+    if ((await databaseWork(ctx, config)).kind === 'at_work') return { checked: true, active: [] }
     if (!flags.force) {
       throw new CliError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
         hint: `Run \`kovo login\` (or set KOVO_TOKEN) so the CLI can check, or re-run with --force to ${verb} anyway.`,
