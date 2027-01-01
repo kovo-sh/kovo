@@ -15,11 +15,12 @@ import { captureCustodyManifest } from '../src/server/boundary/auth/observed-cus
 import { vaultGuestEntryPages } from '../src/server/boundary/auth/vault-auth-custody-facts.ts'
 import { CUSTODY_MANIFEST } from '../src/server/boundary/custody/custody-manifest-schema.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
+import { isLocalLabAutoApprovalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { boardApp, rig, RUNS, why, WITNESSED } from './helpers/public-board-lab.ts'
 
 const MEMBER_SIDS = ['vault-alice-7f3a91c25b', 'vault-bob-4e8d06b51f'] as const
-const API = 'api.example.localhost'
-const APP = 'app.example.localhost'
+const API = 'api.app-a-0123abcd.localhost'
+const APP = 'app.app-a-0123abcd.localhost'
 
 interface Door {
   /** Each page that hands out guest cookies, and their names. */
@@ -193,9 +194,13 @@ describe('clean twin: a page other than the start page hands out the guest cooki
 describe('clean twin: a page of a sibling origin hands out a cookie for the whole site', () => {
   const sibling: Door = {
     ...{ pages: { '/welcome': ['guest'] }, needs: ['guest'] },
-    ...{ domain: 'example.localhost', pagesOn: APP },
+    ...{ domain: 'app-a-0123abcd.localhost', pagesOn: APP },
   }
   const more = (port: string) => ({ siblingOrigins: [`http://${APP}:${port}`] })
+  it('both sibling origins are lab origins the host approves by itself', () => {
+    for (const host of [API, APP])
+      assert.equal(isLocalLabAutoApprovalOrigin(`http://${host}:8080`), true, host)
+  })
   for (const { name, run } of PROOFS) {
     it(`seen on the wire (${name})`, async t => {
       const app = guestDoor(sibling)
@@ -218,7 +223,7 @@ describe('clean twin: a page of a sibling origin hands out a cookie for the whol
           custodyManifests: {
             bob: signInThrough(
               `http://${APP}:${port}/login`,
-              'guest=g0-1; Path=/; Domain=.example.localhost',
+              'guest=g0-1; Path=/; Domain=.app-a-0123abcd.localhost',
             ),
           },
         }),
