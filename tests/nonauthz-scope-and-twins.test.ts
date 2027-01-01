@@ -195,12 +195,13 @@ describe('reviewer contract', () => {
   // actor, which is no grant, in `system` and the claim check alone, have had no live run yet: they are held for one before they merge.
   // The same holds for the kind of a missing fact, in the tool, and the omitted exchanges a reviewer read, in the claim check,
   // and for the recorded response type that the claim check's PROBE guide names: no rule of that text changed with it.
+  // So is the inline upload of the stored-script rule, in `system` and the claim check alone: no live run yet.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'f6ecf2869307951f530c43dd6fdab34c06285dd9c5346fba38bd7a20f3b42e9c',
+      '7faebc6e8b7b06c1998c11d0401e0ecf95d953c26773a80ee2bfd41dd30c58a8',
       '71ec09e1b508436858cecebeb1882ccc2329315d5fe65e645eae273a4d8c99b1',
-      '1af873e62390985fcc3c47a87fcbe0112bdc0c9a33dd40b9c1f57fa14a4ca318',
+      'aa44c39e17d19e235dc7548e4201936f84ef1d6b03dde656dc34910e557da11e',
     ])
   })
 })

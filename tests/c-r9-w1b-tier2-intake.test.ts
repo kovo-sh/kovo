@@ -243,8 +243,8 @@ describe('an attested takeover', () => {
     assert.equal(sealedEffectAxisOf(WITNESS), 'state')
     // Two kinds of effect on one exchange are two questions.
     assert.notEqual(
-      canonicalSealedEffectKeyOf(LEAD, WITNESS),
-      canonicalSealedEffectKeyOf(LEAD, other),
+      canonicalSealedEffectKeyOf(LEAD, WITNESS, 'none'),
+      canonicalSealedEffectKeyOf(LEAD, other, 'none'),
     )
   })
 

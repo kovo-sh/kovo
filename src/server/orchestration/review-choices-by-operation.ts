@@ -1,10 +1,10 @@
 /**
  * What a review argues of its leads (`reviewChoicesOf`), settled one operation at a time so the event loop turns in between:
- * the streaming review over its waiting leads, the close (`tier2-judged-plan.ts`) over every open one. Leads fold only within one normalized origin and operation (`oneReviewPerProbeExchange`), so the
- * leads kept and folded, their order and what each is argued on are those of one call over all of them.
+ * the streaming review over its waiting leads, the close (`tier2-judged-plan.ts`) over every open one. Leads fold only within one `reviewGroupOf` (an origin and operation, or every
+ * browser execution of an origin), so the leads kept and folded, their order and what each is argued on are those of one call over all of them.
  */
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
-import { effectOperationOf } from '../verify/policy-corroboration/sealed-effect-claims.ts'
+import { reviewGroupOf } from '../verify/policy-corroboration/sealed-effect-claims.ts'
 import type {
   DuplicateReview,
   SettledChoice,
@@ -25,7 +25,7 @@ export function* reviewChoicesByOperation(
   intakeHeadSha: string,
   onLeadFault: OnLeadFault,
 ): Generator<void, ReturnType<typeof reviewChoicesOf>> {
-  const groups = Map.groupBy(open, effectOperationOf)
+  const groups = Map.groupBy(open, reviewGroupOf)
   const acquitted = acquittedKeysOf(session)
   const convicted = convictedLeadIdsOf(session)
   const settledChoices = new Map<StoredVerificationLead, SettledChoice>()
