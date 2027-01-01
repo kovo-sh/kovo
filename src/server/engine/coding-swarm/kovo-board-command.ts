@@ -35,6 +35,7 @@ import {
   type FrontierItem,
 } from './board-frontier.ts'
 import { claimNameOf } from './board-claim-names.ts'
+import { factBasisTag, factFlagsOf } from './fact-evidence-basis.ts'
 import type { LeadWireRow } from './lead-wire-answer.ts'
 import {
   APP_PRELUDE_FILE,
@@ -54,7 +55,8 @@ import { mutatedInputLabel, type LeadInput } from './worker-prefix-fork.ts'
  * The ONE copy: the `bash` tool schema (`tool-surface.ts`) and the usage error both render it.
  */
 export const KOVO_BOARD_USAGE =
-  "kovo-board fact [--route 'METHOD /path' --oracle <id>] <text> | " +
+  "kovo-board fact [--route 'METHOD /path' --oracle <id>] --basis (wire --exchange <id> | source_only) <text> " +
+  '(--exchange is repeatable) | ' +
   "kovo-board lead <area> [--route 'METHOD /path'] [--at <file:line>] [--oracle <id>] [--param <name>] <text> " +
   '(--route, --at or both, each repeatable; ' +
   '--route takes another in-scope origin as METHOD http://host/path or --origin <origin>) | ' +
@@ -74,9 +76,10 @@ const LEAD_ROUTE_HINT =
   "defect, name the write, e.g. --route 'DELETE /api/items/:id'"
 
 /**
- * `kovo-board fact [--route "METHOD /path"]
- * [--oracle X] <text>` (a shared fact delivered to every sibling worker and mirrored to the durable plane, rendered `#N
- * fact`; a `--route` / `--oracle` anchor scopes a rule-out to that exact pair, rendered `#N fact (w) [route oracle]`) /
+ * `kovo-board fact [--route "METHOD /path"] [--oracle X] --basis (wire --exchange <id> | source_only) <text>` (a shared
+ * fact delivered to every sibling worker and mirrored to the durable plane, rendered `#N
+ * fact`; a `--route` / `--oracle` anchor scopes a rule-out to that exact pair, rendered `#N fact (w) [route oracle]`;
+ * its basis is recorded exchanges the host checks, or an untested source hypothesis that closes no work) /
  * `kovo-board lead
  * <targetArea> [--route "METHOD /path"] [--oracle X] <text>` (a hand-off to the overlapping workers and the
  * Root, rendered `#N lead`; only a confirmation of an exact route it names settles it) on the run's one `SwarmBoard`. For
@@ -124,11 +127,11 @@ export function runKovoBoardCommand(
 /** The app prelude opens every sub-worker as fact, so no worker's own words are ever frozen into it. */
 const PRELUDE_REFUSED =
   `kovo-board fact --prelude: refused: ${KOVO_SHARED_DIR}/${APP_PRELUDE_FILE} holds host facts only; nothing was posted. ` +
-  'Share it with kovo-board fact <text>'
+  'Share it with kovo-board fact <text> and its --basis'
 
 const NOTE_RETIRED =
-  'kovo-board note: retired; nothing was posted. Share what other workers need with kovo-board fact <text>, and post a ' +
-  'suspected flaw with kovo-board lead'
+  'kovo-board note: retired; nothing was posted. Share what other workers need with kovo-board fact <text> and its ' +
+  '--basis, and post a suspected flaw with kovo-board lead'
 
 const NEXT_LEAD_RETIRED =
   'kovo-board claim: --next-lead is retired; nothing was claimed. Read kovo-board leads --open and take the lead you ' +
@@ -675,8 +678,8 @@ function boardTextOf(words: readonly string[], stdin: string | undefined): strin
 }
 
 /**
- * `kovo-board fact [--route "METHOD /path"] [--oracle X] <text>`: `SwarmBoard.postFact` scoped to the named
- * `(route, oracle)` (an exact-text repeat under the same scope is reported, never re-posted).
+ * `kovo-board fact`: `SwarmBoard.postFact` scoped to the named `(route, oracle)`, on the basis it names (an exact-text
+ * repeat under the same scope and kind of basis is reported, never re-posted).
  */
 function postBoardFact(
   board: SwarmBoard,
@@ -685,7 +688,8 @@ function postBoardFact(
   stdin: string | undefined,
   sources: SourceRouteSink,
 ): CodingSwarmToolOutput {
-  const parsed = leadFlagsOf(rest, sources)
+  const { basis, rest: scoped } = factFlagsOf(rest)
+  const parsed = leadFlagsOf(scoped, sources)
   if (typeof parsed === 'string') return boardUsageError(`kovo-board fact: ${parsed}`)
   if (parsed.routes.length > 1)
     return boardUsageError('kovo-board fact: takes one --route: post one fact per route')
@@ -694,19 +698,24 @@ function postBoardFact(
     return boardUsageError(
       `kovo-board fact: ${leadFlag} is a lead flag (kovo-board lead <area> --at <file:line>)`,
     )
+  if (typeof basis === 'string')
+    return boardUsageError(`kovo-board fact: ${basis}; nothing was posted`)
   const text = boardTextOf(parsed.words, stdin)
   if (!text.trim()) return boardUsageError('kovo-board fact: empty text')
-  const e = board.postFact(workerId, text, {
-    origin: parsed.origin,
-    route: parsed.route,
-    oracle: parsed.oracle,
-  })
-  if (e === null)
+  const { origin, route, oracle } = parsed
+  const post = board.postFact(workerId, text, { origin, route, oracle }, basis, id =>
+    sources.recordedExchange(id),
+  )
+  if (post.kind === 'refused')
+    return boardUsageError(`kovo-board fact: ${post.reason}; nothing was posted`)
+  if (post.kind === 'duplicate')
     return { exitCode: 0, text: 'fact already on the board (exact-text duplicate; not re-posted)' }
   const scope = [anchoredRouteOf(parsed), parsed.oracle].filter(v => v !== null).join(' ')
   return {
     exitCode: 0,
-    text: factPostedLine(e.seq) + (scope === '' ? '' : ` scoped to [${scope}]`),
+    text:
+      `${factPostedLine(post.event.seq)} as ${factBasisTag(basis)}` +
+      (scope === '' ? '' : ` scoped to [${scope}]`),
   }
 }
 
