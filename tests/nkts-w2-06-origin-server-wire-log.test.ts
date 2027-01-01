@@ -42,6 +42,10 @@ const TOKEN = 'pat_Wq7Lm2Xr9Kt4Zb8Nv3'
 
 type Params = Record<string, unknown>
 type PopupFault = 'none' | 'attach' | 'attestor' | 'wire'
+interface RootFault {
+  readonly rootFault?: PopupFault
+  readonly onContextClose?: () => void
+}
 
 /** One CDP target: answers every command (or refuses it, `refuses`) and replays events to every listener. */
 function cdpTarget(targetId: string, refuses: (method: string, params: Params) => boolean) {
@@ -86,8 +90,11 @@ const refusedBy =
     (fault === 'wire' && method === 'Network.enable')
 
 /** A page session over a fake browser; `popup(fault)` has Chromium create one popup. */
-async function openPage(t: TestContext) {
-  const root = cdpTarget('root', () => false)
+async function openPage(
+  t: TestContext,
+  { rootFault = 'none', onContextClose = () => undefined }: RootFault = {},
+) {
+  const root = cdpTarget('root', refusedBy(rootFault))
   const popups = new Map<string, { readonly fault: PopupFault; readonly cdp: CdpTarget }>()
   const browserCdp = cdpTarget('browser', () => false)
   const browserSession = {
@@ -128,7 +135,7 @@ async function openPage(t: TestContext) {
     newPage: async () => page,
     newCDPSession: async () => root,
     browser: () => ({ newBrowserCDPSession: async () => browserSession }),
-    close: async () => undefined,
+    close: async () => onContextClose(),
   }
   const { signal } = new AbortController()
   const session = await openCrossSiteOriginPage({
@@ -244,6 +251,13 @@ describe('openCrossSiteOriginPage: every popup is on the record', () => {
       assert.equal(session.wireLog().kind, log)
       await session.close()
     })
+
+  test('a root page whose wire cannot be recorded never opens: no empty log stands in for a silent page', async t => {
+    let closed = 0
+    const opening = openPage(t, { rootFault: 'wire', onContextClose: () => void (closed += 1) })
+    await assert.rejects(opening, /refused Network\.enable/)
+    assert.equal(closed, 1, 'its context is closed')
+  })
 
   test('a callback posted into a witnessed popup reaches SSO 3A through the real session', async t => {
     const { session, popup } = await openPage(t)

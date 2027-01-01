@@ -155,13 +155,19 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   if (isolatedKey) {
     // The broker-wide re-auth replaces the LIVE shared session: never a stand-in for an isolated or fork login.
     if (!mintIsolatedSession) return { kind: 'unconfigured' }
-    const reminted = await isolatedSessions.remint(
-      { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin },
-      // An exchange with no known login of its own never vouches for a cached one.
-      params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
-      loginIn(mintIsolatedSession, params.universe, ASKED_BY_HOST),
-      callerSignal,
+    if (callerSignal?.aborted) return { kind: 'aborted' }
+    // The login hears of the caller's signal only: one slower than the deadline runs on, and the next exchange rides it.
+    const reminted = await settleBeforeAbort(
+      isolatedSessions.remint(
+        { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin },
+        // An exchange with no known login of its own never vouches for a cached one.
+        params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
+        loginIn(mintIsolatedSession, params.universe, ASKED_BY_HOST),
+        callerSignal,
+      ),
+      brokerReauthSignal(callerSignal),
     )
+    if (reminted.kind === 'aborted') return reminted
     // A thrown or faulted re-login keeps its error class (audited by the sentinel); a persona without one says why.
     if (reminted.kind === 'mint_failed') return { kind: 'failed', errorClass: reminted.error }
     if (reminted.kind === 'unisolatable') return { kind: 'unisolatable', why: reminted.why }
@@ -198,11 +204,11 @@ function brokerReauthSignal(callerSignal?: AbortSignal): AbortSignal {
 }
 
 /** Settle with `pending` (a rejection propagates), or `aborted` once `signal` fires first (listener always removed). */
-function settleBeforeAbort(
-  pending: Promise<PersonaRecoveryOutcome>,
+function settleBeforeAbort<T>(
+  pending: Promise<T>,
   signal: AbortSignal,
-): Promise<PersonaRecoveryOutcome> {
-  return new Promise<PersonaRecoveryOutcome>((resolve, reject) => {
+): Promise<T | { readonly kind: 'aborted' }> {
+  return new Promise((resolve, reject) => {
     const onAbort = (): void => resolve({ kind: 'aborted' })
     signal.addEventListener('abort', onAbort, { once: true })
     void pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
