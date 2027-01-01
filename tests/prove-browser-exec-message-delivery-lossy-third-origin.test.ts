@@ -9,19 +9,21 @@ import { test } from 'node:test'
 import {
   CdpWireLedger,
   type CdpJson,
-  type CdpWitnessSession,
 } from '../src/server/boundary/browser/browser-witness-wire-ledger.ts'
-import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-origin-server.ts'
 import { buildCrossSiteMessageDelivery } from '../src/server/verify/coding-prove/prove-browser-exec-message-delivery.ts'
-import type { BrowserExecCausalPort } from '../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
-import {
-  recordCrossSitePage,
-  type CrossSitePageRecord,
-} from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
+import { recordCrossSitePage } from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
+import {
+  armedEmbedder,
+  cdpTargetStandIn,
+  pageSessionStandIn,
+  witnessStandIn,
+} from './helpers/real-browser-ports.ts'
 
 const NONCE = 'kovo-nonce-0f1e2d3c4b5a69788796a5b4c3d2e1f0'
+const ORIGIN = 'http://kovo-xs-0a1b2c3d.invalid'
 const TARGET = 'https://app.example.test'
 const THIRD = 'https://vendor.example.test'
 
@@ -46,56 +48,38 @@ const FAILED: Event = ['Network.loadingFailed', {}]
 const WITHHELD = { hasPostData: true }
 
 /** The delivery built for one armed page whose verified callback ran after `events` crossed its wire. */
-function deliveryAfter(events: readonly Event[]) {
+async function deliveryAfter(events: readonly Event[]) {
   const ledger = new CdpWireLedger(
     'ctx-1',
     v => v,
     () => {},
   )
-  const page = { target: 'page', key: 'page' } as unknown as CdpWitnessSession
+  const page = cdpTargetStandIn()
   for (const [method, params] of events) ledger.onEvent(page, method, { requestId: 'R', ...params })
-  const callbacks = [
-    {
-      frameUrl: `${TARGET}/embed`,
-      runtimeOrigin: TARGET,
-      attestedAt: 1_000,
-      channel: 'isolated_binding',
-      frameId: 'F-1',
-      target: 'page',
-    },
-  ]
-  const attestor = {
-    nonce: NONCE,
-    settle: async () => ({ kind: 'settled', callbacks, armedNonceRefused: 0 }),
-    snapshot: () => ({
-      callbackCount: 1,
-      rejectedAttempts: 0,
-      binding: { kind: 'attached' },
-      priorNonceCalls: { settled: 0, unsettled: 0 },
-    }),
-  }
-  const session = {
-    browserContextId: 'ctx-1',
+  const at = { nonce: NONCE, origin: ORIGIN, embed: `${TARGET}/embed`, frame: 'F-1' }
+  const { attestor, execute } = await armedEmbedder(at)
+  execute(NONCE)
+  const session = pageSessionStandIn({
     attestation: { kind: 'armed', attestor },
     drain: async () => ({ kind: 'settled' }),
     wireLog: () => losslessWire(ledger.hops())(),
-    witnesses: rootWitness({
-      omitted: () => 0,
-      messageLog: () => ({ kind: 'complete', messages: [] }),
-    }),
-  } as unknown as CrossSiteOriginPageSession
+    witnesses: rootWitness(
+      witnessStandIn({
+        omitted: () => 0,
+        messageLog: () => ({ kind: 'complete', messages: [] }),
+      }),
+    ),
+  })
   const state = {
     browserExecNonces: [{ nonce: NONCE }],
     signal: new AbortController().signal,
     deferred: [],
   } as unknown as RoundState
   recordCrossSitePage(state, {
-    origin: 'http://kovo-xs-0a1b2c3d.invalid',
-    targetOrigin: TARGET,
-    session,
-  } as unknown as CrossSitePageRecord)
-  const causal = { ledgerOf: () => [] } as unknown as BrowserExecCausalPort
-  return buildCrossSiteMessageDelivery(state, causal)
+    ...{ origin: ORIGIN, targetOrigin: TARGET, dial: CANONICAL_DIAL, session, actions: () => [] },
+    twinReplay: { routes: new Map(), replay: async () => assert.fail('no message to replay') },
+  })
+  return buildCrossSiteMessageDelivery(state, { ledgerOf: () => [] })
 }
 
 const LOSSY = { kind: 'unarmed', reason: 'browser_exec_message_ledger_lossy' }

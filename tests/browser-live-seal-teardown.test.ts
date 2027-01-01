@@ -11,7 +11,6 @@ import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { describe, test } from 'node:test'
 
-import type { PlaywrightLivePage } from '../src/server/boundary/browser/launch.ts'
 import { createHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
 import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
@@ -23,7 +22,7 @@ const NONCE = 'liveSealDeadlineNonce0123456789abcdef'
 const TEST_SEAL_DEADLINE_MS = 20
 
 /** A structural page whose CDP binding installs but whose `content()` never settles. */
-function wedgedPage(): { page: PlaywrightLivePage; reads: string[] } {
+function wedgedPage() {
   const reads: string[] = []
   const session = {
     send: async (method: string) =>
@@ -39,7 +38,7 @@ function wedgedPage(): { page: PlaywrightLivePage; reads: string[] } {
       return new Promise<never>(() => undefined)
     },
   }
-  return { page: page as unknown as PlaywrightLivePage, reads }
+  return { page, reads }
 }
 
 function armedLease(signal: AbortSignal): LiveExecAttestation {

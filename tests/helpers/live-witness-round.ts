@@ -8,7 +8,7 @@ import type {
   RuntimeBrowserHydration,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
-import type { PlaywrightLivePage } from '../../src/server/boundary/browser/launch.ts'
+import { openLiveEntryCustody } from '../../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import type {
   BrowserExecutionAttestation,
   FrameBoundAttestedCallback,
@@ -283,10 +283,7 @@ export function attestorHelper(calls: number, rejected = 0, frameUrl = FEED) {
 const ROOT_WINDOW = 'root'
 
 /** A lease's root page over a scripted CDP session; `commit` is Chromium committing a document in it. */
-export function leasePage(url = FEED): {
-  readonly page: PlaywrightLivePage
-  readonly commit: (url: string) => void
-} {
+export function leasePage(url = FEED) {
   const onNavigated: ((params: unknown) => void)[] = []
   const session = {
     send: async (method: string) =>
@@ -302,17 +299,20 @@ export function leasePage(url = FEED): {
     url: () => url,
   }
   return {
-    page: page as unknown as PlaywrightLivePage,
-    commit: url => {
+    page,
+    commit: (url: string): void => {
       const frame = { id: ROOT_WINDOW, loaderId: 'L1', url }
       for (const listener of onNavigated) listener({ frame })
     },
   }
 }
 
-/** A lease's host-only custody double (a script page with no driven action beyond its entry `goto`). */
+/** The real host-only custody of a new lease: a script page with no driven action beyond its entry `goto`. */
 export const custodyDouble = (execWitness: LiveNavCustody['execWitness']): LiveNavCustody =>
-  Object.freeze({ actions: () => Object.freeze([]), execWitness }) as unknown as LiveNavCustody
+  openLiveEntryCustody(
+    ...(['live-witness-lease', { kind: 'navigate' }, () => undefined, () => []] as const),
+    ...([execWitness, () => false] as const),
+  ).custody
 
 /** A script-recorded armed visit of `/feed`. */
 export interface ManualVisit {

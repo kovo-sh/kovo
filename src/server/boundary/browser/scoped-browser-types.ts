@@ -553,7 +553,7 @@ export interface HostExecutionAttestor {
    * Install the host CDP binding (+ main-world shim) on a page via its own CDP session. The receipt is `failed` when
    * the page exposes no CDP channel or the install is rejected: no caller may drop it.
    */
-  attachToPage(page: PlaywrightPage): Promise<RuntimeBrowserBindingAttachment>
+  attachToPage(page: object): Promise<RuntimeBrowserBindingAttachment>
   /**
    * Install the same binding over an already-open host CDP session (a popup's, or an auto-attached OOPIF's child
    * session BEFORE it resumes); callbacks carry `target`. `attachToPage` is this over the page's own session.
