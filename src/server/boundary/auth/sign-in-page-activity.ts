@@ -122,8 +122,12 @@ type TypedInStep =
 /** What Playwright told that the page sent since the step started. The step submitted once the page went elsewhere or sent `typed`. */
 type Sent =
   | { readonly kind: 'nothing' | 'something' | 'submitted' }
-  /** Submitted, and the new document has yet to load: a script yet to run may still send something. */
-  | { readonly kind: 'loading'; readonly navigation: RoutedSignInRequest }
+  /** Submitted, and the new document has yet to load: a script yet to run may still send something. `isThere`: it can be read. */
+  | {
+      readonly kind: 'loading'
+      readonly navigation: RoutedSignInRequest
+      readonly isThere: boolean
+    }
 
 /** One step of the driver, from its `begin` to the next one. */
 interface Step {
@@ -303,6 +307,12 @@ export class SignInPageActivity {
   attachPage(page: Pick<AuthBrowserPage, 'waitForLoadState' | 'on'>): void {
     this.#page = page
     for (const event of ['load', 'download'] as const) page.on?.(event, () => this.#loaded())
+    page.on?.('domcontentloaded', () => {
+      const { sent } = this.#step
+      if (sent.kind !== 'loading') return
+      this.#step = { ...this.#step, sent: { ...sent, isThere: true } }
+      this.#changed()
+    })
   }
 
   /** Follows what the page's own session tells. Call it before the page goes anywhere. */
@@ -447,7 +457,7 @@ export class SignInPageActivity {
       this.#announced.clear()
       this.#awaited.clear()
       this.#waits.clear()
-      sent = { kind: 'loading', navigation: request }
+      sent = { kind: 'loading', navigation: request, isThere: false }
     } else if (!this.submitted())
       sent = { kind: this.#carriesTyped(request) ? 'submitted' : 'something' }
     const wrote = this.#step.wrote || !isReplaySafeReadMethod(request.method?.())
@@ -468,6 +478,18 @@ export class SignInPageActivity {
   ): Promise<void> {
     if ((await this.#silence(over, timeoutMs, silenceMs, ANY_SILENCE)) === 'time_is_up')
       this.#leaveAwaited()
+  }
+
+  /** Resolves once the page is not on its way elsewhere, so that what is read next is not the one it leaves; or at `timeoutMs`. */
+  async arrived(over: AbortSignal, timeoutMs: number): Promise<void> {
+    const isOnItsWay = (): boolean => {
+      const { sent } = this.#step
+      return sent.kind === 'loading' && !sent.isThere
+    }
+    await this.#silence(over, timeoutMs, SIGN_IN_STEP_BUDGET.quietSettleMs, {
+      startsWhen: () => false,
+      endsWhen: () => !isOnItsWay(),
+    })
   }
 
   /**

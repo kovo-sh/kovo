@@ -36,7 +36,7 @@ import { diagnoseCiRun, redLockFields } from './merge-train-red-lock.mts'
 import { recordRepairEnqueueRefusal, repairBindingFor } from './merge-train-repair-binding.mts'
 import { markLandedIn } from './merge-train-settlement.mts'
 import { preEnqueueCheckCli } from './pre-enqueue-check.mts'
-import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
+import { preEnqueueAskedAt, preEnqueueStanding } from './pre-enqueue-deferral.mts'
 
 /** CLI verbs that read / write the queue: run only on the merge-train host (merge-train-host.mts routeTrainCli). */
 const TRAIN_HOST_COMMANDS: ReadonlySet<string | undefined> = new Set([
@@ -168,6 +168,7 @@ async function enqueueHead(
     stream: o.stream || branch,
     ticket: current,
   }
+  const checkFrom = new Date().toISOString()
   const checkedSha = preEnqueueCheckCli(check, log) // the enqueue autofix may move the branch
   if (checkedSha === null) return 1
   const main = mainHead(repo)
@@ -195,6 +196,7 @@ async function enqueueHead(
     landing: DEFAULT_LANDING,
     repairBinding: repairBindingFor(process.env, branch), // set only inside an orphan repair's process tree
     jobStartedAt: jobStartFor(process.env, branch), // null: somebody enqueues by hand
+    checkAskedAt: preEnqueueAskedAt(queueStateDir(), { branch, sha: checkedSha }, checkFrom), // null: no check ran
   }
   const r = enqueueBranch(ticket)
   // A docs-only ticket skips the priority line: it lands through the operator fast lane (merge-batch-docs-lane.mts).

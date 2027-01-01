@@ -7,7 +7,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_EXPECTED_MODEL } from '../dispatch-worker.mjs'
 import { capInvocation } from './child-mem-cap.mts'
-import { type KernelReviewer, neonNodes } from './kernel-review-spillover-fallback.mts'
 import { buildReviewerArgv } from './kovo-dispatch-kernel-review-brief.mts'
 import { tail } from './kovo-dispatch-kernel-review-gates.mts'
 import { branchHeadSha } from './kovo-dispatch-kernel-review-lane.mts'
@@ -19,13 +18,10 @@ import {
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { writeGeneratedBrief } from './log-redact.mts'
 import {
-  type NodeSession,
   POST_JOB_KIND,
-  type PostJobDeps,
   type PostJobRef,
   type PostJobSessionSpec,
   runPostJobSession,
-  runSessionOnNodes,
   type SessionKind,
 } from './post-job-placement.mts'
 import type { SpawnResult } from './post-job-remote-session.mts'
@@ -54,10 +50,9 @@ export interface SessionDeps {
 interface SessionPin {
   readonly model?: string | null
   readonly effort?: string | null
-  readonly reviewer?: KernelReviewer
+  readonly mode?: 'implement' | 'review'
   readonly expectedModel?: string
 }
-type PlacedSession = ReturnType<typeof runPostJobSession>
 type RepairScope = Parameters<typeof kernelRepairCommitProblem>[2]
 type AuthorRevision =
   | { readonly head: string }
@@ -91,16 +86,19 @@ function runLocalCapped(
   return { ...r, status, stderr: `${r.stderr}\n[child-mem-cap] post-job ${memKill}` }
 }
 
-/** `run` one dispatch-worker session on the branch worktree; its prompt file lives as long as the call. */
-function withSessionSpec<T>(
+/**
+ * One Claude session on the branch worktree, always a new one, placed like a coding worker (POST-JOB-PLACEMENT); `kind`:
+ * what the pool places and bills. Its prompt file lives as long as the call.
+ */
+export function runPlacedSession(
   job: KernelReviewJob,
   prompt: string,
   tmpPrefix: string,
   { repoRoot, env, say, spawnSync, opts }: SessionDeps,
-  pin: SessionPin,
-  step: 'review' | 'repair',
-  run: (session: PostJobSessionSpec, at: PostJobDeps) => T,
-): T {
+  pin: SessionPin = {},
+  kind: SessionKind = POST_JOB_KIND.session,
+): SpawnResult {
+  const step = kind === POST_JOB_KIND.repair ? 'repair' : 'review'
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), tmpPrefix))
   const askedAt = Date.now()
   let placedAt: number | null = null
@@ -117,45 +115,13 @@ function withSessionSpec<T>(
       argv: at => buildReviewerArgv({ ...at, ...pin }),
       runLocal: () => runLocalCapped(buildReviewerArgv({ ...local, ...pin }), { spawnSync, opts }),
     }
-    return run(session, { repoRoot, env: opts.env, say, spawnSync, onPlaced })
+    const at = { repoRoot, env: opts.env, say, spawnSync, onPlaced }
+    return runPostJobSession(job, session, at, kind)
   } finally {
     sayKernelStep(say, job.stream, 'wait', askedAt, `for=${step}`, placedAt ?? Date.now())
     if (placedAt !== null) sayKernelStep(say, job.stream, step, placedAt)
     rmSync(tmp, { recursive: true, force: true })
   }
-}
-
-/** One Claude session, placed like a coding worker (POST-JOB-PLACEMENT); `kind`: what the pool places and bills. */
-export function runPlacedSession(
-  job: KernelReviewJob,
-  prompt: string,
-  tmpPrefix: string,
-  deps: SessionDeps,
-  pin: Omit<SessionPin, 'reviewer'> = {},
-  kind: SessionKind = POST_JOB_KIND.session,
-): PlacedSession {
-  const step = kind === POST_JOB_KIND.repair ? 'repair' : 'review'
-  return withSessionSpec(job, prompt, tmpPrefix, deps, pin, step, (session, at) =>
-    runPostJobSession(job, session, at, kind),
-  )
-}
-
-/**
- * One session of the chain's reviewer. Opus is placed like a coding worker; Neon waits for a node that can run it
- * (`neonNodes`, read again on every pick) and is `unavailable` when none does.
- */
-export function runReviewerSession(
-  job: KernelReviewJob,
-  prompt: string,
-  tmpPrefix: string,
-  deps: SessionDeps,
-  pin: SessionPin & { readonly reviewer: KernelReviewer },
-): NodeSession {
-  return withSessionSpec(job, prompt, tmpPrefix, deps, pin, 'review', (session, at) =>
-    pin.reviewer.kind === 'neon'
-      ? runSessionOnNodes(job, session, at, () => neonNodes(deps.env))
-      : { kind: 'ran', result: runPostJobSession(job, session, at) },
-  )
 }
 
 /**

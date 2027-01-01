@@ -32,7 +32,12 @@ import type {
 } from './pre-enqueue-check.mts'
 import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
 import type { CheckedTsc } from './pre-enqueue-tree-result.mts'
-import { bundleMissingFor, PRODUCTION_BUNDLE } from './production-bundle.mts'
+import {
+  bundleMissingFor,
+  dropForeignBundle,
+  PRODUCTION_BUNDLE,
+  stampBundle,
+} from './production-bundle.mts'
 
 type Env = NodeJS.ProcessEnv
 export const PRE_ENQUEUE_TSC_TIMEOUT_MS = 120_000
@@ -202,6 +207,7 @@ function checkMergedTreeTimed(
   const testsDone = clock.start('tests')
   // A selected build-artifact consumer runs, never defers: build the bundle once first (a consumer such as the bundle
   // hash contract skips when it is missing, so it could not be attested otherwise). `bundleMissingFor` decides only this.
+  dropForeignBundle(wt)
   if (bundleMissingFor(wt, tests)) {
     const build = run('npm', ['run', 'build'], {})
     const verdict = syncGateVerdict(build, 'production bundle build', BUILD_EXITS)
@@ -218,6 +224,7 @@ function checkMergedTreeTimed(
         ...done,
       })
     }
+    stampBundle(wt)
   }
   // The receipt parser normalizes status and may read partial output. Capture the original exit first.
   let runnerFault: Extract<InfraVerdict<never>, { kind: 'inconclusive' }> | undefined

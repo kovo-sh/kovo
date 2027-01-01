@@ -9,12 +9,7 @@ import { gateSessionFindings, type ReproGateOutcome } from './kernel-review-repr
 import { hostVerifiedRejection, withVerdictLine } from './kernel-reject-findings.mts'
 import { persistReviewReject, reviewRejectsDir } from './kernel-review-reject-log.mts'
 import { refreshTpBaseline } from './kernel-review-tp-baseline.mts'
-import {
-  KERNEL_REVIEW_MODEL,
-  type KernelReviewer,
-  opusStandIn,
-  sessionRerun,
-} from './kernel-review-spillover-fallback.mts'
+import { type KernelReviewer, sessionRerun } from './kernel-review-spillover-fallback.mts'
 import {
   deltaEscalation,
   type DeltaReviewEligibility,
@@ -32,11 +27,7 @@ import {
   type ReviewPassDeps,
 } from './kovo-dispatch-kernel-review-guards.mts'
 import { branchHeadSha, KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
-import {
-  type KernelReviewJob,
-  runPlacedSession,
-  runReviewerSession,
-} from './kovo-dispatch-kernel-review-session.mts'
+import { type KernelReviewJob, runPlacedSession } from './kovo-dispatch-kernel-review-session.mts'
 import { type ReviewChecks, sayKernelStep } from './kovo-dispatch-kernel-steps.mts'
 import {
   KERNEL_REVIEW_REJECT,
@@ -85,8 +76,8 @@ interface PassFailure {
  * one host-reproduced finding: it never blocks by itself.
  * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates, and again after a
  * fix-up session or a host review commit (which carries the reviewer's `Author-model:` trailer, so it attests like the reviewer's own).
- * `promptOf(model)` briefs the active reviewer; a Neon session that found no node, or died without a verdict or a commit,
- * re-runs the pass once on Opus, and so does an Opus session that memory ended that way (`sessionRerun`). `scope` is `{ pass: 'full' }` or `{ pass: 'delta', eligibility }`;
+ * `promptOf(model)` briefs the active reviewer; a session that memory ended without a verdict or a commit re-runs the pass
+ * once (`sessionRerun`). `scope` is `{ pass: 'full' }` or `{ pass: 'delta', eligibility }`;
  * no pass without a judgment this session made of this head (`missingJudgment`);
  * a delta pass returns `{ escalate }` (never a pass) on the reviewer's ESCALATE_FULL_REVIEW or a red delta-chain gate.
  */
@@ -102,32 +93,26 @@ export function runReviewPass(
   const { say, repoRoot, spawnSync, env, reviewer } = passDeps
   const failed = (detail: string): PassFailure => ({ detail, rejection: null })
   const [startedAt, head] = [Date.now(), () => branchHeadSha(repoRoot, job.branch, spawnSync)]
-  const opus = reviewer.kind === 'opus' // effort + the cyber hop are Claude-only; neon runs agy at its pinned effort
-  const [before, effort] = [head(), opus ? (job.reviewEffort ?? null) : null] // the author revision keeps its default
+  const [before, effort] = [head(), job.reviewEffort ?? null] // the author revision keeps its default
   if (freshHead && before !== freshHead) return failed('branch moved before the fresh re-review')
-  const standIn = (by: ReturnType<typeof opusStandIn>) => {
-    say(by.line)
-    say(kernelReviewerLine(job.stream, by.reviewer))
-    passDeps.reviewer = by.reviewer // the chain's attestation (headMoved) binds to the stand-in
-    return runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshHead, scope)
-  }
   const brief = promptOf(reviewer.model)
-  const pin = { effort, reviewer }
-  const first = runReviewerSession(job, brief, 'kovo-kernel-review-', passDeps, pin)
-  if (first.kind === 'unavailable')
-    return standIn(opusStandIn(job.stream, first.cause, first.detail))
-  let rev = first.result
+  let rev = runPlacedSession(job, brief, 'kovo-kernel-review-', passDeps, { effort })
   // Any answer counts, also from a session that lost a child to the memory cap: a verdict line, a bare rejection, an escalation.
   const answered =
     reviewVerdictFromStdout(rev.stdout).kind !== 'absent' ||
     reviewerRejection(rev) !== null ||
     (scope.pass === 'delta' && deltaEscalation(rev) !== null)
   const untouched = head() === before && !answered
-  const rerun = untouched ? sessionRerun(job.stream, reviewer, rev, KERNEL_REVIEW_MODEL) : null
-  if (rerun) return standIn(rerun)
+  const rerun = untouched ? sessionRerun(job.stream, reviewer, rev) : null
+  if (rerun) {
+    say(rerun.line)
+    say(kernelReviewerLine(job.stream, rerun.reviewer))
+    passDeps.reviewer = rerun.reviewer // its reason: the one rerun is spent
+    return runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshHead, scope)
+  }
   // Exit 42 hops ONCE to opus-cyber only under the shared Tier-1.5 policy (kernel-review-cyber-hop.mts: a genuine,
   // pre-commit safety stop); a refused hop, a second 42 or any other non-zero exit fails closed below.
-  if (opus && !freshHead && rev.status === HANDOFF_EXIT_CODE) {
+  if (!freshHead && rev.status === HANDOFF_EXIT_CODE) {
     const hop = reviewerCyberHop({ job, startedAt, committed: !before || head() !== before, env })
     say(hop.line)
     if (hop.kind === 'hop') {

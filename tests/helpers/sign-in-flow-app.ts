@@ -94,8 +94,12 @@ export async function routedProvider(
   return { routes, origin: `https://${IDP_HOST}` }
 }
 
-/** An HTTPS provider with the lab provider's sign-in form; `handBack` is its answer to every sign-in. */
-export async function formPostIdp(t: TestContext, handBack: (appOrigin: string) => FlowAnswer) {
+/** An HTTPS provider with the lab provider's sign-in form, and `beside` it; `handBack` is its answer to every sign-in. */
+export async function formPostIdp(
+  t: TestContext,
+  handBack: (appOrigin: string) => FlowAnswer,
+  beside = '',
+) {
   const signIns: string[] = []
   const arrived: string[] = []
   let appOrigin = ''
@@ -107,7 +111,7 @@ export async function formPostIdp(t: TestContext, handBack: (appOrigin: string) 
     }
     return {
       body: `<form method="post"><input name="${LAB_IDP_FIELDS.account}">
-        <input name="${LAB_IDP_FIELDS.proof}"><button type="submit">Sign in</button></form>`,
+        <input name="${LAB_IDP_FIELDS.proof}"><button type="submit">Sign in</button></form>${beside}`,
     }
   })
   return {

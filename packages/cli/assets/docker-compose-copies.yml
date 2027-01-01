@@ -4,7 +4,7 @@
 services:
   lab-copy-gate:
     image: ${KOVO_COPIES_IMAGE}
-    # Node's heap may take all of the memory below. By itself Node ends at about half of it, and the engine then knows no reason.
+    # Node's heap may take all of the memory below. By itself Node ends at about half of it.
     command: ["node", "--max-old-space-size=512", "/app/src/server/runtime/lab-copy-gate/main.ts", "/given/settings.json"]
     # A gate that died while a lab stood still lets that lab go on as soon as it runs again.
     restart: unless-stopped

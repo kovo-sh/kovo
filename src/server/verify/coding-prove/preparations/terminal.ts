@@ -95,6 +95,7 @@ function oobHostArmPort(
         ...{ drain, rung },
         causalCore: core,
         hostOrder: id => roundHostOrder(state, id),
+        binaryCustody: id => state.exchanges.find(e => e.exchangeId === id)?.binaryCustody ?? null,
         onCounter: core.onCounter,
       }),
     sinkPersonasOf: actor =>

@@ -180,6 +180,7 @@ function round(
     },
     // THE production plane: the fact log's broker custody, run-filtered (`unprojected` when none reached the fact).
     wireAuthCustody: id => wireAuthCustodyPlane(log, log.getExchange(id)),
+    binaryCustody: () => null,
   }
 }
 

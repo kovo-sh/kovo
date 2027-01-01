@@ -6,6 +6,7 @@
  *   claimed -> open                 its holder stopped without settling it (the board's `stopped` lifecycle event), or gave
  *                                   it back (`kovo-board release`)
  *   claimed -> acquitted            `kovo-board acquit` by its holder, on a host-checked wire basis
+ *   claimed -> reproduced_unadmitted    the round an acquittal cited served the disclosure the lead claims
  *   open | claimed -> routed        `kovo-board attach`: an unrouted lead's request is known; its routed post carries on
  *   any -> settled_confirmed        a boarded kernel confirmation of the lead's exact route, oracle and input (`LeadInput`);
  *                                   one of another or an unstated input is kept beside the lead, which stays as it was
@@ -54,6 +55,7 @@ import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
 import { confirmedRouteOf, withoutPageFilters } from './lead-page-filter.ts'
 import { LeadRouteReader, type LeadRouteLedger } from './lead-route-reader.ts'
 import {
+  leadStateLabel,
   transitionLead,
   type BoardLeadState,
   type LeadLifecycleEvent,
@@ -165,6 +167,7 @@ export interface FrontierLease {
 
 type LeadAcquitResult =
   | { readonly kind: 'acquitted'; readonly acquittal: LeadAcquittal }
+  | { readonly kind: 'reproduced'; readonly state: BoardLeadState }
   | { readonly kind: 'refused'; readonly reason: string }
 
 type LeadAttachResult =
@@ -190,6 +193,8 @@ type LiveLeadState = Extract<BoardLeadState, { readonly kind: 'open' | 'claimed'
 const open = (openRevision: number) => ({ kind: 'open', openRevision }) as const
 
 const isLive = (s: BoardLeadState): s is LiveLeadState => s.kind === 'open' || s.kind === 'claimed'
+
+const isUnsettled = (s: BoardLeadState) => isLive(s) || s.kind === 'reproduced_unadmitted'
 
 const holdsClaim = (s: BoardLeadState, workerId: string): boolean =>
   s.kind === 'claimed' && s.workerId === workerId
@@ -229,26 +234,6 @@ function routesMeet(
   const covers = (r: string, operationKey: string): boolean =>
     operationMatchesLeadRoute({ origin: null, route: r }, { origin: null, operationKey })
   return covers(route, at.route) || covers(at.route, route)
-}
-
-/** A lead's state in one phrase (`kovo-board leads` rows and refusals). */
-export function leadStateLabel(s: BoardLeadState): string {
-  switch (s.kind) {
-    case 'open':
-      return 'open'
-    case 'claimed':
-      return `claimed by ${s.workerId}`
-    case 'acquitted':
-      return `acquitted by ${s.workerId} (${s.basis})`
-    case 'routed':
-      return `routed as #${s.routedSeq}`
-    case 'settled_confirmed':
-      return `confirmed ${s.oracle} (receipt ${s.receiptId})`
-    case 'settled_policy_sealed':
-      return `sealed for policy review by proof ${s.roundId}${s.oracle === null ? '' : ` (${s.oracle})`}`
-    default:
-      return assertNever(s, 'BoardLeadState')
-  }
 }
 
 /**
@@ -460,9 +445,9 @@ export class BoardLeadLifecycle {
     return this.rows().filter(r => r.state.kind === 'open')
   }
 
-  /** The leads no agent settled, claimed ones included, board order. */
+  /** The leads no agent settled, claimed and reproduced ones included, board order. */
   unsettledRows(): readonly BoardLeadRow[] {
-    return this.rows().filter(r => isLive(r.state))
+    return this.rows().filter(r => isUnsettled(r.state))
   }
 
   /** The live open leads, and which of them a reader at `cursor` has not been shown open. */
@@ -481,6 +466,8 @@ export class BoardLeadLifecycle {
     const row = this.leads.get(seq)
     if (row === undefined) return this.notALead(seq)
     const { state } = row
+    if (state.kind === 'reproduced_unadmitted')
+      return refused(`#${seq} is ${leadStateLabel(state)}: prove it without a claim`)
     if (!isLive(state)) return refused(`#${seq} is already settled: ${leadStateLabel(state)}`)
     const lease = takeLease(holderOf(state), workerId)
     if (lease === 'contended') {
@@ -575,6 +562,12 @@ export class BoardLeadLifecycle {
     if (checked.kind === 'refused') {
       this.count('board.wire_acquit_refused')
       return checked
+    }
+    if (checked.kind === 'reproduced') {
+      this.count('board.lead_reproduced_unadmitted')
+      const at = `${workerId}:${offer.roundId}`
+      const { state: reproduced } = this.apply(row, { kind: 'reproduced', workerId, roundId: at })
+      return { kind: 'reproduced', state: reproduced }
     }
     const { basis } = checked
     this.apply(row, { kind: 'acquitted', workerId, basis: basis.kind })
@@ -698,6 +691,7 @@ export class BoardLeadLifecycle {
     const recorded = [...host.readWire(0).rows, ...(proof?.rows ?? [])]
     const refuted = wireRefutationOf(at, routes, roundId, { cited, round, recorded })
     if (refuted.kind === 'refused') return refused(refuted.reason)
+    if (refuted.kind === 'reproduced') return refuted
     const { exchanges } = refuted
     return { kind: 'checked', basis: { kind: 'wire', roundId, exchanges, summary } } as const
   }
@@ -751,7 +745,7 @@ export class BoardLeadLifecycle {
 
   /** Keep a confirmation of the lead's route and oracle that does not name its input, once per receipt. */
   private keepBeside(row: BoardLeadRow, c: ConfirmedEvent): void {
-    if (!isLive(row.state) || row.beside.some(b => b.receiptId === c.receiptId)) return
+    if (!isUnsettled(row.state) || row.beside.some(b => b.receiptId === c.receiptId)) return
     if (!this.asSentBy(row.lead, c).some(on => confirmationNamesLead(on, c))) return
     this.leads.set(row.lead.seq, { ...row, beside: [...row.beside, c] })
     this.count('board.lead_confirmed_beside')
