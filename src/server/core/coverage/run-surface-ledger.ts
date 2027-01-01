@@ -28,6 +28,7 @@ import {
   type ScopedOperationKey,
 } from './operation-identity.ts'
 import {
+  carrierNamesOf,
   surfaceOutcomeOf,
   type CredentialBearing,
   type DeclaredParamSlot,
@@ -64,6 +65,7 @@ interface OperationEntry {
   /** One slot per location and name. */
   readonly paramSlots: Map<string, DeclaredParamSlot>
   liveExemplar: string | null
+  readonly mountPaths: Set<string>
 }
 
 const paramSlot = ({ plane, name }: ParamName): string => `${plane}:${name}`
@@ -143,6 +145,7 @@ const answerSlot = (a: SurfaceAnswer, slotOf: (u: SightingUniverse) => string): 
     slotOf(a.universe),
     a.persona,
     a.requestAuth ?? 'unattested',
+    a.anonymousCarriers === undefined ? null : carrierNamesOf(a.anonymousCarriers),
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,
@@ -188,6 +191,8 @@ const proofSlot = (p: SurfaceProof): string =>
     p.attestedOwners.toSorted(),
     p.undeclaredAction ?? null,
     p.wireObservedServedIdParams,
+    p.anonymousCarriers === undefined ? null : carrierNamesOf(p.anonymousCarriers),
+    p.sealedClaims?.toSorted() ?? null,
     p.verdict.kind,
     surfaceOutcomeOf(p.verdict),
     p.verdict.kind === 'confirmed' ? p.verdict.receiptId : null,
@@ -236,6 +241,7 @@ const recordOf = (e: OperationEntry, params: OperationParams): SurfaceOperationR
   proofs: [...e.proofs.values()],
   paramSlots: [...e.paramSlots.values()],
   liveExemplar: e.liveExemplar,
+  mountPaths: [...e.mountPaths],
   ...params,
 })
 
@@ -412,6 +418,15 @@ export class RunSurfaceLedger {
   private addLiveExemplar(entry: OperationEntry, liveExemplar: string | null): void {
     if (entry.liveExemplar !== null || liveExemplar === null) return
     entry.liveExemplar = liveExemplar
+    this.answerMoves += 1
+  }
+
+  /** What one served path of a recorded operation shows of a numeric mount ({@link SurfaceOperationRecord.mountPaths}). */
+  recordMountPath(key: ScopedOperationKey, path: string | null): void {
+    const held = this.operations.get(key)?.mountPaths
+    // Paths of one operation differ in the number alone, and a second number already proves it a record id.
+    if (held === undefined || path === null || held.size > 1 || held.has(path)) return
+    held.add(path)
     this.answerMoves += 1
   }
 
@@ -597,6 +612,7 @@ export class RunSurfaceLedger {
       proofs: new Map(),
       paramSlots: new Map(),
       liveExemplar: null,
+      mountPaths: new Set(),
     }
     this.operations.set(identity.key, entry)
     const templates = this.templates.get(identity.origin) ?? new OperationTemplateIndex()

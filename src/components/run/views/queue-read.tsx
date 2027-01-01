@@ -11,7 +11,9 @@ import { indexFindingFixStates, normalizeFindingSeverityOverride } from '../../.
 import { redactHeaders } from './finding-redaction.ts'
 import { loadExchange, useFullExchange, useRun, useRunModel } from '../data.tsx'
 import { Disclosure, LinkRow, Section, Tag } from '../display.tsx'
-import { cap, capF, fmtDate, fmtN, fmtRel, fmtTime, fmtUsd, host, plural, prettyBody, words } from '../format.ts'
+import {
+  cap, capF, fmtDate, fmtN, fmtRel, fmtTime, fmtUsd, host, operatorErrorCopy, plural, prettyBody, words,
+} from '../format.ts'
 import { CopyMorphIcon, CovSwatch, FixStatePill, SevGlyph, StatusGlyph, useCopyFlash } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
 import type { IconName } from '../icons.tsx'
@@ -274,38 +276,47 @@ function evidenceFor(model: RunModel, it: FindingItem) {
 
 const obsText = (v: unknown) => v == null ? null : typeof v === 'string' ? v : JSON.stringify(v)
 
+export type RedactedCurl =
+  | { kind: 'full' | 'summary_only'; curl: string }
+  | { kind: 'unread'; why: string }
+
+/** The reason as one line: a second one would leave the shell comment it is printed in. */
+const oneLine = (e: unknown) => operatorErrorCopy(e).replace(/\s+/g, ' ')
+
 /**
  * The one cURL clipboard path (Finding footer, Queue, Exchanges drawer): sensitive request headers are
- * masked before formatting, so a copied command never carries a live credential. Null when unavailable.
+ * masked before formatting, so a copied command never carries a live credential. When the recorded request cannot be read, its
+ * summary gives a command without headers that says so in a comment (`summary_only`); without one there is no command.
  */
-export async function redactedCurlFor(runId: string, exchangeId: string, summary?: Exchange): Promise<string | null> {
-  const full = await loadExchange(runId, exchangeId).catch(() => null)
-  const ex = full ?? summary
-  if (!ex) return null
-  return formatExchangeAsCurl({
-    method: ex.method,
-    origin: ex.origin,
-    pathAndQuery: ex.pathAndQuery,
-    reqHeaders: full ? redactHeaders(full.reqHeaders) : undefined,
-    personaHandle: ex.personaHandle,
-  })
+export async function redactedCurlFor(runId: string, exchangeId: string, summary?: Exchange): Promise<RedactedCurl> {
+  const read = await loadExchange(runId, exchangeId).then(
+    full => ({ kind: 'full' as const, full }),
+    (e: unknown) => ({ kind: 'unread' as const, why: `Kovo could not read the recorded request: ${oneLine(e)}` }),
+  )
+  if (read.kind === 'full') {
+    const { method, origin, pathAndQuery, reqHeaders, personaHandle } = read.full
+    const curl = formatExchangeAsCurl({ method, origin, pathAndQuery, reqHeaders: redactHeaders(reqHeaders), personaHandle })
+    return { kind: 'full', curl }
+  }
+  if (!summary) return read
+  const { method, origin, pathAndQuery, personaHandle } = summary
+  const curl = formatExchangeAsCurl({ method, origin, pathAndQuery, personaHandle })
+  return { kind: 'summary_only', curl: `# The request headers are missing. ${read.why}\n${curl}` }
 }
 
 /**
  * How to repeat a finding, as the report prints it: every step as one commented script. Where the evidence lacks a step or
- * the server gives none, the cited request alone, under the reason. Null when there is neither.
+ * the server gives none, the cited request alone, under the reason. Throws when that one cannot be read either.
  */
-export async function reproScriptFor(runId: string, findingId: string, exchangeId?: string, summary?: Exchange): Promise<string | null> {
+export async function reproScriptFor(runId: string, findingId: string, exchangeId: string, summary?: Exchange): Promise<string> {
   const read = await findingReproductionsAction({ data: { runId, findingId } }).then(
     ([found]) => found?.reproduction ?? { kind: 'incomplete' as const, why: 'Kovo has no steps on record.' },
-    (e: unknown) => {
-      const reason = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ')
-      return { kind: 'incomplete' as const, why: `The Kovo server gave no steps: ${reason}` }
-    },
+    (e: unknown) => ({ kind: 'incomplete' as const, why: `The Kovo server gave no steps: ${oneLine(e)}` }),
   )
   if (read.kind === 'steps') return read.script
-  const one = exchangeId ? await redactedCurlFor(runId, exchangeId, summary) : null
-  return one && `# ${read.why}\n${one}`
+  const one = await redactedCurlFor(runId, exchangeId, summary)
+  if (one.kind === 'unread') throw new Error(one.why)
+  return `# ${read.why}\n${one.curl}`
 }
 
 /** Inline Copy-as-cURL button sourced from a finding's primary cited exchange (in-button copy→check feedback). */
@@ -318,8 +329,8 @@ export function CopyCurlButton({ exchangeId }: { exchangeId: string | undefined 
   const copy = async () => {
     try {
       const cmd = await redactedCurlFor(detail.run.id, exchangeId, model.exchangeById.get(exchangeId))
-      if (!cmd) { toast.show('Exchange details unavailable', { tone: 'error' }); return }
-      await navigator.clipboard?.writeText(cmd)
+      if (cmd.kind === 'unread') { toast.show('Exchange details unavailable', { tone: 'error', sub: cmd.why }); return }
+      await navigator.clipboard?.writeText(cmd.curl)
       flash()
     } catch {
       toast.show('Could not copy to clipboard', { tone: 'error' })

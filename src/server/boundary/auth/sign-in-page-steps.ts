@@ -8,7 +8,9 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import type { SignInBrowser } from './sign-in-browser.ts'
 import { actOn, fillField, pressControl } from './sign-in-cover.ts'
 import { isRenderedInput, isShown, type LoginFieldSelector } from './sign-in-fields.ts'
+import type { SignInForms } from './sign-in-mail-form.ts'
 import { onPage, type PageJudge } from './sign-in-on-page.ts'
+import type { SignInProof } from './sign-in-proof.ts'
 import type { PreparedSubmit } from './sign-in-submit.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
@@ -151,11 +153,32 @@ export const noFormOn = (loginUrl: string, signsInBy: 'password' | 'mail'): stri
     : `Could not locate an email input on ${loginUrl} to ask for the account's mail.`
 
 /** A page without passwords is its sign-in page again when it is the same address and still asks for the email. */
-export async function asksAddressAgain(
+async function asksAddressAgain(
   page: AuthBrowserPage,
   { origin, pathname }: URL,
   { selector }: LoginFieldSelector,
 ): Promise<boolean> {
   const at = new URL(page.url())
   return at.origin === origin && at.pathname === pathname && (await isShown(page, selector))
+}
+
+/**
+ * Structural completion check (vendor-agnostic): a browser that still shows the sign-in form on the login origin, or on an
+ * origin where Kovo typed the account's data (a provider's page), did not complete the login: the credentials were rejected, or
+ * an interactive challenge (CAPTCHA, anti-bot) blocked it. A password form on any other origin says nothing of the sign-in.
+ */
+export async function asksToSignInAgain(
+  page: AuthBrowserPage,
+  proof: SignInProof,
+  at: {
+    readonly loginUrl: URL
+    readonly typedAt: ReadonlySet<string>
+    readonly emailField: LoginFieldSelector
+    readonly forms: Pick<SignInForms, 'rendered'>
+  },
+): Promise<boolean> {
+  const { loginUrl, typedAt, emailField, forms } = at
+  if (proof.kind === 'mailed' && (await asksAddressAgain(page, loginUrl, emailField))) return true
+  const { origin } = new URL(page.url())
+  return (origin === loginUrl.origin || typedAt.has(origin)) && (await forms.rendered())
 }

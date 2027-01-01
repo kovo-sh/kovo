@@ -10,6 +10,7 @@
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -943,8 +944,10 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       { ...DEFECT_ARGS, ...patch },
       {
         ...{ labels: LABELS, timelineCount: 0, omittedCount: 0 },
+        writtenRecordOwner: 'not_settled_as_actor',
         operation,
         effectPlane: 'state',
+        gatedCredential: 'none',
         acquittalObligation: 'operation_grant',
         conflictingDenials: [],
       },
@@ -960,7 +963,9 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     assert.deepEqual(properties['executedBranchPolicy']!.enum, EXECUTED_BRANCH_POLICIES)
     assert.deepEqual(
       properties['restrictionBasis']!.enum,
-      RESTRICTION_BASES.filter(b => b !== 'unescaped_stored_sink'),
+      RESTRICTION_BASES.filter(
+        b => b !== 'unescaped_stored_sink' && b !== 'shipped_source_credential',
+      ),
     )
     assert.deepEqual(properties['requirementBasis']!.enum, REQUIREMENT_BASES)
     const order = Object.keys(properties)
@@ -987,8 +992,8 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       for (const value of FACT_VALUES[key]) {
         const decoded = decode({ [key]: value })
         const acquitted = decode({ [key]: value, label: OPEN })
-        if (value === 'unescaped_stored_sink') {
-          // No stored script ran here: the value is not offered under any label, and stating it admits nothing.
+        if (value === 'unescaped_stored_sink' || value === 'shipped_source_credential') {
+          // No stored script ran here, and no value gated the probe: the value is not offered under any label, and stating it admits nothing.
           for (const refused of [decoded, acquitted]) {
             assert.ok(refused.kind === 'fact_rejected' && refused.fault === 'not_offered')
             assert.equal(selfContradictionOf(refused), null)
@@ -1153,7 +1158,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
             const verdict = brief.leadId === sealed.id ? label : VIOLATED
             return { kind: 'submitted', args: { ...DEFECT_ARGS, label: verdict, citations } }
           },
-          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
+          spanClaims: SCRIPTED_SPAN_CLAIMS,
         },
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,

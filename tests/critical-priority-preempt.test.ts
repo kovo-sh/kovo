@@ -123,7 +123,6 @@ describe('lease fold behind the gate-core reservation (pool-headroom-cost)', () 
       gateCoresLaunch: 4,
       cpuFloorJobs: 0,
       mergeGates: 1,
-      trainChecks: 0,
     })
     assert.deepEqual([b?.cores, b?.leasedCores, b?.ramGb, b?.gates], [0, 6, 4, 1])
   })

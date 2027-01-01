@@ -203,6 +203,18 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
       },
       properties: { findingId: item.findingId, replaySpecId: item.replaySpecId },
     }))
+  for (const item of input.unreadableRetestArtifacts ?? []) {
+    if (!emittedFindingIds.has(item.findingId)) continue
+    notifications.push({
+      descriptor: { id: 'kovo/unreadable-retest-artifact' },
+      level: 'warning',
+      message: {
+        text: `Retest artifact ${item.artifactId} of finding ${item.findingId} could not be read (${item.code}); `
+          + 'a multi-step retest verdict it holds is missing.',
+      },
+      properties: { ...item },
+    })
+  }
 
   // The reviewed advisory tiers (Tier 2 Live Verified, Tier 3 Source-Evidenced): `review` rows, never counted as confirmed and
   // never an exit code. Unreviewed leads and finding-backed drafts emit no row.
@@ -329,8 +341,8 @@ export function exportReportSarif(
     enrichedFindings.map(f => [f.id, { title: f.title, severity: f.severity, cwe: f.cwe ?? null }]),
   )
   // Structured retest artifacts carry `patchBrokeHopId`/`compositeVerdict`; parity with Markdown + receipt bundle.
-  const retestArtifactsById = loadRetestCompositeArtifacts(storage, run.id, retestRows)
-  const storeComposites = extractStoreCompositeReceipts(specRows, retestRows, findingsMetaById, retestArtifactsById)
+  const retestArtifacts = loadRetestCompositeArtifacts(storage, run.id, retestRows)
+  const storeComposites = extractStoreCompositeReceipts(specRows, retestRows, findingsMetaById, retestArtifacts.byId)
   const compositeReceipts: SarifCompositeReceiptInput[] = [
     ...storeComposites.receipts,
     ...(options.compositeReceipts ?? []),
@@ -363,6 +375,7 @@ export function exportReportSarif(
     patches,
     ...(compositeReceipts.length > 0 ? { compositeReceipts } : {}),
     undecodableComposites: storeComposites.undecodable,
+    unreadableRetestArtifacts: retestArtifacts.unreadable,
     replaySpecShaById,
     approvedExchangeIds,
     executionSuccessful: run.status !== 'failed',

@@ -20,7 +20,8 @@ interface BrokerRunStateInternals {
   sessionJars: Map<string, { runId: string }>
   latestScopeRevisionByRun: Map<string, number>
   personaSessionOwnersByRun: Map<string, Map<string, unknown>>
-  personaScopeMismatchesByRun: Map<string, PersonaScopeMismatchRecord[]>
+  /** `origin\0expected\0observed\0source` of every mismatch the run reported. */
+  personaScopeMismatchKeysByRun: Map<string, Set<string>>
   ephemeralTokenDigestsByRun: Map<string, Map<string, unknown>>
   transportConfig: TransportConfig
 }
@@ -39,7 +40,7 @@ export function brokerRunStateCounts(broker: RequestBroker, runId: string) {
     sessionJars,
     hasScopeRevision: state.latestScopeRevisionByRun.has(key),
     personaSessionOwners: state.personaSessionOwnersByRun.get(key)?.size ?? 0,
-    personaScopeMismatches: state.personaScopeMismatchesByRun.get(key)?.length ?? 0,
+    personaScopeMismatches: state.personaScopeMismatchKeysByRun.get(key)?.size ?? 0,
     ephemeralTokenDigests: state.ephemeralTokenDigestsByRun.get(key)?.size ?? 0,
     redactedSecrets: broker.getRegisteredSecrets(runId).length,
   }
@@ -50,9 +51,15 @@ export function brokerPersonaScopeMismatches(
   broker: RequestBroker,
   runId?: string,
 ): PersonaScopeMismatchRecord[] {
-  const ledger = internals(broker).personaScopeMismatchesByRun
-  if (runId !== undefined) return [...(ledger.get(normalizeRunKey(runId)) ?? [])]
-  return [...ledger.values()].flat()
+  const ledger = internals(broker).personaScopeMismatchKeysByRun
+  const keys =
+    runId === undefined
+      ? [...ledger.values()].flatMap(seen => [...seen])
+      : [...(ledger.get(normalizeRunKey(runId)) ?? [])]
+  return keys.map(key => {
+    const [origin = '', expected = '', observed = '', source = ''] = key.split('\0')
+    return { origin, expected, observed, source }
+  })
 }
 
 /** The broker's resolved (env + options) transport configuration. */

@@ -151,8 +151,12 @@ function firebaseLab(t, block = BLOCK) {
     rpc: async (name, data) => {
       state.rpc[name] = data
       if (name === 'createProject') return { id: '00000000-0000-4000-8000-0000000000ef' }
-      if (name === 'registerLabGateway') state.labGateway = data.gateway
-      if (name === 'projectData') return { project: { labGateway: state.labGateway }, assets: [] }
+      if (name === 'registerLabGateway') {
+        const { tokens: _tokens, ...known } = data.gateway
+        state.labGateway = state.isOldServer ? known : data.gateway
+      }
+      if (name === 'projectData')
+        return { project: { labGateway: state.labGateway }, assets: [], personas: state.personas }
       return name === 'workspaceData' ? { projects: [] } : { hosts: [] }
     },
     onProgress: ({ label, step, total }) => state.progress.push({ label, step, total }),
@@ -381,22 +385,29 @@ test("a lab with WorkOS makes its key, sends the app's paths to the service, and
   const answer = { kind: 'http', status: 500, body: 'no table', bodyChars: 8 }
   const refusal = { event: 'event_1', type: 'user.created', url: events.url, answer }
   const told = { kind: 'told', deliveries: [{ ...refusal, state: 'failed', attempts: 4 }] }
-  state.reports = [PASSES, told, PASSES]
+  state.reports = [PASSES, told, PASSES, told]
   const booted = await boot()
-  // After the check of the service, and only at a boot.
+  // After the check of the service.
   assert.equal(state.checks[1].args.at(-2), '/etc/kovo/workos/lab-workos/events.mjs')
   assert.deepEqual(
     booted.warnings.map(({ code, message }) => [code, message.includes('HTTP 500 no table')]),
     [['sign_in_events_not_taken', true]],
   )
-  const { step, total } = state.progress.at(-1)
-  assert.equal(step, total)
+  const stepsAddUp = () => {
+    const { step, total } = state.progress.at(-1)
+    assert.equal(step, total)
+  }
+  stepsAddUp()
   const key = /^KOVO_WORKOS_API_KEY="?([^"\n]+)/m.exec(
     readFileSync(join(repo, '.kovo', '.env'), 'utf8'),
   )[1]
   web.environment = { WORKOS_API_KEY: key }
   const restored = await restore()
-  assert.equal(state.checks.length, 1)
+  assert.equal(state.checks.length, 2)
+  assert.deepEqual(restored.warnings, booted.warnings, 'the app still does not know the account')
+  stepsAddUp()
+  state.reports = [PASSES, { ...told, deliveries: [{ ...refusal, state: 'delivered' }] }]
+  assert.deepEqual((await restore()).warnings, [])
   for (const ready of [booted, restored]) {
     assert.equal(ready.kind, 'ready', JSON.stringify(ready))
     assert.equal(ready.vendors.at(-1).vendor, 'workos')
@@ -523,6 +534,35 @@ test('a second sign-in service boots and restarts beside Firebase or alone, unle
     assert.ok(!state.verbs.includes('up'))
     assert.ok(!shared.hint.includes(WEB_KEY))
   }
+})
+
+test("a restore asks the server again for the address of the lab's Firestore, and names the accounts that lack it", async t => {
+  const { state, write, writeRules, boot, restore } = firebaseLab(t)
+  writeRules('rules one')
+  write(WITH_FIRESTORE)
+  state.isOldServer = true
+  const codes = ({ kind, warnings }) => {
+    assert.equal(kind, 'ready')
+    return warnings.map(({ code }) => code)
+  }
+  const booted = await boot()
+  assert.deepEqual(codes(booted), ['gateway_needs_newer_server'])
+  assert.deepEqual((await restore()).warnings, booted.warnings)
+  // `kovo upgrade` brings the lab back with a restore.
+  state.isOldServer = false
+  assert.deepEqual(codes(await restore()), [])
+  assert.equal(state.labGateway.tokens.kind, 'audience')
+
+  state.personas = [
+    {
+      ...{ id: 'id-ada', handle: 'ada', authKind: 'login', roleLabel: '', privilege: 'member' },
+      ...{ originAllowlist: [booted.origin], tenantRef: 'org-a' },
+      loginConfig: { adapter: 'browser_session', email: 'ada@app-a.test' },
+    },
+  ]
+  delete state.rpc.registerLabGateway
+  assert.deepEqual(codes(await restore()), ['accounts_without_gateway'])
+  assert.ok(!('registerLabGateway' in state.rpc), 'the project has it')
 })
 
 const WITH_FIRESTORE = { ...BLOCK, firestore: { rules: 'firestore.rules' } }

@@ -114,7 +114,7 @@ test('real cli.ts: an undeclared persona-file privilege exits 1 before any scan'
       'scripts/cli.ts',
       'scan',
       '--origin',
-      FILE_ORIGIN,
+      ORIGIN,
       '--persona',
       `t:${file}`,
     ],

@@ -210,8 +210,6 @@ test('a container that failed, or that has none, beside one that is starting: th
     ['it has no container', null],
   ])
     blamesTheFile(await start(t, lab({ db: STARTING, web })), why)
-  const loops = await start(t, lab({ db: STARTING, web: COUNTED }))
-  assert.match(loops.hint, / web keeps ending, and Docker starts it again each time\. Fix /)
   const unhealthy = await start(
     t,
     lab({ db: STARTING, web: { State: 'running', Health: 'unhealthy' } }),

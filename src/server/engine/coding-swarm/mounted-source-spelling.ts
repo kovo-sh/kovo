@@ -115,14 +115,14 @@ export const hasLiteral = (template: string): boolean =>
   template.split('/').some(s => s !== '' && s !== ':id' && s !== '*')
 
 /**
- * Each origin's live paths: the templates that answered and the concrete paths kept for them. A path that only redirects to
+ * Each origin's live paths: the templates that answered and the concrete paths kept for them, a lab fork's included. A path that only redirects to
  * itself under a prefix is not served where it is spelled.
  */
 function livePathsOf(
   operations: readonly SurfaceOperationRecord[],
 ): ReadonlyMap<CanonicalOrigin, readonly string[]> {
   const livePaths = new Map<CanonicalOrigin, string[]>()
-  for (const { identity, answers, liveExemplar } of operations) {
+  for (const { identity, answers, liveExemplar, mountPaths } of operations) {
     const { template } = identity.operation
     const isServed = answers.some(
       a => isLive(a) && !(isRedirect(a.status) && a.locationTemplate?.endsWith(template)),
@@ -130,7 +130,7 @@ function livePathsOf(
     if (!isServed) continue
     const known = livePaths.get(identity.origin) ?? []
     livePaths.set(identity.origin, known)
-    known.push(template, ...(liveExemplar === null ? [] : [liveExemplar]))
+    known.push(template, ...(liveExemplar === null ? [] : [liveExemplar]), ...mountPaths)
   }
   return livePaths
 }
@@ -192,7 +192,7 @@ const servesAsSpelled = (
   )
 
 /** Whether one file registers both operations, as far as the files of each are known. */
-function sharesHandlerFile(a: SurfaceOperationRecord, b: SurfaceOperationRecord): boolean {
+export function sharesHandlerFile(a: SurfaceOperationRecord, b: SurfaceOperationRecord): boolean {
   const [own, other] = [filesOf(a), filesOf(b)]
   return own.length === 0 || other.length === 0 || other.some(f => own.includes(f))
 }

@@ -162,9 +162,9 @@ export interface AdmissionRequest {
   runId?: string | undefined
   assignmentId?: string | undefined
   /**
-   * Host-only hop custody forwarded into the Tier-3 approval context (local-lab recon guard): every broker HTTP
-   * admission (`toAdmissionRequest`, the h1 redirect target) carries its required `BrokerHttpRequest.hopCustody`;
-   * absent only on scope-hop and WebSocket admissions.
+   * Host-only hop custody read by the local-lab recon guard (Tier-2 POST default and Tier-3 approval context): every
+   * broker HTTP admission, h1 redirect targets included, is built by `toAdmissionRequest` and carries its required
+   * `BrokerHttpRequest.hopCustody`; absent only on scope-hop and WebSocket admissions.
    */
   hopCustody?: BrokerHopCustody | undefined
 }

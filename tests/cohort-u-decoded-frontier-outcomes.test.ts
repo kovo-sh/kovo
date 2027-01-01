@@ -88,6 +88,7 @@ async function surface(t: TestContext) {
     const hop = routeHopOf(
       {
         requestAuth: 'unattested',
+        anonymousCarriers: null,
         persona,
         req: {
           ...{ url, method: 'POST', headers, body, caller: rootCaller() },

@@ -197,7 +197,23 @@ describe('a bundle with more than one ref', () => {
     assert.match(f.log(), /job\nextra\nworker-only\n/)
   })
 
-  it("the worker's HEAD already reaches the commit: its ref still rides with the extra one", async () => {
+  it("the worker's HEAD already reaches the commit: only that commit and the extra one are sent", async () => {
+    const f = fixture()
+    f.workerAt(f.commit(f.local, 'worker-only', f.shared))
+    const extra = f.commit(f.local, 'extra', f.root0)
+    const res = await runRemoteJob({
+      ...f.io,
+      baseRef: f.shared,
+      extraRefs: [extra],
+      cmd: `cat shared.txt && git show ${extra}:extra.txt`,
+    })
+    assertRan(f, res, 'incremental')
+    assert.deepEqual(f.header().needs, [f.root0])
+    assert.deepEqual(f.header().tips.sort(), [f.shared, extra].sort())
+    assert.match(f.log(), /shared\nextra\n/)
+  })
+
+  it("the worker's HEAD already reaches the commit: one without a parent comes in a full bundle", async () => {
     const f = fixture()
     const extra = f.commit(f.local, 'extra', f.root0)
     const res = await runRemoteJob({

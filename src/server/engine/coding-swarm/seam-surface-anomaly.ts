@@ -9,6 +9,7 @@ import type { OperationIdentity } from '../../core/coverage/operation-identity.t
 import { answersByBaseline, answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import {
   isServedAnswer,
+  presentsFewerCarriers,
   type SurfaceAnswer,
   type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
@@ -27,7 +28,7 @@ import { assertNever } from './seam-contracts.ts'
 import { wasSent } from './method-sibling-frontier.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 import type { SignInMountReader } from '../../core/http/prg-write-redirect.ts'
-import { actedBasisOf } from './unproved-operations.ts'
+import { actedBasisOf } from './acted-basis.ts'
 
 export type WireAnomalyKind =
   | StatusSplitKind
@@ -67,8 +68,12 @@ export interface WireAnomaly {
  */
 export type StatusSplitKind = 'authentication_split' | 'principal_split'
 
-/** The anonymous status fact is shown in the round notes only. */
-export type RouteLedgerFactKind = StatusSplitKind | 'multi_persona_write' | 'anon_2xx_write'
+/** The anonymous write facts are shown in the round notes only. `anon_prg_write`: carried out, and answered by Post/Redirect/Get. */
+export type RouteLedgerFactKind =
+  | StatusSplitKind
+  | 'multi_persona_write'
+  | 'anon_2xx_write'
+  | 'anon_prg_write'
 
 /** A GraphQL `2xx` that served no field asked for is an answer of its own kind, never the bucket of a served one. */
 const answerBucketOf = (a: SurfaceAnswer): string =>
@@ -182,29 +187,40 @@ interface AnomalyState {
 /** A handed-off anomaly no settled verdict retired, as `kovo-board open` lists it. */
 export type OpenWireAnomaly = PlacedOperation & Pick<WireAnomaly, 'kind' | 'exchangeIds'>
 
+/** Whether an answer refused its request on who sent it. */
+const isAccessRefusal = ({ status }: SurfaceAnswer): boolean => status === 401 || status === 403
+
 /**
- * Whether a signed-out persona got from a read what the anomaly is about: the read itself, or, for a redirect to the canary,
- * a redirect off the origin. What a public read shows is no open work.
+ * Whether a read was served to somebody signed out for what they asked, not for what they presented: no signed-out request
+ * that left a carrier of the served one out was refused in the same universe. An unknown footprint shows nothing left out.
  */
-const isPublicRead = (kind: WireAnomalyKind, { identity, answers }: SurfaceOperationRecord) =>
-  !isStateChangingMethod(identity.operation.method) &&
-  answers.some(
-    a =>
-      !a.authenticated &&
-      (isServedAnswer(a) ||
-        (kind === 'redirect_canary' && a.redirectTarget?.relation === 'cross_origin')),
+function isPublicRead({ identity, answers }: SurfaceOperationRecord): boolean {
+  if (isStateChangingMethod(identity.operation.method)) return false
+  const anonymous = answers.filter(a => !a.authenticated)
+  const refusedWithLess = new Set(
+    [...answersByUniverse(anonymous).values()].flatMap(drawn => {
+      const refused = drawn.filter(isAccessRefusal).flatMap(a => a.anonymousCarriers ?? [])
+      return drawn.filter(
+        ({ anonymousCarriers: sent }) =>
+          sent !== undefined && refused.some(less => presentsFewerCarriers(less, sent)),
+      )
+    }),
   )
+  return anonymous.some(a => isServedAnswer(a) && !refusedWithLess.has(a))
+}
 
 /** Whether an unretired anomaly still says something of its operation that the open work should show. */
 function isOpenOn(kind: WireAnomalyKind, o: SurfaceOperationRecord): boolean {
   switch (kind) {
     case 'authentication_split':
     case 'principal_split':
+      return !isPublicRead(o)
+    // A write two personas carried out is no read, and a canary that crossed principals stays one whoever else is served.
     case 'multi_persona_write':
     case 'foreign_canary':
     case 'redirect_canary':
     case 'vertical_canary':
-      return !isPublicRead(kind, o)
+      return true
     case 'unexplored_template':
       // Answered by the first request sent there. A browser frame alone does not say whether a read is public.
       return isStateChangingMethod(o.identity.operation.method) && !wasSent(o)
@@ -257,7 +273,7 @@ export class RouteLedgerSettlement {
     return this.anomalies.has(anomalyKeyOf(kind, at))
   }
 
-  /** The unretired anomalies on `operations`, hand-off order, without those of a public read ({@link isOpenOn}). */
+  /** The unretired anomalies on `operations`, hand-off order, without the status splits of a public read ({@link isOpenOn}). */
   openOn(operations: readonly SurfaceOperationRecord[]): readonly OpenWireAnomaly[] {
     const byPlace = new Map(
       operations.map(o => [`${o.identity.origin} ${o.identity.operation.key}`, o]),
@@ -331,13 +347,16 @@ export function differentialsOf(
   })
   if (!isStateChangingMethod(identity.operation.method)) return [...splits, ...writes]
   const anonymousWrites = byUniverse.flatMap(([universe, drawn]) => {
-    const sightings = drawn.filter(
-      a =>
-        !a.authenticated &&
-        canonicalPersonaId(a.persona) === ANONYMOUS_PERSONA &&
-        statusBucketOf(a.status) === '2xx',
+    const anonymous = drawn.filter(
+      a => !a.authenticated && canonicalPersonaId(a.persona) === ANONYMOUS_PERSONA,
     )
-    return sightings.length === 0 ? [] : [{ kind: 'anon_2xx_write' as const, universe, sightings }]
+    const isPrg = (a: SurfaceAnswer): boolean =>
+      actedBasisOf(a, identity.operation, mountsOn(identity.origin)).kind === 'prg_write_3xx'
+    const served = anonymous.filter(a => statusBucketOf(a.status) === '2xx')
+    return [
+      { kind: 'anon_2xx_write' as const, universe, sightings: served },
+      { kind: 'anon_prg_write' as const, universe, sightings: anonymous.filter(isPrg) },
+    ].filter(({ sightings }) => sightings.length > 0)
   })
   return [...splits, ...writes, ...anonymousWrites]
 }

@@ -2,11 +2,14 @@
  * `Execution` grant helpers: origin admission, per-worker broker grant hooks (tier-3 state-change approval, broker
  * audit + circuit handling), and capability vaults.
  */
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { isScanTargetOrigin } from '../../domain/project-inputs.ts'
 import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
-import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { AssignmentNotFoundError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Assignment, Run, Store } from '../store.ts'
+import { resolveV9RepoDir } from '../engine/multirepo-layout.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
 import { BrokerDenied, type Grant } from '../boundary/transport/broker.ts'
 import { redact, type NamedSecret } from '../redact.ts'
@@ -89,6 +92,70 @@ export function projectReposMount(
   )
 }
 
+/** Why a run may not start. The message is for the user, whole. */
+export class RunIntakeRefusedError extends Error {
+  override readonly name = 'RunIntakeRefusedError'
+  readonly code: 'target_not_local_lab' | 'source_missing' | 'source_unreadable'
+
+  constructor(code: RunIntakeRefusedError['code'], message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+const sourceUnreadable = (what: string, errorName: string) =>
+  new RunIntakeRefusedError(
+    'source_unreadable',
+    `Not started: Kovo could not read ${what} (${errorName}). Link or mount the repository again, then start a new scan.`,
+  )
+
+/**
+ * The project's source checkout: the repo itself, or the parent of several. Throws a {@link RunIntakeRefusedError} unless
+ * every mounted repo can be listed and holds a file: a run never goes on without source. A project without any stays a
+ * draft.
+ */
+export function requireRunSource(storage: Store, projectId: string): string {
+  const source = resolveV9RepoDir(storage, projectId)
+  if (source.kind === 'unreadable')
+    throw sourceUnreadable("the project's source code", source.errorName)
+  if (source.kind === 'none_mounted')
+    throw new RunIntakeRefusedError(
+      'source_missing',
+      "Not started: this project has no source code. Add the app's repository to the project, then start a new scan.",
+    )
+  const reposDir = projectReposDir(storage.directory, projectId)
+  for (const mountPath of listMountedRepos(reposDir)) {
+    const name = mountPath.slice('/repos/'.length)
+    let entries: string[]
+    try {
+      entries = readdirSync(join(reposDir, name))
+    } catch (error) {
+      throw sourceUnreadable(name, (error as NodeJS.ErrnoException).code ?? 'unknown error')
+    }
+    if (entries.every(entry => entry === '.git'))
+      throw new RunIntakeRefusedError(
+        'source_missing',
+        `Not started: the checkout of ${name} has no files. Link or mount the repository again, then start a new scan.`,
+      )
+  }
+  return source.dir
+}
+
+/**
+ * What every run needs before it sends a request: targets that are all on this computer or in its labs, and readable
+ * source. Asked at the wake that starts the run, before any sign-in, and again before Phase 0.
+ */
+export function requireRunIntake(storage: Store, run: Run): void {
+  const outside = [...approvedOriginsSet(run)].filter(origin => !isScanTargetOrigin(origin))
+  if (outside.length > 0)
+    throw new RunIntakeRefusedError(
+      'target_not_local_lab',
+      `Not started: Kovo scans only an app on this computer or in a local lab, not ${outside.join(', ')}. ` +
+        'Start the app with `kovo lab boot` and scan that address.',
+    )
+  requireRunSource(storage, run.projectId)
+}
+
 /** Only a typed missing-row lookup proves the run or assignment is gone; any other read fault says nothing about it. */
 function isMissingRow(error: unknown): boolean {
   return error instanceof RunNotFoundError || error instanceof AssignmentNotFoundError
@@ -161,7 +228,6 @@ export function grantStateChangeApprover(
     const localLabAutoApproval =
       project.environment === 'local-lab' &&
       allowLocalLab &&
-      defaultRuntimeEnv().env.KOVO_ALLOW_LOCAL_LAB === '1' &&
       fresh.capabilityTier >= 3 &&
       (fresh.approvalPolicy ?? 'auto_review') !== 'strict' &&
       isLocalLabAutoApprovalOrigin(origin)

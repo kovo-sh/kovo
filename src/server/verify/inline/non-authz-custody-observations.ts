@@ -10,7 +10,8 @@
  */
 import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import { safeJsonParse } from '../../core/ports/store-primitives.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../kernel/support/host-order.ts'
 import type { HostSpanStamp } from '../../kernel/support/host-order.ts'
 import {
@@ -68,6 +69,23 @@ function numberAtPath(json: unknown, path: readonly string[]): number | null {
   return typeof cur === 'number' && Number.isFinite(cur) ? cur : null
 }
 
+/** RFC 6901 pointer of a member path, as `parseWireJsonText` keys its inexact numerals. */
+const pointerOf = (path: readonly string[]): string =>
+  path.map(seg => `/${String(seg).replaceAll('~', '~0').replaceAll('/', '~1')}`).join('')
+
+/**
+ * The number a recorded response body serves at `path`, read off the wire text. `null` when the text has no single reading
+ * (a repeated key: the last copy could hide the settled one) or a double cannot carry that numeral (two balances one unit
+ * apart would read as equal, or as two apart). Inexact numerals elsewhere in the body do not matter.
+ */
+function wireNumberAt(body: string, path: readonly string[]): number | null {
+  const wire = parseWireJsonText(body)
+  const reading = creditReading(wire)
+  if (reading === null) return null
+  if (wire.kind === 'unique' && wire.exactNumerals.has(pointerOf(path))) return null
+  return numberAtPath(reading.value, path)
+}
+
 /** One recorded exchange as a host-order arm: its host clock span (`startedAt` .. `startedAt + durationMs`). */
 interface ReadbackArm {
   readonly span: HostSpanStamp
@@ -85,7 +103,7 @@ const completedBefore = (a: ReadbackArm, b: ReadbackArm): boolean => a.seq < b.s
  * batch origin that lies strictly before (`before`) / after (`after`) every batch exchange in causal host order: a
  * `before` readback completed before any batch exchange was sent, an `after` readback was sent only after every batch
  * exchange completed. A readback whose host span straddles any batch arm (completion order alone would miss it), or a
- * malformed / missing span, never brackets.
+ * malformed / missing span, never brackets. A body the broker cut never serves a number: the cut may fall inside it.
  */
 function readbackValue(
   transcript: RaceTranscript,
@@ -99,6 +117,7 @@ function readbackValue(
   if (!rec?.request || !rec.response || batch.length === 0 || batchIds.includes(readId)) return null
   if (rec.request.method.toUpperCase() !== 'GET') return null
   if (rec.response.status < 200 || rec.response.status >= 300) return null
+  if (carriesBrokerCutMark(rec.response.headers)) return null
   if (batch.some(b => b?.request?.origin !== rec.request?.origin)) return null
   const read = readbackArmOf(rec)
   const bracketed = batch.every(b => {
@@ -108,9 +127,7 @@ function readbackValue(
       ? strictlyBeforeByHostOrder(read, arm, completedBefore)
       : strictlyBeforeByHostOrder(arm, read, completedBefore)
   })
-  return bracketed
-    ? numberAtPath(safeJsonParse<unknown>(transcript.body(readId) ?? '', undefined), path)
-    : null
+  return bracketed ? wireNumberAt(transcript.body(readId) ?? '', path) : null
 }
 
 /**

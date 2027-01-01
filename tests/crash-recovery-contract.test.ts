@@ -47,7 +47,7 @@ import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
-const ORIGIN = 'https://crash-recovery.example.test'
+const ORIGIN = 'http://crash-recovery-lab:8080'
 
 function makeTempDir(t: test.TestContext, prefix = 'kovo-crash-matrix-'): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -601,7 +601,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     const runtime = new AppRuntime({ dataDir: dir, maintenance: false, autoStartMaintenance: false })
     // Store open recovers pre-crash run and stashes kovo-lab-web-orphan; now seed a brand new live run!
     const liveProject = runtime.store.createProject(newProject.parse({
-      requestId: randomUUID(), name: 'LiveAfterBoot', environment: 'public', seeds: [ORIGIN],
+      requestId: randomUUID(), name: 'LiveAfterBoot', environment: 'local-lab', seeds: [ORIGIN],
     }))
     const liveRunId = runtime.store.createRun(newRun.parse({
       requestId: randomUUID(), projectId: liveProject.id, goal: 'Fresh live run',

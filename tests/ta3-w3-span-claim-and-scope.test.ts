@@ -117,6 +117,7 @@ describe('1. the check reads the case by the names the reviewer cited', () => {
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
         effectDataClass: 'metadata',
+        readImpact: 'settled_by_wire',
         citedSpans: [],
       },
       'standard',

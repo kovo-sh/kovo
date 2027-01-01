@@ -28,11 +28,13 @@ import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts
 import { catchAllProjectionOf } from './catch-all-projection.ts'
 import {
   mountedSpellingsOf,
+  sharesHandlerFile,
   standsAsSpelled,
   type MountedSpelling,
 } from './mounted-source-spelling.ts'
 import { assertNever } from './seam-contracts.ts'
-import { distinctPairs, hasActed, type ProberOwnerPair } from './unproved-operations.ts'
+import { hasActed } from './acted-basis.ts'
+import { distinctPairs, type ProberOwnerPair } from './unproved-operations.ts'
 
 /** One path template on its origin, spelled as the `operations` rows spell it. */
 interface SurfacePath {
@@ -52,6 +54,11 @@ export interface UnsentMutatingRow {
   readonly sibling2xxPersonas: readonly string[]
   /** Whose object a read on the same path served each persona ({@link PathSiblings.readOwners}). */
   readonly siblingReadOwners: readonly ProberOwnerPair[]
+  /**
+   * The other operations of its origin that a handler file of its own registers and the app acted on, as the app serves
+   * them, first-seen order (`[]`: none, or no handler file is known). It ranks and gates nothing.
+   */
+  readonly handlerFileSiblingsActed: readonly CanonicalOperationKey[]
 }
 
 /** The same for an operation that changes no state: something named it and no request reached it. */
@@ -190,6 +197,35 @@ export function pathSiblingsOf(
   }
 }
 
+/**
+ * Reads {@link UnsentMutatingRow.handlerFileSiblingsActed} of a source route: a route the source registers counts as acted
+ * where it is spelled or under a mount (`spellingsOf`).
+ */
+function actedInFileReader(
+  operations: readonly SurfaceOperationRecord[],
+  spellingsOf: (o: SurfaceOperationRecord) => readonly MountedSpelling[],
+  reachOf: (o: SurfaceOperationRecord) => OperationReachState,
+): (o: SurfaceOperationRecord) => readonly CanonicalOperationKey[] {
+  const acted = operations
+    .filter(o => o.handlers.length > 0)
+    .flatMap(source => {
+      const spelled = [source, ...spellingsOf(source).flatMap(({ record }) => record ?? [])]
+      const keys = spelled.filter(o => reachOf(o) === 'acted').map(o => o.identity.operation.key)
+      return keys.length === 0 ? [] : [{ source, keys }]
+    })
+  return o => {
+    // Without a handler file of its own, `sharesHandlerFile` tells it from no route.
+    if (o.handlers.length === 0) return []
+    const beside = acted.filter(
+      ({ source }) =>
+        source !== o &&
+        source.identity.origin === o.identity.origin &&
+        sharesHandlerFile(o, source),
+    )
+    return [...new Set(beside.flatMap(({ keys }) => keys))]
+  }
+}
+
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
 export class MethodSiblingFrontier {
   private readonly declared = new Map<string, AllowDeclaration>()
@@ -246,27 +282,32 @@ export class MethodSiblingFrontier {
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const siblingsOn = pathSiblingsOf(operations)
-    const unsent = new Map<string, OperationPlace>()
-    const listUnsent = (origin: CanonicalOrigin, spellings: readonly MountedSpelling[]): void => {
+    const unsent = new Map<string, OperationPlace & { readonly source: SurfaceOperationRecord }>()
+    const listUnsent = (
+      source: SurfaceOperationRecord,
+      spellings: readonly MountedSpelling[],
+    ): void => {
+      const { origin } = source.identity
       for (const { operation, record } of spellings)
         if (record === null || !wasSent(record))
-          unsent.set(`${origin} ${operation.key}`, { origin, operation })
+          unsent.set(`${origin} ${operation.key}`, { origin, operation, source })
     }
     const reachOf = operationReachOf(mounts)
+    const actedInFileOf = actedInFileReader(operations, spellingsOf, reachOf)
     for (const o of operations) {
       const { origin, operation } = o.identity
       const reach = reachOf(o)
       switch (reach) {
         case 'unsent': {
           const mounted = spellingsOf(o)
-          if (!standsAsSpelled(mounted)) listUnsent(origin, mounted)
-          else if (!catchAlls.hides(o)) listUnsent(origin, [{ operation, record: o }])
+          if (!standsAsSpelled(mounted)) listUnsent(o, mounted)
+          else if (!catchAlls.hides(o)) listUnsent(o, [{ operation, record: o }])
           continue
         }
         case 'probed_unserved': {
           // Not served as the source spells it: each mount the app serves that path under is still to be sent.
           const mounted = spellingsOf(o)
-          if (!standsAsSpelled(mounted)) listUnsent(origin, mounted)
+          if (!standsAsSpelled(mounted)) listUnsent(o, mounted)
           break
         }
         case 'acted':
@@ -293,6 +334,7 @@ export class MethodSiblingFrontier {
         ...row,
         sibling2xxPersonas: personas2xx,
         siblingReadOwners: readOwners,
+        handlerFileSiblingsActed: actedInFileOf(at.source),
       })
     }
     const getOnlyPaths = [...gets].flatMap(([place, { statuses, ...at }]) =>
