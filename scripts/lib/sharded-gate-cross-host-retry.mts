@@ -30,13 +30,13 @@
  * The last try: two loaded nodes can both starve a slow file. When both nodes' runs failed on timeouts and nothing else
  * (`timedOutShard`), and the runner's typed cause of every failing file on both is `timeout` (a log that names none, or a
  * timeout the test threw, is not enough here), the files that passed on neither run once more, one at a time
- * (`Shard.alone`), on a calm node that runs nothing else of this gate; it may be one of the two. Calm: one more shard
- * keeps its whole load at or under one runnable task per core (pool-shard-floor-foreign.mts `checkFloorLoad`). No node
- * is calm: it waits for one, never taking the least loaded instead (`createRetryNodes`), and the node it gets takes no
- * other shard or retry meanwhile. It decides like the first retry (`try=last` on its line): all pass -> `host_cleared`,
+ * (`Shard.alone`), on a calm node that runs nothing else of this gate; it may be one of the two. Calm: its whole load
+ * plus this one task is at or under one runnable task per core (pool-shard-floor-foreign.mts `checkFloorLoad`,
+ * `LAST_TRY_CORES`). No node is calm: it waits for one, never taking the least loaded instead (`createRetryNodes`), and
+ * the node it gets takes no other shard or retry meanwhile. It decides like the first retry (`try=last` on its line): all pass -> `host_cleared`,
  * anything else -> `fail_stands`, but for one case. A last try that only timed out as well, on a node that other work
- * had overloaded by its end (`ShardedGateDeps.othersLoad`), settles nothing but the files it passed: the rest try again
- * on a calm node. A node's load is unknown, or the try's own: the timeout stands.
+ * had overloaded by its end (`ShardedGateDeps.othersLoad`: no room for one task beside it), settles nothing but the files
+ * it passed: the rest try again on a calm node. A node's load is unknown, or the try's own: the timeout stands.
  * The wait ends with the gate. Nothing else ends a landing gate's, so it also ends at the wall ceiling of the remote gate
  * it waits to start (`remoteGateWallMs`): `unsettled`, and the gate is inconclusive, neither failed nor passed.
  * A shard spec gets one last try per gate, however often it repeats. A shard whose log leaves something unexplained gets
@@ -110,7 +110,7 @@ export interface CrossHostRetry {
   idle(busy: ReadonlySet<string>): Promise<CalmPick>
 }
 
-/** One look for the node of a last try. `over`: the nodes one more shard would overload (none: no node could take it). */
+/** One look for the node of a last try. `over`: the nodes one more task would overload (none: no node could take it). */
 export type CalmPick =
   | { readonly kind: 'calm'; readonly node: ShardNode; readonly load: CheckFloorLoad }
   | { readonly kind: 'none_calm'; readonly over: readonly CheckFloorLoad[] }
@@ -444,7 +444,6 @@ export async function othersLoadAfter(
   lib: {
     loadPoolConfig(): readonly { readonly name: string }[]
     probePool(o: { nodes: readonly object[] }): Promise<{ nodes: readonly ForeignLoadProbe[] }>
-    readonly JOB_PROFILES: Readonly<Record<string, { readonly cores: number }>>
   },
   node: ShardNode,
   dropped: AbortSignal | null,
@@ -465,7 +464,7 @@ export async function othersLoadAfter(
     )
     row = undefined
   }
-  return othersLoadCheck(row ?? { name: node.name }, lib.JOB_PROFILES['merge-gate'].cores)
+  return othersLoadCheck(row ?? { name: node.name })
 }
 
 /** Why a cleared shard's `runs` do not prove the files they count for (empty: they do). A run that passed all it was

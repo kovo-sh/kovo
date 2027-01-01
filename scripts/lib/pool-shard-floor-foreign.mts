@@ -19,8 +19,9 @@
  * Pre-queue checks use the same fit definition over a node's WHOLE load (`checkFloorLoad`, `rankCheckFloor`: pool-headroom
  * `selectCheckFloorNode`): their shards run in the advisory lane, which nothing yields to. A node that does not fit is
  * never taken (no fail open): the check keeps running on the node it has and polls again. The last try of a sharded gate's
- * timed-out files takes its node the same way (remote-sharded-gate.mts `placeCalmNode`; a gate shard is billed the cores
- * of a check), and `othersLoadCheck` says afterwards whether other work overloaded that node.
+ * timed-out files takes its node the same way (remote-sharded-gate.mts `placeCalmNode`), and `othersLoadCheck` says
+ * afterwards whether other work overloaded that node. Both bill it `LAST_TRY_CORES`, not a shard's cores: it runs one test
+ * process at a time, so a node of any size is calm with one core's worth of load to spare.
  *
  * Imports only the zero-dependency machine order (pool-headroom imports this module; merge-gate-load-placement re-exports
  * the definition).
@@ -30,6 +31,8 @@ import type { TieredNode } from './pool-placement-tier.mts'
 
 /** One runnable task per core. This is a definition, not a tunable cap (no env knob). */
 export const OVERLOAD_LOAD_PER_CORE = 1.0
+/** What a last try (`Shard.alone`) is billed: it is one runnable task. A definition too, no cap. */
+export const LAST_TRY_CORES = 1
 
 /** The probePool() fields the guard reads beside the caller-supplied CPU load. */
 export interface ForeignLoadProbe {
@@ -47,14 +50,14 @@ export interface ForeignLoadCheck {
   readonly node: string
   /** Non-yielding CPU load in cores (`cpuLoad x (1 - poolCpuShare)`); null when the share was not sampled. */
   readonly foreignCores: number | null
-  /** (foreignCores + one shard's billed cores) / nproc: the fit predicate's input; null when unknown. */
+  /** (foreignCores + the billed cores of the shard or last try) / nproc: the fit predicate's input; null when unknown. */
   readonly withShardPerCore: number | null
   readonly verdict: ForeignLoadVerdict
 }
 
 const round2 = (v: number): number => Math.round(v * 100) / 100
 
-/** Runnable tasks per core of a node carrying `loadCores` once a shard of `shardCores` joins it. */
+/** Runnable tasks per core of a node carrying `loadCores` once a shard (or last try) billed `shardCores` joins it. */
 const perCoreWithShard = (loadCores: number, shardCores: number, nproc: number): number =>
   (loadCores + shardCores) / nproc
 
@@ -87,13 +90,13 @@ export function foreignLoadCheck(
 }
 
 /**
- * Whether work outside the pool's slices overloads `node` by the busy cores of a CPU window in which the judged run was
- * over. That run's own Docker containers are outside `kovo.slice` too, so no reading taken while they ran can tell the two
- * apart; nor can the 1-minute load average, which still carries them. No busy-core sample: `unknown`.
+ * Whether work outside the pool's slices leaves `node` no room for a last try, by the busy cores of a CPU window in which
+ * that try was over. Its own Docker containers are outside `kovo.slice` too, so no reading taken while they ran can tell
+ * the two apart; nor can the 1-minute load average, which still carries them. No busy-core sample: `unknown`.
  */
-export function othersLoadCheck(node: ForeignLoadProbe, shardCores: number): ForeignLoadCheck {
+export function othersLoadCheck(node: ForeignLoadProbe): ForeignLoadCheck {
   const busyCores = (node.pressure?.cpuBusyRatio ?? NaN) * (node.nproc ?? NaN)
-  return foreignLoadCheck(node, busyCores, shardCores)
+  return foreignLoadCheck(node, busyCores, LAST_TRY_CORES)
 }
 
 /**
@@ -155,7 +158,7 @@ export function countChecks(
   return out
 }
 
-/** One node's whole load as a pre-queue check's floor pick judges it. */
+/** One node's whole load as the floor pick of a pre-queue check, or of a last try, judges it. */
 export interface CheckFloorLoad {
   readonly node: string
   /** Pre-queue checks running there. */
@@ -163,7 +166,7 @@ export interface CheckFloorLoad {
   /** Load in cores: measured load plus launching leases, never below the running checks' billed cores. */
   readonly loadCores: number
   readonly loadPerUsableCore: number
-  /** (loadCores + one check shard's billed cores) / nproc: the fit predicate's input. */
+  /** (loadCores + the billed cores of what joins, `shardCores`) / nproc: the fit predicate's input. */
   readonly withShardPerCore: number
   readonly verdict: 'over' | 'fits'
 }
@@ -172,6 +175,7 @@ export interface CheckFloorLoad {
  * `liveCores`: the node's measured CPU load (null: the probe sampled none, so nothing shows the shard fits: `over`).
  * `launchCores`: what its freshest leases are billed until the load shows them. A running check whose suites have not
  * started yet still counts at its billed cores. Idle API-bound workers do not: only their measured load does.
+ * `shardCores`: what the joining work is billed, a check shard's cores or `LAST_TRY_CORES`.
  */
 export function checkFloorLoad(o: {
   readonly node: string

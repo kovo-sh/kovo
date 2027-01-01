@@ -156,6 +156,7 @@ import {
   type CheckFloorLoad,
   type ForeignLoadCheck,
   type RunningChecks,
+  LAST_TRY_CORES,
 } from './pool-shard-floor-foreign.mts'
 import { gateUnitRoleOfLane } from './gate-unit-cache-store.mts'
 import {
@@ -364,7 +365,7 @@ export interface ShardedGateDeps {
   /**
    * A calm online headless node outside `busy` for a last try (`placeCalmNode`), never an overloaded one. `idle`: nodes
    * this gate holds without running anything there: one of them keeps its lease, which counts as no load of the node; any
-   * other pick is newly leased. Never records a gate demand.
+   * other pick is newly leased, booked for a last try (`book`). Never records a gate demand.
    */
   idleNode(
     busy: readonly ShardNode[],
@@ -373,6 +374,8 @@ export interface ShardedGateDeps {
   ): Promise<CalmPick>
   /** The load other work puts on `node`, where a last try just ended (`othersLoadCheck`); `dropped` ends the reading. */
   othersLoad(node: ShardNode, dropped: AbortSignal | null): Promise<ForeignLoadCheck>
+  /** Book `node`'s lease for what starts there now: a last try's one core (`alone`), or a whole shard's cores. */
+  book(node: ShardNode, alone: boolean): void
   /** Attach probe period: the merge-gate placement poll (`placementTunables`), capped by GATE_DEMAND_TTL_MS. */
   attachPollMs(): Promise<number>
   /**
@@ -462,7 +465,7 @@ interface PoolLibs {
     inflight: unknown,
     o: { lastPlacedAt: unknown; cleanHeldShards: number; fitHeldShards: number },
   ): object
-  /** pool-headroom: the floor pick that takes only a node one more shard fits (`checkFloorLoad`), else a wait. */
+  /** pool-headroom: the floor pick that takes only a node `shardCores` more fit (`checkFloorLoad`), else a wait. */
   selectCheckFloorNode(
     nodes: PoolNode[],
     inflight: unknown,
@@ -470,6 +473,7 @@ interface PoolLibs {
       lastPlacedAt: unknown
       cleanHeldShards: number
       checksByNode: ReadonlyMap<string, RunningChecks>
+      shardCores: number
     },
   ): {
     readonly check?: CheckFloorLoad
@@ -500,6 +504,8 @@ interface PoolLibs {
   }): { decision: object; lease: { id: string } | null }
   withContainerReservations(nodes: PoolNode[], leases: readonly unknown[], now: number): PoolNode[]
   releasePlacementLease(id: string): boolean
+  /** pool-leases: null when the lease is gone. */
+  renewPlacementLease(id: string, o: { cores: number }): object | null
   parsePickDecision(stdout: string): PickDecision
   startLeaseHeartbeat(id: string, o: { tag: string; log: (m: string) => void }): () => void
   planGateShards(o: {
@@ -645,8 +651,8 @@ function heldBy(picked: readonly ShardNode[], n: PoolNode): boolean {
 }
 
 /**
- * The node of a last try (`ShardedGateDeps.idleNode`): one that one more shard keeps at or under one runnable task per core
- * of its whole load (pool-headroom `selectCheckFloorNode`), lowest tier then least loaded, or the nodes that are over.
+ * The node of a last try (`ShardedGateDeps.idleNode`): one whose whole load plus that one task is at or under one
+ * runnable task per core (pool-headroom `selectCheckFloorNode`), lowest tier then least loaded, or the nodes that are over.
  * The gate's own `idle` nodes stay open to it in every lane and are judged without their leases: nothing of theirs runs any
  * more, so the gate never waits for itself. A probe or ledger fault finds no node: the caller asks again.
  */
@@ -685,13 +691,20 @@ async function placeCalmNode(
           lib.withContainerReservations(free, leases, now),
           lib.leasesToInflight(leases, now),
           // Another gate's lease is no load by itself: two gates that wait on idle leases would wait for each other.
-          { lastPlacedAt, cleanHeldShards: 0, checksByNode: new Map() },
+          {
+            lastPlacedAt,
+            cleanHeldShards: 0,
+            checksByNode: new Map(),
+            shardCores: LAST_TRY_CORES,
+          },
         )
         over = d.overCapacity ?? []
         load = d.check
         return d
       },
-      lease: d => (own((d as { node?: string }).node) ? null : shardLease(lib)),
+      // A shard's memory: what one test file takes is not measured.
+      lease: d =>
+        own((d as { node?: string }).node) ? null : { ...shardLease(lib), cores: LAST_TRY_CORES },
     })
     const d = lib.parsePickDecision(
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
@@ -1284,6 +1297,17 @@ export function defaultShardedGateDeps(
     idleNode: async (busy, idle, open) => placeCalmNode(await libs(), busy, idle, open, lane),
     othersLoad: async (node, dropped) =>
       othersLoadAfter(await libs(), node, dropped, { sleep: abortableSleep, say }),
+    book: (node, alone) => {
+      libs()
+        .then(l =>
+          l.renewPlacementLease(node.leaseId, {
+            cores: alone ? LAST_TRY_CORES : l.JOB_PROFILES['merge-gate'].cores,
+          }),
+        )
+        .catch(err =>
+          say(`merge-batch: sharded gate lease ${node.leaseId} not rebooked (${errLine(err)})`),
+        )
+    },
     attachPollMs: async () =>
       Math.min((await libs()).placementTunables().pollSec * 1000, GATE_DEMAND_TTL_MS),
     clearDemand: holder => {
@@ -1576,12 +1600,22 @@ export async function runShardedRemoteGate(
       `[sharded-gate] ${lane}\n[sharded-gate] CHECK_LANE=${formatCheckLane(checkLane)}\n`,
     )
     // Every shard process of this gate starts here: planned, late-joined, continued or a cross-host retry.
-    const spawn = (s: Shard) =>
-      untilDropped(req.dropped, () =>
+    const spawn = (s: Shard) => {
+      bookFor(s)
+      return untilDropped(req.dropped, () =>
         local && s.node === local.node
           ? local.spawn(shardGateCmd(req, s), s.logPath)
           : deps.spawnShard(deps.shardArgv(req, s), s.logPath),
       )
+    }
+    /** The nodes whose lease is booked for a last try. A whole shard that goes on there needs its own cores again. */
+    const bookedAlone = new Set<string>()
+    const bookFor = ({ node, alone }: Shard) => {
+      if (alone === bookedAlone.has(node.name)) return
+      if (alone) bookedAlone.add(node.name)
+      else bookedAlone.delete(node.name)
+      deps.book(node, alone)
+    }
     // Cross-host retry host: a held node other than the failed one, one running no shard or retry first (a retry beside
     // a live gate runs while its siblings do), else a fresh pick. A last try's node runs nothing else of this gate.
     const crossHost: CrossHostRetry = {
@@ -1605,7 +1639,10 @@ export async function runShardedRemoteGate(
         // Two last tries that looked at once may both have leased it: the gate keeps one lease.
         const held = nodes.find(n => n.name === pick.node.name)
         if (held) deps.release(pick.node)
-        else hold(pick.node)
+        else {
+          hold(pick.node)
+          bookedAlone.add(pick.node.name)
+        }
         return held ? { ...pick, node: held } : pick
       },
     }
