@@ -7,7 +7,7 @@
  * left no kernel input by design (`non_kernel_custody`) is never a gap; a round a kernel judged whose capsule the store
  * lost (`capsule_lost`) always fails closed. The caller maps an outcome to its own exit codes.
  *
- * Diagnostic only: no finding, receipt or verdict is made here. A throw of the replayed kernel is {@link KisKernelThrew}; an
+ * Diagnostic only: no finding, receipt or verdict is made here. A throw of the replayed kernel is a `KisKernelThrew`; an
  * unreadable input is an `input_gap` event; any other throw is a fault of this process.
  */
 import { readFileSync } from 'node:fs'
@@ -19,20 +19,21 @@ import type {
   VerifyResultLinkage,
 } from '../../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import {
-  type KernelInputSnapshotV1,
-  type KisReadFailure,
   type KisReadResult,
   readKernelInputSnapshot,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
-import { evaluateSnapshot } from '../../src/server/verify/replay/kis-evaluate-snapshot.ts'
-import {
-  kernelJudgmentOf,
-  type NonCodecCustody,
-} from '../../src/server/verify/replay/kis-host-gap-capsule.ts'
 import { sqliteKisExchangeResolvers } from '../../src/server/verify/replay/kis-v3-store-codec.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 import { runDirOf, runLabelOf } from '../bench-trajectory-digest.mts'
 import { classifyPairMember, PAIR_ROLES, type PairRole } from './arena-pair-eligibility.mts'
+import {
+  evaluateRow,
+  type KernelVerdictSummary,
+  type KisCapsuleEvaluation,
+  type KisIntegrityReason,
+  type KisSnapshotRowId,
+  type RowColumns,
+} from './kis-capsule-evaluation.mts'
 import { hasTable } from './kis-canary-runs-dir.mts'
 import {
   cassetteFiles,
@@ -50,129 +51,10 @@ const VERIFY_RESULT = 'v9.option7.verify_result'
 const VERIFY_RESULT_LINKAGE = 'v9.option7.verify_result_linkage'
 const TWIN_SUFFIX = /-(?:clean-twin|clean|twin)$/
 
-// ---- evaluated rows ------------------------------------------------------------------------------------------------
-
-/** One recorded row; `runId` is `null` for a cassette or a line too malformed to name its run. */
-export interface KisSnapshotRowId {
-  readonly source: string
-  readonly runId: string | null
-  readonly id: string
-}
-
-export type KernelVerdictSummary =
-  | { readonly kind: 'confirmed' }
-  | { readonly kind: 'rejected'; readonly rejectCode: string }
-
-export type KisIntegrityReason =
-  | KisReadFailure
-  /** The row's own columns, or its capsule's outcome and verdict, contradict each other. */
-  | 'row_columns_mismatch'
-  /** A JSONL record that is no `kovo.kis-replay-row/v1` row and no valid cassette. */
-  | 'malformed_row'
-  /** A second JSONL record of one row: counting it twice would inflate the clean-twin denominator. */
-  | 'duplicate_row'
-
-export type KisCapsuleEvaluation =
-  | {
-      readonly kind: 'evaluated'
-      readonly rowId: KisSnapshotRowId
-      readonly before: KernelVerdictSummary
-      readonly after: KernelVerdictSummary
-      readonly snapshot: KernelInputSnapshotV1
-    }
-  | {
-      /** No kernel input exists by design: the host refused the round, or a kernel without a capsule codec judged it. */
-      readonly kind: 'non_kernel_custody'
-      readonly rowId: KisSnapshotRowId
-      readonly custody: Exclude<NonCodecCustody, 'kernel_capsule_lost'>
-    }
-  /** A kernel judged the round, but the store kept no capsule of it. */
-  | { readonly kind: 'capsule_lost'; readonly rowId: KisSnapshotRowId }
-  | {
-      readonly kind: 'unsupported_oracle'
-      readonly rowId: KisSnapshotRowId
-      readonly oracle: string
-    }
-  | {
-      readonly kind: 'integrity_rejected'
-      readonly rowId: KisSnapshotRowId
-      readonly reason: KisIntegrityReason
-    }
-
-/** The replayed tree's own kernel threw on a readable capsule: a verdict on that tree, not on the corpus. */
-export class KisKernelThrew extends Error {
-  override name = 'KisKernelThrew'
-  readonly rowId: KisSnapshotRowId
-  constructor(rowId: KisSnapshotRowId, cause: unknown) {
-    super(`${rowId.source}: kernel threw replaying ${rowId.id}: ${errorText(cause)}`, { cause })
-    this.rowId = rowId
-  }
-}
-
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 const isText = (v: unknown): v is string => typeof v === 'string' && v !== ''
-
-const summaryOf = (
-  v: {
-    readonly confirmed: boolean
-    readonly rejectedBy: string | null
-    readonly reasonCode: string | null
-  },
-  recordedCode: string | null,
-): KernelVerdictSummary =>
-  v.confirmed
-    ? { kind: 'confirmed' }
-    : { kind: 'rejected', rejectCode: v.rejectedBy ?? v.reasonCode ?? recordedCode ?? 'unknown' }
-
-/** The `oracle` / `outcome` a row states beside its capsule; a cassette states none. */
-type RowColumns =
-  | { readonly kind: 'recorded'; readonly oracle: unknown; readonly outcome: unknown }
-  | { readonly kind: 'none' }
-
-function columnsAgree(s: KernelInputSnapshotV1, columns: RowColumns): boolean {
-  if (s.outcome !== (s.verdict.confirmed ? 'confirmed' : 'rejected')) return false
-  return columns.kind === 'none' || (columns.oracle === s.oracle && columns.outcome === s.outcome)
-}
-
-function evaluateRow(
-  rowId: KisSnapshotRowId,
-  read: KisReadResult,
-  columns: RowColumns,
-): KisCapsuleEvaluation {
-  if (!read.ok) return { kind: 'integrity_rejected', rowId, reason: read.reason }
-  const { snapshot } = read
-  if (!columnsAgree(snapshot, columns))
-    return { kind: 'integrity_rejected', rowId, reason: 'row_columns_mismatch' }
-  const judgment = kernelJudgmentOf(snapshot)
-  switch (judgment) {
-    case 'unjudged_host_gap':
-      return { kind: 'non_kernel_custody', rowId, custody: 'host_gap' }
-    case 'judged_direct':
-      return { kind: 'non_kernel_custody', rowId, custody: 'kernel_direct' }
-    case 'judged_capsule_lost':
-      return { kind: 'capsule_lost', rowId }
-    case 'judged_replayable':
-      break
-    default:
-      return assertNever(judgment, 'KernelJudgment')
-  }
-  let after: ReturnType<typeof evaluateSnapshot>
-  try {
-    after = evaluateSnapshot(snapshot)
-  } catch (err) {
-    throw new KisKernelThrew(rowId, err)
-  }
-  if (after === null) return { kind: 'unsupported_oracle', rowId, oracle: snapshot.oracle }
-  return {
-    kind: 'evaluated',
-    rowId,
-    before: summaryOf(snapshot.verdict, snapshot.reasonCode),
-    after: summaryOf(after, null),
-    snapshot,
-  }
-}
 
 // ---- stream --------------------------------------------------------------------------------------------------------
 
@@ -564,6 +446,8 @@ const emptyTotals = () => ({
   capsuleLost: 0,
   unsupportedOracle: 0,
   integrityRejected: 0,
+  /** Rows persisted in a storage format older than the content-addressed one, upcast on read. */
+  legacyUpcast: 0,
   /** Evaluated rows whose side of the pair is unknown: a false positive among them would go unseen. */
   ambiguousRole: 0,
   /** The denominator of `cleanTwinFPs`. */
@@ -662,6 +546,7 @@ function tallyCapsule(
   t.snapshots++
   if (member !== null && !cohorts.has(member.cohort))
     cohorts.set(member.cohort, { cleanTwinSnapshotsEvaluated: 0, cleanTwinFPs: 0 })
+  if (e.kind !== 'integrity_rejected' && e.storage !== 'v3_content_addressed') t.legacyUpcast++
   switch (e.kind) {
     case 'evaluated':
       tallyEvaluated(t, cohorts, member, e)
