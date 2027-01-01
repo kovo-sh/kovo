@@ -109,6 +109,12 @@ function assertProvedBy({ vulnerable, clean }: Twins, oracle: string): void {
   assert.equal(clean.counter('coding_prove.universal.unconfirmed'), 1, clean.report)
 }
 
+/** The run recorded the counter, and no sealed access claim is left on its open work. */
+function assertFrontierConverged(s: Scan): void {
+  const counters = s.detailOf('v9.option7.completed')['engineCounters'] as Record<string, number>
+  assert.equal(counters['frontier.sealed_still_open'], 0, s.report)
+}
+
 /** An effect nobody was refused is an open policy: the prover seals it, and the Phase 2 reviewer upholds it as Tier 2. */
 function assertOpenPolicyUpheld({ vulnerable, clean }: Twins, family: Family): void {
   const open = /SEALED \[policy_sealed\] effect_policy_open /
@@ -117,6 +123,8 @@ function assertOpenPolicyUpheld({ vulnerable, clean }: Twins, family: Family): v
   const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
   assert.equal(judged?.['tier'], 'tier_2_live_verified')
   assert.equal(judged?.['operationKey'], family.route)
+  assertFrontierConverged(vulnerable)
+  assertFrontierConverged(clean)
 }
 
 /** Statuses `persona` got on the requests `on` selects, in recorded order. */
@@ -452,6 +460,8 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
     assert.equal(judged?.['tier'], 'tier_2_live_verified')
     assert.equal(judged?.['operationKey'], TEAM_GUARD.route)
+    assertFrontierConverged(vulnerable)
+    assertFrontierConverged(clean)
     // The reviewer tried a live read before it opened the source: it is offline, so the app never saw it. The clean
     // twin's refused probe seals no live effect, so nothing is reviewed there.
     assert.doesNotMatch(vulnerable.outputs.reviewer[0]!, /return:/)
