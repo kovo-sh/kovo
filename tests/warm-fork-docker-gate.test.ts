@@ -502,7 +502,7 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     const lost = (node: string) => unplaced(`${node} unreachable`, node)
     const infra = (node: string | null) => exited(INFRA_FAULT_EXIT, node)
     const hung = (node: string | null) => exited(SUITE_TIMED_OUT_EXIT, node)
-    const passed = (node: string | null): RowToolOutcome => ({ kind: 'passed', node })
+    const passed = (node: string | null): RowToolOutcome => ({ kind: 'passed', node, output: '' })
     const cutOff: RowToolOutcome = {
       ...{ kind: 'failed', detail: '', node: 'b', output: '' },
       exit: { kind: 'timed_out', detail: '' },
