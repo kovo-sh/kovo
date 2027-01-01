@@ -11,18 +11,12 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { startableJobs } from '../scripts/lib/coord-backlog-drainer-claims.mts'
 import { startDispatch } from '../scripts/lib/coord-backlog-drainer-launch.mts'
 import { readBacklog, type BacklogItem } from '../scripts/lib/coord-backlog.mts'
 import { suiteStateEnv } from '../scripts/lib/kovo-state-dir.mts'
 import { acquireSubsystemLock } from '../scripts/lib/subsystem-bot-lock.mts'
-import {
-  approveWave,
-  emptyLedger,
-  loadLedger,
-  markLaunched,
-  registerWave,
-  saveLedger,
-} from '../scripts/wave-ledger.mts'
+import { approveWave, emptyLedger, launchableJobs, registerWave } from '../scripts/wave-ledger.mts'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { compileCacheEnv } from './helpers/drainer-fixture.ts'
@@ -201,23 +195,25 @@ describe('real drainer daemon', { concurrency: 2 }, () => {
 })
 
 describe('startDispatch', () => {
-  /** A claimed row and a launched wave stream, with a count of how often the locks were freed. */
+  /** A claimed row and a started wave stream, with a count of how often the locks were freed. */
   function claimed(t: TestContext, command: readonly string[]) {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-start-dispatch-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const [backlog, ledgerPath] = [join(dir, 'backlog.jsonl'), join(dir, 'wave-ledger.json')]
+    const backlog = join(dir, 'backlog.jsonl')
     const claimedBy = 'coord-backlog-drainer'
     const item = { ...row, status: 'claimed', claimedBy }
     writeFileSync(backlog, `${JSON.stringify(item)}\n`)
     const brief = join(dir, 'brief.md')
     writeFileSync(brief, 'Check the fixture contracts.\n')
     const job = { brief, lease: ['notes/stream-a.md'], model: 'opus', allowKernel: false }
-    const claim = { wave: 'wave-a', stream: 'stream-a', approvedAt: STAMP, job }
-    const wave = { wave: claim.wave, room: 'room-a', streams: [claim.stream] }
-    const plan = { deps: [], jobs: { [claim.stream]: job } }
+    const wave = { wave: 'wave-a', room: 'room-a', streams: ['stream-a'] }
+    const plan = { deps: [], jobs: { 'stream-a': job } }
     const registered = registerWave(emptyLedger(), wave, STAMP)
-    const approved = approveWave(registered, claim.wave, plan, 'operator', STAMP)
-    saveLedger(ledgerPath, markLaunched(approved, [claim], STAMP))
+    const approved = approveWave(registered, wave.wave, plan, 'operator', STAMP)
+    const { ready } = launchableJobs(approved, stream => ({ stream, landed: false }))
+    const folder = join(dir, 'coord-backlog-drainer', 'stream-a')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'wave.dag.json'), '{"jobs":[{"stream":"stream-a"}]}')
     let freed = 0
     const start = async () =>
       startDispatch({
@@ -226,30 +222,38 @@ describe('startDispatch', () => {
         cwd: dir,
         env: process.env,
         backlog,
-        ids: [row.id, claim.stream],
-        launches: { ledgerPath, claims: [claim] },
+        ids: [row.id, 'stream-a'],
         releaseLocks: () => void freed++,
       })
-    const state = () => ({
-      row: readBacklog(backlog)[0]?.status,
-      launched: Object.keys(loadLedger(ledgerPath).waves[claim.wave]?.launch?.launched ?? {}),
-      freed,
-    })
+    const asked = { env: suiteStateEnv(dir), repoDir: ROOT, stateDir: dir, running: new Set('') }
+    const state = () => {
+      const { jobs, unread } = startableJobs(ready, asked)
+      assert.deepEqual(unread, [])
+      return { row: readBacklog(backlog)[0]?.status, startable: jobs.map(j => j.stream), freed }
+    }
     return { dir, start, state }
   }
 
-  test('a program that does not exist gives back the row, the launch entry and the locks', async t => {
+  test('a program that does not exist gives back the row, the stream and the locks', async t => {
     const f = claimed(t, ['/nonexistent/kovo-node', 'x'])
     await assert.rejects(f.start(), /ENOENT/)
-    assert.deepEqual(f.state(), { row: 'open', launched: [], freed: 1 })
+    assert.deepEqual(f.state(), { row: 'open', startable: ['stream-a'], freed: 1 })
   })
 
   test('a program that starts keeps them, and its caller sees it end', async t => {
-    const f = claimed(t, [process.execPath, '-e', 'console.log("ran"); process.exitCode = 3'])
+    const program = `setInterval(() => {
+      if (!require('node:fs').existsSync('go')) return
+      console.log('ran')
+      process.exit(3)
+    }, 10)`
+    const f = claimed(t, [process.execPath, '-e', program, '--', '--stream', 'stream-a'])
     const child = await f.start()
+    assert.deepEqual(f.state(), { row: 'claimed', startable: [], freed: 0 })
+    writeFileSync(join(f.dir, 'go'), '')
     const code = await new Promise(done => child.once('close', done))
     assert.equal(code, 3)
     assert.equal(readFileSync(join(f.dir, 'dispatch.stdout.log'), 'utf8'), 'ran\n')
-    assert.deepEqual(f.state(), { row: 'claimed', launched: ['stream-a'], freed: 0 })
+    // The stream is free once nothing works on it and its log does not say how it ended.
+    assert.deepEqual(f.state(), { row: 'claimed', startable: ['stream-a'], freed: 0 })
   })
 })

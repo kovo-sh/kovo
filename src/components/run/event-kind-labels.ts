@@ -35,8 +35,6 @@ export const EVENT_KIND_LABELS: Readonly<Record<string, string>> = {
   'approval.batch_approved': 'Pending requests approved',
   'approval.lease_granted': 'Approval window granted',
   'approval.lease_revoked': 'Approval window revoked',
-  'approval.worker_parked': 'Worker waiting for approval',
-  'approval.worker_resumed': 'Worker resumed after approval',
   'run.created': 'Run created',
   'run.paused': 'Run paused',
   'run.resumed': 'Run resumed',

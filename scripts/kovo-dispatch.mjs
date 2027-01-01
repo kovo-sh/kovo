@@ -64,7 +64,8 @@ import { runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
 import { serializedNodeTargets } from './lib/kovo-dispatch-dag-targets.mts'
 import { dagPlanEdges } from './lib/kovo-dispatch-dag.mjs'
 import { APPEND_FLAG, APPEND_WINDOW_SEC, dagRunsDir, openDagRun, runDagAppend } from './lib/kovo-dispatch-dag-inbox.mts'
-import { awaitDispatchQueue, nodeExclusiveWaiter, nodeQueueWaiter, resumeDispatchQueue } from './lib/kovo-dispatch-lease-queue.mts'
+import { nodeExclusiveWaiter } from './lib/kovo-dispatch-exclusive-gate.mts'
+import { awaitDispatchQueue, nodeQueueWaiter, resumeDispatchQueue } from './lib/kovo-dispatch-lease-queue.mts'
 import { probeRepairClaim } from './lib/kovo-dispatch-repair-claim.mts'
 import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter } from './lib/kovo-dispatch-resume.mts'
 import { createDropReport } from './lib/kovo-dispatch-producer-restart.mts'
@@ -347,7 +348,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
     host.checkoutRoot = () => (deps.git ?? defaultGit)(repoDir, ['rev-parse', '--show-toplevel']).stdout || repoDir
     host.queueWait = failFastQueueWaiter(nodeQueueWaiter(opts, queueCtx), producers) // per-node "afterBranches"
-    host.exclusiveWait = nodeExclusiveWaiter(opts, queueCtx) // per-node "exclusive" claim (released at terminal state)
+    host.exclusiveWait = nodeExclusiveWaiter(opts, queueCtx) // per-node "exclusive" claim (until nothing of it can land)
     ledgerNodeWaitFailures(host, opts.dag, recordQueueWait)
     if (opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
     dagDeps.labelsLogged = opts.jobs.length > 1 // per-node start lines skip the title/why already printed

@@ -56,6 +56,7 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const TARGET = 'http://app.test'
@@ -187,7 +188,7 @@ async function runScriptedWorker(
       },
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,

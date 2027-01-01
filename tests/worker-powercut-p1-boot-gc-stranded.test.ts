@@ -338,6 +338,7 @@ for (const c of [
       pid: process.pid,
       isPidAlive: ownerAlive,
       overlap: () => false,
+      ticketOf: () => 'Settled',
     })
     if (c.dead) {
       assert.equal(claim.kind, 'claimed')

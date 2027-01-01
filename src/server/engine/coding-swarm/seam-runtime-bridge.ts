@@ -24,7 +24,7 @@
  *                           `workspaces` runs each swarm worker over those leases and, once it needs private state, in ONE
  *                           dedicated container with its scratch at `/kovo-scratch` (`seam-workspace.ts`).
  *   - `repo`             -> jailed `readSlice` / `listFiles` (`seam-repo-port.ts`).
- *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and (white-box) the `$0` repo topology
+ *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and the `$0` repo topology
  *                           digest seeded into the read-only run-shared `/kovo-shared` plane (the app projector's
  *                           SAME walker + writer).
  *   - `surfaceLedger`    -> the run's ONE `RunSurfaceLedger`: the engine's `RunSurfaceAdapter` records operations and
@@ -87,11 +87,10 @@ import {
   resolveCodingSwarmSeamContract,
   resolveRunWorkspacePort,
   seamContractCounters,
-  targetModeRepoRoot,
   type RunTimeHorizon,
 } from './seam-contracts.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
-import { createFindingPlaceReader, NO_FINDING_PLACES } from './finding-place.ts'
+import { createFindingPlaceReader } from './finding-place.ts'
 import { createSeamKernelPort, type SeamKernelPort } from './seam-kernel-port.ts'
 import { createConfirmedDuplicateTracker } from './seam-confirmed-duplicates.ts'
 import { createConfirmedEscalation } from './seam-confirmed-escalation.ts'
@@ -122,11 +121,9 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts 
   /** The run's live turn driver as the swarm LLM port (`null`: the engine fails the run closed). */
   readonly llm: SwarmLlmPort | null
   readonly kernel: SeamKernelPort
-  readonly repo:
-    | (NonNullable<KovoScanRuntime['repo']> & {
-        listFiles(prefix?: string): Promise<readonly string[]>
-      })
-    | null
+  readonly repo: NonNullable<KovoScanRuntime['repo']> & {
+    listFiles(prefix?: string): Promise<readonly string[]>
+  }
   /** One workspace per swarm worker (`host_only` iff the `RunWorkspacePort` is `unavailable`). */
   readonly workspaces: MinimalSwarmRuntime['workspaces']
   /** The run's persistent scratch root (workspaces + host-only worker scratch land under it). */
@@ -406,12 +403,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   assertSeamCapabilities(seam, run.id)
   const allowedOrigins = resolveAllowedOrigins(seam, run.id)
   const contract = resolveCodingSwarmSeamContract(seam, allowedOrigins[0]!)
-  const config = resolveEngineConfig(
-    seam,
-    run.id,
-    contract.targetMode.liveBaseUrl,
-    contract.horizon,
-  )
+  const config = resolveEngineConfig(seam, run.id, contract.liveBaseUrl, contract.horizon)
   const counters = new Map<string, number>()
   const refusals = new Map<string, number>()
   const checkpoint = createCountersCheckpoint({
@@ -462,7 +454,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     }
   })
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
-  const repoRoot = targetModeRepoRoot(contract.targetMode)
+  const { repoRoot } = contract.repo
   const vault = createSeamVaultPort(st, allowedOrigins)
   const timeline = openTurn0Timeline(seam.storage, run.id, runScratchDir, seam.hostRuntime)
   const surface = createSeamSurface({
@@ -477,7 +469,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     seedManifest: seam.swarmRuntime?.seedManifest ?? null, // verified `--seed-manifest` -> seed-manifest.json
     runtimeSpecRows: seam.swarmRuntime?.runtimeSpecRows ?? [], // project spec ops -> openapi-routes.jsonl
   })
-  const hostFacts = seamHostFactsOf(seam, contract.targetMode.liveBaseUrl)
+  const hostFacts = seamHostFactsOf(seam, contract.liveBaseUrl)
   let planeDir: string | null = null
   const workspace = bindSeamWorkspace(
     st,
@@ -494,7 +486,7 @@ export function buildCodingSwarmRuntimeFromSeam(
           files: timeline.files(sharedDir, [PLANE_PERSONAS_FILE]),
         }),
       })
-      await surface.seedSharedPlane(sharedDir, signal) // white-box: resolves once code-graph.md is on the plane
+      await surface.seedSharedPlane(sharedDir, signal) // resolves once code-graph.md is on the plane
     },
     timeline,
   )
@@ -556,15 +548,13 @@ export function buildCodingSwarmRuntimeFromSeam(
                 outcome,
                 probeExchangeId,
               ),
-            repoRoot === null
-              ? NO_FINDING_PLACES
-              : createFindingPlaceReader({
-                  ledger: surfaceLedger,
-                  repoRoot,
-                  mountedRepos: seam.swarmRuntime?.mountedRepos ?? [],
-                  planeDir: () => planeDir,
-                  bump: st.bump,
-                }),
+            createFindingPlaceReader({
+              ledger: surfaceLedger,
+              repoRoot,
+              mountedRepos: seam.swarmRuntime?.mountedRepos ?? [],
+              planeDir: () => planeDir,
+              bump: st.bump,
+            }),
             {
               kind: 'bound',
               held: () => seam.routes ?? [],

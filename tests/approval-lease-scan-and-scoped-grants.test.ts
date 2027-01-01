@@ -16,8 +16,6 @@ import {
   LEASE_BODY_SCAN_MAX_DEPTH,
   LEASE_BODY_SCAN_MAX_STEPS,
 } from '../src/server/run-safety-budgets.ts'
-import { consumeBurstInstance, registerStateChangeGrant } from '../src/server/tier3-approval.ts'
-import type { BurstApprovalInstances } from '../src/server/tier3-approval.ts'
 
 const ORIGIN = 'https://app.example.test'
 const JSON_CT = { 'content-type': 'application/json' }
@@ -142,22 +140,12 @@ describe('R2 L11 P0-1: Tier-3 grants are scoped to one assignment + header set',
     headersDigest: computeApprovalHeadersDigest(headers),
     assignmentId,
   })
-  const grant = (ledger: StateChangeApprovalLedger, burst: BurstApprovalInstances, instances = 1) =>
-    registerStateChangeGrant(ledger, burst, RUN, {
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items',
-      personaHandle: null,
-      bodyPreview: '{"a":1}',
-      headers: tenantA,
-      headersDigest: computeApprovalHeadersDigest(tenantA),
-      assignmentId: 'worker-a',
-      instances,
-    })
+  const grant = (ledger: StateChangeApprovalLedger) =>
+    ledger.grant(consumeInput(tenantA, 'worker-a'), { expiresAt: Date.now() + 60_000 })
 
   test('another worker or another tenant header set can never consume the grant', () => {
     const ledger = new StateChangeApprovalLedger()
-    grant(ledger, new Map())
+    grant(ledger)
     assert.equal(
       ledger.consume(consumeInput(tenantA, 'worker-b')),
       false,
@@ -198,20 +186,6 @@ describe('R2 L11 P0-1: Tier-3 grants are scoped to one assignment + header set',
     )
     assert.equal(ledger.consume(consumeInput(tenantA, 'worker-a')), false)
     assert.equal(ledger.size, 1)
-  })
-
-  test('race-burst instances carry the same scoping', () => {
-    const burst: BurstApprovalInstances = new Map()
-    grant(new StateChangeApprovalLedger(), burst, 2)
-    const raceInput = (h: Record<string, string>, a: string) => ({
-      ...consumeInput(h, a),
-      isRaceBurst: false,
-    })
-    assert.equal(consumeBurstInstance(burst, raceInput(tenantA, 'worker-b')), false)
-    assert.equal(consumeBurstInstance(burst, raceInput(tenantB, 'worker-a')), false)
-    assert.equal(consumeBurstInstance(burst, raceInput(tenantA, 'worker-a')), true)
-    assert.equal(consumeBurstInstance(burst, raceInput(tenantA, 'worker-a')), true)
-    assert.equal(consumeBurstInstance(burst, raceInput(tenantA, 'worker-a')), false)
   })
 
   test('HTTP/2 pseudo-headers are volatile and excluded from the digest', () => {

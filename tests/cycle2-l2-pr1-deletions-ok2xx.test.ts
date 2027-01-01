@@ -30,6 +30,7 @@ import {
 } from './helpers/kernel-port-test-factory.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const newBoard = () => new SwarmBoard()
@@ -44,11 +45,10 @@ describe('deleted spawn cages', () => {
       kind: 'model_authored',
     }).event
     const parse = (args: Readonly<Record<string, unknown>>) =>
-      parseSpawnFocus(args, board, () => null, 'black_box')
+      parseSpawnFocus(args, board, () => null, 'mounted')
     const focus = parse({ duty: 'prover', lens: 'nope', lead: lead.seq })
     assert.deepEqual(focus, {
       duty: 'prover',
-      source: 'black_box',
       attempt: null,
       forkFrom: null,
       lead,
@@ -187,7 +187,7 @@ describe('one ok2xxOps writer', () => {
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
         recordEvent: () => undefined,

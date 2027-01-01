@@ -4,7 +4,7 @@
  *   - `auditor` reads source and posts leads. It never sends a request, so the host refuses it `kovo-run` and the verbs that
  *     hold or settle a lead ({@link dutyRefusal}: the one place a duty is refused anything);
  *   - `prover` takes a lead, proves or acquits it live, then drains the related open ones and claims open
- *     operations (`kovo-board open`) in the same warm session, with or without mounted source.
+ *     operations (`kovo-board open`) in the same warm session.
  *
  * Every worker of a duty opens on the byte-identical `messages[0..1]`; its duty line is part of its own brief
  * (`messages[2]`). Both end only by `end_task`.
@@ -17,11 +17,11 @@ export type SubWorkerDuty = 'auditor' | 'prover'
 /** Every duty, in schema order. */
 export const SUB_WORKER_DUTIES: readonly SubWorkerDuty[] = ['auditor', 'prover']
 
-/** Whether the run has source for a sub-worker to read. */
-export type WorkerSource = 'mounted' | 'black_box'
+/** Where a sub-worker's source is. Every run has it mounted. */
+export type WorkerSource = 'mounted'
 
-export const workerSourceOf = ({ kind }: LiveSourceDirs): WorkerSource =>
-  kind === 'black_box' ? 'black_box' : 'mounted'
+/** Kept so `root-orchestration.ts` still compiles: every run mounts its source, so there is nothing to read here. */
+export const workerSourceOf = (_live: LiveSourceDirs): WorkerSource => 'mounted'
 
 const AUDITOR_REFUSAL =
   'Source Auditors are read-only; emit leads via kovo-board lead and keep reading.'
@@ -66,7 +66,7 @@ const AUDITOR_LINE =
 
 /** What a prover that has not read the lead's code does first. */
 const PROVE_STEP_A_SOURCE =
-  'Step A, source triage (needs mounted source): ' +
+  'Step A, source triage: ' +
   'before any live request, read the full call path of the exact route, from routing through middleware and ' +
   'handler to the data access, and make the strongest case that it is safe. A direct guard you read on that path ' +
   'that plainly covers this route and oracle settles nothing yet: note its file:line. ' +
@@ -102,7 +102,7 @@ const PROVE_LEAD_STEPS = `${PROVE_STEP_A_SOURCE}Step B, ${PROVE_STEP_B_LIVE}`
 const OWN_FLAW_LINE =
   'A flaw you find on the way is a lead of its own: post it with `kovo-board lead`, claim it and prove it here too.'
 
-/** Where every prover finds its next work once its area's leads are settled, with or without mounted source. */
+/** Where every prover finds its next work once its area's leads are settled. */
 const AREA_COVERED_LINE =
   'Area covered: `kovo-board open` lists the operations with proofs left that nobody else holds; ' +
   "`kovo-board claim 'METHOD /path'` takes one."
@@ -122,22 +122,13 @@ export const FORKED_PROVER_LINE =
   PROVE_STEP_B_LIVE +
   `${OWN_FLAW_LINE} ${AREA_COVERED_LINE}`
 
-const BLACK_BOX_PROVER_LINE =
-  '[prover] Black-box run: explore the live surface of your area, and post each concrete suspected flaw the moment you see ' +
-  "it, one lead per flaw: `kovo-board lead <area> --route 'METHOD /path' --oracle <id> <text>` (`kovo-run --help` " +
-  'lists the valid --oracle ids; --route names the request that carries the input or causes the change). Then prove that ' +
-  'lead right away in this same session, and a lead this brief names before any other. Take each with ' +
-  '`kovo-board claim <lead#>` (a refusal names the session that has it) and settle it in two steps. ' +
-  PROVE_LEAD_STEPS +
-  AREA_COVERED_LINE
-
 /** The line that opens a sub-worker's brief. */
-export function workerDutyLine(duty: SubWorkerDuty, source: WorkerSource): string {
+export function workerDutyLine(duty: SubWorkerDuty): string {
   switch (duty) {
     case 'auditor':
       return AUDITOR_LINE
     case 'prover':
-      return source === 'black_box' ? BLACK_BOX_PROVER_LINE : PROVER_LINE
+      return PROVER_LINE
     default:
       return assertNever(duty, 'SubWorkerDuty')
   }

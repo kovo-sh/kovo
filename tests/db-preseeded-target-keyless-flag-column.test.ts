@@ -81,3 +81,51 @@ describe('9d5b4aff0: a keyless table sharing a value with another row', () => {
       assert.ok(scan.rows.every(r => r.table !== 'crew_members'))
     })
 })
+
+describe('systemic-2174f7eeb9: a multi-valued cell of a keyless table', () => {
+  const omitted = async (cell: string, other: string): Promise<string[]> => {
+    const scan = await scanOf(`
+      CREATE TABLE shares (crews TEXT);
+      CREATE TABLE members (id TEXT PRIMARY KEY, crew TEXT);
+      INSERT INTO shares VALUES ('${cell}');
+      INSERT INTO members VALUES ('member-a', '${other}');`)
+    return scan.omittedTables.map(o => o.table)
+  }
+
+  for (const [name, cell, other] of [
+    ['a JSON list', '["crew-1","crew-2"]', 'crew-1'],
+    ['a JSON list of numbers', '[41,42]', '42'],
+    ['a number too large for a double', '[9007199254740993]', '9007199254740993'],
+    ['an escaped JSON entry', String.raw`["crew\u002d1x","b"]`, 'crew-1x'],
+    ['a nested JSON value', '{"crews":[{"ref":"crew-1"}]}', 'crew-1'],
+    ['a JSON property name', '{"ops":"editor"}', 'ops'],
+    ['an array literal', '{crew-1,"crew-2"}', 'crew-2'],
+    ['a comma list, spelled otherwise', 'Crew_1, Crew_2', 'crew-2'],
+    ['a list of pairs', 'ops:editor,infra:viewer', 'infra'],
+    ['a path', '/crew-1/crew-2/', 'crew-2'],
+    ['a spaced list', 'crew-1 crew-2', 'crew-2'],
+    ['two lists sharing one entry', '["crew-1","crew-2"]', 'crew-2,crew-3'],
+    ['a single value the other row lists', 'crew-1', '["crew-1","crew-3"]'],
+  ] as const)
+    it(`clean twin: ${name} may be an unwalked join: the table is named uncovered`, async () => {
+      assert.deepEqual(await omitted(cell, other), ['shares'])
+    })
+
+  for (const [name, cell, other] of [
+    ['a longer neighbour of an entry', '["crew-1","crew-2"]', 'crew-10'],
+    [
+      'property names and flags two JSON cells share',
+      '{"on":true,"ref":"a"}',
+      '{"on":true,"ref":"b"}',
+    ],
+    ['a word of prose', 'Plan saved by mail', 'plan'],
+    [
+      "an entry spelling a keyed row's key, which the walk reaches",
+      '["job-nightly","x"]',
+      'job-nightly',
+    ],
+  ] as const)
+    it(`TP: ${name} is no unwalked join: the table is covered`, async () => {
+      assert.deepEqual(await omitted(cell, other), [])
+    })
+})

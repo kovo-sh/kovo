@@ -13,6 +13,8 @@
  * way). A located row names its database (`plantIndex`), and `capturePlant` reads a bracket there.
  * Only a settled discovery is kept: a failed one, or a provisional one (a transient gap: a neighbour that exited mid-inspect, a server still starting), is retried by the next read, which introspects only what
  * is not verified yet. So is one with a SQLite file still to come (`file_awaited`), which refuses nothing.
+ * A keyed read or a locate that the databases verified so far answer needs no retry (`lastResolved`), so a neighbour that
+ * never answers costs it no discovery, and no engine error of one; only what they do not hold is looked for again.
  * A verified database keeps its catalog and its `plantIndex` for the run. The port never throws: every failure is a typed
  * refusal, and a `database_unverified` location names its cause (`detail`). D3's key-scoped locate and grant scan span
  * every verified database holding a table (`everyPlant`), so a multi-database lab answers them; a skipped candidate
@@ -74,7 +76,7 @@ export interface LabDbSnapshotBindingArgs {
 }
 
 interface Resolved {
-  /** `provisional`: a transient gap stands, so this answers the reads waiting on it and is never kept. */
+  /** `provisional`: a transient gap stands, so a read its `plants` do not answer discovers again. */
   readonly kind: 'settled' | 'provisional'
   readonly plants: readonly {
     readonly plant: DbPlant
@@ -155,6 +157,8 @@ function listingGapsOf(servers: SnapshotServers, gaps: readonly LabDbGap[]): rea
 interface SnapshotSource {
   /** The databases a read asks. One keeps its `plantIndex` for the run. */
   readonly resolve: (signal: AbortSignal) => Promise<Resolved>
+  /** The last resolution, settled or not: what a read its databases answer rides. `null`: none a read may ride. */
+  readonly lastResolved: () => Resolved | null
   /** Every database there is now, whatever was resolved before. */
   readonly discoverAnew: (signal: AbortSignal) => Promise<Resolved>
   readonly drainSessions: DbSnapshotPortBound['drainSessions']
@@ -204,7 +208,8 @@ export const bindLabCopySnapshotPort = (read: ReadLabCopy): DbSnapshotPort => {
     }
     const drainSessions = async (): Promise<void> => undefined
     try {
-      return await ask(bindSnapshotPort({ resolve, discoverAnew: resolve, drainSessions }))
+      const source = { resolve, lastResolved: () => null, discoverAnew: resolve, drainSessions }
+      return await ask(bindSnapshotPort(source))
     } finally {
       await Promise.all(held.map(close => close()))
     }
@@ -298,8 +303,9 @@ function engineSource(args: LabDbSnapshotBindingArgs, servers: SnapshotServers):
     }
   }
   const runVerified = new Map<string, VerifiedDbCandidate>()
+  let last: Resolved | null = null
   const resolve = sharedWork(
-    signal => discover(signal, runVerified),
+    async signal => (last = await discover(signal, runVerified)),
     resolved => resolved.kind === 'settled',
   )
   // A failed or provisional prewarm is not cached (`sharedWork`): the first read retries discovery and names its failure.
@@ -307,6 +313,7 @@ function engineSource(args: LabDbSnapshotBindingArgs, servers: SnapshotServers):
   if (prewarm !== undefined && !prewarm.aborted) resolve(prewarm).then(undefined, () => undefined)
   return {
     resolve,
+    lastResolved: () => last,
     discoverAnew: signal => discover(signal, new Map()),
     drainSessions: scope => drainReadSessions(args.exec, scope),
   }
@@ -323,6 +330,7 @@ const soleUniqueColumnsOf = (graph: DbSchemaGraph): ReadonlyMap<string, readonly
 
 function bindSnapshotPort({
   resolve,
+  lastResolved,
   discoverAnew,
   drainSessions,
 }: SnapshotSource): DbSnapshotPortBound {
@@ -339,6 +347,13 @@ function bindSnapshotPort({
       if (signal.aborted) return { kind: 'aborted' }
       return { kind: 'refused', reason: `lab_db_discovery_failed: ${errText(err)}` }
     }
+  }
+  /** The databases verified so far when they answer the read (`answers`), else the run's, resolved again. */
+  const resolvedFor = async (signal: AbortSignal, answers: (resolved: Resolved) => boolean) => {
+    const last = lastResolved()
+    return last !== null && !signal.aborted && answers(last)
+      ? ({ kind: 'resolved', resolved: last } as const)
+      : resolvedUnder(signal)
   }
   /** A failed resolution as a row-free read. */
   const failedRead = (f: Failed) =>
@@ -399,10 +414,11 @@ function bindSnapshotPort({
     kind: 'bound',
     capture: async (targets, ownership, signal): Promise<DbSnapshotReadOutcome> => {
       const tables = [...new Set(targets.map(t => t.table))].sort()
-      const r = await resolvedUnder(signal)
+      const holding = ({ plants }: Resolved) =>
+        plants.filter(p => tables.every(t => p.tables.has(t)))
+      const r = await resolvedFor(signal, last => holding(last).length > 0)
       if (r.kind !== 'resolved') return failedCapture(tables, r)
-      const holding = r.resolved.plants.filter(p => tables.every(t => p.tables.has(t)))
-      const only = onlyOf(r.resolved, holding)
+      const only = onlyOf(r.resolved, holding(r.resolved))
       if (typeof only === 'string') return refusedRead(tables, only)
       return captureDbRowSnapshot(only.one.plant, targets, ownership, signal, only.one.graph)
     },
@@ -419,14 +435,14 @@ function bindSnapshotPort({
       return r.kind === 'plants' ? scanGrantRowsOf(r.plants, plantIndex, signal) : failedRead(r)
     },
     locateOwnedRows: async (at, ownership, signal): Promise<OwnedRowKeys> => {
-      const r = await resolvedUnder(signal)
+      const holding = ({ plants }: Resolved) =>
+        plants.filter(
+          (p, i) =>
+            p.tables.has(at.table) && (at.plant.kind === 'by_tables' || i === at.plant.plantIndex),
+        )
+      const r = await resolvedFor(signal, last => holding(last).length > 0)
       if (r.kind !== 'resolved') return failedRead(r)
-      const { plants } = r.resolved
-      const holding = plants.filter(
-        (p, i) =>
-          p.tables.has(at.table) && (at.plant.kind === 'by_tables' || i === at.plant.plantIndex),
-      )
-      const only = onlyOf(r.resolved, holding)
+      const only = onlyOf(r.resolved, holding(r.resolved))
       if (typeof only === 'string') return { kind: 'refused', reason: only }
       return locateOwnedRowKeys(only.one.plant, only.one.graph, at, ownership, signal)
     },
@@ -438,7 +454,13 @@ function bindSnapshotPort({
       signal,
     ): Promise<DbSnapshotReadOutcome> => {
       const tables = [...new Set(targets.map(t => t.table))].sort()
-      const r = await resolvedUnder(signal)
+      // Each table is in this database, or known to be in another.
+      const r = await resolvedFor(signal, ({ plants }) => {
+        const here = plants[plantIndex]
+        const isKnown = (table: string): boolean =>
+          here?.graph.unreadableTables.has(table) === true || plants.some(p => p.tables.has(table))
+        return here !== undefined && tables.every(isKnown)
+      })
       if (r.kind !== 'resolved') return failedCapture(tables, r)
       const at = r.resolved.plants[plantIndex]
       if (at === undefined) return refusedRead(tables, 'lab_db_plant_unknown')
@@ -452,9 +474,41 @@ function bindSnapshotPort({
       return captureDbRowSnapshot(at.plant, here, ownership, signal, at.graph)
     },
     locate: async (canaries, ownership, signal, cells): Promise<readonly CanaryLocation[]> => {
+      const isAbsent = (at: CanaryLocation): boolean =>
+        at.kind === 'refused' && at.reason === 'row_absent'
+      // What the databases verified so far hold: a later failure takes back none of it.
+      let found: readonly CanaryLocation[] = []
       // Every refusal here fails closed with its cause named (`detail`), never an erased exception.
       const all = (detail: string) =>
-        canaries.map((): CanaryLocation => ({ kind: 'refused', reason: unverified, detail }))
+        canaries.map((_, i): CanaryLocation => {
+          const at = found[i]
+          if (at !== undefined && !isAbsent(at)) return at
+          return { kind: 'refused', reason: unverified, detail }
+        })
+      // A canary no verified database holds stays `row_absent` of those databases: an unverified auxiliary candidate
+      // never relabels a verified database's answer (the skipped candidates are named on `capture` refusals).
+      const locateIn = ({ plants }: Resolved) =>
+        locateDbCanaries(
+          plants.map(p => p.plant),
+          canaries,
+          ownership,
+          signal,
+          cells,
+          plants.map(p => p.graph),
+        )
+      // A read failure leaves no location provable (fail closed), naming the failure; an aborted read (the
+      // settlement clock) is named as such, still arming nothing.
+      const failed = (err: unknown) =>
+        all(`${signal.aborted ? 'locate_aborted' : 'lab_db_locate_failed'}: ${errText(err)}`)
+      const last = signal.aborted ? null : lastResolved()
+      if (last !== null && last.plants.length > 0) {
+        try {
+          found = await locateIn(last)
+        } catch (err) {
+          return failed(err)
+        }
+        if (!found.some(isAbsent)) return found
+      }
       let resolved: Resolved
       try {
         resolved = await resolve(signal)
@@ -466,22 +520,12 @@ function bindSnapshotPort({
         return all(
           resolved.skipped.length > 0 ? resolved.skipped.join('; ') : 'lab_db_none_reachable',
         )
+      // Databases are only ever appended: as many as before are the same ones, already read.
+      if (resolved.plants.length === last?.plants.length) return found
       try {
-        // A canary no verified database holds stays `row_absent` of those databases: an unverified auxiliary candidate
-        // never relabels a verified database's answer (the skipped candidates are named on `capture` refusals).
-        return await locateDbCanaries(
-          resolved.plants.map(p => p.plant),
-          canaries,
-          ownership,
-          signal,
-          cells,
-          resolved.plants.map(p => p.graph),
-        )
+        return await locateIn(resolved)
       } catch (err) {
-        // A read failure leaves no location provable (fail closed), naming the failure; an aborted read (the
-        // settlement clock) is named as such, still arming nothing.
-        if (signal.aborted) return all(`locate_aborted: ${errText(err)}`)
-        return all(`lab_db_locate_failed: ${errText(err)}`)
+        return failed(err)
       }
     },
   }

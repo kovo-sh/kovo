@@ -28,6 +28,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app-a.test'
 const IDLE = { kind: 'idle' } as const
@@ -114,7 +115,7 @@ async function rootFooters(labCopy: RunLabCopy, afterTurn: (turn: number) => Pro
     },
     kernel: testKernelPort({ listOracles: () => ['bola'] }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
+    repo: sourceRepoPort(),
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: () => {},

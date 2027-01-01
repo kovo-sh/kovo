@@ -36,6 +36,7 @@ test('@kernel clean twin: a link used only on the object it was opened for rejec
 })
 
 test('@kernel TP twin (cryptographic_scope_replay): the same forwarding hop on another object still confirms the replay', () => {
+  let crossed = 0
   for (const { fixture, subject } of corpus.cryptoScope) {
     assert.ok(subject.kind === 'oracle_input')
     const round = subject.input as CryptoScopeRound
@@ -61,6 +62,18 @@ test('@kernel TP twin (cryptographic_scope_replay): the same forwarding hop on a
       resourceOf(round.arms.replayedAcceptance),
     ]
     assert.ok(opened && replayed)
+    // Read off the raw request paths, so a hydrator that merges two resources still fails below.
+    const pathOf = (id: string): string =>
+      String(round.entries.find(e => e.exchangeId === id)?.step.pathAndQuery).split('?')[0]!
+    if (pathOf(round.arms.sourceValidIssuance) === pathOf(round.arms.replayedAcceptance)) {
+      // One path for both tenants: only the source's served record shows the crossing, and the bodiless hop removes it.
+      assert.equal(opened, replayed, fixture)
+      const v = judgeCryptoScopeRound({ ...round, entries })
+      assert.equal(v.confirmed, false, fixture)
+      assert.match(String(v.rejectedBy), /^same_(principal|tenant_and_scope)_not_replay$/, fixture)
+      continue
+    }
+    crossed += 1
     assert.notEqual(opened, replayed, fixture)
     assert.deepEqual(
       judgeCryptoScopeRound({ ...round, entries }),
@@ -68,6 +81,7 @@ test('@kernel TP twin (cryptographic_scope_replay): the same forwarding hop on a
       fixture,
     )
   }
+  assert.ok(crossed > 0, 'no seed whose link crosses two resources')
 })
 
 test('the scoped lane replays the family, and an empty lane throws', () => {

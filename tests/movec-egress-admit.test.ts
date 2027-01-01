@@ -38,8 +38,6 @@ import {
 } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import type { Run } from '../src/server/store.ts'
-import { registerStateChangeGrant } from '../src/server/tier3-approval.ts'
-import type { BurstApprovalInstances } from '../src/server/tier3-approval.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
@@ -324,13 +322,12 @@ test('H-4: headers digest binds fingerprints', () => {
 
   // Ledger grant bound to headers refuses consumption with mutated headers
   const ledger = new StateChangeApprovalLedger()
-  const burst: BurstApprovalInstances = new Map()
   const run = makeFakeRun()
-  registerStateChangeGrant(ledger, burst, run, {
-    origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items',
-    headers: { 'x-role': 'viewer' }, bodyPreview: '{"a":1}',
+  ledger.grant({
+    runId: run.id, scopeRevision: run.scopeRevision, origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items',
+    headers: { 'x-role': 'viewer' }, body: '{"a":1}',
     headersDigest: computeApprovalHeadersDigest({ 'x-role': 'viewer' }), assignmentId: 'asg-1',
-  })
+  }, { expiresAt: Date.now() + 60_000 })
   assert.equal(
     ledger.consume({
       runId: run.id, origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items',

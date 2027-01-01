@@ -14,10 +14,10 @@ interface LaneOwner {
 
 export class ForkAdmissionLanes {
   readonly #owners = new Map<string, LaneOwner>()
-  readonly #dropState: (lane: string) => void
+  readonly #dropState: (lane: string, runKey: string) => void
 
-  /** `dropState` forgets all admission state the broker holds for a lane. */
-  constructor(dropState: (lane: string) => void) {
+  /** `dropState` forgets all admission state held for a lane; `runKey` is the run that last owned it. */
+  constructor(dropState: (lane: string, runKey: string) => void) {
     this.#dropState = dropState
   }
 
@@ -31,7 +31,7 @@ export class ForkAdmissionLanes {
     const { forkId } = hop.forkDial
     const owner = this.#owners.get(lane)
     if (owner?.forkId === forkId && owner.runKey === runKey) return lane
-    if (owner !== undefined) this.#dropState(lane)
+    if (owner !== undefined) this.#dropState(lane, owner.runKey)
     this.#owners.set(lane, { runKey, forkId })
     return lane
   }
@@ -40,7 +40,7 @@ export class ForkAdmissionLanes {
     for (const [lane, owner] of this.#owners) {
       if (owner.runKey !== runKey) continue
       this.#owners.delete(lane)
-      this.#dropState(lane)
+      this.#dropState(lane, runKey)
     }
   }
 }

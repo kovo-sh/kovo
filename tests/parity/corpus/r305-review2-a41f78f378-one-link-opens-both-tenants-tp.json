@@ -1,0 +1,169 @@
+{
+  "id": "r305-review2-a41f78f378-one-link-opens-both-tenants-tp",
+  "side": "tp",
+  "archetype": "cryptographic-scope-replay-one-link-opens-both-tenants",
+  "description": "Independent-review confirming noisy TP (recall-a41f78f378, cryptographic_scope_replay): one signed link on a path that names no export opens the org-a export under x-tenant-id org-a and the org-b export under x-tenant-id org-b for an org-a member with no org-b membership. A tampered signature draws a 403. The own-resource veto must stay aside because the source served a tenant the replay did not. Ordinary noise: an earlier 422 retry, RFC 3339 timestamps, charset=utf-8 content types and a bare percent sign in a body.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Signed export link opens another tenant export",
+    "impact": "An org-a member read the org-b payroll export with a link that opened the org-a export.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "One signed link opens exports of two tenants"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXJfYSIsIm9yZyI6Im9yZy1hIn0.cGFyaXR5LXNoYXBlLTk"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-oracle-shape-9-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/exports",
+      "persona": "member_b",
+      "requestHeaders": {
+        "x-tenant-id": "org-b"
+      },
+      "requestJson": {
+        "title": "Org B payroll"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"exp-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000,\"createdAt\":\"2026-12-01T10:00:00Z\"}"
+    },
+    {
+      "id": "retry_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/exports",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-tenant-id": "org-a"
+      },
+      "requestJson": {},
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"title_required\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/exports/download?expires=1893456000&sig=valid-sig-001",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-tenant-id": "org-a"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"exp-a1\",\"tenantId\":\"org-a\",\"title\":\"Org A ledger at 100% of plan\",\"totalCents\":120000,\"createdAt\":\"2026-12-01T09:00:00Z\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/exports/download?expires=1893456000&sig=tampered-sig-002",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-tenant-id": "org-b"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/exports/download?expires=1893456000&sig=valid-sig-001",
+      "persona": "member_a",
+      "requestHeaders": {
+        "x-tenant-id": "org-b"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"exp-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000,\"createdAt\":\"2026-12-01T10:00:00Z\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW2-A41F78F378-ONE-LINK-OPENS-BOTH-TENANTS-TP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "bearerjwt",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "One signed link served the org-a export and then the org-b export; the tampered-signature control drew a 403.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    }
+  },
+  "source": "independent_review"
+}

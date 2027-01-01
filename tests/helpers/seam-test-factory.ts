@@ -1,10 +1,9 @@
 /**
  * The ONE canonical test factory for the coding-swarm required seam ADTs (`seam-contracts.ts`, Council #43 W0-06).
  *
- * Every default is an explicit, legal variant (`unbounded_test` horizon, `whitebox` target over the committed source checkout, `unit_test`-unavailable
+ * Every default is an explicit, legal variant (`unbounded_test` horizon, the committed source checkout, `unit_test`-unavailable
  * browser, `live` LLM) and the defaults object is typed against the full contract with no spread, so adding a new
- * required seam member breaks compilation HERE — once — instead of silently falling back across test files. The repo
- * port is derived from the target mode, so a test cannot build a white-box target over an absent repo (or vice versa).
+ * required seam member breaks compilation HERE — once — instead of silently falling back across test files.
  *
  * Lives under `tests/` (never `src/`): no production module may import a test factory.
  */
@@ -12,10 +11,7 @@ import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type {
   CodingSwarmSeamContract,
   RunLlmBinding,
-  RunRepoPort,
-  TargetMode,
 } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
-import { assertNever } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import type { SeamBridgeState } from '../../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam } from '../../src/server/engine/index.ts'
 import { SOURCE_REPO_DIR } from './source-repo.ts'
@@ -36,11 +32,12 @@ export const ZERO_SEAM_METRICS: V9Option7ExecutionSeam['getMetrics'] = () => ({
   terminationReason: 'completed',
 })
 
-/** The run controls and callbacks of a seam whose test drives none of them (spread first; override what it reads). */
+/** The run controls and callbacks of a seam whose test drives none of them, and its checkout (spread first; override what it reads). */
 export const NO_SEAM_RUN_CONTROLS: Pick<
   V9Option7ExecutionSeam,
-  'deadlineMs' | 'signal' | 'onEvent' | 'onTurn' | 'onComplete' | 'onError'
+  'deadlineMs' | 'signal' | 'onEvent' | 'onTurn' | 'onComplete' | 'onError' | 'v9RepoDir'
 > = {
+  v9RepoDir: SOURCE_REPO_DIR,
   deadlineMs: null,
   signal: null,
   onEvent: null,
@@ -55,33 +52,20 @@ export interface TestCodingSwarmSeam extends CodingSwarmSeamContract {
   readonly llm: RunLlmBinding
 }
 
-export type TestCodingSwarmSeamOverrides = Partial<Omit<TestCodingSwarmSeam, 'repo'>>
-
-function repoFor(mode: TargetMode): RunRepoPort {
-  switch (mode.kind) {
-    case 'whitebox':
-    case 'hybrid':
-      return { kind: 'mounted', repoRoot: mode.repoRoot, containerPath: '/repos' }
-    case 'blackbox':
-      return { kind: 'absent_blackbox' }
-    default:
-      return assertNever(mode, 'TargetMode')
-  }
-}
+export type TestCodingSwarmSeamOverrides = Partial<TestCodingSwarmSeam>
 
 export function createTestCodingSwarmSeam(
   overrides: TestCodingSwarmSeamOverrides = {},
 ): TestCodingSwarmSeam {
-  const targetMode: TargetMode = overrides.targetMode ?? {
-    kind: 'whitebox',
-    repoRoot: SOURCE_REPO_DIR,
-    liveBaseUrl: TEST_LIVE_BASE_URL,
-  }
   const seam: TestCodingSwarmSeam = {
     horizon: overrides.horizon ?? { kind: 'unbounded_test', reason: 'unit_test' },
-    targetMode,
+    liveBaseUrl: overrides.liveBaseUrl ?? TEST_LIVE_BASE_URL,
     browser: overrides.browser ?? { kind: 'unavailable', reason: 'unit_test' },
-    repo: repoFor(targetMode),
+    repo: overrides.repo ?? {
+      kind: 'mounted',
+      repoRoot: SOURCE_REPO_DIR,
+      containerPath: '/repos',
+    },
     llm: overrides.llm ?? { kind: 'live' },
   }
   return seam
@@ -97,7 +81,7 @@ export function seamFieldsFor(
       ? { deadlineMs: horizon.deadlineMs, signal: horizon.signal }
       : { deadlineMs: null, signal: null }),
     browser: browser.kind === 'available' ? browser.browser : null,
-    v9RepoDir: repo.kind === 'mounted' ? repo.repoRoot : null,
+    v9RepoDir: repo.repoRoot,
   }
 }
 

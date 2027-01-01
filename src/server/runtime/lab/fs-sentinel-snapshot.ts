@@ -18,6 +18,9 @@ import type { LabFsSentinelDirEntry } from './lab-runner-types.ts'
 /** The lab sentinel read secret and write nonce encode 256 bits as lowercase hex. */
 export const LAB_FS_SENTINEL_HEX_BYTES = (256 / 8) * 2
 
+/** Where a lab container holds its run's read sentinel: this, then the run's tag. */
+export const LAB_READ_SENTINEL_DIR_PREFIX = '/var/lib/kovo-sentinel-'
+
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
 type RefusalReason = 'non_regular' | 'oversized' | 'changed'

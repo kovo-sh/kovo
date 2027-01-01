@@ -51,6 +51,7 @@ import { forkableAtS0 } from './forkable-at-s0.ts'
 import { inlineSandboxExecResult } from './sandbox-exec-result.ts'
 import { checkoutFailureText } from '../../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import type { ForkCheckout } from '../../src/server/verify/coding-prove/prove-fork-checkout.ts'
+import { sourceRepoPort } from './source-repo.ts'
 
 /** The scripted Root: one reply per request, read from the request's own wire structure (turn, tool results). */
 export type RootBrain = (view: SynthRequestView) => PlannedSynthReply
@@ -214,7 +215,7 @@ export function chaosRuntime(o: ChaosRuntimeOptions) {
       execBash: async ({ command }) =>
         inlineSandboxExecResult({ stdout: o.execBash ? await o.execBash(command) : 'src\n' }),
     },
-    repo: null,
+    repo: sourceRepoPort(),
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),

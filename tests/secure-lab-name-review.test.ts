@@ -11,8 +11,6 @@ import { forkLoginEgress } from '../src/server/boundary/auth/persona-auth.ts'
 import { isTrustworthyCookieOrigin } from '../src/server/boundary/custody/vault-bundle.ts'
 import { assertOriginsWithinProjectScope } from '../src/server/boundary/custody/vault-scope-anchors.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
-import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
-import { tier3ApprovalInput } from './helpers/tier3-approval-input.ts'
 import { DEFAULT_ORIGIN_POLICY } from '../src/server/core/dedup/origin-policy.ts'
 import {
   isLocalLabAutoApprovalOrigin,
@@ -29,6 +27,7 @@ import {
   sendAs,
   WEB,
 } from './helpers/secure-lab-name-review-lab.ts'
+import { newRunPostDecision } from './helpers/state-change-decision.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -180,13 +179,12 @@ describe('a project that is no local lab', () => {
     for (const { cookie } of app.came) assert.equal(cookie, `sid=session_of_${WEB}`)
   })
 
-  test('gets no approval without a person', () => {
+  test('gets no approval without a person', t => {
     const origin = requireCanonicalOrigin(`http://${WEB}:3000`)
     const by = (environment: 'public' | 'local-lab') =>
-      evaluateTier3Approval(tier3ApprovalInput({ policy: 'auto_review', origin, environment }))
-        .decision
-    assert.equal(by('local-lab'), 'approve')
-    assert.equal(by('public'), 'escalate_human')
+      newRunPostDecision(t, { origin, environment, approvalPolicy: 'auto_review' })
+    assert.equal(by('local-lab'), 'approved')
+    assert.equal(by('public'), 'tier3_approval_required')
   })
 })
 

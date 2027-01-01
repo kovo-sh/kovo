@@ -234,6 +234,14 @@ describe('coverage gaps come from host events, never from exchange statuses', ()
     assert.equal(skipped?.origin, APP_ORIGIN)
     assert.match(skipped?.summary ?? '', /Tarpit quarantine: wire timeouts/)
   })
+
+  test('a quarantined lab fork skipped nothing on the live origin: no host_skipped gap', t => {
+    const { storage, runId } = seedRun(t, 'staging_isolated')
+    storage.event(runId, 'broker.origin_quarantined', 'Tarpit quarantine for a fork lane.', {
+      ...{ origin: APP_ORIGIN, forkLane: 'http://127.0.0.1:4101' },
+    })
+    assert.equal(buildCoverageGapReport(storage, runId).countsByKind.host_skipped, 0)
+  })
 })
 
 test('a declared GraphQL operation with no known transport is covered by its decoded call on any path', t => {

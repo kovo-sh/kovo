@@ -138,7 +138,6 @@ describe('persona labels: operator roleLabel on kovo.personas + /kovo-shared/per
         seamWith([grantPersona('member_p', roleLabel, SECRET, [])]),
       )
       const rt: WorkerPromptRuntime = {
-        repo: null,
         allowedOrigins: ['https://app.test'],
         personas: summaries,
         kernel: { listOracles: () => ['cross_tenant_read'] },

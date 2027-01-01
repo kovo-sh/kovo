@@ -118,15 +118,6 @@ describe('worker shell pool', () => {
     )
   })
 
-  it('a black-box pool (reposDir null) opens sessions without a /repos mount', async () => {
-    const { backend, opened } = fakeBackend()
-    const p = pool(backend, { reposDir: null })
-    const lease = await p.acquire(signal())
-    assert.deepEqual(opened[0]!.options, { runId: 'run-pool' })
-    await lease.release()
-    await p.close()
-  })
-
   it('a waiter past capacity receives the released session (hand-off, no new open)', async () => {
     const { backend, opened } = fakeBackend()
     const p = pool(backend)

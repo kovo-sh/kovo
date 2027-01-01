@@ -179,7 +179,7 @@ async function runCrawler(options: CrawlerCliOptions): Promise<CrawlerReport> {
       for (const theme of options.themes) {
         await applyTheme(page, theme)
 
-        // --- 1. PROJECT TABS (+ Inventory search input stability) ---
+        // --- 1. PROJECT TABS ---
         if (doProject) {
           const projectUrl = `${server.origin}/projects/${fixture.projectId}`
           try {
@@ -190,10 +190,9 @@ async function runCrawler(options: CrawlerCliOptions): Promise<CrawlerReport> {
             const projectTabs: Array<{ id: string; tabRegex: RegExp }> = [
               { id: 'project.overview', tabRegex: /^Overview/ },
               { id: 'project.runs', tabRegex: /^Runs/ },
-              { id: 'project.inventory', tabRegex: /^Inventory/ },
               { id: 'project.personas', tabRegex: /^Test Accounts/ },
               { id: 'project.sources', tabRegex: /^Source & Specs/ },
-              { id: 'project.guardrails', tabRegex: /^Guardrails & Lab/ },
+              { id: 'project.lab', tabRegex: /^Local Lab/ },
             ]
 
             for (const tab of projectTabs) {
@@ -207,27 +206,6 @@ async function runCrawler(options: CrawlerCliOptions): Promise<CrawlerReport> {
                   outDir: options.outDir,
                   captureAllScreenshots: options.screenshots,
                 }))
-
-                if (tab.id === 'project.inventory') {
-                  const stability = await verifyInputStability(
-                    page,
-                    'input[aria-label="Search hosts"]',
-                    'Inventory search hosts',
-                    'billing.acme',
-                    {
-                      stateId: 'project.inventory',
-                      route: `/projects/${fixture.projectId}?tab=inventory`,
-                      viewport: viewport.label,
-                      theme,
-                      scrollTop: 0,
-                    },
-                    500,
-                  )
-                  inputStability.push(stability.result)
-                  allViolations.push(...stability.violations)
-                  // Clear search after test
-                  await page.locator('input[aria-label="Search hosts"]').fill('')
-                }
               } catch (err) {
                 recordSmokeError(tab.id, viewport, theme, err)
               }
@@ -305,13 +283,12 @@ async function runCrawler(options: CrawlerCliOptions): Promise<CrawlerReport> {
           }
         }
 
-        // --- 3. RUN VIEWS (consent, overview, workflow, queue, findings, report, Approval leases popover) ---
+        // --- 3. RUN VIEWS (consent, overview, workflow, findings, report) ---
         if (doRun) {
           const runChecks: Array<{ stateId: string; path: string; waitText?: string }> = [
-            { stateId: 'run.consent', path: `/runs/${fixture.runs.scopeReview}?view=overview`, waitText: 'Proposed scope' },
+            { stateId: 'run.consent', path: `/runs/${fixture.runs.scopeReview}?view=overview`, waitText: 'Hosts to scan' },
             { stateId: 'run.overview.threat-model', path: `/runs/${fixture.runs.threatModel}?view=overview` },
             { stateId: 'run.overview.fresh-zero-findings', path: `/runs/${fixture.runs.freshRunning}?view=overview` },
-            { stateId: 'run.queue', path: `/runs/${fixture.runs.investigation}?view=queue` },
             { stateId: 'run.workflow', path: `/runs/${fixture.runs.investigation}?view=workflow` },
             { stateId: 'run.findings', path: `/runs/${fixture.runs.complete}?view=findings` },
             { stateId: 'run.report', path: `/runs/${fixture.runs.complete}?view=report` },
@@ -336,35 +313,6 @@ async function runCrawler(options: CrawlerCliOptions): Promise<CrawlerReport> {
             } catch (err) {
               recordSmokeError(check.stateId, viewport, theme, err)
             }
-          }
-
-          // Approval leases popover on the Investigation run (which has 2 active leases)
-          try {
-            await page.goto(`${server.origin}/runs/${fixture.runs.investigation}?view=queue`, {
-              waitUntil: 'domcontentloaded',
-            })
-            await applyTheme(page, theme)
-            await page.locator('main[aria-label="Run"]').waitFor({ state: 'visible', timeout: 10_000 })
-
-            // Open via header Leases pill if visible, otherwise via More actions menu -> Approval leases…
-            const directLeasesBtn = page.locator('button[title*="approval leases" i]').first()
-            if (await directLeasesBtn.isVisible().catch(() => false)) {
-              await directLeasesBtn.click()
-            } else {
-              await page.getByRole('button', { name: 'More actions', exact: true }).click()
-              await page.locator('[role="menu"] button', { hasText: /Approval leases/ }).click()
-            }
-            await page.getByTestId('approval-leases-list').waitFor({ state: 'visible', timeout: 10_000 })
-
-            recordState(await auditCurrentState(page, recorder, {
-              stateId: 'run.popover.approval-leases',
-              viewport,
-              theme,
-              outDir: options.outDir,
-              captureAllScreenshots: options.screenshots,
-            }))
-          } catch (err) {
-            recordSmokeError('run.popover.approval-leases', viewport, theme, err)
           }
         }
 
