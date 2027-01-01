@@ -191,6 +191,8 @@ const proofSlot = (p: SurfaceProof): string =>
     p.attestedOwners.toSorted(),
     p.undeclaredAction ?? null,
     p.wireObservedServedIdParams,
+    p.anonymousCarriers === undefined ? null : carrierNamesOf(p.anonymousCarriers),
+    p.sealedClaims?.toSorted() ?? null,
     p.verdict.kind,
     surfaceOutcomeOf(p.verdict),
     p.verdict.kind === 'confirmed' ? p.verdict.receiptId : null,

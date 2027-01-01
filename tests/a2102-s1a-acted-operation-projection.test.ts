@@ -21,6 +21,8 @@ import {
   openActedWritesOf,
   openOpOf,
 } from '../src/server/engine/coding-swarm/unproved-operations.ts'
+import { differentialsOf } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import { signInMountsOf } from '../src/server/core/http/prg-write-redirect.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
@@ -43,6 +45,7 @@ function surface() {
   let n = 0
   return {
     adapter,
+    ledger,
     /** One answered request; returns its exchange id. */
     send(
       op: string,
@@ -184,5 +187,78 @@ describe('a read served to one persona', () => {
     const ALL = '(authz,input_execution,header_contract) untested=anonymous'
     assert.equal(s.named(), `GET /about ${ALL}; GET /profile ${ALL}; GET /help ${ALL}`)
     assert.equal(s.adapter.tally().openWork.unprovedReadsCount, 3)
+  })
+})
+
+describe('a signed-out write answered by Post/Redirect/Get', () => {
+  const ITEMS = 'POST /items'
+  const [FILE, OTHER] = ['src/routes/items.ts', 'src/routes/tags.ts']
+
+  function app() {
+    const s = surface()
+    for (const [op, at] of [
+      [ITEMS, `${FILE}:3`],
+      ['DELETE /items/:id', `${FILE}:9`],
+      ['DELETE /tags/:id', `${OTHER}:4`],
+    ] as const) {
+      const [method = '', path = ''] = op.split(' ')
+      const route = { origin: APP, method, path }
+      s.ledger.recordDiscovery({ source: 'source_attested', ...route })
+      assert.equal(s.ledger.recordSourceHandler(route, at).kind, 'recorded')
+    }
+    return {
+      ...s,
+      anonymousFacts: () => {
+        const { operations, mounts } = s.ledger.snapshot()
+        return operations.flatMap(o =>
+          differentialsOf(o.identity, o.answers, 3, signInMountsOf(mounts)).flatMap(d =>
+            d.kind.startsWith('anon_') ? [d.kind] : [],
+          ),
+        )
+      },
+      besideOf: () =>
+        Object.fromEntries(
+          s.adapter
+            .coverage()
+            .unsent_mutating_ops.map(r => [r.op, [...r.handlerFileSiblingsActed]]),
+        ),
+    }
+  }
+
+  for (const status of [302, 303])
+    for (const location of ['/items/1', '/thanks', '/', '/lists/7/items'])
+      it(`TP: ${status} to ${location} is an acted write, named beside the unsent ones of its file`, () => {
+        const s = app()
+        s.send(ITEMS, 'anonymous', status, { location })
+        assert.equal(s.basis(ITEMS), 'prg_write_3xx')
+        assert.deepEqual(s.writes(), [ITEMS])
+        assert.deepEqual(s.anonymousFacts(), ['anon_prg_write'])
+        assert.deepEqual(s.besideOf(), { 'DELETE /items/:id': [ITEMS], 'DELETE /tags/:id': [] })
+      })
+
+  for (const [label, status, location] of [
+    ['a login bounce', 302, '/login'],
+    ['a login bounce that names the way back', 302, '/login?next=%2Fitems'],
+    ['a trailing-slash redirect', 302, '/items/'],
+    ['a same-path bounce', 303, '/items'],
+    ['a same-path bounce on a full URL', 303, `${APP}/items`],
+    ['the same route under a mount', 302, '/en/items'],
+    ['a move of the request', 307, '/thanks'],
+  ] as const)
+    it(`clean twin: ${label} acted on nothing`, () => {
+      const s = app()
+      s.send(ITEMS, 'anonymous', status, { location })
+      assert.equal(s.basis(ITEMS), 'not_acted')
+      assert.deepEqual(s.writes(), [])
+      assert.deepEqual(s.anonymousFacts(), [])
+      assert.deepEqual(s.besideOf()['DELETE /items/:id'], [])
+    })
+
+  it('clean twin: a login bounce that stored a visitor cookie, and a read sent on, are no write', () => {
+    const s = app()
+    s.send(ITEMS, 'anonymous', 302, { location: '/login', setCookie: 'visitor=v1; Path=/' })
+    s.send('GET /old', 'anonymous', 302, { location: '/new' })
+    assert.deepEqual(s.writes(), [])
+    assert.deepEqual(s.anonymousFacts(), [])
   })
 })
