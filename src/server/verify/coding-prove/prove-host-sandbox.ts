@@ -514,6 +514,8 @@ export function openRoundSandbox(
   )
   // `user.newPage()` live pages: every page this round opened closes on round exit (host cleanup, beside sockets).
   const toldHeldBack = new Set<string>()
+  // Every root page of the round, a `kovo.crossSite` one included, is counted here at its first `goto`.
+  const liveEntry = roundLiveEntry(state)
   const userPages = roundUserPages({
     browser,
     custody: browserCustody,
@@ -540,7 +542,7 @@ export function openRoundSandbox(
     emitCounter: (name, delta) => core.onCounter?.(name, delta),
     readRenderedDom: renderedDomReaderOf(core, state),
     // Every root script page binds to the round's C-8 live witness ledger at its first `goto`.
-    liveEntry: withLiveWitnessEntry(state, roundLiveEntry(state)),
+    liveEntry: withLiveWitnessEntry(state, liveEntry),
   })
   state.deferred.push(() => userPages.closeAll())
   const crossSiteClosers: Array<() => Promise<void>> = []
@@ -699,6 +701,7 @@ export function openRoundSandbox(
         const nonce = state.browserExecNonces.at(-1)?.nonce
         return nonce === undefined ? { kind: 'unarmed' } : { kind: 'armed', nonce }
       },
+      liveEntry,
     }),
     targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,

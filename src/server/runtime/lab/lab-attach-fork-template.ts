@@ -15,6 +15,8 @@ import type {
   PrimaryUser,
   UnsupportedAttachMount,
 } from './lab-attach-fork-launch.ts'
+import { classifyContainerUser, withoutRootGroup } from './lab-container-user.ts'
+import type { ContainerIds } from './lab-container-user.ts'
 import { engineItems, readEngineList } from './lab-engine-list.ts'
 import { volumeSubpath } from './lab-fork-host-paths.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
@@ -124,8 +126,7 @@ function primaryQuotas(host: Record<string, unknown>): ContainerQuotas {
 const NON_ROOT_GID = 65532
 
 /** The user a clone of a container running as non-root `uid:gid` runs as: its own uid, never the root group. */
-export const forkUserOf = ({ uid, gid }: { readonly uid: number; readonly gid: number }): string =>
-  `${uid}:${gid === 0 ? NON_ROOT_GID : gid}`
+export const forkUserOf = (ids: ContainerIds): string => withoutRootGroup(ids, NON_ROOT_GID)
 
 function run(exec: DbPlantExecutor, argv: string[], signal: AbortSignal): Promise<string> {
   assertSandboxRuleArgv(argv, 'lab')
@@ -245,7 +246,5 @@ async function primaryUser(
     ids = numericUidGid(`${uid}:${gid}`)
     if (ids === null) throw new Error(`lab attach fork: ${id} reported a non-numeric uid:gid`)
   }
-  if (ids.uid === 0) return { kind: 'root' }
-  // A non-root uid in group 0 keeps its owner uid (and so its file access); only the root group is replaced.
-  return { kind: 'non_root', user: forkUserOf(ids) }
+  return classifyContainerUser(ids, NON_ROOT_GID)
 }

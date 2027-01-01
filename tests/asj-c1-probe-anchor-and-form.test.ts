@@ -52,9 +52,10 @@ function round(hops: readonly (readonly [string, string, string, string?])[]) {
 /** The same hops as the round record the settlement and the guards read. */
 const opened = (
   hops: Parameters<typeof round>[0],
-): Pick<RoundState, 'exchanges' | 'probeAdjudication'> => ({
+): Pick<RoundState, 'exchanges' | 'probeAdjudication' | 'scriptPhase'> => ({
   exchanges: round(hops),
   probeAdjudication: null,
+  scriptPhase: { kind: 'ended', lastTick: hops.length },
 })
 
 describe('ASJ-C1 P0: tag-free probe anchor (attribution + trailing-write guard)', () => {

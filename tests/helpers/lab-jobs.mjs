@@ -141,5 +141,5 @@ export async function sandboxJobAtWork(t, pc) {
   await new Promise(resolve => child.stdout.once('data', resolve))
   const own = { pid: child.pid, identity: identityOf(child.pid) }
   publishJob(pc.home, RUNTIME_JOB, { ...jobOf({ kind: 'runtime' }, RUNNING), ...own })
-  return { isOver: () => over }
+  return { isOver: () => over, kill: () => child.kill('SIGKILL') }
 }

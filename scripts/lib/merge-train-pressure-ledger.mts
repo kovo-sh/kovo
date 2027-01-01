@@ -41,6 +41,8 @@ export type ExemptReason =
   | 'critical_priority'
   | 'main_red'
   | 'train_tooling'
+  /** A held run that may write tests only: a review that proves its bugs (prove-review-job.mts). */
+  | 'proof_only'
   | RepairClass
 export type ReleaseCause =
   | {

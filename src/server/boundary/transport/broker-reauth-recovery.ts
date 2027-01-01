@@ -13,6 +13,7 @@ import {
   type MintIsolatedSessionHandler,
   type ServedIsolatedLogin,
 } from '../../broker-session-isolation.ts'
+import type { ForkBounce } from '../auth/fork-session-contracts.ts'
 import { type ReauthOutcome, reauthErrorClass } from '../auth/session-liveness.ts'
 import { ASKED_BY_HOST } from '../auth/sign-in-marks.ts'
 import type { UnisolatableReason } from '../auth/isolated-mint-target.ts'
@@ -20,11 +21,11 @@ import type { CredentialGeneration, RefreshTrigger } from '../auth/persona-auth-
 import type { BrokerReauthHandler } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 
-export type RecoveredCredential = 'rotated' | 'current' | 'first_on_fork'
+export type RecoveredCredential = 'rotated' | 'current' | ForkBounce
 
 /**
  * `recovered`: retry with `rebuilt` persona headers (`null` = the persona's current credential); `credential`: this
- * recovery `rotated` the login, the `current` one already postdates the rejected request, or it is the `first_on_fork`: the
+ * recovery `rotated` the login, the `current` one already postdates the rejected request, or it is the first on its fork ({@link ForkBounce}): the
  * fork had refused its clone's copy of the shared session. `unconfigured`: the broker-wide re-auth has no replayable
  * refresh for the persona. `aborted`: the caller signal fired first, or the
  * re-auth deadline did and the renewal runs on. `unisolatable`: the persona has no login of its own to replay (`why`).
@@ -158,13 +159,19 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   if (isolatedKey) {
     // The broker-wide re-auth replaces the LIVE shared session: never a stand-in for an isolated or fork login.
     if (!mintIsolatedSession) return { kind: 'unconfigured' }
-    const reminted = await isolatedSessions.remint(
-      { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin },
-      // An exchange with no known login of its own never vouches for a cached one.
-      params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
-      loginIn(mintIsolatedSession, params.universe, ASKED_BY_HOST),
-      callerSignal,
+    if (callerSignal?.aborted) return { kind: 'aborted' }
+    // The login hears of the caller's signal only: one slower than the deadline runs on, and the next exchange rides it.
+    const reminted = await settleBeforeAbort(
+      isolatedSessions.remint(
+        { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin },
+        // An exchange with no known login of its own never vouches for a cached one.
+        params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
+        loginIn(mintIsolatedSession, params.universe, ASKED_BY_HOST),
+        callerSignal,
+      ),
+      brokerReauthSignal(callerSignal),
     )
+    if (reminted.kind === 'aborted') return reminted
     // A thrown or faulted re-login keeps its error class (audited by the sentinel); a persona without one says why.
     if (reminted.kind === 'mint_failed') return { kind: 'failed', errorClass: reminted.error }
     if (reminted.kind === 'unisolatable') return { kind: 'unisolatable', why: reminted.why }
@@ -201,11 +208,11 @@ function brokerReauthSignal(callerSignal?: AbortSignal): AbortSignal {
 }
 
 /** Settle with `pending` (a rejection propagates), or `aborted` once `signal` fires first (listener always removed). */
-function settleBeforeAbort(
-  pending: Promise<PersonaRecoveryOutcome>,
+function settleBeforeAbort<T>(
+  pending: Promise<T>,
   signal: AbortSignal,
-): Promise<PersonaRecoveryOutcome> {
-  return new Promise<PersonaRecoveryOutcome>((resolve, reject) => {
+): Promise<T | { readonly kind: 'aborted' }> {
+  return new Promise((resolve, reject) => {
     const onAbort = (): void => resolve({ kind: 'aborted' })
     signal.addEventListener('abort', onAbort, { once: true })
     void pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))

@@ -3,22 +3,22 @@
  * ticket still waiting in the merge-train queue, never a lagging window over tickets that already landed.
  *
  * A queued ticket waits since its latest enqueue (max of `enqueuedAt` and every `requeues[].at`, merge-train-e2l.mts
- * `latestEnqueueMs`). Only non-held `queued` tickets ahead of the asking run count (an operator hold waits on purpose;
- * an in-flight ticket is already being gated). There is no count cap: 15 queued tickets that all entered the queue
+ * `latestEnqueueMs`). Only `queued` tickets ahead of the asking run that wait for the train count (an operator hold waits
+ * on purpose; a ticket whose own check is being run again waits for that check; an in-flight one is already being gated). There is no count cap: 15 queued tickets that all entered the queue
  * minutes ago admit, one ticket waiting past the target parks.
  *
- *   - `drained`: no non-held queued ticket ahead: always admits, however slow past landings were.
+ *   - `drained`: no such ticket ahead: always admits, however slow past landings were.
  *   - `waiting`: over target iff the oldest one has waited more than PRESSURE_QUEUED_WAIT_TARGET_MS (20 min).
  *
  * The pressure clears the moment that ticket is claimed (`in_flight`) or lands: no historical window lags behind it.
  */
 
-/** Queue-wait target: park a new non-exempt run only while some non-held queued ticket has waited longer. */
+/** Queue-wait target: park a new non-exempt run only while some ticket has waited for the train longer. */
 export const PRESSURE_QUEUED_WAIT_TARGET_MS = 20 * 60_000
 
 export type QueueWaiting = {
   readonly kind: 'waiting'
-  /** Non-held queued tickets ahead of the asking run. */
+  /** Queued tickets ahead of the asking run that wait for the train. */
   readonly queued: number
   readonly oldestWaitMin: number
   /** Informational: tickets being gated right now (never a parking trigger). */
@@ -32,7 +32,7 @@ export type Pressure =
   | { readonly kind: 'over'; readonly prediction: QueueWaiting }
 
 export interface QueueWaitFacts {
-  /** Latest-enqueue ms of each non-held queued ticket ahead of the asking run. */
+  /** Latest-enqueue ms of each queued ticket ahead of the asking run that waits for the train. */
   readonly queuedSinceMs: readonly number[]
   readonly inFlight: number
   readonly nowMs: number
@@ -51,7 +51,7 @@ export function predict(f: QueueWaitFacts): Prediction {
   }
 }
 
-/** Over target: some non-held queued ticket has waited longer than PRESSURE_QUEUED_WAIT_TARGET_MS. */
+/** Over target: some ticket has waited for the train longer than PRESSURE_QUEUED_WAIT_TARGET_MS. */
 export function assess(p: Prediction): Pressure {
   switch (p.kind) {
     case 'drained':

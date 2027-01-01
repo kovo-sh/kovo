@@ -57,12 +57,6 @@ export function wireCarrierSignature(
 type PersonaRef = { readonly runKey: string; readonly personaKey: string; readonly handle: string }
 type EventHost = Pick<CustodyHost, 'event'>
 
-/** A new login, and when it began: on the clock, and by the broker's own counter. */
-export interface LoginStart {
-  readonly began: number
-  readonly at: number
-}
-
 /** The logins of every run, by `personaLoginKey` (keys carry the `runKey\0` prefix). */
 export class PersonaAuthLifecycle {
   readonly #logins = keep(loginMachine, {

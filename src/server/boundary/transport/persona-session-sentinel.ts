@@ -22,7 +22,7 @@ import {
   sessionExpiryTrigger,
 } from './persona-custody-host.ts'
 import { personaLoginKey } from './broker-session-generations.ts'
-import type { ForkCarryKey, ForkLoginLatches } from '../auth/fork-session-contracts.ts'
+import type { ForkBounce, ForkCarryKey, ForkLoginLatches } from '../auth/fork-session-contracts.ts'
 import { callerCarrierRejected } from './persona-caller-carrier.ts'
 import type { PersonaRoundLease } from './persona-round-lease.ts'
 
@@ -37,10 +37,10 @@ export const SOFT200_RPC_REAUTH_CHECKED_EVENT = 'broker.soft200_rpc_reauth_check
 
 /**
  * What a fork hop presented of the clone's copy of the shared session: all of it (`shared`), a part Chromium would send
- * (`part`), or a credential of its own (`own`). `healed`: its first login on the fork, on the first hop of the retry of a
+ * (`part`), or a credential of its own (`own`). A {@link ForkBounce}: its first login on the fork, on the first hop of the retry of a
  * request the fork had refused to the shared session.
  */
-export type ForkRide = 'shared' | 'part' | 'own' | 'healed'
+export type ForkRide = 'shared' | 'part' | 'own' | ForkBounce
 
 /** One persona-bound exchange's session sentinel inputs (the broker binds its keeper, custody and refresh paths). */
 export interface PersonaSessionSentinel {

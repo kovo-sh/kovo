@@ -290,7 +290,7 @@ else {
         if ((await box.getAttribute('aria-checked')) !== 'true') await box.click()
       }
       await page.getByLabel('Project name').fill('app-a')
-      await page.getByLabel('Sites').fill('https://app-a.example.com')
+      await page.getByLabel('Sites').fill('http://localhost:4173')
       await page.getByRole('button', { name: 'Create & sync (2)' }).click()
 
       const banner = page.locator('[data-slot=partial-repo-sync-banner]')

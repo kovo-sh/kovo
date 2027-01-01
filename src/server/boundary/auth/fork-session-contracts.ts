@@ -6,8 +6,8 @@
  * holds one status per `(run, S_0, persona)` ({@link ForkSessionCarryStatus}), and a sibling fork signs the persona in
  * before its first hop when that status says the clones lost the session and a login replaces it.
  *
- * A loss is learned from a comparison with the signed-out answer, or from a bounced request that a login on the fork got
- * served; a page that refuses the persona either way teaches nothing. Nobody signs in for a hop whose rejection is the
+ * A loss is learned from a comparison with the signed-out answer, or from a bounced request that the
+ * first login on the fork is not bounced from; a page that bounces either way teaches nothing. Nobody signs in for a hop whose rejection is the
  * probe's own evidence ({@link expectsSessionEnd}). The status is never a gate: a `lost` one voids the answers as evidence
  * and stops no hop, and a hop whose login failed rides the clone's copy of the shared session.
  */
@@ -56,6 +56,13 @@ export interface ForkCarryChange {
 export interface ForkVisitedPage {
   readonly template: string
   readonly pathAndQuery: string
+}
+
+/** What a fork answered a request of the shared session that its first login on that fork then repeats. */
+export interface ForkBounce {
+  readonly kind: 'first_on_fork'
+  readonly status: number
+  readonly reason: SessionExpirySignal['reason']
 }
 
 interface HeldCarry {

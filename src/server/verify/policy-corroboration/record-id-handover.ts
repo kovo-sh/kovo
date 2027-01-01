@@ -176,6 +176,14 @@ export const isRevocationReceipt = perFact((f): boolean => {
   )
 })
 
+/** The ids the answer of `f` gives, folded, when `f` is a write that may make a record. */
+export const madeIdsOf = perFact((f): readonly string[] =>
+  mayTargetAction(f.method)
+    ? (answeredLeavesOf(f) ?? []).flatMap(([keys, v]) =>
+        isRecordIdLeaf(keys) ? [String(v).trim().toLowerCase()] : [],
+      )
+    : [],
+)
+
 /** `f` is a served write that may make a record, and its answer gives the id of one. */
-export const madeRecord = (f: KisFact): boolean =>
-  mayTargetAction(f.method) && (answeredLeavesOf(f) ?? []).some(([keys]) => isRecordIdLeaf(keys))
+export const madeRecord = (f: KisFact): boolean => madeIdsOf(f).length > 0

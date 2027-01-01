@@ -278,7 +278,8 @@ describe('the round probe anchor over the probe slot', () => {
   const second = hop(3, 'PUT', '/notes/1', 'bob', 'probe')
 
   it('several tags anchor and attribute to no exchange, adjudicated or not', () => {
-    const round = { ...unadjudicated([before, first, second]) }
+    const scriptPhase = { kind: 'open' } as const
+    const round = { ...unadjudicated([before, first, second]), scriptPhase }
     const tag = { kind: 'ambiguous_probe_tag', steps: [2, 3] }
     assert.deepEqual(roundProbeAnchorOf(round), { kind: 'ambiguous', tag })
     adjudicateRoundProbe(round, first, [before])

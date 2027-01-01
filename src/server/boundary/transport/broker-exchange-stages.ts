@@ -655,8 +655,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
             latches: this.forkLogins,
             s0Epoch: req.forkDial.s0Epoch,
             rode:
-              reauthAttempted === 'first_on_fork' && ctx.hop.index === 0
-                ? 'healed'
+              typeof reauthAttempted === 'object' && ctx.hop.index === 0
+                ? reauthAttempted
                 : forkRideOf(req, s.effectivePersona.isolatedKey, s.loginRide),
           }
     // An inconclusive answer recovers nothing. On a fork the sentinel still says whether it is evidence: a bare `403`
