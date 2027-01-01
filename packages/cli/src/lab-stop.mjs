@@ -8,9 +8,9 @@ import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, clearStoppedByUser, dropHeld, dropRestoreOfOther, hasNoStartRecord, hasStartRecord, heldRestarts, heldSwaps, hold,
-  isOwnFolder, isRestorable, labsToBringBack, markComesBack, markKeptByUninstall, markLetGo, markStoppedByDown, placeAt, recordStart,
-  rememberedLabFolders,
+  clearStoppedByDown, clearStoppedByUser, dropHeld, dropRestoreOfOther, forgetHeldInUpdate, hasNoStartRecord, hasStartRecord, heldInUpdate,
+  heldRestarts, heldSwaps, hold, isOwnFolder, isRestorable, labsHeldInUpdate, labsToBringBack, markComesBack, markKeptByUninstall,
+  markLetGo, markStoppedByDown, noteBackFromUpdate, placeAt, recordStart, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -236,6 +236,7 @@ export async function startOnlyThroughKovo(engine, home, project) {
   const containers = await labContainers(engine, project)
   await takeRestarts(engine, home, project, containers.filter(container => !isDead(container)))
   const open = containers.filter(canStart)
+  if (open.length > 0) hold(home, project, { locks: Object.fromEntries(open.map(({ id }) => [id, true])) })
   for (const { id } of open) {
     const joined = await engine.docker(['network', 'connect', KOVO_STARTS_IT, id])
     if (joined.code !== 0) throw new Error(`Docker did not change a container of ${project}: ${lastLine(joined)}`)
@@ -254,7 +255,8 @@ async function refuseFirst(engine, home, project, containers) {
   const due = containers.filter(({ swap }) => swap !== REFUSED_SWAP)
   if (due.length === 0) return
   const swaps = Object.fromEntries(due.filter(({ memory }) => memory > 0).map(({ id, swap }) => [id, swap]))
-  hold(home, project, { swaps })
+  const unlimited = Object.fromEntries(due.filter(({ memory }) => memory <= 0).map(({ id }) => [id, /** @type {const} */ (-1)]))
+  hold(home, project, { swaps, unlimited })
   await update(engine, '--memory-swap', String(REFUSED_SWAP), due.map(({ id }) => id))
 }
 
@@ -326,11 +328,65 @@ export async function beginStart(engine, home, project, repo, labFile, place = p
   if (begun.kind === 'failed') return begun
   dropRestoreOfOther(home, project, place)
   recordStart(home, project, repo, labFile, place)
+  forgetHeldInUpdate(home, project)
   // Before the user's own stop is forgotten. A lab of which nothing can be restored only a boot starts.
   if (isRestorable(home, project)) markComesBack(home, project, repo)
   else clearStoppedByDown(home, project)
   clearStoppedByUser(home, project)
   return begun
+}
+
+/**
+ * Undo a hold. The policies come last, so that Docker starts nothing by itself before.
+ * @param {Pick<Engine, 'docker'>} engine @param {LabContainer[]} refused of these the ones with {@link REFUSED_SWAP} have `swaps` again
+ * @param {LabContainer[]} locked of these the ones that start only through Kovo do so no more
+ * @param {Record<string, number>} swaps @param {Record<string, string>} restarts policy by the id of a container that is there
+ */
+async function putBack(engine, refused, locked, swaps, restarts) {
+  for (const { id, memory, swap } of refused) {
+    // Without a memory limit -1 is the same as none was set. With one, Docker's own choice is twice as much.
+    if (swap === REFUSED_SWAP) await update(engine, '--memory-swap', String(memory > 0 ? swaps[id] || 2 * memory : -1), [id])
+  }
+  for (const { id } of locked.filter(startsOnlyThroughKovo)) {
+    const left = await engine.docker(['network', 'disconnect', '-f', KOVO_STARTS_IT, id])
+    if (left.code !== 0) throw new Error(`Docker cannot start the lab's containers yet: ${lastLine(left)}`)
+  }
+  const ids = Object.keys(restarts)
+  for (const policy of new Set(Object.values(restarts)))
+    await update(engine, '--restart', policy, ids.filter(id => restarts[id] === policy))
+}
+
+/**
+ * The containers of a lab of the version before have all back that this one took in an update whose server never worked, and only that:
+ * what that version itself had taken stays taken. Cut off or refused by Docker, the next call does the rest.
+ * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project
+ * @returns {Promise<{ kind: 'begun' } | { kind: 'failed', reason: string }>}
+ */
+async function giveBackFromUpdate(engine, home, project) {
+  const taken = heldInUpdate(home, project)
+  if (taken === null || taken.isBack) return { kind: 'begun' }
+  const { restarts, swaps, locks } = taken
+  try {
+    const there = (await labContainers(engine, project)).filter(one => !isDead(one))
+    const from = (/** @type {object} */ some) => there.filter(({ id }) => Object.hasOwn(some, id))
+    const without = from(restarts).filter(one => !hasPolicy(one)).map(({ id }) => [id, restarts[id]])
+    await putBack(engine, from(swaps), from(locks), swaps, Object.fromEntries(without))
+    // Of one that is not there, in a Docker that Kovo has left for example, what is held stays on record.
+    dropHeld(home, project, from(restarts).map(({ id }) => id), from(swaps).map(({ id }) => id))
+    noteBackFromUpdate(home, project, taken)
+    return { kind: 'begun' }
+  } catch (error) {
+    if (isQuestion(error)) throw error
+    return { kind: 'failed', reason: String(error?.message ?? error) }
+  }
+}
+
+/**
+ * The start of an update's server has failed: {@link giveBackFromUpdate} for every lab. What Docker did not do stays on record, so
+ * {@link heldLabs} names that lab. @param {Pick<Engine, 'docker'>} engine @param {string} home
+ */
+export async function giveLabsBack(engine, home) {
+  for (const project of labsHeldInUpdate(home)) await giveBackFromUpdate(engine, home, project)
 }
 
 /**
@@ -346,16 +402,7 @@ export async function letStart(engine, home, project) {
     const containers = await labContainers(engine, project)
     const there = containers.map(({ id }) => id).filter(id => Object.hasOwn(held, id))
     wasHeld = there.length > 0 || containers.some(startsOnlyThroughKovo)
-    for (const { id, memory, swap } of containers) {
-      // Without a memory limit -1 is the same as none was set. With one, Docker's own choice is twice as much.
-      if (swap === REFUSED_SWAP) await update(engine, '--memory-swap', String(memory > 0 ? swaps[id] || 2 * memory : -1), [id])
-    }
-    for (const { id } of containers.filter(startsOnlyThroughKovo)) {
-      const left = await engine.docker(['network', 'disconnect', '-f', KOVO_STARTS_IT, id])
-      if (left.code !== 0) throw new Error(`Docker cannot start the lab's containers yet: ${lastLine(left)}`)
-    }
-    for (const policy of new Set(there.map(id => held[id])))
-      await update(engine, '--restart', policy, there.filter(id => held[id] === policy))
+    await putBack(engine, containers, containers, swaps, Object.fromEntries(there.map(id => [id, held[id]])))
     dropHeld(home, project, containers.map(({ id }) => id))
     return { kind: 'begun' }
   } catch (error) {
@@ -374,9 +421,10 @@ export async function letStart(engine, home, project) {
 /**
  * The labs of this Kovo that Docker does not start as their lab file says, because Kovo holds them.
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {boolean} ownEngine as for {@link stopRunningLabs}
- * @returns {Promise<{ kind: 'read', mine: { project: string, repo: string }[], others: LabNotLetGo[] }
+ * @returns {Promise<{ kind: 'read', mine: { project: string, repo: string | null }[], others: LabNotLetGo[] }
  *   | { kind: 'failed', reason: string }>}
- *   `mine`: each has a start record, and the folder of that start is at its path now
+ *   `mine`: each has a start record, and the folder of that start is at its path now, or it is a lab of the version before, which this
+ *   one held in an update whose server never worked
  */
 export async function heldLabs(ctx, engine, home, ownEngine) {
   const found = await findLabs(ctx, engine, home, 'all')
@@ -386,6 +434,12 @@ export async function heldLabs(ctx, engine, home, ownEngine) {
   for (const project of found.projects) {
     const repo = labFolder(ctx, home, project)
     if (!ownEngine && repo === null && readLabRecord(home, project) === null) continue
+    const taken = heldInUpdate(home, project)
+    if (taken !== null) {
+      // Once that is back, the lab is as the version before left it.
+      if (!taken.isBack) held.mine.push({ project, repo })
+      continue
+    }
     try {
       const containers = await labContainers(engine, project)
       const isLocked = containers.some(one => startsOnlyThroughKovo(one) || one.swap === REFUSED_SWAP)
@@ -403,8 +457,8 @@ export async function heldLabs(ctx, engine, home, ownEngine) {
 
 /**
  * Before an older Kovo starts, which does not know the hold of this one: Docker can start every resting lab again, as its lab file says,
- * whose folder is surely still its own. Cut off anywhere, the next call does the rest, and a start of this Kovo instead holds the labs
- * again (`lab-without-record.mjs`).
+ * whose folder is surely still its own, and a lab that is still that Kovo's is as it left it. Cut off anywhere, the next call does the
+ * rest, and a start of this Kovo instead holds the labs again (`lab-without-record.mjs`).
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {boolean} ownEngine
  * @returns {Promise<{ kind: 'done', left: LabNotLetGo[] } | { kind: 'failed', reason: string }>} `left`: those that stay held
  */
@@ -413,8 +467,9 @@ export async function letLabsGo(ctx, engine, home, ownEngine) {
   if (held.kind === 'failed') return held
   const left = [...held.others]
   for (const { project, repo } of held.mine) {
-    markLetGo(home, project)
-    const begun = await letStart(engine, home, project)
+    const isOlders = heldInUpdate(home, project) !== null
+    if (!isOlders) markLetGo(home, project)
+    const begun = await (isOlders ? giveBackFromUpdate : letStart)(engine, home, project)
     if (begun.kind === 'failed') left.push({ project, repo, why: begun })
   }
   return { kind: 'done', left }
