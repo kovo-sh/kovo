@@ -190,7 +190,8 @@ function unreadCauseOf(err: unknown): string {
   const opening = stack.indexOf(err.message)
   const frames = stack.slice(opening === -1 ? 0 : opening + err.message.length).split('\n')
   const frame = frames.find(l => l.trim().startsWith('at ') && l.includes('/'))
-  const at = frame === undefined ? '' : ` at ${frame.slice(frame.lastIndexOf('/') + 1).replace(')', '')}`
+  const at =
+    frame === undefined ? '' : ` at ${frame.slice(frame.lastIndexOf('/') + 1).replace(')', '')}`
   return `${err.name}: ${message}${at}`
 }
 
