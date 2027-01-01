@@ -467,7 +467,10 @@ describe('the header a jar’s token rides in', () => {
     const standing = 'standing-key-0001-known-from-source'
     for (const sentAs of [standing, `Bearer ${standing}`]) {
       const r = await openRound(t, 'x-api-key', { scheme: 'Token', servedAs: () => standing })
-      await r.sendAs(ANONYMOUS_PERSONA, ITEM, 'GET', { 'x-service-token': sentAs, 'x-api-key': sentAs })
+      await r.sendAs(ANONYMOUS_PERSONA, ITEM, 'GET', {
+        'x-service-token': sentAs,
+        'x-api-key': sentAs,
+      })
       const from = await r.mint()
       assert.throws(
         () => r.open({ bearer: '/token', from, header: 'x-api-key', scheme: 'Token' }),
