@@ -1,7 +1,7 @@
 /**
  * Flagless `file_boundary` rounds (real prove host over a real 127.0.0.1 target, no declared oracle or mode): a round that
  * took `fsSnapshot` listings settles as `out_of_root_write`, one that bound a `baseline` arm stays `out_of_root_read`, and
- * the hardened target's clean twins never confirm.
+ * the hardened target's clean twins never confirm. A snapshotting read with no `baseline` is told that arm by code.
  */
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -96,10 +96,19 @@ const READ_ROUND_WITH_SNAPSHOT = `${SENTINEL}
   await kovo.control('baseline', () => read('readme.txt'))
   await kovo.control(() => read('notes.txt'))
   await kovo.probe(() => read(s.path))`
+const UNBASELINED_READ_ROUND = READ_ROUND_WITH_SNAPSHOT.replace(/^.*'baseline'.*\n/m, '')
+/** A write whose request names both `s.path` and `s.nonce`: the nonce keeps it a write. */
+const WRITE_ROUND_NAMING_PATH = writeRound("kovo.mint('fsSnapshot')").replace(
+  's.nonce)',
+  "s.nonce + ' ' + s.path)",
+)
+
+const READ_MISSING_BASELINE = 'file_boundary_read_missing_baseline'
 
 const ROUNDS = [
   ["a write round's kovo.mint('fsSnapshot') listings", writeRound("kovo.mint('fsSnapshot')")],
   ["a write round's s.snapshot() listings", writeRound('s.snapshot()')],
+  ['a write round whose probe also names s.path', WRITE_ROUND_NAMING_PATH],
   ['a read round that also listed the drop dir', READ_ROUND_WITH_SNAPSHOT],
 ] as const
 
@@ -113,6 +122,16 @@ describe('flagless file_boundary mode selection', () => {
       const out = await settle(script, true)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.notEqual(out.reasonCode, 'missing_file_boundary_arms', JSON.stringify(out))
+      assert.notEqual(out.reasonCode, READ_MISSING_BASELINE, JSON.stringify(out))
     })
   }
+  for (const hardened of [false, true])
+    it(`a snapshotting read with no baseline is told to add it (hardened: ${hardened})`, async () => {
+      assert.doesNotMatch(UNBASELINED_READ_ROUND, /'baseline'/)
+      const out = await settle(UNBASELINED_READ_ROUND, hardened)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, READ_MISSING_BASELINE, JSON.stringify(out))
+      assert.match(String(out.hint), /add await kovo\.control\('baseline', fn\)/)
+      assert.doesNotMatch(JSON.stringify(out), /no_out_of_root_write|missing_fs_snapshots/)
+    })
 })

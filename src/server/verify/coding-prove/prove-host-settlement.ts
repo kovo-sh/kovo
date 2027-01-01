@@ -71,6 +71,7 @@ import {
 import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
 import { withTacticLoopEnd } from './prove-reject-facts-types.ts'
 import { signedInJarOf } from './prove-round-sign-in-jar.ts'
+import { probeReadsFsSentinel } from './prove-fs-sentinel-read-probe.ts'
 import { crossSiteSurfaceOf } from './prove-cross-site-surface.ts'
 import {
   type RoundClaimFacts,
@@ -378,7 +379,7 @@ function standingCandidateOf(
   return keyOf(rejects[0]?.oracle, r => r.reasonCode === rejects[0]?.reasonCode)
 }
 
-/** The round's param names, the exchanges that served one of its owner canaries, and the jar its probe signed in. */
+/** The round's param names, the exchanges that served one of its owner canaries, the jar its probe signed in, and its file aim. */
 function claimFactsOf(core: ProveHostCore, state: RoundState): RoundClaimFacts {
   const owned = state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext)
   const served = state.exchanges.filter(e => owned.some(v => e.responseBody.includes(v)))
@@ -386,6 +387,7 @@ function claimFactsOf(core: ProveHostCore, state: RoundState): RoundClaimFacts {
     paramNames: new Set(Object.keys(effectiveProveArgs(state.bindings))),
     ownerCanaryServedIn: new Set(served.map(e => e.exchangeId)),
     signedInJar: signedInJarOf(core, state),
+    readsFsSentinel: probeReadsFsSentinel(state),
   }
 }
 

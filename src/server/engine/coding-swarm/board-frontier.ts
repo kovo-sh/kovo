@@ -2,8 +2,8 @@
  * The run's open work as `kovo-board open` prints it and `kovo-board claim` takes it: one typed list of raw host facts
  * (Harness Law 3), the same rows `route-coverage.json` spells as `open_operations`, `unsent_allowed_methods`,
  * `unplaced_graphql_operations` and `get_only_paths`, plus the unsent operations a page's `<form>`
- * declared and the unretired wire anomalies off public reads, which only this list names. Nothing is ranked, clipped,
- * assigned or gated: each kind keeps the order the run first saw its rows in.
+ * declared and the unretired wire anomalies still open (`RouteLedgerSettlement.openOn`), which only this list names.
+ * Nothing is ranked, clipped, assigned or gated: each kind keeps the order the run first saw its rows in.
  *
  * Who holds a row lives in the board's one lease table (`BoardLeadLifecycle`), and what a lease is called in
  * `board-claim-names.ts`. An operation claim always names its origin and its parsed route, so a claim on no operation
@@ -11,7 +11,7 @@
  */
 import { namesDispatch } from '../../core/coverage/operation-identity.ts'
 import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
-import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   operationPartsOf,
@@ -33,6 +33,7 @@ import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { GetOnlyPathRow, UnsentAllowedRow, UnsentFormRow } from './method-sibling-frontier.ts'
 import {
   answeredOf,
+  isAskedBare,
   isGraphqlRefusal,
   openOperationOf,
   ownerCellsOf,
@@ -75,7 +76,7 @@ export type FrontierItem =
       readonly kind: 'operation'
       readonly op: FrontierOperation
       readonly row: OpenWorkRow
-      /** The run's personas no request of this one was answered as. */
+      /** The run's personas no request of this one was answered as; the signed-out one until a bare request was. */
       readonly untestedPersonas: readonly string[]
       /** The `GET` of a path no state-changing method was sent to. */
       readonly isGetOnly: boolean
@@ -202,6 +203,8 @@ export function frontierItemsOf(f: {
     if (named === null) return []
     const { op, at } = named
     const answered = new Set(Object.keys(row.answeringPersonas).map(canonicalPersonaId))
+    // A key it presented may be what was answered: only a bare request shows what signed out means there.
+    if (!isAskedBare(row)) answered.delete(ANONYMOUS_PERSONA)
     const untestedPersonas = f.personas.filter(p => !answered.has(canonicalPersonaId(p)))
     const isGetOnly = at.method === 'GET' && getOnlyPlaces.has(placeOf(op))
     const crossRankServed = row.servedOwners

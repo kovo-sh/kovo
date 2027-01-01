@@ -100,7 +100,8 @@ export const canSettle: RouteCanSettle = f =>
 
 /**
  * An archive-entry canary is judged per download; a directory snapshot names a write round, unless the round bound the
- * `baseline` arm only the read mode takes (a read that also listed the drop dir stays a read).
+ * `baseline` arm only the read mode takes (a read that also listed the drop dir stays a read), or its probe sent `s.path`
+ * without `s.nonce`: no write can confirm from that, so the read mode names the missing `baseline` arm instead.
  */
 export const admitModes: RouteAdmitModes = f => [
   ...(minted(f, 'archiveEntryCanary')
@@ -108,7 +109,7 @@ export const admitModes: RouteAdmitModes = f => [
     : []),
   ...(minted(f, 'fsSentinel')
     ? [
-        minted(f, 'fsSnapshot') && !f.boundSlots.has('baseline')
+        minted(f, 'fsSnapshot') && !f.boundSlots.has('baseline') && !f.readsFsSentinel
           ? ({ mode: 'out_of_root_write', phase: 'mutates_target' } as const)
           : ({ mode: null, phase: 'read_only_prep' } as const),
       ]
