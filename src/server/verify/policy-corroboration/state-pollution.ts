@@ -227,6 +227,13 @@ function roundOwnersOf({ claims, canaries, facts }: KernelInputSnapshotV1, probe
   return owners
 }
 
+/** Whether `a` provably came before `b`: a run-wide sibling no claim cites has no place in the round's own order. */
+function roundOrderOf(snapshot: KernelInputSnapshotV1): (a: KisFact, b: KisFact) => boolean {
+  const cited = claimReferencedIds(snapshot)
+  const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
+  return (a, b) => surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
+}
+
 /**
  * What the capsule, the run around it and its provisioned principals show of each read's own state. The run's exchanges
  * are read back only once a value is asked about: most capsules never ask.
@@ -235,11 +242,8 @@ function knownToRunOf(
   snapshot: KernelInputSnapshotV1,
   { stateHistoryOf, recordedBefore }: RunAuthority,
 ): OwnStateReader {
-  const { claims, facts, runGrantCustody } = snapshot
-  const cited = claimReferencedIds(snapshot)
-  const runWide = new Set((claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
-  const isBefore = (a: KisFact, b: KisFact): boolean =>
-    surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
+  const { facts, runGrantCustody } = snapshot
+  const isBefore = roundOrderOf(snapshot)
   let reader: OwnStateReader | null = null
   return (read, v) => {
     reader ??= ownStateReaderOf(facts, isBefore, {
@@ -398,7 +402,11 @@ function capsulePollutionOf(
   recorded: KernelInputSnapshotV1,
   run: RunAuthority,
 ): PollutionFact | null {
-  const snapshot = withoutUnusedRenewals(recorded)
+  const isBefore = roundOrderOf(recorded)
+  const snapshot = withoutUnusedRenewals(
+    recorded,
+    (a, b) => isBefore(a, b) || run.recordedBefore(a, b),
+  )
   const restsOnAuthority = restsOnAuthorityOf(snapshot)
   const everyCited = citedFactsOf(snapshot)
   const cited = everyCited.filter(f => f.exchangeId !== snapshot.claims.probe)
