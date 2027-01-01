@@ -2,8 +2,8 @@
  * CC0405-D1a (<5s, $0): `step_up_bypass` `factor_mint_chain`, the app that answers an anonymous request with the login code
  * it should have mailed, beside the clean twins that must stay refused. The real host drives a loopback app through the
  * live egress to the untouched kernel; the pins of `tests/parity/corpus/cc0405-d1a-factor-mint-{tp,fp}.json` cover what
- * an app cannot be made to send. Each FP pin that names an encoding, a header or a span confirmed on the kernel that
- * R3-05 sent back.
+ * an app cannot be made to send. All but one of the FP pins that name an encoding, a header or a span confirmed on the
+ * kernel that R3-05 sent back (`header-sent-twice` was already refused there).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
