@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { factCheckSchema } from '../src/server/observability/post-loop-verdict-records.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import {
   decodePrivilegeCeilingReport,
@@ -31,7 +32,7 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import { ACQUITS, closeScan, type RecordedHit } from './helpers/close-scan.ts'
-import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
+import { close, CONVICTS, liveBinder, modelServer, served } from './helpers/post-loop-close.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { WRITE_PREMISE } from './helpers/review-offer.ts'
 
@@ -140,9 +141,12 @@ async function reviewed(t: TestContext, replies: Parameters<typeof modelServer>[
   s.seal(capsuleOf(s.record(ROUND)))
   const { bodies, profile } = await modelServer(t, replies)
   await close(s, liveBinder(profile))
+  // `served` also asserts that the run timeline could read back every record this close wrote.
+  const { last } = await served(s)
   const detail = s.abstained().at(-1)?.detail
   return {
     bodies,
+    recordedChecks: last.leads.map(lead => lead.factCheck),
     requests: bodies.length,
     reason: detail?.['reason'] ?? null,
     isSealed: typeof detail?.['acquittalKey'] === 'string',
@@ -195,6 +199,7 @@ describe('2. CLEAN: a real ceiling lets the acquittal stand', () => {
     test(`line ${line}: one check, then the acquittal settles`, async t => {
       const r = await reviewed(t, [acquitsOn(line), quotes(LINES[line - 1]!)])
       assert.deepEqual(settledAs(r), [OPEN, true, 0, 2])
+      assert.deepEqual(r.recordedChecks, [{ kind: 'consistent', ceilingQuote: LINES[line - 1] }])
       const asked = r.bodies[1]!
       assert.ok(asked.includes('CEILING: how much access') && asked.includes(`${PATH}:${line}`))
       // Nothing but the cited line: no argument, no recorded exchange, no read.
@@ -206,6 +211,17 @@ describe('2. CLEAN: a real ceiling lets the acquittal stand', () => {
     const r = await reviewed(t, [acquitsOn(1), admitsOnly(1), acquitsOn(3), quotes(LINES[2])])
     assert.deepEqual(settledAs(r), [OPEN, true, 0, 4])
   })
+})
+
+test('the run timeline reads back every quote a check can report', () => {
+  type Consistent = Extract<SpanClaimFinding, { kind: 'consistent' }>
+  // `Required`: a quote field added to the finding fails to compile here until it is listed, and then must parse.
+  // `verifiedCeiling` is minted after the check is recorded, so no record carries it.
+  const finding: Required<Omit<Consistent, 'verifiedCeiling'>> = {
+    ...{ kind: 'consistent', sensitiveQuote: 's', citedDefectQuote: 'd' },
+    ...{ disclaimedBoundaryQuote: 'b', ceilingQuote: 'c' },
+  }
+  assert.deepEqual(factCheckSchema.parse(finding), finding)
 })
 
 describe('3. policy text and a ceiling are both owed', () => {
