@@ -701,7 +701,8 @@ function runChain(
         kind: 'replied',
         reply: parse.reply,
         checks: verifiedChecks(parse.reply.citations),
-        spanClaim: { kind: 'consistent' },
+        // Every world carries a held quote, so no clean one passes only for want of it.
+        spanClaim: { kind: 'consistent', disclosedDataQuote: 'return deny()' },
       }
       break
     default:
@@ -709,6 +710,7 @@ function runChain(
   }
   const settled = settleTier2Assessment({
     operation: `${lead.method} ${lead.pathTemplate}`,
+    probeResponse: { kind: 'none' },
     packetSha256: 'b'.repeat(64),
     outcome,
     premise,

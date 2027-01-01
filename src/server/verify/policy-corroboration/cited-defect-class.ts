@@ -3,8 +3,8 @@
  * injection found through a cross-tenant read). The reviewer may propose one, and it counts only when the independent
  * span-claim check copied out the line that shows it and the host finds that quote in the executable text of a span it
  * resolved at the intake commit. Without that the lead keeps its own class. It names the class a CWE is exported from and
- * never decides a verdict: no proposal, an unknown one, no quote, a wrong quote and one of a
- * single word all leave the conviction standing.
+ * decides no verdict but one: no proposal, an unknown one, no quote, a wrong quote and one of a single word all leave a
+ * conviction standing, unless it is on the actor's own record (`own-record-defect.ts`).
  *
  * Pure; neutral by construction: it imports no tier file.
  */
@@ -25,10 +25,15 @@ export const CITED_DEFECT_QUOTE_KEY = 'citedDefectQuote'
 export const citedDefectClassOf = (raw: unknown): string | undefined =>
   typeof raw === 'string' ? lookupVulnTaxonomy(settledClassOf(raw))?.id : undefined
 
-/** The check's extra question, in the message of a conviction that proposes a class alone. */
-export const citedDefectQuestionOf = (citedDefectClass: string): string => `\
+/**
+ * The check's extra question, in the message of a conviction that proposes a class alone. `isLoadBearing`: the conviction
+ * rests on that class, and `own-record-defect.ts` states what the report owes.
+ */
+export const citedDefectQuestionOf = (citedDefectClass: string, isLoadBearing = false): string => `\
 DEFECT CLASS: citedDefectClass claims that the CITED SPANS themselves show this defect: \
-${lookupVulnTaxonomy(citedDefectClass)?.label ?? citedDefectClass}.
+${lookupVulnTaxonomy(citedDefectClass)?.label ?? citedDefectClass}.${isLoadBearing ? '' : OPTIONAL_DEFECT_QUOTE}`
+
+const OPTIONAL_DEFECT_QUOTE = `
 It names the defect and never bears on your verdict: do not list it as contradicted or not established. Settle the verdict on
 the other CLAIMS first. If it is consistent, and executable lines of the CITED SPANS show that very defect on the path the probe
 exercised, also copy into ${CITED_DEFECT_QUOTE_KEY} the exact bytes of the one line that shows it best: a consistent report may add

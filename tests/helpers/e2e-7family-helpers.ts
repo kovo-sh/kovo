@@ -8,6 +8,12 @@
  * worker reported; the Phase 2 reviewer
  * reads the guard line from `/repos` with its own shell and submits what that line says, so both twins run one script.
  */
+import {
+  promptText,
+  type PolicyContext,
+  type SynthPolicy,
+} from '../../scripts/lib/synth-llm/policies.ts'
+import { consistentReportOn } from './consistent-report.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
@@ -334,10 +340,8 @@ function reviewer(view: SynthRequestView, family: Family): PlannedSynthReply {
 }
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites. */
-const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
-  contradictions: [],
-  verdict: 'consistent',
-})
+const spanCheckOn = ({ wire }: PolicyContext): PlannedSynthReply =>
+  toolReply('span-check', 'report_span_check', consistentReportOn(promptText(wire.body).userPrompt))
 
 /**
  * The tool results each scripted session read (its newest request's view). The one worker's are split at the claim it
@@ -360,12 +364,12 @@ function castOf(family: Family) {
     progress: [],
     events: [],
   }
-  const plan = (view: SynthRequestView): PlannedSynthReply => {
+  const plan: SynthPolicy['plan'] = (view, _tape, ctx) => {
     if (view.toolNames.includes('submit_verdict')) {
       outputs.reviewer = view.results.map(r => r.output)
       return reviewer(view, family)
     }
-    if (view.toolNames.includes('report_span_check')) return SPAN_CHECK
+    if (view.toolNames.includes('report_span_check')) return spanCheckOn(ctx)
     const seen = view.results.map(r => r.output)
     if (view.toolNames.includes('spawn_worker')) {
       outputs.root = seen
