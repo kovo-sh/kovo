@@ -541,7 +541,9 @@ shows, states
 no exchange and is never contradicted by the PROBE recording none. Also report contradicted when
 executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or
 widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a deliberate open
-override; when platformGlobalAuthority is none or bypassed_or_misapplied yet the cited executed-branch lines check a
+override; when it is restricted_or_bypassed yet those lines return early, before the cited restriction, on an explicit
+exemption or open-mode setting this request meets (never one met merely because the caller left out or chose the value the
+restriction checks); when platformGlobalAuthority is none or bypassed_or_misapplied yet the cited executed-branch lines check a
 platform-global authority flag the steelmanDefense or the PROBE shows this actor holds; when executedBranchData is
 tenant_private_or_state_change yet the PROBE is a read whose recorded body holds only non-sensitive lookup labels,
 static defaults or metadata; when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a
