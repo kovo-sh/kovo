@@ -10,10 +10,7 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { PRODUCER_RESTART_MS } from '../scripts/lib/kovo-dispatch-producer-restart.mts'
-import {
-  failFastDispatchQueue,
-  failFastQueueWaiter,
-} from '../scripts/lib/kovo-dispatch-resume.mts'
+import { failFastDispatchQueue, failFastQueueWaiter } from '../scripts/lib/kovo-dispatch-resume.mts'
 import { makeFixtureRepo } from './helpers/git-fixture-template.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -278,10 +275,7 @@ describe('the real dispatcher names the jobs it dropped last', { concurrency: tr
       ...['--stream', 'feat-q', '--prompt-file', join(root, 'brief.md')],
       ...['--after-branch', 'agents/up'],
     ])
-    assert.equal(
-      last,
-      '[kovo-dispatch] AFTER_BRANCH_DROPPED jobs=1: feat-q (waited for agents/up)',
-    )
+    assert.equal(last, '[kovo-dispatch] AFTER_BRANCH_DROPPED jobs=1: feat-q (waited for agents/up)')
   })
 
   test('a DAG node with afterBranches', async t => {
@@ -294,9 +288,6 @@ describe('the real dispatcher names the jobs it dropped last', { concurrency: tr
       writeFileSync(dag, JSON.stringify(nodes))
       return ['--dag', dag]
     })
-    assert.equal(
-      last,
-      '[kovo-dispatch] AFTER_BRANCH_DROPPED jobs=1: gate-c (waited for agents/up)',
-    )
+    assert.equal(last, '[kovo-dispatch] AFTER_BRANCH_DROPPED jobs=1: gate-c (waited for agents/up)')
   })
 })

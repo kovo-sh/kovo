@@ -492,9 +492,7 @@ type Hold = Exclude<ProducerVerdict, FailedVerdict> | null
 function trainTicketHold(branch: string, env: Env): Hold {
   try {
     const q = readTrainTickets(queuePath({ ...env }))
-    return q.entries.some(
-      e => e.branch === branch && e.state !== 'failed' && e.state !== 'landed',
-    )
+    return q.entries.some(e => e.branch === branch && e.state !== 'failed' && e.state !== 'landed')
       ? { kind: 'waiting', why: 'merge-train ticket queued' }
       : null
   } catch (err) {
