@@ -11,7 +11,7 @@
  *     can import (shell, YAML, JSON, a Dockerfile, text, a deleted file) may be found through its folder alone, so there any
  *     code counts.
  * For the search some more links are `possible`, too weak to run a test before landing: a folder named in any other code,
- * a bare top-level folder (`'scripts'` is mostly a part of a path), and the npm commands.
+ * and the npm commands.
  */
 import { dataFileRoute } from './test-impact-data-routes.mts'
 import { buildReverseEdges, isCodeFile, type ImportGraph } from './test-impact-graph.ts'
@@ -52,7 +52,7 @@ export function changeLinks(
       ]
       if (!changed) return out
       const counts = (by: string): boolean => onlyNamed || possible || by.startsWith('tests/')
-      const topCounts = possible && dataFileRoute(file)?.mode !== 'referrers'
+      const topCounts = dataFileRoute(file)?.mode !== 'referrers'
       for (let i = file.lastIndexOf('/'); i > 0; i = file.lastIndexOf('/', i - 1)) {
         const dir = file.slice(0, i)
         if (topCounts || dir.includes('/'))

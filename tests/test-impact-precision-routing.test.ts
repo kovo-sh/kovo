@@ -909,7 +909,8 @@ describe('real repo: one set of links', () => {
       }
     }
     assert.ok(checked > scan.edges.size, `${checked} links checked`)
-    assert.deepEqual(missing, [])
+    // The count alone: a printed difference of two long lists needs memory with the square of their length.
+    assert.equal(missing.length, 0, missing.slice(0, 20).join('\n'))
   })
 
   test('the search for the guilty change follows each link that the picker follows', () => {
