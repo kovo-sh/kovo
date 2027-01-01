@@ -113,9 +113,17 @@ describe('systemic-2174f7eeb9: a multi-valued cell of a keyless table', () => {
 
   for (const [name, cell, other] of [
     ['a longer neighbour of an entry', '["crew-1","crew-2"]', 'crew-10'],
-    ['property names and flags two JSON cells share', '{"on":true,"ref":"a"}', '{"on":true,"ref":"b"}'],
+    [
+      'property names and flags two JSON cells share',
+      '{"on":true,"ref":"a"}',
+      '{"on":true,"ref":"b"}',
+    ],
     ['a word of prose', 'Plan saved by mail', 'plan'],
-    ['an entry spelling a keyed row\'s key, which the walk reaches', '["job-nightly","x"]', 'job-nightly'],
+    [
+      "an entry spelling a keyed row's key, which the walk reaches",
+      '["job-nightly","x"]',
+      'job-nightly',
+    ],
   ] as const)
     it(`TP: ${name} is no unwalked join: the table is covered`, async () => {
       assert.deepEqual(await omitted(cell, other), [])
