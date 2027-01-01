@@ -83,10 +83,10 @@ export {
 /**
  * @typedef {ReturnType<typeof createContext> & { stackRuntime?: import('./runtime/index.mjs').ReadyRuntime,
  *   onJobRestarted?: (sentence: string) => void, onJobProgress?: import('./background-job.mjs').OnJobProgress,
- *   onJobEnded?: import('./background-job.mjs').OnJobEnded, sameApp?: SameApp }} JobCtx
+ *   onJobEnded?: import('./background-job.mjs').OnJobEnded, sameApp?: SameApp, onDatabaseWork?: (how: string | null) => void }} JobCtx
  *   `onJobRestarted`: this command starts a killed job again by itself, and
  *   tells the user so, also that it restarted a sick VM; without it the command reports the job. `sameApp`: the user's yes, given to this
- *   very command, that the folder at the path of the lab is the lab's (`yesFor`)
+ *   very command, that the folder at the path of the lab is the lab's (`yesFor`). `onDatabaseWork`: see `followWork`
  * @typedef {import('./lab-folders.mjs').SameApp} SameApp
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
  * @typedef {import('./terminal-progress.mjs').Amount} Amount
@@ -225,6 +225,15 @@ function tellDownloads(ctx, downloads, onDownload, onDone) {
   return { ...ctx, runner }
 }
 
+/**
+ * A start of the server in a job waits for as long as the new server is at work on its database, and the progress of the job says so.
+ * @param {JobCtx} ctx @param {(progress: JobProgress) => void} onProgress @param {import('./background-job.mjs').StageProgress} stage
+ * @returns {JobCtx}
+ */
+const withDatabaseWork = (ctx, onProgress, stage) =>
+  ({ ...ctx, onDatabaseWork: how => onProgress(how === null ? stage : { ...stage, database: how }) })
+
+const SERVER_STARTS = Object.freeze({ label: 'starting the Kovo server', step: 3, total: 3 })
 const RUNTIME_STEPS = 2
 
 /**
@@ -525,9 +534,11 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       if (off || serverOutdated(ctx, home)) {
         /** @type {Tell} */
         const say = (label, amount) => onProgress(withAmount({ label, step: 0, total: null }, amount))
-        const moving = () => say(off ? 'starting Kovo again, which `kovo down` stopped' : 'moving Kovo to the server image this CLI pins', null)
+        const label = off ? 'starting Kovo again, which `kovo down` stopped' : 'moving Kovo to the server image this CLI pins'
+        const moving = () => say(label, null)
         moving()
-        const local = tellDownloads(ctx, await deps.imageDownloads(ctx, home), say, moving)
+        const telling = tellDownloads(ctx, await deps.imageDownloads(ctx, home), say, moving)
+        const local = withDatabaseWork(telling, onProgress, { label, step: 0, total: null })
         const moved = await enableLocalLabAnswering(local, home, deps)
         if (moved.kind === 'failed') return { kind: 'error', reason: moved.reason, fixes: moved.fixes }
       }
@@ -639,9 +650,9 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         const bringing = (label, amount) => onProgress(withAmount({ label, step: 2, total: 3 }, amount))
         await deps.loadImages(local, home, bringing)
         const downloads = await deps.imageDownloads(local, home)
-        const onServer = () => onProgress({ label: 'starting the Kovo server', step: 3, total: 3 })
+        const onServer = () => onProgress(SERVER_STARTS)
         if (downloads.length === 0) onServer()
-        starting = tellDownloads(local, downloads, bringing, onServer)
+        starting = withDatabaseWork(tellDownloads(local, downloads, bringing, onServer), onProgress, SERVER_STARTS)
       }
       const { config, note } = unchanged
         ? { config: resolveStackConfig(local, home, {}, { forUp: true }), note: null }

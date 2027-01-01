@@ -566,10 +566,12 @@ own-account credential maintenance, intentional self-service enrollment or featu
 privilege, re-sending a tier the actor already holds, or ordinary profile fields (minting a key, token, invite or other
 credential whose scopes or permissions production code honors above the actor's own tier is such a binding, not credential
 maintenance, unless cited lines show a ceiling check, at the mint or at use, that caps them at that tier); when restrictionBasis is
-unescaped_stored_sink (no guarded access-control sibling is needed: cited lines that render the stored value unescaped, or
-that treat it as an ordinary text field or escape it elsewhere, establish the check, and a script the PROBE's storedExecution
+unescaped_stored_sink (no guarded access-control sibling is needed: cited lines that render the stored value unescaped,
+that treat it as an ordinary text field or escape it elsewhere, or that serve an untrusted upload inline on the application's
+own origin with neither a forced download nor isolation, establish the check, and a script the PROBE's storedExecution
 witnessed is tenant_private_or_state_change, never public_lookup_or_form_defaults, whatever the recorded body holds) yet
-storedExecution is none, or the cited lines show an intentional HTML, CMS, widget or template editor; when requirementBasis is
+storedExecution is none, or the cited lines show an intentional HTML, CMS, widget or template editor, or an HTML or SVG
+author or preview handler, or dispatch the differing paths of its view and control to different handlers; when requirementBasis is
 executable_production_code yet no cited span holds executable code that establishes the check; when it calls \
 a peer's refusal the refusal of the probe's own party; when violationCase says the probe's
 write changed another party's record while preWriteOwner.actor is is_owner,

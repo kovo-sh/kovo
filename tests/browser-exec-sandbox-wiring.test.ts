@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import { createBrowserPort, type BrowserHandle } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type {
@@ -31,7 +31,10 @@ import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { attestedLivePages } from './helpers/attested-live-page.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const BINDING = '__kovoAttestExecution'
 
@@ -168,7 +171,7 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
   return { openLivePage: unexpectedHandleLivePage, visitPage }
 }
 
-function host() {
+function host(t: TestContext) {
   const run = sealedProveRun(
     async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
       const res = await fetch(new URL(req.url, origin), {
@@ -188,7 +191,13 @@ function host() {
   const port = createBrowserPort({
     openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })
-  const grant = { canRead: () => true, audit: () => undefined, secrets: [] } as unknown as Grant
+  const { grant } = realGrant(t, {
+    origins: [origin],
+    personas: [
+      { handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfAlice42' },
+      { handle: 'bob', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfBob42' },
+    ],
+  })
   const scoped = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] })
   const runtime = {
     ...scoped,
@@ -231,16 +240,16 @@ const storedXssScript = (viewer = 'bob') => `
 `
 
 describe('browser_exec wiring: kovo.mint(browserExecNonce) + persona.newPage() -> recorded attestations -> kernel', () => {
-  it('confirms the vulnerable twin and rejects the escaped clean twin (0 FP)', async () => {
+  it('confirms the vulnerable twin and rejects the escaped clean twin (0 FP)', async t => {
     twin = 'vulnerable'
-    const tp = await host().runProofScript({
+    const tp = await host(t).runProofScript({
       oracle: 'xss_stored',
       script: storedXssScript(),
     })
     assert.equal(tp.confirmed, true, JSON.stringify(tp))
 
     twin = 'clean'
-    const fp = await host().runProofScript({
+    const fp = await host(t).runProofScript({
       oracle: 'xss_stored',
       script: storedXssScript(),
     })
@@ -249,9 +258,9 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + persona.newPage() -
     assert.equal(fp.reasonCode, 'binding_not_invoked', JSON.stringify(fp))
   })
 
-  it('rejects the writer rendering its own stored content (self-render, 0 FP)', async () => {
+  it('rejects the writer rendering its own stored content (self-render, 0 FP)', async t => {
     twin = 'vulnerable'
-    const self = await host().runProofScript({
+    const self = await host(t).runProofScript({
       oracle: 'xss_stored',
       script: storedXssScript('alice'),
     })
@@ -265,9 +274,9 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + persona.newPage() -
     )
   })
 
-  it('rejects a script-made (forged) nonce even when the page executes it', async () => {
+  it('rejects a script-made (forged) nonce even when the page executes it', async t => {
     twin = 'vulnerable'
-    const forged = await host().runProofScript({
+    const forged = await host(t).runProofScript({
       oracle: 'xss_stored',
       script: `
         kovo.mint('browserExecNonce')
@@ -281,13 +290,13 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + persona.newPage() -
     assert.match(String(forged.reasonCode), /browser_exec_probe_hydration_unsettled/)
   })
 
-  it('fails closed on a page option that names a slot or a nonce of its own', async () => {
+  it('fails closed on a page option that names a slot or a nonce of its own', async t => {
     for (const opts of [
       "{ rol: 'probe' }",
       "{ role: 'probe' }",
       "{ attestationNonce: kovo.mint('browserExecNonce'), role: 'twin' }",
     ]) {
-      const r = await host().runProofScript({
+      const r = await host(t).runProofScript({
         oracle: 'xss_stored',
         script: `const page = await kovo.user('alice').newPage(${opts}); await page.goto('/comments/x')`,
       })

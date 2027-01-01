@@ -35,6 +35,12 @@ export interface FakeGate {
   /** The pool shards the gate could have had; without it: those of `pool`. */
   readonly planned?: readonly number[]
   readonly machines: readonly number[]
+  /** Machines another gate holds: free `at` this many seconds into the gate by its word, and when they come (never: null). */
+  readonly coming?: readonly {
+    readonly slots: number
+    readonly at: number
+    readonly comes: number | null
+  }[]
   readonly may: (file: string) => boolean
   /** The gate held the machines for its plan and they never run anything. */
   readonly stayAway?: boolean
@@ -53,16 +59,14 @@ export function fakeClockGate(o: FakeGate) {
   const msOf = (f: string) => (o.seconds.get(f) ?? 0) * 1000
   const timings = new Map([...o.seconds.keys()].map(f => [f, msOf(f)]))
   const work = { files: [...o.seconds.keys()], timings, poolMs: 0 }
-  const held: PlannedBeside | null = o.machines.length
-    ? {
-        capacities: o.machines,
-        may: o.may,
-        leaveUntilMs: leaveUntilMs(work, o.planned ?? o.pool, {
-          capacities: o.machines,
-          may: o.may,
-        }),
-      }
-    : null
+  const later = o.coming ?? []
+  const beside = {
+    capacities: o.machines,
+    coming: later.map(c => ({ slots: c.slots, inMs: c.at * 1000 })),
+    may: o.may,
+  }
+  const untilMs = leaveUntilMs(work, o.planned ?? o.pool, beside)
+  const held: PlannedBeside | null = untilMs === null ? null : { ...beside, leaveUntilMs: untilMs }
   const plan = planDynamicShards([...o.seconds.keys()], o.pool, timings, 0, held)
   const queue = createBatchDispatch([], plan.batches, async () => true)
   const runner = (machine: boolean, slots: number, waiting: readonly string[]): Runner => ({
@@ -74,6 +78,13 @@ export function fakeClockGate(o: FakeGate) {
     ...o.pool.map((slots, i) => runner(false, slots, plan.heads[i]?.files ?? [])),
     ...(o.stayAway ? [] : o.machines.map(slots => runner(true, slots, []))),
   ]
+  /** Each of `later` as a machine whose run is over until it comes. */
+  const comers = later.map(c => ({
+    at: c.at * 1000,
+    comesMs: (c.comes ?? Infinity) * 1000,
+    runner: { ...runner(true, c.slots, []), ended: true, back: (c.comes ?? Infinity) * 1000 },
+  }))
+  all.push(...comers.map(c => c.runner))
   const onPool: string[] = []
   const onMachines: string[] = []
   const left = new Set<string>()
@@ -94,6 +105,9 @@ export function fakeClockGate(o: FakeGate) {
             x.handedMs / x.slots + x.waitedMs + (x.waitsSince === null ? 0 : now - x.waitsSince),
         })),
       machines: all.filter(x => x.machine && (x === asks || !x.ended)).map(asMachine),
+      coming: comers
+        .filter(c => now < c.comesMs)
+        .map(c => ({ slots: c.runner.slots, inMs: Math.max(0, c.at - now) })),
       may,
       msOf,
       leaveUntilMs: held?.leaveUntilMs ?? null,

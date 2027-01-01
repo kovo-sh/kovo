@@ -440,12 +440,7 @@ for (const [what, wait] of Object.entries(WAITING)) {
     const answer = await pc.kovo('setup')
     assert.equal(answer.data.complete, true, answer.stdout)
     assert.match(answer.data.message, /setup started it again/)
-    // The lab of the other app ran before the restart, and follows.
-    assert.deepEqual(pc.starts, [
-      ['boot', pc.shop.repo],
-      ['restore', pc.desk.repo],
-    ])
-    assert.equal(pc.shop.place(), pc.shop.repo)
+    assert.deepEqual([pc.starts, pc.shop.place()], [[['boot', pc.shop.repo]], pc.shop.repo])
   })
 
   test(`setup does not start a killed boot again whose yes was about another folder, or that has none, of a lab ${what}`, async t => {
@@ -458,7 +453,7 @@ for (const [what, wait] of Object.entries(WAITING)) {
       const { envelope, stdout } = await pc.kovo('setup')
       assert.equal(envelope.status, 'needs_human', stdout)
       assert.deepEqual(envelope.data.live, { kind: 'lab_folder_unclear' })
-      assert.deepEqual([pc.starts, pc.shop.place()], [[['restore', pc.desk.repo]], place])
+      assert.deepEqual([pc.starts, pc.shop.place()], [[], place])
     }
   })
 }
@@ -472,11 +467,7 @@ test('kovo status tells of a killed boot, and setup starts it again with the yes
   assert.match(status.data.message, /stopped before it finished/, status.stdout)
   const answer = await pc.kovo('setup')
   assert.equal(answer.data.complete, true, answer.stdout)
-  assert.deepEqual(pc.starts, [
-    ['boot', pc.shop.repo],
-    ['restore', pc.desk.repo],
-  ])
-  assert.equal(pc.shop.place(), pc.shop.repo)
+  assert.deepEqual([pc.starts, pc.shop.place()], [[['boot', pc.shop.repo]], pc.shop.repo])
 })
 
 test('a killed boot with a yes that kovo status told of is over: the next plain boot boots, or asks for the yes again', async t => {

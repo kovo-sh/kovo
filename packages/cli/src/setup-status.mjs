@@ -168,11 +168,12 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const updateFixes = unfinished === null ? [] : [remediation('Finish the update of Kovo', STEP_COMMAND_RESUME)]
   if (health !== null) {
     // What is down now may be down because the job that was restoring it crashed: then say so.
-    const downBecause = (step, message) => {
+    const downBecause = (step, message, /** @type {string | null} */ update = null) => {
       const restore = stepJobStatus(home, state, step, ctx.now())
       if (restore?.kind !== 'crashed') return { message, job: {} }
       markFailureShown(ctx, home, state, step, { kind: 'crash' })
-      return { message: restore.message, job: { job: restore.job } }
+      // The update names the command already.
+      return { message: update === null ? restore.message : `${update} ${restore.reason}`, job: { job: restore.job } }
     }
     if (health.ok) {
       const engineOf = () => deps.labEngine(ctx, home)
@@ -211,11 +212,11 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
       const off = await offSinceDown(ctx, home)
       const stopped = vm === null || vm === 'running' ? '' : ` The Kovo VM is ${vm}; setup starts it.`
       const where = vm === 'absent' ? ' The Kovo VM is no longer there; setup installs it again.' : stopped
+      const update = off ? null : (await unfinishedStart(ctx, home, command)) ?? unfinishedUpdate(ctx, home, command)
       // Not a crash that a stopped machine could have caused either: the user stopped Kovo.
       const why = off
         ? { message: `${offText(ctx)} That is no fault: run setup to start it again.`, job: {} }
-        : downBecause('start', (await unfinishedStart(ctx, home, command)) ??
-          'Kovo is not running (for example after a restart). Run setup to start it again.')
+        : downBecause('start', update ?? 'Kovo is not running (for example after a restart). Run setup to start it again.', update)
       return emit(
         'ok',
         `${why.message}${off ? '' : where}`,

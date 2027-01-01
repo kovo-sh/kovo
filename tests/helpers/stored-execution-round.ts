@@ -41,15 +41,24 @@ interface Principal {
 export interface RoundShape {
   readonly writer: Principal
   readonly viewer: Principal
+  /** The directory the written file is served under (`/posts`, its control's own page route, when absent). */
+  readonly servedUnder?: string
+  /** The field of the write that carries the script, and that the page renders (`text` when absent). */
+  readonly inputField?: string
+  /** Who sends the write, or opens both pages, when it is not the persona above. */
+  readonly sentBy?: 'anonymous'
+  readonly openedBy?: 'anonymous'
 }
 
 /** One stored round on the real host: its outcome, and the kernel request it settled. */
-export async function settledRound({ writer, viewer }: RoundShape) {
+export async function settledRound(shape: RoundShape) {
+  const { writer, viewer, servedUnder = '/posts', inputField = 'text' } = shape
   const posts = new Map([['1001', 'plain post']])
   const send = async (_persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> => {
     if (req.method !== 'POST') return { status: 404, headers: {}, body: '' }
     const id = String(1000 + 2 * posts.size)
-    posts.set(id, String((JSON.parse(String(req.body)) as { text?: unknown }).text ?? ''))
+    const sent = JSON.parse(String(req.body)) as Readonly<Record<string, unknown>>
+    posts.set(id, String(sent[inputField] ?? ''))
     return {
       status: 201,
       headers: { 'content-type': 'application/json' },
@@ -124,17 +133,17 @@ export async function settledRound({ writer, viewer }: RoundShape) {
     oracle: 'xss_stored',
     script: `
       const n = kovo.mint('browserExecNonce')
-      const open = async id => { await (await kovo.user('viewer').newPage()).goto('/posts/' + id) }
-      await kovo.control(() => open(1001))
+      const open = async path => { await (await kovo.user('${shape.openedBy ?? 'viewer'}').newPage()).goto(path) }
+      await kovo.control(() => open('/posts/1001'))
       await kovo.probe(async () => {
         const text = '<script>__kovoAttestExecution("' + n + '")</script>'
-        const made = await kovo.user('writer').fetch('/posts', { method: 'POST', json: { text } })
-        await open((await made.json()).id)
+        const made = await kovo.user('${shape.sentBy ?? 'writer'}').fetch('/posts', { method: 'POST', json: { ${JSON.stringify(inputField)}: text } })
+        await open('${servedUnder}/' + (await made.json()).id)
       })`,
   })
   const request = requests.find(r => r.family === 'browser_exec')
   assert.ok(request, JSON.stringify(outcome))
-  return { outcome, request, shape: { writer, viewer } }
+  return { outcome, request, shape }
 }
 
 /** The capsule the live taps persist for `request` in the run store, under the run's persona roster, read back. */
