@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { connect } from 'node:net'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { runIsolatedVisit } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
 import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
@@ -13,16 +13,12 @@ import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const TARGET = 'https://target.example'
 
-function makeGrant(): Grant {
-  return {
-    canRead: (origin: string) => origin === TARGET,
-    audit: () => undefined,
-    allowLocalLab: false,
-    tier: 3,
-  } as Grant
+function makeGrant(t: TestContext): Grant {
+  return realGrant(t, { environment: 'public', origins: [TARGET] }).grant
 }
 
 /** Real ScopedBrowser host whose launcher always rejects; records every real loopback proxy it creates. */
@@ -93,7 +89,7 @@ describe('scoped browser loopback proxy cleanup on launch failure', () => {
       runIsolatedVisit(
         host,
         { requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
-        makeGrant(),
+        makeGrant(t),
         AbortSignal.timeout(4_000),
       ),
       err => err === launchError,
