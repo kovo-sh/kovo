@@ -82,8 +82,7 @@ import type { AuthHandshakeFailureReason } from './sdk-surface-types.ts'
 const AUTH_HANDSHAKE_SIGNED_IN_COUNTER = 'coding_prove.auth_handshake.signed_in'
 
 /** Live counter: an `external_flow` reused the label of a live sign-in and got a persona id of its own. */
-const AUTH_HANDSHAKE_LABEL_DISAMBIGUATED_COUNTER =
-  'coding_prove.auth_handshake.label_disambiguated'
+const AUTH_HANDSHAKE_LABEL_DISAMBIGUATED_COUNTER = 'coding_prove.auth_handshake.label_disambiguated'
 
 const USAGE =
   "await anon.loginAs(owner) | anon.loginAs({ label, steps: [{ request, capture? }] }) | owner.secret('password')"

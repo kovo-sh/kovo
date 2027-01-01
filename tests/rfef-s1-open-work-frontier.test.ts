@@ -197,7 +197,11 @@ describe('open_work', () => {
     assert.deepEqual(s.untriedFamilyWrites, [
       'PATCH /accounts/:id (input_execution,header_contract)',
     ])
-    assert.deepEqual(await finish(), { kind: 'finished', ...FINISH, disposition: 'inconclusive' }, 'a fact, never a gate')
+    assert.deepEqual(
+      await finish(),
+      { kind: 'finished', ...FINISH, disposition: 'inconclusive' },
+      'a fact, never a gate',
+    )
   })
 
   it('an unarmed round leaves a write untried, a verdict retires it, and nothing is left once all is settled', async t => {
