@@ -385,7 +385,7 @@ describe('event-driven Root', () => {
     assert.equal(fresh!.id, `${ROOT}.r1`)
     assert.equal(pushesIn(rejected!).length, 1)
     for (const { messages } of [rejected!, next!])
-      assert.ok(messages.some(m => m.includes('[host facts] unsent_source_reads=1 (rows: ')))
+      assert.ok(messages.some(m => m.includes('[host facts] unsent_source_reads=1 [')))
     assert.deepEqual(pushesIn(fresh!), pushesIn(rejected!), 'byte-identical')
     assert.equal(pushesIn(next!).length, 1, 'acknowledged: never pushed a third time')
     assert.equal(run.c('root.finish.inconclusive'), 1)

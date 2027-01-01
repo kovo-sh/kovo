@@ -46,7 +46,7 @@ const pinOf = (fixture: string) => {
 }
 const liveOf = (fixture: string): KernelInputSnapshotV1 => {
   const { caseId, pin } = pinOf(fixture)
-  const subject = noiseSeedOf(caseId, pin).capture()
+  const { subject } = noiseSeedOf(caseId, pin).capture()
   assert.ok(subject.kind === 'kis')
   return subject.snapshot as KernelInputSnapshotV1
 }

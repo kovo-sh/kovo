@@ -2,11 +2,12 @@
 // alone must never decide which server an install runs. The installers' picker runs for real against a loopback GitHub and ghcr.io.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import test from 'node:test'
+import { load } from 'js-yaml'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { imagesForTag, parseInstallMetadata, serverPin } from '../packages/cli/src/version.mjs'
 
@@ -199,7 +200,7 @@ test('the CLI runs the image of the full name, still reads a short one, and refu
   assert.throws(() => install(NEW, { ...near, imageTag: full(NEW) }), /is malformed/)
 })
 
-test('the workflow publishes every image of main under the full and the short name, and a release under neither', () => {
+test('the workflow builds every image of main under the full and the short name, and a release under neither', () => {
   const workflow = read('.github/workflows/docker-publish.yml')
   const lists = [...workflow.matchAll(/^ +tags: \|\n((?: +type=.*\n)+)/gm)].map(m =>
     m[1].trimEnd().split('\n'),
@@ -216,4 +217,84 @@ test('the workflow publishes every image of main under the full and the short na
   }
   // The server pulls the scan worker by the name built into it.
   assert.match(workflow, /worker_image="ghcr\.io\/\$\{owner\}\/kovo-worker:sha-\$\{git_sha\}"/)
+})
+
+const PUBLISH = load(read('.github/workflows/docker-publish.yml')).jobs['merge-manifests'].steps
+const NAME_BY_COMMIT = PUBLISH.find(
+  step => step.name === "Name the release's images by their commit",
+)
+const RELEASED = { 'kovo-worker': 'the released worker', kovo: 'the released server' }
+
+/** A `docker buildx imagetools` whose registry is a folder: one file per image name or digest. */
+const DOCKER = `#!/usr/bin/env node
+const { copyFileSync, existsSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const args = process.argv.slice(2)
+const ref = args.at(-1)
+const file = name => join(process.env.REGISTRY_DIR, encodeURIComponent(name))
+if (process.env.REGISTRY_ANSWER) { console.error(process.env.REGISTRY_ANSWER); process.exit(1) }
+if (!existsSync(file(ref))) { console.error('ERROR: ' + ref + ': not found'); process.exit(1) }
+if (args[2] === 'create') copyFileSync(file(ref), file(args[args.indexOf('--tag') + 1]))
+else process.stdout.write(readFileSync(file(ref)))
+`
+
+/** Run the step of a release of NEW against a registry that holds the released images and `tags`. */
+async function nameByCommit(t, { tags = {}, commit = NEW, answer = '' } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-release-name-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = name => join(dir, encodeURIComponent(name))
+  const released = Object.entries(RELEASED).map(([image, text]) => [
+    `ghcr.io/kovo-sh/${image}@${digestOf(text)}`,
+    text,
+  ])
+  for (const [name, text] of [...released, ...Object.entries(tags)]) writeFileSync(file(name), text)
+  writeFileSync(join(dir, 'docker'), DOCKER, { mode: 0o755 })
+  const env = {
+    PATH: `${dir}${delimiter}${process.env.PATH}`,
+    REGISTRY_DIR: dir,
+    REGISTRY_ANSWER: answer,
+    COMMIT: commit,
+    REPOS: 'ghcr.io/kovo-sh',
+    WORKER_DIGEST: digestOf(RELEASED['kovo-worker']),
+    KOVO_DIGEST: digestOf(RELEASED.kovo),
+  }
+  const ran = await spawnAsync(t, 'bash', ['-c', NAME_BY_COMMIT.run], { env, signal: t.signal })
+  const held = image => {
+    const name = file(`ghcr.io/kovo-sh/${image}:${full(NEW)}`)
+    return existsSync(name) ? readFileSync(name, 'utf8') : null
+  }
+  return { ...ran, held: { 'kovo-worker': held('kovo-worker'), kovo: held('kovo') } }
+}
+
+test('a release names both images by its full commit, where the installers look for them', async t => {
+  const { status, stderr, held } = await nameByCommit(t)
+  assert.equal(status, 0, stderr)
+  assert.deepEqual(held, RELEASED)
+  // The step runs for a release only, once both images have their digests.
+  assert.equal(NAME_BY_COMMIT.if, "steps.prep.outputs.is_release == 'true'")
+  assert.equal(NAME_BY_COMMIT.env.COMMIT, '${{ inputs.ref }}')
+  const at = id => PUBLISH.findIndex(step => step.id === id)
+  assert.ok(PUBLISH.indexOf(NAME_BY_COMMIT) > Math.max(at('merge-worker'), at('merge-kovo')))
+})
+
+test('an image that main has published under that commit stays as it is', async t => {
+  const tags = { [`ghcr.io/kovo-sh/kovo:${full(NEW)}`]: 'built on main' }
+  const { status, stderr, held } = await nameByCommit(t, { tags })
+  assert.equal(status, 0, stderr)
+  assert.deepEqual(held, { ...RELEASED, kovo: 'built on main' })
+})
+
+test('a registry that does not answer whether the name is free stops the release step', async t => {
+  const answer = 'ERROR: failed to do request: dial tcp: lookup ghcr.io: no such host'
+  const { status, stderr, held } = await nameByCommit(t, { answer })
+  assert.equal(status, 1)
+  assert.match(stderr, /no such host/)
+  assert.deepEqual(held, { 'kovo-worker': null, kovo: null })
+})
+
+test('a release of something other than a full commit gets no such name', async t => {
+  const { status, stderr, held } = await nameByCommit(t, { commit: NEW.slice(0, 7) })
+  assert.equal(status, 1)
+  assert.match(stderr, /ref is not a full commit/)
+  assert.deepEqual(held, { 'kovo-worker': null, kovo: null })
 })
