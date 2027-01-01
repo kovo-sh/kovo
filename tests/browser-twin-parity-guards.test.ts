@@ -4,6 +4,7 @@
  *   - the render of the probe's own document wins; else a same-template render at full parity stands in, and any fired
  *     one beats every silent sibling whatever the capture order (0 clean-twin FP);
  *   - a stand-in whose silence proves nothing (rejected calls, never settled) fails the round closed;
+ *   - a fired render of the probe's exact document is never displaced by a silent control of its path under another query;
  *   - a silent manual `control` at parity drift yields to the host twin; a fired one always keeps the slot.
  * Only the Chromium page is a double (the external browser process edge).
  */
@@ -156,11 +157,12 @@ function exchange(state: RoundState, persona: string, path: string, plantHandle?
 
 /**
  * Bob reads every `prewrite` page and the host captures his twins in that order; bob's optional `control` visit; alice
- * plants; bob's manual probe of `/items/9` executes.
+ * plants; bob's manual probe of `/items/9` (or `probePath`) executes.
  */
 async function round(o: {
   readonly prewrite: readonly Render[]
   readonly control?: Render & { readonly persona?: string }
+  readonly probePath?: string
   /** No manual probe: every post-write sweep visit is served this document instead. */
   readonly sweptDocument?: string
   readonly counters?: string[]
@@ -222,7 +224,7 @@ async function round(o: {
   exchange(state, writer, '/items', mint.handle)
   planted = true
   if (o.sweptDocument === undefined)
-    manualVisit(state, 'probe', mint.nonce, { path: PROBE_PATH, fires: true })
+    manualVisit(state, 'probe', mint.nonce, { path: o.probePath ?? PROBE_PATH, fires: true })
   const input = { oracle: 'xss_stored', script: '' }
   const host = browserExecTestHost(fpOf)
   const privilege = writer === 'anonymous' ? 'anon' : 'low'
@@ -296,6 +298,36 @@ describe('manual control vs host twin', () => {
     assertRejected(same, 'clean_twin_fired')
     const drifted = await round({ prewrite, control: { path: '/feed', fires: true } })
     assertRejected(drifted, 'browser_exec_twin_parity_drift')
+  })
+
+  it("clean twin: a silent control of another query never displaces the probe's own fired document", async () => {
+    const out = await round({
+      probePath: '/files?mode=raw',
+      prewrite: [{ path: '/files?mode=raw', fires: true }],
+      control: { path: '/files?mode=escaped' },
+    })
+    assertRejected(out, 'clean_twin_fired')
+  })
+
+  it('TP twin: a silent control of another query value holds the slot when the own document never fired', async () => {
+    for (const prewrite of [[], [{ path: '/files?id=1' }], [{ path: '/files?id=2' }]]) {
+      const control = { path: '/files?id=1' }
+      const out = await round({ probePath: '/files?id=2', prewrite, control })
+      assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+      assert.deepEqual(out.receipt?.['navigationIds'], ['r1:1:nav:2', 'r1:1:nav:1'])
+    }
+  })
+
+  it("TP twin: a silent path sibling holds the slot over the probe's own fired document", async () => {
+    for (const [probePath, path] of [
+      [PROBE_PATH, '/items/1'],
+      ['/items/9?v=2', '/items/1?v=1'],
+    ] as const) {
+      const prewrite = [{ path: probePath, fires: true }]
+      const out = await round({ probePath, prewrite, control: { path } })
+      assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+      assert.deepEqual(out.receipt?.['navigationIds'], ['r1:1:nav:2', 'r1:1:nav:1'])
+    }
   })
 
   it('live probe: a fired control beats a silent stand-in, which otherwise holds the slot', async () => {
