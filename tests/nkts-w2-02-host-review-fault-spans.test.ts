@@ -187,10 +187,12 @@ describe('the probe of a span-claim check', () => {
       hostMints: _own,
       credentialSignIn,
       mintedCredential,
+      gatedCredential,
       authorityGain,
       ...shown
     } = input.review.probe
-    assert.deepEqual([credentialSignIn, mintedCredential, authorityGain], ['none', 'none', 'none'])
+    for (const unrecorded of [credentialSignIn, mintedCredential, gatedCredential, authorityGain])
+      assert.equal(unrecorded, 'none')
     assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(shown, null, 2)}`))
     assert.match(system, /literally contradicted by the CITED SPANS or the PROBE:\n/)
   })

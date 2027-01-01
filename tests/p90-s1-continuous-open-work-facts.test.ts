@@ -164,17 +164,20 @@ const finish = (root: RootOrchestrator) =>
   })
 
 describe('open claims on served operations', () => {
-  const ALL = '(authz,input_execution,header_contract) untested=anonymous'
+  const FAMILIES = '(authz,input_execution,header_contract)'
+  const ALICE = 'coverage=single_persona_2xx served=alice untested=anonymous,bob'
+  const ALL = `${FAMILIES} ${ALICE} proves=0`
 
   test('a write and each served read are named before finish_scan, whose call #1 is accepted', async t => {
     const h = harness(t)
     assert.equal(h.turn('unproved_served_claims'), null)
     for (const persona of ['alice', 'bob']) h.answer('GET', '/orders/7', persona, 200)
+    const BOTH = 'coverage=cross_persona_2xx served=alice,bob untested=anonymous proves=0'
     h.answer('POST', '/notes', 'alice', 201)
     h.answer('GET', '/profile', 'alice', 200) // one persona alone is named too
     assert.equal(
       h.turn('unproved_served_claims'),
-      `3 [POST /notes ${ALL}; GET /orders/:id ${ALL}; GET /profile ${ALL}]`,
+      `3 [POST /notes ${ALL}; GET /orders/:id ${FAMILIES} ${BOTH}; GET /profile ${ALL}]`,
     )
     assert.equal((await finish(h.root)).kind, 'finished')
     assert.deepEqual(
@@ -192,7 +195,7 @@ describe('open claims on served operations', () => {
     assert.equal(next(), null)
     h.judge('POST', '/notes', 'alice')
     h.answer('DELETE', '/orders/7', 'alice', 204)
-    const LEFT = '(input_execution,header_contract) untested=anonymous'
+    const LEFT = `(input_execution,header_contract) ${ALICE} proves=1`
     assert.equal(next(), `3 +[POST /notes ${LEFT}; DELETE /orders/:id ${ALL}]`)
     h.settle('POST', '/notes', 'alice')
     assert.equal(next(), '2 -[POST /notes]')

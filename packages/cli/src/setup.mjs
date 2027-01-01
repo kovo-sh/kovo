@@ -31,7 +31,8 @@ import {
   withNewId,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
-import { labsLeftOffWarnings, settleBefore } from './nested-labs.mjs'
+import { labsNowWarnings, lookOf, setupLabs } from './lab-now.mjs'
+import { settleBefore } from './nested-labs.mjs'
 import { hasLeft } from './lab-folders.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { holdOldLabs, labsOffWarnings, oldLabs, refuseThroughLink } from './lab-without-record.mjs'
@@ -99,7 +100,6 @@ import { LAB_FILE_GONE, notCoveredNote } from './lab-boot-result.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { endStandstill } from './lab-standstill.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
-import { othersOff, tellOff } from './labs-off.mjs'
 import { goneLabFileBoot, LAB_BOOT, labJobResult, setupRunsText } from './setup-job-report.mjs'
 import {
   bootSource,
@@ -306,7 +306,10 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     }
     /** `emit` plus what setup finds out only once: kept over the answers that are not printed, for the next one that is. */
     let withNews = emit
-    const addNews = wrap => {
+    const added = new Set()
+    const addNews = (wrap, once = null) => {
+      if (once !== null && added.has(once)) return
+      added.add(once)
       withNews = wrap(withNews)
     }
     const recordEmit = (status, message, data = {}, fixes = [], ...rest) => {
@@ -317,6 +320,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       if (signIn && data.signInUrl === askedFor) return agentExitCode('setup', status)
       const say = withNews
       withNews = plainAnswer
+      added.clear()
       if (signIn) return say(status, message, data, otherWays(fixes, data), ...rest)
       const end = stepEndOf(status, data)
       shown.end(end === 'agent' && alone() ? 'person' : end)
@@ -381,9 +385,9 @@ function stepEndOf(status, data) {
  * @param {import('./setup-windows.mjs').SetupSurface['kind']} surface
  * @param {{ show: (step: import('./setup-state.mjs').SetupStep, print: boolean, source?: Parameters<typeof modelKeyProgress>[0]) => void,
  *   over: (step: import('./setup-state.mjs').SetupStep) => void, jobTook: (ms: number) => void, broughtCode: boolean,
- *   addNews: (wrap: (emit: Function) => Function) => void, askMeanwhile: (ask: any) => void, keyCame: () => void }}
+ *   addNews: (wrap: (emit: Function) => Function, once?: string) => void, askMeanwhile: (ask: any) => void, keyCame: () => void }}
  *   lines the steps as the user sees them (`setup-shown-steps.mjs`);
- *   `addNews` wraps the next answer that is printed, which can be that of a later call; `askMeanwhile`, `keyCame`: for a person alone,
+ *   `addNews` wraps the next answer that is printed, which can be that of a later call. `once`: what of it one answer says once; `askMeanwhile`, `keyCame`: for a person alone,
  *   who sees no answer while a job is at work; `broughtCode`: this call came with a code, and the agent waits to hear what became of it
  */
 async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
@@ -472,6 +476,15 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     if (warnings.length === 0) return
     addNews(say => (status, message, data = {}, fixes = [], more = []) => say(status, message, data, fixes, [...warnings, ...more]))
   }
+  /**
+   * How the labs of other apps are, asked when that answer is printed: until then a lab can have started. Each look of a command that waits
+   * adds it, and one answer says it once.
+   */
+  const tellOtherLabs = () =>
+    addNews(say => async (status, message, data = {}, fixes = [], more = []) => {
+      const others = await labsNowWarnings(local, lookOf(local, home, deps), home, { skip: [setupLabs(local, home).app] })
+      return say(status, message, data, fixes, [...others, ...more])
+    }, 'other labs')
   if ((flags['restart-now'] || flags['restart-later']) && !state.restartPending) {
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
   }
@@ -642,10 +655,8 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   const bringOthersBack = async () => {
     const app = folderOfApp(state)
     await settleOtherLabs(local, home, deps, app)
-    const { off } = await startStoppedLabs(local, home, deps, app, 'untried')
-    const others = tellOff(local, home, othersOff(home, off, app))
-    tellLabWarnings(others.map(message => ({ code: 'lab_stays_off', message })))
-    tellLabWarnings(await labsLeftOffWarnings(local, engineOf, home, app))
+    await startStoppedLabs(local, home, deps, app, 'untried')
+    tellOtherLabs()
     areOthersBack = true
   }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state

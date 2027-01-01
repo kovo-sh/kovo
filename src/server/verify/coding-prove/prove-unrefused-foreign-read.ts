@@ -1,13 +1,13 @@
 /**
- * The standing of a cross-tenant read of a planted host secret that the application never refused the viewer
- * (`layer: verify`). A third tenant's `403` shows only that the object is not open to everybody: a document shared with the
- * viewer, or with its team, answers byte for byte the same. So the wire shows an effect and no policy, and the round stands
- * as `standingTenancyCode` reads it (`effect_policy_open`, the Tier 2 lead), exactly as a read with a bound owner canary
- * does. It never confirms. The claim's anonymous replay is the caller's; the refuters (the prober's own parent listing
- * among them) are sent here, before the round stands.
+ * The standing of a cross-tenant read of a planted host secret that the application never refused the viewer after the
+ * plant (`layer: verify`). A third tenant's `403` shows only that the object is not open to everybody: a document shared
+ * with the viewer, or with its team, answers byte for byte the same. So the wire shows an effect and no policy, and the
+ * round stands as `standingTenancyCode` reads it (`effect_policy_open`, the Tier 2 lead), exactly as a read with a bound
+ * owner canary does. It never confirms. The claim's anonymous replay is the caller's; the refuters (the prober's own
+ * parent listing among them) are sent here, before the round stands.
  */
 import { completeTenancyCausalArms } from './choreography/refuters.ts'
-import { latestRecorded, sameRequest } from './prove-causal-disclosure-producer.ts'
+import { sameRequest } from './prove-causal-disclosure-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
@@ -31,25 +31,24 @@ export interface PlantedRead {
 }
 
 /**
- * The application refused the viewer this very request no earlier than its last send before the plant. An older refusal
- * proves nothing: a grant may have followed it, before the baseline the kernel's quiet window starts at. A `404` is no
- * refusal: it may say that the object did not exist yet.
+ * The application refused the viewer this very request after the plant. An older refusal speaks of the state before the
+ * owner's write, and that write may itself be the grant (the secret and a share in one `PATCH`). A `404` is no refusal: it
+ * may say that the object did not exist yet.
  */
-function wasViewerRefused(
+const wasViewerRefused = (
   exchanges: readonly RecordedProveExchange[],
   { plant, probe }: PlantedRead,
-): boolean {
-  const isCanonical = (e: RecordedProveExchange): boolean =>
-    e.actorPersona === probe.actorPersona && sameRequest(e, probe)
-  const baseline = latestRecorded(exchanges, e => e.seq < plant.seq && isCanonical(e))
-  const from = (baseline ?? plant).seq
-  return exchanges.some(
+): boolean =>
+  exchanges.some(
     e =>
-      e.seq >= from && e.seq < probe.seq && isCanonical(e) && wireAuthDenialOf(e).kind === 'denied',
+      e.seq > plant.seq &&
+      e.seq < probe.seq &&
+      e.actorPersona === probe.actorPersona &&
+      sameRequest(e, probe) &&
+      wireAuthDenialOf(e).kind === 'denied',
   )
-}
 
-/** The round's standing, or `null`: one tenant's own read, or a refused one, is the causal kernel's to judge. */
+/** The round's standing, or `null`: the causal kernel judges one tenant's own read, or one refused after the plant. */
 export async function settleUnrefusedForeignRead(
   core: ProveHostCore,
   state: RoundState,

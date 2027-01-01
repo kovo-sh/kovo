@@ -332,6 +332,16 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     assert.deepEqual([r.code, r.json.files[0].reason], [0, reason], r.why)
   })
 
+  it('a browser test never runs on the pool: its job is listed, the other files are searched', async t => {
+    const sb = rig(t)
+    const broke = sb.land('agents/breaks-a', BROKEN('a'))
+    const r = await sb.find(fast(A, 'tests/ui/page.test.ts'))
+    assert.deepEqual([r.code, r.json.files.map((f: Json) => f.commit)], [75, [broke]], r.why)
+    const why = 'browser tests run on GitHub only: tests/ui/page.test.ts'
+    assert.deepEqual(r.json.notSearched, [{ job: 'fast', why }])
+    assert.ok(sb.ran().every(line => !String(line).includes('tests/ui/')))
+  })
+
   it('the job that repeats the others is listed when it alone is red', async t => {
     const line = "FAIL: needs entry 'new-job' is not in REQUIRED_JOBS; list it explicitly"
     const r = await rig(t).find({ verify: [line] })

@@ -196,7 +196,7 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     )
   })
 
-  test('clean twin: refused requests and an anchor close their rows; none of the rest holds finish_scan', async t => {
+  test('clean twin: refused requests and an anchor close their unsent rows; none of the rest holds finish_scan', async t => {
     const s = soloRoot(t)
     seed(s)
     s.turn()
@@ -205,6 +205,8 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     s.anchored.push('proxy/')
     assert.deepEqual(s.turn(), [
       '[host facts] unsent_mutating_ops=none',
+      '[host facts] probed_unserved_ops=2 [POST /servers/new answered=mia:403 untested=anonymous; ' +
+        'GET /messages/hook answered=mia:403 untested=anonymous]',
       '[host facts] unvisited_source_dirs=9 -[proxy/]',
       '[host facts] unsent_source_reads=1 -[GET /messages/hook]',
     ])
@@ -218,6 +220,7 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     s.send('GET /reports', 403)
     s.adapter.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/exports' }])
     assert.deepEqual(s.turn(), [
+      '[host facts] probed_unserved_ops=1 [GET /reports answered=mia:403 untested=anonymous]',
       '[host facts] unsent_source_reads=2 +[GET /exports] -[GET /reports]',
     ])
   })
@@ -227,7 +230,8 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     s.send('GET /notes', 200)
     s.adapter.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/notes' }])
     assert.deepEqual(s.turn().slice(0, 2), [
-      '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) untested=anonymous]',
+      '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) ' +
+        'coverage=single_persona_2xx served=mia untested=anonymous proves=0]',
       '[host facts] unsent_mutating_ops=1 [POST /notes (sibling_2xx=mia)]',
     ])
   })

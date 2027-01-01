@@ -40,8 +40,8 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { withOperationSuffix } from '../../protocol/operation-key.ts'
+import { isOnExactTemplate } from './exact-template-match.ts'
 import { assertNever } from './seam-contracts.ts'
 
 /**
@@ -118,7 +118,7 @@ export function settlesOperation(d: ProveDisposition): boolean {
 
 /**
  * Every distinct host-attested actor persona the rejecting round's timeline shows refused (status >= 400) on the
- * operation (method-exact, template-matched), first-refused order.
+ * operation (method- and template-exact), first-refused order.
  */
 function refusedActorsOf(
   operation: CanonicalOperationKey | null,
@@ -130,8 +130,7 @@ function refusedActorsOf(
   const personas = new Set<string>()
   for (const x of timeline) {
     if (x.status < 400 || x.wireRoute === null || canonicalMethod(x.method) !== method) continue
-    const wire = normalizePathTemplate(x.wireRoute)
-    if (wire !== path && !matchesTemplate(wire, path) && !matchesTemplate(path, wire)) continue
+    if (!isOnExactTemplate(path, normalizePathTemplate(x.wireRoute))) continue
     personas.add(x.persona)
   }
   return [...personas]

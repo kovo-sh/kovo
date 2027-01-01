@@ -26,6 +26,7 @@ import { type Context, Script } from 'node:vm'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
 import type { ExploreSensorFacts } from '../../core/ports/host-sensor-digest.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import {
   compileSecretMatcher,
   type NamedSecret,
@@ -407,6 +408,7 @@ function archiveExploreExchange(
  */
 export function summarizeExploreExchange(
   ex: ExploreRecordedExchange,
+  universe: EgressUniverse,
   scrub: (text: string) => string,
   onClipped?: () => void,
   target?: ExploreExchangeArchiveTarget,
@@ -442,6 +444,7 @@ export function summarizeExploreExchange(
   }
   return {
     exchangeId: ex.exchangeId,
+    universe,
     persona: ex.actorPersona,
     method: ex.method,
     path: exploreWirePathOf(ex.pathAndQuery, x.text),
@@ -472,6 +475,8 @@ export interface OpenedExploreRound {
   readonly cleanupWarnings: readonly ProofCleanupWarning[]
   readonly notes: ReadonlyMap<string, ProveScriptNote>
   readonly exchanges: readonly ExploreRecordedExchange[]
+  /** The copy of the target a recorded exchange reached. */
+  universeOf(exchangeId: string): EgressUniverse
   consoleSnapshot(): readonly string[]
   /** Origins this round minted via `kovo.mint("redirectCanary")` (read after the script phase). */
   redirectCanaryOrigins(): ReadonlySet<string>
@@ -660,6 +665,7 @@ export async function runExploreRound(
   const exchanges = round.exchanges.map((ex, i) =>
     summarizeExploreExchange(
       ex,
+      round.universeOf(ex.exchangeId),
       t => round.scrub(t),
       clipped('preview'),
       archiveTarget && { ...archiveTarget, index: i + 1 },

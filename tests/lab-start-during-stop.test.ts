@@ -6,7 +6,7 @@
  * Every order is forced by a held container command.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createActionContext } from '../src/server/app/action-context.ts'
@@ -25,16 +25,27 @@ const nameOf = (args: Argv) => args[args.indexOf('--name') + 1] ?? ''
 const isNetworkCreate = (args: Argv) => args[0] === 'network' && args[1] === 'create'
 const removalOf = (name: string) => (args: Argv) => args[1] === 'rm' && args.at(-1) === name
 
+/** Fails instead of hanging when `work` waits for itself. */
+const settles = async (work: Promise<unknown>, what: string) => {
+  const late = Promise.withResolvers<never>()
+  const timer = setTimeout(() => late.reject(new Error(`${what} never settled`)), 3_000)
+  await Promise.race([work, late.promise]).finally(() => clearTimeout(timer))
+}
+
 /** A run whose lab is up, started by the real Start handler. */
 async function runningLab(t: TestContext) {
   const workspace = mkdtempSync('/tmp/ksp-') // short: the proxy's socket paths must fit under it
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_TMPDIR: workspace, TMPDIR: workspace })
   const engine = bootedLabEngine(t)
   const calls: Argv[] = []
-  const holds: { matches: (args: Argv) => boolean; reached: () => void; go: Promise<void> }[] = []
+  const holds: {
+    matches: (args: Argv) => boolean
+    reached: (signal: AbortSignal | undefined) => void
+    go: Promise<void>
+  }[] = []
   /** The next matching container command waits until `release`. */
   const hold = (matches: (args: Argv) => boolean) => {
-    const at = Promise.withResolvers<void>()
+    const at = Promise.withResolvers<AbortSignal | undefined>()
     const gate = Promise.withResolvers<void>()
     holds.push({ matches, reached: at.resolve, go: gate.promise })
     return { reached: at.promise, release: gate.resolve }
@@ -43,7 +54,7 @@ async function runningLab(t: TestContext) {
     calls.push(args)
     const at = holds.findIndex(h => h.matches(args))
     const [held] = at < 0 ? [] : holds.splice(at, 1)
-    held?.reached()
+    held?.reached(signal)
     await held?.go
     return engine.docker(args, signal, role)
   }
@@ -66,10 +77,11 @@ async function runningLab(t: TestContext) {
   writeFileSync(join(repo, 'server.js'), '')
   const execution = new Execution(store, { labRunner: runner, deterministicOnly: true })
   t.after(async () => {
-    await execution.stop()
-    for (const close of closeStore) close()
-    env[Symbol.dispose]()
-    rmSync(workspace, { recursive: true, force: true })
+    await settles(execution.stop(), 'the shutdown').finally(() => {
+      for (const close of closeStore) close()
+      env[Symbol.dispose]()
+      rmSync(workspace, { recursive: true, force: true })
+    })
   })
   const ctx = createActionContext({ store: () => store, execution: () => execution })
   const start = () =>
@@ -179,5 +191,43 @@ test('a boot that fails before it takes anything leaves no boot behind: Stop ans
   assert.equal(lab.runner.supervisor.isBooting(runId), false)
   await lab.stop()
   rmSync(record)
+  assertWholeLab(lab, await lab.start())
+})
+
+const scratchOf = (workspace: string) =>
+  readdirSync(workspace, { recursive: true, encoding: 'utf8' }).filter(path =>
+    /(^|\/)kovo-lab-(repo|proxy)-[^/]*$/.test(path),
+  )
+/** The old lab is gone with all it had, and the cancelled relaunch took nothing. */
+function assertAllGone({ runner, calls, app, workspace }: Awaited<ReturnType<typeof runningLab>>) {
+  assert.equal(runner.supervisor.labs.read(runId).kind, 'NotRunning')
+  assert.ok(calls.some(removalOf(app)), 'the old app container is removed')
+  const network = calls.find(isNetworkCreate)?.at(-1)
+  assert.ok(calls.some(args => args[0] === 'network' && args[1] === 'rm' && args[2] === network))
+  assert.equal(calls.filter(isNetworkCreate).length, 1, 'no second lab was begun')
+  assert.equal(runner.supervisor.hasOwnedArtifacts(runId), false)
+  assert.deepEqual(scratchOf(workspace), [])
+}
+
+test('a Stop while a relaunch lets go of the copies of the old lab ends both, and the old lab is gone', async t => {
+  const lab = await runningLab(t)
+  assert.equal(scratchOf(lab.workspace).length, 2, 'the check below can see the scratch folders')
+  const copying = lab.hold(() => true)
+  const copy = lab.runner.forkPortFor(runId, { kind: 'lab' }).prewarm(t.signal)
+  const answered = Promise.allSettled([copy])
+  const signal = await copying.reached
+  assert.ok(signal)
+  const disposing = new Promise(resolve =>
+    signal.addEventListener('abort', resolve, { once: true }),
+  )
+  const starting = lab.start()
+  await settles(disposing, 'the relaunch')
+  assert.equal(lab.runner.supervisor.labs.read(runId).kind, 'Booting')
+  const stopping = lab.stop()
+  copying.release()
+  await settles(stopping, 'the Stop')
+  assert.match(await starting, /cancelled by a stop request/)
+  await answered
+  assertAllGone(lab)
   assertWholeLab(lab, await lab.start())
 })

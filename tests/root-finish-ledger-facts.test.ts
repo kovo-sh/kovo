@@ -277,15 +277,22 @@ describe('(c) finish facts name every unproved served write', () => {
     }
     return { adapter, judge, settle }
   }
-  const ALL = '(authz,input_execution,header_contract) untested=anonymous'
+  const FAMILIES = '(authz,input_execution,header_contract)'
+  const PATCHED = 'coverage=single_persona_2xx served=alice untested=anonymous'
+  const NOTED = 'coverage=cross_persona_2xx served=alice,bob untested=anonymous'
   const linesOf = (root: RootOrchestrator) => renderRootOpenWork(root.openWork(), FRESH_OPEN_WORK)
   /** Declared beside the served `PATCH`, and never sent. */
   const UNSENT = '\n[host facts] unsent_mutating_ops=1 [PUT /orders/:id (sibling_2xx=alice)]'
+  /** Refused, or moved on: sent to, and never acted on. */
+  const UNSERVED =
+    '\n[host facts] probed_unserved_ops=2 [DELETE /orders/:id answered=bob:403 untested=anonymous,alice; ' +
+    'POST /moved answered=alice:302 untested=anonymous,bob]'
   /** The read one persona was served: no verdict below is on it, so it stays named. */
-  const READ = `GET /orders/:id ${ALL}`
+  const READ = `GET /orders/:id ${FAMILIES} coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0`
+  const NOTE = `POST /notes ${FAMILIES} ${NOTED} proves=0`
   const claimsOf = (...rows: string[]) =>
-    `\n[host facts] unproved_served_claims=${rows.length} [${rows.join('; ')}]${UNSENT}`
-  const NAMED = claimsOf(`PATCH /orders/:id ${ALL}`, `POST /notes ${ALL}`, READ)
+    `\n[host facts] unproved_served_claims=${rows.length} [${rows.join('; ')}]${UNSENT}${UNSERVED}`
+  const NAMED = claimsOf(`PATCH /orders/:id ${FAMILIES} ${PATCHED} proves=0`, NOTE, READ)
 
   it('on every turn, a held finish_scan or not, until each is judged', async () => {
     const { adapter, judge, settle } = served()
@@ -297,14 +304,18 @@ describe('(c) finish facts name every unproved served write', () => {
     assert.doesNotMatch(held.text, /unproved_served_claims/, 'the turn has already named them')
     assert.ok(!h.root.hostFacts().includes('PATCH /'), 'the per-turn footer keeps counts')
     judge('PATCH', '/orders/7', 'alice')
-    const LEFT = '(input_execution,header_contract) untested=anonymous'
-    assert.equal(linesOf(h.root), claimsOf(`PATCH /orders/:id ${LEFT}`, `POST /notes ${ALL}`, READ))
+    const LEFT = `(input_execution,header_contract) ${PATCHED} proves=1`
+    assert.equal(linesOf(h.root), claimsOf(`PATCH /orders/:id ${LEFT}`, NOTE, READ))
     settle('PATCH', '/orders/7', 'alice')
-    assert.equal(linesOf(h.root), claimsOf(`POST /notes ${ALL}`, READ))
+    assert.equal(linesOf(h.root), claimsOf(NOTE, READ))
     for (const persona of ['alice', 'bob']) settle('POST', '/notes', persona)
     assert.equal(linesOf(h.root), claimsOf(READ))
     settle('GET', '/orders/7', 'alice')
-    assert.equal(linesOf(h.root), UNSENT)
+    assert.equal(linesOf(h.root), `${UNSENT}${UNSERVED}`)
+    settle('DELETE', '/orders/7', 'bob')
+    settle('POST', '/moved', 'alice')
+    assert.equal(linesOf(h.root), UNSENT, 'a verdict closes a refused operation too')
+    assert.match(h.root.hostFacts(), / confirmed=0 /)
   })
 
   it('on a call paired with an unread tool result; the next call is accepted with all open', async () => {

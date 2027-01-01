@@ -99,7 +99,7 @@ export function jobTurn(step, poll) {
 }
 
 /**
- * What a job is for. @param {import('./setup-jobs.mjs').JobTask} task
+ * What a job is for. @param {Exclude<import('./setup-jobs.mjs').JobTask, { kind: 'labs' }>} task
  * @returns {{ step: JobStep, repo: string | null, isBoot: boolean }} `isBoot`: `kovo lab boot` reads its end
  */
 export function jobAim(task) {

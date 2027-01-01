@@ -153,6 +153,7 @@ async function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox
               bytes: 2,
               preview: '{}',
               bodyDigest: `sha256:${exchange}`,
+              universe: { kind: 'canonical' as const },
               foreignCanaryHits: [],
             }
           }),

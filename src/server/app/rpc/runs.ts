@@ -6,6 +6,7 @@ import { requireRedactionKeyring } from '../../core/result/stage-result.ts'
 import { inspectModelProfileLoad, modelReady } from '../../runtime/llm/model-settings.ts'
 import { deleteRunWithActiveGuard } from '../../store.ts'
 import type { Store } from '../../store.ts'
+import { requireProjectIntake } from '../../orchestration/execution-grants.ts'
 import { leastScanBudget } from '../../orchestration/judging-money.ts'
 import { requireOwnAddresses } from '../../orchestration/run-own-addresses.ts'
 import { recordRunStartedTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
@@ -40,13 +41,15 @@ function assertModelReadyForScan(db: Store): void {
 }
 
 /**
- * Create a run and move it straight to scope review, so the operator lands on the project's hosts. The run exists either way:
+ * Create a run and move it straight to scope review, so the operator lands on the project's hosts. A project with a target
+ * outside the local labs, or without readable source, is refused before a run exists. After that the run exists either way:
  * `reviewError` says why it still waits for discovery consent, which an operator can give by hand.
  */
 export function createRunInReview(
   db: Store,
   data: Omit<z.infer<typeof newRun>, 'allowWebSearch'> & { allowWebSearch?: boolean },
 ): ReturnType<Store['createRun']> & { reviewError: string | null } {
+  requireProjectIntake(db, data.projectId)
   const created = db.createRun(data)
   try {
     const run = db.run(created.id)
@@ -89,9 +92,13 @@ async function commandRun({ store, execution }: ActionContext, data: z.output<ty
     assertModelReadyForScan(db)
     await assertScanWorkerLimits()
   }
-  const result = db.command(data, data.action !== 'message' || modelReady(db))
+  const command = () => db.command(data, data.action !== 'message' || modelReady(db))
+  // First no more requests, then the disk: a stop holds before the stored answers are forced.
+  const isStop = data.action === 'stop'
+  const result = isStop ? db.lostAnswers.endBeforeForcing(data.runId, command) : command()
   const exec = execution()
   exec.wake()
+  if (isStop) await db.lostAnswers.settleEnd(data.runId)
   if (startsRequests(data)) await requireOwnAddresses(exec, data.runId, new AbortController().signal)
   return result
 }

@@ -73,12 +73,8 @@ describe('causal tenancy / RBAC / grant-window family (real kernel)', () => {
       assert.equal(v.confirmed, true, JSON.stringify(v))
       assert.deepEqual(family.isCleanTwin(t), { mustReject: false, indeterminate: false })
     }
-    // Shrink-only: recall-c28b099e79 is the one live false positive; its kernel change deletes the pin.
-    assert.deepEqual(
-      [family.knownLivePins, r.knownLive.map(k => k.pin)].map(pins => pins?.map(p => p.id)),
-      [['causal-disclosure-plant-may-grant'], ['causal-disclosure-plant-may-grant']],
-    )
-    assert.deepEqual(r.staleKnownLivePins, [])
+    // Shrink-only: every former live false positive is sealed, and none hides behind a pin.
+    assert.deepEqual([family.knownLivePins, r.knownLive, r.staleKnownLivePins], [[], [], []])
     // Any pin declared again must be reproduced by a shrunk witness that is a clean twin `main` still confirms.
     for (const { pin, witness } of r.knownLive) {
       assert.equal(witness.expectedCleanTwin.guard, pin.guard)
@@ -407,14 +403,13 @@ describe('a disclosure owes the owner grant that names the actor', () => {
 })
 
 /** recall-c28b099e79: a refusal before the owner's planting write never shows that the write is no grant. */
-describe('a viewer refused before the plant and served after it is a clean twin', () => {
+describe('a viewer refused before the plant and served after it stays undecided at Tier 1', () => {
   const FLIPPED = 'causal_intervening_grant:plant_flipped_viewer_access'
   test('refused, planted, served is a clean twin; the same round served a draft first confirms', () => {
     const flipped = traceOf('cross_read', { low: 'denied' })
     const owed = family.isCleanTwin(flipped)
     assert.equal(owed.mustReject && owed.guard, FLIPPED)
-    // Live on main until the kernel change lands (LIVE_PINS).
-    assert.equal(codeOf(flipped), 'confirmed')
+    assert.equal(codeOf(flipped), FLIPPED)
     const served = traceOf('cross_read')
     assert.deepEqual(family.isCleanTwin(served), { mustReject: false, indeterminate: false })
     assert.equal(codeOf(served), 'confirmed')

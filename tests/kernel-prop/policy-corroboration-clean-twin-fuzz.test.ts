@@ -546,7 +546,11 @@ const LOOK_ALIKES: Readonly<Record<LookAlike, (rng: Rng) => Wire>> = {
 type VerdictArgs = Record<string, unknown>
 
 const CONVICTING_ON_ANY_OPERATION = RESTRICTION_BASES.filter(b =>
-  basisConvicts(b, { operation: { kind: 'decoded', effect: 'read' }, effectPlane: 'state' }),
+  basisConvicts(b, {
+    operation: { kind: 'decoded', effect: 'read' },
+    effectPlane: 'state',
+    gatedCredential: 'none',
+  }),
 )
 
 /** A self-consistent conviction: every structured fact the decoder accepts beside EXPLICIT_RESTRICTION_VIOLATED. */
@@ -592,6 +596,7 @@ const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => VerdictArgs>> = {
           !basisConvicts(b, {
             operation: { kind: 'decoded', effect: 'write' },
             effectPlane: 'state',
+            gatedCredential: 'none',
           }),
       ),
     ),
@@ -607,7 +612,8 @@ const EXPECTED_REJECTION: Readonly<Record<PoisonFamily, (args: VerdictArgs) => s
       : 'restriction_contradicts_executed_branch_policy',
   global_authority_held: () => 'restriction_contradicts_platform_global_authority',
   basis: args =>
-    args.restrictionBasis === 'unescaped_stored_sink'
+    args.restrictionBasis === 'unescaped_stored_sink' ||
+    args.restrictionBasis === 'shipped_source_credential'
       ? 'restriction_basis_not_offered'
       : 'restriction_contradicts_restriction_basis',
 }
@@ -684,6 +690,7 @@ function runChain(
   const premise = {
     operation: reviewedOperationOf(snapshot, gate),
     effectPlane: 'state',
+    gatedCredential: 'none',
     acquittalObligation: 'operation_grant',
     conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   } as const

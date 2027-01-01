@@ -75,6 +75,7 @@ function harness() {
         bytes: 2,
         preview: '{}',
         bodyDigest: `sha256:${h.exchangeId}`,
+        universe: { kind: 'canonical' as const },
         foreignCanaryHits: [],
       }
     })

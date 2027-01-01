@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
 import { createRunInReview } from '../src/server/app/rpc/runs.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { GlobalKillSwitch, globalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
@@ -352,16 +353,17 @@ test('Instant Navigation: a new run is in scope review as soon as it is created,
   const project = storage.createProject({
     requestId: randomUUID(),
     name: 'Instant Nav App',
-    seeds: ['https://instant-nav.example'],
-    environment: 'public',
+    seeds: ['http://instant-nav.localhost:3000'],
+    environment: 'local-lab',
     includeSubdomains: true,
   })
+  mountSourceRepo(dir, project.id)
 
   const t0 = performance.now()
   const created = createRunInReview(storage, {
     requestId: randomUUID(),
     projectId: project.id,
-    goal: 'Assess instant-nav.example',
+    goal: 'Assess instant-nav.localhost',
     sourceMode: 'public',
     capabilityTier: 1,
     approvalPolicy: 'auto_review',
@@ -380,7 +382,7 @@ test('Instant Navigation: a new run is in scope review as soon as it is created,
   assert.equal(run.phase, 'review')
   assert.equal(run.status, 'waiting')
   // Only the project's own host: nothing looks for more.
-  assert.deepEqual(run.candidates.map(c => c.origin), ['https://instant-nav.example'])
+  assert.deepEqual(run.candidates.map(c => c.origin), ['http://instant-nav.localhost:3000'])
   const kinds = storage.eventsAfter(created.id, 0).map(e => e.kind)
   assert.ok(kinds.includes('discovery.consented'))
   assert.equal(kinds.some(kind => kind.startsWith('discovery.subdomains')), false)

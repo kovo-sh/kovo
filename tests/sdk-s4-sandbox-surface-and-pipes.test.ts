@@ -181,6 +181,7 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
           bytes: 3,
           preview: 'nope',
           bodyDigest: 'sha256:0',
+          universe: { kind: 'canonical' as const },
           foreignCanaryHits: [],
         },
       ],
