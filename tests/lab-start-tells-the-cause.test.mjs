@@ -40,7 +40,16 @@ const HEALTHY = { db: { condition: 'service_healthy' } }
  */
 async function failedStart(
   t,
-  { services, logs, states = {}, started = {}, since = SINCE, checks = {}, secrets = [], waitedMs = null },
+  {
+    services,
+    logs,
+    states = {},
+    started = {},
+    since = SINCE,
+    checks = {},
+    secrets = [],
+    waitedMs = null,
+  },
 ) {
   const home = mkdtempSync(join(tmpdir(), 'kovo-start-cause-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
@@ -52,7 +61,9 @@ async function failedStart(
     ...states[service],
   }))
   const compose = async args => {
-    if (args.includes('ps')) return ok(rows.map(row => JSON.stringify(row)).join('\n'))
+    // Compose gives no exit code of a container that waits for its next start.
+    const listed = row => (row.State === 'restarting' ? { ...row, ExitCode: 0 } : row)
+    if (args.includes('ps')) return ok(rows.map(row => JSON.stringify(listed(row))).join('\n'))
     assert.ok(args.includes('logs'), `unexpected compose ${args.join(' ')}`)
     const at = args.indexOf('--since')
     const from = at === -1 ? 0 : Date.parse(args[at + 1])

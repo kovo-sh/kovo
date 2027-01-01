@@ -114,6 +114,8 @@ function world(f: F, s: Scenario) {
         return s.probe ? s.probe(args[5], attempt) : ok('200\n')
       }
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
+      // No service was started again by its restart policy.
+      if (cmd.includes('{{.RestartCount}}')) return ok('')
       if (args[0] === 'network' || args[0] === 'cp' || args[0] === 'exec') return ok()
       return assert.fail(`unexpected docker ${cmd}`)
     },

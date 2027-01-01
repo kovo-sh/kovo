@@ -598,9 +598,14 @@ export async function stillStarting(engine, boot, { model, added, states }) {
   const ofStart = await statesOfStart(engine, boot, states, new Set())
   const oneShots = new Set([...oneShotServices(model), ...oneShotServices(added)])
   const ended = ofStart.filter(s => !['running', 'created'].includes(s.state) && (s.state !== 'exited' || endedNow(s.service)))
+  // `compose ps` says 0 for a container that waits for its next start, whatever it ended with.
+  const codeOf = (/** @type {string} */ name) => {
+    const run = runs.runs.find(r => r.service === name)
+    return run === undefined || run.state === 'running' ? null : run.exitCode
+  }
   /** @type {EndedService[]} */
   const faults = ended.filter(s => !completedOneShot(s, oneShots))
-    .map(s => ({ service: s.service, exitCode: s.exitCode, restarts: s.state === 'restarting' }))
+    .map(s => ({ service: s.service, exitCode: codeOf(s.service), restarts: s.state === 'restarting' }))
 
   // Between two crashes a container reads as running, and as starting when it has a health check.
   const unproven = states.filter(s => s.state === 'running' && s.health !== 'healthy')
