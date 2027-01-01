@@ -92,6 +92,8 @@ export interface KovoCrossSiteDeps extends Pick<
   readonly onPageOpened: (record: CrossSitePageRecord) => void
   /** The round's latest host-minted `browserExecNonce` (every `xs.newPage` page is auto-armed with it). */
   readonly sinkNonce: () => CrossSiteNonceArming
+  /** The round's one page counter (`roundLiveEntry`), which `user.newPage()` pages enter through too. */
+  readonly liveEntry: PageIoDeps['liveEntry']
 }
 
 const misuse = (
@@ -322,7 +324,7 @@ export function kovoCrossSiteApi(
         gate: deps.gate,
         callScript: deps.callScript,
         emitCounter: deps.emitCounter,
-        liveEntry: (_persona, _custody, op) => op(),
+        liveEntry: deps.liveEntry,
       }
       const io = pageIoOf(pageDeps, round, CROSS_SITE_PAGE)
 
