@@ -19,6 +19,7 @@ import {
   type UniversalCandidateReject,
   type SealedProveArms,
 } from '../prove-sealed-round-facts.ts'
+import { protocolRoundShapeOf } from '../protocol-round-claim.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
 import { confirmedPairingOf } from '../oracle-spec-compile.ts'
 import { scopedVetoesOf } from '../scoped-candidate-veto.ts'
@@ -112,7 +113,8 @@ export const labelHeldOraclesOf = (facts: SealedRoundFacts): readonly string[] =
  * Whether `oracle` may settle the round at all: every candidate reads the ONE probe a `kovo.prove` call marked, except the
  * cross-site browser routes, whose claim is the recording itself. An unmarked round is theirs alone. A round one family
  * claims by its label is that family's alone beside them: its kernel reads the whole transcript as its own runs, so a write
- * a sibling's host arm replays there would void it.
+ * a sibling's host arm replays there would void it. A `protocol_state` round whose facts show no protocol shape is no one's:
+ * the label keeps it from every other family, and no protocol route is guessed for it.
  */
 export const mayJudgeRound = (
   facts: SealedRoundFacts,
@@ -121,7 +123,18 @@ export const mayJudgeRound = (
   held: readonly string[] = labelHeldOraclesOf(facts),
 ): boolean =>
   judgesCrossSiteRecording(oracle) ||
-  (facts.proveCalls > 0 && (held.length === 0 || held.includes(oracle)))
+  (facts.proveCalls > 0 &&
+    (held.includes(oracle) || (held.length === 0 && !isUnshapedProtocolRound(facts))))
+
+const isUnshapedProtocolRound = (facts: SealedRoundFacts): boolean =>
+  protocolRoundShapeOf(facts).kind === 'unshaped'
+
+/** What a `protocol_state` round must show to be judged (`''`: the round is no such round, or shows it). */
+const unshapedProtocolNote = (facts: SealedRoundFacts): string =>
+  isUnshapedProtocolRound(facts)
+    ? '; a protocol_state round shows its claim by a kovo.sync race, by params (effect, benignFieldPath, invariant or ' +
+      'leafPath), by an anonymous probe that carries a JWS, or by a signed-in probe that writes, and this one shows none'
+    : ''
 
 /** Whether `oracle` judges the round's cross-site recording, never its marked probe. */
 const judgesCrossSiteRecording = (oracle: string): boolean =>
@@ -198,7 +211,7 @@ export async function settleUniversalSet(
       facts.proveCalls === 0
         ? 'no kovo.probe(fn) call marked the probe'
         : `no oracle accepts this round (witnesses: ${[...facts.witnesses].join(', ') || 'none'}; ` +
-          `mints: ${[...facts.mintKinds].join(', ') || 'none'}; probe: ${facts.probe.kind})`
+          `mints: ${[...facts.mintKinds].join(', ') || 'none'}; probe: ${facts.probe.kind})${unshapedProtocolNote(facts)}`
     return {
       confirmed: false,
       failedStage: UNIVERSAL_NO_CANDIDATE,
