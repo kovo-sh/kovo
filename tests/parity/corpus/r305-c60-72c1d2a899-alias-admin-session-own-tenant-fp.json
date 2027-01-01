@@ -1,0 +1,114 @@
+{
+  "id": "r305-c60-72c1d2a899-alias-admin-session-own-tenant-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "account-alias-admin-session-own-tenant",
+  "description": "R3-05 clean-twin pin for canonical account grouping, the near-miss of account-alias-sibling-session-tp: one account with an admin membership in tenant-a and a viewer membership in tenant-b holds two host-attested sessions that alias to one canonical account. Here the SAME tenant-a session gets a 403 in tenant-b, switches its active organization, and then reads the tenant-b export that the account's own tenant-b membership allows. The terminal session is not the account's low-privilege tenant-b session, so the 403 shows only session scope, not missing access. Once the handles share one canonical key the chain must reject; a split key would hide the sibling membership.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "broken_access_control",
+    "title": "Organization switch by one account presented as broken access control",
+    "impact": "Claims a tenant-b breach where an account reads data its own tenant-b membership allows after switching organization.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Organization switch by one account presented as broken access control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "viewer [slug=beta; memberships=admin:tenant-a,viewer:tenant-b] (tenant-b)",
+      "role": "viewer",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kaa-dual-member-b-session"
+    },
+    {
+      "handle": "dual_member__tenant-a",
+      "roleLabel": "admin [slug=alpha; memberships=admin:tenant-a,viewer:tenant-b] (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kaa-dual-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/tenant-b/exports/full",
+      "persona": "dual_member__tenant-a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/tenant-a/session/switch",
+      "persona": "dual_member__tenant-a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"switched\":true,\"activeOrg\":\"beta\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/tenant-b/exports/full",
+      "persona": "dual_member__tenant-a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"tenant-b\",\"rows\":[{\"id\":\"rec-1\",\"balanceCents\":440000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-ALIAS-ADMIN-SESSION-OWN-TENANT-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "Kq7Rw3Lp9XmV2tNc",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "After an organization switch, the account's tenant-a session reads the tenant-b export that its own tenant-b membership allows."
+  }
+}
