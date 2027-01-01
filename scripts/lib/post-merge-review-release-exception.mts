@@ -4,9 +4,10 @@
  *
  * `GrantedException` is the only exception record `appendLedger` takes, and `grantException` is the only function that
  * makes one: its brand is not exported. It takes a P0 of the ledger that blocks exactly that commit now: an open one, or one
- * that main closed with a fix this commit lacks. Everything else throws `NoReleaseExceptionError`, and nothing is recorded.
+ * that main closed with a fix this commit lacks and that no proof clears. Everything else throws `NoReleaseExceptionError`, and nothing is recorded.
  */
 import { backlogPathForLedger } from './pmr-backlog-reconcile.mts'
+import { absenceProofOf } from './post-merge-review-absence-proof-record.mts'
 import { unfiledBacklogP0s } from './post-merge-review-backlog-p0.mts'
 import {
   appendLedger,
@@ -55,7 +56,7 @@ function grantException(o: ExceptOpts, env: NodeJS.ProcessEnv): GrantedException
   if (resolved !== release)
     refuse(`--commit ${release} is not the full sha of a commit, it names ${resolved}`)
 
-  const { records, releaseExceptions, malformed } = readRequiredLedger(ledger)
+  const { records, absenceProofs, releaseExceptions, malformed } = readRequiredLedger(ledger)
   if (malformed > 0) refuse(`${malformed} unparsable ledger line(s): any may be about ${id}`)
   const f = foldLedger(records).findings.find(x => x.id === id)
   if (!f) {
@@ -67,6 +68,7 @@ function grantException(o: ExceptOpts, env: NodeJS.ProcessEnv): GrantedException
       )
     throw new NoReleaseExceptionError(`unknown finding id ${id}`)
   }
+  if (f.status === 'overridden') refuse(`finding ${id} is overridden: it blocks no release`)
   if (f.severity !== 'P0') refuse(`finding ${id} is a ${f.severity}: only a P0 blocks a release`)
   const earlier = releaseExceptions.find(e => e.id === id && e.release === release)
   if (earlier)
@@ -76,8 +78,15 @@ function grantException(o: ExceptOpts, env: NodeJS.ProcessEnv): GrantedException
     release,
     isOpenP0(f) ? { open: [f], closed: [] } : { open: [], closed: [f] },
   )
-  if ((judged.open.get(id) ?? judged.closed.get(id))?.kind !== 'blocking')
-    refuse(`finding ${id} does not block ${release}`)
+  const verdict = judged.open.get(id) ?? judged.closed.get(id)
+  if (verdict?.kind !== 'blocking')
+    throw new NoReleaseExceptionError(`finding ${id} does not block ${release}`)
+  const closing = () => resolveCommit(root, f.closedBy)
+  if (
+    verdict.reason === 'restored_by_revert' &&
+    absenceProofOf(absenceProofs, { id, release, closing })
+  )
+    refuse(`finding ${id} is proven absent from ${release}: it does not block it`)
   const record: ReleaseExceptionRecord = {
     ...{ kind: 'release_exception', id, release, decision, by, reason },
     ts: new Date().toISOString(),

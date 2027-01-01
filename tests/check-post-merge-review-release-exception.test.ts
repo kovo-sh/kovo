@@ -161,6 +161,7 @@ test('what cannot be excepted is refused and nothing is written', t => {
   const f = setUp(t)
   f.file(p0('done', f.m[0], f.m[1]), closed('done', f.m[2])) // the release holds this fix
   f.file(p0('minor', f.m[0], f.m[1], { severity: 'P1' }), p0('late', f.m[3], f.m[4]))
+  f.file(p0('waived', f.m[0], f.m[1], { status: 'overridden' }))
   f.git('tag', '-a', 'v1', '-m', 'v1', f.release)
   const row = { id: 'row-1', source: 's', track: 'kernel', priority: 'p0', urgency: 'interrupt' }
   const rest = { files: ['a.ts'], summary: 's', status: 'open', createdAt: TS, updatedAt: TS }
@@ -175,6 +176,7 @@ test('what cannot be excepted is refused and nothing is written', t => {
     [{ '--except': 'done' }, 1, /does not block/],
     [{ '--except': 'minor' }, 1, /is a P1/],
     [{ '--except': 'late' }, 1, /does not block/],
+    [{ '--except': 'waived' }, 1, /is overridden/],
     [{ '--commit': f.release.slice(0, 12) }, 1, /full sha/],
     [{ '--commit': 'release/v1' }, 1, /full sha/],
     [{ '--commit': 'v1' }, 1, /full sha/],

@@ -241,6 +241,22 @@ test('--dry-run prints the record and writes nothing', t => {
   assert.equal(f.check('--commit', f.release).code, 1)
 })
 
+test('a P0 that only a revert may have brought back can have an exception until it is proven absent', t => {
+  const f = scenario(t)
+  const except = (...more: string[]) =>
+    f.check(
+      ...['--except', 'p0', '--commit', f.release, '--decision', 'DEC-7', '--by', 'the owner'],
+      ...['--reason', 'The fault needs a setup nobody ships.', ...more],
+    )
+  assert.equal(except('--dry-run').code, 0)
+  assert.equal(f.prove({ runTests: scripted() }).code, 0)
+  const before = ledgerOf(f)
+  const r = except()
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /is proven absent/)
+  assert.equal(ledgerOf(f), before)
+})
+
 test('a malformed record blocks', t => {
   const f = scenario(t)
   const before = ledgerOf(f)
