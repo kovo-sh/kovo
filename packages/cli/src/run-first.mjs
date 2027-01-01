@@ -5,13 +5,12 @@ import { BUDGET_PRESETS } from './scan-target.mjs'
 import { kovoCommand } from './user-command.mjs'
 
 /**
- * Whether `kovo scan` has to ask. Not in a build, not for a person who types it (no `--json`), and not for a live app: the question
- * about that one names its own budget (`confirmationQuestion`).
+ * Whether `kovo scan` has to ask. Not in a build, and not for a person who types it (no `--json`).
  * @param {{ env: Record<string, string | undefined> }} ctx @param {Record<string, unknown>} flags
- * @param {{ isLive: boolean, project: any }} scan `project`: its `projectData`, null when Kovo has no project for the app yet
+ * @param {any} project `projectData` of the app
  */
-export function asksForBudget(ctx, flags, { isLive, project }) {
-  if (!flags.json || ctx.env.CI || isLive) return false
+export function asksForBudget(ctx, flags, project) {
+  if (!flags.json || ctx.env.CI) return false
   if (flags.budget !== undefined || flags['budget-usd'] !== undefined) return false
   return (project?.runs ?? []).length === 0
 }

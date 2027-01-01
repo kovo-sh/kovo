@@ -384,7 +384,7 @@ async function scan(
   t.after(() => model.close())
   const { env, personas } = await writeOperatorFiles(lab, out, model.baseUrlFor('default'))
   const args = [
-    ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
+    ...['scan', '--origin', lab.origin, '--repo', lab.repo],
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '60'],
     ...['--worker-concurrency', '1', '--max-rps', '20'],
   ]

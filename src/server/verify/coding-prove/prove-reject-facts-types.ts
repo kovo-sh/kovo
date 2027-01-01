@@ -12,6 +12,7 @@ export type {
   RolePremisePeerPivot,
   SlotOrigin,
   TenancyTopologyGapFacts,
+  Tier1Unreachable,
   TopologyPivot,
   UnbornAddressGapFacts,
   UnlistedHopRejectFacts,

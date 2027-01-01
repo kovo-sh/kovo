@@ -32,6 +32,7 @@ import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { admitTestRepos, makeTestRepo } from './helpers/repo-admission.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -227,6 +228,8 @@ process.exitCode = 1
     const { origin, port } = await hostProcess(t)
     const shim = dockerShim(t, webAt(port))
     const dir = scratchDir()
+    const admission = { HOME: join(dir, 'home'), KOVO_STATE_DIR: join(dir, 'state') }
+    admitTestRepos(admission)
     const r = await runNode(
       t,
       [
@@ -235,12 +238,13 @@ process.exitCode = 1
           '--enable-experimental-regexp-engine-on-excessive-backtracks',
         ],
         ...['--regexp-backtracks-before-fallback=10000', join(ROOT, 'scripts/cli.ts')],
-        ...['scan', '--local-lab', '--origin', origin, '--output-dir', join(dir, 'out')],
+        ...['scan', '--origin', origin, '--repo', makeTestRepo(t)],
+        ...['--output-dir', join(dir, 'out')],
       ],
       {
         ...shim.env,
         ...{ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_DATA_DIR: await operatorDataDir() },
-        ...{ KOVO_STATE_DIR: join(dir, 'state'), [LAB_HOST_PROCESS_ORIGIN_ENV]: origin },
+        ...{ ...admission, [LAB_HOST_PROCESS_ORIGIN_ENV]: origin },
       },
     )
     assert.equal(r.code, 1, r.stderr)

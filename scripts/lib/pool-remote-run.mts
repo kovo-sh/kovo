@@ -17,6 +17,7 @@ import { constants as osConstants } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
 import { MAC_PROCS_JS } from './host-counters.mts'
 import { nodeCompileCacheShellLines } from './node-compile-cache.mts'
+import { GATE_JOB_KINDS } from './pool-headroom-limits.mts'
 import { shellQuote } from './shell-quote.mts'
 
 export { shellQuote } from './shell-quote.mts'
@@ -504,12 +505,61 @@ export const REMOTE_WORKTREE_DEPS_LINES: readonly string[] = Object.freeze([
 ])
 
 /**
+ * Who limits the memory of a remote command. `worker-scope`: this script starts it in a scope with the limit of a
+ * coding job (worker-memcap.mjs `hand-scope-argv`). `own-slice`: a gate, which places itself in `kovo-gates.slice`.
+ */
+export type CommandMemory = 'worker-scope' | 'own-slice'
+
+/**
+ * A gate is told by its job kind, never by the text of its command. `bash scripts/worker-gate.sh` under another kind
+ * needs no exception: its own `systemd-run --scope` moves the gate out of this scope into `kovo-gates.slice`.
+ */
+export function commandMemory(jobKind: string | null | undefined): CommandMemory {
+  return jobKind && GATE_JOB_KINDS.includes(jobKind) ? 'own-slice' : 'worker-scope'
+}
+
+const MEM_CLI = 'scripts/lib/worker-memcap.mjs'
+
+/**
+ * Sets `mem_argv` (one word per line) to what goes in front of the command, or leaves it empty and says why on stderr.
+ * The job's checkout can be older than the CLI mode or another repo; the node's own guardian checkout is asked next.
+ */
+const MEMORY_SCOPE_LINES: readonly string[] = [
+  `mem_argv=; mem_unit=; mem_why='no ${MEM_CLI} with hand-scope-argv on this node'`,
+  'for mem_dir in "$WT" "${KOVO_POOL_GUARDIAN_ROOT:-$REMOTE_REPO}"; do',
+  `  grep -qs hand-scope-argv "$mem_dir/${MEM_CLI}" || continue`,
+  `  if mem_out=$(cd "$mem_dir" && node ${MEM_CLI} hand-scope-argv </dev/null) && [ -n "$mem_out" ]; then`,
+  '    mem_argv=$mem_out',
+  `    mem_unit=$(printf '%s\\n' "$mem_argv" | sed -n 's/^--unit=//p')`,
+  '  else mem_why=${mem_out:-worker-memcap failed}; fi',
+  '  break',
+  'done',
+  'if [ -z "$mem_argv" ]; then echo "remote command: running without a memory limit ($mem_why)" >&2; fi',
+]
+
+/** After the command: one stderr line when the limit ended it. `cmd_rc` stays the command's own. */
+const MEMORY_SCOPE_EXIT_LINES: readonly string[] = [
+  'if [ -n "$mem_unit" ] && [ "$cmd_rc" -ne 0 ]; then',
+  `  (cd "$mem_dir" && node ${MEM_CLI} hand-scope-exit "$mem_unit" "$cmd_rc" </dev/null >&2)`,
+  'fi',
+]
+
+/**
  * Run `cmd` in $WT as its own session / process group (BH7-08), record the group leader with `cmdPidLine` (the
  * rescue kit's CMD_PID file line) for the SIGTERM rescue, and turn INT / TERM / HUP into a whole-group kill
  * (TERM, 3s, KILL) that exits 128+signal through the EXIT trap. Leaves `cmd_rc` set and `set +e` active.
  * Every remote command inherits the persistent on-disk `NODE_COMPILE_CACHE` (see node-compile-cache.mts).
+ * `setsid`, `env` and `systemd-run --scope` each exec the next one, so CMD_PID stays the pid and group of the command.
  */
-export function remoteProcessGroupRunLines(cmd: string, cmdPidLine: string): string[] {
+export function remoteProcessGroupRunLines(
+  cmd: string,
+  cmdPidLine: string,
+  memory: CommandMemory,
+): string[] {
+  const scoped = memory === 'worker-scope'
+  // Unquoted on purpose: one word per line of $mem_argv, and no word at all when it is empty.
+  const enter = scoped ? `cd "$WT" && set -f && IFS='\n' && exec` : 'cd "$WT" && exec'
+  const prefix = scoped ? '$mem_argv ' : ''
   return [
     ...nodeCompileCacheShellLines(),
     'CMD_PID=""',
@@ -528,17 +578,19 @@ export function remoteProcessGroupRunLines(cmd: string, cmdPidLine: string): str
     "trap 'on_signal 143' TERM",
     "trap 'on_signal 129' HUP",
     'set +e',
+    ...(scoped ? MEMORY_SCOPE_LINES : []),
     'if command -v setsid >/dev/null 2>&1; then',
     // The parent owns any checkout lease. A surviving detached descendant must never retain its fd.
-    `  (cd "$WT" && exec setsid bash -c ${shellQuote(cmd)} 9>&-) &`,
+    `  (${enter} setsid ${prefix}bash -c ${shellQuote(cmd)} 9>&-) &`,
     'else',
-    `  (cd "$WT" && exec bash -c ${shellQuote(cmd)} 9>&-) &`,
+    `  (${enter} ${prefix}bash -c ${shellQuote(cmd)} 9>&-) &`,
     'fi',
     'CMD_PID=$!',
     cmdPidLine,
     'wait "$CMD_PID"',
     'cmd_rc=$?',
     'CMD_PID=""',
+    ...(scoped ? MEMORY_SCOPE_EXIT_LINES : []),
   ]
 }
 

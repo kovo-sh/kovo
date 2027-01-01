@@ -151,9 +151,8 @@ export function newSessionJar(
     ResolvedJarKey,
     'jarKey' | 'assignmentKey' | 'runId' | 'assignmentId' | 'role' | 'runScoped'
   >,
-  fields: Pick<SessionJar, 'session' | 'scopeRevision' | 'roundBaseKey'> & {
+  fields: Pick<SessionJar, 'session' | 'scopeRevision' | 'roundBaseKey' | 'vaultRefreshedAt'> & {
     readonly persona: string | undefined
-    readonly vaultRefreshedAt: number | undefined
   },
 ): SessionJar {
   return {
@@ -175,7 +174,7 @@ export function newSessionJar(
     browserEchoedCsrfValues: new Map(),
     secretSlots: new Map(),
     lifecycle: { kind: 'live' },
-    ...(fields.vaultRefreshedAt !== undefined ? { vaultRefreshedAt: fields.vaultRefreshedAt } : {}),
+    vaultRefreshedAt: fields.vaultRefreshedAt,
     lastUsedAt: Date.now(),
   }
 }
@@ -209,8 +208,7 @@ export function mergeDetachedJar(
     from.secretSlots.delete(slot)
   }
   // A refresh the detached jar saw replaced the session of `into` too: its older tokens no longer pair.
-  const refreshedAt = Math.max(into.vaultRefreshedAt ?? 0, from.vaultRefreshedAt ?? 0)
-  if (refreshedAt > 0) into.vaultRefreshedAt = refreshedAt
+  into.vaultRefreshedAt = Math.max(into.vaultRefreshedAt, from.vaultRefreshedAt)
   for (const [key] of from.cookies) moveSlot(`cookie:${key}`)
   const moved = [...from.cookies].map(([key, entry]) => ({ kind: 'set' as const, key, entry }))
   writeJarCookies(registry, into, moved, 'bump')
@@ -218,7 +216,7 @@ export function mergeDetachedJar(
   for (const key of dropped) release(into, `cookie:${key}`, retired)
   const deletes = dropped.map(key => ({ kind: 'delete' as const, key }))
   writeJarCookies(registry, into, deletes, 'bump')
-  for (const [key, slot] of from.cleared) into.cleared.set(key, slot)
+  for (const [key, cleared] of from.cleared) into.cleared.set(key, cleared)
   from.cleared.clear() // another exchange may still hold `from`: its own settle must not replay these clears
   for (const [key, token] of from.csrfTokens) {
     moveSlot(`csrf:${key}`)

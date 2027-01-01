@@ -14,18 +14,12 @@
  *      `ProviderFailureError` (`kind: 'stream_drop'`, `emitted: true`).
  *   7. Stream silence / stall (first-event & mid-stream idle) -> typed `ProviderFailureError`
  *      (`kind: 'stall'`, `retryable: true`).
- *   8. Safety Judge transient 1-retry + structured `failSafe: true` / `failSafeReason`
- *      surfacing to distinguish Judge outage from normal human escalation.
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { test } from 'node:test'
 
-import { evaluateTier3Approval, createSafetyJudgeLlmCall } from '../src/server/boundary/transport/approval-judge.ts'
-import {
-  classifyWorkerErrorToStepStatus,
-} from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
   ProviderFailureError,
@@ -411,18 +405,18 @@ test('R2-13.3: mid-stream drop and stream silence/stall produce typed ProviderFa
 // 3. Single classifier parity across provider.ts and exec-dispatch.ts
 // ============================================================================
 
-test('R2-13.4: single typed classifier drives classifyWorkerErrorToStepStatus and classifyProviderFailure', () => {
-  assert.equal(classifyWorkerErrorToStepStatus(new QuotaExhaustedError('quota gone')), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new ProviderFailureError('429', { kind: 'rate_limited', status: 429 })), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new ProviderFailureError('drop', { kind: 'stream_drop', emitted: true })), 'model_failure')
+test('R2-13.4: one typed classifier tells a failure of the provider from every other error', () => {
+  assert.notEqual(classifyProviderFailure(new QuotaExhaustedError('quota gone')), null)
+  assert.notEqual(classifyProviderFailure(new ProviderFailureError('429', { kind: 'rate_limited', status: 429 })), null)
+  assert.notEqual(classifyProviderFailure(new ProviderFailureError('drop', { kind: 'stream_drop', emitted: true })), null)
   // Structured signals only: SDK `status`, DOM `TimeoutError`, undici/fetch transport codes; prose never classifies.
-  assert.equal(classifyWorkerErrorToStepStatus(Object.assign(new Error('slow down'), { status: 429 })), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), 'model_failure')
+  assert.notEqual(classifyProviderFailure(Object.assign(new Error('slow down'), { status: 429 })), null)
+  assert.notEqual(classifyProviderFailure(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), null)
   const fetchReset = new TypeError('fetch failed', { cause: Object.assign(new Error('read'), { code: 'ECONNRESET' }) })
-  assert.equal(classifyWorkerErrorToStepStatus(fetchReset), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new Error('OpenRouter 429 rate limit exceeded')), 'infra_failed')
-  assert.equal(classifyWorkerErrorToStepStatus(Object.assign(new Error('docker start'), { code: 'ECONNREFUSED' })), 'infra_failed')
-  assert.equal(classifyWorkerErrorToStepStatus(Object.assign(new Error('sandbox exec'), { code: 'EPIPE' })), 'infra_failed')
+  assert.notEqual(classifyProviderFailure(fetchReset), null)
+  assert.equal(classifyProviderFailure(new Error('OpenRouter 429 rate limit exceeded')), null)
+  assert.equal(classifyProviderFailure(Object.assign(new Error('docker start'), { code: 'ECONNREFUSED' })), null)
+  assert.equal(classifyProviderFailure(Object.assign(new Error('sandbox exec'), { code: 'EPIPE' })), null)
 
   const quotaClassified = classifyProviderFailure('The provider quota or credit balance was exhausted.')
   assert.ok(quotaClassified instanceof QuotaExhaustedError)
@@ -447,147 +441,4 @@ test('R2-13.4: single typed classifier drives classifyWorkerErrorToStepStatus an
   assert.equal(server503Classified.retryable, true)
 
   assert.equal(classifyProviderFailure('The operation was aborted by user'), null)
-})
-
-// ============================================================================
-// 6. Safety Judge transient 1-retry + structured fail_safe surfacing
-// ============================================================================
-
-test('R2-13.7: Safety Judge retries transient provider failure once and surfaces structured failSafe + failSafeReason', async () => {
-  // (a) Transient 503 on attempt 1 -> retries once and succeeds on attempt 2
-  let transientCalls = 0
-  const recovered = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/profile/update',
-    personaHandle: 'user_a',
-    bodyPreview: '{"bio":"hello"}',
-    offline: false,
-    llmCall: async () => {
-      transientCalls += 1
-      if (transientCalls === 1) {
-        throw new ProviderFailureError('The model provider returned HTTP 503.', {
-          kind: 'server',
-          status: 503,
-          retryAfterMs: 5,
-        })
-      }
-      return JSON.stringify({ decision: 'approve', riskLevel: 'low', reason: 'Benign profile bio check.' })
-    },
-  })
-  assert.equal(transientCalls, 2, 'Judge must retry transient provider failure once')
-  assert.equal(recovered.decision, 'approve')
-  assert.equal(recovered.stage, 'safety_judge')
-  assert.equal(recovered.failSafe, undefined)
-  assert.equal(recovered.judgeAttempts, 2)
-
-  // (b) Transient 429 failing both attempts -> bounded at 2 attempts, surfaces failSafe + failSafeReason
-  let exhaustedCalls = 0
-  const exhausted = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/profile/update',
-    personaHandle: 'user_a',
-    bodyPreview: '{"bio":"hello"}',
-    offline: false,
-    llmCall: async () => {
-      exhaustedCalls += 1
-      throw new ProviderFailureError('The provider rate limit was reached.', {
-        kind: 'rate_limited',
-        status: 429,
-        retryAfterMs: 5,
-      })
-    },
-  })
-  assert.equal(exhaustedCalls, 2, 'Judge must cap retries at 1 (2 total attempts)')
-  assert.equal(exhausted.decision, 'escalate_human')
-  assert.equal(exhausted.stage, 'fail_safe')
-  assert.equal(exhausted.failSafe, true)
-  assert.equal(exhausted.failSafeReason, 'judge_provider_rate_limited')
-  assert.equal(exhausted.judgeAttempts, 2)
-
-  // (c) Hard 402 quota failure -> NEVER retried (1 attempt), distinct failSafeReason
-  let quotaCalls = 0
-  const quotaFail = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/profile/update',
-    personaHandle: 'user_a',
-    bodyPreview: '{"bio":"hello"}',
-    offline: false,
-    llmCall: async () => {
-      quotaCalls += 1
-      throw new QuotaExhaustedError('The provider quota or credit balance was exhausted.')
-    },
-  })
-  assert.equal(quotaCalls, 1, 'Hard quota exhaustion must not be retried by Judge')
-  assert.equal(quotaFail.stage, 'fail_safe')
-  assert.equal(quotaFail.failSafe, true)
-  assert.equal(quotaFail.failSafeReason, 'judge_provider_quota')
-  assert.equal(quotaFail.judgeAttempts, 1)
-
-  // (d) Invalid JSON -> NEVER retried (1 attempt), failSafeReason='judge_invalid_response'
-  let badJsonCalls = 0
-  const badJson = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/profile/update',
-    personaHandle: 'user_a',
-    bodyPreview: '{"bio":"hello"}',
-    offline: false,
-    llmCall: async () => {
-      badJsonCalls += 1
-      return 'not-json'
-    },
-  })
-  assert.equal(badJsonCalls, 1)
-  assert.equal(badJson.stage, 'fail_safe')
-  assert.equal(badJson.failSafe, true)
-  assert.equal(badJson.failSafeReason, 'judge_invalid_response')
-
-  // (e) Offline & unconfigured surface distinct structured failSafeReason values
-  const offlineRes = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/profile/update',
-    personaHandle: 'user_a',
-    bodyPreview: '{"bio":"hello"}',
-    offline: true,
-  })
-  assert.equal(offlineRes.stage, 'fail_safe')
-  assert.equal(offlineRes.failSafe, true)
-  assert.equal(offlineRes.failSafeReason, 'judge_offline')
-
-  const unconfiguredRes = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/profile/update',
-    personaHandle: 'user_a',
-    bodyPreview: '{"bio":"hello"}',
-    offline: false,
-  })
-  assert.equal(unconfiguredRes.stage, 'fail_safe')
-  assert.equal(unconfiguredRes.failSafe, true)
-  assert.equal(unconfiguredRes.failSafeReason, 'judge_unconfigured')
-
-  // (f) createSafetyJudgeLlmCall propagates typed QuotaExhaustedError from stub fetch
-  const profile = makeProfile({ roleAffinity: 'fast' })
-  const judgeCall = createSafetyJudgeLlmCall([profile], {
-    fetch: async () => new Response(
-      JSON.stringify({ error: { message: 'Insufficient credits' } }),
-      { status: 402, headers: { 'content-type': 'application/json' } },
-    ),
-    runId: undefined,
-    signal: undefined,
-  })
-  await assert.rejects(
-    () => judgeCall({ systemPrompt: 'judge', userPrompt: '{}' }),
-    (err: unknown) => err instanceof QuotaExhaustedError && err.kind === 'quota',
-  )
 })

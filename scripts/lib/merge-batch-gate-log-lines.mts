@@ -18,7 +18,7 @@ export function formatGateStartLine(
 }
 
 /** `[sharded-gate] HOST_TIMEOUT_CLEARED shard=<spec> from=<node> to=<node> files=<f,...>`: written above the gate log's
- *  first shard section, once per shard whose timeouts all passed on another node. */
+ *  first shard section for each shard whose timeouts all passed elsewhere, one line per run that passed some of them. */
 export function formatHostTimeoutCleared(c: {
   readonly spec: string
   readonly from: string

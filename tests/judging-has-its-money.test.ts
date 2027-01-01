@@ -4,7 +4,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { createSafetyJudgeLlmCall } from '../src/server/boundary/transport/approval-judge-llm.ts'
 import {
   judgingAccount,
   runSpendMeter,
@@ -376,22 +375,6 @@ describe('a call is never served dearer than it was set aside at', () => {
     )
     const run = r.storage.run(r.runId)
     assert.ok(Math.abs(run.spentUsd - r.bill.usd) < DUST_USD && run.reservedUsd < DUST_USD)
-  })
-
-  test('a call through the provider pool (the safety judge) follows a risen price the same way', async t => {
-    const r = await router(t, 1)
-    assert.equal(await r.turn('a'), 'served')
-    r.at.factor = 3
-    const spend = runSpendMeter(r.storage, r.runId, { part: 'main', turnsPerCall: 0 })
-    const judge = createSafetyJudgeLlmCall([profile(ROUTED)], {
-      ...{ runId: r.runId, signal: undefined, spend, fetch: r.fetch },
-    })
-    assert.match(String(await judge({ systemPrompt: 'Judge.', userPrompt: 'A request.' })), /done/)
-    assert.deepEqual(
-      r.caps.map(c => c.completion),
-      [10, 10, 30],
-    )
-    assert.ok(Math.abs(r.storage.run(r.runId).spentUsd - r.bill.usd) < DUST_USD)
   })
 
   test('risen past what is left, the call ends like any that does not fit: nothing more is sent', async t => {

@@ -14,6 +14,7 @@ import {
   normalizeOriginForCoverage,
 } from '../../../coverage-category.ts'
 import { type NamedSecret, redactExportText, type RedactionPolicy } from '../../../redact.ts'
+import { projectRedactedPath } from '../../../core/redact/redact-path-projection.ts'
 import { routePatternForPath } from '../../../core/scope/policy.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../../protocol/operation-key.ts'
 import { erasedRoute, kernelRoute, matchesTemplate } from '../../../core/url/route-shape.ts'
@@ -148,6 +149,8 @@ export function buildCoverageGapReport(
   storage.flushNow()
   const run = storage.run(runId)
   const policy: RedactionPolicy = { zdr: options.zdr ?? false, secrets: options.secrets ?? [] }
+  /** Exchange paths, endpoint templates and coverage routes join on this one spelling, and every label shows it. */
+  const keyOf = (path: string): string => projectRedactedPath(path, policy.secrets)
   const approved = options.approvedOrigins
 
   const inScope = (origin: string | null | undefined): boolean => {
@@ -216,8 +219,8 @@ export function buildCoverageGapReport(
       ? detail.classes.map(c => String(c).trim()).filter(Boolean)
       : [detailText(detail, 'vulnClass') ?? detailText(detail, 'class') ?? detailText(detail, 'category') ?? 'general']
     const routes = Array.isArray(detail.routes) && detail.routes.length > 0
-      ? detail.routes.map(r => normalizeMethodAndRoute(detail.method, r))
-      : [normalizeMethodAndRoute(detail.method, detail.route)]
+      ? detail.routes.map(r => normalizeMethodAndRoute(detail.method, r, keyOf))
+      : [normalizeMethodAndRoute(detail.method, detail.route, keyOf)]
     const skippedCount = typeof detail.skippedCount === 'number' && detail.skippedCount > 0 ? Math.floor(detail.skippedCount) : 1
     const required = typeof detail.required === 'string' ? detail.required : ''
     const observed = typeof detail.observed === 'string' ? detail.observed : ''
@@ -271,10 +274,11 @@ export function buildCoverageGapReport(
   for (const ex of runExchanges) {
     const normOrigin = normalizeOriginForCoverage(ex.origin)
     const method = ex.method.toUpperCase()
-    const transport = routePatternForPath(ex.pathAndQuery)
+    const path = keyOf(ex.pathAndQuery)
+    const transport = routePatternForPath(path)
     exchangeOriginById.set(ex.id, normOrigin)
     testedMethodRouteKeys.add(`${normOrigin}\0${method}\0${transport}`)
-    addPath(testedKernelPaths, `${normOrigin}\0${method}`, ex.pathAndQuery, '')
+    addPath(testedKernelPaths, `${normOrigin}\0${method}`, path, '')
     if (!multiplexedMethodKeys.has(`${normOrigin}\0${method}`)) continue
     const op = exchangeOperationId(storage, run.id, ex)
     if (op.kind === 'request_body_unreadable') {
@@ -283,7 +287,7 @@ export function buildCoverageGapReport(
     }
     if (op.opId === '') continue
     testedMethodRouteKeys.add(`${normOrigin}\0${method}\0${withOperationSuffix(transport, op.opId)}`)
-    addPath(testedKernelPaths, `${normOrigin}\0${method}`, ex.pathAndQuery, op.opId)
+    addPath(testedKernelPaths, `${normOrigin}\0${method}`, path, op.opId)
   }
   let templateJoinMatched = 0
   const joinsTemplate = (index: Map<string, Set<string>>, key: string, template: string): boolean => {
@@ -306,7 +310,7 @@ export function buildCoverageGapReport(
         && meta.exchangeIds.some(id => exchangeOriginById.get(id) === normOrigin))
     if (!hasVerifiedEvidence) continue
     for (const r of meta.routes) {
-      const norm = normalizeMethodAndRoute(undefined, r)
+      const norm = normalizeMethodAndRoute(undefined, r, keyOf)
       verifiedRouteClassKeys.add(`${normOrigin}\0${norm.method}\0${norm.normalizedPath}\0${cov.category}`)
       if (norm.method === 'ANY') {
         verifiedRouteClassKeys.add(`${normOrigin}\0ANY\0${norm.normalizedPath}\0${cov.category}`)
@@ -321,12 +325,13 @@ export function buildCoverageGapReport(
   for (const ep of runEndpoints) {
     const method = ep.method.toUpperCase()
     const normOrigin = normalizeOriginForCoverage(ep.origin)
-    const normalized = operationRoutePattern(ep.pathTemplate)
+    const pathTemplate = keyOf(ep.pathTemplate)
+    const normalized = operationRoutePattern(pathTemplate)
     // Gap identity is placeholder-spelling-free (`/orgs/{orgId}` and `/orgs/:orgId` are one route) and keeps the
     // protocol opId, so distinct multiplexed operations on one transport stay distinct gaps.
     const split = splitOperationSuffix(normalized)
     const uncoveredKey = `${normOrigin}\0${method}\0${withOperationSuffix(erasedRoute(split.path), split.opId)}`
-    const routeLabel = `${method} ${ep.pathTemplate}`
+    const routeLabel = `${method} ${pathTemplate}`
     const sinkClasses = Array.isArray(ep.sinkKinds)
       ? [...new Set(ep.sinkKinds.map(c => c.trim()).filter(Boolean))]
       : []
@@ -353,7 +358,7 @@ export function buildCoverageGapReport(
         if (
           mappedOwasp
           && [method, 'ANY'].some(m =>
-            joinsTemplate(verifiedRouteClassPaths, `${normOrigin}\0${m}\0${mappedOwasp}`, ep.pathTemplate))
+            joinsTemplate(verifiedRouteClassPaths, `${normOrigin}\0${m}\0${mappedOwasp}`, pathTemplate))
         ) {
           templateJoinMatched += 1
           continue
@@ -381,7 +386,7 @@ export function buildCoverageGapReport(
 
     const methodRouteKey = `${normOrigin}\0${method}\0${normalized}`
     if (testedMethodRouteKeys.has(methodRouteKey) || seenUncovered.has(uncoveredKey)) continue
-    if (joinsTemplate(testedKernelPaths, `${normOrigin}\0${method}`, ep.pathTemplate)) {
+    if (joinsTemplate(testedKernelPaths, `${normOrigin}\0${method}`, pathTemplate)) {
       templateJoinMatched += 1
       continue
     }

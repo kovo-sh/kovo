@@ -52,7 +52,7 @@ function jarOf(session: string, key: string, token: StoredCsrfToken): SessionJar
     },
     ...{ csrfWorkers: null, csrfWorker: null, roundBaseKey: null },
     ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map(), lineage: { value: 0 } },
-    ...{ lifecycle: { kind: 'live' }, lastUsedAt: Date.now() },
+    ...{ lifecycle: { kind: 'live' }, vaultRefreshedAt: 0, lastUsedAt: Date.now() },
   }
   jar.csrfTokens.set(key, token)
   return jar

@@ -9,7 +9,7 @@ import { projectRunFindings, runFindingsScopeContext } from '../../../findings-v
 import { fmtDate, fmtN, host, plural, readRunUrlParam, syncRunUrlParam } from '../format.ts'
 import { CovGlyph, CovSwatch, SevGlyph, StatusGlyph, TierBars } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
-import { CATS, COV_L, normFStatus, PHASE_LABEL, prettyCat, RISKL, SEV_LABEL, SEV_ORDER, stepLabel, stLabel } from '../meta.ts'
+import { approvalLabel, CATS, COV_L, normFStatus, PHASE_LABEL, prettyCat, RISKL, SEV_LABEL, SEV_ORDER, stLabel } from '../meta.ts'
 import type { CoverageStatus } from '../meta.ts'
 import { isThreatRanking } from '../model.ts'
 import type { Coverage, SurfaceOrigin } from '../model.ts'
@@ -262,7 +262,7 @@ function HostInspector({ sel }: InspectorProps) {
       </Section>}
       {aps.length > 0 && <Section title="Approvals" right={aps.filter(a => a.status === 'pending').length ? aps.filter(a => a.status === 'pending').length + ' pending' : aps.length}>
         {aps.slice(0, 6).map(a => <LinkRow key={a.id}
-          glyph={<StatusGlyph status={a.status === 'pending' ? 'waiting_approval' : a.status} />} right={stepLabel(a.status, 'approval')}
+          glyph={<StatusGlyph status={a.status === 'pending' ? 'waiting_approval' : a.status} />} right={approvalLabel(a.status)}
           trailing="queue" onClick={() => links.queueItem('ap:' + a.id)}><span className="font-mono text-[12px]">{a.method} {a.pathAndQuery}</span></LinkRow>)}
       </Section>}
       {notes.length > 0 && <Section title="Controls and proof gaps" right={notes.length}>

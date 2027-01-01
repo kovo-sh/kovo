@@ -1,15 +1,8 @@
 /**
- * Per-origin, per-route and aggregate rate-bucket health records of the request broker. Split out of
+ * Per-origin and per-route health records of the request broker. Split out of
  * `broker-types.ts` (behavior-preserving), which re-exports every public symbol here.
  */
 import type { DeclaredQuotaPolicy } from './rate-limit-headers.ts'
-
-export type AggregateRateBucket = {
-  tokens: number
-  lastRefill: number
-  lastUsed: number
-  inFlight: number
-}
 
 export type OriginHealth = {
   /** The origin answered an application response at least once (`markOriginAnswered`); never reset by a later outage. */

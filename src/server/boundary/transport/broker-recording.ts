@@ -25,7 +25,6 @@ import {
 import type { NamedSecret } from '../../redact.ts'
 import { getPrincipalCustodyStore } from '../custody/principal.ts'
 import { resolveRunSafetyBudgets } from '../../run-safety-budgets.ts'
-import type { AggregateBucketKind, TargetClass } from '../../target-load-policy.ts'
 import {
   type AdmissionDecision,
   defaultRequestAdmissionEngine,
@@ -53,7 +52,6 @@ import { PersonaAuthCustody, type RunPersonaCustodyBinding } from './persona-aut
 import { noteSiblingCloneCollision } from './broker-fork-session.ts'
 import { PersonaSessionOwners } from './persona-session-owners.ts'
 import {
-  type AggregateRateBucket,
   type BrokerAuditMeta,
   type BrokerHttpRequest,
   type BrokerLoadEvent,
@@ -92,9 +90,6 @@ export abstract class BrokerRecordingBase {
   abstract purgeSessionJars(
     ...args: Parameters<RequestBroker['purgeSessionJars']>
   ): ReturnType<RequestBroker['purgeSessionJars']>
-  protected abstract disposeAggregateBuckets(
-    ...args: Parameters<RequestBroker['disposeAggregateBuckets']>
-  ): ReturnType<RequestBroker['disposeAggregateBuckets']>
   protected abstract resolveScopeRunKey(
     ...args: Parameters<RequestBroker['resolveScopeRunKey']>
   ): ReturnType<RequestBroker['resolveScopeRunKey']>
@@ -102,18 +97,6 @@ export abstract class BrokerRecordingBase {
   protected readonly options: BrokerOptions
   readonly runtime: HostRuntime
   protected readonly origins = new Map<string, OriginHealth>()
-  protected readonly aggregateBuckets: Record<
-    AggregateBucketKind,
-    Map<string, AggregateRateBucket>
-  > = {
-    apex: new Map(),
-    ip: new Map(),
-  }
-  protected readonly activeAggregateKeysByRun = new Map<
-    string,
-    Map<AggregateBucketKind, Set<string>>
-  >()
-  protected readonly lastAggregateWaitEventAt = new Map<string, number>()
   protected readonly routeCircuits = new Map<string, RouteHealth>()
   protected readonly sessionJars = new Map<string, SessionJar>()
   /** The persona-scope mismatches each run has reported (cleared on `disposeRun`). */
@@ -449,7 +432,6 @@ export abstract class BrokerRecordingBase {
     this.credentialPlaces.disposeRun(key)
     this.wireAuthCustody.disposeRun(key)
     this.wireEventLogs.disposeRun(key, this.options.storage)
-    this.disposeAggregateBuckets(key, this.now())
   }
 
   /** Run custody exclusion digests (`broker-retired-credentials.ts`): registered, principal, generations, retired. */
@@ -492,12 +474,6 @@ export abstract class BrokerRecordingBase {
       this.origins.set(origin, state)
     }
     return state
-  }
-
-  protected resolveTargetClassOverride(
-    grant?: Pick<Grant, 'targetClassOverride'>,
-  ): TargetClass | undefined {
-    return grant?.targetClassOverride ?? this.options.targetClassOverride
   }
 
   protected emitLoadEvent(

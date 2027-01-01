@@ -1,6 +1,7 @@
 // Reading-view building blocks shared by the Queue inspector and the Finding
 // inspector (owned by Agent Q): exchange rows with the checked header,
 // coordinator context, cross-link blocks, and the per-kind reading views.
+import { STEP_STATUS } from '../../../step-status.ts'
 import { lazy, Suspense, useState } from 'react'
 import type { ReactNode } from 'react'
 
@@ -208,7 +209,8 @@ export function CoordinatorContext({ origins, findings = [], category, excludeCo
   const items: CtxItem[] = []
   d.chainSteps.filter(s => s.sourceOrigins.some(o => set.has(o)))
     .sort((a, b) => Number(b.status === 'complete') - Number(a.status === 'complete') || a.seq - b.seq).slice(0, 2)
-    .forEach(s => items.push({ icon: 'workflow', title: <>Step {s.seq} · {cap(s.status)}</>, body: <><b className="font-medium text-fg">{s.title}</b> {s.hypothesis}</>, worker: s.assignedWorkerId }))
+    .forEach(s => items.push({ icon: 'workflow', title: <>Follow-up {s.seq} · {STEP_STATUS[s.status]}</>,
+      body: <><b className="font-medium text-fg">{s.title}</b> {s.hypothesis}</> }))
   const fids = findings.flatMap(f => f.chainFactIds ?? [])
   fids.map(id => model.factById.get(id)).filter(Boolean).slice(0, 2)
     .forEach(f => items.push({ icon: 'fact', title: <>Fact · {f!.kind}</>, body: f!.summary, worker: f!.assignmentId }))

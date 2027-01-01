@@ -19,6 +19,7 @@ import {
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
 import { EVENTS_KIND_INDEX_MIGRATION } from './store-facade-migrations-events-kind-index.ts'
 import { PATCH_TRIAL_JOB_MIGRATION } from './store-facade-migrations-patch-trial.ts'
+import { STEPS_AND_PATCHES_MIGRATION } from './store-facade-migrations-steps-and-patches.ts'
 import { EXCHANGE_RESPONSE_EXTENT_MIGRATION } from './store-facade-migrations-exchange-extent.ts'
 import { FINDING_FINGERPRINT_WORDS_MIGRATION } from './store-facade-migrations-fingerprints.ts'
 import { MODEL_PROVIDERS_MIGRATION } from './store-facade-migrations-providers.ts'
@@ -406,5 +407,6 @@ export function buildStoreMigrations(hooks: StoreMigrationHooks): readonly Migra
     EXCHANGE_RESPONSE_EXTENT_MIGRATION,
     EVENTS_KIND_INDEX_MIGRATION,
     PATCH_TRIAL_JOB_MIGRATION,
+    STEPS_AND_PATCHES_MIGRATION,
   ]
 }

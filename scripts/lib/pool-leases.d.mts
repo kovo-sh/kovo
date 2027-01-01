@@ -64,6 +64,7 @@ export declare function renewPlacementLease(
   opts?: {
     readonly ttlMs?: number
     readonly pgid?: number
+    readonly cores?: number
     readonly env?: Env
     readonly now?: number
   },

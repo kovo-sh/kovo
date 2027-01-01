@@ -156,8 +156,7 @@ describe('--append runs the launch job validator', () => {
       const nodes: unknown[] = []
       run.start({
         nodes,
-        started: new Set(),
-        results: new Map(),
+        wordOf: () => 'pending',
         pump: () => {},
         isAborted: () => false,
       } as never)

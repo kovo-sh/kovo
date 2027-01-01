@@ -62,7 +62,7 @@
 - What Kovo refuses in a lab file. «any mount of the Docker socket (`docker.sock`)» «bind mounts, build contexts and env files outside the repo»
 - Published ports only on `127.0.0.1`; forwarded ports. «write `"127.0.0.1:3000:3000"`, not `"3000:3000"`» «`data.hostPorts`»
 - A boot answers for the app as it is now, also when nobody waited for its end. «when the app's files changed since, `kovo lab boot --json` starts it again with them» «the lab runs the app as it was before»
-- What a boot does (name, project, code copy, local-lab consent). «`KOVO_ALLOW_LOCAL_LAB=1`» «never `.git` or ignored build output»
+- What a boot does (name, project, code copy). «gives the app's entry service a lab-unique name» «never `.git` or ignored build output»
 - A healthy, unchanged lab is not started again without `--force`. «only answers that it is healthy» «add `--force` to start it again anyway»
 - What each `fixBy` means. «an app listening on `127.0.0.1` instead of `0.0.0.0`»
 - `kovo lab down`. «`kovo lab down --json` stops the lab»

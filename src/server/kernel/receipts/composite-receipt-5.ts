@@ -221,7 +221,7 @@ function envelopeBinds(ctrl: Ex, term: Ex): boolean {
 }
 
 /** `later` causally follows `earlier`: sealed host order plus `host-order.ts` spans (a straddling pair never follows). */
-const hostSpanFollows =
+export const hostSpanFollows =
   (c: ReceiptCtx) =>
   (later: Ex, earlier: Ex): boolean =>
     HO.strictlyBeforeByHostOrder(

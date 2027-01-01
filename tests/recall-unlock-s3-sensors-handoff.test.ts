@@ -276,7 +276,7 @@ async function scanHandoff(
   }
 }
 
-test('scan CLI --local-lab --origin: descriptor binds planes; 0644 fails closed; unset stays unbound', async t => {
+test('scan CLI --origin: descriptor binds planes; 0644 fails closed; unset stays unbound', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const [bound, open] = await Promise.all([externalStack(t), externalStack(t)])
 
@@ -301,14 +301,14 @@ test('scan CLI --local-lab --origin: descriptor binds planes; 0644 fails closed;
   assert.equal((await scanHandoff(t, { descriptor: null, attachOrigin: true })).planes, 'unbound')
 })
 
-test('scan CLI: a sensors descriptor without an attached --local-lab --origin stack fails closed', async t => {
+test('scan CLI: a sensors descriptor without an attached --origin stack fails closed', async t => {
   const stack = await externalStack(t)
   await assert.rejects(
     scanHandoff(t, {
       descriptor: writeDescriptor({ origin: ORIGIN, extHost: stack }),
       attachOrigin: false,
     }),
-    new RegExp(`${LAB_SENSORS_FILE_ENV} needs --local-lab --origin <url>`),
+    new RegExp(`${LAB_SENSORS_FILE_ENV} needs --origin <url>`),
   )
   assert.deepEqual(readdirSync(stack.socketDir), [], 'nothing binds')
   // Unset stays a no-op outside the attach lane too.

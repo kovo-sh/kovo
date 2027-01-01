@@ -87,6 +87,7 @@ import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { wallClock } from './post-job-placement.mts'
 import {
   runOffloadedPostJobCommand,
+  runOnPoolNodeAtRef,
   spawnPoolScheduler,
   type UnplacedCause,
 } from './post-job-remote-offload.mts'
@@ -245,7 +246,10 @@ function runTool(
   env: Env,
 ): MergeFail | null {
   const r = spawnTool(cmd, extra, cwd, env)
-  return toolFail(r.detail ? { kind: 'failed', ...r, node: null } : { kind: 'passed', node: null })
+  const { output } = r
+  return toolFail(
+    r.detail ? { kind: 'failed', ...r, node: null } : { kind: 'passed', node: null, output },
+  )
 }
 
 /** The last lines of `text`, one line (` | `-joined) so a ledger line keeps them. */
@@ -275,7 +279,12 @@ function exitText(cmd: readonly string[], code: unknown, stdout: string, stderr:
  */
 export type RowToolOutcome =
   /** `node`: the pool node it ran on; null: this host. */
-  | { readonly kind: 'passed'; readonly node: string | null }
+  | {
+      readonly kind: 'passed'
+      readonly node: string | null
+      /** All it printed. */
+      readonly output: string
+    }
   | {
       readonly kind: 'failed'
       readonly detail: string
@@ -303,6 +312,7 @@ const rowToolDeadline = () =>
 /**
  * Run `argv` (env override applied) via post-job-remote-offload.mts on `host`'s terms; a capacity miss waits. `avoid`: a
  * pool node an earlier run of the same tool ended on. `jobId`: the job the tool is part of, when its caller has an id for it.
+ * `commit`: run on a pool node only, at this commit of `wt`'s repository; null: what `wt` holds now, wherever the route says.
  */
 function runOnRowHost(
   argv: readonly string[],
@@ -312,6 +322,7 @@ function runOnRowHost(
   say: (line: string) => void,
   avoid: string | null = null,
   jobId?: string,
+  commit: string | null = null,
 ): RowToolOutcome {
   // The remote route reads the caller's base (resolved here), never the snapshot the job script pins; a local run
   // reads `env` itself.
@@ -329,7 +340,7 @@ function runOnRowHost(
   const run = { label, jobKind, cwd: wt, env, timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS, say }
   const out = offloadWithCapacityWait({ ...run, clock: wallClock }, wait => {
     tool = attested()
-    return runOffloadedPostJobCommand({
+    const command = {
       ...run,
       wait,
       ...(jobId === undefined ? {} : { jobId }),
@@ -337,13 +348,17 @@ function runOnRowHost(
       writes: host.writes,
       requiredCap: host.requiredCap,
       ...(host.cost === null ? {} : { cost: host.cost }),
+      ...(avoid === null ? {} : { avoidNode: avoid }),
+      scheduler: spawnPoolScheduler,
+    }
+    if (commit !== null) return runOnPoolNodeAtRef({ ...command, baseRef: commit })
+    return runOffloadedPostJobCommand({
+      ...command,
       runLocal: (_attested, cwd) => {
         // the raw tool: spawnSync observes its exit directly
         const r = spawnTool(argv, [], cwd, { ...env, [ROW_TOOL_DEADLINE_ENV]: rowToolDeadline() })
         return { status: r.detail ? exitStatus(r.exit) : 0, stdout: r.output, stderr: r.detail }
       },
-      ...(avoid === null ? {} : { avoidNode: avoid }),
-      scheduler: spawnPoolScheduler,
     })
   })
   const failed = (
@@ -352,7 +367,9 @@ function runOnRowHost(
     output: string,
     node: string | null = null,
   ): RowToolOutcome =>
-    detail ? { kind: 'failed', detail, exit: exit(), node, output } : { kind: 'passed', node }
+    detail
+      ? { kind: 'failed', detail, exit: exit(), node, output }
+      : { kind: 'passed', node, output }
   switch (out.where) {
     case 'unplaced':
       return {
@@ -420,7 +437,7 @@ const stderrSay = (line: string) => void process.stderr.write(`${line}\n`)
 
 /**
  * A registry row's regen / check tool on its post-job host: the typed outcome, never flattened to text. `avoid`: the pool
- * node a first run of it ended on; `say` gets the routing lines; `jobId`: `runOnRowHost`.
+ * node a first run of it ended on; `say` gets the routing lines; `jobId`, `commit`: `runOnRowHost`.
  */
 export function runRowTool(
   tool: RowTool,
@@ -429,8 +446,9 @@ export function runRowTool(
   avoid: string | null = null,
   say: (line: string) => void = stderrSay,
   jobId?: string,
+  commit: string | null = null,
 ): RowToolOutcome {
-  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, say, avoid, jobId)
+  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, say, avoid, jobId, commit)
 }
 
 /**

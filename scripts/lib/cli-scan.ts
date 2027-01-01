@@ -46,11 +46,7 @@ import { stampFocusEndpointsIntake } from '../../src/server/discovery/focus-endp
 import { Execution, productionTurnTimeouts } from '../../src/server/execution.ts'
 import { computeV9RunHardStop } from '../../src/server/engine/live-adapters.ts'
 import { projectReposDir } from '../../src/server/remediation/github-connector.ts'
-import {
-  assertLocalLabAllowed,
-  getSharedLabRunner,
-  LabRunner,
-} from '../../src/server/lab-runner.ts'
+import { getSharedLabRunner, LabRunner } from '../../src/server/lab-runner.ts'
 import { labRunAttachScope } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import {
   acquireScanFsSentinel,
@@ -76,7 +72,6 @@ import {
   CLI_DEFAULT_BUDGET_REQUESTS,
   CLI_DEFAULT_LAB_HEALTH_PATH,
   CLI_DEFAULT_LAB_PORT,
-  CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS,
   formatCliHelp,
   parseCliArgs,
   validateOriginForCli,
@@ -138,30 +133,9 @@ export function cliExecutionConcurrencyOptions(
 }
 
 /**
- * Capability tier when `--tier` is omitted: `--local-lab` runs Tier 3 (lab state changes), a `--persona` or
- * `--seed-manifest` scan Tier 2
- * (authenticated HTTP / WS), an unauthenticated live-target scan Tier 1, and a source-only scan Tier 0.
+ * Capability tier when `--tier` is omitted: a scan is always of a lab, whose state it may change.
  */
-export function cliDefaultCapabilityTier(
-  opts: Pick<CliOptions, 'tier' | 'localLab' | 'personas' | 'seedManifestDir'>,
-  hasLiveTarget: boolean,
-): CapabilityTier {
-  if (opts.tier !== undefined) return opts.tier
-  if (opts.localLab) return 3
-  if (opts.personas.length > 0 || opts.seedManifestDir) return 2
-  return hasLiveTarget ? 1 : 0
-}
-
-/**
- * The run's brokered-request budget: the operator's `--budget-requests` verbatim (the parser already bounds it to
- * `CLI_MAX_BUDGET_REQUESTS`), else the public / local-lab default. Never clamped silently below the accepted value.
- */
-export function cliBudgetRequests(opts: Pick<CliOptions, 'budgetRequests' | 'localLab'>): number {
-  return (
-    opts.budgetRequests ??
-    (opts.localLab ? CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS : CLI_DEFAULT_BUDGET_REQUESTS)
-  )
-}
+const CLI_DEFAULT_TIER: CapabilityTier = 3
 
 /** Best-effort container and fixture clean-up: a failure must not abort the scan, but it is reported. */
 function warnRecoveryFailure(step: string): (err: unknown) => void {
@@ -240,15 +214,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     return 0
   }
 
-  if (opts.localLab) {
-    try {
-      assertLocalLabAllowed('local-lab')
-    } catch (err) {
-      console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
-      return 1
-    }
-  }
-
   if (opts.origins.length === 0 && opts.repos.length === 0) {
     console.error(
       '[kovo] Provide at least one --origin <url> or --repo <path>. Run "kovo scan --help".',
@@ -258,7 +223,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
 
   let validatedOrigins: string[]
   try {
-    validatedOrigins = opts.origins.map(o => validateOriginForCli(o, opts.localLab))
+    validatedOrigins = opts.origins.map(o => validateOriginForCli(o, true))
   } catch (err) {
     console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
     return 1
@@ -287,9 +252,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   // Validate personas upfront (strict 0600 check before touching SQLite).
   let parsedPersonas: ParsedPersonaConfig[]
   try {
-    parsedPersonas = opts.personas.flatMap(p =>
-      loadPersonaSpecs(p, validatedOrigins, opts.localLab),
-    )
+    parsedPersonas = opts.personas.flatMap(p => loadPersonaSpecs(p, validatedOrigins, true))
   } catch (err) {
     console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
     return 1
@@ -317,17 +280,20 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     return 1
   }
 
-  // Boot multi-service --internal LabRunner stack when --local-lab + --repo is used without an external --origin
-  // (or when --compose / --iast explicitly requests managed container launch).
-  const shouldBootLab =
-    opts.localLab &&
-    opts.repos.length > 0 &&
-    (validatedOrigins.length === 0 || Boolean(opts.composeFile) || opts.iast)
+  // The server starts no run without readable source: refuse before anything boots.
+  if (opts.repos.length === 0) {
+    console.error('[kovo] A scan needs the source code of the app: pass --repo <path>.')
+    return 1
+  }
+
+  // Boot multi-service --internal LabRunner stack without an external --origin (or when --compose / --iast
+  // explicitly requests managed container launch).
+  const shouldBootLab = validatedOrigins.length === 0 || Boolean(opts.composeFile) || opts.iast
   // A lab this scan boots is fresh: no published generation can be bound to it (seed the running lab instead).
   if (opts.seedManifestDir && shouldBootLab) {
     console.error(
       '[kovo] SEED_MANIFEST_FRESH_LAB_BOOT: --seed-manifest needs the running lab it was seeded on; ' +
-        'pass that lab as --origin (kovo seed apply --origin <url>) instead of booting a fresh --local-lab stack.',
+        'pass that lab as --origin (kovo seed apply --origin <url>) instead of booting a fresh lab.',
     )
     return 1
   }
@@ -337,7 +303,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   let labSeed: CliLabSeed | null = null
   try {
     // External blind firewall: lab-lane repo identities are admitted before any Docker / LLM startup.
-    if (opts.localLab && opts.repos.length > 0) assertCliReposNotFrozenBlind(opts.repos)
+    assertCliReposNotFrozenBlind(opts.repos)
     const seedDocker = cliLabDocker(getSharedLabRunner())
     labSeed = opts.seedManifestDir
       ? await openCliLabSeed({
@@ -352,7 +318,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
               )
             ).bootGenerationId,
           origins: validatedOrigins,
-          localLab: opts.localLab,
+          localLab: true,
           token: randomUUID().slice(0, 12),
           signal: AbortSignal.timeout(discoveryMs),
         })
@@ -413,11 +379,10 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     // A store that cannot be recovered ends the scan here: the engine would go on with every run left `running`.
     const { labResults } = await cliRuntime.startupRecover({ labRunner })
     if (isErr(labResults)) warnRecoveryFailure('Startup lab recovery')(labResults.error.cause)
-    if (opts.localLab) {
-      await labRunner.recoverAll(storage).catch(warnRecoveryFailure('Lab container recovery'))
-    }
-    const environment: 'public' | 'local-lab' = opts.localLab ? 'local-lab' : 'public'
-    const budgetRequests = cliBudgetRequests(opts)
+    await labRunner.recoverAll(storage).catch(warnRecoveryFailure('Lab container recovery'))
+    const environment = 'local-lab'
+    // The operator's `--budget-requests` verbatim: the parser already bounds it.
+    const budgetRequests = opts.budgetRequests ?? CLI_DEFAULT_BUDGET_REQUESTS
     const resume = opts.resumeRunId ? loadCliResumeRun(storage, opts.resumeRunId) : null // fail fast, before any boot
 
     // `ctx.prove.fileBoundary` sentinels: minted for a lab this CLI boots, else a matching 0600 descriptor hand-off.
@@ -430,16 +395,15 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     })
     if (scanSentinel.refused)
       console.error(`[kovo] FS sentinel hand-off refused (${scanSentinel.refused}).`)
-    // External `--local-lab --origin` stack: its SMTP / webhook sinks bind host-side from a 0600 descriptor hand-off.
+    // External `--origin` stack: its SMTP / webhook sinks bind host-side from a 0600 descriptor hand-off.
     sensorsHandoff = await openCliLabSensorsHandoff({
-      attachOrigin:
-        opts.localLab && validatedOrigins.length > 0 && !shouldBootLab && !opts.seedManifestDir,
+      attachOrigin: !shouldBootLab && !opts.seedManifestDir,
       origins: validatedOrigins,
       env: process.env,
       workBaseDir: dataDir,
       signal: AbortSignal.timeout(discoveryMs),
     })
-    if (opts.localLab && !shouldBootLab && validatedOrigins[0] !== undefined)
+    if (!shouldBootLab && validatedOrigins[0] !== undefined)
       await admitCliHostProcessOrigin(
         {
           run: (argv, signal) => labRunner.supervisor.docker([...argv], signal),
@@ -473,18 +437,10 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       })
     }
 
-    const effectiveOrigins =
-      validatedOrigins.length > 0
-        ? labHandle
-          ? [...new Set([labHandle.origin, ...validatedOrigins])]
-          : validatedOrigins
-        : labHandle
-          ? [labHandle.origin]
-          : opts.localLab
-            ? [`http://127.0.0.1:${labPort}`]
-            : ['https://static-audit.invalid']
-
-    const tier = cliDefaultCapabilityTier(opts, validatedOrigins.length > 0 || Boolean(labHandle))
+    const effectiveOrigins = [
+      ...new Set([...(labHandle ? [labHandle.origin] : []), ...validatedOrigins]),
+    ]
+    const tier = opts.tier ?? CLI_DEFAULT_TIER
 
     const { id: projectId } = storage.createProject({
       requestId: randomUUID(),

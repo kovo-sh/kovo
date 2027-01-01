@@ -174,7 +174,8 @@ export function roleAdmittedNodes<N extends PlacementNode>(
  * A `cpuFloor` kind (`merge-train-check`) whose whole capable set lacks only CPU headroom is placed on the least loaded
  * such node, reason `floor` (lib/pool-cpu-floor.mts), instead of waiting; `opts.cpuFloor` gives one job the same rule.
  * `opts.evenly`: the machine order still comes first; inside it the job goes to the fitting node with the fewest live
- * `cpuFloor` leases, with no node-role preference, as a floor place already does.
+ * `cpuFloor` leases, with no node-role preference, as a floor place already does; a node short of CPU only takes it
+ * once one there costs less (lib/pool-cpu-floor.mts `roomIsOverShared`).
  */
 export function selectNode(
   poolState:

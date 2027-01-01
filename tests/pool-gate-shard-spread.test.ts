@@ -12,8 +12,10 @@
  *  - the pre-queue check's floor pick (pre-enqueue-shard-run `placePreEnqueuePeers`) takes the node running the fewest
  *    checks among those a further shard fits, and waits (`checks_over_capacity`) when none fits, whatever the load is;
  *  - `selectShardFloorNode` refuses a call that omits a held-shard count (never a silent 0).
- *  - the last try of a sharded gate (`idleNode`) takes the least loaded node the gate runs nothing on; one it already
- *    holds keeps its lease, which counts as no load, and a pick that waits records no gate demand;
+ *  - the last try of a sharded gate (`idleNode`) takes the least loaded calm node the gate runs nothing on, never an
+ *    overloaded one: its whole load plus one task is at or under one per core, while a pre-queue check needs room for a
+ *    whole shard there. Its new lease books that one core, until a whole shard goes on there; one it already holds keeps
+ *    its lease, which counts as no load, and a pick that waits records no gate demand. `othersLoad` judges that node once nothing of the try is in the CPU window any more;
  *  - the straggler guard (pool-headroom-straggler) skips on a known hot reading and never on a missing one.
  * Real scheduler / headroom / ranking code; the lease ledger is an in-memory stand-in whose leases start 10 minutes
  * ago (past LAUNCH_CPU_DECAY_MS).
@@ -32,7 +34,7 @@ import {
 import { newJobWait } from '../scripts/lib/pool-critical-waiter.mts'
 import { shardFloorStragglerCheck } from '../scripts/lib/pool-headroom-straggler.mts'
 import { placementRankPenalty } from '../scripts/lib/pool-placement-spread.mts'
-import { shardPickCapacity } from '../scripts/lib/pool-shard-floor-foreign.mts'
+import { LAST_TRY_CORES, shardPickCapacity } from '../scripts/lib/pool-shard-floor-foreign.mts'
 import { memoryBoard } from '../scripts/lib/pool-scheduler-priority.mts'
 import { joinShardLine } from '../scripts/lib/pre-enqueue-shard-line.mts'
 import { placePreEnqueuePeers, preEnqueuePoolLibs } from '../scripts/lib/pre-enqueue-shard-run.mts'
@@ -41,6 +43,7 @@ import {
   poolLibs,
   type ShardNode,
 } from '../scripts/lib/remote-sharded-gate.mts'
+import { othersLoadAfter } from '../scripts/lib/sharded-gate-cross-host-retry.mts'
 
 type Inflight = Record<string, unknown>
 type Picked = { action: string; node: string }
@@ -217,9 +220,11 @@ describe('the idle node of a last try', () => {
       () => true,
     )
     assert.ok(!tracked.includes(true), String(tracked))
-    return { pick, leases: leases.map(l => l.id) }
+    const over = pick.kind === 'none_calm' ? pick.over.map(c => c.node).sort() : []
+    return { pick: pick.kind === 'calm' ? pick.node : null, over, leases: leases.map(l => l.id) }
   }
-  const load = (i: number, cores: number) => node(W(i), { load1: cores, load5: cores })
+  const load = (i: number, cores: number, extra: object = {}) =>
+    node(W(i), { load1: cores, load5: cores, ...extra })
   const OWN = ['held-0', 'held-1', 'held-2']
 
   it('takes its own idle node under its old lease when that is the least loaded', async () => {
@@ -234,10 +239,125 @@ describe('the idle node of a last try', () => {
     assert.deepEqual(leases, [...OWN, pick?.leaseId])
   })
 
-  it('still takes a loaded node (the shard floor), and none when only the busy node is left', async () => {
+  it('books one core and the memory of a shard, and the cores of a shard once one goes on there', async () => {
+    const store = createMemoryLeaseStore()
+    const lib = {
+      ...real,
+      ...{ probePool: async () => ({ nodes: [load(0, 30)] }), loadPoolConfig: () => [load(0, 30)] },
+      transactPlacement: (o: object) => transactPlacement({ ...o, store }),
+      renewPlacementLease: (id: string, o: object) => renewPlacementLease(id, { ...o, store }),
+    } as unknown as Lib
+    const deps = defaultShardedGateDeps(async () => lib)
+    const pick = await deps.idleNode([], [], () => true)
+    assert.ok(pick.kind === 'calm')
+    const booked = () => store.ledger.leases.map(l => [l.id, l.jobKind, l.cores, l.ramGb])
+    const { cores, ramGb } = real.JOB_PROFILES['merge-gate']
+    const { leaseId } = pick.node
+    assert.deepEqual(booked(), [[leaseId, 'merge-gate', LAST_TRY_CORES, ramGb]])
+    for (const alone of [false, true]) {
+      deps.book(pick.node, alone)
+      await delay(0)
+      renewPlacementLease(leaseId, { store }) // the heartbeat leaves the booking as it is
+      assert.deepEqual(booked(), [[leaseId, 'merge-gate', alone ? LAST_TRY_CORES : cores, ramGb]])
+    }
+  })
+
+  it('takes no overloaded node, not even the least bad one, and names them', async () => {
     const loaded = await idle([load(0, 0), load(1, 40), saturated(W(2), 0.95)])
-    assert.equal(loaded.pick?.name, W(1))
-    assert.equal((await idle([load(0, 0)])).pick, null)
+    assert.deepEqual([loaded.pick, loaded.over, loaded.leases], [null, [W(1), W(2)], OWN])
+  })
+
+  it('needs room for one task, not for a shard, on a machine of any size', async () => {
+    const small = { nproc: 8 }
+    for (const calm of [load(1, 30), load(1, 31), load(1, 6, small), load(1, 7, small)])
+      assert.equal((await idle([load(0, 0), calm])).pick?.name, W(1), JSON.stringify(calm))
+    for (const full of [load(1, 31.5), load(1, 7.5, small)])
+      assert.deepEqual((await idle([load(0, 0), full])).over, [W(1)], JSON.stringify(full))
+  })
+
+  it('finds none when only the busy node is left', async () => {
+    assert.deepEqual(await idle([load(0, 0)]), { pick: null, over: [], leases: OWN })
+  })
+
+  it('idle leases of other waiting gates keep no node from being calm', async () => {
+    const leases = ['x', 'y'].map(id => agedGateLease(W(3), id))
+    const deps = defaultShardedGateDeps(async () =>
+      hermeticLib([node(W(3), { nproc: 16 })], leases),
+    )
+    assert.equal((await deps.idleNode([], [], () => true)).kind, 'calm')
+  })
+
+  it('a fault of the probe is no answer about the nodes', async () => {
+    const lib = { ...hermeticLib(FLEET(), []), probePool: () => Promise.reject(new Error('ssh')) }
+    const { value } = await logged(() =>
+      defaultShardedGateDeps(async () => lib as Lib).idleNode([], [], () => true),
+    )
+    assert.deepEqual(value, { kind: 'none_calm', over: [] })
+  })
+})
+
+describe('the load other work puts on the node of an ended last try', () => {
+  /**
+   * The node's probe in simulated seconds from the try's end (0): `cpuBusyRatio` is measured since the newest sample that
+   * is 5 s old, as pool-psi-probe.mts does it, and every busy core is outside `kovo.slice`, a test's containers included.
+   */
+  const after = async (busy: (at: number) => number, probes: readonly number[], share = 0) => {
+    let now = 0
+    let samples: readonly number[] = [-60]
+    const reading = (at: number) => {
+      const from = samples.find(s => at - s >= 5) ?? at - 0.2
+      if (at - (samples[0] ?? -60) >= 5) samples = [at, samples[0] ?? at]
+      const steps = Array.from({ length: 100 }, (_, i) =>
+        busy(from + ((i + 0.5) * (at - from)) / 100),
+      )
+      return steps.reduce((a, b) => a + b, 0) / steps.length
+    }
+    for (const at of probes) reading(at) // other processes probe the node too
+    const atEnd = [...samples]
+    const naive = reading(0)
+    samples = atEnd
+    const lib = {
+      loadPoolConfig: () => FLEET(),
+      probePool: async ({ nodes }: { nodes: readonly object[] }) => {
+        assert.deepEqual(
+          nodes.map(n => (n as Row).name),
+          [W(0)],
+        )
+        const pressure = { cpuBusyRatio: reading(now), poolCpuShare: share }
+        return { nodes: [node(W(0), { load1: 90, pressure })] }
+      },
+    }
+    const at = { name: W(0), host: W(0), leaseId: 'L', capacity: 8 }
+    const sleep = async (ms: number) => void (now += ms / 1000)
+    const check = await othersLoadAfter(lib, at, null, { sleep, say: assert.fail })
+    return { naive, verdict: check.verdict }
+  }
+  const untilEnd = (at: number) => (at < 0 ? 1 : 0)
+
+  it("is not the try's own, whenever the node was last probed", async () => {
+    for (const probes of [[], [-20], [-7, -2], [-4.9], [-0.1]]) {
+      const { naive, verdict } = await after(untilEnd, probes)
+      assert.ok(naive > 0.9, 'a reading at the end of the try shows its own containers as foreign')
+      assert.equal(verdict, 'fits', String(probes))
+    }
+  })
+
+  it('is over while other work goes on, and unknown without its share', async () => {
+    assert.equal((await after(() => 1, [-2])).verdict, 'over')
+    assert.equal((await after(() => 1, [-2], 0.9)).verdict, 'fits', 'load of the pool slices')
+    assert.equal((await after(() => 1, [-2], -1)).verdict, 'unknown')
+  })
+
+  it('is over only when it leaves no core for the one task of the try', async () => {
+    assert.equal((await after(() => 30 / 32, [-2])).verdict, 'fits')
+    assert.equal((await after(() => 31.5 / 32, [-2])).verdict, 'over')
+  })
+
+  it('a node that answers no probe is unknown', async () => {
+    const lib = { ...real, loadPoolConfig: () => FLEET(), probePool: async () => ({ nodes: [] }) }
+    const io = { sleep: async () => {}, say: assert.fail }
+    const at = { name: W(0), host: W(0), leaseId: 'L', capacity: 8 }
+    assert.equal((await othersLoadAfter(lib, at, null, io)).verdict, 'unknown')
   })
 })
 
@@ -411,10 +531,11 @@ describe('shard floor counts load that does not yield to kovo-gates.slice', () =
   })
 })
 
-const { createMemoryLeaseStore, transactPlacement } = (await import(
+const { createMemoryLeaseStore, renewPlacementLease, transactPlacement } = (await import(
   '../scripts/lib/pool-leases.mjs' as string
 )) as {
   createMemoryLeaseStore: () => { readonly ledger: { readonly leases: Lease[] } }
+  renewPlacementLease: (id: string, o: object) => object | null
   transactPlacement: (o: object) => { lease: { id: string } | null }
 }
 /** A shard line no other check stands in. */
@@ -498,6 +619,15 @@ describe('pre-queue checks spread, then wait, instead of stacking', () => {
     )
     assert.deepEqual(picks.map(x => x.node).sort(), [W(0), W(1), W(2)])
     assert.equal(unplaced, 0)
+  })
+
+  it('a machine with room for the one task of a last try, but not for a shard, takes no check', async () => {
+    const p = await pool([loaded(W(0), 30)])
+    assert.equal(await p.one(), undefined)
+    assert.equal(
+      p.lines[0],
+      `CHECK_FLOOR_OVER node=${W(0)} checks=0 load_cores=30 with_shard_per_core=1.19`,
+    )
   })
 
   it('a node whose load the probe could not read takes no check', async () => {

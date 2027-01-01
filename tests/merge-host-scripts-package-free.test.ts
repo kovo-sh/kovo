@@ -47,6 +47,7 @@ const ENTRY_POINTS: readonly string[] = [
   'scripts/lib/pre-enqueue-sharded.mts',
   'scripts/check-oxfmt-changed.mjs',
   'scripts/ci-auto-heal.mjs',
+  'scripts/find-red-culprit.mts',
   'scripts/kovo-steer.mts',
   'scripts/pending-signoffs.mts',
   // The pool.

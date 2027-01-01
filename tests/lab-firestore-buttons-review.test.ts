@@ -26,6 +26,7 @@ import {
   type Grant,
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
+import { On } from '../src/server/boundary/transport/login-machine.ts'
 import type { ForkabilityResolver } from '../src/server/core/ports/target-forkability.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
@@ -519,7 +520,7 @@ describe("what the scan's guards refuse", () => {
     assert.equal(await begins('eve', [NOTE]), 'signed_out')
     assert.equal(await begins('bob', [NOTE]), 'begun')
     // One change of many documents is one try, and not one for each of them.
-    lifecycle.fence(personaKey, { kind: 'rearm_fence', at: Date.now() - 60_000 })
+    lifecycle.send(personaKey, On.FenceRaised({ at: Date.now() - 60_000 }))
     assert.equal(await begins('eve', [NOTE, OTHER, NOTE]), 'begun')
     assert.equal(await begins('eve', [NOTE]), 'signed_out')
   })

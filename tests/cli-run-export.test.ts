@@ -539,38 +539,16 @@ test('kovo scan exports into the repo whose lab registered the project once the 
 test('a URL app or an unlinked project is skipped with a note; nothing is written', async t => {
   const { root, repo, home } = fixture(t)
   const state = setupState.initialSetupState(CREATED_AT)
-  setupState.saveSetupState(home, { ...state, app: { kind: 'url', url: 'http://app.test' } })
+  const local = { kind: 'url', url: 'http://127.0.0.1:3000' }
+  setupState.saveSetupState(home, { ...state, app: local })
   const url = await fakeKovo(t)
-  const confirm = [
-    'target',
-    'confirm',
-    'https://app.test',
-    '--environment',
-    'staging',
-    '--owner-confirmed',
-    '--approvals',
-    'review',
-  ]
-  assert.equal((await cli([...confirm, '--dir', home], repo)).code, 0)
-  const scan = await cli(
-    [
-      'scan',
-      '--origin',
-      'https://app.test',
-      '--dir',
-      home,
-      '--url',
-      url,
-      '--token',
-      TOKEN,
-      '--json',
-    ],
-    repo,
-  )
-  assert.equal(scan.code, 2, scan.stderr)
-  assert.equal(JSON.parse(scan.stdout).data.export.kind, 'skipped')
-  assert.match(JSON.parse(scan.stdout).data.export.reason, /running URL/)
+  const conn = ['--dir', home, '--url', url, '--token', TOKEN, '--json']
+  const byUrl = await cli(['runs', 'export', RUN_ID, ...conn], repo)
+  assert.equal(byUrl.code, 0, byUrl.stderr)
+  assert.equal(JSON.parse(byUrl.stdout).data.export.kind, 'skipped')
+  assert.match(JSON.parse(byUrl.stdout).data.export.reason, /running URL/)
 
+  setupState.saveSetupState(home, state)
   const r = await cli(
     ['runs', 'export', RUN_ID, '--dir', home, '--url', url, '--token', TOKEN, '--json'],
     root,

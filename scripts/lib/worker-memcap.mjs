@@ -40,6 +40,11 @@
  * cgroup `memory.peak` while the worker runs, and its `cpu.stat` `usage_usec` with it (the CPU total systemd logs
  * as "Consumed ... CPU time"; the last sample is up to PEAK_SAMPLE_MS old).
  *
+ * A command an operator starts on a worker by hand (pool-exec, `pool-scheduler remote-exec`) gets the scope of a coding
+ * job through two CLI modes, called by the remote script (pool-remote-run.mts `remoteProcessGroupRunLines`):
+ * `hand-scope-argv` prints the words to put in front of the command (one per line, exit 0) or why there is no limit
+ * (exit 3); `hand-scope-exit <unit> <exit code>` prints one stderr line when the limit ended the command.
+ *
  * Zero dependencies; every system call goes through an injectable `run(cmd, args)` (spawnSync
  * shape) so tests drive it with fake `systemd-run` / `systemctl` binaries on PATH.
  */
@@ -460,12 +465,49 @@ function writeGateCpuPinCli(args, env = process.env) {
 
 function usage() {
   process.stderr.write('usage: node scripts/lib/worker-memcap.mjs gate-slice-argv\n' +
+    '       node scripts/lib/worker-memcap.mjs hand-scope-argv | hand-scope-exit <unit> <exit code>\n' +
     '       node scripts/lib/worker-memcap.mjs --cpu-pin on|off [--node <name>]...\n')
   process.exitCode = 2
 }
 
 function compactTs(now) {
   return new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
+}
+
+/**
+ * `hand-scope-argv`: the scope of a coding job for a command of this shell. Slice, limit and host size are
+ * dispatch-worker's own. The command's environment stays as it is: the bus is off in the scope only where the job runs
+ * without it already, and then systemd-run alone gets the real address. A throwaway scope with the same arguments runs
+ * first: a refusal after the command was handed over would read as the command's own exit.
+ */
+async function handScopeArgv(env = process.env) {
+  const { resolveDispatchMemCapConfig } = await import('./dispatch-worker-options.mts')
+  const run = makeSystemRunner(env)
+  const cap = createMemCap({ config: resolveDispatchMemCapConfig({}, env), env, run, branch: 'hand-command' })
+  if (!cap.enabled) return { ok: false, reason: cap.reason }
+  const bus = withSessionBus(env).DBUS_SESSION_BUS_ADDRESS
+  const busIsOff = bus !== env.DBUS_SESSION_BUS_ADDRESS
+  const scopeArgs = (unit, command) => [
+    // The command and its `$` arrive verbatim, and systemd does not log it as the unit's description.
+    '--expand-environment=no', '--description=kovo hand command',
+    ...buildScopeArgs({ unit, config: cap.config, command }).filter((arg) => busIsOff || arg !== SCOPE_WITHOUT_BUS_ARG),
+  ]
+  const probe = run('systemd-run', ['--collect', ...scopeArgs(cap.unitFor('probe'), 'true')])
+  if (probe?.error || probe?.status !== 0) return { ok: false, reason: `unavailable:${failReason(probe, 'systemd-run-scope')}` }
+  const busWords = bus === undefined ? ['-u', 'DBUS_SESSION_BUS_ADDRESS'] : [`DBUS_SESSION_BUS_ADDRESS=${bus}`]
+  const words = ['systemd-run', ...scopeArgs(cap.unitFor(), 'true').slice(0, -1)]
+  return { ok: true, argv: busIsOff ? ['env', ...busWords, ...words] : words }
+}
+
+/** `hand-scope-exit <unit> <exit code>`: name the limit and the peak when the limit ended the command. */
+async function reportHandScopeExit(unit, exitCode, env = process.env) {
+  const { resolveDispatchMemCapConfig } = await import('./dispatch-worker-options.mts')
+  const config = resolveDispatchMemCapConfig({}, env)
+  const show = inspectScope({ unit, run: makeSystemRunner(env) })
+  const { oom, evidence, memPeak } = classifyScopeExit({ show, exitCode, config })
+  if (!oom) return
+  const peak = memPeak === null ? 'not recorded' : `${(memPeak / 1024 ** 3).toFixed(1)}G`
+  process.stderr.write(`worker-memcap: the memory limit ended the command: MemoryMax=${config.memMax} peak=${peak} (${evidence}, exit ${exitCode})\n`)
 }
 
 /** `kovo-worker-<branch-or-worktree-slug>-<ts>-<pid>[-<role>]` (valid systemd unit name, no `.scope`). */
@@ -675,10 +717,18 @@ export function memCapToken(cap) {
 
 /**
  * CLI: `gate-slice-argv` -> slice argv lines (exit 0) or the unavailability reason (exit 3) + the stderr
- * `GATE_CPU_PIN=` marker; `--cpu-pin on|off [--node <name>]...` -> writes `<state>/gate-cpu-pin.json`.
+ * `GATE_CPU_PIN=` marker; `hand-scope-argv` / `hand-scope-exit <unit> <exit code>` -> the scope of a command started by
+ * hand (same exit codes); `--cpu-pin on|off [--node <name>]...` -> writes `<state>/gate-cpu-pin.json`.
  */
 async function main(argv = process.argv.slice(2)) {
   if (argv[0] === '--cpu-pin') return writeGateCpuPinCli(argv.slice(1))
+  if (argv[0] === 'hand-scope-argv') {
+    const scope = await handScopeArgv()
+    process.stdout.write(`${scope.ok ? scope.argv.join('\n') : scope.reason}\n`)
+    process.exitCode = scope.ok ? 0 : 3
+    return
+  }
+  if (argv[0] === 'hand-scope-exit' && argv.length === 3) return reportHandScopeExit(argv[1], Number(argv[2]))
   if (argv[0] !== 'gate-slice-argv') return usage()
   const r = resolveGateSlice({})
   process.stderr.write(`worker-memcap: GATE_CPU_PIN=${r.cpuPin}\n`)

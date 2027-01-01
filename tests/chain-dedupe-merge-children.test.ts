@@ -180,6 +180,7 @@ test('canonical-dedupe merge moves triage, patch proposals and retest runs off t
       diff: '--- a\n+++ b\n',
       codeLocations: [],
       reviewNotes: 'draft',
+      dynamicRetestVerdict: 'skipped',
     })
   const redundantPatch = patch(redundantId)
   const bystanderPatch = patch(bystanderId)

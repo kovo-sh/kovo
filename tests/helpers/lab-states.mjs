@@ -92,9 +92,9 @@ async function computer(t) {
   const { cli } = pc
   withJobs(pc)
   // The boot of a lab starts Kovo, and does not wait for the labs that come back then.
-  pc.world.setup.enableLocalLab = async () => {
+  pc.world.setup.restartServer = async () => {
     await cli(...ARGS.up())
-    return { kind: 'enabled' }
+    return { kind: 'started' }
   }
   const { spawnJob } = pc.world.setup
   // A pause of a job is none here: nothing that it waits for takes time.

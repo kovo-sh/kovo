@@ -127,7 +127,7 @@ function seedFullRunGraph(
     skills: [],
     dependsOnFactIds: [],
     dependsOnStepIds: [],
-    status: 'complete',
+    status: 'ready',
     sourceOrigins: [origin],
     createdAt: now,
     updatedAt: now,

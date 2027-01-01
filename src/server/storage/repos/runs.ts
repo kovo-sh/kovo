@@ -57,7 +57,7 @@ import {
   raiseBudgetCommand, retestFindingCommand,
 } from './runs-commands.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
-import { VerificationLeadsRepository } from './verification-leads.ts'
+import { verificationLeadsOfRun } from './verification-leads.ts'
 import { internalLeadCustodyOf } from '../../../lead.ts'
 import {
   recordedGapsOf,
@@ -88,7 +88,7 @@ const runShellIndexCodec: RowCodec<RunShellIndexEntry> = {
  * `lead:<leadId>` projection so a lead is one identity on every surface.
  */
 function runDetailStoredLeads(session: DbSession, runId: string) {
-  return new VerificationLeadsRepository(session).listVerificationLeadsForRun(runId)
+  return verificationLeadsOfRun(session.db, runId)
     .filter(l => l.operatorDisposition !== 'dismissed')
     .map(l => ({
       id: `lead:${l.id}`, leadId: l.id, findingId: null, origin: l.origin,
@@ -119,7 +119,7 @@ export class RunsRepository extends RunsScopeRepository {
       scopePolicy: (...a) => this.scopePolicy(...a), approvedOriginsFor: (...a) => this.approvedOriginsFor(...a),
       workerList: (...a) => this.workerList(...a), sendWorker: (...a) => this.sendWorker(...a),
       makeWorker: (...a) => this.makeWorker(...a), recordInventory: (...a) => this.recordInventory(...a),
-      addChainStep: (...a) => this.addChainStep(...a), updateChainStep: (...a) => this.updateChainStep(...a),
+      addChainStep: (...a) => this.addChainStep(...a), sendStep: (...a) => this.sendStep(...a),
       boardMember: (...a) => this.boardMember(...a), boardHandleAllowList: (...a) => this.boardHandleAllowList(...a),
       cleanBoardBody: (...a) => this.cleanBoardBody(...a),
       upsertBoardMember: (...a) => this.upsertBoardMember(...a), retireBoardMember: (...a) => this.retireBoardMember(...a),
@@ -542,9 +542,7 @@ export class RunsRepository extends RunsScopeRepository {
   claimAssignment(input: ClaimAssignmentInput): ClaimHandle | null {
     return claimAssignmentHandle({
       worker: id => this.worker(id), workerList: r => this.workerList(r), sendWorker: (id, e, n) => this.sendWorker(id, e, n),
-      event: (r, k, m, d) => this.session.event(r, k, m, d), transaction: (fn, o) => this.session.transaction(fn, o), run: id => this.run(id),
-      listChainSteps: (r, g) => this.listChainSteps(r, g), updateChainStep: (id, s) => this.updateChainStep(id, s),
-      refreshReadyChainSteps: (r, g) => this.refreshReadyChainSteps(r, g),
+      event: (r, k, m, d) => this.session.event(r, k, m, d), transaction: (fn, o) => this.session.transaction(fn, o),
     }, input)
   }
 
@@ -681,7 +679,7 @@ export class RunsRepository extends RunsScopeRepository {
           break
         }
         case 'inject_hint':
-          injectHintCommand(this.host, run, input)
+          injectHintCommand(this.host, run, input, canUseModel)
           break
         case 'decide_approval':
           this.decideApproval(run, input.approvalId, input)

@@ -33,6 +33,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { tryResult, unwrapOr } from '../../src/server/core/fx/result.ts'
 import { shellQuote, sshConnectArgs } from './pool-remote-run.mts'
 import { type PoolNodeConfig, partitionByLifecycle } from './pool-registry.mts'
 
@@ -334,28 +335,33 @@ export function openWorkerExecSession(i: {
 const allStrings = (f: Record<string, unknown>, keys: readonly string[]) =>
   keys.every(k => typeof f[k] === 'string')
 
-/** The last WORKER_SESSION_MARKER of a job log (a marker without `kind` is a local one), else null. */
+/** The session a marker or a job record names (one without `kind` is a local one), else null. */
+export function sessionFacts(raw: unknown): WorkerSessionFacts | null {
+  if (!raw || typeof raw !== 'object') return null
+  const f = { kind: 'local', ...raw } as Record<string, unknown>
+  if (!UUID_RE.test(String(f.sessionId))) return null
+  const shaped =
+    f.kind === 'local'
+      ? allStrings(f, ['node', 'worktreePath', 'sessionFile'])
+      : f.kind === 'remote' &&
+        allStrings(f, ['node', 'stream', 'remoteWorktreeDir', 'storeFile']) &&
+        STREAM_RE.test(String(f.stream))
+  return shaped ? (f as WorkerSessionFacts) : null
+}
+
+/** The last WORKER_SESSION_MARKER of a job log, else null. */
 export function parseSessionMarker(log: string): WorkerSessionFacts | null {
   const line = log.split('\n').findLast(l => l.startsWith(WORKER_SESSION_MARKER))
   if (!line) return null
-  try {
-    const f = JSON.parse(
-      Buffer.from(line.slice(WORKER_SESSION_MARKER.length), 'base64').toString('utf8'),
-    )
-    if (!f || typeof f !== 'object' || !UUID_RE.test(String(f.sessionId))) return null
-    const kind = f.kind ?? 'local'
-    if (kind === 'local' && allStrings(f, ['node', 'worktreePath', 'sessionFile']))
-      return { ...f, kind }
-    if (
-      kind === 'remote' &&
-      allStrings(f, ['node', 'stream', 'remoteWorktreeDir', 'storeFile']) &&
-      STREAM_RE.test(f.stream)
-    )
-      return f as WorkerSessionFacts
-    return null
-  } catch {
-    return null // a torn marker is "no session": resolveResume then falls back loudly
-  }
+  const json = Buffer.from(line.slice(WORKER_SESSION_MARKER.length), 'base64').toString('utf8')
+  // a torn marker is "no session": resolveResume then falls back loudly
+  return unwrapOr(
+    tryResult(
+      () => sessionFacts(JSON.parse(json)),
+      () => null,
+    ),
+    null,
+  )
 }
 
 // ---------------------------------------------------------------------------------------------

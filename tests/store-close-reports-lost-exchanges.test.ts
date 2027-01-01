@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { AppRuntime, Store } from '../src/server/app-runtime.ts'
 import { runNode } from './helpers/drainer-fixture.ts'
+import { admitTestRepos, makeTestRepo } from './helpers/repo-admission.ts'
 import { HARDENED_NODE_FLAGS, spawnKovoServer } from './helpers/kovo-server.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -167,15 +168,17 @@ for (const disk of ['fine', 'full'] as const) {
 
   test(`an ended kovo scan says what it lost, disk ${disk}`, async t => {
     const { root, env } = await stoppedProcess(t, disk)
+    const scanEnv = { ...env, HOME: join(root, 'home'), KOVO_DATA_DIR: join(root, 'operator') }
+    admitTestRepos(scanEnv)
     const r = await runNode(
       t,
       [
         ...[...HARDENED_NODE_FLAGS, ...PRELOAD, join(ROOT, 'scripts/cli.ts')],
         // An unknown run to resume ends the scan before it asks a model.
         ...['scan', '--origin', 'http://127.0.0.1:9', '--resume-run', 'no-such-run'],
-        ...['--output-dir', join(root, 'out')],
+        ...['--repo', makeTestRepo(t), '--output-dir', join(root, 'out')],
       ],
-      { ...env, KOVO_DATA_DIR: join(root, 'operator') },
+      scanEnv,
       ROOT,
     )
     assert.equal(r.code, 1, r.stderr)

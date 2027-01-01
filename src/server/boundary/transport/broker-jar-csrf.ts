@@ -43,7 +43,7 @@ type CsrfPairJar = Pick<SessionJar, 'cookies' | 'vaultRefreshedAt'>
  * harvested under exactly the session the jar would replay now.
  */
 export function jarSessionPairStamp(jar: CsrfPairJar, url: URL, now = Date.now()): string {
-  const lines: string[] = [`vault\0${jar.vaultRefreshedAt ?? 0}`]
+  const lines: string[] = [`vault\0${jar.vaultRefreshedAt}`]
   for (const c of jar.cookies.values()) {
     if (!jarredCookieAdmits(c, url) || cookieExpired(c.cookie, now)) continue
     lines.push(`${c.key}\0${c.cookie.value}`)

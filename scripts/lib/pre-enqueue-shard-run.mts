@@ -87,6 +87,7 @@ type PreEnqueuePoolLibs = GateLibs & {
       lastPlacedAt: unknown
       cleanHeldShards: number
       checksByNode: ReturnType<typeof countChecks>
+      shardCores: number
     },
   ): Decision
   /** pool-scheduler: hold the critical board waiter of `ownerPid`'s picks of `job` until the returned close. */
@@ -317,6 +318,7 @@ function floorPick(
           lastPlacedAt: state.lastPlacedAt,
           cleanHeldShards: clean,
           checksByNode: countChecks(leases, JOB),
+          shardCores: prof.cores,
         },
       )
     },

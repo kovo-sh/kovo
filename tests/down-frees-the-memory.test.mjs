@@ -120,7 +120,7 @@ for (const [system, { make, machine, skip }] of Object.entries(SYSTEMS)) {
       assert.equal(unchecked.find(c => c.id === 'docker').required, true)
       // What passed was looked at.
       const passed = envelope.data.checks.filter(c => c.status === 'PASS').map(c => c.id)
-      assert.deepEqual(passed.sort(), ['local-lab', 'node', 'stack-files'])
+      assert.deepEqual(passed.sort(), ['node', 'stack-files'])
       assert.ok(!world.calls.some(call => /\bdocker\b.* info\b/.test(call)), world.calls.join('\n'))
       assert.doesNotMatch(envelope.data.message, /all required checks passed/)
       assert.match(envelope.data.message, /What needs Kovo on was not checked/)
@@ -309,10 +309,10 @@ test('kovo lab boot after kovo down starts Kovo with its machine first, once', a
   const h = harness(t)
   const started = []
   const setup = {
-    enableLocalLab: async () => {
+    restartServer: async () => {
       started.push('Kovo')
       rmSync(join(h.home, 'run', 'machine.stopped-by-down'))
-      return { kind: 'enabled' }
+      return { kind: 'started' }
     },
   }
   const ready = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'], { setup })

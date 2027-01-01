@@ -25,8 +25,10 @@ import {
   reconcileMergedClaims,
   releaseUnstartedClaims,
   unstartedWaveJobs,
+  WAVE_LOG,
 } from './lib/coord-backlog-drainer.mts'
 import type { StartingWave, WaveFeed } from './lib/coord-backlog-drainer.mts'
+import { releaseAbandonedClaims } from './lib/coord-backlog-drainer-claims.mts'
 import { planSkipReporter } from './lib/coord-backlog-drainer-brief.mts'
 import { autoFeedProofGt } from './lib/coord-backlog-drainer-autofeed.mts'
 import { clusterHeadroomRatio, spareCapacityGate } from './lib/coord-backlog-drainer-backfill.mts'
@@ -103,6 +105,8 @@ const USAGE =
   "  scripts/lib/coord-backlog-drainer*.mts) with the main ref; once the checkout holds main's newer drainer code it\n" +
   '  hands the lock to a successor on that code (DRAINER_CODE_RELOADED <old> -> <new>). A successor that dies before\n' +
   '  taking the lock hands it back (DRAINER_RELOAD_FAILED) and that code is never retried.\n' +
+  '  Every tick opens the rows this drainer claimed that no process, DAG run, branch or merge ticket works on any more. A\n' +
+  '  row whose job ran and ended without a branch stays claimed: `coord-backlog.mts release` opens it.\n' +
   '  Auto-requeue (no coordinator wake): a dispatch exit 75 (QUEUE_WAIT_TIMEOUT) with live upstream branches releases\n' +
   '  its unstarted claims after a 60s backoff (<= 4x per item); an exit 1 whose failed nodes are only still-queued on\n' +
   '  the merge train is delegated; one refused for an unattested head / PRECHECK_CONFLICT re-dispatches (<= 2x).\n'
@@ -410,7 +414,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
       if (!published) subsystem.release()
     }
     if (!published) return { reason: 'backlog-changed', detail: {} } as const
-    const stdoutPath = join(dirname(manifestPath), 'dispatch.stdout.log')
+    const stdoutPath = join(dirname(manifestPath), WAVE_LOG)
     const child = await startDispatch({
       command,
       stdoutPath,
@@ -529,6 +533,20 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         { status: 'reconciled', reconciled, dryRun: lock === null },
         `reconciled merged claims to done: ${reconciled.map(r => `${r.id}@${r.sha.slice(0, 12)}`).join(', ')}`,
       )
+    // Then the drainer's own claims that nothing works on any more are open again.
+    if (lock !== null) {
+      const running = new Set(childWaves().flatMap(wave => wave.jobs.map(job => job.stream)))
+      const given = releaseAbandonedClaims({ env, backlog, repoDir: REPO_DIR, stateDir, running })
+      if (!given.ok) {
+        const { source, why } = given.error
+        const line = `claims-unchecked: cannot read ${source} (${why}); every claim stays`
+        emit({ status: 'claims-unchecked', source, why }, line)
+      } else if (given.value.length) {
+        const ids = given.value
+        emit({ status: 'reopened', ids }, `reopened abandoned claims: ${ids.join(', ')}`)
+        items = readBacklog(backlog)
+      }
+    }
     // Operator policy, reread every tick: paused plans nothing.
     const { policy } = readDrainerPolicy(policyPath)
     if (policy.mode === 'paused') return void blocked('policy-paused', { policyPath })

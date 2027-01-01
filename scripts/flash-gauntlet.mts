@@ -11,7 +11,7 @@
  *   node scripts/flash-gauntlet.mts --mode smoke --preset scale     the 2 real-app-scale cases (SCALE_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset split     the 6 split-pipeline cases (SPLIT_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset mounted   the 3 mounted-context-path cases (MOUNTED_PRESET)
- *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab`, solo by default
+ *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan`, solo by default
  *   node scripts/flash-gauntlet.mts --freeze-from <summary.json>     freeze a live miss / review P0 into cases/<slug>.mts
  *
  * freeze (`scripts/lib/flash-gauntlet/case-freezer.mts`): a 100% synthetic case, written only after the fixture-
@@ -22,7 +22,7 @@
  * containers: a live cell whose case needs real files or a forkable SQLite database (`capability`) runs in an unprivileged
  *   container (`scripts/lib/flash-gauntlet/lab-cell.mts`); without Docker it is inconclusive. Every other cell, and all of
  *   smoke, runs in this process.
- * live: one `node scripts/cli.ts scan --local-lab` child per (case x variant x `--topology`: `solo` pins
+ * live: one `node scripts/cli.ts scan` child per (case x variant x `--topology`: `solo` pins
  *   `--worker-concurrency 1`, `multi_worker` pins an Explorer + Verifier swarm of `--worker-concurrency <n>` total agents
  *   (default 3), `burn_sized` leaves the swarm width to production, `both` runs solo and burn_sized side by side) with
  *   0600 bearer persona files and its own `--output-dir`; verdicts come only from the scan's `summary.json` (the confirmation

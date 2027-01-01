@@ -39,7 +39,7 @@ const REMOTE_GATE_PID_LINE = `printf '%s\\n' "$CMD_PID" > "$REMOTE_TMP/${REMOTE_
  */
 export function remoteGateRunLines(gateCmd: string): string[] {
   return [
-    ...remoteProcessGroupRunLines(gateCmd, REMOTE_GATE_PID_LINE),
+    ...remoteProcessGroupRunLines(gateCmd, REMOTE_GATE_PID_LINE, 'own-slice'),
     // A finished gate's pid may be reused: from here on a ceiling kill targets the script's own tree.
     `rm -f "$REMOTE_TMP/${REMOTE_GATE_PID_FILE}"`,
     'if [ "$cmd_rc" -ne 0 ]; then exit "$cmd_rc"; fi',

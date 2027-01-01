@@ -7,7 +7,8 @@ import type { BoardInline } from './board-markdown.ts'
 import { useRunModel } from './data.tsx'
 import { host, short } from './format.ts'
 import { Icon } from './icons.tsx'
-import { stepLabel, stLabel } from './meta.ts'
+import { STEP_STATUS } from '../../step-status.ts'
+import { stLabel } from './meta.ts'
 import { useLinks, useNav } from './nav.tsx'
 import { cn, runBtn } from './tw.ts'
 
@@ -188,16 +189,12 @@ export function RefDetail({ kind, id }: { kind: RefKind; id: string }) {
           Step #{s.seq} · {s.title}
         </b>
         <p className="m-0 mt-0.5 text-fg-muted">
-          {stepLabel(s.status, 'step')} · {s.hypothesis}
+          {STEP_STATUS[s.status]} · {s.hypothesis}
         </p>
         <button
           type="button"
           className={linkClass}
-          onClick={() =>
-            s.assignedWorkerId
-              ? links.worker(s.assignedWorkerId)
-              : nav.open('workflow', { kind: 'step', id: s.id })
-          }
+          onClick={() => nav.open('workflow', { kind: 'step', id: s.id })}
         >
           <Icon name="workflow" />
           Open in Workflow

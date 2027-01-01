@@ -21,7 +21,7 @@ import {
   workerStatusOf,
 } from '../assignment-machine.ts'
 import * as tables from '../schema.ts'
-import { provenanceOriginsFor, tenantTagForRun, type ScopePolicy } from '../../core/scope/policy.ts'
+import { provenanceOriginsFor, type ScopePolicy } from '../../core/scope/policy.ts'
 import {
   TenantIsolationError,
   normalizeTenantId,
@@ -86,7 +86,6 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       authOrigins: [...(run.authOrigins ?? [])],
       assetOrigins: [...(run.assetOrigins ?? [])],
       routeDenylist: [...(run.routeDenylist ?? [])],
-      tenantTag: tenantTagForRun(run.id),
       runId: run.id,
     }
   }

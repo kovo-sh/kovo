@@ -34,18 +34,9 @@ class ClockBroker extends RequestBroker {
     this.recordStatus(ORIGIN, status, audit, { configuredRps: 10, ...(headers ? { headers } : {}) })
   }
   slot(admissionBudgetMs: number): Promise<() => void> {
-    return this.acquireSlot(
-      ORIGIN,
-      10,
-      AbortSignal.timeout(2_000),
-      false,
-      undefined,
-      false,
-      undefined,
-      {
-        admissionBudgetMs,
-      },
-    )
+    return this.acquireSlot(ORIGIN, 10, AbortSignal.timeout(2_000), false, undefined, undefined, {
+      admissionBudgetMs,
+    })
   }
 }
 

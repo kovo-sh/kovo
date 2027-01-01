@@ -448,9 +448,22 @@ function stampOf(
   return hop.s
 }
 
+/** The windows, and the logins their records belong to: `renewed` is a new one everywhere, `renewedOn` one for an origin. */
+function windowsOf() {
+  const began = new Map<string, number>()
+  const on = (key: string, origin: string) => `${key}\0${origin}`
+  const windows = new PersonaSessionWindows(({ personaKey, origin }) =>
+    Math.max(began.get(personaKey) ?? 0, began.get(on(personaKey, origin)) ?? 0),
+  )
+  return Object.assign(windows, {
+    renewed: (key: string) => void began.set(key, windows.tick()),
+    renewedOn: (key: string, origin: string) => void began.set(on(key, origin), windows.tick()),
+  })
+}
+
 describe('when a persona session was last known to live', () => {
   it('only an answer of the check page counts, and the gap opens after the last one that named the persona', () => {
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     const before = windows.tick()
     windows.noteAnswer(hopOf(), windows.tick())
     const after = windows.tick()
@@ -472,7 +485,7 @@ describe('when a persona session was last known to live', () => {
     assert.deepEqual([slots.sessionStanding, slots.evidenceInvalid], ['ended', 'stale_generation'])
   })
   it('a renewed login lives, and what was served before it stays in the gap', () => {
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     const served = windows.tick()
     windows.noteAnswer(hopOf({ status: 401 }), windows.tick())
     windows.renewed(KEY)
@@ -482,7 +495,7 @@ describe('when a persona session was last known to live', () => {
     assert.equal(slots.personaSession?.isOver, false)
   })
   it('a login minted for one origin renews that origin alone', () => {
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     windows.noteAnswer(hopOf({ status: 401 }), windows.tick())
     windows.renewedOn(KEY, 'http://app-b.example')
     assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'ended')
@@ -499,7 +512,7 @@ describe('when a persona session was last known to live', () => {
       hopOf({ status: 401, bearer: true }),
       ...declared.map(req => hopOf({ status: 401, req })),
     ]) {
-      const windows = new PersonaSessionWindows()
+      const windows = windowsOf()
       windows.noteAnswer(hop, windows.tick())
       windows.noteWireEnd(hop, 'tripped')
       assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'open')
@@ -509,7 +522,7 @@ describe('when a persona session was last known to live', () => {
     }
   })
   it('a dead login in a revocation round is read as sent', () => {
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     windows.noteAnswer(hopOf({ status: 401 }), windows.tick())
     const replay = hopOf({ path: '/board', req: { disableAutoReauth: true } })
     const slots = stampOf(windows, windows.tick(), replay)
@@ -523,7 +536,7 @@ describe('when a persona session was last known to live', () => {
       ['POST', false],
       ['GET', true],
     ] as const) {
-      const windows = new PersonaSessionWindows()
+      const windows = windowsOf()
       const hop = hopOf({ method, path: '/any', sentAt: windows.tick() })
       const answeredAt = windows.tick()
       windows.noteWireEnd(hop, 'tripped')
@@ -551,7 +564,7 @@ describe('when a persona session was last known to live', () => {
       [503, null, false],
     ] as const
     for (const [status, body, isOver] of answers) {
-      const windows = new PersonaSessionWindows()
+      const windows = windowsOf()
       windows.noteAnswer(hopOf(), windows.tick())
       windows.noteAnswer(hopOf({ status, ...(body === null ? {} : { body }) }), windows.tick())
       const { sessionStanding } = stampOf(windows, windows.tick())
@@ -578,7 +591,7 @@ describe('when a persona session was last known to live', () => {
       ['silent', 200, '{"userId":"user-bob","userId":"user-bob","credits":100,"active":true}'],
     ] as const
     for (const [says, status, body] of answers) {
-      const windows = new PersonaSessionWindows()
+      const windows = windowsOf()
       const servedAt = windows.tick()
       windows.noteServed(hopOf({ path: '/board' }), servedAt)
       windows.noteAnswer(hopOf({ status, body, reads }), windows.tick())
@@ -590,12 +603,12 @@ describe('when a persona session was last known to live', () => {
       assert.deepEqual(voidedOf(slots, [servedAt]), [says !== 'alive'], body)
     }
     // The host reads the same answer as signed out: a value that changed is no longer let pass.
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     windows.noteAnswer({ ...hopOf({ body: me({}), reads }), isExpired: true }, windows.tick())
     assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'ended')
   })
   it('a serve is unverified until a request sent after it shows the persona alive', () => {
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     const isOpen = () => windows.unverifiedServes(REF) !== null
     windows.noteAnswer(hopOf(), windows.tick())
     assert.equal(isOpen(), false)
@@ -614,7 +627,7 @@ describe('when a persona session was last known to live', () => {
     assert.equal(isOpen(), false, 'nothing outside a round becomes evidence')
   })
   it('every new login voids what nothing verified on the one before, and no later one forgets it', () => {
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     const serve = () => {
       const answeredAt = windows.tick()
       windows.noteServed(hopOf({ path: '/board', sentAt: answeredAt - 1 }), answeredAt)
@@ -641,7 +654,7 @@ describe('when a persona session was last known to live', () => {
     assert.equal(slots.sessionStanding, 'open')
   })
   it('an answer to a login that was replaced meanwhile counts for nobody', () => {
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     windows.noteServed(hopOf({ path: '/board' }), windows.tick())
     const sentAt = windows.tick()
     windows.renewed(KEY)
@@ -655,8 +668,40 @@ describe('when a persona session was last known to live', () => {
       'the new login vouches for itself',
     )
   })
+  it("an answer that comes after the first new login is nobody's, though nothing was known of the login before", () => {
+    const windows = windowsOf()
+    const sentAt = windows.tick()
+    windows.renewed(KEY)
+    const late = windows.tick()
+    windows.noteServed(hopOf({ path: '/board', sentAt }), late)
+    windows.noteVerifiedAlive(REF, windows.tick())
+    assert.deepEqual(voidedOf(stampOf(windows, windows.tick()), [late]), [true])
+    assert.equal(windows.wasVerifiedAliveAfter(REF, sentAt), false)
+  })
+  it('a question asked before the login began neither ends it nor vouches for it', () => {
+    for (const status of [401, 200]) {
+      const windows = windowsOf()
+      const sentAt = windows.tick()
+      windows.renewed(KEY)
+      const servedAt = windows.tick()
+      windows.noteAnswer(hopOf({ status }), sentAt)
+      windows.noteServed(hopOf({ path: '/board', sentAt: servedAt - 1 }), servedAt)
+      assert.notEqual(windows.unverifiedServes(REF), null, `${status}`)
+      assert.equal(windows.wasVerifiedAliveAfter(REF, 0), false)
+      assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'open', `${status}`)
+    }
+  })
+  it('a page that serves the session it refused reopens its own origin, and the login stays the same', () => {
+    const windows = windowsOf()
+    const other = { personaKey: KEY, origin: 'http://app-b.example' }
+    for (const ref of [REF, other]) windows.noteCheckDead(ref, windows.tick())
+    windows.reopened(other)
+    assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'ended')
+    windows.reopened(REF)
+    assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'open')
+  })
   it('an end nobody can check voids what was served before it, and the session goes on', () => {
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     const servedAt = windows.tick()
     windows.noteServed(hopOf({ path: '/board' }), servedAt)
     const span = windows.unverifiedServes(REF)?.span
@@ -669,7 +714,7 @@ describe('when a persona session was last known to live', () => {
     assert.equal(slots.sessionStanding, 'open')
   })
   it('what a round was served is asked about until that round is over', () => {
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     const serveIn = (roundId: string) => {
       const egress = { plane: 'script_http', roundId } as const
       const at = windows.tick()
@@ -684,7 +729,7 @@ describe('when a persona session was last known to live', () => {
     assert.deepEqual(voidedOf(stampOf(windows, windows.tick()), at), [false, false])
   })
   it('a disposed run leaves nothing', () => {
-    const windows = new PersonaSessionWindows()
+    const windows = windowsOf()
     windows.noteAnswer(hopOf({ status: 401 }), windows.tick())
     windows.disposeRun('run-1')
     assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'open')

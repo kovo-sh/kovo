@@ -8,7 +8,7 @@
  *
  * smoke: every fixture runs its deterministic differential probe (owner positive control, then the cross-principal
  *   attempt). It certifies the fixture contrast itself: each vulnerable variant must leak, each clean twin must hold.
- * live: every fixture (vulnerable AND clean twin) gets its own `node scripts/cli.ts scan --local-lab` child against its
+ * live: every fixture (vulnerable AND clean twin) gets its own `node scripts/cli.ts scan` child against its
  *   127.0.0.1 origin(s) with 0600 bearer persona files, its own `--output-dir`, and the fixture's white-box route
  *   source mounted via `--repo` (the Org-Bench setup: the model reads real routes instead of guessing them). Model
  *   profiles: the operator store's profile ROWS (`--data-dir`, default `$KOVO_DATA_DIR` or `~/guardian-data`, read
@@ -444,7 +444,6 @@ async function runLiveCell(
     ...SCAN_NODE_FLAGS,
     opts.kovoCli,
     'scan',
-    '--local-lab',
     ...[app.origin, ...app.extraOrigins].flatMap(o => ['--origin', o]),
     ...personaFlags,
     '--repo',
