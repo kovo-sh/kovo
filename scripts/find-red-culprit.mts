@@ -32,7 +32,14 @@ import { redact } from './lib/log-redact.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
 import { GATE_SUMMARY_RE, gateFailFile } from './lib/merge-train-red-lock.mts'
 import { NoAnswer, repository, type Revert, type Run } from './lib/red-culprit-git.mts'
-import { type Answer, judge, type Landing, type Line, type Seen, short } from './lib/red-culprit-judge.mts'
+import {
+  type Answer,
+  judge,
+  type Landing,
+  type Line,
+  type Seen,
+  short,
+} from './lib/red-culprit-judge.mts'
 import { type CommitRun, probeCommits } from './lib/red-culprit-probe.mts'
 
 const { defaultExec, MAX_LOG_BYTES, REMOTE_EXEC_TIMEOUT_MS } = (await import(

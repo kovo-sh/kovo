@@ -380,7 +380,10 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     const r = await sb.find(fast(A), '', green)
     assert.deepEqual([r.code, r.json.files[0].kind], [0, 'nobody'], r.why)
     assert.ok(r.json.files[0].reason.includes(`one candidate is ${first.slice(0, 12)} `), r.why)
-    assert.match(r.json.files[0].reason, /brings back src\/a\/k\.txt, which a later landing deleted$/)
+    assert.match(
+      r.json.files[0].reason,
+      /brings back src\/a\/k\.txt, which a later landing deleted$/,
+    )
   })
 
   const STOPPED = "The action 'Run ui' has timed out after 20 minutes."
@@ -398,7 +401,10 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     ],
     [
       'tests that failed and name no file',
-      { ...fast(A), 'docker suites': ['not ok 1 - a case', '##[error]Process completed with exit code 1.'] },
+      {
+        ...fast(A),
+        'docker suites': ['not ok 1 - a case', '##[error]Process completed with exit code 1.'],
+      },
       { job: 'docker suites', why: 'names no test file' },
     ],
     [
@@ -478,7 +484,12 @@ function poolRig(t: TestContext, nodes: readonly string[] = [NODE, OTHER_NODE]) 
   }
   /** The pool's own command, as the merge train calls it. */
   const scheduler = async (...args: string[]) => {
-    const r = await spawnAsync(t, process.execPath, [SCHEDULER, ...args, '--json'], at('no such commit'))
+    const r = await spawnAsync(
+      t,
+      process.execPath,
+      [SCHEDULER, ...args, '--json'],
+      at('no such commit'),
+    )
     return JSON.parse(r.stdout) as Json
   }
   const start = () => startForTest(t, process.execPath, argv, at('no such commit'))
@@ -530,7 +541,11 @@ describe('on the pool', { concurrency: 2 }, () => {
     await scheduler('release', '--lease-id', landing.leaseId)
     const [code] = await once(child, 'close')
     assert.equal(code, 0, output())
-    const report = JSON.parse(output().split('\n').find(l => l.startsWith('{"run"'))!) as Json
+    const report = JSON.parse(
+      output()
+        .split('\n')
+        .find(l => l.startsWith('{"run"'))!,
+    ) as Json
     assert.equal(report.files[0].commit, bad, output())
   })
 })
