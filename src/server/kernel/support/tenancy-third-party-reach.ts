@@ -68,7 +68,11 @@ import {
   shortItemId,
 } from './tenancy-handover-planes.ts'
 import { handsNoCredential, onForeignFork } from './tenancy-foreign-fork.ts'
-import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
+import {
+  capabilityTokens,
+  capabilityTokensLenient,
+  isWireCapabilityToken,
+} from './wire-capability-tokens.ts'
 import { isWireIdentityValue } from './wire-identity-floor.ts'
 
 export type { HostUniverseStamp } from './tenancy-foreign-fork.ts'
@@ -169,11 +173,11 @@ function grantObjectReadShape(f: FactExchange, path: string, probePath: string):
   return true
 }
 
-/** Identity-shaped capability runs of `texts` (zero regexes; normalized). */
+/** Identity-shaped capability runs of `texts` (zero regexes; normalized). Lenient: one more run only ever ties or links. */
 function identityRuns(texts: readonly string[]): Set<string> {
   const out = new Set<string>()
   for (const t of texts)
-    for (const v of capabilityTokens(t)) if (identityToken(normStr(v))) out.add(normStr(v))
+    for (const v of capabilityTokensLenient(t)) if (identityToken(normStr(v))) out.add(normStr(v))
   return out
 }
 
@@ -897,7 +901,7 @@ function shownValues(
   if (json.unread || json.inexact.some(n => !json.wireNumbers.has(n))) return null
   // Exact wire spellings (matched case-folded below, compared exact-case with `heldBefore`).
   const handed = new Set(
-    json.keys.flatMap(capabilityTokens).filter(v => {
+    json.keys.flatMap(capabilityTokensLenient).filter(v => {
       const n = normStr(v)
       return identityToken(n) && !shortItemId(n)
     }),
@@ -906,11 +910,11 @@ function shownValues(
   // invite code `xkqvbnmwzr`): EVERY value / header run at the shared issued-capability floor counts. A word and a code
   // are indistinguishable on the wire, so the ambiguity fails closed (FIX-INERT-READ-LOWERCASE-CODE).
   for (const t of [...json.vals, ...shown, wj.kind === 'invalid_or_truncated' ? body : ''])
-    for (const v of capabilityTokens(t)) {
+    for (const v of capabilityTokensLenient(t)) {
       const n = normStr(v)
       if (!shortItemId(n) && (identityToken(n) || n.length >= CAPABILITY_FLOOR_CHARS)) handed.add(v)
     }
-  for (const v of (forkSent ?? []).flatMap(capabilityTokens))
+  for (const v of (forkSent ?? []).flatMap(capabilityTokensLenient))
     if (identityToken(normStr(v)) && !shortItemId(normStr(v))) handed.add(v)
   return handed
 }
