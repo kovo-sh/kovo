@@ -229,7 +229,9 @@ test('bitter-lesson-factory --record-wave measures the same base; growth and a m
   t.after(() => rmSync(out, { recursive: true, force: true }))
   const replay = join(out, 'replay.json')
   const totals = { regressions: 0, cleanTwinFPs: 0, replayed: 1, cleanTwinSnapshotsEvaluated: 1 }
-  writeFileSync(replay, JSON.stringify({ totals, incomplete: false }))
+  const report = (outcome: string, gaps: readonly string[] = []) =>
+    writeFileSync(replay, JSON.stringify({ outcome, gaps, totals }))
+  report('complete')
   const { KOVO_GATE_BASE_REF: _base, ...env } = process.env
   const record = (id: string) =>
     spawnSync(
@@ -242,6 +244,11 @@ test('bitter-lesson-factory --record-wave measures the same base; growth and a m
     )
   assert.equal(record('w0').status, 2, 'HEAD is the root commit: no base')
   r.commit({ [A]: regexes(1) })
+  report('incomplete', ['cohort_without_clean_twin'])
+  const partial = record('w1')
+  assert.equal(partial.status, 1, partial.stdout)
+  assert.match(partial.stderr, /replay outcome=incomplete cohort_without_clean_twin/)
+  report('complete')
   const ok = record('w1')
   assert.equal(ok.status, 0, ok.stderr)
   const { recorded } = JSON.parse(ok.stdout)

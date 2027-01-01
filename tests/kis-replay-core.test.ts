@@ -355,10 +355,11 @@ test('an unreadable input is reported and never hides the sources around it', as
 
 test('drift compares confirmations first, then reject codes', () => {
   const confirmed = { kind: 'confirmed' } as const
-  const rejected = (rejectCode: string) => ({ kind: 'rejected', rejectCode }) as const
+  const rejected = (rejectCode: string, reason = '') =>
+    ({ kind: 'rejected', rejectCode, reason }) as const
   assert.equal(kisDriftOf(confirmed, confirmed), 'none')
   assert.equal(kisDriftOf(confirmed, rejected('a')), 'regression')
   assert.equal(kisDriftOf(rejected('a'), confirmed), 'flip')
-  assert.equal(kisDriftOf(rejected('a'), rejected('a')), 'none')
+  assert.equal(kisDriftOf(rejected('a'), rejected('a', 'reworded')), 'none')
   assert.equal(kisDriftOf(rejected('a'), rejected('b')), 'veto_shift')
 })
