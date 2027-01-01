@@ -25,7 +25,7 @@ import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverag
 import { accessOpenOps } from './helpers/open-rows.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
-const APP = 'http://app-a.test'
+const APP = 'http://app-a.localhost'
 const SPELLED = 'DELETE /items/:id'
 const ON_A = 'DELETE /a/items/:id'
 const ON_B = 'DELETE /b/items/:id'
