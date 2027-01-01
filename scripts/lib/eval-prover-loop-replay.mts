@@ -21,6 +21,8 @@ import { KovoRunRecipeCards } from '../../src/server/engine/coding-swarm/kovo-ru
 import {
   kovoRunRouteOf,
   kovoRunRouteUsageError,
+  KOVO_SDK_DOCS,
+  KOVO_SDK_DTS_FILE,
   type KovoRunProveCommand,
   parseKovoRunCommand,
   proveScriptSourceOf,
@@ -34,11 +36,24 @@ import type {
 } from '../../src/server/engine/coding-swarm/run-replay-store.ts'
 import { assertNever } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import { RunSurfaceAdapter } from '../../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import {
+  renderSharedPlaneReadme,
+  SHARED_PLANE_README_FILE,
+} from '../../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { SourceRouteSink } from '../../src/server/engine/coding-swarm/source-route-sink.ts'
-import { SwarmBoard } from '../../src/server/engine/coding-swarm/swarm-board.ts'
+import {
+  buildBoardVaultScrubber,
+  SwarmBoard,
+} from '../../src/server/engine/coding-swarm/swarm-board.ts'
 import type { CodingSwarmToolOutput } from '../../src/server/engine/coding-swarm/tool-surface.ts'
 import { MOUNTS } from '../../src/server/runtime/sandbox/mount-manifest.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import { renderSlimKovoSdkDts } from '../../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import {
+  PROVE_SDK_DOCS_DIRNAME,
+  renderProveSdkDocs,
+} from '../../src/server/verify/coding-prove/prove-sdk-docs.ts'
+import { runFrozenLine, type ShellText } from './eval-frozen-shell.mts'
 import {
   callIssues,
   type EvalToolCall,
@@ -111,6 +126,12 @@ export class FrozenProverSession {
     this.scenario = scenario
     const { scene, operations, opening } = scenario
     this.openingOps = scriptOperationsOf(opening.script).all
+    // No Kovo-held value exists in a frozen session, so its scrubber has none to hide.
+    this.board.bindFactPlane({
+      scrubber: buildBoardVaultScrubber(() => []),
+      count: () => undefined,
+      mirror: () => undefined,
+    })
     this.surface = new RunSurfaceAdapter({
       target: scene.origins[0] ?? '',
       ledger: new RunSurfaceLedger(),
@@ -130,7 +151,20 @@ export class FrozenProverSession {
       routeLedger: this.surface,
       spillRouteCoverage: () => undefined,
     })
+    this.mountManuals()
     this.files.set(OBSERVED_SURFACE, scene.observed.map(l => JSON.stringify(l.record)).join('\n'))
+  }
+
+  /** The manuals a live session has mounted, from the renderers that publish them. */
+  private mountManuals(): void {
+    const shared = MOUNTS.shared.target
+    this.files.set(`${shared}/${SHARED_PLANE_README_FILE}`, renderSharedPlaneReadme())
+    this.files.set(`${shared}/${KOVO_SDK_DTS_FILE}`, renderSlimKovoSdkDts())
+    for (const { file, markdown } of renderProveSdkDocs())
+      this.files.set(`${shared}/${PROVE_SDK_DOCS_DIRNAME}/${file}`, markdown)
+    for (const [file, render] of Object.entries(KOVO_SDK_DOCS))
+      for (const root of [MOUNTS.sdk.target, `${shared}/kovo-sdk`])
+        this.files.set(`${root}/${file}`, render())
   }
 
   get isSealed(): boolean {
@@ -140,50 +174,58 @@ export class FrozenProverSession {
   /** Answer one tool call: its result as the session reads it, and what each of its host commands did. */
   async answer(call: EvalToolCall): Promise<{ text: string; events: readonly LoopEvent[] }> {
     const answered = await this.dispatch(call)
-    return {
-      text: answered.map(({ out }) => `exit=${out.exitCode}\n${out.text}`).join('\n'),
-      events: answered.map(a => a.event),
-    }
+    const { exitCode, text } = answered.out
+    return { text: `exit=${exitCode}\n${text}`, events: answered.events }
   }
 
-  private async dispatch(call: EvalToolCall): Promise<Answered[]> {
+  private async dispatch(
+    call: EvalToolCall,
+  ): Promise<{ readonly out: ShellText; readonly events: readonly LoopEvent[] }> {
+    const one = ({ out, event }: Answered) => ({ out, events: [event] })
     if (call.name === 'end_task')
-      return [
-        {
-          out: ok('end_task accepted: your report is with the Root'),
-          event: { kind: 'end_task' },
-        },
-      ]
+      return {
+        out: ok('end_task accepted: your report is with the Root'),
+        events: [{ kind: 'end_task' }],
+      }
     const { command, stdin } = call.arguments
     if (call.name !== 'bash' || typeof command !== 'string')
-      return [refusedCall(`${call.name}: not a call this session serves`)]
+      return one(refusedCall(`${call.name}: not a call this session serves`))
     const script = typeof stdin === 'string' ? stdin : undefined
     const parsed = parseCodingSwarmCommand(command, script, 'execute')
     switch (parsed.kind) {
       case 'builtin':
-        return [await this.builtin(parsed.builtin, parsed.argv, parsed.stdin)]
+        return one(await this.builtin(parsed.builtin, parsed.argv, parsed.stdin))
       case 'relay': {
-        // The pipes around a relayed builtin are not run: its whole output is the answer.
-        const out: Answered[] = []
-        for (const step of parsed.steps)
-          out.push(await this.builtin(step.builtin, step.argv, step.stdin ?? script))
-        return out
+        const events: LoopEvent[] = []
+        const steps = [...parsed.steps]
+        const runStep = async (step: (typeof steps)[number]): Promise<ShellText> => {
+          const { out, event } = await this.builtin(step.builtin, step.argv, step.stdin ?? script)
+          events.push(event)
+          return out
+        }
+        const out = await runFrozenLine(this.files, parsed.lineArgv, words => {
+          const next = steps[0]
+          if (next === undefined || !words.includes(next.builtin)) return null
+          steps.shift()
+          return runStep(next)
+        })
+        // A step the line reader did not reach (inside a loop or a branch) still counts as sent.
+        const rest: ShellText[] = []
+        for (const step of steps) rest.push(await runStep(step))
+        const last = rest.at(-1) ?? out
+        const text = [out, ...rest].map(o => o.text).join('\n')
+        return { out: { exitCode: last.exitCode, text }, events }
       }
       case 'shell':
-        return [this.read(parsed.lineArgv ?? [])]
+        return {
+          out: await runFrozenLine(this.files, parsed.lineArgv ?? [], () => null),
+          events: [OTHER],
+        }
       case 'error':
-        return [refusedCall(parsed.message)]
+        return one(refusedCall(parsed.message))
       default:
         return assertNever(parsed, 'ParsedCodingSwarmCommand')
     }
-  }
-
-  /** The few files a black-box prover reads; any other command gets the workspace-less session's own refusal. */
-  private read(argv: readonly string[]): Answered {
-    const file = argv.map(a => this.files.get(a)).find(text => text !== undefined)
-    if (file !== undefined) return { out: ok(file), event: OTHER }
-    const text = `bash: '${argv[0] ?? ''}' unavailable without a workspace sandbox (read-only: cat)`
-    return { out: { exitCode: 127, text }, event: OTHER }
   }
 
   private async builtin(

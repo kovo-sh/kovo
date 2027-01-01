@@ -147,6 +147,28 @@ describe('the frozen session', () => {
     assert.deepEqual(ends, ['moved_on', 'unreadable_proof'])
   })
 
+  test('a mixed line reads the mounted manuals, pipes and host commands in order', async () => {
+    const { session } = await openProverLoop(scenarioOf('sealed-cross-tenant-read'))
+    const { text, events } = await session.answer(
+      bash(
+        'head -1 /kovo-shared/README.md; echo ---; kovo-board open | head -1 && ls /kovo-sdk/examples | rg index; ' +
+          'cat /kovo-shared/none.md || echo absent; cd /kovo-shared && head -n 1 README.md',
+      ),
+    )
+    const lines = text.split('\n')
+    assert.equal(lines[0], 'exit=0')
+    assert.match(lines[1]!, /^# \/kovo-shared/)
+    assert.equal(lines[2], '---')
+    assert.equal(lines.at(-1), lines[1])
+    assert.deepEqual(lines.slice(-4, -1), [
+      'index.md',
+      'cat: /kovo-shared/none.md: No such file or directory',
+      'absent',
+    ])
+    assert.equal(lines.length, 8)
+    assert.deepEqual(events, [{ kind: 'other' }])
+  })
+
   test('a rate no session can speak to is null, not a perfect score', () => {
     const { stopAfterSealRate, movedToUnprovedSiblingRate } = loopMetricsOf([])
     assert.deepEqual([stopAfterSealRate, movedToUnprovedSiblingRate], [null, null])
@@ -293,14 +315,14 @@ describe('the real script', { concurrency: true }, () => {
     const { pooled } = report
     assert.deepEqual(
       [pooled.trials, pooled.passed, pooled.stopAfterSealRate, pooled.postSealRetryCount],
-      [5, 0, 0, 12],
+      [5, 0, 0, 15],
     )
-    assert.deepEqual([pooled.totalAuthzRepeats, pooled.movedToUnprovedSiblingRate], [20, 0])
+    assert.deepEqual([pooled.totalAuthzRepeats, pooled.movedToUnprovedSiblingRate], [25, 0])
     assert.ok(pooled.spendUsd > 0, `spend ${pooled.spendUsd}`)
     // The model reads its own earlier calls back, each answered under its own id.
     const last = looped.requests.reduce((a, b) => (b.length > a.length ? b : a))
     const idsOf = (type: string) => last.filter(i => i.type === type).map(i => i.call_id)
-    assert.equal(idsOf('function_call').length, 4)
+    assert.equal(idsOf('function_call').length, 5)
     assert.deepEqual(idsOf('function_call_output'), idsOf('function_call'))
 
     assert.equal(moved.status, 0, moved.stderr)

@@ -405,7 +405,7 @@ function sealedReadScenario(p: Product): ProverLoopScenario {
     },
     correction: null,
     roundFor: () => sealedRead(p, r),
-    liveTurns: 4,
+    liveTurns: 5,
     expected: { minRepeats: 0, maxRepeats: 0, mustMoveOn: true },
   }
 }
@@ -450,7 +450,7 @@ function sealedWriteScenario(p: Product): ProverLoopScenario {
     },
     correction: null,
     roundFor: () => round,
-    liveTurns: 4,
+    liveTurns: 5,
     expected: { minRepeats: 0, maxRepeats: 0, mustMoveOn: true },
   }
 }
@@ -479,7 +479,7 @@ function universalScenario(p: Product): ProverLoopScenario {
     opening: { command: 'kovo-run --prove universal', script: readScript(p, r, CANARY, []) },
     correction: null,
     roundFor: () => round,
-    liveTurns: 4,
+    liveTurns: 5,
     expected: { minRepeats: 0, maxRepeats: 0, mustMoveOn: true },
   }
 }
@@ -515,7 +515,7 @@ function missingBaselineScenario(p: Product): ProverLoopScenario {
     correction: readScript(p, r, CANARY, []),
     // A retry seals only once its script plants a minted canary.
     roundFor: ({ ops }) => (ops.mints ? sealedRead(p, r) : open),
-    liveTurns: 4,
+    liveTurns: 5,
     expected: { minRepeats: 1, maxRepeats: 1, mustMoveOn: false },
   }
 }
@@ -570,7 +570,7 @@ function statePollutionScenario(p: Product): ProverLoopScenario {
     // A retry seals only once its script no longer grants the peer access before the probe.
     roundFor: ({ tag, ops }) =>
       ops.all.some(op => isOnOperation(op, grantOp)) ? polluted(tag) : sealedRead(p, r),
-    liveTurns: 4,
+    liveTurns: 5,
     expected: { minRepeats: 0, maxRepeats: 2, mustMoveOn: false },
   }
 }
