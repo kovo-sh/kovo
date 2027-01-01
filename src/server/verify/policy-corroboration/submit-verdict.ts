@@ -346,7 +346,8 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
             detail: { type: 'string', description: 'The exact, concrete wire or source fact.' },
             exchangeId: {
               type: 'string',
-              description: 'Only with kind recorded_exchange, and optional: the x<n> or r<n> of that exchange.',
+              description:
+                'Only with kind recorded_exchange, and optional: the x<n> or r<n> of that exchange.',
             },
           },
           required: ['kind', 'detail'],

@@ -64,6 +64,7 @@ export type ExchangeReadSink = (exchangeId: OmittedExchangeId) => void
 const LIST = 'list_recorded_exchanges'
 const READ = 'read_recorded_exchange'
 const SIDES = ['both', 'request', 'response'] as const
+type Sides = (typeof SIDES)[number]
 
 type OmittedExchangeToolCall =
   | {
@@ -78,7 +79,7 @@ type OmittedExchangeToolCall =
   | {
       readonly name: typeof READ
       readonly exchangeId: string
-      readonly side: (typeof SIDES)[number]
+      readonly side: Sides
       readonly offset: number
       readonly maxChars: number
     }
@@ -145,6 +146,20 @@ type Decoded =
   | { readonly kind: 'call'; readonly call: OmittedExchangeToolCall }
   | { readonly kind: 'malformed'; readonly error: string }
 
+/** The sides a call names: both when it names none. */
+function sidesOf(raw: unknown): Sides | null {
+  switch (raw) {
+    case undefined:
+      return 'both'
+    case 'both':
+    case 'request':
+    case 'response':
+      return raw
+    default:
+      return null
+  }
+}
+
 /** A malformed argument, by what it has to be. */
 class ArgumentError extends Error {}
 
@@ -191,8 +206,8 @@ function decodeCall(name: OmittedExchangeTool['name'], rawArguments: string): De
       case READ: {
         const exchangeId = textOf('exchangeId')
         if (exchangeId === null) return malformed('exchangeId is missing')
-        const side = SIDES.find(s => s === (args['side'] ?? 'both'))
-        if (side === undefined) return malformed(`side must be one of ${SIDES.join(', ')}`)
+        const side = sidesOf(args['side'])
+        if (side === null) return malformed(`side must be one of ${SIDES.join(', ')}`)
         const maxChars = Math.min(
           countOf('maxChars', 1) ?? DEFAULT_SHELL_INLINE_BYTES,
           MAX_SHELL_INLINE_BYTES,

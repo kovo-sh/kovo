@@ -26,7 +26,10 @@ const report = (verdict: string, contradictions: readonly object[] = []) =>
 const WRONG = submits('The list handler has no role check.')
 const RIGHT = submits('The rotate handler has no role check.')
 const HEDGE = hedge(null)
-const NAMED = hedge({ kind: 'unrecorded', detail: 'No recorded exchange states the role of this actor.' })
+const NAMED = hedge({
+  kind: 'unrecorded',
+  detail: 'No recorded exchange states the role of this actor.',
+})
 const CONSISTENT = report('consistent')
 const FINDINGS = [
   ['not_established', report('not_established'), 'span_claim_not_established'],

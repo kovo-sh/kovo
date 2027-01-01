@@ -487,10 +487,7 @@ function caseDocOf(
   const handlesOf = (of: readonly ReviewerFact[]): readonly string[] =>
     of.flatMap(f => (isAnon(f) ? [] : [f.actorPersona!]))
   let personaTokens = tokensFor(
-    [
-      ...handlesOf(facts),
-      ...siblingPersonas.map(p => p.handle),
-    ],
+    [...handlesOf(facts), ...siblingPersonas.map(p => p.handle)],
     'P',
     draw,
   )

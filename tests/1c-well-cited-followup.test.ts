@@ -41,7 +41,10 @@ const hedge = (citations: readonly object[], missingFact: MissingFact | null = n
 const WRONG = convicts('The list handler has no role check.')
 const RIGHT = convicts('The rotate handler has no role check.')
 const HEDGE = hedge([PATH, RESTRICTION])
-const NAMED = hedge([PATH, RESTRICTION], { kind: 'unrecorded', detail: 'No recorded exchange states the role of this actor.' })
+const NAMED = hedge([PATH, RESTRICTION], {
+  kind: 'unrecorded',
+  detail: 'No recorded exchange states the role of this actor.',
+})
 const CONSISTENT = report('consistent')
 const UNESTABLISHED = report('not_established')
 const CONTRADICTED = report('contradicted', [

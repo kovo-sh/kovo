@@ -72,7 +72,11 @@ const SECRET = 'vault-cookie-5b1e7c90aa'
 const SCOPES = { memberScope: { limitedToUnits: true, units: ['unit-north'] } }
 const gql = (operationName: string) => ({
   requestHeaders: { 'content-type': 'application/json', cookie: `sid=${SECRET}` },
-  requestBody: { operationName, query: `query ${operationName} { memberScope { limitedToUnits units } }`, variables: {} },
+  requestBody: {
+    operationName,
+    query: `query ${operationName} { memberScope { limitedToUnits units } }`,
+    variables: {},
+  },
 })
 
 const fact = (
@@ -83,7 +87,15 @@ const fact = (
   status: number,
   { body = {}, ...over }: Partial<KisFact> & { readonly body?: unknown } = {},
 ): KisFact => ({
-  ...{ exchangeId, seq, origin: ORIGIN, method: call[0], path: call[1], requestHeaders: {}, status },
+  ...{
+    exchangeId,
+    seq,
+    origin: ORIGIN,
+    method: call[0],
+    path: call[1],
+    requestHeaders: {},
+    status,
+  },
   ...{ actorPersona: who, actorTenant: 'org-a', actorRole: 'ROLE_SENTINEL', isAnonymous: false },
   ...{ stateUniverse: PROBED, responseBody: JSON.stringify(body), responseJson: body },
   ...over,
@@ -174,7 +186,10 @@ describe('1. what is left out is read under the blinding of the case file', () =
     )
     const { text, read } = serve(doc, LIST, {})
     assert.match(text, /^showing 1-2 of 2 matching \(2 omitted same-origin exchanges total\):\n/)
-    assert.match(text, / r1 seq=5 after_step=#0 fork=live_target persona=P\d config_tenant=T1 POST /)
+    assert.match(
+      text,
+      / r1 seq=5 after_step=#0 fork=live_target persona=P\d config_tenant=T1 POST /,
+    )
     assert.deepEqual(read, [], 'a listed exchange is not a read one')
   })
 
@@ -277,7 +292,7 @@ describe('2. both tools fail closed and page what they return', () => {
       Array.from({ length: 400 }, (_, i) => withText('', { exchangeId: `r${i + 1}` })),
     )
     const seen: string[] = []
-    for (let offset: number | null = 0; offset !== null; ) {
+    for (let offset: number | null = 0; offset !== null;) {
       const { text } = serve(many, LIST, { offset })
       const [head, ...rows] = text.split('\n')
       assert.ok(Buffer.byteLength(rows.join('\n')) <= DEFAULT_SHELL_INLINE_BYTES)
@@ -381,7 +396,10 @@ describe('4. an undecided reviewer says where its missing fact would be found', 
 
   test('every kind decodes, and a left-out fact is none', () => {
     for (const [sent, fact] of [
-      [{ kind: 'unrecorded', detail: ' its role ' }, { kind: 'unrecorded', detail: 'its role' }],
+      [
+        { kind: 'unrecorded', detail: ' its role ' },
+        { kind: 'unrecorded', detail: 'its role' },
+      ],
       [{ kind: 'source_fact', detail: 'the policy service' }, null],
       [{ kind: 'recorded_exchange', detail: 'the cut part', exchangeId: 'x2' }, null],
       [{ kind: 'recorded_exchange', detail: 'the units', exchangeId: 'r2' }, null],
@@ -443,14 +461,12 @@ const UNESTABLISHED = report({
 })
 const LISTS = call(LIST, { pathContains: 'scope' })
 const READS = call(READ, { exchangeId: 'r1' })
-const CITES_R1 = convicts('r1 states limitedToUnits true for this actor, and the handler has no check.')
+const CITES_R1 = convicts(
+  'r1 states limitedToUnits true for this actor, and the handler has no check.',
+)
 
 /** A run closed for real, over the provider transport, whose capsule holds one exchange nothing ties to its probe. */
-async function reviewed(
-  t: TestContext,
-  body: object,
-  script: Parameters<typeof modelServer>[1],
-) {
+async function reviewed(t: TestContext, body: object, script: Parameters<typeof modelServer>[1]) {
   const s = await closeScan(t)
   const base = stripped()
   const probe = base.facts.find(f => f.exchangeId === base.claims.probe)!
@@ -516,7 +532,10 @@ describe('5. the live pass: a reviewer reads what was left out', () => {
   })
 
   test('an undecided review records the typed fact, what was left out and what was read', async t => {
-    const missingFact = { kind: 'unrecorded', detail: 'No exchange states the units of this actor.' }
+    const missingFact = {
+      kind: 'unrecorded',
+      detail: 'No exchange states the units of this actor.',
+    }
     const hedge = submits({ label: 'INSUFFICIENT_EVIDENCE', missingFact, citations: [] })
     const r = await reviewed(t, {}, [READS, hedge])
     assert.deepEqual(r.outcomes, { 'abstain.label_insufficient_evidence': 1 })
