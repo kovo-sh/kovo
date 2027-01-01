@@ -373,7 +373,7 @@ export function validateRelayRequest(raw: unknown): RelayRequest {
       reject('each file must be {name, content} strings')
     const name = String((f as Record<string, unknown>).name)
     if (isRelayAttachmentName(name)) {
-      const fault = relayAttachmentFault(f as unknown as RelayFile)
+      const fault = relayAttachmentFault(name, String((f as Record<string, unknown>).content))
       if (fault) reject(fault)
     } else if (!FILE_NAME_RE.test(name) || name.includes('..'))
       reject(`invalid relayed file name ${JSON.stringify(name)} (path traversal?)`)

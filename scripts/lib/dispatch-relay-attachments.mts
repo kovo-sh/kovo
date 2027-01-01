@@ -26,11 +26,11 @@ export function isRelayAttachmentName(name: string): boolean {
 }
 
 /** Why a carried attachment's content is refused (not canonical base64, or over the per-file limit), else null. */
-export function relayAttachmentFault(f: CarriedFile): string | null {
-  const bytes = Buffer.from(f.content, 'base64')
-  if (bytes.toString('base64') !== f.content) return `attachment ${f.name}: malformed base64`
+export function relayAttachmentFault(name: string, content: string): string | null {
+  const bytes = Buffer.from(content, 'base64')
+  if (bytes.toString('base64') !== content) return `attachment ${name}: malformed base64`
   if (bytes.length > ATTACH_MAX_BYTES)
-    return `attachment ${f.name} is ${bytes.length} bytes (max ${ATTACH_MAX_BYTES})`
+    return `attachment ${name} is ${bytes.length} bytes (max ${ATTACH_MAX_BYTES})`
   return null
 }
 

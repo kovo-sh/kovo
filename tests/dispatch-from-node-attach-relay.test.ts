@@ -148,7 +148,10 @@ describe('relayed --attach fails closed', () => {
       argv: ['--dag', 'f1.json'],
       files: [
         { name: 'f0.md', content: '# Task\n' },
-        { name: 'f1.json', content: JSON.stringify([{ stream: 's', promptFile: 'f0.md', attach }]) },
+        {
+          name: 'f1.json',
+          content: JSON.stringify([{ stream: 's', promptFile: 'f0.md', attach }]),
+        },
       ],
     })
     for (const attach of [['/etc/hostname'], ['f0.md'], [7]])
@@ -157,7 +160,15 @@ describe('relayed --attach fails closed', () => {
   })
 
   it('a carried name that leaves its slot', () => {
-    for (const name of ['../foo', 'a0/../foo', 'a0/..', '/a0/foo', 'a0/b/foo', 'a0/.ssh', 'b0/foo']) {
+    for (const name of [
+      '../foo',
+      'a0/../foo',
+      'a0/..',
+      '/a0/foo',
+      'a0/b/foo',
+      'a0/.ssh',
+      'b0/foo',
+    ]) {
       const files = [{ name, content: b64('x') }]
       rejects(() => validateRelayRequest(attachRequest(name, files)), /invalid relayed file name/)
       rejects(() => materializeAttachment(files[0], root, RelayRejectError), /invalid relayed/)
@@ -204,7 +215,10 @@ describe('relayed --attach fails closed', () => {
     const full = Array.from({ length: count }, (_, i) =>
       put(`full-${i}.log`, big.subarray(0, ATTACH_MAX_BYTES)),
     )
-    rejects(() => build([...JOB, ...full.flatMap(p => ['--attach', p])]), /RELAY_ENVELOPE_MAX_BYTES/)
+    rejects(
+      () => build([...JOB, ...full.flatMap(p => ['--attach', p])]),
+      /RELAY_ENVELOPE_MAX_BYTES/,
+    )
   })
 })
 
