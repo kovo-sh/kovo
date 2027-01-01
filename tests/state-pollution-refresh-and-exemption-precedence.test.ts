@@ -221,7 +221,7 @@ describe('an explicit exemption before the cited restriction', () => {
     ])
       assert.ok(standard.includes(rule), rule)
     const check =
-      'or return early, before the cited restriction, on an explicit exemption or open-mode setting this request meets ' +
+      'yet those lines return early, before the cited restriction, on an explicit exemption or open-mode setting this request meets ' +
       '(never one met merely because the caller left out or chose the value the restriction checks)'
     assert.ok(flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(check))
   })

@@ -200,7 +200,7 @@ describe('reviewer contract', () => {
     assert.deepEqual(TEXTS.map(sha), [
       '3398addaf35d6934d332e2b257a296f92800edd56514c73c847bdbbc6a472bb3',
       '71ec09e1b508436858cecebeb1882ccc2329315d5fe65e645eae273a4d8c99b1',
-      'fdb4a8ba206223c519077238783a7860c2dcc35dafd55f54d0bf8bc26411d3dc',
+      'c8ab5355616c32a2f7e7347b32a0725a25b07cc3e98558608cc4b1c36bebfd1b',
     ])
   })
 })
