@@ -422,6 +422,8 @@ export interface DbSession {
     busyTimeoutMs: number
   }
   flushNow(): void
+  /** Exchanges sent but in no row: still queued, or given up on without being charged to the run. */
+  unsavedExchanges(): number
   /** Ordering flush of queued writes only (never rethrows a stale background error from an empty queue). */
   flushPendingWrites(): void
   flushBeforeStatement(): void
