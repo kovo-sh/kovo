@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -418,6 +418,38 @@ describe('who joins', { concurrency: 4 }, () => {
     green(g)
     const [first] = g.runs.filter(r => r.node === MAC && r.phase === 'start')
     assert.deepEqual(first?.files, MAC_HEAD)
+  })
+
+  test('while a machine runs for it, the gate says when it will be free, and takes that back at the end', async t => {
+    const rig = macGateRig(t)
+    const board = join(rig.dir, 'pool-tests-only-gates')
+    const since = Date.now()
+    const gate = rig.gate({ ...pool('mac-started'), [MAC]: { holdFor: 'other:looked' } })
+    const frees = () =>
+      (existsSync(board) ? readdirSync(board) : [])
+        .filter(n => n.endsWith('.json'))
+        .flatMap(n => {
+          const { frees } = JSON.parse(readFileSync(join(board, n), 'utf8')) as {
+            frees: { node: string; slots: number; at: number }[]
+          }
+          return frees
+        })
+    let seen = frees()
+    for (; seen.length === 0; seen = frees()) {
+      assert.ok(!t.signal.aborted)
+      await Promise.race([delay(20), gate])
+    }
+    const looked = { kind: 'looked', node: 'other', files: [], phase: 'start' }
+    appendFileSync(rig.runsLog, `${JSON.stringify(looked)}\n`)
+    assert.deepEqual(
+      seen.map(f => f.node),
+      [MAC],
+    )
+    assert.ok(seen[0]!.slots > 0)
+    const headMs = Math.max(...MAC_HEAD.map(f => SECONDS[f] ?? 0)) * 1000
+    assert.ok(seen[0]!.at >= since + headMs, 'no sooner than its first files take')
+    green(await gate)
+    assert.deepEqual(readdirSync(board), [])
   })
 
   const macRuns = (g: Gate) =>
