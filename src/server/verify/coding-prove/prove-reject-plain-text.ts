@@ -23,6 +23,7 @@ import type {
   TenancyTopologyGapFacts,
   TwinRequestFingerprint,
   UnbornAddressGapFacts,
+  UnlistedHopRejectFacts,
 } from './prove-reject-facts-types.ts'
 
 /** The worked script of each rejection family, in the phase blocks (`prove-fork-blocks.ts`). */
@@ -264,6 +265,21 @@ function unbornAddressHint(f: UnbornAddressGapFacts): PlainRejectHint {
   }
 }
 
+/** The requests that kept the round open, as recorded: what each one did is the author's to read in source. */
+function unlistedHopHint(f: UnlistedHopRejectFacts): PlainRejectHint {
+  const sent = f.hops.map(h => `${h.persona ?? 'anon'} ${h.method} ${h.path} -> ${h.status}`)
+  return {
+    diagnosis:
+      `Between the owner's create and the probe the host recorded: ${sent.join('; ')}. The wire does not show that this ` +
+      'changed nothing, so the access may come from it. Send it before the create or after the probe, or drop it.' +
+      (f.wireEffectSealed
+        ? ' The effect is already sealed for Tier-2 policy review: one round without that request may confirm it at ' +
+          'Tier 1; otherwise move on to other unproved operations.'
+        : ''),
+    exampleId: null,
+  }
+}
+
 function sessionCookieCustodyHint(f: SessionCookieCustodyGapFacts): PlainRejectHint {
   const cause = f.probeSignedIn
     ? 'The host saw no Set-Cookie that issued a session cookie of this user, so it cannot tell whether that cookie rides ' +
@@ -303,6 +319,8 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
       return mutationCanaryUnstoredHint(fact)
     case 'unborn_address_gap':
       return unbornAddressHint(fact)
+    case 'unlisted_hop_reject':
+      return unlistedHopHint(fact)
     case 'session_cookie_custody_gap':
       return sessionCookieCustodyHint(fact)
     case 'role_premise_gap':
