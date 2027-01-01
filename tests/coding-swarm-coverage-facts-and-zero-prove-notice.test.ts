@@ -15,12 +15,10 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { narrationNotice } from '../src/server/engine/coding-swarm/root-session.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  buildWorkerSystemPrompt,
-  type WorkerPromptRuntime,
-} from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { buildWorkerSystemPrompt } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { EMPTY_TALLY, emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
+import { account, realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import type { SubWorkerDuty } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -116,22 +114,11 @@ describe('child prose-only reply', () => {
     assert.equal(notice('auditor'), open)
   })
 
-  it('the Turn-0 prompt head is byte-identical and carries no per-session counts', () => {
-    const rt = {
-      repo: { root: '/repo', readFile: async () => '' },
-      allowedOrigins: ['http://a.test'],
-      personas: [
-        {
-          id: 'pa',
-          authenticated: true,
-          tenant: 't',
-          role: 'r',
-          originAllowlist: ['http://a.test'],
-        },
-      ],
-      kernel: { listOracles: () => ['bola'], runProofScript: async () => ({ confirmed: false }) },
-      telemetry: { recordCounter: () => {} },
-    } as unknown as WorkerPromptRuntime
+  it('the Turn-0 prompt head is byte-identical and carries no per-session counts', async t => {
+    const { rt } = await realSwarmRuntime(t, {
+      target: 'http://a.test',
+      personas: { pa: account('t', 'r') },
+    })
     const before = buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_prover')
     assert.equal(buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_prover'), before)
     assert.equal(before.includes('prove_calls=0'), false)

@@ -4,7 +4,6 @@
  */
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,11 +19,9 @@ import {
   type CodingSwarmSessionHandlers,
   dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
-import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
-import { Store } from '../src/server/store.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import { hostProofOf } from './helpers/host-proof.ts'
+import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { FINISHED, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
@@ -52,45 +49,20 @@ const BOARD_LOCAL =
   'scope=board_local: board posts are team coordination notes only; only sealed prove rounds enter Tier 1 ' +
   'confirmation or Tier 2 policy review'
 
-function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
+async function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lead-lifecycle-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const store = new Store(dir)
-  t.after(() => store.close())
-  const { id: projectId } = store.createProject({
-    requestId: randomUUID(),
-    name: 'Lead lifecycle',
-    seeds: ['https://app-a.example'],
-    environment: 'public',
-  })
-  const { id: runId } = store.createRun({
-    requestId: randomUUID(),
-    projectId,
-    goal: 'Screen board leads.',
-    sourceMode: 'public',
-    capabilityTier: 2,
-    budgetUsd: 5,
-    budgetRequests: 200,
-    maxRpsPerOrigin: 30,
-    workerConcurrency: 2,
-    workerMaxTurns: 20,
-  })
-  const repoRoot = join(dir, 'repo')
-  mkdirSync(join(repoRoot, 'src'), { recursive: true })
-  writeFileSync(join(repoRoot, FILE), SOURCE)
-  writeFileSync(join(repoRoot, 'README.md'), 'Every route checks the org.\n')
-  const root = mode === 'whitebox' ? repoRoot : null
+  const repoDir = join(dir, 'repo')
+  mkdirSync(join(repoDir, 'src'), { recursive: true })
+  writeFileSync(join(repoDir, FILE), SOURCE)
+  writeFileSync(join(repoDir, 'README.md'), 'Every route checks the org.\n')
+  const { rt, store, runId } = await realSwarmRuntime(
+    t,
+    mode === 'whitebox' ? { repoDir } : { withoutSource: true },
+  )
+  const root = rt.repo?.rootDir ?? null
   const { board, counters } = factBoundBoard()
   const hostPlane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
-  const rt = {
-    kernel: { postSourceLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
-    repo: root === null ? null : { rootDir: root },
-    telemetry: {
-      recordCounter: () => {},
-      recordEvent: (kind: string, message: string, detail: Record<string, unknown>) =>
-        void store.event(runId, kind, message, { ...detail }),
-    },
-  } as unknown as MinimalSwarmRuntime
   const sourceRoutes = new SourceRouteSink()
   const routeLedger = new RunSurfaceAdapter({
     ledger: new RunSurfaceLedger(),
@@ -206,8 +178,8 @@ const lead = (oracle: string, text: string, route = ROUTE) => [
 ]
 
 describe('claim is one compare-and-swap', () => {
-  it('one worker wins, its re-claim is a no-op, and any area sees the open leads', t => {
-    const h = harness(t)
+  it('one worker wins, its re-claim is a no-op, and any area sees the open leads', async t => {
+    const h = await harness(t)
     h.ok('w1', 'lead', '--at', `${FILE}:7`, '--route', ROUTE, 'removes any row')
     h.ok('w1', ...lead('bola', 'second'))
     assert.match(h.ok('w9', 'leads', '--open'), /^\[open\] #1 lead .*\n\[open\] #2 lead /)
@@ -224,8 +196,8 @@ describe('claim is one compare-and-swap', () => {
     h.refused('w3', /name one lead number/, 'claim', 'first')
   })
 
-  it('leads --open keeps the leads its caller holds, with what the wire answered so far', t => {
-    const h = harness(t)
+  it('leads --open keeps the leads its caller holds, with what the wire answered so far', async t => {
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w2', 'claim', '1')
     const openFor = (workerId: string) => h.ok(workerId, 'leads', '--open')
@@ -254,8 +226,8 @@ describe('claim is one compare-and-swap', () => {
     assert.match(h.ok('w2', 'leads'), /^\[acquitted by w2 \(wire\)\] #1 lead /)
   })
 
-  it("a stopped worker's claims reopen; its settled leads do not", t => {
-    const h = harness(t)
+  it("a stopped worker's claims reopen; its settled leads do not", async t => {
+    const h = await harness(t)
     for (const oracle of ['bola', 'csrf_bypass', 'xss']) h.ok('w1', ...lead(oracle, oracle))
     for (const seq of ['1', '2']) h.ok('w2', 'claim', seq)
     h.ok('w3', 'claim', '3')
@@ -270,8 +242,8 @@ describe('claim is one compare-and-swap', () => {
     h.ok('w4', 'claim', '2')
   })
 
-  it('only a confirmation of the exact route and oracle settles a lead, an acquitted one included', t => {
-    const h = harness(t)
+  it('only a confirmation of the exact route and oracle settles a lead, an acquitted one included', async t => {
+    const h = await harness(t)
     for (const oracle of ['bola', 'csrf_bypass']) h.ok('w1', ...lead(oracle, oracle))
     h.ok('w2', 'claim', '1')
     h.explore('w2', 'r1', DENIED)
@@ -290,8 +262,8 @@ describe('claim is one compare-and-swap', () => {
 })
 
 describe('acquit', () => {
-  it('retires the claimed lead only, never a sibling of its pair, and its event survives the board', t => {
-    const h = harness(t)
+  it('retires the claimed lead only, never a sibling of its pair, and its event survives the board', async t => {
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w1', ...lead('bola', 'the same pair, worded otherwise'))
     h.ok('w1', ...lead('csrf_bypass', 'no token'))
@@ -321,8 +293,8 @@ describe('acquit', () => {
     assert.deepEqual([kind, roundId, summary], ['wire', 'r1', 'the other org is refused'])
   })
 
-  it('refuses every source basis with its reason, an unnamed or incomplete one, and keeps the claim', t => {
-    const h = harness(t)
+  it('refuses every source basis with its reason, an unnamed or incomplete one, and keeps the claim', async t => {
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w2', 'claim', '1')
     for (const offer of [
@@ -342,8 +314,8 @@ describe('acquit', () => {
     assert.deepEqual(h.acquittals(), [])
   })
 
-  it('a black-box run needs a wire falsification', t => {
-    const h = harness(t, 'blackbox')
+  it('a black-box run needs a wire falsification', async t => {
+    const h = await harness(t, 'blackbox')
     h.ok('w1', ...lead('bola', 'no owner check'))
     assert.match(h.ok('w2', 'claim', '1'), /target_mode=blackbox/)
     h.refused('w2', /acquit_source_disabled/, 'acquit', '1', ...GUARD)
@@ -370,8 +342,8 @@ describe('acquit', () => {
 })
 
 describe('a route the wire answered anomalously', () => {
-  it('is ruled out only by a later round of the holder on that route', t => {
-    const h = harness(t)
+  it('is ruled out only by a later round of the holder on that route', async t => {
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.explore(
       'w1',
@@ -404,8 +376,8 @@ describe('a route the wire answered anomalously', () => {
     assert.equal(h.acquittals().length, 2)
   })
 
-  it('a round the target never decided rules nothing out; one decided answer in it does', t => {
-    const h = harness(t)
+  it('a round the target never decided rules nothing out; one decided answer in it does', async t => {
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w2', 'claim', '1')
     const wire = (round: string) => ['acquit', '1', '--basis', 'wire', '--round', round, 'refused']
@@ -438,8 +410,8 @@ describe('a route the wire answered anomalously', () => {
     assert.equal(h.board.leads.rows()[0]?.state.kind, 'acquitted')
   })
 
-  it('a round sent before the claim falsifies nothing', t => {
-    const h = harness(t)
+  it('a round sent before the claim falsifies nothing', async t => {
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.explore('w2', 'r1', ['p2', 'DELETE /api/projects/7', 403])
     h.ok('w2', 'claim', '1')
@@ -454,8 +426,8 @@ describe('what a wire answer rules out', () => {
   const ITEM = 'DELETE /api/projects/7'
   const NOTHING = /rules nothing out/
 
-  it('an access-control lead stays open on a refused shape, a redirect and an owner it serves', t => {
-    const h = harness(t)
+  it('an access-control lead stays open on a refused shape, a redirect and an owner it serves', async t => {
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w2', 'claim', '1')
     for (const [i, status] of [400, 415, 422, 409, 200, 302].entries()) {
@@ -469,8 +441,8 @@ describe('what a wire answer rules out', () => {
     h.ok('w2', ...wire('r9'))
   })
 
-  it("a 404 needs another persona's served read of the same object in the same round", t => {
-    const h = harness(t)
+  it("a 404 needs another persona's served read of the same object in the same round", async t => {
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w2', 'claim', '1')
     const read = (id: number, persona = 'p1') => [persona, `GET /api/projects/${id}`, 200] as const
@@ -492,8 +464,8 @@ describe('what a wire answer rules out', () => {
     )
   })
 
-  it('a lead on an executing input needs the input served, and an unknown oracle no status', t => {
-    const h = harness(t)
+  it('a lead on an executing input needs the input served, and an unknown oracle no status', async t => {
+    const h = await harness(t)
     h.ok('w1', ...lead('sqli', 'raw id'))
     h.refused(
       'w1',
@@ -531,7 +503,11 @@ describe('a lead names its input', () => {
     text,
   ]
   /** One host-published confirmation of `oracle` whose rounds mutated `mutation`. */
-  const confirm = (h: ReturnType<typeof harness>, receiptId: string, mutation: MutationIdentity) =>
+  const confirm = (
+    h: Awaited<ReturnType<typeof harness>>,
+    receiptId: string,
+    mutation: MutationIdentity,
+  ) =>
     h.board.markConfirmed(
       agenticConfirmationOf(
         hostProofOf(receiptId, mutation),
@@ -548,8 +524,8 @@ describe('a lead names its input', () => {
     input: { kind: 'param', name, location },
   })
 
-  it('a proof of one parameter never closes a sibling or an unstated lead, and shows on the latter', t => {
-    const h = harness(t)
+  it('a proof of one parameter never closes a sibling or an unstated lead, and shows on the latter', async t => {
+    const h = await harness(t)
     const posted = (...argv: string[]) => void h.ok('w1', ...argv)
     posted(...named('sort', 'order by'))
     posted(...named('query:q', 'like'))
@@ -575,8 +551,8 @@ describe('a lead names its input', () => {
     assert.equal(h.board.leads.rows()[5]?.beside.length, 3)
   })
 
-  it('one text on two inputs is two leads; an access-control lead is about the whole operation', t => {
-    const h = harness(t)
+  it('one text on two inputs is two leads; an access-control lead is about the whole operation', async t => {
+    const h = await harness(t)
     h.ok('w1', ...named('a', 'same'))
     h.ok('w1', ...named('b', 'same'))
     assert.match(h.ok('w1', ...named('b', 'same')), /already on the board as #2/)
@@ -592,7 +568,7 @@ describe('a lead names its input', () => {
 
 describe('the verbs as a model types them (real dispatcher)', () => {
   it('claim #14 is a lead number, and an acquittal text is prose', async t => {
-    const h = harness(t)
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w1', ...lead('csrf_bypass', 'no token'))
     const claimed = await h.bash('w2', 'kovo-board claim #1 # the first one')
@@ -621,7 +597,7 @@ describe('the verbs as a model types them (real dispatcher)', () => {
   })
 
   it('claim takes no prose: redirections, substitutions and lists stay real bash', async t => {
-    const h = harness(t)
+    const h = await harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     const lines = [
       'kovo-board claim 1 > /tmp/out',
@@ -638,8 +614,8 @@ describe('the verbs as a model types them (real dispatcher)', () => {
 })
 
 describe('openSnapshot', () => {
-  it('counts live open leads and delivers a given-back lead again, a read post never', t => {
-    const h = harness(t)
+  it('counts live open leads and delivers a given-back lead again, a read post never', async t => {
+    const h = await harness(t)
     // Every lead is its own board line for the Root; only a given-back one needs a snapshot after that.
     const at = (area: string, oracle: string) => {
       const [verb, , ...rest] = lead(oracle, oracle)

@@ -8,29 +8,32 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { confirmedSubjectOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { variantIdentityOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
+import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const ORIGIN = 'http://app-a.test'
 const LIST = '/list.php'
 const SOURCE = "<?php\nif ($_GET['view'] === 'edit') edit();\nelse $handlers[$_GET['action']]();\n"
 
+const source = mkdtempSync(join(tmpdir(), 'lead-undeclared-source-'))
+after(() => rmSync(source, { recursive: true, force: true }))
+writeFileSync(join(source, 'list.php'), SOURCE)
+/** One run for every case: no case reads back what it stores. */
+const { rt } = await realSwarmRuntime({ after }, { repoDir: source })
+
 function harness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'lead-undeclared-handler-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const repoRoot = join(dir, 'repo')
   const plane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
-  mkdirSync(repoRoot)
   mkdirSync(plane.hostDir)
-  writeFileSync(join(repoRoot, 'list.php'), SOURCE)
   const { board } = factBoundBoard()
   const ledger = new RunSurfaceLedger()
   board.leads.bindDeclaredVariants(ledger)
@@ -39,12 +42,12 @@ function harness(t: TestContext) {
     personas: [{ id: 'mia', authenticated: true, role: 'member' }],
   })
   const sourceRoutes = new SourceRouteSink()
-  sourceRoutes.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
-  const rt = {
-    kernel: { postSourceLead: () => {} },
-    repo: null,
-    telemetry: { recordCounter: () => {}, recordEvent: () => {} },
-  } as unknown as MinimalSwarmRuntime
+  sourceRoutes.bind({
+    repoRoot: rt.repo!.rootDir,
+    plane,
+    routeLedger,
+    spillRouteCoverage: () => {},
+  })
   const emitter = new SourceLeadEmitter({
     ...{ rt, board, workerId: 'w1', area: 'src', plane },
     role: { kind: 'subworker', duty: 'prover', brief: 'verify leads' },

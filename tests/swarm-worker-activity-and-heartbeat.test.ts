@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { SWARM_EMPTY_RESPONSE_RETRIES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
@@ -20,12 +20,9 @@ import type {
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-shape.ts'
-import {
-  createSwarmRunLedger,
-  type MinimalSwarmRuntime,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { HOST_ONLY_TEST_WORKSPACES, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
+import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 
 const roots: string[] = []
 after(() => {
@@ -35,7 +32,7 @@ after(() => {
 const T0 = 1_000_000
 
 /** A pool with one running child parked on a never-served LLM turn, on a frozen clock `T0`. */
-function parkedPool() {
+async function parkedPool(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-c87-heartbeat-'))
   roots.push(dir)
   const controller = new AbortController()
@@ -49,24 +46,7 @@ function parkedPool() {
     spendUsd: () => 0,
     complete: () => pending,
   }
-  const rt = {
-    hostRuntime: liveRuntimeAtWall(() => T0),
-    allowedOrigins: ['http://127.0.0.1:9'],
-    personas: [],
-    repo: null,
-    kernel: {
-      postSourceLead: () => {},
-      listOracles: () => [],
-      runProofScript: async () => ({ confirmed: false }),
-    },
-    broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
-    vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    surface: { read: () => null },
-    transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
-    workspaces: HOST_ONLY_TEST_WORKSPACES,
-    loopTimeline: UNRECORDED_LOOP,
-  } as unknown as MinimalSwarmRuntime
+  const { rt } = await realSwarmRuntime(t, { clock: liveRuntimeAtWall(() => T0) })
   const board = new SwarmBoard(() => {})
   const counters: string[] = []
   const pool = new SwarmWorkerPool({
@@ -150,8 +130,8 @@ describe('open leads handed to the Root (c90 M4-A)', () => {
   it(
     'surfaces every new lead note (a running verify worker hides none) and counts the injection',
     { timeout: 2000 },
-    async () => {
-      const { pool, close, board, counters } = parkedPool()
+    async t => {
+      const { pool, close, board, counters } = await parkedPool(t)
       try {
         board.postLead('w9', 'area/sub', 'covered by the running verify w1', {
           kind: 'model_authored',

@@ -29,11 +29,14 @@ import { noLabForkPort } from '../src/server/runtime/lab/lab-no-lab-fork-port.ts
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
+import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
+import { buildV9LiveSeam } from '../src/server/engine/live-adapters.ts'
 import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
-import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
+import {
+  createLlmTurnSource,
+  sessionSeamRunFields,
+} from '../src/server/orchestration/run-session-turn-sources.ts'
 import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
@@ -359,7 +362,10 @@ async function closeScan(
   )
   const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
   assert.ok(session.repoDir !== null, 'the project repo is mounted')
-  const persist = bindSwarmLeadPersistence(storage, storage.run(runId), session.secrets)
+  const bridge = buildCodingSwarmRuntimeFromSeam(
+    { ...buildV9LiveSeam(session), ...sessionSeamRunFields(session, undefined) },
+    session.run,
+  )
   const sourceRoutes = new SourceRouteSink()
   const hostPlane = { hostDir: join(dir, 'plane'), mountedAt: '/kovo-shared' }
   sourceRoutes.bind({
@@ -376,15 +382,7 @@ async function closeScan(
   })
   const board = new SwarmBoard(() => {})
   const emitter = new SourceLeadEmitter({
-    rt: {
-      kernel: { postSourceLead: persist },
-      repo: { rootDir: repo },
-      telemetry: {
-        recordCounter: () => {},
-        recordEvent: (kind: string, message: string, detail: Record<string, unknown>) =>
-          void storage.event(runId, kind, message, { ...detail }),
-      },
-    } as unknown as MinimalSwarmRuntime,
+    rt: bridge.runtime,
     plane: hostPlane,
     board,
     workerId: 'w1',
@@ -404,6 +402,7 @@ async function closeScan(
     },
   })
   board.dispose()
+  await bridge.close()
   const closing = closeRunSession(
     session,
     {
