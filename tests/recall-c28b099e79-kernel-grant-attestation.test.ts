@@ -258,7 +258,7 @@ test('@kernel the mutator family rejects every confirming seed whose owner write
   assert.equal(seeds.length, 2)
   for (const seed of seeds)
     for (const m of family) {
-      const subject = seed.capture()
+      const { subject } = seed.capture()
       assert.equal(evaluateFuzzSubject(subject).confirmed, true, seed.id)
       const r = m.mutate(subject)
       assert.ok(r.applied, `${m.variant} applies to ${seed.id}`)
