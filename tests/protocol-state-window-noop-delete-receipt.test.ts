@@ -1,9 +1,9 @@
 /**
  * @kernel
  * A later write ends the readback window of `csrf_bypass` and `authority_twin_mass_assign` only when it touched the
- * credited row. A `DELETE` whose own answer attests zero affected rows (`{"deleted":0}`) explains nothing, so a later
- * read that lost the value still rejects. Any other zero, `false` or empty list in the answer (a column of the returned
- * row, a failure count, an error list, a result code) is no such count, and a mixed answer says nothing: the finding stays. Kernel arms, then the real prove host over a 127.0.0.1
+ * credited row. A `DELETE` whose whole answer is `{"deleted":0}` explains nothing, so a later read that lost the value
+ * still rejects. Any other answer (a count of other rows, a second member, a returned row, a result code) says nothing
+ * about the credited row: the finding stays. Kernel arms, then the real prove host over a 127.0.0.1
  * cookie-session app that serves the written row once and then drops it. Synthetic apps only.
  */
 import assert from 'node:assert/strict'
@@ -189,18 +189,29 @@ for (const { name, judge, dropped, lost, row } of JUDGES) {
       const noContent = remove({ status: 204, responseHeaders: {}, responseBody: '' })
       assert.equal(judge([noContent, lostRow]), 'confirmed')
     })
-    it('FP: a delete whose answer attests zero affected rows explains nothing', () => {
+    it('FP: a delete whose whole answer is a zero deleted-row count explains nothing', () => {
+      assert.equal(judge([answered({ deleted: 0 }), lostRow]), dropped)
+    })
+    it('TP: a zero count of other rows leaves the delete as the reason', () => {
       for (const body of [
-        { deleted: 0 },
-        { deleted: '0' },
-        { deleted: [] },
-        { ok: true, result: { affected: 0 } },
-        { acknowledged: true, deletedCount: 0 },
-        { affected_rows: 0, status: 200 },
-        { id: 7, deleted: 0, errors: [] },
-        { message: 'nothing to delete', deleted: 0, failed: 0 },
+        { ok: true, affectedComments: 0 },
+        { success: true, affected_orders: 0 },
+        { success: true, affectedUsers: [] },
+        { id: 'p-2', comments: { deleted: 0 } },
+        { ok: true, cascade: { deletedCount: 0 } },
+        { ok: true, comments: { deleted: [] } },
       ])
-        assert.equal(judge([answered(body), lostRow]), dropped, JSON.stringify(body))
+        assert.equal(judge([answered(body), lostRow]), 'confirmed', JSON.stringify(body))
+    })
+    it('TP: a soft or queued delete beside a zero count leaves the delete as the reason', () => {
+      for (const body of [
+        { deleted: 0, archived: true },
+        { deleted: 0, status: 'archived' },
+        { id: 'p-2', deleted: 0 },
+      ])
+        assert.equal(judge([answered(body), lostRow]), 'confirmed', JSON.stringify(body))
+      const queued = remove({ status: 202, responseBody: '{"deleted":0}' })
+      assert.equal(judge([queued, lostRow]), 'confirmed')
     })
     it('TP: a zero, false or empty list that is no deleted-row count leaves the delete as the reason', () => {
       for (const body of [
@@ -230,7 +241,7 @@ for (const { name, judge, dropped, lost, row } of JUDGES) {
   })
 }
 
-describe('parity case v007-fp-prereq-noop-delete-fp (@kernel)', () => {
+describe('parity cases of a later delete with a zero count (@kernel)', () => {
   interface Pin {
     readonly id: string
     readonly side: 'fp' | 'tp'
@@ -238,19 +249,26 @@ describe('parity case v007-fp-prereq-noop-delete-fp (@kernel)', () => {
     readonly expectedRejectedBy?: string
     readonly input: Record<string, unknown>
   }
-  const file = new URL('./parity/corpus/v007-fp-prereq-noop-delete-fp.json', import.meta.url)
-  const { r305Pins } = JSON.parse(readFileSync(file, 'utf8')) as {
-    readonly r305Pins: readonly Pin[]
+  const cases = {
+    'v007-fp-prereq-noop-delete-fp': ['fp', 'tp'],
+    'r305-v007-spaced-zero-receipt-8ae9a310a5-fp': ['fp'],
+    'r305-v007-other-rows-zero-count-8ae9a310a5-tp': ['tp'],
   }
-  it('pins both sides', () =>
-    assert.deepEqual([...new Set(r305Pins.map(p => p.side))].sort(), ['fp', 'tp']))
-  for (const { id, side, oracle, input, expectedRejectedBy } of r305Pins)
-    it(`${side} twin: ${id}`, () => {
-      assert.deepEqual(evaluateFuzzSubject({ kind: 'oracle_input', oracle, input }), {
-        confirmed: side === 'tp',
-        rejectedBy: expectedRejectedBy ?? null,
+  for (const [name, sides] of Object.entries(cases)) {
+    const file = new URL(`./parity/corpus/${name}.json`, import.meta.url)
+    const { r305Pins } = JSON.parse(readFileSync(file, 'utf8')) as {
+      readonly r305Pins: readonly Pin[]
+    }
+    it(`${name} pins its sides`, () =>
+      assert.deepEqual([...new Set(r305Pins.map(p => p.side))].sort(), sides))
+    for (const { id, side, oracle, input, expectedRejectedBy } of r305Pins)
+      it(`${side} twin: ${id}`, () => {
+        assert.deepEqual(evaluateFuzzSubject({ kind: 'oracle_input', oracle, input }), {
+          confirmed: side === 'tp',
+          rejectedBy: expectedRejectedBy ?? null,
+        })
       })
-    })
+  }
 })
 
 describe('csrf_bypass with a later delete through the real prove host (loopback)', () => {

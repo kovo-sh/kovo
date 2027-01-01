@@ -12,7 +12,6 @@
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
 import { bindEvidence, type EvidenceBindingRequirement } from './evidence-binding.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
 import {
   type ArmsView,
@@ -42,7 +41,7 @@ import {
   keysIn,
   requestIdempotencyKeys,
 } from './request-idempotency-keys.ts'
-import { hasOwnId, isRecordIdKey } from './tenancy-record-id-keys.ts'
+import { hasOwnId } from './tenancy-record-id-keys.ts'
 import { sameBasePath, sameQueryReading } from './tenancy-visibility-helpers.ts'
 import { foldStatus } from './typed-outcome.ts'
 import {
@@ -738,43 +737,15 @@ function sameBodyApartFrom(a: unknown, b: unknown, sentAt: readonly Path[]): boo
   return x !== null && x === strip(b)
 }
 
-/** `key` names a delete's row count: the method's own past tense (`deleted`, `deletedCount`), or a driver's `affected` rows. */
-function namesDeletedCount(key: string): boolean {
-  const name = key.toLowerCase().replaceAll('_', '')
-  return name === 'deleted' || name === 'deletedcount' || name.startsWith('affected')
-}
+const HTTP_ACCEPTED = 202 // RFC 9110 15.3.3: the work may still run after the answer.
 
 /**
- * The answer `json` of a `DELETE` states that it deleted no row: its row count ({@link namesDeletedCount}) is zero or an
- * empty list, and nothing beside it may tell of a removed row. Any other zero, `false` or empty list is no row count (a column of
- * the returned row, a failure count, an error list), so it says nothing. The answer is mixed, and says nothing either, when
- * it returns the credited field (`shownAt`), or holds a filled list, a second count that is not zero, or any other number
- * but an own id or the HTTP status.
+ * The whole answer `json` of a completed `DELETE` is its own zero row count, `{"deleted":0}`. Any other member may tell of
+ * a removed row (`{"deleted":0,"archived":true}`), and a count under another name or below another key may count other rows
+ * (`{"affectedComments":0}`, `{"comments":{"deleted":0}}`): those answers say nothing.
  */
-function countsNoDeletedRow(json: unknown, status: unknown, shownAt: readonly Path[]): boolean {
-  const fields = new Set(shownAt.map(at => at.findLast(seg => !Number.isInteger(Number(seg)))))
-  let [none, mixed] = [false, Array.isArray(json)]
-  const visitor = leafVisitor(
-    (value, key) => {
-      if (namesDeletedCount(key)) {
-        if (value === 0 || value === '0') none = true
-        else mixed = true
-      } else if (typeof value === 'number' && value !== 0 && value !== status)
-        mixed ||= !isRecordIdKey(key)
-    },
-    {
-      onEntry: (key, value) => {
-        if (fields.has(key)) mixed = true
-        if (Array.isArray(value)) {
-          if (value.length > 0) mixed = true
-          else if (namesDeletedCount(key)) none = true
-        }
-        return 'descend'
-      },
-    },
-  )
-  return walkJsonBounded(json, visitor).kind === 'complete' && none && !mixed
-}
+const countsNoDeletedRow = (json: unknown, status: unknown): boolean =>
+  status !== HTTP_ACCEPTED && canonicalJson(json) === '{"deleted":0}'
 
 /**
  * `x` is an accepted write that provably names the credited object (credit polarity; doubt never excuses a changed value),
@@ -784,7 +755,7 @@ function countsNoDeletedRow(json: unknown, status: unknown, shownAt: readonly Pa
  *   - at a REST readback's own address, when no list holds the value there (a list's address names every row);
  *   - at the item address directly below a REST list readback, naming the own id of the row that holds the value.
  * A `POST` may add a sibling instead, so it counts only where the credited leaf already existed, outside any list.
- * A `DELETE` whose own answer counts zero deleted rows ({@link countsNoDeletedRow}) explains nothing (`c60-8ae9a310a5`).
+ * A `DELETE` whose whole answer is a zero count of deleted rows ({@link countsNoDeletedRow}) explains nothing (`c60-8ae9a310a5`).
  */
 function writesCreditedObject<X extends ProtocolStateSealExchange>(
   x: X,
@@ -799,7 +770,7 @@ function writesCreditedObject<X extends ProtocolStateSealExchange>(
     return false
   const answer = av.response(x)
   if (t.method === 'DELETE' && answer.kind !== 'absent')
-    if (countsNoDeletedRow(answer.value.json, x.status, c.shownAt)) return false
+    if (countsNoDeletedRow(answer.value.json, x.status)) return false
   const [was, now] = [readbackPayloadOf(before), readbackPayloadOf(after)]
   const rows = c.shownAt.map(at => rowAround(now, at))
   const single = rows.length > 0 && rows.every(r => r === null)
