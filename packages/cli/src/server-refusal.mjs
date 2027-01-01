@@ -12,7 +12,7 @@
 import { redactText } from './fix-prompt.mjs'
 import { dockerFailure, runStackDocker } from './stack-engine.mjs'
 import { SERVICES, writeState } from './stack-files.mjs'
-import { CliError, readState } from './util.mjs'
+import { capital, CliError, readState } from './util.mjs'
 
 /** The errors of `src/server/storage/store-before-migration.ts` and `store-session.ts` with which a server refuses its database. */
 const REFUSALS = ['NO_ROOM_FOR_COPY', 'NO_ROOM_FOR_CHANGE', 'NO_ROOM_FOR_LOG', 'SCHEMA_DOWNGRADE_REFUSED']
@@ -79,13 +79,14 @@ function changeIn(log) {
     if (word.stage === 'copy') how = 'it saves a copy of the database before it changes it'
     if (word.stage === 'change') how = `it is at step ${Number(word.step)} of ${Number(word.of)} of the change`
   }
-  return how
+  return how === null ? null : `the new server is still at work on Kovo's database, and ${how}`
 }
 
 /**
  * Is the server changing its database now? Its own word and the state of its container tell.
  * @typedef {{ kind: 'at_work', how: string } | { kind: 'not_at_work' } | { kind: 'stopped' } | { kind: 'unknown' }} DatabaseWork
- *   `how`: a clause; `stopped`: it does not run, and Docker does not start it by itself; `unknown`: Docker did not say
+ *   `how`: a clause, the same for every command; `stopped`: it does not run, and Docker does not start it by itself; `unknown`:
+ *   Docker did not say
  * @param {object} ctx @param {StackConfig} config @returns {Promise<DatabaseWork>}
  */
 export async function databaseWork(ctx, config) {
@@ -98,6 +99,32 @@ export async function databaseWork(ctx, config) {
   if (log === null) return { kind: 'unknown' }
   const how = changeIn(log)
   return how === null ? { kind: 'not_at_work' } : { kind: 'at_work', how }
+}
+
+/**
+ * For a call that waits for the server: looks whether that is at work on its database, and tells it when that changes. A job
+ * (`ctx.onDatabaseWork`), and a person's command without a `--timeout` of theirs, wait for the end of that work, however long it takes.
+ * @param {object} ctx `onDatabaseWork`: hears `how` of {@link DatabaseWork}, and null once it is over
+ * @param {StackConfig} config @param {{ json?: boolean, timeout?: string }} flags
+ * @returns {() => Promise<boolean>} whether the call has to wait on because of it
+ */
+export function followWork(ctx, config, flags) {
+  const waitsOn = ctx.onDatabaseWork !== undefined || (!flags.json && flags.timeout === undefined)
+  // An agent's call only has to know at its end (`unhealthyError`).
+  if (!waitsOn && flags.json) return async () => false
+  const inTerminal = (/** @type {string | null} */ how) => {
+    if (how !== null) ctx.err(`[kovo] ${capital(how)}.${waitsOn ? ' Nothing has failed: Kovo waits until that is over.' : ''}`)
+  }
+  const tell = ctx.onDatabaseWork ?? inTerminal
+  /** @type {string | null} */
+  let told = null
+  return async () => {
+    const work = await databaseWork(ctx, config)
+    const how = work.kind === 'at_work' ? work.how : null
+    if (how !== told) tell(how)
+    told = how
+    return waitsOn && how !== null
+  }
 }
 
 /**

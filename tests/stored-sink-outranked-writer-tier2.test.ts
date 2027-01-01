@@ -172,8 +172,18 @@ test('the prompt states the stored-script standard once, for both labels, withou
   assert.deepEqual(more, [])
   assert.match(convict!, /EXPLICIT_RESTRICTION_VIOLATED if .*accidental escaping defect/)
   assert.match(convict!, /restrictionBasis unescaped_stored_sink/)
+  assert.match(
+    convict!,
+    /untrusted upload served inline .* neither a forced download nor isolation/,
+  )
+  assert.match(
+    convict!,
+    /paths of the probe and the control differ, dispatches both to the same handler/,
+  )
   assert.match(acquit!, /INTENTIONALLY_OPEN_OR_UNSPECIFIED if .*intentional HTML.*editor/)
+  assert.match(acquit!, /or an HTML or SVG author or preview handler/)
   assert.match(acquit!, /restrictionBasis none/)
+  assert.doesNotMatch(rule, /nosniff/i, 'no header exempts an upload the host saw run')
   assert.doesNotMatch(
     rule,
     /privileged|admin|owner|manager|rank/i,
@@ -404,7 +414,13 @@ test('the claim check asks no guarded sibling of an escaping defect, and is told
   assert.ok(clause)
   assert.match(clause, /no guarded access-control sibling is needed/)
   assert.match(clause, /never public_lookup_or_form_defaults/)
+  assert.match(clause, /or that serve an untrusted upload inline on the application's own origin/)
   assert.match(clause, /yet storedExecution is none, or the cited lines show an intentional HTML/)
+  assert.match(clause, /or an HTML or SVG author or preview handler/)
+  assert.match(
+    clause,
+    /or dispatch the differing paths of its view and control to different handlers/,
+  )
   assert.match(
     defenseAttorneySystemPromptOf().replace(/\s+/g, ' '),
     /never an intentional HTML, CMS, widget or template editor/,

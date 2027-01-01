@@ -7,7 +7,7 @@
  *     `KovoBindParamKeys`, and the param errors never point at the nonexistent `kovo.configure`.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
@@ -15,7 +15,6 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { CONFIGURE_PARAM_KINDS } from '../src/server/verify/coding-prove/prove-bind-param-kinds.ts'
 import {
@@ -27,6 +26,7 @@ import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-pa
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
@@ -73,7 +73,7 @@ describe('browser grant result shape', () => {
     resourceType: 'xhr',
   })
 
-  function runtimeFor(result: Partial<BrowserVisitResult>) {
+  function runtimeFor(t: TestContext, result: Partial<BrowserVisitResult>) {
     const port = createBrowserPort({
       openBrowser: async () => ({
         browser: {
@@ -94,17 +94,12 @@ describe('browser grant result shape', () => {
         close: async () => undefined,
       }),
     })
-    const grant = {
-      canRead: (origin: string) => origin === APP,
-      audit: () => undefined,
-      scopePolicy: undefined,
-      secrets: [],
-    } as unknown as Grant
+    const { grant } = realGrant(t, { environment: 'public', origins: [APP] })
     return bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
   }
 
-  test('step kinds echo the canonical camelCase input kinds', async () => {
-    const r = await runtimeFor({}).runSession(
+  test('step kinds echo the canonical camelCase input kinds', async t => {
+    const r = await runtimeFor(t, {}).runSession(
       'owner',
       `${APP}/`,
       [
@@ -123,8 +118,8 @@ describe('browser grant result shape', () => {
     )
   })
 
-  test('domHtml aliases domText and truncation / omitted-exchange telemetry is surfaced', async () => {
-    const full = await runtimeFor({}).visitPage('owner', `${APP}/`, {
+  test('domHtml aliases domText and truncation / omitted-exchange telemetry is surfaced', async t => {
+    const full = await runtimeFor(t, {}).visitPage('owner', `${APP}/`, {
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
@@ -133,7 +128,7 @@ describe('browser grant result shape', () => {
     assert.equal(full.domHtmlTruncated, false)
     assert.equal(full.exchangesOmitted, 0)
 
-    const clipped = await runtimeFor({
+    const clipped = await runtimeFor(t, {
       domSnippetTruncated: true,
       xhrRequests: [xhr(APP), xhr('https://other.example')] as never,
       listTruncation: { xhrRequests: { shown: 2, total: 5, totalIsLowerBound: false } },

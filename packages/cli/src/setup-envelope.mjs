@@ -13,6 +13,7 @@ import { slimSetupData } from './setup-slim.mjs'
 import { remediation, withJsonFlag } from './setup-state.mjs'
 import { CHAT_MARKS, PLAIN_MARKS, screenOf } from './terminal-progress.mjs'
 import { answersWith, keepTold } from './told.mjs'
+import { StillRunning } from './util.mjs'
 
 /**
  * The commands an agent goes through setup with. Their `--json` data is slim by default (`--full` returns every step record).
@@ -130,9 +131,10 @@ async function answered(emit, run, onError, said) {
     return await run(emit)
   } catch (error) {
     onError(error)
-    if (error?.status === 'needs_human') {
+    if (error?.status === 'needs_human' || error instanceof StillRunning) {
       const fixes = error.remediation.map(fix => remediation(fix.message, fix.command))
-      return emit('needs_human', redactText(error.message, { max: Number.POSITIVE_INFINITY }), {}, fixes)
+      const data = error instanceof StillRunning ? { next: error.next } : {}
+      return emit(error.status, redactText(error.message, { max: Number.POSITIVE_INFINITY }), data, fixes)
     }
     const status = error?.exitCode === 8 ? 'usage' : error?.exitCode === 4 ? 'env_missing' : 'error'
     const hint = error?.hint

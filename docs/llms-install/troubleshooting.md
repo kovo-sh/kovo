@@ -34,7 +34,7 @@ line, or the `npx` or `npm` line with `@latest` (`@next` for a prerelease). Its 
 An install made with `KOVO_INSTALL_REF` set to one commit has no update; install a branch or the newest release instead.
 When Kovo itself says to update, it prints the exact command for this install.
 
-If `message` says that the new server is still at work on Kovo's database, nothing has failed: run the same command again, which goes
+If `message` says that the new server is still at work on Kovo's database, nothing has failed: run `data.next.command`, which goes
 on waiting. Do not go back or stop Kovo then, unless the user asks for it.
 
 If an update does not work, its error says whether the version before can still open Kovo's database; when it cannot,
@@ -43,8 +43,8 @@ database. What was done in Kovo since the update is lost to the older version, s
 user, and only after a yes run its last `remediation[].command`. Then run the commands it returns, which install and start the version before.
 That version can start the labs again. Kovo keeps a lab off when it cannot tell that the folder at its path is still the lab's:
 relay what `message` says about it. When `kovo lab boot` commands come first in that `remediation[]`, advise the user to settle those labs
-first: run each one only after the user confirmed its folder, then go back again. The last command goes back all the same. The lab's data stays, and after the next update the `kovo lab boot` command named there starts it,
-after a question to the user. `message` also has the command that removes the newer database: run it only when the user asks for that.
+first: run each one only after the user confirmed its folder, then go back again. The last command goes back all the same. The lab's data stays, and after the next update the `kovo lab boot` command named there starts it:
+run that only after the user confirmed its folder. `message` also has the command that removes the newer database: run it only when the user asks for that.
 On Windows it may name files of the user's own containers that stay in Kovo's sandbox until the next update; relay that too.
 
 ## Setting up on a remote machine (SSH)
@@ -293,10 +293,11 @@ network before it reports ready. The restart runs in the background, so you may 
 If the lab cannot be restored, setup returns `lab_boot_failed`: run `kovo lab boot --json`. `kovo up` also starts
 Kovo's managed engine by itself.
 
-`kovo setup` and `kovo up` also bring back the labs of other apps that ran before the restart, one after the other in the
-background, the lab of setup's own app first. Until then such a lab can run without its network gate and its stand-ins:
+Docker can start the apps in the labs of other apps again, without their network gate and their stand-ins. `kovo setup` and
+`kovo up` bring such labs back as a whole, one after the other in the background, the lab of setup's own app first. Until then
 `kovo status --json` has a warning with the code `lab_part_off` for each, and `kovo doctor` a row, with the command that starts
-it. A lab that Kovo may not start, or that could not be restored, is stopped, and its data stays. When there is not enough memory
+it. A lab of another app of which nothing runs stays off until `kovo lab boot --json` in its app folder, unless `kovo down` or an
+update stopped it, or its start was cut off: those come back too. A lab that Kovo may not start, or that could not be restored, is stopped, and its data stays. When there is not enough memory
 for all of them, the rest stay off. A warning with the code `lab_stays_off` names each lab and its command.
 
 A lab that was stopped with `kovo lab stop` stays stopped, also after a restart or an update: `data.live.kind` is then

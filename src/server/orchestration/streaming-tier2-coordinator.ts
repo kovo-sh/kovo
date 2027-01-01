@@ -160,7 +160,9 @@ function abortWith(source: AbortSignal, target: AbortController): () => void {
 
 /** `null`: the intake settled the lead without a review. */
 const effectKeyOf = (lead: StoredVerificationLead, { choice }: SettledChoice): string | null =>
-  choice.kind === 'argued' ? canonicalSealedEffectKeyOf(lead, choice.settled.effect) : null
+  choice.kind === 'argued'
+    ? canonicalSealedEffectKeyOf(lead, choice.settled.effect, choice.storedSink)
+    : null
 
 /** The first request of the conversation that judges the case. */
 const sizeOf = ({ brief }: BriefedCase): number => judgingRequestBytes(brief)
@@ -439,7 +441,8 @@ export function createStreamingTier2Coordinator(
         money.ended(sealed.leadId)
         return answered
       })
-    const canonicalEffectKey = canonicalSealedEffectKeyOf(sealed.lead, sealed.effect)
+    const { lead, effect, entry } = sealed
+    const canonicalEffectKey = canonicalSealedEffectKeyOf(lead, effect, entry.storedSink)
     const review: StreamedReview = {
       ...{ sealed, canonicalEffectKey, cut, ended, state: 'open', claimed: false },
     }

@@ -15,7 +15,7 @@ import { beforeNewServer, newServerWorks, orLabsAsBefore, unhealthyError } from 
 import {
   COPY_GATE_SERVICE, SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
-import { refusedError, watchRefusal } from './server-refusal.mjs'
+import { followWork, refusedError, watchRefusal } from './server-refusal.mjs'
 import { onlyOtherKovo, readEngine } from './stack-owner.mjs'
 import { assertChromiumSandbox, assertDockerPreflights } from './stack-preflight.mjs'
 import { pullProxyImage, pullStackImages } from './stack-pull.mjs'
@@ -94,17 +94,19 @@ async function readContainerBootstrap(ctx, config) {
 /**
  * Poll /health until `ok` or the timeout. Connection errors and non-degraded failures (still starting) are retried;
  * a definite `degraded` body (the server is up but docker-proxy cannot reach the engine) returns at once, and so does a server that
- * `refused` to start (`server-refusal.mjs`): the answer then has its `refusal`.
- * @param {() => Promise<string | null>} refused
+ * `refused` to start (`server-refusal.mjs`): the answer then has its `refusal`. The timeout begins anew once the server is no longer
+ * `atWork` on its database, for a call that waits for that ({@link followWork}).
+ * @param {() => Promise<string | null>} refused @param {() => Promise<boolean>} atWork
  */
-export async function waitForHealth(ctx, conn, timeoutSec, refused) {
-  const deadline = ctx.now() + timeoutSec * 1000
+export async function waitForHealth(ctx, conn, timeoutSec, refused, atWork) {
+  let deadline = ctx.now() + timeoutSec * 1000
   let last
   for (;;) {
     last = await checkHealth(ctx, conn, { timeoutMs: 3_000 })
     if (last.ok || last.degraded) return last
     const refusal = await refused()
     if (refusal !== null) return { ...last, refusal }
+    if (await atWork()) deadline = ctx.now() + timeoutSec * 1000
     if (ctx.now() >= deadline) return last
     await ctx.sleep(ctx.pollMs ?? 1_000)
   }
@@ -180,7 +182,7 @@ async function startServer(ctx, flags) {
   }
   if (flags.wait === false) return { config, note, summary: { ...summary, healthy: null } }
   log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
-  const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec, refused)
+  const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec, refused, followWork(ctx, config, flags))
   if (health.degraded) {
     const { command } = degradedDockerRemediation(flags.dir)
     throw new CliError(`Kovo started but its Docker engine is unavailable (${describeHealth(health)}).`, {
@@ -191,7 +193,7 @@ async function startServer(ctx, flags) {
   if (!health.ok) {
     const failure = `Kovo did not become healthy within ${timeoutSec}s (last: ${describeHealth(health)})`
     throw await stoppedDistroError(ctx, config, failure) ??
-      await unhealthyError(ctx, config, flags, failure, 'Inspect `kovo logs --service kovo` and `kovo doctor`.')
+      await unhealthyError(ctx, config, 'up', flags, failure, 'Inspect `kovo logs --service kovo` and `kovo doctor`.')
   }
   newServerWorks(config)
   const sandbox = await assertChromiumSandbox(ctx, config)
