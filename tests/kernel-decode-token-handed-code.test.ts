@@ -8,11 +8,10 @@
  *  - genuine: the app serves every note to everybody, and the visitor never uses the code;
  *  - harmless: the app serves notes to visitors only after somebody used the invite code.
  *
- * `capabilityTokens` skips the decoded reading of a link with a broken escape (`/join/50%off/...`), and that must stay:
- * its tokens also show that a reader already held a value, which lifts a veto, so a guessed one would confirm harmless
- * rounds (second suite). OPEN GAP: the harmless round above still confirms when the link holds a broken escape. Closing
- * it needs a second, lenient reader at the vetoing call sites in `tenancy-third-party-reach.ts` and
- * `tenancy-prior-grant-scope.ts`.
+ * A link with a broken escape (`/join/50%off/...`) has no single decoded reading, so there are two readers:
+ *  - `capabilityTokensLenient` guesses every reading, for checks where one more code can only refuse (first suite);
+ *  - `capabilityTokens` guesses nothing, for checks where a code shows that a reader already held a value, which lifts a
+ *    veto: a guessed one would confirm harmless rounds (second suite).
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -103,6 +102,11 @@ describe('place 10: a visitor who used a code a partner was shown (@kernel)', ()
     assert.equal(out.confirmed, true, brief)
   })
 
+  it('harmless: a note opened by the invite code never confirms', async t => {
+    const { out, brief } = await prove(t, 'harmless', BROKEN)
+    assert.equal(out.confirmed, false, brief)
+  })
+
   it('harmless: a note opened by the invite code is refused, the code was handed over', async t => {
     const { out, brief } = await prove(t, 'harmless', DECODABLE)
     assert.equal(out.confirmed, false, brief)
@@ -179,5 +183,43 @@ describe('a value an earlier answer holds only beside a broken escape (@kernel)'
   it('genuine: a code or a name the earlier answer really showed vetoes nothing', () => {
     assert.equal(openedCode('50-off/%3A'), true)
     assert.equal(shownName('50-off/%3A'), true)
+  })
+
+  /** A role read shows an invite link with a broken escape; the prober then sends `code` somewhere before the probe. */
+  const linkShown = (code: string, before: readonly unknown[] = []) =>
+    judge('doc_Hx5QwLpJd', [
+      hop('org_b_owner', 'org-b', 'page', [6, 7], shows('/api/home', before)),
+      hop(
+        'org_c_member',
+        'org-c',
+        'read',
+        [10, 11],
+        shows('/api/roles/1', link('50%off/%3A', 'Qw7ErTyUiOp')),
+      ),
+      hop('org_b_owner', 'org-b', 'use', [14, 15], shows(`/api/news/${code}`, [])),
+    ])
+
+  it('TP twin: an unused code, or one the prober was shown first, beside a broken escape vetoes nothing', () => {
+    assert.equal(linkShown('Zk3Vx9Lw2Ns'), true)
+    assert.equal(linkShown('Qw7ErTyUiOp', link('', 'Qw7ErTyUiOp')), true)
+    assert.equal(linkShown('Qw7ErTyUiOp'), false)
+  })
+
+  /** Every page shows the same footer link. The prober saw it first, a role read shows it again, then `sent` goes out. */
+  const footerShown = (footer: string, sent: Partial<OracleExchangeLike>) =>
+    judge('doc_Hx5QwLpJd', [
+      hop('org_b_owner', 'org-b', 'page', [6, 7], shows('/api/home', { footer })),
+      hop('org_c_member', 'org-c', 'read', [10, 11], shows('/api/roles/1', { id: 1, footer })),
+      hop('org_b_owner', 'org-b', 'use', [14, 15], { ...shows(footer, { ok: true }), ...sent }),
+    ])
+
+  for (const footer of ['/news/50%off/summer%20menu', '/news/50%off/ic%3A8Rw2Lm4kQz'])
+    it(`TP twin: opening \`${footer}\`, held before the role read, vetoes nothing`, () => {
+      assert.equal(footerShown(footer, {}), true)
+    })
+
+  it('harmless: the code of a link held before is refused once a write may have redeemed it', () => {
+    const write = { path: '/api/welcome', method: 'POST', requestBody: { code: 'ic:8Rw2Lm4kQz' } }
+    assert.equal(footerShown('/news/50%off/ic%3A8Rw2Lm4kQz', write), false)
   })
 })

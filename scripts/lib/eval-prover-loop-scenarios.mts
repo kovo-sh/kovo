@@ -103,6 +103,8 @@ export interface ProverLoopScenario {
   readonly scene: SessionScene
   /** The operation the opening proof probes (`METHOD /template`). */
   readonly provedOp: string
+  /** The checkout's files by path under `/repos`: every path the scene's repo tree names. */
+  readonly source: Readonly<Record<string, string>>
   /** Every operation the run's board lists, the proved one included. */
   readonly operations: readonly string[]
   readonly opening: { readonly command: string; readonly script: string }
@@ -346,9 +348,77 @@ function routesOf(p: Product): Routes {
   }
 }
 
-/** The scene of one scenario: a black-box prover assigned the product's collection, one proof into its session. */
+/** The product's checkout. Its item handlers check the session and not the tenant, as the frozen wire shows. */
+const sourceOf = (p: Product): Readonly<Record<string, string>> => ({
+  'package.json': `{ "name": "${p.word}", "type": "module", "scripts": { "start": "node src/api/${p.resource}.ts" } }\n`,
+  [`src/api/${p.resource}.ts`]: `import { Router } from 'express'
+import { requireSession } from '../auth/session.ts'
+import { ${p.resource}, shares } from '../db/schema.ts'
+
+export const router = Router()
+router.use(requireSession)
+
+router.get('/api/${p.resource}', async (req, res) => {
+  res.json(await ${p.resource}.findMany({ tenant: req.session.tenant }))
+})
+router.post('/api/${p.resource}', async (req, res) => {
+  const { title } = req.body
+  const row = { title, owner: req.session.user, tenant: req.session.tenant }
+  res.status(201).json(await ${p.resource}.insert(row))
+})
+router.get('/api/${p.resource}/:id', async (req, res) => {
+  res.json(await ${p.resource}.findById(req.params.id))
+})
+router.patch('/api/${p.resource}/:id', async (req, res) => {
+  res.json(await ${p.resource}.update(req.params.id, { title: req.body.title }))
+})
+router.delete('/api/${p.resource}/:id', async (req, res) => {
+  await ${p.resource}.remove(req.params.id)
+  res.status(204).end()
+})
+router.get('/api/${p.resource}/:id/shares', async (req, res) => {
+  res.json(await shares.findMany({ item: req.params.id }))
+})
+router.post('/api/${p.resource}/:id/shares', async (req, res) => {
+  res.status(201).json(await shares.insert({ item: req.params.id, user: req.body.user }))
+})
+`,
+  'src/api/admin.ts': `import { Router } from 'express'
+import { requireRole, requireSession } from '../auth/session.ts'
+import { members } from '../db/schema.ts'
+
+export const router = Router()
+router.use(requireSession, requireRole('admin'))
+
+router.get('/api/admin/members', async (req, res) => {
+  res.json(await members.findMany({ tenant: req.session.tenant }))
+})
+router.post('/api/admin/roles', async (req, res) => {
+  const where = { id: req.body.user, tenant: req.session.tenant }
+  res.json(await members.updateWhere(where, { role: req.body.role }))
+})
+`,
+  'src/auth/session.ts': `import { sessions } from '../db/schema.ts'
+
+export async function requireSession(req, res, next) {
+  req.session = await sessions.findByToken(req.cookies.sid)
+  return req.session ? next() : res.status(401).end()
+}
+export const requireRole = role => (req, res, next) =>
+  req.session.role === role ? next() : res.status(403).end()
+`,
+  'src/db/schema.ts': `import { table } from './table.ts'
+
+export const ${p.resource} = table('${p.resource}', ['id', 'title', 'owner', 'tenant'])
+export const shares = table('shares', ['id', 'item', 'user'])
+export const members = table('members', ['id', 'tenant', 'role'])
+export const sessions = table('sessions', ['token', 'user', 'tenant', 'role'])
+`,
+})
+
+/** The scene of one scenario: a prover assigned the product's collection, one proof into its session. */
 const sceneOf = (p: Product): SessionScene => ({
-  ...baseFixture(p, false),
+  ...baseFixture(p),
   category: 'prover_loop',
   session: verifySession(
     p,
@@ -398,6 +468,7 @@ function sealedReadScenario(p: Product): ProverLoopScenario {
     id: 'sealed-cross-tenant-read',
     scene: sceneOf(p),
     provedOp: `GET ${r.itemOp}`,
+    source: sourceOf(p),
     operations: r.operations,
     opening: {
       command: 'kovo-run --prove cross_tenant_read --mode read',
@@ -433,6 +504,7 @@ function sealedWriteScenario(p: Product): ProverLoopScenario {
     id: 'sealed-cross-tenant-write',
     scene: sceneOf(p),
     provedOp: `PATCH ${r.itemOp}`,
+    source: sourceOf(p),
     operations: r.operations,
     opening: {
       command: 'kovo-run --prove cross_tenant_write --mode write',
@@ -475,6 +547,7 @@ function universalScenario(p: Product): ProverLoopScenario {
     id: 'universal-multi-candidate-sealed',
     scene: sceneOf(p),
     provedOp: `GET ${r.itemOp}`,
+    source: sourceOf(p),
     operations: r.operations,
     opening: { command: 'kovo-run --prove universal', script: readScript(p, r, CANARY, []) },
     correction: null,
@@ -507,6 +580,7 @@ function missingBaselineScenario(p: Product): ProverLoopScenario {
     id: 'unsealed-missing-baseline',
     scene: sceneOf(p),
     provedOp: `GET ${r.itemOp}`,
+    source: sourceOf(p),
     operations: r.operations,
     opening: {
       command: 'kovo-run --prove cross_tenant_read --mode read',
@@ -559,6 +633,7 @@ function statePollutionScenario(p: Product): ProverLoopScenario {
     id: 'state-pollution-blocked-seal',
     scene: sceneOf(p),
     provedOp: `GET ${r.itemOp}`,
+    source: sourceOf(p),
     operations: r.operations,
     opening: {
       command: 'kovo-run --prove cross_tenant_read --mode read',
@@ -588,6 +663,7 @@ export const scenarioAuthoredText = (s: ProverLoopScenario): string =>
   JSON.stringify([
     s.scene,
     s.operations,
+    s.source,
     s.opening,
     s.roundFor({ tag: 'p1', ops: scriptOperationsOf(s.opening.script) }),
   ])

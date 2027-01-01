@@ -48,11 +48,13 @@ import {
   evaluateOwnScopeTerminalGuard,
   holdsOwnTenantOnlyVeto,
   isCapabilityMintReadback,
+  isJobOrHandleStub,
   readbackStateFingerprint,
   scanTenantMarkers,
   type V8OracleFamily,
 } from '../../v8-oracle-families.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { jsonReadingsOf, wireBodyOf } from '../../protocol/wire-payload.ts'
 import { declaredBodyBytes } from '../evidence-view/wire-completeness.ts'
 import { canonicalNonAuthQuery, cleanExactPath } from '../../v8-oracle-hydrate.ts'
 import {
@@ -160,6 +162,24 @@ function refusedSinceEveryWrite(
   return refusals.some(ctl => writes.every(w => follows(ctl, w)))
 }
 
+/**
+ * Veto only: whether the answer is a job / handle stub in every reading it has. A text that repeats a key has two
+ * (first-wins, last-wins) and `isStubResp` types neither, so each is tested on its own. When they disagree the veto is
+ * silent: a deleted record that writes an empty placeholder before the real value (`"title":"","title":"Plan"`) is a
+ * stub only in its first-wins reading.
+ */
+function isStubAnswer(e: Ex, payload: unknown, strict?: boolean): boolean {
+  if (isStubResp(e, payload, strict)) return true
+  const wire = wireBodyOf(e.step.body),
+    { status, method } = e.step
+  return (
+    wire.kind === 'json_duplicate_key' &&
+    jsonReadingsOf(wire).every(json =>
+      isJobOrHandleStub(json, undefined, status, method, exRoute(e), undefined, strict),
+    )
+  )
+}
+
 export function verifyTerminalImpactGate(
   c: ReceiptCtx,
   prov: ProvenanceOk,
@@ -236,7 +256,7 @@ export function verifyTerminalImpactGate(
   const stubPayloadOf = (e: Ex): unknown =>
     e.step.json ?? extractNextActionFlightData(e.step.responseHeaders, e.step.body, e.origin)
   const isStubEntry = (e: Ex): boolean =>
-    hasEntryBody(e) && (isStubResp(e, stubPayloadOf(e)) || isMintReadback(e))
+    hasEntryBody(e) && (isStubAnswer(e, stubPayloadOf(e)) || isMintReadback(e))
   const { kt: termKnownTenants, target: tgtTenant } = c.targetFor(c.opt.personaRoleLabels)
   const isOwnTenantOnly = (e: Ex): boolean =>
     attackerTenants.size > 0 &&
@@ -472,7 +492,7 @@ export function verifyTerminalImpactGate(
     termEx &&
     matchesBoundTerminalControl(effCtrlView, termEx, ctrlCtx) &&
     !c.ti.proofReceipt &&
-    !isStubResp(termEx, stubPayloadOf(termEx), true) &&
+    !isStubAnswer(termEx, stubPayloadOf(termEx), true) &&
     !isMintReadback(termEx)
   ) {
     isStub = false

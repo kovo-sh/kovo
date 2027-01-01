@@ -454,19 +454,6 @@ export class RunsRepository extends RunsScopeRepository {
     return recordAutoApprovalAudit(this.host, run, assignment, input)
   }
 
-  /** Resume a parked assignment with a fresh budgeted claim handle (`R3-07`). */
-  resumeParkedWorker(run: Run, assignmentId: string): Assignment {
-    const existing = this.worker(assignmentId)
-    if (existing.runId !== run.id) throw new Error('Assignment does not belong to this run.')
-    if (existing.status !== 'waiting_approval') throw new Error(`Assignment is not awaiting approval (state ${existing.status}).`)
-    const claim = this.claimAssignment({
-      runId: run.id, assignmentId, leaseKind: 'resume_parked', approvalParkedAt: null,
-      afterClaimInTx: u => { this.session.event(run.id, 'approval.worker_resumed', 'Worker resumed with a fresh slot lease.', { assignmentId, leaseExpiresAt: u.leaseExpiresAt }) },
-    })
-    if (!claim) throw new Error('Assignment is no longer claimable (state or live lease changed).')
-    return claim.assignment
-  }
-
   decideApproval(
     run: Run,
     approvalId: string,

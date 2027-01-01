@@ -212,7 +212,7 @@ export function capabilityTierLabel(tier: CapabilityTier): string {
     case 0: return 'Offline Review'
     case 1: return 'Read-Only Scan'
     case 2: return 'Authenticated Testing'
-    case 3: return 'Active Testing (Approval-Gated)'
+    case 3: return 'Active Testing'
   }
 }
 

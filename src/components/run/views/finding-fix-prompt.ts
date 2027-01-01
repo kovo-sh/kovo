@@ -14,7 +14,7 @@ import {
 } from './finding-proof-model.ts'
 import type { ReproTarget } from './finding-proof-model.ts'
 import { extractCompositeProofSummary } from './finding-verify-dag.tsx'
-import { reproScriptFor } from './queue-read.tsx'
+import { reproScriptFor } from './finding-evidence.tsx'
 
 /** Oracle-aware proof: the proof family, its parsed evidence and how the finding is worded from it. */
 export function findingProofOf(f: FindingRow, model: RunModel) {

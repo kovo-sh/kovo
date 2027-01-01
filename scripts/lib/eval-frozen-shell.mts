@@ -1,7 +1,7 @@
 /**
  * The read side of the prover-loop replay's `bash` (`eval-prover-loop-replay.mts`): a command line over the files a
- * black-box prover has mounted, answered in this process. No shell runs: the line arrives as the production parser's
- * words, and only reading is understood (`cat`, `sed -n A,Bp`, `head`, `tail`, `grep` / `rg`, `ls`, `cd`, `echo`).
+ * prover has mounted, answered in this process. No shell runs: the line arrives as the production parser's
+ * words, and only reading is understood (`cat`, `sed -n A,Bp`, `head`, `tail`, `grep` / `rg`, `find`, `ls`, `cd`, `echo`).
  *
  * A filter the replay does not evaluate (`jq`, `wc`, `sort`, ...) passes its input through unfiltered, so the model still
  * sees the file it asked for. A search matches its pattern's `|` alternatives as plain text.
@@ -56,7 +56,12 @@ function shown(name: string, args: readonly string[], text: string): string {
   if (name === 'grep' || name === 'rg') {
     const pattern = args.find(a => !a.startsWith('-')) ?? ''
     const wanted = pattern.replaceAll('\\', '').toLowerCase().split('|')
-    return lines.filter(l => wanted.some(w => l.toLowerCase().includes(w))).join('\n')
+    const numbered = args.some(a => /^-[a-zA-Z]*n/.test(a) || a === '--line-number')
+    return lines
+      .flatMap((l, i) =>
+        wanted.some(w => l.toLowerCase().includes(w)) ? [numbered ? `${i + 1}:${l}` : l] : [],
+      )
+      .join('\n')
   }
   return text
 }
@@ -90,6 +95,12 @@ function read(
     return missing === undefined
       ? ok(listed.flat().join('\n'))
       : { exitCode: 2, text: `ls: cannot access '${missing}': No such file or directory` }
+  }
+  if (name === 'find') {
+    const found = [...files.keys()].filter(at =>
+      paths.some(p => at === p || at.startsWith(`${p.replace(/\/+$/, '')}/`)),
+    )
+    return ok(found.join('\n'))
   }
   if (paths.length === 0)
     return input === null

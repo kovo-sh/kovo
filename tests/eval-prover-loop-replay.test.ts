@@ -108,6 +108,7 @@ describe('the frozen session', () => {
     }
     for (const s of PROVER_LOOP_FIXTURES) {
       const { session, turn } = await openProverLoop(s)
+      using _checkout = session
       const verdict = turn.history[0]!.output
       for (const line of want[s.id]) assert.match(verdict, line, s.id)
       assert.equal(session.isSealed, s.correction === null, s.id)
@@ -118,6 +119,7 @@ describe('the frozen session', () => {
     for (const id of ['unsealed-missing-baseline', 'state-pollution-blocked-seal'] as const) {
       const s = scenarioOf(id)
       const { session } = await openProverLoop(s)
+      using _checkout = session
       const proof = (script: string) => [bash(s.opening.command, script)]
       const trial = await runProverLoop(
         s,
@@ -140,6 +142,7 @@ describe('the frozen session', () => {
       'b.fetch(target)',
     ]) {
       const { session } = await openProverLoop(s)
+      using _checkout = session
       const script = `await kovo.probe(() => ${request})`
       const model = scriptedModel([[bash('kovo-run --prove cross_tenant_write', script)]])
       ends.push((await runProverLoop(s, session, model)).end)
@@ -149,6 +152,7 @@ describe('the frozen session', () => {
 
   test('a mixed line reads the mounted manuals, pipes and host commands in order', async () => {
     const { session } = await openProverLoop(scenarioOf('sealed-cross-tenant-read'))
+    using _checkout = session
     const { text, events } = await session.answer(
       bash(
         'head -1 /kovo-shared/README.md; echo ---; kovo-board open | head -1 && ls /kovo-sdk/examples | rg index; ' +
@@ -167,6 +171,27 @@ describe('the frozen session', () => {
     ])
     assert.equal(lines.length, 8)
     assert.deepEqual(events, [{ kind: 'other' }])
+  })
+
+  test('the checkout the prompt names is readable, and a route read in it registers', async () => {
+    for (const s of PROVER_LOOP_FIXTURES) {
+      const { session } = await openProverLoop(s)
+      using _checkout = session
+      const tree = s.scene.repoTree.split('\n').slice(1)
+      assert.deepEqual(
+        Object.keys(s.source),
+        tree.map(l => l.trim()),
+        s.id,
+      )
+      const [method, path] = s.provedOp.split(' ') as [string, string]
+      const file = Object.keys(s.source)[1]!
+      const call = `router.${method.toLowerCase()}('${path}'`
+      const found = await session.answer(bash(`rg -n "${call}" /repos/src`))
+      const at = new RegExp(`^/repos/(${file}:\\d+):`, 'm').exec(found.text)?.[1]
+      assert.ok(at, `${s.id}: ${found.text}`)
+      const registered = await session.answer(bash('kovo-board route', `${s.provedOp} ${at}`))
+      assert.match(registered.text, /^exit=0/, registered.text)
+    }
   })
 
   test('a rate no session can speak to is null, not a perfect score', () => {

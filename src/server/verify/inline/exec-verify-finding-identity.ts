@@ -38,31 +38,6 @@ function alignFindingForEvidence(
   return { ...finding, cwe: label.cwe, category: label.category }
 }
 
-export function buildTier3VerifyGateReq(
-  spec: Extract<DeclarativeReplaySpec, { kind: 'rce_proof' }>,
-  label: string,
-) {
-  return {
-    origin: spec.probeStep.request.origin,
-    method: spec.probeStep.request.method,
-    pathAndQuery: spec.probeStep.request.pathAndQuery,
-    personaHandle: spec.probeStep.request.persona ?? null,
-    rationale: `[rce_proof:${spec.proofMode}] ${label} for "${spec.title}"`,
-    requestPreview: JSON.stringify(
-      { proofMode: spec.proofMode, controlStep: spec.controlStep, probeStep: spec.probeStep },
-      null,
-      2,
-    ),
-    bodyPreview:
-      spec.probeStep.request.textBody ??
-      (spec.probeStep.request.jsonBody !== undefined
-        ? JSON.stringify(spec.probeStep.request.jsonBody)
-        : null),
-    hasMultipart: false,
-    isRceProof: true,
-  }
-}
-
 /**
  * Returns true when this run has live runtime verification available (`kovo_verify` supported by
  * the active worker backend AND the run is NOT an offline / static-repo-only Tier 0 or `prepared`

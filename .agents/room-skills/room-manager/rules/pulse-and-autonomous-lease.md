@@ -13,7 +13,6 @@ Run `scripts/parallel-pulse.sh` while a batch is in flight and act on its signal
 - `ACTION LEASE_IDLE_VIOLATION` → pop `nextQueue` immediately (below);
 - `FOLLOW_THROUGH_DUE` → dispatch the next wave;
 - `ACTION CLUSTER_UNDERUTILIZED` → silently launch Lanes 2–3 (`$0`/read-only);
-- `GEMINI CHECK-IN OVERDUE` (`>60m` since `~/.config/guardian/last-consult`) → hard consult backstop ([`host-model-and-consults.md`](host-model-and-consults.md));
 - otherwise emit zero user output and call `swarm_wait`.
 
 ## Strategic meta-loop (hourly + after each wave)

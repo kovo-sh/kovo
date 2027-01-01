@@ -5,10 +5,14 @@
 import { cpSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createSeamRepoPort } from '../../src/server/engine/coding-swarm/seam-repo-port.ts'
 import { projectReposDir } from '../../src/server/remediation/github-repo-sync-api.ts'
 
 /** The committed checkout itself. Runs mount a copy, so nothing may write here. */
 export const SOURCE_REPO_DIR = fileURLToPath(new URL('../fixtures/source-repo', import.meta.url))
+
+/** The `repo` port of a hand-built runtime, as the seam opens it over the committed checkout. */
+export const sourceRepoPort = () => createSeamRepoPort(SOURCE_REPO_DIR)
 
 /** Where a project's checkout is mounted unless the caller names another place. */
 export const DEFAULT_SOURCE_REPO = 'acme/app'

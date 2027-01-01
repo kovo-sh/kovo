@@ -18,6 +18,7 @@ import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend
 import type { DockerRunner } from '../src/server/runtime/sandbox/worker-backend-types.ts'
 import { workerSandboxStartupFailureOf } from '../src/server/runtime/sandbox/worker-sandbox-startup-error.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const SECOND = 1_000
 const flush = async () => {
@@ -216,7 +217,7 @@ test('a scan whose workers all wait says so once, in its own log', async t => {
     backend: l.backend,
     assignmentId: 'a1',
     runId: 'run-slow',
-    reposDir: null,
+    reposDir: SOURCE_REPO_DIR,
     capacity: 3,
     onCloseFailed: error => assert.fail(String(error)),
     onSlowStart: () => void (said += 1),

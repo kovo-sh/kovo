@@ -23,16 +23,26 @@
  * `agents/<id>` branch escalates instead (nothing is released), since the planner would never relaunch it.
  *
  * Retry counts and backoffs persist in `<state>/drainer-requeue.json` (survives a self-reload successor); an
- * item's entry is dropped once its dispatch exits 0 or escalates.
+ * item's entry is dropped once its dispatch exits 0 or escalates; one whose wait escalated is kept as given up, so that
+ * nobody but a person starts it again (coord-backlog-drainer-wait.mts). A drainer that drains
+ * out after a self-reload still settles its own dispatches, so the file changes only under the backlog's lock.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { writeFileAtomic } from './coord-backlog.mts'
-import { releaseClaims } from './coord-backlog-drainer.mts'
+import { mutateBacklog, writeFileAtomic } from './coord-backlog.mts'
+import { releaseRows } from './coord-backlog-drainer.mts'
+import {
+  moveWaits,
+  OnWait,
+  REQUEUE_POLICY,
+  type RequeueEntry,
+  type RequeueState,
+} from './coord-backlog-drainer-wait.mts'
 import { QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './kovo-dispatch-lease-queue.mts'
 import { readTrainLandingRecords } from './landed-on-main.mts'
 import type { LandingRecord } from './landed-on-main.mts'
+import type { WaveReadyJob } from '../wave-ledger.mts'
 
 const DAG_MOD = new URL('./kovo-dispatch-dag.mjs', import.meta.url).href
 const RESULTS_MOD = new URL('./kovo-dispatch-results.mjs', import.meta.url).href
@@ -46,14 +56,6 @@ const { PREMERGE_HEAD_UNATTESTED } = (await import(REVIEW_MOD)) as {
   PREMERGE_HEAD_UNATTESTED: string
 }
 
-/** Operator-approved requeue policy (KILL-USELESS-WAKEUPS brief): per-item retry budgets and the re-plan backoff. */
-export const REQUEUE_POLICY = {
-  maxExit75Requeues: 4,
-  maxTransientRetries: 2,
-  backoffMs: 60_000,
-} as const
-export type RequeuePolicy = { readonly [K in keyof typeof REQUEUE_POLICY]: number }
-
 const STATE_SCHEMA = 'kovo.drainer-requeue.v1'
 const STATE_FILE = 'drainer-requeue.json'
 /** Merge-stage precheck marker the merge-stream summary carries into the per-job summary row. */
@@ -64,15 +66,8 @@ const QUEUE_WAIT_TIMEOUT_DETAILS: ReadonlySet<string> = new Set([
   'exclusive-wait-timeout',
 ])
 const DAG_DONE_PREFIX = '[kovo-dispatch] DAG_DONE exit='
+const DAG_HEADER_PREFIX = 'ID | KIND | '
 const SUMMARY_SEPARATOR = ' | '
-
-export interface RequeueEntry {
-  readonly exit75: number
-  readonly transient: number
-  /** Epoch ms before which the drainer does not plan this item again. */
-  readonly notBefore: number
-}
-export type RequeueState = Readonly<Record<string, RequeueEntry>>
 
 export const requeueStatePath = (stateDir: string): string => join(stateDir, STATE_FILE)
 
@@ -91,7 +86,7 @@ export function readRequeueState(path: string): RequeueState {
   return items as RequeueState
 }
 
-export function writeRequeueState(path: string, state: RequeueState): void {
+function writeRequeueState(path: string, state: RequeueState): void {
   writeFileAtomic(path, `${JSON.stringify({ schema: STATE_SCHEMA, items: state }, null, 2)}\n`)
 }
 
@@ -103,8 +98,8 @@ export const backedOffIds = (state: RequeueState, now: number): ReadonlySet<stri
       .map(([id]) => id),
   )
 
-/** Wave streams released for a transient retry: their `agents/<id>` branch exists, yet they launch again. */
-export const transientRetryIds = (state: RequeueState): ReadonlySet<string> =>
+/** Items given a transient retry: their `agents/<id>` branch exists, yet they launch again. */
+const transientRetryIds = (state: RequeueState): ReadonlySet<string> =>
   new Set(
     Object.entries(state)
       .filter(([, e]) => e.transient > 0)
@@ -125,8 +120,8 @@ export function parseDagSummary(stdout: string): Map<string, DagSummaryRow> | nu
   const start = lines.findLastIndex(l => l.startsWith(DAG_DONE_PREFIX))
   if (start < 0) return null
   const rows = new Map<string, DagSummaryRow>()
-  // start + 1 is the `ID | KIND | STATUS | EXIT | REPAIRED | DETAIL` header.
-  for (const line of lines.slice(start + 2)) {
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith(DAG_HEADER_PREFIX)) continue // the dispatcher's compact output leaves it out
     const cells = line.split(SUMMARY_SEPARATOR)
     if (cells.length < 6) break
     const [id, , status, exit, , ...detail] = cells
@@ -240,96 +235,71 @@ export interface DispatchExitInput {
   readonly state: RequeueState
   readonly now: number
   /** The first dead upstream (`afterBranches`) of these ids, null while every upstream is alive. */
-  readonly deadUpstream: () => string | null
-  readonly policy?: RequeuePolicy
+  readonly deadUpstream: string | null
+  /** Those of `ids` whose `agents/<id>` branch exists. */
+  readonly branched: ReadonlySet<string>
 }
-
-const without = (state: RequeueState, ids: readonly string[]): RequeueState =>
-  Object.fromEntries(Object.entries(state).filter(([id]) => !ids.includes(id)))
-
-const ZERO: RequeueEntry = { exit75: 0, transient: 0, notBefore: 0 }
-
-/** Push `ids` past `notBefore`, spending one `key` retry each (`key` null: the backoff alone). */
-const deferred = (
-  state: RequeueState,
-  ids: readonly string[],
-  key: 'exit75' | 'transient' | null,
-  notBefore: number,
-): RequeueState => ({
-  ...state,
-  ...Object.fromEntries(
-    ids.map(id => {
-      const prev = state[id] ?? ZERO
-      return [
-        id,
-        key === null ? { ...prev, notBefore } : { ...prev, [key]: prev[key] + 1, notBefore },
-      ]
-    }),
-  ),
-})
 
 /** Pure: what the drainer does with one closed dispatch child (and the retry state it persists). */
 export function decideDispatchExit(input: DispatchExitInput): DispatchExitDecision {
   const { code, ids, state, now } = input
-  const policy = input.policy ?? REQUEUE_POLICY
+  const ended = moveWaits(state, ids, OnWait.End()).state
   const escalate = (why: string | null): DispatchExitDecision => ({
     kind: 'escalate',
     why,
-    state: without(state, ids),
+    state: ended,
   })
-  if (code === 0) return { kind: 'complete', state: without(state, ids) }
-  const notBefore = now + policy.backoffMs
+  if (code === 0) return { kind: 'complete', state: ended }
+  const at = { notBefore: now + REQUEUE_POLICY.backoffMs }
+  // A skipped dependent only waits out the backoff: it spends no try of its own.
+  const requeue = (
+    cause: 'queue-wait-timeout' | 'transient',
+    next: RequeueState,
+    again: { readonly force: readonly string[]; readonly unstarted: readonly string[] },
+    skipped: readonly string[],
+  ): DispatchExitDecision => {
+    const unstarted = [...again.unstarted, ...skipped]
+    // Fail closed: a started stream outside a transient retry is never requeued.
+    const stranded = unstarted.filter(id => input.branched.has(id))
+    if (stranded.length)
+      return escalate(`requeue would strand started ${stranded.join(', ')} (agents/<id> exists)`)
+    const waits = moveWaits(next, skipped, OnWait.Skipped(at)).state
+    return { kind: 'requeue', cause, force: again.force, unstarted, state: waits }
+  }
   if (code === QUEUE_WAIT_TIMEOUT_EXIT_CODE) {
     const cls = classifyQueueWaitExit(input.stdout, ids)
     if (cls.kind === 'genuine') return escalate(cls.why)
-    const dead = input.deadUpstream()
-    if (dead !== null) return escalate(`upstream ${dead} is gone`)
-    const spent = cls.timedOut.filter(id => (state[id]?.exit75 ?? 0) >= policy.maxExit75Requeues)
-    if (spent.length)
-      return escalate(
-        `exit 75 requeues exhausted (${policy.maxExit75Requeues}) for ${spent.join(', ')}`,
+    const giveUp = (why: string): DispatchExitDecision => ({
+      kind: 'escalate',
+      why,
+      state: moveWaits(
+        moveWaits(state, cls.timedOut, OnWait.GiveUp()).state,
+        ids.filter(id => !cls.timedOut.includes(id)),
+        OnWait.End(),
+      ).state,
+    })
+    if (input.deadUpstream !== null) return giveUp(`upstream ${input.deadUpstream} is gone`)
+    const next = moveWaits(state, cls.timedOut, OnWait.TimedOut(at))
+    if (next.spent.length)
+      return giveUp(
+        `exit 75 requeues exhausted (${REQUEUE_POLICY.maxExit75Requeues}) for ${next.spent.join(', ')}`,
       )
     // A timed-out transient retry never ran its body: it relaunches over its existing branch again.
     const resumable = transientRetryIds(state)
-    const next = deferred(
-      deferred(state, cls.timedOut, 'exit75', notBefore),
-      cls.skipped,
-      null,
-      notBefore,
-    )
-    return {
-      kind: 'requeue',
-      cause: 'queue-wait-timeout',
-      force: cls.timedOut.filter(id => resumable.has(id)),
-      unstarted: [...cls.timedOut.filter(id => !resumable.has(id)), ...cls.skipped],
-      state: next,
-    }
+    const force = cls.timedOut.filter(id => resumable.has(id))
+    const unstarted = cls.timedOut.filter(id => !resumable.has(id))
+    return requeue('queue-wait-timeout', next.state, { force, unstarted }, cls.skipped)
   }
   if (code !== 1) return escalate(null)
   const cls = classifyExitOne(input.stdout, ids)
   if (cls.kind === 'genuine') return escalate(null)
   if (cls.kind === 'delegated') return { kind: 'delegated', inFlight: cls.inFlight }
-  const spent = cls.transient.filter(
-    id => (state[id]?.transient ?? 0) >= policy.maxTransientRetries,
-  )
-  if (spent.length)
+  const next = moveWaits(state, cls.transient, OnWait.Refused(at))
+  if (next.spent.length)
     return escalate(
-      `transient retries exhausted (${policy.maxTransientRetries}) for ${spent.join(', ')}`,
+      `transient retries exhausted (${REQUEUE_POLICY.maxTransientRetries}) for ${next.spent.join(', ')}`,
     )
-  // A skipped dependent only waits out the backoff: it spends none of its own transient budget.
-  const next = deferred(
-    deferred(state, cls.transient, 'transient', notBefore),
-    cls.skipped,
-    null,
-    notBefore,
-  )
-  return {
-    kind: 'requeue',
-    cause: 'transient',
-    force: cls.transient,
-    unstarted: cls.skipped,
-    state: next,
-  }
+  return requeue('transient', next.state, { force: cls.transient, unstarted: [] }, cls.skipped)
 }
 
 /** 0 = present, 1 = absent; anything else (missing repo, bad ref syntax) throws. */
@@ -366,7 +336,7 @@ export type SettledDispatchExit = DispatchExitDecision & { readonly released: re
 
 /**
  * Settle one closed drainer dispatch child: decide (decideDispatchExit), persist the retry state, and release the
- * requeued claims (lock holder only). The caller still reports an `escalate` exactly as a plain dispatch failure.
+ * requeued claims, all under the backlog's lock. The caller still reports an `escalate` exactly as a plain dispatch failure.
  */
 export function settleDispatchExit(o: {
   readonly code: number | null
@@ -374,41 +344,32 @@ export function settleDispatchExit(o: {
   readonly stdout: string
   readonly backlog: string
   readonly repoDir: string
-  readonly launches: Parameters<typeof releaseClaims>[2]
+  /** The wave-ledger jobs among `ids`: they have no row to release. */
+  readonly launches: { readonly claims: readonly WaveReadyJob[] } | null
   readonly stateDir: string
   readonly trainQueue: string
   readonly now: number
 }): SettledDispatchExit {
   const statePath = requeueStatePath(o.stateDir)
-  const state = readRequeueState(statePath)
-  const afterBranches = (o.launches?.claims ?? [])
-    .filter(claim => o.ids.includes(claim.stream))
-    .flatMap(claim => claim.job.afterBranches ?? [])
-  const decision = decideDispatchExit({
-    code: o.code,
-    ids: o.ids,
-    stdout: o.stdout,
-    state,
-    now: o.now,
-    deadUpstream: () =>
-      firstDeadUpstream(o.repoDir, afterBranches, readTrainLandingRecords(o.trainQueue)),
+  const jobs = o.launches?.claims ?? []
+  const upstreams = jobs.flatMap(claim => claim.job.afterBranches ?? [])
+  // Git evidence is read before the lock.
+  const deadUpstream =
+    o.code === QUEUE_WAIT_TIMEOUT_EXIT_CODE
+      ? firstDeadUpstream(o.repoDir, upstreams, readTrainLandingRecords(o.trainQueue))
+      : null
+  const started = (id: string) => refExists(o.repoDir, `refs/heads/agents/${id}`)
+  const branched = new Set(o.code === 0 ? [] : o.ids.filter(started))
+  return mutateBacklog<SettledDispatchExit>(o.backlog, items => {
+    const state = readRequeueState(statePath)
+    const settled = decideDispatchExit({ ...o, state, deadUpstream, branched })
+    // The backoff is on disk before any claim reopens, so the next tick can never plan it early.
+    if ('state' in settled && JSON.stringify(settled.state) !== JSON.stringify(state))
+      writeRequeueState(statePath, settled.state)
+    if (settled.kind !== 'requeue') return { items: null, result: { ...settled, released: [] } }
+    const again = [...settled.force, ...settled.unstarted]
+    const rows = releaseRows(items, again)
+    const streams = jobs.map(job => job.stream).filter(stream => again.includes(stream))
+    return { items: rows.items, result: { ...settled, released: [...streams, ...rows.result] } }
   })
-  // Fail closed before anything persists or reopens: a started stream outside a transient retry is never requeued.
-  const stranded =
-    decision.kind === 'requeue'
-      ? decision.unstarted.filter(id => refExists(o.repoDir, `refs/heads/agents/${id}`))
-      : []
-  const settled: DispatchExitDecision = stranded.length
-    ? {
-        kind: 'escalate',
-        why: `requeue would strand started ${stranded.join(', ')} (agents/<id> exists)`,
-        state: without(state, o.ids),
-      }
-    : decision
-  // The backoff is on disk before any claim reopens, so the next tick can never plan it early.
-  if ('state' in settled && JSON.stringify(settled.state) !== JSON.stringify(state))
-    writeRequeueState(statePath, settled.state)
-  if (settled.kind !== 'requeue') return { ...settled, released: [] }
-  const released = releaseClaims(o.backlog, [...settled.force, ...settled.unstarted], o.launches)
-  return { ...settled, released }
 }

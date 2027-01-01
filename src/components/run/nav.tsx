@@ -52,7 +52,7 @@ export interface NavApi {
   chatContext: ChatContext | null
   openChat: (ctx?: ChatContext | null) => void
   closeChat: () => void
-  /** Inspector entrance for the next pane change ('left' slides in, used by queue advance). */
+  /** Inspector entrance for the next pane change ('left' slides in). */
   paneAnim: 'up' | 'left'
   /** Right sidebar (inspector / board) collapsed state, persisted in localStorage. */
   paneCollapsed: boolean
@@ -69,7 +69,7 @@ export function useNav(): NavApi {
   return v
 }
 
-export function NavProvider({ runId, view, sel, go, switchRun, hasPendingApprovals = false, children }: {
+export function NavProvider({ runId, view, sel, go, switchRun, children }: {
   runId: string
   view: ViewId
   sel: Sel | null
@@ -77,7 +77,6 @@ export function NavProvider({ runId, view, sel, go, switchRun, hasPendingApprova
   go: (view: ViewId, sel: Sel | null, push: boolean) => void
   switchRun: (runId: string, view?: ViewId) => void
   /** When false on `report`, default the right pane collapsed so the document has full width. */
-  hasPendingApprovals?: boolean
   children: ReactNode
 }) {
   const remembered = useRef(new Map<ViewId, Sel | null>())
@@ -104,7 +103,7 @@ export function NavProvider({ runId, view, sel, go, switchRun, hasPendingApprova
     setReportOverride(null)
   }, [view])
 
-  const reportAutoCollapse = view === 'report' && !hasPendingApprovals && !sel && !chat
+  const reportAutoCollapse = view === 'report' && !sel && !chat
   const paneCollapsed = reportAutoCollapse
     ? (reportOverride ?? true)
     : (userCollapsed ?? false)
@@ -209,7 +208,6 @@ export function useLinks() {
     exchange: (id: string) => nav.open('exchanges', { kind: 'exchange', id }),
     cell: (origin: string, category: string) => nav.open('surface', { kind: 'cell', id: origin + '|' + category }),
     host: (origin: string) => nav.open('surface', { kind: 'host', id: origin }),
-    queueItem: (key: string) => nav.open('queue', { kind: 'queue', id: key }),
     event: (id: string | number) => nav.open('activity', { kind: 'event', id: String(id) }),
     /** Evidence opens in the inspector of the current view. */
     evidence: (id: string) => nav.select({ kind: 'evidence', id }, { push: true }),

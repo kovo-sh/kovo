@@ -31,7 +31,6 @@ describe('(a) multi-class white-box audit mandate', () => {
     const origin = 'http://app-a.test'
     const brief = renderRootBrief({
       target: origin,
-      targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: origin },
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })

@@ -45,6 +45,7 @@ import {
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const SESSION = 's-w1'
@@ -125,7 +126,7 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
         runExploreScript: async i => (explores.push(i), OUTCOME),
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
+      repo: sourceRepoPort(),
       transcript: binding.port,
       telemetry: {
         recordEvent: () => undefined,

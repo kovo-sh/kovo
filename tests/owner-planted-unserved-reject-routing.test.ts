@@ -17,7 +17,7 @@ import {
   readRejectCode,
 } from '../src/server/verify/leads/reject-lattice.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'mounted')
+const PROVER_LINE = workerDutyLine('prover')
 
 const CODE = 'owner_planted_content_not_served'
 

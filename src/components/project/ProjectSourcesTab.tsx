@@ -207,7 +207,7 @@ export function ProjectSourcesTab({ data }: Props) {
             className="mt-0.5 text-[12px] text-fg-subtle"
             title="Credentials are stored privately on this machine and never shown again"
           >
-            Optional read-only GitHub sync for source code and API schemas. GitHub credentials are managed centrally in Settings.
+            A scan needs the app’s source code. Kovo syncs it, and API schemas, read-only from GitHub; manage credentials in Settings.
           </p>
         </div>
         {liveGithubStatus.configured && (

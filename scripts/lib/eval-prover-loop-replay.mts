@@ -11,10 +11,15 @@
  * A trial ends when the session moves to another operation (proves it, explores it or claims it on the board), calls
  * `end_task`, answers without a tool call, or used its live turns.
  */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import { PROVE_DRY_RUN_STAGE } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import { REPO_FILES_DOC, REPO_TREE_DOC } from '../../src/server/discovery/repo-topology.ts'
 import type { BoardLeadHost } from '../../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { parseCodingSwarmCommand } from '../../src/server/engine/coding-swarm/builtin-command-parser.ts'
+import { runKovoGraphBuiltin } from '../../src/server/engine/coding-swarm/code-graph-plane.ts'
 import { runKovoBoardCommand } from '../../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { kovoRunScriptOf } from '../../src/server/engine/coding-swarm/kovo-run-inline.ts'
 import { KovoRunRecipeCards } from '../../src/server/engine/coding-swarm/kovo-run-prove-render.ts'
@@ -35,6 +40,7 @@ import type {
   ReplayView,
 } from '../../src/server/engine/coding-swarm/run-replay-store.ts'
 import { assertNever } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
+import type { RunSharedPlane } from '../../src/server/engine/coding-swarm/run-artifacts.ts'
 import { RunSurfaceAdapter } from '../../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   renderSharedPlaneReadme,
@@ -102,13 +108,18 @@ const OBSERVED_SURFACE = `${MOUNTS.shared.target}/observed-surface.jsonl`
 const WORKER_ID = 'w-prover_loop'
 
 const LEAD_HOST: BoardLeadHost = {
-  repoRoot: () => null,
   readWire: cursor => ({ rows: [], cursor }),
   recordAcquittal: () => undefined,
 }
 
 /** One prover session over a scenario's frozen wire. */
-export class FrozenProverSession {
+export class FrozenProverSession implements Disposable {
+  /** The session's own checkout and plane on disk: `kovo-board route` reads the one and appends to the other. */
+  private readonly root = mkdtempSync(join(tmpdir(), 'kovo-prover-loop-session-'))
+  private readonly plane: RunSharedPlane = {
+    hostDir: join(this.root, 'shared'),
+    mountedAt: MOUNTS.shared.target,
+  }
   private readonly cards = new KovoRunRecipeCards()
   private readonly board = new SwarmBoard()
   private readonly surface: RunSurfaceAdapter
@@ -146,13 +157,33 @@ export class FrozenProverSession {
       }),
     )
     this.sources.bind({
-      repoRoot: null,
-      plane: { hostDir: MOUNTS.shared.target, mountedAt: MOUNTS.shared.target },
+      repoRoot: this.mountSource(),
+      plane: this.plane,
       routeLedger: this.surface,
       spillRouteCoverage: () => undefined,
     })
     this.mountManuals()
     this.files.set(OBSERVED_SURFACE, scene.observed.map(l => JSON.stringify(l.record)).join('\n'))
+  }
+
+  [Symbol.dispose](): void {
+    rmSync(this.root, { recursive: true, force: true })
+  }
+
+  /** The scenario's checkout at `/repos` and on disk, and the plane's two indices of it. Returns its directory. */
+  private mountSource(): string {
+    const { scene, source } = this.scenario
+    const repoRoot = join(this.root, 'repos')
+    for (const [path, text] of Object.entries(source)) {
+      const at = join(repoRoot, path)
+      mkdirSync(dirname(at), { recursive: true })
+      writeFileSync(at, text)
+      this.files.set(`${MOUNTS.repos.target}/${path}`, text)
+    }
+    const shared = MOUNTS.shared.target
+    this.files.set(`${shared}/${REPO_TREE_DOC}`, scene.repoTree)
+    this.files.set(`${shared}/${REPO_FILES_DOC}`, `${Object.keys(source).join('\n')}\n`)
+    return repoRoot
   }
 
   /** The manuals a live session has mounted, from the renderers that publish them. */
@@ -214,13 +245,15 @@ export class FrozenProverSession {
         for (const step of steps) rest.push(await runStep(step))
         const last = rest.at(-1) ?? out
         const text = [out, ...rest].map(o => o.text).join('\n')
+        this.sources.noteServedText(parsed.lineArgv, text)
         return { out: { exitCode: last.exitCode, text }, events }
       }
-      case 'shell':
-        return {
-          out: await runFrozenLine(this.files, parsed.lineArgv ?? [], () => null),
-          events: [OTHER],
-        }
+      case 'shell': {
+        const words = parsed.lineArgv ?? []
+        const out = await runFrozenLine(this.files, words, () => null)
+        this.sources.noteServedText(words, out.text)
+        return { out, events: [OTHER] }
+      }
       case 'error':
         return one(refusedCall(parsed.message))
       default:
@@ -235,7 +268,11 @@ export class FrozenProverSession {
   ): Promise<Answered> {
     if (name === 'kovo-board') return this.boardCommand(argv, stdin)
     if (name === 'kovo-run') return this.kovoRun(argv, stdin)
-    return refusedCall(`${name}: no source checkout on this run`)
+    if (name === 'kovo-graph') {
+      const out = await runKovoGraphBuiltin(this.plane, argv, stdin, () => undefined)
+      return { out, event: OTHER }
+    }
+    return refusedCall(`${name}: not a command of this session`)
   }
 
   private boardCommand(argv: readonly string[], stdin: string | undefined): Answered {
@@ -353,7 +390,7 @@ export class FrozenProverSession {
   }
 }
 
-/** The scenario's first live turn: the production prompts, then the opening proof and its verdict replayed. */
+/** The scenario's first live turn (the caller disposes the session): the production prompts, then the opening proof and its verdict replayed. */
 export async function openProverLoop(
   scenario: ProverLoopScenario,
 ): Promise<{ readonly session: FrozenProverSession; readonly turn: RenderedDecisionTurn }> {
@@ -550,6 +587,7 @@ export async function checkProverLoops(): Promise<OfflineLoop> {
     const scripted = scriptedTurnsOf(s)
     for (const arm of ['expected', 'looping'] as const) {
       const { session, turn } = await openProverLoop(s)
+      using _checkout = session
       if (arm === 'expected')
         problems.push(...toolSchemaIssues(turn.tools).map(i => `${s.id}: ${i}`))
       for (const call of scripted[arm].flat())

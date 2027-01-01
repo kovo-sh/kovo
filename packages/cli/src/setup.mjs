@@ -659,7 +659,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     tellOtherLabs()
     areOthersBack = true
   }
-  state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
+  state = (await recheckModelCredit(ctx, home, state, deps)).state
   /**
    * A lab that Kovo does not start by itself, and the user does not want back now: setup goes on without it.
    * @type {import('./setup-revival.mjs').StoppedLab | null}

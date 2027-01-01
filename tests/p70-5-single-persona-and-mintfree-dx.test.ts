@@ -123,7 +123,6 @@ describe('the single_persona_2xx hint of the Root brief', () => {
   it('asks for the served persona on a foreign object, and reads no refusal as its authorization', () => {
     const brief = renderRootBrief({
       target: ORIGIN,
-      targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
       maxChildren: 1,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })

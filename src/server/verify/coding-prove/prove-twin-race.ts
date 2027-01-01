@@ -398,8 +398,8 @@ export function runMetRace(
         throw forkMisuse('kovo.probe', RACE_NEEDS_REPLAY, KOVO_FORK_USAGE, 'fork_scope_unsupported')
       case 'live': {
         const forkable = await targetProvenForkable(core, state)
-        const { explore } = state.fork
-        const witness = explore.kind === 'shared_recon_readonly' ? explore.unforkable : null
+        const { plan } = state.fork.universe
+        const witness = plan.kind === 'shared_recon_readonly' ? plan.unforkable : null
         if (witness !== null && hasServedFork(core))
           throw raceMisuse(RACE_WITHOUT_COPIES, 'fork_unavailable')
         const unforked = witness === null ? UNPROVEN_LIVE : liveTwinUniverse(witness)

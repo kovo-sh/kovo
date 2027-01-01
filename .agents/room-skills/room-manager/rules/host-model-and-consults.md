@@ -12,7 +12,7 @@
 
 ## Hill-climb consultation & push cadence
 
-1. **Consult after every major threshold AND at least hourly while a batch runs:** trigger on `>= 5pp` recall move, class milestone flip, capability/release gate change, or funnel/precision/reliability merge. Use `hillclimb-consult` (`.opencode/skills/hillclimb-consult/scripts/consult.sh`, discovering the review pane dynamically — never hardcode a pane id).
+1. **Consult after every major threshold AND at least hourly while a batch runs:** trigger on `>= 5pp` recall move, class milestone flip, capability/release gate change, or funnel/precision/reliability merge. Use the one-shot `consult-neon` above.
 2. **Architecture review, not just metrics:** ask about unwired primitives, dual paths, deletion debt, LOC direction, safety invariants, and the realism-gate plan; include the latest strategic meta-loop digest ([`pulse-and-autonomous-lease.md`](pulse-and-autonomous-lease.md#strategic-meta-loop-hourly--after-each-wave)).
 3. **Hourly kernel reporting:** every hourly consult summary MUST list all confirmation-kernel diffs merged since the previous check-in.
 4. **Summaries only:** send metrics, changes, per-class gaps, blockers, and questions; tell the reviewer not to re-read raw JSON/logs or re-run benchmarks unless requested; zero secrets.

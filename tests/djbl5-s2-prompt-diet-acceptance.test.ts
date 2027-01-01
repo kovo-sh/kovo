@@ -54,7 +54,6 @@ const KINDS: readonly SwarmSessionKind[] = ['root', 'child_auditor', 'child_prov
 const runtime: WorkerPromptRuntime = {
   allowedOrigins: ['https://app-a.test'],
   personas: [{ id: 'owner', authenticated: true, tenant: 'tenant-a', role: 'owner' }],
-  repo: null,
   kernel: { listOracles: () => [] },
   telemetry: { recordCounter: () => {} },
 }

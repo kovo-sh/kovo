@@ -154,11 +154,7 @@ describe('what the sessions read', () => {
       'Choose personas from `/kovo-shared/personas.json` that actually cross an unintended boundary (peer-to-peer across tenants, ' +
       'teams, or owners, or a lower-privilege actor invoking a higher-privilege action); proving an intended feature for an ' +
       'authorized role is never a finding.'
-    for (const line of [
-      FORKED_PROVER_LINE,
-      workerDutyLine('prover', 'mounted'),
-      workerDutyLine('prover', 'black_box'),
-    ])
+    for (const line of [FORKED_PROVER_LINE, workerDutyLine('prover'), workerDutyLine('prover')])
       assert.equal(line.split(framing).length, 2)
   })
 

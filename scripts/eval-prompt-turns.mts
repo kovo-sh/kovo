@@ -644,6 +644,7 @@ async function runLoopLive(opts: LoopOptions): Promise<LoopReport> {
   const planned = Array.from({ length: opts.trials }, () => PROVER_LOOP_FIXTURES).flat()
   await fanOut(planned, opts.concurrency, async (s: ProverLoopScenario) => {
     const { session, turn } = await openProverLoop(s)
+    using _checkout = session
     const ask = liveLoopModel(profile, turn, onCost)
     let failed: LoopReport['providerErrors'][number] | null = null
     // Only the model call may fail a session quietly; a fault of the replay itself ends the run.

@@ -32,7 +32,7 @@ import { newRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'mounted')
+const PROVER_LINE = workerDutyLine('prover')
 
 const KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
 const MARKER = '\nRun facts:\n'
@@ -40,7 +40,6 @@ const MARKER = '\nRun facts:\n'
 const runtime = (origin: string, persona: string, oracles: number): WorkerPromptRuntime => ({
   allowedOrigins: [origin],
   personas: [{ id: persona, authenticated: true, tenant: `${persona}-t`, role: 'member' }],
-  repo: null,
   kernel: { listOracles: () => ORACLE_SPEC_REGISTRY.slice(oracles).map(s => s.canonicalName) },
   telemetry: { recordCounter: () => {} },
 })
@@ -114,7 +113,7 @@ describe('fork-vs-live text matches the host fork custody', () => {
   }
   const unbound = { forkUniverse: { kind: 'unavailable' as const, reason: 'off_lab' } }
   const custody = (core: typeof bound | typeof unbound) =>
-    exploreRoundCustodyOf({ explore: autoForkPlanOf(core) })
+    exploreRoundCustodyOf(autoForkPlanOf(core))
 
   it('explore: every persona on a fork, the recon lane without one', () => {
     assert.equal(custody(bound).exploreSendableAll, true)
@@ -131,7 +130,7 @@ describe('fork-vs-live text matches the host fork custody', () => {
   })
 
   it('prove: a proof round opens on its own fork on a forkable lab, on the live target without one', () => {
-    assert.deepEqual(autoForkPlanOf(bound), { kind: 'fork_on_first_hop', checkout: null })
+    assert.deepEqual(autoForkPlanOf(bound), { kind: 'fork_on_first_hop' })
     const dial = roundHopDialOf({ fork: newRoundForkLedger(autoForkPlanOf(unbound)) }, origin)
     assert.equal(dial.kind, 'canonical')
     assert.equal(hopCustodyOf({ onCounter: undefined }, false, dial), 'isolated_prove')
@@ -149,7 +148,6 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
   it('delegation text names kovo-run and the lead oracle flag, never --prove or a stop order', () => {
     const brief = renderRootBrief({
       target: 'https://app-a.test/',
-      targetMode: { kind: 'blackbox', liveBaseUrl: 'https://app-a.test' },
       maxChildren: 2,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })

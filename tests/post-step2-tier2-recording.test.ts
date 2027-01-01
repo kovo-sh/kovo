@@ -128,12 +128,16 @@ test('the closed forks are recorded between the pin and the plan, however long e
 test('a review skipped as a whole says why, and nothing after it reads as run', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
-  const session: Session = Object.create(s.open(), { repoDir: { value: null } })
+  const session: Session = Object.create(s.open(), { repoDir: { value: '/gone/checkout' } })
   await close(s, () => assert.fail('no reviewer is bound'), { session })
   const { last } = await served(s)
-  assert.deepEqual(last.skipped, { reason: 'no_mounted_repo', facts: {} })
-  assert.deepEqual(last.review, { kind: 'not_run', why: 'no_mounted_repo' })
-  assert.deepEqual(new Set(states(last.prepare)), new Set(['not_reached']))
+  assert.equal(last.skipped?.reason, 'repo_unpinned')
+  assert.match(String(last.skipped?.facts['detail']), /ENOENT/)
+  assert.deepEqual(last.review, { kind: 'not_run', why: 'repo_unpinned' })
+  const [pinned, ...after] = states(last.prepare)
+  assert.equal(pinned, 'failed')
+  assert.ok(after.length > 0)
+  assert.deepEqual(new Set(after), new Set(['not_reached']))
 })
 
 test('each settled review keeps its own result, its time and what was prepared for it', async t => {
