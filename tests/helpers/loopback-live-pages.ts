@@ -13,12 +13,14 @@ import {
   launchPlaywrightChromium,
 } from '../../src/server/boundary/browser/launch.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
+import type { LiveJarBinding } from '../../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../../src/server/boundary/browser/wire-tap.ts'
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
 import { makeLabGrant } from '../v4-tier-helpers.ts'
+import { SealedRunBroker } from './sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
 import { PLAIN_LIVE_PAGE } from './live-page-test-fakes.ts'
 
@@ -46,6 +48,7 @@ export async function loopbackLivePages(
   t: TestContext,
   app: (hit: AppHit, res: ServerResponse) => void,
   credential: ViewerCredential = COOKIE_CREDENTIAL,
+  runId: string | null = null,
 ) {
   try {
     const options = buildPlaywrightChromiumLaunchOptions({ env: process.env })
@@ -78,8 +81,14 @@ export async function loopbackLivePages(
     ...credential,
   } as unknown as ResolvedPersona
   const personas = new Map([['viewer', viewer]])
-  const grant = makeLabGrant(origin, { tier: 3, personas }) as unknown as Grant
-  const scoped = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false }))
+  const scoping =
+    runId === null
+      ? {}
+      : { scopePolicy: { runId, mode: 'staging_isolated' as const, targetOrigins: [origin] } }
+  const grant = makeLabGrant(origin, { tier: 3, personas, ...scoping }) as unknown as Grant
+  // A page of a named run is only sent once that run's live target is sealed.
+  const broker = new (runId === null ? RequestBroker : SealedRunBroker)({ rejectUnauthorized: false })
+  const scoped = new ScopedBrowser(broker)
   const runtime = bindLiveSeamBrowser(scoped, grant, [origin], () => 'ex')
   if (runtime === null) throw new Error('the live browser seam did not bind')
   t.after(async () => {
@@ -87,7 +96,7 @@ export async function loopbackLivePages(
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
-  const open = () =>
+  const open = (jar: LiveJarBinding = { jar: 'lease' }) =>
     runtime.openLivePage('viewer', {
       signal: new AbortController().signal,
       universe: CANONICAL_LOGIN,
@@ -95,7 +104,7 @@ export async function loopbackLivePages(
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: () => ['loopbackLiveNonce0123456789abcdefABCDEF'],
       entry: { kind: 'navigate' },
-      jar: { jar: 'lease' },
+      jar,
       ...PLAIN_LIVE_PAGE,
     })
   return { origin, hits, open }

@@ -196,7 +196,10 @@ describe('a differential: Tier-2 inference over page hops', () => {
     }
     const control = async () => void (await load('owner'))
     assert.equal((await diff({ control, probe: control })).probe, 'GET /invoices/7 200')
-    const returned = await diff({ control, probe: async () => pageResponse(await load('outsider')) })
+    const returned = await diff({
+      control,
+      probe: async () => pageResponse(await load('outsider')),
+    })
     assert.equal(returned.probe, 'GET /invoices/7/scan 200')
     const alone = async () =>
       void (await openLease(tap, 'outsider').hop({ path: '/scan/7', resourceType: 'image' }))

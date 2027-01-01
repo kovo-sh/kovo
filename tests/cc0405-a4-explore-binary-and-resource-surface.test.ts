@@ -1,33 +1,27 @@
 /**
- * What an explore round reads beyond JSON and HTML (Rung 1, `$0`, no Chromium):
+ * What an explore round reads beyond JSON and HTML (Rung 1, `$0`):
  *  - a planted value inside a ZIP, a `.tar.gz` or a PDF answer is a hit, and the same export without it is none;
  *  - an image or media a route produced joins the operation ledger and the round ledger, a static file does not;
  *  - in an app with no tenants, a seed one persona holds is foreign to its peers, a seed two personas hold is not.
  *
- * Real `CodingProveHost.runExploreScript` and real `openIsolatedLivePage` -> WireTap -> broker over a `127.0.0.1` app;
- * only the Chromium process is a double.
+ * Real `CodingProveHost.runExploreScript`, and real Chromium pages through the WireTap, the broker and the round ledger,
+ * over a `127.0.0.1` app (the page tests skip on a node without Chromium; the surface rules are also checked without one).
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type OutgoingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { deflateSync } from 'node:zlib'
 
-import { createSubresourcePinStore } from '../src/server/boundary/browser/passive-subresource-gate.ts'
-import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
-import { openIsolatedLivePage } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
 import {
   answeredSurfaceOf,
   carriesOperation,
   requestSurfaceOf,
 } from '../src/server/boundary/browser/wire-tap-resource-types.ts'
-import { HOP_LEASE_ONLY, type WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
-import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { decodedBodyTextsOf } from '../src/server/verify/coding-prove/prove-explore-decoded-body.ts'
@@ -41,23 +35,21 @@ import {
 } from '../src/server/verify/coding-prove/prove-explore-foreign-canary.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
-import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { roundLiveEntry } from '../src/server/verify/coding-prove/prove-live-nav-arms.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
-import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
+import { loopbackLivePages } from './helpers/loopback-live-pages.ts'
 import {
   attestedPersonas,
   barrierQuiescePort,
   proveHostTestPorts,
+  testProveHostCore,
+  testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 // @ts-expect-error: an untyped .mjs fixture helper
 import { entry, tgz } from './helpers/tar-fixture.mjs'
-import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { xlsx } from './helpers/xlsx-export.ts'
-import { makeLabGrant } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -87,7 +79,6 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0xfe, 0x01])
 const IMAGE = { 'content-type': 'image/png' }
 const MODIFIED = { 'last-modified': 'Tue, 01 Dec 2026 00:00:00 GMT' }
 const RESPONSES: Record<string, { headers: OutgoingHttpHeaders; body: string | Buffer }> = {
-  '/page': { headers: { 'content-type': 'text/html' }, body: '<p>ok</p>' },
   '/api/scans/7': { headers: IMAGE, body: PNG },
   '/api/clips/7': { headers: { 'content-type': 'video/mp4', ...MODIFIED }, body: PNG },
   '/logo.png': {
@@ -96,13 +87,12 @@ const RESPONSES: Record<string, { headers: OutgoingHttpHeaders; body: string | B
   },
   '/app.css': { headers: { 'content-type': 'text/css' }, body: 'p{}' },
 }
+/** `/export/<kind>/<leaky|clean>`: an export with the seed in it, or its twin without. */
 const server = createServer((req, res) => {
-  const { pathname } = new URL(req.url ?? '/', 'http://x')
-  const [, , kind = '', text = ''] = pathname.split('/')
-  const answer = pathname.startsWith('/export/')
-    ? { headers: { 'content-type': 'application/octet-stream' }, body: exportOf[kind]!(textOf(text)) }
-    : RESPONSES[pathname]!
-  res.writeHead(200, answer.headers).end(answer.body)
+  const [, , kind = '', text = ''] = (req.url ?? '/').split('/')
+  res
+    .writeHead(200, { 'content-type': 'application/octet-stream' })
+    .end(exportOf[kind]!(textOf(text)))
 })
 const textOf = (row: string): string => (row === 'leaky' ? SEED : OTHER)
 let origin = ''
@@ -171,7 +161,10 @@ describe('explore canary scan: archives and PDFs', () => {
     for (const ex of exchanges) {
       assert.ok(!ex.preview.includes(SEED), 'the raw body never shows it')
       const line = renderForeignCanaryHit(ex.foreignCanaryHits[0]!)
-      assert.match(line, /^\[foreign-canary-hit: persona=alice in=(archive_member|pdf_text) offset=/)
+      assert.match(
+        line,
+        /^\[foreign-canary-hit: persona=alice in=(archive_member|pdf_text) offset=/,
+      )
       assert.ok(line.includes('[planted_marker:alice]') && !line.includes(SEED), line)
     }
     assert.equal(counters.get(GRANT_SEED_FOREIGN_HIT_COUNTER), kinds.length)
@@ -210,175 +203,79 @@ describe('explore canary scan: archives and PDFs', () => {
   })
 })
 
-interface Load {
-  readonly path: string
-  readonly type: string
-}
-
-/** The Chromium edge: `goto` sends the document request, then one request per entry of `loads`. */
-function chromiumContext(loads: readonly Load[]) {
-  let handler: ((route: WireTapRoute) => unknown) | null = null
-  const frame = { parentFrame: () => null }
-  const request = async (url: string, type: string) => {
-    assert.ok(handler, 'the WireTap installed its route')
-    const sent = {
-      url: () => url,
-      method: () => 'GET',
-      headers: () => ({}),
-      postData: () => null,
-      postDataBuffer: () => null,
-      resourceType: () => type,
-      isNavigationRequest: () => type === 'document',
-      redirectedFrom: () => null,
-      frame: () => frame,
-    }
-    await handler({
-      request: () => sent,
-      abort: async (code?: string) => assert.fail(`page hop aborted: ${code}`),
-      fulfill: async () => undefined,
-    } as unknown as WireTapRoute)
-  }
-  const page = {
-    goto: async (url: string) => {
-      await request(url, 'document')
-      for (const { path, type } of loads) await request(new URL(path, url).href, type)
-      return null
+/** What one round's ledgers hold once the viewer's page showed `html`, which loads `paths` (`null`: no Chromium). */
+async function visited(t: TestContext, runId: string, html: string, paths: readonly string[]) {
+  const app = await loopbackLivePages(
+    t,
+    (hit, res) => {
+      const answer =
+        hit.path === '/page'
+          ? { headers: { 'content-type': 'text/html' }, body: html }
+          : RESPONSES[hit.path]
+      if (answer === undefined) return void res.writeHead(404).end()
+      res.writeHead(200, answer.headers).end(answer.body)
     },
-    on: () => undefined,
-    locator: () => undefined,
-    route: async () => undefined,
-    waitForEvent: async () => undefined,
-    keyboard: { press: async () => undefined },
-    mainFrame: () => frame,
-    close: async () => undefined,
-  }
-  return {
-    on: () => undefined,
-    clearCookies: async () => undefined,
-    addCookies: async () => undefined,
-    addInitScript: async () => undefined,
-    exposeBinding: async () => undefined,
-    routeWebSocket: async () => undefined,
-    route: async (_url: string, h: (route: WireTapRoute) => unknown) => void (handler = h),
-    newPage: async () => page,
-    close: async () => undefined,
-  }
-}
-
-/** What one round's ledgers hold after the owner's page loaded `/page` and `loads`. */
-async function visited(runId: string, loads: readonly Load[]) {
-  const broker = new SealedRunBroker({})
-  const core = buildProveHostCore({
-    ...proveHostTestPorts(),
+    undefined,
     runId,
-    targetOrigin: origin,
-    personas: attestedPersonas([
-      { id: 'owner', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} },
-    ]),
-    send: async () => assert.fail('no script send in this test'),
+  )
+  if (app === null) return null
+  const core = testProveHostCore({
+    runId,
+    targetOrigin: app.origin,
+    personas: [testProvePersona('viewer', 'org-a')],
     originQuiesce: barrierQuiescePort(
       new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun(runId),
       'a1',
     ),
   })
-  const input = { args: {}, caller: RUN_SESSION_CALLER }
   const { state } = openRoundSandbox(
     core,
     7,
     1,
-    input,
+    { args: {}, caller: RUN_SESSION_CALLER },
     new Set(),
     new Map(),
     [],
     PROOF_ROUND_IO,
     null,
   )
-  const owner: ResolvedPersona = {
-    id: 'p-owner',
-    handle: 'owner',
-    roleLabel: 'member',
-    originAllowlist: [origin],
-    authKind: 'cookie',
-    headerName: null,
-    secret: 'sid=kovo-owner-sess-0b1c2d3e',
-    canaryMarkers: [],
-  }
-  const grant = makeLabGrant(origin, {
-    tier: 3,
-    personas: new Map([['owner', owner]]),
-    scopePolicy: { runId, mode: 'staging_isolated', targetOrigins: [origin] },
-  }) as unknown as Grant
-  const host = {
-    broker,
-    options: {},
-    helpers: { hasDestructiveInput: () => false },
-    assetScopeFor: () => undefined,
-    subresourcePins: createSubresourcePinStore(),
-    createVisitLoopbackProxy: async () => ({
-      proxyConfig: { server: 'http://127.0.0.1:9', username: 'u', password: 'p' },
-      close: async () => undefined,
-    }),
-    newContext: async () => chromiumContext(loads),
-  } as unknown as IsolatedBrowserHost
-  try {
-    const session = await openIsolatedLivePage(
-      host,
-      {
-        persona: 'owner',
-        runId,
-        universe: CANONICAL_LOGIN,
-        quiesceOf: HOP_LEASE_ONLY,
-        requestGuard: UNGUARDED_REQUESTS,
-        dialogNonces: () => [],
-        onExchange: null,
-        scrub: text => text,
-        entry: { kind: 'navigate' },
-        jar: { jar: 'round', tap: openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL) },
-        ...PLAIN_LIVE_PAGE,
-      },
-      grant,
-      AbortSignal.timeout(5_000),
-    )
-    await roundLiveEntry(state)('owner', session.navCustody, () =>
-      session.page.goto(`${origin}/page`),
-    )
-    await session.page.close()
-  } finally {
-    await broker.closeTransport()
-  }
-  return { state, operations: operationLedgerForRun(runId).snapshot() }
+  const tap = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
+  const page = await app.open({ jar: 'round', tap })
+  await roundLiveEntry(state)('viewer', page.navCustody, () => page.goto(`${app.origin}/page`))
+  // Every request ends in a ledger or is passed over before the page closes.
+  const deadline = Date.now() + 3_000
+  const isLoaded = () => paths.every(p => app.hits.some(h => h.path === p))
+  while (!isLoaded() && Date.now() < deadline) await sleep(20)
+  assert.ok(isLoaded(), `the page loaded ${app.hits.map(h => h.path).join(' ')}`)
+  await sleep(100)
+  await page.close()
+  return { state, operations: JSON.stringify(operationLedgerForRun(runId).snapshot()) }
 }
 
 describe('BrowserResourceSurface: what a page loads', () => {
-  test('TP: an image and a clip a route serves join the round and operation ledgers', async () => {
-    const { state, operations } = await visited('surface-dynamic', [
-      { path: '/api/scans/7', type: 'image' },
-      { path: '/api/clips/7', type: 'media' },
-    ])
-    assert.deepEqual(
-      state.exchanges.map(e => [e.path, e.actorPersona]),
-      [
-        ['/page', 'owner'],
-        ['/api/scans/7', 'owner'],
-        ['/api/clips/7', 'owner'],
-      ],
-    )
-    assert.equal(state.exchanges[1]!.binaryCustody?.bodyBase64, PNG.toString('base64'))
-    const rows = JSON.stringify(operations)
-    assert.ok(rows.includes('/api/scans') && rows.includes('/api/clips'), rows)
+  test('TP: an image and a clip a route serves join the round and operation ledgers', async t => {
+    const html = '<img src="/api/scans/7"><video src="/api/clips/7" preload="auto"></video>'
+    const seen = await visited(t, 'surface-dynamic', html, ['/api/scans/7', '/api/clips/7'])
+    if (seen === null) return
+    const { state, operations } = seen
+    const rows = new Map(state.exchanges.map(e => [e.path, e]))
+    assert.deepEqual([...rows.keys()].sort(), ['/api/clips/7', '/api/scans/7', '/page'])
+    for (const row of rows.values()) assert.equal(row.actorPersona, 'viewer', row.path)
+    assert.equal(rows.get('/api/scans/7')!.binaryCustody?.bodyBase64, PNG.toString('base64'))
+    assert.ok(operations.includes('/api/scans') && operations.includes('/api/clips'), operations)
   })
 
-  test('clean twin: a static image and the page bundle stay out of both', async () => {
-    const { state, operations } = await visited('surface-static', [
-      { path: '/logo.png', type: 'image' },
-      { path: '/app.css', type: 'stylesheet' },
-    ])
+  test('clean twin: a static image and the page bundle stay out of both', async t => {
+    const html = '<link rel="stylesheet" href="/app.css"><img src="/logo.png">'
+    const seen = await visited(t, 'surface-static', html, ['/logo.png', '/app.css'])
+    if (seen === null) return
+    const { state, operations } = seen
     assert.deepEqual(
       state.exchanges.map(e => e.path),
       ['/page'],
     )
-    const rows = JSON.stringify(operations)
-    assert.ok(rows.includes('/page') && !rows.includes('logo') && !rows.includes('app.css'), rows)
+    assert.ok(operations.includes('/page'), operations)
+    assert.ok(!operations.includes('logo') && !operations.includes('app.css'), operations)
   })
 
   test('media is undecided until answered; then only a plain file served to everybody is static', () => {
@@ -386,7 +283,10 @@ describe('BrowserResourceSurface: what a page loads', () => {
       answeredSurfaceOf('image', new URL(path, origin), headers).kind
     assert.equal(requestSurfaceOf('image').kind, 'unanswered_media')
     assert.equal(carriesOperation(requestSurfaceOf('media')), false)
-    assert.equal(kindOf('/a/logo.png', { 'Last-Modified': MODIFIED['last-modified'] }), 'static_media')
+    assert.equal(
+      kindOf('/a/logo.png', { 'Last-Modified': MODIFIED['last-modified'] }),
+      'static_media',
+    )
     const hashed = { 'cache-control': 'public, max-age=31536000, immutable' }
     assert.equal(kindOf('/a/logo.3fa9.png', hashed), 'static_media')
     const dynamic: [string, Record<string, string>][] = [
@@ -434,7 +334,10 @@ describe('SeedOwnershipScope: an app with no tenants', () => {
 
   test('clean twin: a shared seed has no owner, an admin is entitled, a tenant colleague stays home', () => {
     assert.deepEqual(
-      hitsOf([planted('alice', null, [SEED]), planted('carol', null, [SEED]), planted('bob', null)], 'bob'),
+      hitsOf(
+        [planted('alice', null, [SEED]), planted('carol', null, [SEED]), planted('bob', null)],
+        'bob',
+      ),
       [],
     )
     assert.deepEqual(

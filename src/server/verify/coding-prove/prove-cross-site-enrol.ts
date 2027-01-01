@@ -30,7 +30,10 @@
  */
 import type { CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
-import { answeredSurfaceOf, carriesOperation } from '../../boundary/browser/wire-tap-resource-types.ts'
+import {
+  answeredSurfaceOf,
+  carriesOperation,
+} from '../../boundary/browser/wire-tap-resource-types.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
 import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
