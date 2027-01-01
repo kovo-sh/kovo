@@ -22,6 +22,7 @@ import {
 } from '../../src/server/app/in-process-execution-seam.ts'
 import { poolReauthOf } from '../../src/server/app/compose/compose-app.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
+import type { ObservedCustodyManifest } from '../../src/server/boundary/custody/vault-types.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
 import { type BrokerOptions, RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
@@ -99,6 +100,10 @@ export interface SeamScanRuntimeOptions {
   readonly canaryBroker?: CanaryBroker
   /** Bind a real `ScopedBrowser` over the cell's broker (`kovo.browser`, live pages); absent => browser unbound. */
   readonly browser?: boolean
+  /** More origins the operator approved for the run, beside `target`; absent => the target alone. */
+  readonly siblingOrigins?: readonly string[]
+  /** What each persona's sign-in capture recorded, by persona id; absent => no sign-in was captured. */
+  readonly custodyManifests?: Readonly<Record<string, ObservedCustodyManifest>>
   /** Where the broker finds a host; absent => every host is 127.0.0.1. */
   readonly resolve?: BrokerOptions['resolve']
   /** The broker's upstream-login mint (session-ending rounds re-mint a persona per round); absent => none. */
@@ -226,6 +231,25 @@ function personaConfig(id: string, wire: SeamScanPersonaWire): InProcessPersonaC
   return { ...principal, authKind: 'header', headerName: name, secret: value, ...extraHeaders }
 }
 
+/**
+ * Open a cell whose project lists `seeds` beside its target. The cell creates its project before it first waits, so the
+ * store is its own again once `open` has returned its promise.
+ */
+function withSeeds<T>(
+  storage: Store,
+  seeds: readonly string[],
+  open: () => Promise<T>,
+): Promise<T> {
+  if (seeds.length === 0) return open()
+  const createProject = storage.createProject.bind(storage)
+  storage.createProject = input => createProject({ ...input, seeds: [...input.seeds, ...seeds] })
+  try {
+    return open()
+  } finally {
+    Reflect.deleteProperty(storage, 'createProject')
+  }
+}
+
 /** Bind one real in-process seam + bridge runtime over `opts.target` on a fresh Store (callers MUST `dispose()` it). */
 export async function createSeamScanRuntime(
   opts: SeamScanRuntimeOptions,
@@ -270,28 +294,30 @@ async function bindSeamScanRuntime(
     })
     // As `Execution` wires its own broker: every re-login goes through the pool.
     broker.setReauth(poolReauthOf(personaAuth))
-    cell = await createInProcessExecutionSeam({
-      storage,
-      repo: { kind: 'whitebox', repoDir: opts.repoDir ?? SOURCE_REPO_DIR },
-      services: {
-        broker,
-        personaAuth,
-        canaryBroker,
-        ...(opts.browser ? { browser: (browser = new ScopedBrowser(broker, { storage })) } : {}),
-      },
-      target: opts.target,
-      environment: 'local-lab',
-      capabilityTier: opts.capabilityTier ?? 3,
-      goal: opts.goal ?? 'Seam scan runtime test cell',
-      personas: Object.entries(opts.personas ?? {}).map(([id, wire]) => personaConfig(id, wire)),
-      budgetUsd: opts.budgetUsd ?? 1,
-      maxRpsPerOrigin: maxRpsPerOriginCeiling,
-      maxDurationMs: opts.maxDurationMs ?? 60_000,
-      signal: new AbortController().signal,
-      ...(opts.fsSentinel ? { fsSentinel: opts.fsSentinel } : {}),
-      ...(opts.targetHosting ? { targetHosting: opts.targetHosting } : {}),
-      ...(opts.seedTemplates ? { seedTemplates: opts.seedTemplates } : {}),
-    })
+    cell = await withSeeds(storage, opts.siblingOrigins ?? [], () =>
+      createInProcessExecutionSeam({
+        storage,
+        repo: { kind: 'whitebox', repoDir: opts.repoDir ?? SOURCE_REPO_DIR },
+        services: {
+          broker,
+          personaAuth,
+          canaryBroker,
+          ...(opts.browser ? { browser: (browser = new ScopedBrowser(broker, { storage })) } : {}),
+        },
+        target: opts.target,
+        environment: 'local-lab',
+        capabilityTier: opts.capabilityTier ?? 3,
+        goal: opts.goal ?? 'Seam scan runtime test cell',
+        personas: Object.entries(opts.personas ?? {}).map(([id, wire]) => personaConfig(id, wire)),
+        budgetUsd: opts.budgetUsd ?? 1,
+        maxRpsPerOrigin: maxRpsPerOriginCeiling,
+        maxDurationMs: opts.maxDurationMs ?? 60_000,
+        signal: new AbortController().signal,
+        ...(opts.fsSentinel ? { fsSentinel: opts.fsSentinel } : {}),
+        ...(opts.targetHosting ? { targetHosting: opts.targetHosting } : {}),
+        ...(opts.seedTemplates ? { seedTemplates: opts.seedTemplates } : {}),
+      }),
+    )
   } catch (err) {
     await closeBrowser().finally(removeStore)
     throw err
@@ -299,6 +325,12 @@ async function bindSeamScanRuntime(
   let bridge: ReturnType<typeof buildCodingSwarmRuntimeFromSeam>
   try {
     const { swarmRuntime } = cell.seam
+    for (const [id, custodyManifest] of Object.entries(opts.custodyManifests ?? {})) {
+      const persona = swarmRuntime?.personas?.get(id)
+      if (!persona)
+        throw new Error(`seam-scan-runtime: no persona '${id}' to hold a sign-in capture`)
+      persona.custodyManifest = custodyManifest
+    }
     const seam =
       opts.forkUniverse || opts.planeCaptures || opts.workerShellPool
         ? {

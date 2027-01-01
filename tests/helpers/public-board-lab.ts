@@ -13,6 +13,7 @@ import { mintedLogin } from './isolated-mint.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
+  type SeamScanRuntimeOptions,
   type SeamScanSharedHost,
 } from './seam-scan-runtime.ts'
 
@@ -190,6 +191,12 @@ interface RigOptions {
   readonly mints: boolean
   /** A proof may sign an account in once more, for itself (`loginAs`). */
   readonly signsIn?: boolean
+  /** The host name the app is asked for under, and its port (default: the loopback address). */
+  readonly host?: string
+  /** What else the run is opened with, once the app's port is known. */
+  readonly more?: (
+    port: string,
+  ) => Pick<SeamScanRuntimeOptions, 'siblingOrigins' | 'custodyManifests' | 'resolve'>
 }
 
 let shared: SeamScanSharedHost
@@ -200,11 +207,12 @@ after(() => shared.dispose())
 
 export async function rig(
   t: TestContext,
-  app: ReturnType<typeof boardApp>,
+  app: Pick<ReturnType<typeof boardApp>, 'handler' | 'login'>,
   themes: Themes,
-  { check, mints, signsIn = false }: RigOptions = { check: '/me', mints: false },
+  { check, mints, signsIn = false, host, more }: RigOptions = { check: '/me', mints: false },
 ) {
-  const { origin } = await listenDisposable(t, app.handler)
+  const listening = new URL((await listenDisposable(t, app.handler)).origin)
+  const origin = host === undefined ? listening.origin : `http://${host}:${listening.port}`
   const isThemed = (u: User) => themes === 'both' || (themes === 'bob_only' && u === 'bob')
   const cookiesOf = (u: User) => ({ sid: SID[u], ...(isThemed(u) ? { theme: THEME[u] } : {}) })
   const personaOf = (u: User, tenant: string) => ({
@@ -224,6 +232,7 @@ export async function rig(
     { kind: 'shared', host: shared },
     {
       target: origin,
+      ...more?.(listening.port),
       personas: { alice: personaOf('alice', 't1'), bob: personaOf('bob', 't2') },
       ...(signsIn
         ? {

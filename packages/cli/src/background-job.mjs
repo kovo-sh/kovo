@@ -41,7 +41,9 @@ export const JOB_POLL_MS = 500
 /**
  * @typedef {{ label: string, step: number, total: number | null }} StageProgress
  * @typedef {StageProgress | (StageProgress & { build: import('./lab-build-progress.mjs').BuildStatus })
- *   | (StageProgress & { amount: import('./terminal-progress.mjs').Amount })} JobProgress `amount`: only where it is known
+ *   | (StageProgress & { amount: import('./terminal-progress.mjs').Amount })
+ *   | (StageProgress & { database: string })} JobProgress `amount`: only where it is known; `database`: what the new server does on its
+ *   database meanwhile, as a clause (`databaseWork`)
  * @typedef {import('./setup-jobs.mjs').JobTask} JobTask
  * @typedef {import('./setup-jobs.mjs').JobResult} JobResult every result a job stores: writers and readers share this one type
  * @typedef {{ schema: typeof JOB_SCHEMA, pid: number, identity: string | null, task: JobTask, startedAt: number }} JobOwner

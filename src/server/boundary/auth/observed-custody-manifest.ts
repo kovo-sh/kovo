@@ -21,6 +21,7 @@ import {
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { staticPageUrlOf, storedCookiesOf } from '../../core/http/guest-entry-page.ts'
 import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { setCookieLines } from '../../core/http/html-wire-codec.ts'
@@ -37,6 +38,7 @@ import { cookieCodec, decodeJwtClaims } from './auth-credential-codec.ts'
 import type {
   CustodyTuple,
   ExpRefreshPoint,
+  GuestEntryRoute,
   ObservedCustodyManifest,
 } from '../custody/vault-types.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
@@ -195,6 +197,7 @@ export function captureCustodyManifest(params: {
   const loginEntryRoutes = loginEntryRoutesOf(params.exchanges, refreshTuples)
   const loginRoutes = [...refreshTuples, ...loginEntryRoutes]
   const redirectTargets = redirectTargetsOf(params.exchanges)
+  const guestEntryRoutes = guestEntryRoutesOf(params.exchanges, refreshTuples, nowMs)
   return {
     v: 1,
     capturedAt: nowMs,
@@ -202,6 +205,7 @@ export function captureCustodyManifest(params: {
     loginEntryRoutes,
     sessionEndRoutes: sessionEndRoutesOf(params.exchanges, authCookies, loginRoutes, nowMs),
     ...(redirectTargets.length > 0 ? { redirectTargets } : {}),
+    ...(guestEntryRoutes.length > 0 ? { guestEntryRoutes } : {}),
     ...(schedule
       ? {
           expRefresh: {
@@ -287,6 +291,37 @@ function loginEntryRoutesOf(
     })
     if (referer !== null && documents.has(routeKey(referer.route)))
       entries.set(routeKey(referer.route), referer.route)
+  }
+  return [...entries.values()]
+}
+
+/**
+ * The static pages that stored a cookie before the capture sent its sign-in (the first write to a captured minter). A
+ * sign-in that wrote to none (a provider's `GET` callback) marks no such point: every page counts then, which is safe,
+ * since the host only ever opens these pages signed out.
+ */
+function guestEntryRoutesOf(
+  exchanges: readonly CapturedExchange[],
+  minters: readonly CustodyTuple[],
+  nowMs: number,
+): GuestEntryRoute[] {
+  const minterKeys = new Set(minters.map(routeKey))
+  const signInAt = exchanges.findIndex(exchange => {
+    const at = capturedRoute(exchange)
+    return (
+      at !== null && !isBodilessReadMethod(at.route.method) && minterKeys.has(routeKey(at.route))
+    )
+  })
+  const entries = new Map<string, GuestEntryRoute>()
+  for (const exchange of signInAt < 0 ? exchanges : exchanges.slice(0, signInAt)) {
+    const at = capturedRoute(exchange)
+    if (at === null || at.route.method !== 'GET' || at.url.search !== '') continue
+    if (staticPageUrlOf(at.url) === null) continue
+    const stored = storedCookiesOf(responseHeaderBag(exchange), at.url, nowMs).map(c => c.domain)
+    if (stored.length === 0) continue
+    const key = routeKey(at.route)
+    const cookieDomains = [...new Set([...(entries.get(key)?.cookieDomains ?? []), ...stored])]
+    entries.set(key, { ...at.route, cookieDomains })
   }
   return [...entries.values()]
 }

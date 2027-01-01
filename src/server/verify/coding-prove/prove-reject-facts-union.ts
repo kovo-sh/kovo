@@ -15,6 +15,7 @@ import type {
   RoleSlotGapFacts,
   TenancyTopologyGapFacts,
   UnbornAddressGapFacts,
+  UnlistedHopRejectFacts,
 } from './prove-reject-facts-access.ts'
 import type {
   BaselineReadbackUnboundFacts,
@@ -80,6 +81,7 @@ export type RoundRejectFacts =
   | ProbeSilenceFacts
   | ConservationGapFacts
   | UnbornAddressGapFacts
+  | UnlistedHopRejectFacts
   | SessionCookieCustodyGapFacts
   | GrantWindowIntruderFacts
   | CanaryEchoFacts

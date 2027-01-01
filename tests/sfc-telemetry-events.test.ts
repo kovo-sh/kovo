@@ -32,7 +32,13 @@ const TEMPLATE = {
   ...{ templateId: 'tpl-1', storage: 'reflink', digest: 'opaque_only' },
   ...{ ramBytes: 4_096, captureMs: 1_200 },
 }
-const CLONE = { forkId: 'fork-1', templateId: 'tpl-1', restoreMs: 85 }
+const CLONE = {
+  ...{ forkId: 'fork-1', templateId: 'tpl-1', restoreMs: 85, maxEventLoopDelayMs: 3 },
+  stepMs: {
+    ...{ templateCheck: 5, overlay: 10, relays: 5, launch: 20 },
+    ...{ load: 15, continue: 5, guestCheck: 10, engine: 15 },
+  },
+}
 const FAILED = { forkId: 'fork-2', templateId: 'tpl-1', reason: 'VM clone restore: timeout' }
 const COLD = 'kvm_absent: /dev/kvm'
 
@@ -104,6 +110,8 @@ const cloneOf = (cloneId: string): CheckedOutForkEntropy => ({
   vmgenidUuid: '00000000-0000-4000-8000-000000000001',
 })
 
+const CHECKS = { vitalityMs: 4, readmitMs: 6 }
+
 /** Metered checkouts that each deliver `fork-1` with the entropy asked for; answers what the meter reported. */
 function metered(t: TestContext) {
   endRuns(t)
@@ -117,7 +125,7 @@ function metered(t: TestContext) {
         fork: async () =>
           ({
             kind: 'forked',
-            fork: { forkId: 'fork-1', servedFrom: 'ready_standby', entropy },
+            fork: { forkId: 'fork-1', servedFrom: 'ready_standby', ...CHECKS, entropy },
           }) as never,
       }),
     )
@@ -129,7 +137,7 @@ function metered(t: TestContext) {
 
 const DELIVERED = {
   ...{ purpose: 'explore', waitMs: 0, outcome: 'delivered' },
-  ...{ forkId: 'fork-1', servedFrom: 'ready_standby' },
+  ...{ forkId: 'fork-1', servedFrom: 'ready_standby', ...CHECKS },
 }
 
 test('a delivered clone reports its grade, and its restore time once', async t => {

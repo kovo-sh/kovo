@@ -120,8 +120,9 @@ export const WORKER_WORKFLOW_LINE =
   'differential before ruling it out. ' +
   'After a lead is confirmed, sealed or acquitted (blocked: `kovo-board release <lead#>`), run `kovo-board leads --open`: ' +
   'if other open leads share this area, the auditor that posted yours, its auth setup or code path, claim one ' +
-  '(`kovo-board claim <lead#>`) and prove it in this warm session. If none looks related or the queue is empty, call ' +
-  'end_task({ summary }).'
+  '(`kovo-board claim <lead#>`) and prove it in this warm session. If none looks related or the queue is empty, claim a row of ' +
+  "`kovo-board open` (`kovo-board claim 'METHOD /path'`) and prove that operation the same way. " +
+  'When no row is left that you can work on, call end_task({ summary }).'
 
 /**
  * Research workflow of a Source Auditor: what it hands over and how it ends. It is told nothing of proving; the host
@@ -369,7 +370,9 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
     'budget are idle. Then start provers on the leads as they arrive.',
   child_auditor:
     'Act on your brief now: read your area depth first and post each lead as you find it.',
-  child_prover: 'Act on your brief now: settle its lead live, then the related open ones.',
+  child_prover:
+    'Act on your brief now: settle its lead live, then the related open ones, then open work ' +
+    '(`kovo-board open`).',
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a sub-worker of either duty. */
