@@ -1,7 +1,7 @@
 /**
- * Which Docker suites a diff runs before it lands (scripts/lib/docker-suite-pick.mts): one that GitHub runs on `main` only
- * when the diff is about it, one that GitHub does not run by its wide path rule. The real script in a process of its own,
- * over a small repo with a workflow, and over this checkout's own commit for the real suites. It starts no suite.
+ * Which Docker suites a diff runs before it lands (scripts/lib/docker-suite-pick.mts): each one when the diff is about it,
+ * and one that GitHub does not run on `main` by its wide path rule too. The real script in a process of its own, over a
+ * small repo with a workflow, and over this checkout's own commit for the real suites. It starts no suite.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -129,7 +129,7 @@ describe('a suite that GitHub runs', () => {
 
   test('a file that goes into the worker image starts the suites on that image; any other worker file none', () => {
     for (const file of ['Dockerfile', '.dockerignore', 'package.json', 'bridge.ts', 'lib/a.ts'])
-      assert.deepEqual(suitesFor([`worker/${file}`]), [FIDELITY, TREE], file)
+      assert.deepEqual(suitesFor([`worker/${file}`]), [WIPE, FIDELITY, UNNAMED_TREE, TREE], file)
     assert.deepEqual(suitesFor(['worker/protocol.ts', 'worker/out/a']), [])
   })
 
@@ -151,13 +151,16 @@ describe('a suite that GitHub does not run keeps its rule', () => {
     assert.deepEqual(suitesFor([FORK_FILE]), KEPT)
     assert.deepEqual(suitesFor([KVM]), KEPT)
     assert.deepEqual(suitesFor([PLAIN]), [...KEPT, PLAIN].sort())
-    assert.deepEqual(suitesFor(['src/server/only-the-guest.ts']), [])
   })
 
-  test('a container reuse file starts the wipe suite', () => {
+  test('a file that it imports itself starts it alone', () => {
+    assert.deepEqual(suitesFor(['src/server/only-the-guest.ts']), [KVM])
+  })
+
+  test('a container reuse file starts the wipe suite, and so does what its worker image is built from', () => {
     for (const file of ['src/server/engine/coding-swarm/seam-workspace.ts', WIPE])
       assert.deepEqual(suitesFor([file]), [WIPE], file)
-    assert.deepEqual(suitesFor(['worker/bridge.ts']).includes(WIPE), false)
+    assert.ok(suitesFor(['worker/bridge.ts']).includes(WIPE))
   })
 
   test('a suite that the workflow no longer runs goes back to it in the same diff', () => {

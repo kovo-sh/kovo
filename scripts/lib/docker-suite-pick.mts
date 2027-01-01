@@ -6,9 +6,9 @@
  * when the diff is about it: it changes the suite file, a file the suite imports itself, or what its worker image is built
  * from. A type-only import does not count: nothing of it is left at run time, and the type check covers it.
  *
- * A suite that GitHub does not run (it needs KVM or Podman, or no step there starts it) has no second chance, so it keeps
- * its wide path rule: `WARM_FORK_PATHS` or `CONTAINER_POOL_PATHS`. Which ones these are is read from the workflow and from
- * the tags in the suite's header, never from a list.
+ * A suite that GitHub does not run (it needs KVM or Podman, or no step there starts it) has no second chance, so its wide
+ * path rule starts it as well: `WARM_FORK_PATHS` or `CONTAINER_POOL_PATHS`. Which ones these are is read from the workflow
+ * and from the tags in the suite's header, never from a list.
  *
  *   node scripts/lib/docker-suite-pick.mts --repo <dir> --boundary <suite> --pool <suite> --base <sha> --tip <sha>
  *   node scripts/lib/docker-suite-pick.mts --repo <dir> --boundary <suite> --pool <suite> --list <sha>
@@ -215,8 +215,8 @@ function pickDockerSuites(
     const narrow = about(suite)
     if (suite.group === 'boundary') return narrow
     const kept = wide(suite)
-    if (narrow.length + kept.length === 0) return kept
-    return gitHubRuns(suite) ? narrow : kept
+    if (kept.length === 0 || gitHubRuns(suite)) return narrow
+    return changed.filter(path => narrow.includes(path) || kept.includes(path))
   }
   return suites.flatMap(suite => {
     const touched = touchedBy(suite)
