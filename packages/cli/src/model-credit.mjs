@@ -28,7 +28,7 @@ const LOW_CAUSES = Object.freeze(['balance', 'key_limit', 'free_tier'])
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
  * @typedef {(ctx: object, conn: {url:string, origin:string}, data: object) => Promise<unknown>} TestModel
  * @typedef {{ testModel: TestModel, listSavedModels: typeof listSavedModels }} CreditPorts
- * @typedef {{kind:'none'} | {kind:'cleared'} | {kind:'still_low', reason:string}} CreditCheck
+ * @typedef {{kind:'none'} | {kind:'cleared'} | {kind:'still_low', reason:string}} CreditCheck `still_low`: the test call did not work
  */
 
 /** The low-credit warning a done `model_key` step recorded, else null. @param {SetupState} state @returns {LowCredit|null} */
@@ -61,21 +61,32 @@ async function isReplaced(ctx, home, id, ports) {
   }
 }
 
+/** Can the server test the model that setup has saved? @param {SetupState} state */
+export const canTestModel = state => state.steps.model_key.status === 'done' && !state.restartPending && isPassed(state.steps.start)
+
 /**
- * Re-check a recorded low-credit warning (no sign-in: the server tests the saved profile). A passing check clears it
- * and persists the state, and so does a profile that is no longer the one in use; any other failure (still unfunded, Kovo
- * unreachable) keeps it. The check takes a while, so what is saved is the state of after it, never the `state` of before.
+ * Re-check a recorded low-credit warning (no sign-in: the server tests the saved profile).
  * @param {object} ctx @param {string} home @param {SetupState} state @param {CreditPorts} ports
  * @returns {Promise<{state: SetupState, check: CreditCheck}>}
  */
 export async function recheckModelCredit(ctx, home, state, ports) {
-  const rec = state.steps.model_key
-  if (rec.status !== 'done' || creditWarning(state) === null || state.restartPending || !isPassed(state.steps.start))
-    return { state, check: { kind: 'none' } }
-  const profileId = rec.details.profileId
+  if (!canTestModel(state) || creditWarning(state) === null) return { state, check: { kind: 'none' } }
+  const { profileId } = state.steps.model_key.details
   if (typeof profileId !== 'string') throw new CliError('The saved model_key step has no OpenRouter profile id.')
+  return testSavedModel(ctx, home, { ...modelProfile(OPENROUTER_PLACE), id: profileId, key: '', enabled: true }, ports)
+}
+
+/**
+ * One test call of the model that setup has saved, with the key the server has. One that passes clears a low-credit warning
+ * and persists the state, and so does a profile that is no longer the one in use; any other failure (still unfunded, Kovo
+ * unreachable) keeps it. The call takes a while, so what is saved is the state of after it, never the one of before.
+ * @param {object} ctx @param {string} home @param {{ id: string }} model what the server's test takes @param {CreditPorts} ports
+ * @returns {Promise<{state: SetupState, check: CreditCheck}>}
+ */
+export async function testSavedModel(ctx, home, model, ports) {
+  const profileId = model.id
   try {
-    await ports.testModel(ctx, localConnection(ctx, home), { ...modelProfile(OPENROUTER_PLACE), id: profileId, key: '', enabled: true })
+    await ports.testModel(ctx, localConnection(ctx, home), model)
   } catch (error) {
     const reason = redactText(error?.message ?? error, { max: 300 })
     if (!(await isReplaced(ctx, home, profileId, ports))) return { state: loadSetupState(home, ctx.now()), check: { kind: 'still_low', reason } }

@@ -65,6 +65,13 @@ function withProviders(t, h, more = {}) {
         keyHealth: faults.get(id) ?? { state: 'ok' },
       })),
     saveModel: data => ({ ok: true, id: save(data).id }),
+    // A key that was refused is refused again, which the server notes with a new time.
+    testModel: ({ id }) => {
+      const fault = faults.get(id)
+      if (fault === undefined) return { ok: true }
+      faults.set(id, { ...fault, at: fault.at + 1 })
+      throw new Error(fault.error)
+    },
     toggleModelProfile: ({ profileId, enabled }) => {
       changed.set(profileId, (at += 1))
       models.find(({ id }) => id === profileId).enabled = enabled
