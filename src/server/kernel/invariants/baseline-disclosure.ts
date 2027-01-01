@@ -13,9 +13,12 @@
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import { stepMayReadState, stepReadsState } from '../../oracle-invariants.ts'
 import {
+  BATCH_DENIAL_KEYS,
   extractTenantMarkers,
   holdsOwnTenantOnlyVeto,
+  isPlainKey,
   scanTenantMarkers,
+  TENANT_MARKER_KEYS,
 } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
@@ -26,6 +29,7 @@ import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
 } from '../support/text-export-evidence.ts'
+import { isErrorOrDeniedBatchObj } from '../support/hydrated-entry-primitives.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isAnonEquivalentEntry } from './credential-provenance.ts'
 import { isEntryReadOperation } from '../support/protocol-entry-codec.ts'
@@ -422,20 +426,76 @@ const isSubstantiveValue = (v: unknown): boolean =>
   (typeof v === 'number' && Number.isFinite(v)) ||
   (Boolean(v) && typeof v === 'object' && Object.keys(v as object).length > 0)
 
-function hasSubstantiveJsonRecords(json: unknown): boolean {
-  if (!json || typeof json !== 'object') return false
-  if (Array.isArray(json)) return json.some(x => x && typeof x === 'object')
-  for (const [k, v] of Object.entries(json as Record<string, unknown>)) {
-    if (SENSITIVE_PAYLOAD_KEY_RE.test(k) && isSubstantiveValue(v)) return true
-    if (
-      Array.isArray(v) &&
-      v.some(
-        x => x && typeof x === 'object' && Object.keys(x as Record<string, unknown>).length >= 2,
-      )
-    )
-      return true
-  }
-  return false
+/** One open object of the record walk (`child*`: what the entry being walked passes down to the objects under it). */
+const tenantRecordFrame = (denied: boolean, inArray: boolean) => ({
+  denied,
+  inArray,
+  pathForeign: new Set<string>(),
+  hasOwn: false, // an own-tenant marker on this object or anywhere below it, denied rows included
+  substantive: false, // a sensitive field, or a content-bearing record below that no own-tenant marker claims
+  rowContent: false,
+  keys: 0,
+  childDenied: denied,
+  childInArray: false,
+})
+
+/**
+ * recall-081eb64c5c: the path-named foreign tenants (`candidates`) that own a served record, not merely an envelope the
+ * server echoed the path into. The marker's object must be undenied, hold content, and hold no own-tenant marker at any
+ * depth; once the response carries an own-tenant marker anywhere, only an array row counts (a sibling summary, meta or
+ * filter object is an echo). A clipped walk may hide an own marker, so it credits none (fail closed).
+ */
+function pathTenantsOwningRecords(
+  json: unknown,
+  candidates: ReadonlySet<string>,
+  attackerTenants: ReadonlySet<string>,
+  canon: (t: string) => string,
+): Set<string> {
+  const root = tenantRecordFrame(false, false)
+  root.childInArray = Array.isArray(json)
+  const open = [root],
+    owning: (typeof root)[] = []
+  const walk = walkJsonBounded(
+    json,
+    leafVisitor(() => undefined, {
+      skipObject: obj => {
+        const up = open.at(-1)!
+        const denied = up.childDenied || isErrorOrDeniedBatchObj(obj)
+        open.push(tenantRecordFrame(denied, up.childInArray))
+        return false
+      },
+      onEntry: (k, v) => {
+        if (!isPlainKey(k)) return 'skip'
+        const f = open.at(-1)!
+        f.keys += 1
+        f.childDenied = f.denied || BATCH_DENIAL_KEYS.has(k.trim().toLowerCase())
+        f.childInArray = Array.isArray(v)
+        if (TENANT_MARKER_KEYS.has(k.toLowerCase())) {
+          const t = typeof v === 'string' ? canon(v.trim().toLowerCase()) : ''
+          if (attackerTenants.has(t)) f.hasOwn = true
+          else if (!f.childDenied && candidates.has(t)) f.pathForeign.add(t)
+        } else if (!f.childDenied && isSubstantiveValue(v)) {
+          if (isPlainObject(v) && isErrorOrDeniedBatchObj(v)) return 'descend' // a nested refusal is no content
+          const kind = classifyDisclosureKey(k, v)
+          if (kind === 'sensitive') f.substantive = true
+          else if (kind !== 'catalog') f.rowContent = true
+        }
+        return 'descend'
+      },
+      onObjectEnd: () => {
+        const f = open.pop()!,
+          up = open.at(-1)!
+        if (f.hasOwn) up.hasOwn = true
+        if (f.denied || f.hasOwn) return
+        if (!f.substantive && !(f.inArray && f.keys >= 2 && f.rowContent)) return
+        up.substantive = true
+        owning.push(f)
+      },
+    }),
+  )
+  if (walk.kind === 'budget_exhausted') return new Set()
+  const credited = owning.filter(f => !root.hasOwn || (f.inArray && f.keys >= 2))
+  return new Set(credited.flatMap(f => [...f.pathForeign]))
 }
 
 /**
@@ -586,13 +646,14 @@ export function analyzeCrossTenantTerminalEvidence(
       attackerTenants,
       canon,
     )
-  const stripPathTokens =
-    !foreignPathTextExport &&
-    (termEx.step.json === undefined ||
-      reqCitesOwnTenant ||
-      !hasSubstantiveJsonRecords(termEx.step.json))
+  const reading = readBodyJson(termEx.step)
+  const creditedPathTokens = foreignPathTextExport
+    ? pathTokens
+    : reading.kind !== 'parsed' || rawToks.truncated || reqCitesOwnTenant
+      ? new Set<string>()
+      : pathTenantsOwningRecords(reading.value, pathTokens, attackerTenants, canon)
   const strippedTokens = new Set<string>([
-    ...(stripPathTokens ? pathTokens : []),
+    ...[...pathTokens].filter(t => !creditedPathTokens.has(t)),
     ...queryAndBodyTokens,
     ...headerTokens,
   ])
@@ -602,8 +663,11 @@ export function analyzeCrossTenantTerminalEvidence(
     ? new Set<string>()
     : new Set<string>([...servedMarkers].filter(m => !strippedTokens.has(m)))
 
-  const ownTenantOnly =
-    attackerTenants.size > 0 && holdsOwnTenantOnlyVeto(vetoScan, t => attackerTenants.has(canon(t)))
+  // A reflected foreign token that owns no record never lifts the veto; own markers stay, cited by the request or not.
+  const isOwn = (t: string): boolean => attackerTenants.has(t)
+  const counts = (t: string): boolean => rawToks.truncated || isOwn(t) || !strippedTokens.has(t)
+  const vetoMarkers = { markers: new Set([...allMarkers].filter(counts)), walk: vetoScan.walk }
+  const ownTenantOnly = attackerTenants.size > 0 && holdsOwnTenantOnlyVeto(vetoMarkers, isOwn)
   const reflectedTenantOnly = allMarkers.size > 0 && nonReflected.size === 0
   const directForeign = Boolean(
     !isStub &&

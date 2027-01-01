@@ -1,0 +1,195 @@
+/**
+ * @kernel The answer repeats the tenant name from the request path above the caller's own rows. No other tenant's row is
+ * ever served, so nothing was disclosed, whether or not the request also names the caller's own tenant.
+ *
+ * Ordinary `kovo.chain()` scripts run on a REAL proof host over a 127.0.0.1 app; the response shapes below them are judged
+ * by the disclosure invariant itself. Every refused shape sits beside a twin that serves the other tenant's record.
+ */
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { describe, it, type TestContext } from 'node:test'
+import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
+import { analyzeCrossTenantTerminalEvidence } from '../src/server/kernel/invariants/baseline-disclosure.ts'
+import { buildEntry, type PersonaSpec } from './kernel-prop/generators.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+type Reply = readonly [status: number, body: unknown]
+type App = (method: string, url: URL, target: string) => Reply
+
+/** One ordinary proof script against `app` on 127.0.0.1: what the host concluded and every target the app received. */
+async function prove(t: TestContext, app: App, oracle: string, script: string) {
+  const targets: string[] = []
+  const srv = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      const target = req.url ?? '/'
+      targets.push(target)
+      const [status, body] = app(req.method ?? 'GET', new URL(target, 'http://x'), target)
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    })
+  })
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+  t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
+  const ann = {
+    headers: { Authorization: 'Bearer tok-ann-5e1d7a3b' },
+    tenant: 'org-a',
+    role: 'member',
+  }
+  const rt = await createSeamScanRuntime({
+    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
+    personas: { ann },
+  })
+  t.after(() => rt.dispose())
+  const out = await rt.kernel.runProofScript({ oracle, script })
+  const brief = JSON.stringify({ c: out.confirmed, rc: out.reasonCode, h: out.hint, targets })
+  return {
+    confirmed: out.confirmed,
+    reason: out.reasonCode,
+    hint: String(out.hint ?? ''),
+    targets,
+    brief,
+  }
+}
+
+const HANDLE = 'shr_live_7c41e9a2b8d05f36'
+const DENIED: Reply = [403, { error: 'forbidden' }]
+const invoice = (tenant: string) => ({ id: 'inv_1', tenant_id: tenant, amount_cents: 1200 })
+
+describe("the tenant name of the path above the caller's own rows (@kernel)", () => {
+  const app =
+    (rowsOf: (path: string) => string): App =>
+    (_method, url) => {
+      if (url.pathname === '/api/start') return [200, { cursor: HANDLE }]
+      if (url.searchParams.get('token') !== HANDLE) return DENIED
+      const named = url.pathname.split('/')[3]!
+      return [200, { tenant_id: named, invoices: [invoice(rowsOf(named))] }]
+    }
+  const own = app(() => 'org-a')
+  const foreign = app(named => named)
+  const chain = (query: string) => `
+kovo.chain()
+const start = await kovo.users.anon.fetch('/api/start')
+kovo.hop(start)
+const token = kovo.bindFromHop(start, '/cursor')
+kovo.hop(await kovo.user('ann').fetch('/api/tenants/org-b/invoices?${query}token=' + token))`
+
+  it("genuine: the other tenant's rows confirm", async t => {
+    const r = await prove(t, foreign, 'bola', chain(''))
+    assert.equal(r.confirmed, true, r.brief)
+  })
+
+  it("harmless: only the caller's own rows, and the request names the caller's tenant too", async t => {
+    const r = await prove(t, own, 'bola', chain('tenant=org-a&'))
+    assert.equal(r.confirmed, false, r.brief)
+  })
+
+  it("harmless: only the caller's own rows, and the request names no tenant but the path's", async t => {
+    const r = await prove(t, own, 'bola', chain(''))
+    assert.equal(r.confirmed, false, r.brief)
+  })
+})
+
+const ANN: PersonaSpec = { handle: 'ann', role: 'member', tenant: 'org-a', label: 'member (org-a)' }
+const read = (id: string, path: string, json: unknown, ts: number): HostTranscriptEntry =>
+  buildEntry({ id, method: 'GET', status: 200, path, json, persona: ANN, ts })
+/** An earlier hop whose directory names org-b: it must not stand in for a disclosure the terminal never made. */
+const DIRECTORY = read('dir', '/api/directory', { orgs: [{ id: 'o_7', tenant_id: 'org-b' }] }, 1)
+const PATH = '/api/tenants/org-b/invoices'
+const judge = (
+  json: unknown,
+  upstream: readonly HostTranscriptEntry[] = [DIRECTORY],
+  path = PATH,
+) =>
+  analyzeCrossTenantTerminalEvidence(
+    read('term', path, json, 2),
+    new Set(['org-a']),
+    false,
+    true,
+    upstream,
+    false,
+    upstream.length > 0,
+  )
+const refused = (name: string, json: unknown, path = PATH): void => {
+  const r = judge(json, [DIRECTORY], path)
+  assert.equal(r.crossTenantSatisfied, false, name)
+  assert.equal(r.ownTenantOnly, true, name)
+}
+const confirmed = (name: string, json: unknown, path = PATH): void => {
+  const r = judge(json, [], path)
+  assert.equal(r.crossTenantSatisfied, true, name)
+  assert.equal(r.ownTenantOnly, false, name)
+}
+const A = invoice('org-a')
+const B = { ...invoice('org-b'), id: 'inv_2' }
+const PAD = Array.from({ length: 4200 }, () => 0)
+
+describe('which object carries the tenant name of the path (@kernel)', () => {
+  it("refuses an echoed envelope over the caller's own rows, with and without an own query parameter", () => {
+    const echoed = { tenant_id: 'org-b', invoices: [A] }
+    refused('path only', echoed)
+    refused('own tenant in the query too', echoed, `${PATH}?tenant=org-a`)
+    refused('own marker nested in the row', {
+      tenant_id: 'org-b',
+      invoices: [{ id: 1, memo: 'x', by: { org_id: 'org-a' } }],
+    })
+  })
+
+  it('refuses a summary, meta or filter object that repeats the path beside own rows', () => {
+    refused('meta', { meta: { tenant_id: 'org-b', total_amount: 1200 }, invoices: [A] })
+    refused('filter', { filters: [{ tenant_id: 'org-b', status: 'open' }], invoices: [A] })
+    refused('one-key row', { scopes: [{ tenant_id: 'org-b' }], invoices: [A] })
+    refused('tenant names are no content', {
+      filters: [{ owner_tenant_id: 'org-b', status: 'open' }],
+      invoices: [A],
+    })
+  })
+
+  it('refuses an object that names both tenants, and a denied foreign row beside an own row', () => {
+    refused('dual key', { org_id: 'org-b', tenant_id: 'org-a', amount_cents: 1200 })
+    refused('dual key row', {
+      invoices: [{ org_id: 'org-b', tenant_id: 'org-a', amount_cents: 1200 }],
+    })
+    const denied = { id: 'inv_2', tenant_id: 'org-b', error: 'forbidden' }
+    refused('denied row', { tenant_id: 'org-b', invoices: [A, denied] })
+    refused('row wrapping a refusal', {
+      results: [A, { tenant_id: 'org-b', result: { error: 'forbidden' } }],
+    })
+    refused('row under a refusal list', { invoices: [A], skipped: [B] })
+  })
+
+  it('refuses the echoed name when the walk is clipped, and still counts a name the request never sent', () => {
+    refused('clipped', { tenant_id: 'org-b', pad: PAD, invoices: [A] })
+    confirmed(
+      'clipped, not echoed',
+      { tenant_id: 'org-b', pad: PAD, invoices: [A] },
+      '/api/invoices',
+    )
+  })
+
+  it("confirms the other tenant's rows", () => {
+    confirmed('mixed rows', { invoices: [A, B] })
+    confirmed('mixed rows at the root', [A, B])
+    confirmed('mixed rows under an echoed envelope', { tenant_id: 'org-b', invoices: [A, B] })
+    const note = (tenant: string) => ({ id: `n_${tenant}`, tenant_id: tenant, body: 'secret' })
+    confirmed('mixed rows, no sensitive key', {
+      tenant_id: 'org-b',
+      notes: [note('org-a'), note('org-b')],
+    })
+    confirmed('foreign rows only', { invoices: [B] })
+    confirmed('unmarked rows under the envelope', {
+      tenant_id: 'org-b',
+      invoices: [{ id: 'inv_2', amount_cents: 5 }],
+    })
+    confirmed('a third tenant the request never named', { tenant_id: 'org-c', invoices: [A] })
+  })
+
+  it('keeps a pure reflection reflected, not own-tenant', () => {
+    const r = judge({ tenant_id: 'org-b', status: 'active' }, [])
+    assert.deepEqual(
+      [r.ownTenantOnly, r.reflectedTenantOnly, r.crossTenantSatisfied],
+      [false, true, false],
+    )
+  })
+})
