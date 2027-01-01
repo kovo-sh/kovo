@@ -149,6 +149,8 @@ export async function createAuthLoopbackProxy(
       cell.current.evaluateEgress({ origin, method, url }),
     // Asked again right before the dial: the policy cell may have changed while the host resolved.
     admitForward: (hop: LoopbackForwardHop) => admitAuthForward(cell, hop),
+    // A lab origin whose name leads to a public address is refused: a session or typed password never leaves the lab.
+    labTargetOrigin: isLabOrigin,
     ...(opts.resolveHost ? { resolveHost: opts.resolveHost } : {}),
     // A lab origin's `Secure` session cookie and its pages' scripts survive plain HTTP in every auth browser
     // (`lab-secure-cookie.ts`).
