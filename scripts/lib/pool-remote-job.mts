@@ -32,7 +32,7 @@ import {
 } from './remote-job-launch.mts'
 import { buildNodeIdentityProbeScript } from './node-boot-identity.mts'
 import { currentOwner } from './boot-safe-lock.mts'
-import { collectResults, holdResult } from './remote-job-result.mts'
+import { collectResults, holdResult, machineId } from './remote-job-result.mts'
 import { recoverStrandedBundles } from './remote-stranded-bundles.mts'
 import { INFRA_FAULT_EXIT, remoteJobEndExit } from './merge-infra-verdict.mts'
 import { ATTACHMENTS_DIR_ENV, shipAttachments } from './dispatch-attachments.mts'
@@ -186,7 +186,8 @@ export async function runRemoteJob(
   })
   const planned = validateSha(rev.stdout.trim(), 'baseSha')
   // Bring home what earlier runs left on this node BEFORE the base is fixed: the commits it adds to this job's own
-  // branch are the ones to continue from (remote-job-result.mts).
+  // branch are the ones to continue from (remote-job-result.mts). Jobs without a branch of their own share a name by job
+  // name, for example a merge check: those run the commit they were asked for.
   const plannedTip = await branchTip()
   const recoveryTmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-remote-recover-'))
   try {
@@ -199,7 +200,10 @@ export async function runRemoteJob(
   }
   const recovered = await branchTip()
   const continues =
-    recovered !== null && recovered !== plannedTip && (await isAncestor(planned, recovered))
+    Boolean(branch) &&
+    recovered !== null &&
+    recovered !== plannedTip &&
+    (await isAncestor(planned, recovered))
   const baseSha = continues ? recovered : planned
   if (baseSha !== planned)
     say(
@@ -307,7 +311,13 @@ export async function runRemoteJob(
       baseSha,
       branch: branch ?? undefined,
       cmd,
-      result: { pid: process.pid, owner: currentOwner(), branch: destBranch, repoDir },
+      result: {
+        pid: process.pid,
+        owner: currentOwner(),
+        machine: machineId(),
+        branch: destBranch,
+        repoDir,
+      },
       hasBundle: shipped.hasBundle,
       extraRefCount: shipped.extraRefCount,
       bundleSrcRef: shipped.bundleSrcRef ?? null,

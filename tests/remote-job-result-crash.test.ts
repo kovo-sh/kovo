@@ -112,9 +112,9 @@ function sandbox(t: TestContext) {
   const hasBranch = () =>
     sh('git', '-C', local, 'rev-parse', '-q', '--verify', `refs/heads/${BRANCH}`).status === 0
   /** One job. Like the dispatcher, it is planned on the branch when there is one. */
-  const run = async (cmd: string, stop?: string) => {
+  const run = async (cmd: string, stop?: string, to: readonly string[] = ['--branch', BRANCH]) => {
     if (stop) writeFileSync(join(ctl, 'stop'), stop)
-    const args = ['remote-exec', '--host', NODE, '--node-name', NODE, '--branch', BRANCH, '--json']
+    const args = ['remote-exec', '--host', NODE, '--node-name', NODE, ...to, '--json']
     args.push('--base-ref', hasBranch() ? BRANCH : 'HEAD', '--cmd', cmd)
     const argv = [join(ROOT, 'scripts/pool-scheduler.mjs'), ...args]
     const r = await spawnAsync(t, process.execPath, argv, { cwd: local, env, signal: t.signal })
@@ -218,10 +218,13 @@ const edit = (change: (note: Record<string, unknown>) => object) => (dir: string
 }
 const LEFT_ALONE: Record<string, (dir: string) => void> = {
   'its dispatcher runs': edit(n => ({ ...n, pid: process.pid, owner: bootIdentity(process.pid) })),
+  // Our workers share one host name, and a dispatcher of another machine has another boot id.
   'its dispatcher is on another machine': edit(n => ({
     ...n,
-    owner: { host: `not-${hostname()}`, bootId: null, pidStart: null },
+    machine: 'another',
+    owner: { host: hostname(), bootId: 'another', pidStart: null },
   })),
+  'it does not say on which machine its dispatcher is': edit(({ machine: _, ...n }) => n),
   'it names no dispatcher': edit(({ pid: _, owner: __, ...n }) => n),
   'its dispatcher has no identity': edit(n => ({ ...n, owner: null })),
   'it belongs to another checkout': edit(n => ({ ...n, repoDir: '/elsewhere' })),
@@ -266,6 +269,31 @@ describe('a result that is not ours to take', { concurrency: 4 }, () => {
     assert.equal((await here('true')).reason, 'pass', log)
     assert.deepEqual(s.files(), ['run-1'], log)
     assert.deepEqual(s.bundles(), [])
+  })
+
+  it('the result of a repair session comes home to the branch of that session', async t => {
+    const s = sandbox(t)
+    const session = 'kovo-post-job/result/1-2-abc'
+    edit(n => ({ ...n, branch: session }))(await s.strand())
+    const next = await s.run('true')
+    assert.equal(next.status, 0, next.stderr)
+    assert.deepEqual(s.bundles(), [], next.stderr)
+    assert.match(git(s.local, 'ls-tree', '--name-only', session), /^run-1$/m)
+  })
+
+  it('a job without a branch of its own runs the commit it was asked for, whatever was collected', async t => {
+    const s = sandbox(t)
+    const shared = 'kovo-remote/check'
+    edit(n => ({ ...n, branch: shared }))(await s.strand())
+    const note = join(s.dir, 'ran')
+    const check = `git rev-parse HEAD > '${note}' && ${commit('run-2')}`
+    const next = await s.run(check, undefined, ['--job-name', 'check'])
+    assert.equal(next.status, 0, next.stderr)
+    assert.equal(readFileSync(note, 'utf8').trim(), git(s.local, 'rev-parse', 'main'))
+    assert.deepEqual(s.bundles(), [])
+    // Its own result takes the shared name; the collected commits keep a ref.
+    assert.match(git(s.local, 'ls-tree', '--name-only', shared), /^run-2$/m)
+    assert.match(git(s.local, 'ls-tree', '--name-only', s.parked()), /^run-1$/m)
   })
 
   it('the node does not answer: no job runs, and the result stays', async t => {

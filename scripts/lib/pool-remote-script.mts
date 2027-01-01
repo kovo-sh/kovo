@@ -102,6 +102,8 @@ interface RemoteJobScriptArgs {
 }
 /** What a finished result says of itself in `REMOTE_RESULT_FILE`; the node adds the run id and the commit. */
 interface RemoteResultNote extends OwnerRecord {
+  /** `machineId()` of the dispatcher. */
+  readonly machine: string
   readonly branch: string
   readonly repoDir: string
 }

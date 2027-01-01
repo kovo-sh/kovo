@@ -7,8 +7,7 @@
  *   - no folder: brought home. The commits have a ref here before the folder goes.
  * The dispatcher of a job brings its result home. If it ended first, the next job on that node does (`collectResults`).
  */
-import { rmSync } from 'node:fs'
-import { hostname } from 'node:os'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { isErr, err, ok, type Result, tryResult } from '../../src/server/core/fx/result.ts'
 import {
@@ -40,6 +39,7 @@ const Owner = words({
   Alive: 'its dispatcher still runs',
   Foreign: 'its dispatcher is on another machine',
   Missing: 'it names no dispatcher',
+  Nowhere: 'it does not say on which machine its dispatcher is',
 })
 
 /** What this process does with a result. */
@@ -104,18 +104,25 @@ interface JobResult extends BundleOnNode {
 export const RUN_ID_RE = /^[A-Za-z0-9._-]+$/
 export const SHA_RE = /^[0-9a-f]{40}$/
 /** The branches a job works on. The node writes the note, so it must not be able to move any other branch here. */
-const JOB_BRANCH_RE = /^(?:agents|kovo-remote)\//
+const JOB_BRANCH_RE = /^(?:agents|kovo-remote|kovo-post-job)\//
 
-function ownerOf(text: string): Found['owner'] {
+const MACHINE_ID_FILE = '/etc/machine-id'
+/** The id of this machine, or '' where there is none (macOS). A host name does not do: our workers share one. */
+export const machineId = (): string =>
+  existsSync(MACHINE_ID_FILE) ? readFileSync(MACHINE_ID_FILE, 'utf8').trim() : ''
+
+function ownerOf(text: string, machine: unknown): Found['owner'] {
   const rec = parseOwnerRecord(text)
   if (rec === null || rec.owner === null) return Owner.Missing
-  if (rec.owner.host !== hostname()) return Owner.Foreign
+  const here = machineId()
+  if (!machine || !here) return Owner.Nowhere
+  if (machine !== here) return Owner.Foreign
   if (!ownerAlive(rec.pid, rec.owner)) return Owner.Gone
   return rec.pid === process.pid ? Owner.Self : Owner.Alive
 }
 
 function readResult(remoteTmp: string, text: string): JobResult {
-  const { runId, branch, repoDir, sha } = JSON.parse(text) as Record<string, unknown>
+  const { runId, branch, repoDir, sha, machine } = JSON.parse(text) as Record<string, unknown>
   if (typeof runId !== 'string' || !RUN_ID_RE.test(runId)) throw new Error('no run id')
   if (typeof sha !== 'string' || !SHA_RE.test(sha)) throw new Error('no commit')
   if (typeof repoDir !== 'string') throw new Error('no repository')
@@ -126,7 +133,7 @@ function readResult(remoteTmp: string, text: string): JobResult {
     branch: validateBranchName(branch),
     sha,
     repoDir,
-    owner: ownerOf(text),
+    owner: ownerOf(text, machine),
   }
 }
 
