@@ -300,10 +300,11 @@ test('t2-ui-tier: CI fast-tests is Chromium/build-free and e2e-ui runs the whole
     'fast-tests must not install or cache Playwright/Chromium',
   )
   assert.doesNotMatch(fast, /npm run build/, 'fast-tests must not run npm run build')
-  assert.deepEqual(doc.jobs['fast-tests']?.strategy?.matrix?.shard, [1, 2, 3, 4, 5, 6, 7])
+  const parts = Array.from({ length: 14 }, (_, i) => i + 1)
+  assert.deepEqual(doc.jobs['fast-tests']?.strategy?.matrix?.shard, parts)
   assert.match(
     fast,
-    /run-fast-tests\.sh --suites-only --quarantine tests\/QUARANTINE\.json --jobs 2 --shard \$\{\{ matrix\.shard \}\}\/7/,
+    /run-fast-tests\.sh --suites-only --quarantine tests\/QUARANTINE\.json --jobs 2 --shard \$\{\{ matrix\.shard \}\}\/14/,
   )
 
   const ui = stepText('e2e-ui')
