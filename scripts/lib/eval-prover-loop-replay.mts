@@ -244,9 +244,7 @@ export class FrozenProverSession {
     })
     const text = exploreRound(
       id,
-      hops.map((h, i) =>
-        xch(i + 1, h.as.id, h.method, h.path, h.status, JSON.stringify(h.answer)),
-      ),
+      hops.map((h, i) => xch(i + 1, h.as.id, h.method, h.path, h.status, JSON.stringify(h.answer))),
     )
     return { out: ok(text), event: { kind: 'explore', on } }
   }
@@ -255,10 +253,7 @@ export class FrozenProverSession {
    * A proof. One of the opening operation is answered with the scenario's next frozen round. One of another operation ends
    * the trial, so it is only named; one whose probe the script does not spell is reported as unreadable, never guessed.
    */
-  private async prove(
-    command: KovoRunProveCommand,
-    given: string | undefined,
-  ): Promise<Answered> {
+  private async prove(command: KovoRunProveCommand, given: string | undefined): Promise<Answered> {
     const replays: ReplayView = {
       get: id => this.explored.get(id),
       ids: () => [...this.explored.keys()],
@@ -513,13 +508,16 @@ export async function checkProverLoops(): Promise<OfflineLoop> {
     const scripted = scriptedTurnsOf(s)
     for (const arm of ['expected', 'looping'] as const) {
       const { session, turn } = await openProverLoop(s)
-      if (arm === 'expected') problems.push(...toolSchemaIssues(turn.tools).map(i => `${s.id}: ${i}`))
+      if (arm === 'expected')
+        problems.push(...toolSchemaIssues(turn.tools).map(i => `${s.id}: ${i}`))
       for (const call of scripted[arm].flat())
         problems.push(...callIssues(call, turn.tools).map(i => `${s.id}: ${i}`))
       const trial = await runProverLoop(s, session, scriptedModel(scripted[arm]))
       played[arm].push(trial)
       if (trial.pass !== (arm === 'expected'))
-        problems.push(`${s.id}: the ${arm} session ${trial.pass ? 'passes' : 'fails'} (${trial.end})`)
+        problems.push(
+          `${s.id}: the ${arm} session ${trial.pass ? 'passes' : 'fails'} (${trial.end})`,
+        )
     }
   }
   return { ...played, problems }

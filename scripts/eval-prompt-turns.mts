@@ -98,8 +98,7 @@ class EvalUsageError extends Error {
 
 const positiveInteger = (flag: string, given: string): number => {
   const n = Number(given)
-  if (!Number.isInteger(n) || n < 1)
-    throw new EvalUsageError(`${flag} must be a positive integer`)
+  if (!Number.isInteger(n) || n < 1) throw new EvalUsageError(`${flag} must be a positive integer`)
   return n
 }
 
@@ -146,7 +145,9 @@ interface LoopOptions {
 
 /** Whether `argv` asks for the prover loop, whose `--json` takes a path where the other modes take none. */
 const asksProverLoop = (argv: readonly string[]): boolean =>
-  argv.some((a, i) => a === '--mode=prover-loop' || (a === '--mode' && argv[i + 1] === 'prover-loop'))
+  argv.some(
+    (a, i) => a === '--mode=prover-loop' || (a === '--mode' && argv[i + 1] === 'prover-loop'),
+  )
 
 function parseLoopArgs(argv: readonly string[], env = process.env): LoopOptions {
   const { values } = parseArgs({

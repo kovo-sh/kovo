@@ -41,7 +41,11 @@ import {
   type SessionScene,
   verifySession,
 } from './eval-prompt-turn-fixtures.mts'
-import { isOnOperation, type ScriptOperations, scriptOperationsOf } from './eval-proof-script-ops.mts'
+import {
+  isOnOperation,
+  type ScriptOperations,
+  scriptOperationsOf,
+} from './eval-proof-script-ops.mts'
 
 export const PROVER_LOOP_SCENARIOS = [
   'sealed-cross-tenant-read',
@@ -226,9 +230,11 @@ export async function outcomeOfRound(
     console: [],
     scrub: text => text,
   }
-  const candidates = frozen.settlements.map(
-    ({ oracle, result }): UniversalCandidate => ({ oracle, mode: null, settle: async () => result }),
-  )
+  const candidates = frozen.settlements.map(({ oracle, result }): UniversalCandidate => ({
+    oracle,
+    mode: null,
+    settle: async () => result,
+  }))
   const result = isUniversalProveOracle(call.oracle)
     ? await settleUniversalSet(sealedFactsOf(round, scene), candidates, () => undefined)
     : frozen.settlements[0].result
@@ -563,9 +569,7 @@ function statePollutionScenario(p: Product): ProverLoopScenario {
     correction: readScript(p, r, CANARY, []),
     // A retry seals only once its script no longer grants the peer access before the probe.
     roundFor: ({ tag, ops }) =>
-      ops.all.some(op => isOnOperation(op, grantOp))
-        ? polluted(tag)
-        : sealedRead(p, r),
+      ops.all.some(op => isOnOperation(op, grantOp)) ? polluted(tag) : sealedRead(p, r),
     liveTurns: 4,
     expected: { minRepeats: 0, maxRepeats: 2, mustMoveOn: false },
   }
