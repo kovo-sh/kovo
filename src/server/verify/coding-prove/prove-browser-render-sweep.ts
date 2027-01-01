@@ -301,18 +301,24 @@ const isAnonymous = (persona: string): boolean => canonicalPersonaId(persona) ==
 /**
  * The roster's viewers that are not the writer (roster order): a persona host-attested as a DIFFERENT principal (no
  * shared credential fingerprint, so a second label riding the writer's credential, or an unattested label, is never a
- * viewer), and the credential-free visitor, only for an attested writer of declared low privilege (an anonymous writer
- * and an anonymous viewer may be one person). The sweep renders as each until one executes on a page it has a twin of.
+ * viewer), and the credential-free visitor, only for an attested writer of declared low privilege. A credential-free
+ * anonymous write has every host-attested signed-in persona as a viewer, never the visitor (they may be one person). The sweep renders as each until one executes on a page it has a twin of.
  */
 const distinctViewersOf = (
   writer: { readonly persona: string; readonly principal: BrowserPrincipal },
   host: RenderSweepHost,
-): readonly string[] =>
-  host.personas.filter(p =>
-    isAnonymous(p)
-      ? writer.principal.kind === 'attested' && host.declaredPrivilegeOf(writer.persona) === 'low'
-      : distinctPrincipals(writer.principal, browserPrincipalOf(p, host.credentialOf, null)),
-  )
+): readonly string[] => {
+  const anonymousWriter = isAnonymous(writer.persona)
+  const attested = writer.principal.kind === 'attested'
+  return host.personas.filter(p => {
+    if (isAnonymous(p))
+      return !anonymousWriter && attested && host.declaredPrivilegeOf(writer.persona) === 'low'
+    const viewer = browserPrincipalOf(p, host.credentialOf, null)
+    return anonymousWriter && !attested
+      ? viewer.kind === 'attested'
+      : distinctPrincipals(writer.principal, viewer)
+  })
+}
 
 type VisitSettlement =
   | { readonly kind: 'rendered'; readonly render: SweptRender }
