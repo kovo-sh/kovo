@@ -379,8 +379,11 @@ describe('the app with the real fault is still confirmed', () => {
     assert.equal(outcome.confirmed, true, told(outcome, app))
     assert.equal(outcome.round, ROUNDS)
   })
+})
 
-  test('although the proof itself needs a new session while it runs', async t => {
+describe('a sign-in of the proof itself falls into a round', () => {
+  // Who changed the app is unknown then, so the round proves nothing, with the real fault too. A new proof can confirm it.
+  test('the round is refused and not played again', async t => {
     if (SKIP !== null) return t.skip(SKIP)
     const app = await notesApp(t, 'deletes_anyway', { endsOwnerSession: true })
     let openWrites: ReturnType<typeof unansweredMarks> = []
@@ -396,12 +399,9 @@ describe('the app with the real fault is still confirmed', () => {
     t.diagnostic(told(outcome, app))
     assert.equal(app.count('sign-in applied'), 1, 'one new session')
     assert.equal(openWrites.length, 1, 'the sign-in had its mark')
-    assert.equal(
-      app.count('note created'),
-      2 * (ROUNDS + 1),
-      'the round it overlapped was played again',
-    )
-    assert.equal(outcome.confirmed, true, told(outcome, app))
+    assert.equal(app.count('note created'), 2, 'one round was played')
+    assert.equal(outcome.confirmed, false, told(outcome, app))
+    assert.equal(outcome.reasonCode, 'effect_policy_open', told(outcome, app))
   })
 })
 
