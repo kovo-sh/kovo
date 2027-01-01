@@ -1,19 +1,24 @@
 /**
  * A real sharded merge gate (mac-gate-driver.mts) over the scripted pool of tests-only-fanout-rig.ts: two pool nodes run
  * a stand-in for `worker-gate.sh`, the tests-only machine the stand-in of the pre-queue check's tree CLI. Placement, lease
- * ledger, `pool-scheduler.mjs remote-gate` and batch delivery are the real ones over a PATH-style `ssh` / `scp`.
+ * ledger, `pool-scheduler.mjs remote-gate` and batch delivery are the real ones over a PATH-style `ssh` / `scp`. The gate
+ * runs in the test process, and so does each `remote-gate` but those of an `ownProcess` node.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import type { ShardedGateResult } from '../../scripts/lib/remote-sharded-gate.mts'
-import type { DriverRequest } from './mac-gate-driver.mts'
-import { spawnAsync } from './spawn-async.ts'
-import { FILES, fanoutRig, MAC, type NodeScript, type RigRun } from './tests-only-fanout-rig.ts'
-
-const DRIVER = fileURLToPath(new URL('./mac-gate-driver.mts', import.meta.url))
+import { type DriverRequest, runMacGate } from './mac-gate-driver.mts'
+import { inTestProcess } from './scripts-in-test-process.ts'
+import {
+  FILES,
+  fanoutRig,
+  MAC,
+  type NodeScript,
+  type RigRun,
+  schedulerHere,
+} from './tests-only-fanout-rig.ts'
 
 /** What a pool node does; the tests-only machine's answers are a `NodeScript`. */
 export interface GateNodeScript {
@@ -33,11 +38,13 @@ export interface GateNodeScript {
   readonly loseInbox?: boolean
   /** Its head waits for the machine's run to start. */
   readonly headAfterMac?: boolean
+  /** As of a `NodeScript`: a shard the gate cancels must be one. */
+  readonly ownProcess?: true
 }
 
-const GATE_STUB = (dir: string) => `
+const GATE_STUB = `
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
-const dir = ${JSON.stringify(dir)}
+const dir = process.env.HOME
 const argv = process.argv.slice(2)
 const flag = name => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : '')
 const node = process.env.KOVO_POOL_NODE
@@ -124,6 +131,15 @@ export const BATCHES = [[FILES[2]!, FILES[3]!], ...FILES.slice(4, 8).map(f => [f
 /** The first list the machine gets of that plan. */
 export const MAC_HEAD = FILES.slice(8)
 
+/** What a gate's checkout has beside the plan's files, and the batch on top of it. */
+const GATE_COMMITS: readonly Readonly<Record<string, string>>[] = [
+  {
+    'scripts/worker-gate.sh': 'exec node scripts/gate-stub.mjs "$@"\n',
+    'scripts/gate-stub.mjs': GATE_STUB,
+  },
+  { 'README.md': 'the batch\n' },
+]
+
 const NO_RESULT: ShardedGateResult = {
   ok: false,
   host: 'none',
@@ -133,20 +149,14 @@ const NO_RESULT: ShardedGateResult = {
 }
 
 export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = {}) {
-  const rig = fanoutRig(t, o)
-  mkdirSync(join(rig.local, 'src/server/kernel'), { recursive: true })
-  rig.change({
-    'scripts/worker-gate.sh': 'exec node scripts/gate-stub.mjs "$@"\n',
-    'scripts/gate-stub.mjs': GATE_STUB(rig.dir),
-  })
-  let base = rig.tip()
-  rig.change({ 'README.md': 'the batch\n' })
+  const rig = fanoutRig(t, { ...o, here: true, more: GATE_COMMITS })
+  let base = rig.tips.at(-2)!
   let gates = 0
   const gate = async (
     script: Readonly<Record<string, NodeScript | GateNodeScript>>,
     {
       seconds = SECONDS,
-      ...at
+      ...own
     }: Partial<Pick<DriverRequest, 'heads' | 'batches' | 'local' | 'ownPlan'>> & {
       readonly seconds?: Readonly<Record<string, number>>
     } = {},
@@ -161,17 +171,12 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
       batches: BATCHES,
       local: null,
       ownPlan: false,
-      ...at,
+      ...own,
     }
     const req: DriverRequest = { repo: rig.local, base, tip: rig.tip(), logPath, ...plan }
-    const reqPath = join(rig.dir, 'request.json')
-    writeFileSync(reqPath, JSON.stringify(req))
-    const { status, stdout, stderr } = await spawnAsync(t, process.execPath, [DRIVER, reqPath], {
-      cwd: rig.local,
-      env: rig.env,
-      signal: t.signal,
-    })
-    assert.equal(status, 0, stderr)
+    const at = { env: rig.env, cwd: rig.local, startsHere: schedulerHere(script) }
+    /** `result` null: the single-node gate runs instead. */
+    const { result, stderr } = await inTestProcess(at, () => runMacGate(req))
     const runs = readFileSync(join(rig.dir, 'runs.jsonl'), 'utf8')
       .split('\n')
       .filter(Boolean)
@@ -182,8 +187,6 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
     const placed = existsSync(ledger) ? readFileSync(ledger, 'utf8') : '{"leases":[]}'
     const { leases } = JSON.parse(placed) as { leases: unknown[] }
     assert.deepEqual(leases, [], 'every lease is released')
-    /** `result` null: the single-node gate runs instead. */
-    const result = JSON.parse(stdout) as ShardedGateResult | null
     const planPath = `${logPath}.plan.json`
     const planned = existsSync(planPath)
       ? (JSON.parse(readFileSync(planPath, 'utf8')) as {

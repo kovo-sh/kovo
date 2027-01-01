@@ -2,12 +2,15 @@
  * The real job-done hook on a hermetic kernel branch, with every child scripted: the reviewer / repair session
  * (`scripts/dispatch-worker.mjs`), the clean-twin fuzzer, one check and one suite of the kernel fast guard and a commit
  * guard of the pre-enqueue check are the fixture repo's own scripts. Each logs when it starts and ends, and may wait for another's line first, so an order is proven by
- * construction and never by a clock. The review chain, its child process, the guard child and the fuzz child are real.
+ * construction and never by a clock. The review chain, its child process, the guard child and the fuzz child are real. In a
+ * case that stops none of them (`here: 'all'`), or none but the review (`'checks'`), the others have no process of their own
+ * (review-steps-here.ts).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,21 +18,24 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import type { TestContext } from 'node:test'
+import { after, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runJobDoneWithResume } from '../../scripts/lib/kovo-dispatch-job-done.mts'
 import type { FlakeRecheckVerdict } from '../../scripts/lib/kovo-dispatch-auto-merge.mts'
 import type { GuardRecheck } from '../../scripts/lib/kovo-dispatch-flake-rechecks.mts'
 import type { PreEnqueueFailReason } from '../../scripts/lib/pre-enqueue-check.mts'
+import { formatDispatchSummary } from '../../scripts/lib/dispatch-worker-summary.mts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
+import { type Here, reviewStepsHere } from './review-steps-here.ts'
+import { inTestProcess } from './scripts-in-test-process.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const LEASES = pathToFileURL(join(REPO_ROOT, 'scripts/lib/pool-leases.mjs')).href
-const SUMMARY = pathToFileURL(join(REPO_ROOT, 'scripts/lib/dispatch-worker-summary.mts')).href
 export const BRANCH = 'agents/feat'
 const KERNEL_FILE = 'src/server/kernel/a.ts'
 const CASE_ID = 'fp-steps-case'
@@ -117,11 +123,108 @@ export async function act(child) {
 }
 `
 
-export function kernelStepsRig(t: TestContext, plan: Plan) {
+/** A scripted child finds its rig here: the repositories of two cases are the same. */
+const ACT = `const { act } = await import(process.env.RIG_CTL + '/actor.mjs')\n`
+/** A file of the repository that is a link. */
+interface Link {
+  readonly to: string
+}
+const SCRIPTED: Link = { to: join(import.meta.dirname, 'scripted-step.mts') }
+
+/** What `dispatch-worker.mjs` prints of a session's final message. */
+const summaryOf = ({ says = '' }: Act) =>
+  formatDispatchSummary({
+    res: { action: 'claude', exitCode: 0 },
+    mode: 'review',
+    resultText: says,
+  })
+
+/** What main has; `plan` decides which scripts are there. */
+function filesOfMain(plan: Plan): Record<string, string | Link> {
+  const check = 'scripts/check-provider-secrets.mts'
+  const flip = 'scripts/check-verdict-flip.ts'
+  const specs = [
+    ['provider secrets', 'node', check, '--base', 'main'],
+    ...(plan.flip ? [['verdict-flip guard', 'node', flip, '--base', 'main']] : []),
+  ].map(s => s.join('\\t'))
+  return {
+    '.gitignore': 'node_modules\n',
+    'scripts/kernel-manifest.json': JSON.stringify({ version: 1, files: [KERNEL_FILE] }),
+    [KERNEL_FILE]: 'export const a = 0\n',
+    'scripts/worker-gate.sh': `#!/usr/bin/env bash\nprintf '${specs.join('\\n')}\\n'\n`,
+    ...(plan.flip ? { [flip]: SCRIPTED } : {}),
+    [check]: SCRIPTED,
+    'scripts/kernel-clean-twin-fuzzer.mts': SCRIPTED,
+    'scripts/check-kernel-review.ts': SCRIPTED,
+    'scripts/dispatch-worker.mjs':
+      `import { readFileSync, writeFileSync } from 'node:fs'\n${ACT}` +
+      `const brief = readFileSync(process.argv.find(x => x.endsWith('prompt.md')), 'utf8')\n` +
+      `const a = await act('session')\n` +
+      `writeFileSync(process.env.RIG_CTL + '/brief-' + a.n + '.md', brief)\n` +
+      `console.log(a.summary ?? ${JSON.stringify(summaryOf({}))})\nprocess.exitCode = a.exit ?? 0\n`,
+    ...(plan.check ? { 'scripts/check-contract-change.ts': SCRIPTED } : {}),
+    ...(plan.suite
+      ? {
+          [SUITE]:
+            `import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n${ACT}` +
+            `test('pins hold', async () => assert.equal((await act('suite')).exit ?? 0, 0))\n`,
+        }
+      : {}),
+  }
+}
+/** The change under review: the kernel file and its pinned case. */
+const FILES_OF_BRANCH = {
+  [KERNEL_FILE]: 'export const a = 1\n',
+  [`tests/parity/corpus/${CASE_ID}.json`]: JSON.stringify({
+    ...{ id: CASE_ID, side: 'fp', expected: { confirmed: false } },
+  }),
+  [`tests/parity/pin-signatures/${CASE_ID}.json`]: JSON.stringify({ id: CASE_ID, signature: 's' }),
+}
+
+const writeIn = (repo: string, files: Readonly<Record<string, string | Link>>) => {
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true })
+    if (typeof text === 'string') writeFileSync(join(repo, file), text)
+    else symlinkSync(text.to, join(repo, file))
+  }
+}
+const gitIn = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]): string => {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env })
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout.trim()
+}
+
+const prepared = new Map<string, { readonly dir: string; readonly baseSha: string }>()
+after(() => {
+  for (const { dir } of prepared.values()) rmSync(dir, { recursive: true, force: true })
+})
+/** The repository on its branch, made once in this process for each set of files; every case gets a copy. */
+function repositoryOf(plan: Plan, env: NodeJS.ProcessEnv) {
+  const files = filesOfMain(plan)
+  const key = JSON.stringify(files)
+  const known = prepared.get(key)
+  if (known) return known
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-review-steps-repo-'))
+  const git = (...args: string[]) => gitIn(dir, env, ...args)
+  writeIn(dir, files)
+  git('init', '-q', '-b', 'main')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'base')
+  const baseSha = git('rev-parse', 'HEAD')
+  git('checkout', '-q', '-b', BRANCH)
+  writeIn(dir, FILES_OF_BRANCH)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'feat: kernel change')
+  const made = { dir, baseSha }
+  prepared.set(key, made)
+  return made
+}
+
+export function kernelStepsRig(t: TestContext, plan: Plan, o: { readonly here?: Here } = {}) {
+  const { here } = o
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-review-steps-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const [repo, ctl] = [join(root, 'repo'), join(root, 'ctl')]
-  mkdirSync(join(repo, 'node_modules'), { recursive: true }) // ignored; without it the host runs no repro
   mkdirSync(join(ctl, 'results'), { recursive: true })
   const jobLog = join(ctl, 'job.log')
   const env = hermeticHostEnv(join(root, 'host'), {
@@ -131,65 +234,17 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
     JOB_NAME: 'feat',
     JOB_EXIT: '0',
     JOB_LOG: jobLog,
+    RIG_CTL: ctl,
   })
-  const git = (...args: string[]): string => {
-    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env })
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
-    return r.stdout.trim()
-  }
-  const write = (file: string, text: string) => {
-    mkdirSync(dirname(join(repo, file)), { recursive: true })
-    writeFileSync(join(repo, file), text)
-  }
+  const { dir, baseSha } = repositoryOf(plan, env)
+  cpSync(dir, repo, { recursive: true, verbatimSymlinks: true })
+  mkdirSync(join(repo, 'node_modules')) // ignored; without it the host runs no repro
+  const git = (...args: string[]) => gitIn(repo, env, ...args)
+  const write = (file: string, text: string) => writeIn(repo, { [file]: text })
   writeFileSync(join(ctl, 'actor.mjs'), actor(ctl))
-  writeFileSync(join(ctl, 'plan.json'), JSON.stringify(plan))
+  const session = (plan.session ?? []).map(a => ({ ...a, summary: summaryOf(a) }))
+  writeFileSync(join(ctl, 'plan.json'), JSON.stringify({ ...plan, session }))
   writeFileSync(jobLog, '[kovo-dispatch] DONE status=clean exit=0 stream=feat\n')
-  const act = `import { act } from ${JSON.stringify(pathToFileURL(join(ctl, 'actor.mjs')).href)}\n`
-  const scripted = (child: string) =>
-    `${act}const a = await act('${child}')\nif (a.says) console.error(a.says)\nprocess.exitCode = a.exit ?? 0\n`
-  write('.gitignore', 'node_modules\n')
-  write('scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: [KERNEL_FILE] }))
-  write(KERNEL_FILE, 'export const a = 0\n')
-  const check = 'scripts/check-provider-secrets.mts'
-  const flip = 'scripts/check-verdict-flip.ts'
-  const specs = [
-    ['provider secrets', 'node', check, '--base', 'main'],
-    ...(plan.flip ? [['verdict-flip guard', 'node', flip, '--base', 'main']] : []),
-  ].map(s => s.join('\\t'))
-  write('scripts/worker-gate.sh', `#!/usr/bin/env bash\nprintf '${specs.join('\\n')}\\n'\n`)
-  if (plan.flip) write(flip, scripted('flip'))
-  write(check, scripted('guard'))
-  write('scripts/kernel-clean-twin-fuzzer.mts', scripted('fuzz'))
-  const ok = `console.log(${JSON.stringify(JSON.stringify({ ok: true, violations: [] }))})\n`
-  write('scripts/check-kernel-review.ts', plan.gate ? `${act}await act('gate')\n${ok}` : ok)
-  write(
-    'scripts/dispatch-worker.mjs',
-    `${act}import { formatDispatchSummary } from ${JSON.stringify(SUMMARY)}\n` +
-      `import { readFileSync, writeFileSync } from 'node:fs'\n` +
-      `const brief = readFileSync(process.argv.find(x => x.endsWith('prompt.md')), 'utf8')\n` +
-      `const a = await act('session')\n` +
-      `writeFileSync(${JSON.stringify(join(ctl, 'brief-'))} + a.n + '.md', brief)\nconst res = { action: 'claude', exitCode: 0 }\n` +
-      `console.log(formatDispatchSummary({ res, mode: 'review', resultText: a.says ?? '' }))\nprocess.exitCode = a.exit ?? 0\n`,
-  )
-  if (plan.check) write('scripts/check-contract-change.ts', scripted('check'))
-  if (plan.suite)
-    write(
-      SUITE,
-      `import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n${act}` +
-        `test('pins hold', async () => assert.equal((await act('suite')).exit ?? 0, 0))\n`,
-    )
-  git('init', '-q', '-b', 'main')
-  git('add', '-A')
-  git('commit', '-q', '-m', 'base')
-  const baseSha = git('rev-parse', 'HEAD')
-  git('checkout', '-q', '-b', BRANCH)
-  write(KERNEL_FILE, 'export const a = 1\n')
-  const pin = { id: CASE_ID, side: 'fp', expected: { confirmed: false } }
-  write(`tests/parity/corpus/${CASE_ID}.json`, JSON.stringify(pin))
-  const signature = JSON.stringify({ id: CASE_ID, signature: 's' })
-  write(`tests/parity/pin-signatures/${CASE_ID}.json`, signature)
-  git('add', '-A')
-  git('commit', '-q', '-m', 'feat: kernel change')
   const tip = () => git('rev-parse', `refs/heads/${BRANCH}`)
   const events = () =>
     existsSync(join(ctl, 'events.log'))
@@ -307,7 +362,9 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
             },
           }),
     }
-    assert.equal(await runJobDoneWithResume(['--ctx', ctxFile], deps), 0)
+    const run = () => runJobDoneWithResume(['--ctx', ctxFile], deps)
+    const at = { env: process.env, cwd: process.cwd(), startsHere: reviewStepsHere(here) }
+    assert.equal(here ? (await inTestProcess(at, run)).result : await run(), 0)
     const result = JSON.parse(readFileSync(join(ctl, 'results', 'feat.json'), 'utf8'))
     return { result, log: lines.join(''), events: events(), checks }
   }

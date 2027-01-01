@@ -58,6 +58,8 @@ export function rigFor(
     readonly train?: readonly object[]
     /** `advanceDate` will be called. */
     readonly movesDate?: true
+    /** As of `fanoutRig`, for its machines: the check itself blocks its process, so it has its own. */
+    readonly here?: true
   },
 ) {
   // The second worker is offline; without tests-only machines it is there, and taken for the whole check.
@@ -71,6 +73,7 @@ export function rigFor(
     files: TESTS,
     moreMacs: [MAC2, ...(o.offline ? [o.offline] : [])],
     served: true,
+    ...(o.here ? { here: o.here } : {}),
   })
   if (o.change) rig.change(o.change)
   let { main } = rig
