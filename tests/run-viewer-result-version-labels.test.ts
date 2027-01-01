@@ -76,10 +76,10 @@ const addFindings = (dataDir: string, runId: string, count: number, status = 'co
 function makeRun(dataDir: string, status = 'complete', confirmed = 0): string {
   const store = new Store(dataDir)
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const { id } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a' },
     ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

@@ -132,7 +132,6 @@ describe('v6-auth', () => {
       requestId: randomUUID(),
       name: `v6 auth ${overrides.handle ?? 'bundle'}`,
       seeds: [origins[0]],
-      environment: 'public',
     })
     const persona = createProjectPersona(storage, {
       requestId: randomUUID(),

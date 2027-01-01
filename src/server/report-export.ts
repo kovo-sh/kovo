@@ -298,7 +298,7 @@ export function exportReportText(
 }
 
 function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsView): string[] {
-  const { run, report, body, approved, retestsByFinding } = ctx
+  const { report, body, approved, retestsByFinding } = ctx
   const { coverage, confirmed, staticVerified, chainConfirmed, priority, plan } = view
   const reportable = [...view.confirmedFindings, ...view.staticVerifiedFindings]
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
@@ -317,7 +317,7 @@ function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsVie
     '',
     body.goal,
     '',
-    reportEvidenceSource(run.sourceMode, body.selectedChecks, body.capabilityTier),
+    reportEvidenceSource(body.selectedChecks, body.capabilityTier),
     `Testing mode: ${capabilityTierLabel(body.capabilityTier)}`,
     `Scope revision ${body.scopeRevision} · Goal revision ${body.goalRevision}`,
     ...(plan ? [plan] : []),

@@ -60,13 +60,11 @@ function seamOver(
     requestId: randomUUID(),
     name: 'app-a',
     seeds: ['https://app-a.example.test'],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'KIS parity',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 0,

@@ -153,7 +153,7 @@ async function confirmedOnLab(t: TestContext) {
         ...{ capabilityTier: 2 as const, budgetUsd: 5, maxRpsPerOrigin: 1000 },
       },
     ],
-    project: { environment: 'local-lab', labConfig },
+    project: { labConfig },
   })
   const { store, projectId } = stored
   const runner = new LabRunner({

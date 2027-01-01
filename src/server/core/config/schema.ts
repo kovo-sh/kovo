@@ -121,11 +121,6 @@ const MODEL_ENV_DESCRIPTORS = Object.fromEntries(
 
 /** Declarative registry of every host env key this layer owns (`buildKovoConfig` + budget resolvers). */
 export const KOVO_CONFIG_KEYS = Object.freeze({
-  allowLoopbackSlackWebhook: {
-    env: 'KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK',
-    kind: 'safety',
-    summary: 'Test servers only: accept an http loopback Slack webhook (exactly "1"; fail-closed).',
-  },
   allowedPorts: {
     env: 'KOVO_ALLOWED_PORTS',
     kind: 'safety',
@@ -219,8 +214,6 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
 } as const satisfies Record<string, ConfigKeyDescriptor>)
 
 export interface SafetyConfig {
-  /** Test servers only: an `http://127.0.0.1` / `http://localhost` Slack webhook is accepted. */
-  readonly allowLoopbackSlackWebhook: boolean
   readonly allowedPorts: readonly number[]
   /** Absolute data dir (`KOVO_DATA_DIR`, else the `kovo-paths.ts` profile default). */
   readonly dataDir: string
@@ -310,11 +303,6 @@ export interface ModelEnvBootstrapConfig {
 // Canonical parsers (module-internal; lower layers consume the built `KovoConfig`)
 // ---------------------------------------------------------------------------
 
-/** Canonical safety opt-in: exactly `'1'`. Fail-closed — `'true'`, `'yes'`, `' 1'` stay OFF. */
-function parseSafetyFlag(raw: string | undefined): boolean {
-  return raw === '1'
-}
-
 /** Comma-separated TCP ports; keeps only integers in `[1, 65535]`. */
 function parsePortList(raw: string | undefined): number[] {
   if (!raw) return []
@@ -390,7 +378,6 @@ export function buildEngineRunConfig(env: ConfigEnv): Readonly<EngineRunConfig> 
 /** Parse only the safety slice (hot-path friendly: touches four keys). */
 export function buildSafetyConfig(env: ConfigEnv): Readonly<SafetyConfig> {
   return Object.freeze({
-    allowLoopbackSlackWebhook: parseSafetyFlag(env[KOVO_CONFIG_KEYS.allowLoopbackSlackWebhook.env]),
     allowedPorts: Object.freeze(parsePortList(env[KOVO_CONFIG_KEYS.allowedPorts.env])),
     dataDir: resolveKovoDataDir(env),
     dockerHost: env[KOVO_CONFIG_KEYS.dockerHost.env]?.trim() || null,

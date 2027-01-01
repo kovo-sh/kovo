@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
+import { isLabProject } from '../../src/domain/project-inputs.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { Store } from '../../src/server/store.ts'
 import { installHydrationLatch, waitHydratedAndSettled } from '../helpers/hydration-latch.ts'
@@ -58,7 +59,6 @@ function seed(dataDir: string): Projects {
       requestId: randomUUID(),
       name: 'app-a',
       seeds: [ORIGIN],
-      environment: 'public',
     })
     createProjectPersona(store, {
       requestId: randomUUID(),
@@ -83,13 +83,11 @@ function seed(dataDir: string): Projects {
       requestId: randomUUID(),
       name: 'app-b',
       seeds: [ORIGIN],
-      environment: 'public',
     })
     const { id: lab } = store.createProject({
       requestId: randomUUID(),
       name: 'app-a lab',
       seeds: [LAB_ORIGIN],
-      environment: 'local-lab',
       labConfig: { enabled: true, healthPath: '/', iastEnabled: true, iastRuntime: 'python' },
     })
     return { full, empty, lab }
@@ -244,12 +242,14 @@ describe('Project tabs match what Kovo does', { timeout: 120_000 }, () => {
   it('an older public project becomes a lab project when its sites change, and a rename leaves it alone', async t => {
     if (skipReason) return t.skip(skipReason)
     const page = await openTab('empty', 'overview')
-    const stored = () =>
-      readRow<{ name: string; environment: string; seeds: string }>(
+    const stored = () => {
+      const { name, seeds } = readRow<{ name: string; seeds: string }>(
         booted!.dataDir,
-        'SELECT name, environment, seeds FROM projects WHERE id = ?',
+        'SELECT name, seeds FROM projects WHERE id = ?',
         booted!.projects.empty,
       )
+      return { name, seeds, isLab: isLabProject({ seeds: JSON.parse(seeds) as string[] }) }
+    }
     const edit = async () => {
       await page.getByRole('button', { name: 'Project actions' }).click()
       await page.getByRole('menuitem', { name: 'Edit project' }).click()
@@ -262,20 +262,18 @@ describe('Project tabs match what Kovo does', { timeout: 120_000 }, () => {
     await rename.locator('input[name=name]').fill('app-b renamed')
     await rename.getByRole('button', { name: 'Save changes' }).click()
     await rename.waitFor({ state: 'hidden' })
-    assert.deepEqual(
-      { ...stored() },
-      { name: 'app-b renamed', environment: 'public', seeds: JSON.stringify([ORIGIN]) },
-    )
+    assert.deepEqual(stored(), {
+      ...{ name: 'app-b renamed', seeds: JSON.stringify([ORIGIN]), isLab: false },
+    })
 
     const move = await edit()
     await move.getByRole('button', { name: 'Edit as text' }).click()
     await move.locator('textarea[name=seeds]').fill(LAB_ORIGIN)
     await move.getByRole('button', { name: 'Save changes' }).click()
     await move.waitFor({ state: 'hidden' })
-    assert.deepEqual(
-      { ...stored() },
-      { name: 'app-b renamed', environment: 'local-lab', seeds: JSON.stringify([LAB_ORIGIN]) },
-    )
+    assert.deepEqual(stored(), {
+      ...{ name: 'app-b renamed', seeds: JSON.stringify([LAB_ORIGIN]), isLab: true },
+    })
     await page.close()
   })
 

@@ -137,7 +137,6 @@ describe('who may register one', () => {
   test('a project that is no lab gets none, from a boot or from anybody, and one in its row is not read', async () => {
     const { id } = store().createProject({
       ...{ requestId: randomUUID(), name: 'No lab', seeds: ['https://app-a.example.com'] },
-      environment: 'public',
     })
     const own = gatewayAt('http://app-a-firestore:8080')
     await assert.rejects(register(id, own), /Only a local-lab project/)
@@ -269,7 +268,7 @@ describe('what is said of it', () => {
     const token = idToken('ada')
     await lab.byPage('ada', { stored: { auth: token } })
     const { id: runId } = store().createRun({
-      ...{ requestId: randomUUID(), projectId: lab.projectId, goal: 'read', sourceMode: 'public' },
+      ...{ requestId: randomUUID(), projectId: lab.projectId, goal: 'read' },
       ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 5, budgetRequests: 0 },
       ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
     })

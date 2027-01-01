@@ -70,7 +70,6 @@ function vaultProject(t: TestContext) {
     requestId: randomUUID(),
     name: 'Pulse11 platform scope ingress',
     seeds: [LAB_ORIGIN],
-    environment: 'local-lab',
   })
   return { storage, projectId }
 }

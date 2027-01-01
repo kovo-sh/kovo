@@ -9,7 +9,7 @@ import {
   evaluateClientApprovalLeaseEligibility,
   isHighRiskOrExternalMutationPath,
 } from '../src/domain/approval.ts'
-import { realRunStore } from './helpers/real-run-store.ts'
+import { evaluateLeaseEligibility } from '../src/server/approval-pattern.ts'
 
 const CANONICAL = ['/api/webhooks', '/api/apikeys', '/oauth/clients']
 const RESPELLED = [
@@ -55,25 +55,21 @@ for (const path of BENIGN) {
   })
 }
 
-for (const leaseScope of ['host_nondestructive', 'prefix'] as const) {
-  test(`a stored ${leaseScope} lease never authorizes a path with a malformed %`, t => {
-    const { store } = realRunStore(fn => t.after(fn), {
-      runs: [{ id: 'run-a', environmentMode: 'staging_isolated' }],
-    })
-    const origin = 'https://app-a.test'
-    store.grantApprovalLease(store.run('run-a'), {
-      ...{ origin, method: 'POST', leaseScope },
-      ...{ pathAndQuery: '/api/v1/**', source: 'operator_explicit' },
-    })
-    const authorizes = (path: string) => store.leaseAuthorizes('run-a', origin, 'POST', path)
-    assert.equal(authorizes('/api/v1/notes'), true)
-    assert.equal(authorizes('/api/v1/caf%C3%A9'), true)
+for (const scope of ['host_nondestructive', 'prefix'] as const) {
+  test(`a ${scope} lease never covers a path with a malformed %`, () => {
+    const covers = (pathAndQuery: string) =>
+      evaluateLeaseEligibility({
+        ...{ scope, method: 'POST', pathAndQuery },
+        ...(scope === 'prefix' ? { routePattern: '/api/v1/**' } : {}),
+      }).eligible
+    assert.equal(covers('/api/v1/notes'), true)
+    assert.equal(covers('/api/v1/caf%C3%A9'), true)
     const refused = [
       '/api/v1/%61dmin',
       '/api/v1/%61dmin/%zz',
       '/api/v1/%64elete/%',
       '/api/v1/x/%ff',
     ]
-    for (const path of refused) assert.equal(authorizes(path), false, path)
+    for (const path of refused) assert.equal(covers(path), false, path)
   })
 }

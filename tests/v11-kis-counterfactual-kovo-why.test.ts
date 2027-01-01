@@ -116,7 +116,7 @@ const unlockFor = (all: readonly CounterfactualUnlockSummary[], edits: readonly 
 function storeHarness() {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-kis-'))
   const store = new Store(join(dir, 'data'))
-  const project = store.createProject({ requestId: randomUUID(), name: 'kis', seeds: [STORE_ORIGIN], environment: 'public' })
+  const project = store.createProject({ requestId: randomUUID(), name: 'kis', seeds: [STORE_ORIGIN] })
   const run = store.run(store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'kis', capabilityTier: 2 })).id)
   const assignment = store.makeWorker(run, 'investigation', run.candidates[0], 'kis', 'test')
   return { dir, store, run, assignment }

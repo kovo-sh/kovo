@@ -153,11 +153,6 @@ export type Grant = {
    */
   labGateway?: LabGateway
   /**
-   * Durable, route-scoped operator lease (Run approval_leases). A match authorizes the normalized
-   * route across probe iterations and replays; it never widens origin scope.
-   */
-  approvalLeases?: (origin: string, method: string, pathAndQuery: string, personaHandle?: string | null) => boolean
-  /**
    * Exact-fingerprint Tier-3 authorization. The optional context carries the bytes/flags of the
    * precise request so auto-approvals cannot be replayed against a different path, persona, body,
    * or multipart/race/rce shape. Callers must not return `approved` without matching that fingerprint.

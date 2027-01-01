@@ -621,7 +621,6 @@ test('only a local-lab project registers routes, the CLI request is the server c
     requestId: randomUUID(),
     name: 'Lab · app-a',
     seeds: [APP],
-    environment: 'local-lab',
   })
   const request = registerLabVendorRoutesSchema.parse(
     vendorRoutesCli.vendorRoutesRequest(lab.id, transparent, '172.30.7.254', []),
@@ -649,7 +648,6 @@ test('only a local-lab project registers routes, the CLI request is the server c
     requestId: randomUUID(),
     projectId: lab.id,
     goal: 'lab vendor scope',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 0,
@@ -695,7 +693,6 @@ test('only a local-lab project registers routes, the CLI request is the server c
     requestId: randomUUID(),
     name: 'Public',
     seeds: ['https://app.example.test'],
-    environment: 'public',
   })
   assert.throws(
     () =>

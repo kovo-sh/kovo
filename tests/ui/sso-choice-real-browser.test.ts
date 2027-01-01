@@ -122,7 +122,6 @@ async function world(t: TestContext) {
   app.serve(lab)
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'SSO choice', seeds: [app.origin] },
-    environment: 'local-lab',
   })
   const routes = { requestId: randomUUID(), projectId, routes: lab.routes }
   registerLabVendorRoutes(store, registerLabVendorRoutesSchema.parse(routes))

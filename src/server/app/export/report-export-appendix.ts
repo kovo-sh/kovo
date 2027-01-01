@@ -9,7 +9,6 @@ import {
   owaspStatusLabels,
   patchStatusLabels,
   retestVerdictLabels,
-  suppliedResponseLabel,
   verificationTierLabels,
 } from '../../../report-summary.ts'
 import { formatCoverageGapMarkdown } from './coverage-gaps/coverage-gaps.ts'
@@ -189,7 +188,7 @@ export function appendCoverageAndEvidenceSections(
 ): ReadonlyMap<string, string> {
   const hashedBlocks = new Map<string, string>()
   const tokenNonce = randomUUID().slice(0, 8)
-  const { run, policy, body, approved, runRetests } = ctx
+  const { policy, body, approved, runRetests } = ctx
   const { findings } = view
   const { attachments, evidenceLinks } = evidence
   const { operationalGaps } = inputs
@@ -255,12 +254,7 @@ export function appendCoverageAndEvidenceSections(
       continue
     }
     const sha = createHash('sha256').update(entry.json).digest('hex')
-    const label =
-      entry.label ??
-      (entry.kind === 'observation' && run.sourceMode === 'prepared'
-        ? suppliedResponseLabel
-        : entry.kind && evidenceLabels[entry.kind]) ??
-      'Evidence'
+    const label = entry.label ?? (entry.kind && evidenceLabels[entry.kind]) ?? 'Evidence'
     lines.push(
       `${label} · ${inline(entry.origin, policy)}`,
       '',

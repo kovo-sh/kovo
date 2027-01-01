@@ -80,7 +80,6 @@ test('run detail and the disposable-object seed no longer read writer-less table
     requestId: randomUUID(),
     name: 'dead writers',
     seeds: ['https://app-a.localhost'],
-    environment: 'local-lab',
   })
   const run = store.createRun(
     newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'g' }),
@@ -94,7 +93,7 @@ test('run detail and the disposable-object seed no longer read writer-less table
   const noSampleSeed: 'resourceSamples' extends keyof RunDisposableObjectSeeds ? never : true = true
   assert.equal(noSampleSeed, true)
   const port = openRunDisposableObjects({
-    environment: 'local-lab',
+    localLab: true,
     approvedOrigins: [],
     personas: new Map(),
     phase0Frames: [],

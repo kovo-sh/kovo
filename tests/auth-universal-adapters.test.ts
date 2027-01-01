@@ -80,7 +80,6 @@ function project(t: TestContext, origin: string) {
     requestId: randomUUID(),
     name: 'Universal auth',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const persona = (loginConfig: PersonaLoginConfig, secret: string) =>
     createProjectPersona(storage, {

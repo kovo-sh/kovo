@@ -80,7 +80,7 @@ function makeApprovedRun(t: test.TestContext): { store: Store; runId: string } {
     try { store.close() } catch { /* already closed */ }
     rmSync(dir, { recursive: true, force: true })
   })
-  const proj = store.createProject(newProject.parse({ requestId: randomUUID(), name: 'Wall Clock App', environment: 'public', seeds: ['https://wallclock.example.test'] }))
+  const proj = store.createProject(newProject.parse({ requestId: randomUUID(), name: 'Wall Clock App', seeds: ['https://wallclock.example.test'] }))
   const created = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: proj.id, goal: 'Assess wall clock', capabilityTier: 1 }))
   store.command({ requestId: randomUUID(), runId: created.id, action: 'discover', consent: true })
   const discovered = store.run(created.id)
@@ -166,8 +166,6 @@ function flappingStore(state: { stuck: boolean }): EmitRunLivenessStore {
     workerList: () => [{ id: 'asg_1', phase: 'investigation', status: 'complete' }],
     listChainSteps: () => [],
     listBoardMembers: () => (state.stuck ? [{ id: 'bm_1', handle: 'bola', state: 'working', activeAssignmentId: 'asg_1', updatedAt: 0 }] : []),
-    listApprovalRequests: () => [],
-    listApprovalLeases: () => [],
   }
 }
 

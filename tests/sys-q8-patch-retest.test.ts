@@ -45,13 +45,11 @@ function makeStoreWithRun(t: { after: (fn: () => void) => void }, origin: string
     requestId: randomUUID(),
     name: 'Sys Q8 Composite Retest Project',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const run = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify Q8 composite patch retest in Gate-6',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 50,

@@ -55,7 +55,7 @@ async function check(t: TestContext, app: App, killSwitch = new GlobalKillSwitch
   const storage = new Store(dir)
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'One verdict', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'One verdict', seeds: [origin] },
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member', secret: TOKEN },

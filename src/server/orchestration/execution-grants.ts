@@ -231,7 +231,7 @@ export function currentCoordinator(
   }
 }
 
-/** Tier-3 state-change approver bound into a worker grant (`R3-03` lease / single-use fingerprint / local-lab). */
+/** Tier-3 state-change approver bound into a worker grant (`R3-03` single-use fingerprint / local-lab). */
 export function grantStateChangeApprover(
   ctx: ExecutionContext,
   job: Active,
@@ -246,15 +246,11 @@ export function grantStateChangeApprover(
     // so a single-use Tier-3 grant scoped to one assignment can never be spent by another worker.
     const context = rawContext ? { ...rawContext, assignmentId: job.assignment.id } : rawContext
     const localLabAutoApproval =
-      project.environment === 'local-lab' &&
       allowLocalLab &&
       fresh.capabilityTier >= 3 &&
       (fresh.approvalPolicy ?? 'auto_review') !== 'strict' &&
       isLocalLabAutoApprovalOrigin(origin)
-    // Skip the safety judge only for an active bounded durable lease or an exact single-use
-    // fingerprint (`R3-03`). Durable authorization is owned exclusively by `approval_leases`
-    // (enforcing TTL, maxUses, persona binding, and strict scopeRevision equality — never
-    // unbounded legacy run-level patterns or `scopeRevision === undefined`).
+    // Approved only by the local-lab rule or an exact single-use fingerprint (`R3-03`).
     const verdict = authorizeStateChange({
       runId: run.id,
       origin,
@@ -262,10 +258,6 @@ export function grantStateChangeApprover(
       pathAndQuery,
       scopeRevision: fresh.scopeRevision,
       context,
-      leaseAuthorizes:
-        project.environment === 'local-lab'
-          ? undefined
-          : ctx.storage.approvalLeaseAuthorizer(run.id),
       ledger: ctx.stateChangeApprovals,
       localLabAutoApproval,
     })
@@ -276,8 +268,8 @@ export function grantStateChangeApprover(
         origin,
         method,
         pathAndQuery,
+        personaHandle: context?.personaHandle ?? null,
         rationale: `Local-lab Tier-3 state change during step "${job.assignment.stepId ?? 'step'}"`,
-        requestPreview: `${method.toUpperCase()} ${origin}${pathAndQuery}`,
         decision: 'approved',
         decidedBy: 'auto-review:local-lab',
         riskLevel: 'medium',

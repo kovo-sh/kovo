@@ -78,7 +78,6 @@ describe('persona-file import keeps the declared editor tier', () => {
       requestId: randomUUID(),
       name: 'editor import',
       seeds: [FILE_ORIGIN],
-      environment: 'public',
     })
     const input = cliPersonaCreateInput(parsed!, projectId)
     assert.equal(input.privilege, 'editor')

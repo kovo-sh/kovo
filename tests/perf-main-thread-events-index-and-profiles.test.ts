@@ -50,10 +50,9 @@ function openStore(t: TestContext, dir: string): Store {
 function createRun(storage: Store): string {
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Reads', seeds: ['http://127.0.0.1:9'] },
-    environment: 'local-lab',
   })
   return storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'g', sourceMode: 'public', capabilityTier: 1 },
+    ...{ requestId: randomUUID(), projectId, goal: 'g', capabilityTier: 1 },
   } as Parameters<Store['createRun']>[0]).id
 }
 
@@ -74,29 +73,31 @@ function statementsOf(storage: Store, act: () => void): string[] {
   return seen
 }
 
-function assertModeLookupUsesIndex(storage: Store, runId: string): void {
-  const [sql, ...others] = statementsOf(storage, () => storage.hasExplicitEnvironmentMode(runId))
+const KIND = 'probe.kind'
+
+function assertKindLookupUsesIndex(storage: Store, runId: string): void {
+  const [sql, ...others] = statementsOf(storage, () => storage.eventsOfKinds(runId, [KIND]))
   assert.ok(sql)
   assert.deepEqual(others, [])
   const plan = storage.client
     .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-    .all(storage.workspace.id, runId, 'scope.environment_mode', 1)
+    .all(storage.workspace.id, runId, KIND)
     .map(row => String(row['detail']))
   assert.deepEqual(plan, [`SEARCH events USING INDEX ${INDEX} (run_id=? AND kind=?)`])
 }
 
-test('the explicit-mode lookup reads one kind of event through the index, and answers as before', t => {
+test('a lookup by kind reads one kind of event through the index, and answers as before', t => {
   const storage = openStore(t, tempDir(t))
   const runId = createRun(storage)
   const otherId = createRun(storage)
   for (const kind of ['b.second', 'a.first', 'b.second'])
     storage.event(runId, kind, `message of ${kind}`, { kind })
-  assertModeLookupUsesIndex(storage, runId)
-  assert.equal(storage.hasExplicitEnvironmentMode(runId), false)
+  assertKindLookupUsesIndex(storage, runId)
+  assert.deepEqual(storage.eventsOfKinds(runId, [KIND]), [])
 
-  storage.setEnvironmentMode(storage.run(runId), 'staging_isolated')
-  assert.equal(storage.hasExplicitEnvironmentMode(runId), true)
-  assert.equal(storage.hasExplicitEnvironmentMode(otherId), false)
+  storage.event(runId, KIND, 'message', { n: 1 })
+  assert.deepEqual(storage.eventsOfKinds(runId, [KIND]), [{ kind: KIND, detail: { n: 1 } }])
+  assert.deepEqual(storage.eventsOfKinds(otherId, [KIND]), [])
 
   // Reads of all events of a run keep the order they were written in, whatever index serves them.
   const ids = storage.runTelemetryRows.coverageTelemetry(runId).events.map(event => event.id)
@@ -110,18 +111,18 @@ test('the explicit-mode lookup reads one kind of event through the index, and an
   )
 })
 
-test('a failed explicit-mode lookup throws: it never reads as an explicit mode', t => {
+test('a failed lookup by kind throws: it never reads as no events', t => {
   const storage = openStore(t, tempDir(t))
   const runId = createRun(storage)
   storage.client.exec('ALTER TABLE events RENAME TO events_gone')
-  assert.throws(() => storage.hasExplicitEnvironmentMode(runId))
+  assert.throws(() => storage.eventsOfKinds(runId, [KIND]))
 })
 
 test('a database of form 17 gains the index in the numbered step, with its events', t => {
   const dir = tempDir(t)
   const before = openStore(t, dir)
   const runId = createRun(before)
-  before.setEnvironmentMode(before.run(runId), 'staging_isolated')
+  before.event(runId, KIND, 'message', { n: 1 })
   for (const kind of ['z.last', 'a.first', 'm.middle']) before.event(runId, kind, kind, {})
   const events = before.eventsAfter(runId, 0)
   before.close()
@@ -135,8 +136,8 @@ test('a database of form 17 gains the index in the numbered step, with its event
     { version: 19, name: 'v19_patch_trial_job' },
     { version: 20, name: 'v20_steps_and_patches' },
   ])
-  assertModeLookupUsesIndex(storage, runId)
-  assert.equal(storage.hasExplicitEnvironmentMode(runId), true)
+  assertKindLookupUsesIndex(storage, runId)
+  assert.deepEqual(storage.eventsOfKinds(runId, [KIND]), [{ kind: KIND, detail: { n: 1 } }])
   assert.deepEqual(storage.eventsAfter(runId, 0), events)
   assert.deepEqual(
     storage.runTelemetryRows.coverageTelemetry(runId).events.map(event => event.id),

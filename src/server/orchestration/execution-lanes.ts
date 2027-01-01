@@ -2,6 +2,7 @@
  * `Execution` lane helpers: run persona authentication, effective run-config telemetry (one floor-policy
  * resolution) and the phase request budget reader.
  */
+import { projectEnvironment } from '../../domain/project-inputs.ts'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -148,7 +149,7 @@ export function ensureEffectiveConfigRecorded(
   })()
   const environment = (() => {
     try {
-      return ctx.storage.project(run.projectId).environment
+      return projectEnvironment(ctx.storage.project(run.projectId))
     } catch {
       return scopePolicy.mode === 'ephemeral_lab' ? 'local-lab' : 'public'
     }

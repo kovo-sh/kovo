@@ -19,3 +19,10 @@ export function isLabOrigin(origin) {
   const labels = url.hostname.split('.')
   return (labels.length === 1 || labels.at(-1) === 'localhost') && labels.every(label => LABEL.test(label))
 }
+
+/**
+ * Whether a project of the server is a lab: every address it starts from is one. Mirrors `isLabProject` in src/domain/project-inputs.ts.
+ * @param {any} project a row of `workspaceData`, or the `project` of `projectData`
+ */
+export const isLabProject = project =>
+  Array.isArray(project?.seeds) && project.seeds.every((/** @type {unknown} */ seed) => typeof seed === 'string' && isLabOrigin(seed))

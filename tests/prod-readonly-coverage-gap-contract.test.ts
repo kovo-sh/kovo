@@ -59,14 +59,12 @@ function seedRun(
     requestId: randomUUID(),
     name: `Readonly gap ${randomUUID().slice(0, 6)}`,
     seeds: [APP_ORIGIN],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Coverage-honesty contract for prod_readonly refusals',
-    sourceMode: 'public',
-    capabilityTier: 2,
+    capabilityTier: mode === 'prod_readonly' ? 2 : 3,
   } as Parameters<Store['createRun']>[0])
   storage.command(
     runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }),
@@ -83,7 +81,7 @@ function seedRun(
     }),
   )
   placeRun(storage, runId, { phase: 'investigation', status: 'running' })
-  storage.setEnvironmentMode(storage.run(runId), mode)
+  assert.equal(storage.scopePolicy(runId).mode, mode)
   return { storage, runId }
 }
 

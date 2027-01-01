@@ -1,16 +1,17 @@
 /**
  * Runs repository, layer 9 of the class chain behind `RunsRepository` (`./runs.ts`): worker discovery,
- * scope revisions with transitive revocation of derived artifacts (workers, digests, approvals, board
+ * scope revisions with transitive revocation of derived artifacts (workers, digests, board
  * messages), and goal revisions.
  */
 import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { OnWorker } from '../assignment-machine.ts'
 import { On } from '../run-machine.ts'
 import { OnStep } from '../step-machine.ts'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import {
-  assetOriginForEnvironment,
+  assetOriginForProject,
   canReviewScope,
+  isLabProject,
   type CapabilityTier,
   type RunCommand,
 } from '../../../domain.ts'
@@ -19,7 +20,6 @@ import { availableReviewChecks } from '../../review-plan.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { inventoryTitle, type Run } from '../store-session.ts'
-import { deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 import { RunsArtifactsRepository } from './runs-artifacts.ts'
 
 /** Only live assignments are canceled; `failed` / `complete` / `canceled` rows keep their terminal outcome. */
@@ -40,7 +40,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     // The rows come in the order of their addresses, and the first approved one is the run's target (`runPrimaryOriginOf`). In a
     // lab that is the app, its seed: never the gateway or API beside it, whose name may sort first.
     const isApp = (asset: { origin: string }) =>
-      project.environment === 'local-lab' && project.seeds.includes(asset.origin)
+      isLabProject(project) && project.seeds.includes(asset.origin)
     const inventory = [...assets.filter(isApp), ...assets.filter(asset => !isApp(asset))]
     this.send(run.id, On.Approve({ phase: 'discovery' }))
     const worker = this.makeWorker(
@@ -221,40 +221,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       if (canceledAssignmentIds.includes(id))
         this.sendWorker(id, OnWorker.Cancel(), { outcome: 'Scope revoked.' })
 
-    // Cancel pending approvals referencing unapproved origins or canceled assignments
-    const pendingApprovals = this.listApprovalRequests(run.id, 'pending')
-    for (const req of pendingApprovals) {
-      if (!approvedOrigins.has(req.origin) || canceledAssignmentIds.includes(req.assignmentId)) {
-        this.session.db
-          .update(tables.approvalRequests)
-          .set({ status: 'canceled', decidedAt: Date.now() })
-          .where(eq(tables.approvalRequests.id, req.id))
-          .run()
-      }
-    }
-
-    // Durable leases are scoped to the current scope revision; revoke any lease on a revoked origin.
-    this.session.db
-      .update(tables.approvalLeases)
-      .set({ status: 'revoked', updatedAt: Date.now() })
-      .where(
-        and(
-          eq(tables.approvalLeases.runId, run.id),
-          eq(tables.approvalLeases.status, 'active'),
-          sql`${tables.approvalLeases.scopeRevision} != ${scopeRevision}`,
-        ),
-      )
-      .run()
-    for (const lease of this.listApprovalLeases(run.id, 'active')) {
-      if (!approvedOrigins.has(lease.origin)) {
-        this.session.db
-          .update(tables.approvalLeases)
-          .set({ status: 'revoked', updatedAt: Date.now() })
-          .where(eq(tables.approvalLeases.id, lease.id))
-          .run()
-      }
-    }
-
     const boardTaint = this.taintBoardMessagesForRevokedOrigins(run.id, approvedOrigins)
 
     if (taintedFactIds.length || taintedStepIds.length || canceledAssignmentIds.length) {
@@ -280,7 +246,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       throw new Error('Select assets from this run’s inventory.')
     }
     const project = this.projects.project(run.projectId)
-    const originValidator = assetOriginForEnvironment(project.environment)
+    const originValidator = assetOriginForProject(project)
     for (const id of approved) {
       const asset = run.candidates.find(c => c.id === id)
       if (asset) originValidator.parse(asset.origin)
@@ -290,9 +256,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     }
 
     const capabilityTier: CapabilityTier = cmd.capabilityTier ?? run.capabilityTier
-    if (run.sourceMode === 'prepared' && capabilityTier > 0) {
-      throw new Error('Prepared runs are restricted to Tier 0 (offline prepared).')
-    }
 
     // Validate approved persona IDs belong to this project
     const approvedPersonaIds =
@@ -315,7 +278,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     const approvedOrigins = new Set(
       run.candidates.filter(a => approved.includes(a.id)).map(a => a.origin),
     )
-    const loweredTier = capabilityTier < run.capabilityTier
 
     const phase =
       run.phase === 'review'
@@ -328,12 +290,9 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     let reviewPlan = plan
     if (plan?.status === 'ready' && added.length) {
       const priorAssets = run.candidates.filter(asset => run.approved.includes(asset.id))
-      const priorChecks = priorAssets.length
-        ? availableReviewChecks(priorAssets, run.sourceMode)
-        : []
+      const priorChecks = priorAssets.length ? availableReviewChecks(priorAssets) : []
       const currentChecks = availableReviewChecks(
         run.candidates.filter(asset => approved.includes(asset.id)),
-        run.sourceMode,
       )
       if (currentChecks.some(check => !priorChecks.includes(check))) {
         reviewPlan = {
@@ -344,13 +303,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       }
     }
 
-    const nextApprovalPolicy = cmd.approvalPolicy ?? run.approvalPolicy ?? 'auto_review'
-    const derivedEnvironmentMode =
-      !this.hasExplicitEnvironmentMode(run.id) &&
-      (cmd.capabilityTier !== undefined || cmd.approvalPolicy !== undefined)
-        ? deriveDefaultEnvironmentMode(project.environment, capabilityTier, nextApprovalPolicy)
-        : undefined
-
     if (run.phase === 'review') this.send(run.id, On.Approve({ phase }))
     else if (phase !== run.phase) this.send(run.id, On.Enter({ phase }))
     const updated = this.updateRun(run.id, {
@@ -360,7 +312,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       capabilityTier,
       approvedPersonaIds,
       ...(cmd.approvalPolicy !== undefined ? { approvalPolicy: cmd.approvalPolicy } : {}),
-      ...(derivedEnvironmentMode !== undefined ? { environmentMode: derivedEnvironmentMode } : {}),
       ...(cmd.budgetUsd !== undefined ? { budgetUsd: cmd.budgetUsd } : {}),
       ...(cmd.budgetRequests !== undefined ? { budgetRequests: cmd.budgetRequests } : {}),
       ...(cmd.maxRpsPerOrigin !== undefined ? { maxRpsPerOrigin: cmd.maxRpsPerOrigin } : {}),
@@ -395,19 +346,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
 
     if (removed.length) {
       this.applyTransitiveRevocation(updated, approved, approvedOrigins, scopeRevision)
-    }
-
-    if (loweredTier && capabilityTier < 3) {
-      this.session.db
-        .update(tables.approvalRequests)
-        .set({ status: 'canceled', decidedAt: Date.now() })
-        .where(
-          and(
-            eq(tables.approvalRequests.runId, run.id),
-            eq(tables.approvalRequests.status, 'pending'),
-          ),
-        )
-        .run()
     }
 
     this.session.event(

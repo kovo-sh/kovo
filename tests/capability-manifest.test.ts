@@ -183,14 +183,12 @@ async function emitBackendSnapshot(
       requestId: randomUUID(),
       name: `Manifest ${profile}`,
       seeds: [origin],
-      environment: 'public',
       sandboxWriteAllowlist: [{ origin, method: 'POST', pathPattern: '/api/safe/*' }],
     })
     const { id: runId } = storage.createRun({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Snapshot composition-root capability manifest',
-      sourceMode: 'public',
       capabilityTier: 3,
       approvalPolicy: 'strict',
       maxRpsPerOrigin: 5,
@@ -216,7 +214,6 @@ async function emitBackendSnapshot(
 
     const grantRecord = grant as unknown as Record<string, unknown>
     const binderKeys = [
-      'approvalLeases',
       'approvalPolicy',
       'audit',
       'canRead',
@@ -373,7 +370,7 @@ test('Terminal oracle families and approval binders are complete and aligned', a
     assert.equal(snap.approvalBinders.brokerReauthWired, true)
     assert.equal(snap.approvalBinders.tier3CoordinatorWired, true)
     assert.equal(snap.approvalBinders.stateChangeLedgerWired, true)
-    for (const requiredBinder of ['approvalLeases', 'approvalPolicy', 'canRead', 'isStateChangeApproved', 'scopePolicy']) {
+    for (const requiredBinder of ['approvalPolicy', 'canRead', 'isStateChangeApproved', 'scopePolicy']) {
       assert.ok(snap.approvalBinders.grantBinders.includes(requiredBinder), `${profile}: grant missing ${requiredBinder}`)
     }
   }

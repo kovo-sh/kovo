@@ -852,7 +852,6 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       requestId: 'req-form-proxy',
       name: 'Form Proxy Project',
       seeds: [targetOrigin],
-      environment: 'public',
     })
     const persona = createProjectPersona(storage, {
       requestId: 'req-form-persona',

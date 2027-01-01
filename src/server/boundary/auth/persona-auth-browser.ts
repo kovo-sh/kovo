@@ -3,6 +3,7 @@
  * (operator-recorded storageState) authentication with auto-refresh.
  */
 
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import type {
   AuthBrowserContext,
   AuthBrowserDriver,
@@ -51,7 +52,6 @@ import {
 import type { LabVendorSession, VendorSecret } from '../egress/lab-vendor-route.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
-import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import { httpsAskedOfLab, metaTagHttpsRule } from './sign-in-lab-reachability.ts'
 import { SessionLivenessError } from './session-liveness.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -474,7 +474,7 @@ export async function browserSessionLoginStrategy(
 ): Promise<AuthenticateResult> {
   const project = storage.project(projectId)
   const effectiveTenantId = tenantId !== undefined ? tenantId : (project.tenantId ?? null)
-  const allowLocalLab = project.environment === 'local-lab' && isLocalLabEnvEnabled()
+  const allowLocalLab = isLabProject(project)
   // Resolved per refresh by the refresher from this or the bundle's same-origin calibration URL — never `loginUrl`.
   const explicitVerifyPath = typeof config.verifyPath === 'string' ? config.verifyPath : undefined
 

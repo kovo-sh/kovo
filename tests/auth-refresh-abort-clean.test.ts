@@ -335,7 +335,6 @@ function setupRun(t: { after(fn: () => void | Promise<void>): void }) {
     requestId: randomUUID(),
     name: 'Refresh Abort App',
     seeds: [APP_ORIGIN],
-    environment: 'public',
   })
   const persona = createBrowserSessionPersona(storage, {
     requestId: randomUUID(),
@@ -350,7 +349,6 @@ function setupRun(t: { after(fn: () => void | Promise<void>): void }) {
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify refresh abort is a clean cancellation',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [persona.id],
     budgetUsd: 5,

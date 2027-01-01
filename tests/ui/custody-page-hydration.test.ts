@@ -85,7 +85,7 @@ test('real Chromium: a page of the persona opens signed in on every client-reada
     rmSync(dir, { recursive: true, force: true })
   })
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'Custody', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Custody', seeds: [origin] },
   })
   const { id } = createBrowserSessionPersona(store, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'member' },

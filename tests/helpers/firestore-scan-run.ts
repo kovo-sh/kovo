@@ -65,7 +65,7 @@ export async function startScanRun(
   const personaIds = [...kovo.ids.values()]
   mountSourceRepo(store.directory, projectId)
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Check the app', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Check the app' },
     ...{ capabilityTier: 3, approvalPolicy: 'auto_review', approvedPersonaIds: personaIds },
     ...{ budgetUsd: 25, budgetRequests: 1000, maxRpsPerOrigin: 1000 },
     ...{ workerConcurrency: 1, workerMaxTurns: 40, multiTrialEnabled: false },
@@ -102,7 +102,7 @@ export async function startScanRun(
     ...{ authority: 'run_session', approvedOrigins, personas, forkUniverse: remoteForkUniverse },
   })
   const disposableObjects = openRunDisposableObjects({
-    ...{ environment: 'local-lab', approvedOrigins, personas },
+    ...{ localLab: true, approvedOrigins, personas },
     phase0Frames: graph.capturedWireVault.listReplayable(),
   })
   const grant = buildV9Grant(

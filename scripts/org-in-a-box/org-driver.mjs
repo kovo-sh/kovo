@@ -103,7 +103,7 @@ async function setup() {
     key: 'sk-org-sim-dummy', priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium',
     roleAffinity: 'tactical', inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
   })
-  const project = await rpc('createProject', { requestId: randomUUID(), name: 'AcmeCloud Org-in-a-Box', seeds: HOSTS.map(origin), environment: 'local-lab' })
+  const project = await rpc('createProject', { requestId: randomUUID(), name: 'AcmeCloud Org-in-a-Box', seeds: HOSTS.map(origin) })
   const projectId = project?.id
   if (!/^[0-9a-f-]{36}$/.test(String(projectId))) throw new Error('createProject returned no project id')
   await rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin: AUTH_VENDOR, source: 'Manual entry', thirdParty: true })
@@ -133,7 +133,7 @@ async function start() {
   const projectId = process.env.ORG_SIM_PROJECT_ID
   const personaIds = String(process.env.ORG_SIM_PERSONA_IDS || '').split(',').filter(Boolean)
   const created = await rpc('createRun', {
-    requestId: randomUUID(), projectId, goal: AUTONOMOUS_GOAL, sourceMode: 'public', capabilityTier: 2, approvalPolicy: 'auto_review',
+    requestId: randomUUID(), projectId, goal: AUTONOMOUS_GOAL, capabilityTier: 2, approvalPolicy: 'auto_review',
     approvedPersonaIds: personaIds, budgetUsd: 5, budgetRequests: 800, maxRpsPerOrigin: 20, workerConcurrency: 4, workerMaxTurns: 40,
   })
   const runId = created?.id

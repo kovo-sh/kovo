@@ -76,13 +76,11 @@ function harness(t: TestContext) {
     requestId: randomUUID(),
     name: 'Board routes',
     seeds: ['https://board-route.example'],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Register source routes.',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 200,

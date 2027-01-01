@@ -1,13 +1,6 @@
 /** Run command union, run/worker lifecycle states, and run phase predicates. */
 import { z } from 'zod'
-import {
-  approvalPolicies,
-  approvalScopes,
-  denialScopes,
-  MAX_APPROVAL_LEASE_TTL_MS,
-  MAX_APPROVAL_LEASE_USES,
-  MIN_APPROVAL_LEASE_TTL_MS,
-} from './approval.ts'
+import { approvalPolicies } from './approval.ts'
 import {
   goalText,
   id,
@@ -33,30 +26,6 @@ const boardBody = z.string().trim().min(1).max(maxBoardBodyLength)
 const boardMentions = z.array(boardHandle).max(8)
 
 const commandBase = z.object({ requestId: id, runId: id })
-const decideApprovalBase = commandBase.extend({
-  action: z.literal('decide_approval'),
-  approvalId: id,
-})
-/** An approval without a `scope` is refused: the server never picks how far an approval reaches. */
-const decideApprovalCommand = z.discriminatedUnion('decision', [
-  decideApprovalBase.extend({
-    decision: z.literal('approved'),
-    scope: z.enum(approvalScopes),
-    expiresInMs: z
-      .number()
-      .int()
-      .min(MIN_APPROVAL_LEASE_TTL_MS)
-      .max(MAX_APPROVAL_LEASE_TTL_MS)
-      .optional(),
-    maxUses: z.number().int().min(1).max(MAX_APPROVAL_LEASE_USES).optional(),
-    crossPersona: z.boolean().optional(),
-  }),
-  decideApprovalBase.extend({
-    decision: z.literal('denied'),
-    scope: z.enum(denialScopes).optional(),
-  }),
-])
-
 export const runCommand = z.discriminatedUnion('action', [
   commandBase.extend({ action: z.literal('discover'), consent: z.literal(true) }),
   commandBase.extend({
@@ -88,36 +57,9 @@ export const runCommand = z.discriminatedUnion('action', [
     hint: goalText,
     targetAssetId: id.optional(),
   }),
-  decideApprovalCommand,
   commandBase.extend({
     action: z.literal('set_approval_policy'),
     approvalPolicy: z.enum(approvalPolicies),
-  }),
-  commandBase.extend({ action: z.literal('approve_similar_endpoint'), approvalId: id }),
-  // Bulk approval carries the exact ids the operator saw; the server never widens it to unseen rows.
-  // No invented id-count cap: the list is bounded by the pending rows the client rendered.
-  commandBase.extend({
-    action: z.literal('approve_all_pending'),
-    approvalIds: z.array(id).min(1),
-  }),
-  commandBase.extend({ action: z.literal('revoke_approval_lease'), leaseId: id }),
-  commandBase.extend({
-    action: z.literal('extend_approval_lease'),
-    leaseId: id,
-    extendMs: z
-      .number()
-      .int()
-      .min(MIN_APPROVAL_LEASE_TTL_MS)
-      .max(MAX_APPROVAL_LEASE_TTL_MS)
-      .optional(),
-    addUses: z.number().int().min(0).max(MAX_APPROVAL_LEASE_USES).optional(),
-  }),
-  commandBase.extend({
-    action: z.literal('remove_approved_pattern'),
-    origin: z.string().trim().min(1).max(253),
-    method: z.string().trim().min(1).max(16),
-    pathPattern: z.string().trim().min(1).max(512),
-    scopeRevision: z.number().int().nonnegative().optional(),
   }),
   commandBase.extend({ action: z.literal('rename_run'), label: runLabelText }),
   commandBase.extend({ action: z.literal('cancel_step'), stepId: id }),

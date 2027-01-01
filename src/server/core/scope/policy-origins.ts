@@ -11,13 +11,12 @@ import {
 
 /** Only `ephemeral_lab` may change state. The other two are names stored on old runs; both are read-only. */
 export const environmentModes = ['prod_readonly', 'staging_isolated', 'ephemeral_lab'] as const
-export type EnvironmentMode = (typeof environmentModes)[number]
 
 export const originRoles = ['target', 'auth', 'asset'] as const
 export type OriginRole = (typeof originRoles)[number]
 
 export interface ScopePolicy {
-  mode: EnvironmentMode
+  mode: (typeof environmentModes)[number]
   /** Active probing, mutation (when the mode permits) and verification are allowed. */
   targetOrigins: readonly string[]
   /** External SSO/IdP origins: persona redirects and token exchange only, never probed. */
@@ -208,11 +207,4 @@ export function provenanceOriginsFor(policy: ScopePolicy): Set<string> {
 /** A finding survives a cross-origin hop only through a benign auth/asset origin. */
 export function isProvenanceOriginAllowed(policy: ScopePolicy, origin: string): boolean {
   return originRoleFor(policy, origin) !== null
-}
-
-/** Default mode when an operator has not chosen one: disposable labs stay open, live stays read-only. */
-export function defaultEnvironmentMode(
-  projectEnvironment: 'public' | 'local-lab' | string,
-): EnvironmentMode {
-  return projectEnvironment === 'local-lab' ? 'ephemeral_lab' : 'prod_readonly'
 }

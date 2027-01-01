@@ -6,10 +6,8 @@
  *   the response itself read as a live one is, since a slug or a short ID names a row too.
  * Seeds are DB-level world state, not origin-bound: every ID taints every approved / observed origin (fail closed).
  * Only a local-lab run's grant reads the ledger (public targets never admit a shared-explore write): any other
- * environment opens the `untracked` port and holds no per-run ledger.
+ * run opens the `untracked` port and holds no per-run ledger.
  */
-import { assertNever } from '../../shared/run-status.ts'
-import type { SeedEnvironment } from '../../domain/project-inputs.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import {
   decodedIdReading,
@@ -23,7 +21,7 @@ import type { CapturedWireFrame } from '../core/ports/run-graph.ts'
 import { decodeWireResponsePayload } from '../engine/captured-wire-vault.ts'
 
 export interface RunDisposableObjectSeeds {
-  readonly environment: SeedEnvironment
+  readonly localLab: boolean
   readonly approvedOrigins: readonly string[]
   readonly personas: ReadonlyMap<string, Pick<ResolvedPersona, 'canaryMarkers' | 'plantedRows'>>
   readonly phase0Frames: readonly Phase0Frame[]
@@ -52,14 +50,9 @@ function idReadingOf(frame: Phase0Frame): ResponseIdReading {
 }
 
 export function openRunDisposableObjects(seeds: RunDisposableObjectSeeds): RunDisposableObjectPort {
-  switch (seeds.environment) {
-    case 'public':
-      return UNTRACKED_DISPOSABLE_OBJECTS
-    case 'local-lab':
-      return { kind: 'tracked', ledger: seededLedger(seeds) }
-    default:
-      return assertNever(seeds.environment)
-  }
+  return seeds.localLab
+    ? { kind: 'tracked', ledger: seededLedger(seeds) }
+    : UNTRACKED_DISPOSABLE_OBJECTS
 }
 
 function seededLedger(seeds: RunDisposableObjectSeeds): RunDisposableObjectLedger {

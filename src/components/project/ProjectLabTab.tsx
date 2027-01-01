@@ -1,3 +1,4 @@
+import { isLabProject } from '../../domain/project-inputs.ts'
 import { useState } from 'react'
 import { updateProjectLabConfigAction } from '../../actions.ts'
 import { labConfigSchema, legacyLabSeedCommandMigration } from '../../domain.ts'
@@ -47,7 +48,7 @@ export function parseLabEnv(raw: string): Record<string, unknown> | undefined {
 
 export function ProjectLabTab({ data }: Props) {
   const { project, localLabEnvEnabled } = data
-  const labAllowed = project.environment === 'local-lab' && localLabEnvEnabled
+  const labAllowed = isLabProject(project) && localLabEnvEnabled
 
   const [labEnabled, setLabEnabled] = useState(() => Boolean(project.labConfig?.enabled))
   const [labComposeFile, setLabComposeFile] = useState(
@@ -418,7 +419,7 @@ export function ProjectLabTab({ data }: Props) {
 
   return (
     <section aria-label="Local lab runner">
-      {project.environment === 'local-lab' ? (
+      {isLabProject(project) ? (
         labRunnerForm
       ) : (
         <p className="m-0 text-[12px] leading-[18px] text-fg-subtle">

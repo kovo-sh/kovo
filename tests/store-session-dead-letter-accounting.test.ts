@@ -36,13 +36,11 @@ test('repeated poison exchange is dead-lettered with a budget charge and a run e
     requestId: randomUUID(),
     name: 'Dead-letter accounting',
     seeds: ['http://127.0.0.1:9999'],
-    environment: 'local-lab',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Dead-letter accounting',
-    sourceMode: 'public',
     capabilityTier: 2,
   } as Parameters<Store['createRun']>[0])
   store.command(

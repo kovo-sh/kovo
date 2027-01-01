@@ -128,7 +128,6 @@ async function appA(t: TestContext, { parts, page, before }: AppA) {
   t.after(() => storage.close())
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Token place', seeds: [origin, other.origin] },
-    environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Owner' },

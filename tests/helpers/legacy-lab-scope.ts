@@ -13,5 +13,6 @@ export function storeLegacyLabScope(storage: Store, projectId: string, origin: s
 
 /** Makes the project a public one as stored, its plain-HTTP scope kept: a sign-in to it is then HTTPS-only. */
 export function storeAsPublicProject(storage: Store, projectId: string): void {
-  storage.db.update(projects).set({ environment: 'public' }).where(eq(projects.id, projectId)).run()
+  const seeds = ['https://app-a.example']
+  storage.db.update(projects).set({ seeds }).where(eq(projects.id, projectId)).run()
 }

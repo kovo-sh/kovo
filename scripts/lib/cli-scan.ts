@@ -380,7 +380,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     const { labResults } = await cliRuntime.startupRecover({ labRunner })
     if (isErr(labResults)) warnRecoveryFailure('Startup lab recovery')(labResults.error.cause)
     await labRunner.recoverAll(storage).catch(warnRecoveryFailure('Lab container recovery'))
-    const environment = 'local-lab'
     // The operator's `--budget-requests` verbatim: the parser already bounds it.
     const budgetRequests = opts.budgetRequests ?? CLI_DEFAULT_BUDGET_REQUESTS
     const resume = opts.resumeRunId ? loadCliResumeRun(storage, opts.resumeRunId) : null // fail fast, before any boot
@@ -446,7 +445,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       requestId: randomUUID(),
       name: `CLI Scan (${basename(opts.outputDir)})`,
       seeds: effectiveOrigins,
-      environment,
       // CLI already booted this stack via shared labRunner; enabled: false so Execution does not boot a duplicate (M-20).
       ...(labHandle ? { labConfig: { enabled: false, ...labConfig } } : {}),
     })
@@ -503,7 +501,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       requestId: randomUUID(),
       projectId,
       goal,
-      sourceMode: 'public',
       capabilityTier: tier,
       budgetUsd: opts.budgetUsd,
       budgetRequests,

@@ -38,10 +38,9 @@ function addRun(dataDir: string, at: number): string {
   const store = new Store(dataDir)
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'app-a', seeds: ['https://app-a.example'] },
-    environment: 'public',
   })
   const { id } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a' },
     ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })
@@ -56,12 +55,11 @@ function makeRuns(dataDir: string): readonly string[] {
   const add = (name: string, count: number, startedAt: number) => {
     const { id: projectId } = store.createProject({
       ...{ requestId: randomUUID(), name, seeds: [`https://${name}.example`] },
-      environment: 'public',
     })
     const ids = Array.from({ length: count }, () => {
       const goal = `Check every page of ${name} with both accounts, and then check them all once more`
       return store.createRun({
-        ...{ requestId: randomUUID(), projectId, goal, sourceMode: 'public' },
+        ...{ requestId: randomUUID(), projectId, goal },
         ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 1, budgetRequests: 0 },
         ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
       }).id

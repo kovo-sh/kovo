@@ -404,10 +404,9 @@ async function savedRun(t: TestContext) {
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'app-a', seeds: ['https://app-a.example'] },
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a' },
     ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

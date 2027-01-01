@@ -76,7 +76,6 @@ function harness(t: TestContext) {
     requestId: randomUUID(),
     name: 'kis-v3',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const runId = store.createRun(
     newRun.parse({

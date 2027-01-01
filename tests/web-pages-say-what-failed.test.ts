@@ -203,7 +203,6 @@ test('a new run that stayed at its consent step says why', async t => {
   await seedEnabledModelProfile(storage)
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'app-b', seeds: ['http://app-b.localhost:3000'] },
-    ...{ environment: 'local-lab', includeSubdomains: false },
   })
   mountSourceRepo(storage.directory, projectId)
   const create = () =>

@@ -326,7 +326,6 @@ export interface DeriveRunActivityInput {
   status: RunStatus | string | null | undefined
   runningAssignments?: number
   parkedApprovalAssignments?: number
-  pendingApprovals?: number
   runningLabContainers?: number
   oobDrainActive?: boolean
   trackedActiveTasks?: boolean
@@ -357,7 +356,6 @@ export function deriveRunActivity(input: DeriveRunActivityInput): RunActivity {
   const category = classifyRunStatus(lifecycle)
   const runningAssignments = Math.max(0, Math.trunc(input.runningAssignments ?? 0))
   const parkedApprovalAssignments = Math.max(0, Math.trunc(input.parkedApprovalAssignments ?? 0))
-  const pendingApprovals = Math.max(0, Math.trunc(input.pendingApprovals ?? 0))
   const runningLabContainers = Math.max(0, Math.trunc(input.runningLabContainers ?? 0))
   const oobDrainActive = Boolean(input.oobDrainActive)
   const trackedActiveTasks = Boolean(input.trackedActiveTasks)
@@ -370,7 +368,7 @@ export function deriveRunActivity(input: DeriveRunActivityInput): RunActivity {
     || runningLabContainers > 0
     || oobDrainActive
     || trackedActiveTasks
-  const parkedCount = terminal ? 0 : Math.max(parkedApprovalAssignments, pendingApprovals)
+  const parkedCount = terminal ? 0 : parkedApprovalAssignments
   const hasParkedApprovals = parkedCount > 0
 
   const blockingReasons: RunBlockingReason[] = []

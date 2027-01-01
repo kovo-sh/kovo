@@ -556,7 +556,10 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     </>}
 
     <h2 className={H2}>Methodology and limitations</h2>
-    <p className={DOC_P}>{reportEvidenceSource(detail.run.sourceMode, b.selectedChecks, b.capabilityTier)}{reportPlanLabel(b.selectedChecks) ? ' ' + reportPlanLabel(b.selectedChecks) : ''}</p>
+    <p className={DOC_P}>
+      {reportEvidenceSource(b.selectedChecks, b.capabilityTier)}
+      {reportPlanLabel(b.selectedChecks) ? ' ' + reportPlanLabel(b.selectedChecks) : ''}
+    </p>
     <p className={DOC_P}>Kovo evaluated only the approved hosts, testing mode ({modeName}), test accounts, and recorded evidence in this report. AI observations and version matches only create hypotheses; every confirmed finding requires deterministic automated replay verification against a clean control check.</p>
     <p className={cn(DOC_P, 'text-fg-subtle')}>Inconclusive, ruled-out, not-applicable and untested categories remain visible rather than counting as passes. This evidence-led review does not guarantee that no other vulnerability exists.</p>
   </article></div>

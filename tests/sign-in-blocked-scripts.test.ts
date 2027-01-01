@@ -222,7 +222,7 @@ test('a boot registers the hosts its lab lists, for a local lab alone, and the n
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const store = new Store(dir)
   const create = (environment: 'local-lab' | 'public', seed: string) =>
-    store.createProject({ requestId: randomUUID(), name: environment, seeds: [seed], environment })
+    store.createProject({ requestId: randomUUID(), name: environment, seeds: [seed] })
   const lab = create('local-lab', 'http://app-a:3000')
   const boot = (more: object, projectId = lab.id) =>
     registerLabVendorRoutes(

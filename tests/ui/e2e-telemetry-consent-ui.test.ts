@@ -60,7 +60,7 @@ async function startKovo(seedRun: boolean): Promise<Kovo> {
     const store = new Store(dataDir)
     try {
       const project = store.createProject({
-        requestId: randomUUID(), name: 'Acme Web', seeds: ['https://app.example.com'], environment: 'public', includeSubdomains: false,
+        requestId: randomUUID(), name: 'Acme Web', seeds: ['https://app.example.com'], 
       })
       const run = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Telemetry UI QA', capabilityTier: 1 }))
       placeRun(store, run.id, { status: 'complete' })

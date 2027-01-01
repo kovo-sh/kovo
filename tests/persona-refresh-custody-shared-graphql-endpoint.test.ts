@@ -85,7 +85,7 @@ function personaOf(t: TestContext, stored: Stored, signInPath = '/graphql'): Res
   })
   assert.deepEqual(custodyManifest.refreshTuples, [{ origin, method: 'POST', path: signInPath }])
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'Custody', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Custody', seeds: [origin] },
   })
   const { id } = createBrowserSessionPersona(store, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'member' },

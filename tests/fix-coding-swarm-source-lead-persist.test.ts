@@ -79,13 +79,11 @@ function storeWithRun(t: TestContext): { store: Store; runId: string } {
     requestId: randomUUID(),
     name: 'Source lead persistence',
     seeds: [STORE_ORIGIN],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Persist worker source leads.',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 200,

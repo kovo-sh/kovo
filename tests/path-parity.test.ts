@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { newRun, type HttpMethod } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { RequestBroker, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
 import { assertScaCaseUnconfirmable } from './helpers/unregistered-sca-pointer.ts'
@@ -1603,7 +1603,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
     rmSync(workDir, { recursive: true, force: true })
   })
   const origin = 'http://parity-modern-saas:8080'
-  const project = store.createProject({ requestId: randomUUID(), name: 'parity-modern-saas', seeds: [origin], environment: 'local-lab' })
+  const project = store.createProject({ requestId: randomUUID(), name: 'parity-modern-saas', seeds: [origin] })
   const created = store.createRun(
     newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'modernSaas parity corpus', capabilityTier: 2 }),
   )

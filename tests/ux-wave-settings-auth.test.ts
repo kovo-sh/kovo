@@ -26,7 +26,6 @@ import {
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 // Registers the mounted-repo reader port read by resolvePrimaryLabRepoDir (A9d).
 import '../src/server/remediation/github-connector.ts'
-import { Store } from '../src/server/store.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { resolvePrimaryLabRepoDir, testPersonaAuth } from '../src/server/worker-session-reader.ts'
@@ -320,13 +319,11 @@ test('A9d: addCandidate & importProjectSpec accept localhost with no opt-in whil
     requestId: randomUUID(),
     name: 'Public Proj',
     seeds: ['https://app.example.com'],
-    environment: 'public',
   })
   const labProj = storage.createProject({
     requestId: randomUUID(),
     name: 'Lab Proj',
     seeds: ['http://localhost:3000'],
-    environment: 'local-lab',
   })
 
   assert.throws(() => storage.addProjectAsset({
@@ -462,7 +459,7 @@ test('the link to a run works once, for 24 hours, also after a restart; every ot
   const storage = openPrimedStore(dir)
   t.after(() => storage.close())
   const project = storage.createProject({
-    requestId: randomUUID(), name: 'app-a', seeds: ['https://app-a.example.com'], environment: 'public', includeSubdomains: false,
+    requestId: randomUUID(), name: 'app-a', seeds: ['https://app-a.example.com'], 
   })
   const newRunId = () => storage.createRun(newRun.parse({
     requestId: randomUUID(), projectId: project.id, goal: 'QA', capabilityTier: 1,
@@ -626,7 +623,6 @@ test('C2: testPersonaAuth flags identical 200 SPA shells as inconclusive and fol
     requestId: randomUUID(),
     name: 'Verify Sign-in Project',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),
