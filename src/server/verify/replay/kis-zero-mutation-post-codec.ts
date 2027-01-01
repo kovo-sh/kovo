@@ -74,7 +74,10 @@ export function zeroMutationPostReadOf(raw: unknown): SealedZeroMutationPostRead
  * `read` attests `fact`: a `POST`, on that fork. A fact that states no universe contradicts nothing (the seal names the
  * fork itself); one of the live target or of another fork is not the exchange the host bracketed.
  */
-export function attestsPostRead(read: SealedZeroMutationPostRead, fact: KisFact): boolean {
+export function attestsPostRead(
+  read: SealedZeroMutationPostRead,
+  fact: Pick<KisFact, 'exchangeId' | 'method' | 'stateUniverse'>,
+): boolean {
   const { custody, exchangeId } = read
   const at = fact.stateUniverse
   const isElsewhere =

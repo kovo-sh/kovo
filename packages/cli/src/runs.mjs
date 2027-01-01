@@ -15,18 +15,19 @@ import { asksForBudget, budgetAnswer } from './run-first.mjs'
 import { assertModelCredit, paidProvider, scanCreditBelowCap } from './model-credit.mjs'
 import { refusedCalls } from './model-in-use.mjs'
 import {
-  BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion,
-  confirmationRemediation, gateScanTarget, liveApprovalPolicy, normalizeOrigin, unscannableLiveMessage,
+  LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion, confirmationRemediation, gateScanTarget,
+  liveApprovalPolicy, unscannableLiveMessage,
 } from './live-target.mjs'
 import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified, sourceOnlySummary } from './live-verified.mjs'
 import { personaViews, planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
-import { exportedRun, exportRunToRepo, routeSurface } from './run-export.mjs'
+import { exportedRun, exportRunToRepo, routeSurface, sarifWithoutSource } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn } from './run-hold.mjs'
 import { everyRun, findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
 import { goneScan, hadFiles, isScanAtWork, readScan, recordScan, scanEnd, scanFiles, stoppedScan } from './scan-record.mjs'
 import { coveredTarget, leftOutSentence, scanCoverage, scopeAssetIds } from './scan-scope.mjs'
+import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, normalizeOrigin } from './scan-target.mjs'
 import { orTellCutOff, stopText, tellCutOff } from './run-stop.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { screenOf } from './terminal-progress.mjs'
@@ -36,7 +37,7 @@ import { CliError, parseIntOption, parseNumberOption, readState, table } from '.
 
 export const FAIL_ON_LEVELS = Object.freeze(['critical', 'high', 'medium', 'low'])
 export const DEFAULT_GOAL = 'Find, verify, and report exploitable security vulnerabilities in the approved origins.'
-/** Named spend caps (USD); live-target.mjs holds the table (setup's ready step reads it too). */
+/** Named spend caps (USD); scan-target.mjs holds the table (setup's ready step reads it too). */
 export { BUDGET_PRESETS }
 const DEFAULT_BUDGET_PRESET = LAB_DEFAULT_BUDGET_PRESET
 
@@ -382,7 +383,7 @@ async function exportReport(ctx, conn, runId, format, data) {
   if (format === 'sarif') {
     const latest = (data ?? await rpcCall(ctx, conn, 'runData', { runId }))?.reports?.[0]
     const res = await rpcCall(ctx, conn, 'exportSarifAction', latest?.id ? { runId, reportId: latest.id } : { runId })
-    return { filename: res.filename, content: res.content }
+    return { filename: res.filename, content: `${JSON.stringify(sarifWithoutSource(res.content), null, 2)}\n` }
   }
   if (format === 'markdown') {
     const latest = (data ?? await rpcCall(ctx, conn, 'runData', { runId }))?.reports?.[0]

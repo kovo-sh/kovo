@@ -1,6 +1,6 @@
 /**
  * TA2 Track B pin (`<5s`, `$0`): the real `RootOrchestrator` over the real board, with only the worker pool stood in for.
- * Open leads launch nothing, `spawn_worker` opens the one depth-first area worker that proves its own leads, and what
+ * Open leads launch nothing, `spawn_worker` opens an area worker that proves its own leads, and what
  * differs between two workers never reaches their KV-shared `messages[0..1]`.
  */
 import assert from 'node:assert/strict'
@@ -16,11 +16,13 @@ import {
   buildWorkerSystemPrompt,
   sessionKindOf,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+
+const PROVER_LINE = workerDutyLine('prover', 'black_box')
 
 function rootHarness(agents = 4) {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
@@ -83,9 +85,12 @@ describe('no auto-prover queue', () => {
     const h = rootHarness(3)
     for (let i = 0; i < 25; i++) h.post(`flaw ${i}`)
     for (const n of [1, 2])
-      assert.match(await h.call('spawn_worker', { area: `src/${n}`, brief: 'b' }), /^spawned w/)
+      assert.match(
+        await h.call('spawn_worker', { duty: 'prover', area: `src/${n}`, brief: 'b' }),
+        /^spawned w/,
+      )
     assert.match(
-      await h.call('spawn_worker', { area: 'src/3', brief: 'b' }),
+      await h.call('spawn_worker', { duty: 'prover', area: 'src/3', brief: 'b' }),
       /^\[host facts\] spawn_worker refused: active_children=2 max_children=2$/,
     )
     assert.deepEqual(
@@ -96,36 +101,48 @@ describe('no auto-prover queue', () => {
 })
 
 describe('the unified area worker', () => {
-  it('reads, posts, then proves its own lead with kovo-run before it reads on', () => {
-    const steps = [
+  const inOrder = (line: string, steps: readonly string[]) => {
+    let from = 0
+    for (const step of steps) {
+      const at = line.indexOf(step, from)
+      assert.ok(at >= from, `missing or out of order: ${step}`)
+      from = at + step.length
+    }
+  }
+
+  it('with source: an auditor reads, registers, posts and reads on; it is told nothing about proving', () => {
+    const auditor = workerDutyLine('auditor', 'mounted')
+    inOrder(auditor, [
       'depth first',
-      'read its source',
-      '`kovo-board route`',
+      '`kovo-board route GET,POST,DELETE /path --at <file:line>`',
+      'then keep reading',
       '`kovo-board lead <area> --at <file:line>',
-      'prove that lead right away, in this same session',
+    ])
+    assert.doesNotMatch(auditor, /kovo-run|kovo\.probe|kovo-board claim/)
+  })
+
+  it('black box: explores, posts, then proves its own lead with kovo-run in the same session', () => {
+    inOrder(PROVER_LINE, [
+      'explore the live surface of your area',
+      '`kovo-board lead <area> --route',
+      'prove that lead right away in this same session',
       '`kovo-board claim <lead#>`',
       'Step A, source triage',
       'Step B, live proof',
       'run it with `kovo-run`',
       '`await kovo.setup(fn)`, `await kovo.control(fn)` and `await kovo.probe(fn)`',
-      'read on until your area is covered',
-    ]
-    let from = 0
-    for (const step of steps) {
-      const at = AREA_WORKER_LINE.indexOf(step, from)
-      assert.ok(at >= from, `missing or out of order: ${step}`)
-      from = at + step.length
-    }
+      'Area covered: `kovo-board open`',
+    ])
   })
 
   it('opens every spawn on that brief, over a byte-identical messages[0..1]', async () => {
     const h = rootHarness()
     const { seq } = h.post('owner check skipped').event
-    await h.call('spawn_worker', { area: 'src/a', brief: 'sweep a' })
-    await h.call('spawn_worker', { area: 'src/b', brief: 'settle it', lead: seq })
+    await h.call('spawn_worker', { duty: 'prover', area: 'src/a', brief: 'sweep a' })
+    await h.call('spawn_worker', { duty: 'prover', area: 'src/b', brief: 'settle it', lead: seq })
     const [plain, onLead] = h.launched
-    assert.equal(plain!.brief, `${AREA_WORKER_LINE}\nsweep a`)
-    assert.ok(onLead!.brief.startsWith(`${AREA_WORKER_LINE}\n[lead] #${seq} lead`))
+    assert.equal(plain!.brief, `${PROVER_LINE}\nsweep a`)
+    assert.ok(onLead!.brief.startsWith(`${PROVER_LINE}\n[lead] #${seq} lead`))
     const guard = createKvPrefixGuard({ prefixMessages: 2 })
     for (const [turn, { workerId, brief }] of h.launched.entries()) {
       const rt = {
@@ -135,13 +152,13 @@ describe('the unified area worker', () => {
         kernel: { listOracles: () => ['cross_tenant_read'] },
         telemetry: { recordCounter: () => {} },
       }
-      const kind = sessionKindOf({ kind: 'subworker', brief })
+      const kind = sessionKindOf({ kind: 'subworker', duty: 'prover', brief })
       const messages: SwarmLlmMessage[] = [
         { role: 'system', content: buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', kind) },
         { role: 'user', content: 'shared plane facts' },
         { role: 'user', content: brief },
       ]
-      assert.equal(messages[0]!.content?.includes('[area worker]'), false)
+      assert.doesNotMatch(messages[0]!.content ?? '', /\[(?:source auditor|prover)\] /)
       forkWorkerPrefix(guard, 'spawns', turn, workerId, messages)
     }
     assert.deepEqual([guard.telemetry().guardedTurns, guard.telemetry().kvPrefixMutations], [2, 0])

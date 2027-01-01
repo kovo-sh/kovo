@@ -192,6 +192,7 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
   it('the board names a worker attempt group and tallies confirmations by calibrated severity', async () => {
     const { board, call } = rootHarness()
     const out = await call('spawn_worker', {
+      duty: 'prover',
       area: 'src/items',
       brief: 'b',
       attempt: { group: 'g7', k: 3 },

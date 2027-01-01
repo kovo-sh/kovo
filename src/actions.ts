@@ -11,7 +11,6 @@ import {
   createPersona,
   deletePersona,
   id,
-  importDnsInventory,
   importProjectSpec,
   labConfigSchema,
   maxProjectSeeds,
@@ -201,9 +200,6 @@ export const bulkRemoveProjectAssetsAction = createServerFn({ method: 'POST' })
     assetIds: z.array(id).min(1).max(2000),
   }))
   .handler(({ data }) => projectsRpc.bulkRemoveProjectAssets(actionContext(), data))
-
-export const importProjectDns = createServerFn({ method: 'POST' }).validator(importDnsInventory)
-  .handler(({ data }) => projectsRpc.importProjectDns(actionContext(), data))
 
 export const importSpec = createServerFn({ method: 'POST' }).validator(importProjectSpec)
   .handler(({ data }) => projectsRpc.importSpec(actionContext(), data))

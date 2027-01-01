@@ -9,7 +9,7 @@ import { describe, it } from 'node:test'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import { parseKovoRunCommand } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
-  type CodingSwarmToolHandlers,
+  type CodingSwarmSessionHandlers,
   type CodingSwarmToolOutput,
   dispatchCodingSwarmBuiltin,
   dispatchCodingSwarmToolCall,
@@ -164,7 +164,7 @@ describe('compound builtin commands are relay calls the sandbox bash runs', () =
 })
 
 describe('kovo-run --prove argv (shared builtin table, no --compact dual path)', () => {
-  const handlers = (reply: string, seen: string[][]): CodingSwarmToolHandlers => ({
+  const handlers = (reply: string, seen: string[][]): CodingSwarmSessionHandlers => ({
     kovoRun: async argv => {
       seen.push(argv)
       return { exitCode: 1, text: reply }
@@ -172,9 +172,10 @@ describe('kovo-run --prove argv (shared builtin table, no --compact dual path)',
     kovoBoard: () => assert.fail('no board call'),
     kovoGraph: () => assert.fail('no graph call'),
     shell: async () => assert.fail('a direct kovo-run call never reaches the shell'),
+    endTask: summary => ({ exitCode: 0, text: summary }),
     counter: () => {},
   })
-  const bash = (command: string, h: CodingSwarmToolHandlers): Promise<CodingSwarmToolOutput> =>
+  const bash = (command: string, h: CodingSwarmSessionHandlers): Promise<CodingSwarmToolOutput> =>
     dispatchCodingSwarmToolCall(
       {
         id: 'c1',

@@ -9,6 +9,7 @@ import {
   appendFileSync,
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -64,7 +65,7 @@ const until = async (what: string, ready: () => boolean, t: TestContext) => {
 
 /** `apart`: the worktree belongs to a clone with objects of its own, as on another node. */
 function rigOf(t: TestContext, files: readonly string[] = MANY, apart = false) {
-  const rig = fanoutRig(t, { files, probes: { local: IDLE_PROBE } })
+  const rig = fanoutRig(t, { files, keepsCalls: true, probes: { local: IDLE_PROBE } })
   rig.change(Object.fromEntries(files.map(f => [f, body(rig.dir, f)])))
   const wt = join(rig.dir, 'wt')
   if (apart) rig.git('clone', '-q', '--no-local', rig.local, wt)
@@ -127,6 +128,19 @@ function rigOf(t: TestContext, files: readonly string[] = MANY, apart = false) {
         env: { ...env, ...more },
         signal: t.signal,
       }),
+    /** The same command, to be watched while it runs. */
+    live: () =>
+      startForTest(t, process.execPath, [script('session-tests.mts'), ...files], { cwd: wt, env }),
+    /** A machine that is in its second batch until `release`; resolves to the files of the first one. */
+    inSecond: async () => {
+      await until('the second batch', () => existsSync(`${rig.runsLog}.${MAC}`), t)
+      const head = rows().find(r => r.node === MAC)?.files ?? []
+      assert.ok(head.length > 0 && head.length < files.length, `${head.length} files`)
+      assert.ok(!rows().some(r => r.phase === 'end'))
+      return head
+    },
+    release: () =>
+      appendFileSync(rig.runsLog, `${JSON.stringify({ node: 'test', kind: 'go', files: [] })}\n`),
     taken: () => until('the machine', () => rows().some(r => r.node === MAC), t),
     /** Every trace of a run is gone: its ref, its lease and its request. */
     gone: async () => {
@@ -142,6 +156,14 @@ function rigOf(t: TestContext, files: readonly string[] = MANY, apart = false) {
     },
   }
 }
+
+const SECOND = { holdSecondFor: 'test:go' }
+/** The files a session's output calls proven by the machine, in order. */
+const provenIn = (output: string) =>
+  output.split('\n').flatMap(l => {
+    const [ok, file = '', where] = l.split(' ')
+    return ok === 'ok' && where === `(${MAC})` ? [file] : []
+  })
 
 const last = (text: string) => text.trimEnd().split('\n').at(-1)
 
@@ -289,6 +311,128 @@ describe('a session and its tests on a tests-only machine', { concurrency: 4 }, 
     assert.deepEqual([...rig.here()].sort(), [...MANY].sort())
     assert.equal(last(r.stdout), 'session-tests: 24 file(s), 0 failed; ran 24 here')
     await rig.gone()
+  })
+
+  test('a batch is proven as soon as it is done, while the next one still runs', async t => {
+    const rig = rigOf(t)
+    rig.machine({ [MAC]: SECOND })
+    rig.job()
+    rig.serve()
+    const run = rig.live()
+    const closed = once(run.child, 'close')
+    await rig.taken()
+    const t0 = performance.now()
+    const ms = () => Math.round(performance.now() - t0)
+    const first = await rig.inSecond()
+    await until('the first batch', () => provenIn(run.output()).length > 0, t)
+    t.diagnostic(
+      `first \`proven\` ${ms()} ms after the machine started, second batch still running`,
+    )
+    assert.deepEqual(provenIn(run.output()).sort(), [...first].sort())
+    assert.ok(!rig.rows().some(r => r.phase === 'end'), 'the run goes on')
+    rig.release()
+    await until('the rest', () => provenIn(run.output()).length === MANY.length - 1, t)
+    t.diagnostic(`last \`proven\` after ${ms()} ms`)
+    rig.go()
+    assert.deepEqual(await closed, [0, null], run.output())
+    assert.deepEqual(provenIn(run.output()).sort(), MANY.slice(1).sort(), 'one verdict each')
+    assert.deepEqual(rig.here(), [FIRST])
+    await rig.gone()
+  })
+
+  test('a red file of the first batch runs here at once, and the second batch goes on', async t => {
+    const rig = rigOf(t)
+    const red = MANY.at(-1) ?? ''
+    rig.machine({ [MAC]: { ...SECOND, fail: [red] } })
+    rig.job()
+    rig.serve()
+    const run = rig.live()
+    const closed = once(run.child, 'close')
+    const first = await rig.inSecond()
+    assert.ok(first.includes(red))
+    rig.go() // the one slot here is free
+    await until('the red file', () => rig.here().includes(red), t)
+    assert.ok(!rig.rows().some(r => r.phase === 'end'), 'the run goes on')
+    rig.release()
+    assert.deepEqual(await closed, [0, null], run.output())
+    assert.equal(run.output().split(`runs here again: ${red} (failed on ${MAC}: boom`).length, 2)
+    assert.deepEqual(rig.here(), [FIRST, red])
+    assert.equal(
+      last(run.output()),
+      `session-tests: 24 file(s), 0 failed; ran 2 here, 22 on ${MAC}`,
+    )
+  })
+
+  test('a request withdrawn in the second batch keeps the verdicts of the first, and gets no other', async t => {
+    const rig = rigOf(t)
+    rig.machine({ [MAC]: SECOND })
+    rig.job()
+    rig.serve()
+    const run = rig.live()
+    const first = await rig.inSecond()
+    await until('the first batch', () => provenIn(run.output()).length > 0, t)
+    const [asked] = rig.notices
+    assert.ok(asked?.state === 'asked')
+    const kept = join(rig.dir, 'kept-answer') // the session removes its own name of the file
+    linkSync(answerPath(rig.wt, asked.request.id), kept)
+    run.child.kill('SIGTERM')
+    const answer = () => readFileSync(kept, 'utf8')
+    await until('the end of the answer', () => answer().includes('"end"'), t)
+    await rig.gone()
+    const lines = answer().split('\n').filter(Boolean)
+    const [taken, proven, ...rest] = lines.map(l => JSON.parse(l) as AnswerLine)
+    assert.equal(taken?.kind, 'taken')
+    assert.deepEqual(proven, { kind: 'proven', files: first })
+    assert.deepEqual(rest, [{ kind: 'end' }])
+  })
+
+  test('a machine lost in the second batch: the first stands, the rest runs here', async t => {
+    const rig = rigOf(t)
+    rig.machine({ [MAC]: { ...SECOND, dieInSecond: true } })
+    rig.job()
+    rig.serve()
+    const run = rig.live()
+    const closed = once(run.child, 'close')
+    const first = await rig.inSecond()
+    rig.release()
+    rig.go()
+    assert.deepEqual(await closed, [0, null], run.output())
+    const others = MANY.filter(f => !first.includes(f))
+    assert.deepEqual([...rig.here()].sort(), others.sort())
+    assert.deepEqual(provenIn(run.output()).sort(), [...first].sort())
+    await rig.gone()
+  })
+
+  test('the session takes the lines of several batches in any order, and the first verdict of a file', async t => {
+    const files = MANY.slice(0, 6)
+    const [, a = '', b = '', c = '', d = '', e = ''] = files
+    const rig = rigOf(t, files)
+    rig.job()
+    const run = rig.session()
+    await until('the request', () => rig.notices.length > 0, t)
+    const [asked] = rig.notices
+    assert.ok(asked?.state === 'asked')
+    const open = (file: string): AnswerLine => ({ kind: 'open', files: [{ file, reason: 'why' }] })
+    const lines: AnswerLine[] = [
+      { kind: 'taken', node: 'm', files },
+      open(d),
+      { kind: 'proven', files: [b] },
+      { kind: 'back', files: [e] },
+      open(a),
+      { kind: 'proven', files: [c, d] },
+      open(b),
+      { kind: 'end' },
+    ]
+    writeFileSync(
+      answerPath(rig.wt, asked.request.id),
+      lines.map(l => `${JSON.stringify(l)}\n`).join(''),
+    )
+    await until('the answer', () => existsSync(join(rig.dir, 'here')), t)
+    rig.go()
+    const r = await run
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual(rig.here(), [FIRST, a, d, e])
+    assert.equal(last(r.stdout), 'session-tests: 6 file(s), 0 failed; ran 4 here, 2 on m')
   })
 
   for (const [name, tail] of [

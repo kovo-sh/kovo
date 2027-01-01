@@ -8,7 +8,7 @@ import { redactText } from './fix-prompt.mjs'
 import { prepareEmulateBuild } from './lab-emulate.mjs'
 import { onKovoVm } from './lab-vm.mjs'
 import { keyReceived } from './model-key-state.mjs'
-import { isPidAlive, readSignInState, waitingResult } from './openrouter-signin.mjs'
+import { signInNow, waitingResult } from './openrouter-signin.mjs'
 import { pickNamedApp } from './named-app.mjs'
 import { machineFolders } from './runtime/index.mjs'
 import { readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
@@ -361,8 +361,7 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
  */
 export function waitingSignInAhead(ctx, home, state) {
   if (isPassed(state.steps.model_key) || keyReceived(home)) return { kind: 'none' }
-  const listener = readSignInState(home)
-  if (listener?.kind !== 'waiting' || listener.sink !== 'stage' || !isPidAlive(listener.pid) || ctx.now() >= listener.expiresAt)
-    return { kind: 'none' }
+  const listener = signInNow(home, ctx.now())
+  if (listener?.kind !== 'waiting' || listener.sink !== 'stage') return { kind: 'none' }
   return { kind: 'waiting', reason: waitingResult(ctx, listener, false).reason, url: listener.url }
 }

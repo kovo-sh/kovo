@@ -524,6 +524,7 @@ export const POLICY_CORROBORATED_ASSESSMENTS_DDL = `
  * cited source (`NULL`: none, so the lead's own class stands). Nullable and
  * outside the Drizzle table (`store-facade-schema.ts#ALLOWED_LAZY_RUNTIME_COLUMNS`) so a pre-upgrade store still opens
  * as a `read_only_snapshot`; the repository reads an absent column or a NULL as a row recorded before it was.
+ * For old stores only, nothing new goes here: see `applyAdditiveStoreTables`.
  */
 export const POLICY_CORROBORATED_TIER_COLUMNS = Object.freeze([
   ['exported_tier', 'TEXT'],
@@ -541,6 +542,7 @@ export const POLICY_CORROBORATED_TIER_COLUMNS = Object.freeze([
  * encoding (`raw_body`). Additive + idempotent like the tables above (every writable open ensures them), all nullable
  * (pre-upgrade rows and non-lead posts carry none), and lazy runtime columns outside the Drizzle table
  * (`store-facade-schema.ts#ALLOWED_LAZY_RUNTIME_COLUMNS`), so a read-only pre-upgrade store still reads cleanly.
+ * For old stores only, nothing new goes here: see `applyAdditiveStoreTables`.
  */
 export const BOARD_MESSAGE_SOURCE_LEAD_COLUMNS = Object.freeze([
   ['source', 'TEXT'],

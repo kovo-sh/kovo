@@ -18,6 +18,7 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { isNumericSegment, isOrdinalSegment } from '../../core/url/id-segment-shape.ts'
 import { leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
+import { isPlaceholderSegment } from '../../core/url/route-template.ts'
 import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
 import { CAPABILITY_FLOOR_CHARS } from '../../kernel/support/tenancy-visibility-helpers.ts'
 import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
@@ -127,7 +128,8 @@ function endsInObject(f: KisFact, id: string): boolean {
   const later = leadPathTemplateOf(f.path)
     .split('/')
     .slice(at + 1)
-  return !later.some(word => word === ':id' || isIssuedId(word))
+  // A placeholder is an id too, `:id.pdf` (a UUID-named file) included.
+  return !later.some(word => isPlaceholderSegment(word) || isIssuedId(word))
 }
 
 /**

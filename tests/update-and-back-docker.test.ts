@@ -26,7 +26,7 @@ import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { STORE_SCHEMA_VERSION } from '../src/server/storage/store-session.ts'
-import { strangerOwner } from './helpers/owner-labels.ts'
+import { strangerOwned, strangerOwner } from './helpers/owner-labels.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const OLD_FORM = STORE_SCHEMA_VERSION - 1
@@ -34,13 +34,26 @@ const docker = (...args: string[]) => execFileSync('docker', args, { encoding: '
 
 /**
  * The older server writes "before" into a new database and stamps the form before, and never changes one that is there. The newer
- * one opens the database as every start does.
+ * one opens the database as every start does. While `/data/slow` is there, its change of the database does not end.
  */
 const SERVER = `
 import { createServer } from 'node:http'
 import { existsSync } from 'node:fs'
+import { changeStoreForm } from '/app/src/server/storage/store-before-migration.ts'
+import { acquireProcessLock, releaseProcessLock } from '/app/src/server/storage/store-facade-open.ts'
+import { openSqliteDatabase } from '/app/src/server/storage/store-session.ts'
 import { Store } from '/app/src/server/store.ts'
 const isOlder = process.env.OLDER === '1'
+if (!isOlder && existsSync('/data/slow')) {
+  const lock = acquireProcessLock('/data')
+  const client = openSqliteDatabase('/data/kovo.sqlite')
+  const up = () => {
+    while (existsSync('/data/slow')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+  }
+  changeStoreForm(client, '/data/kovo.sqlite', [{ version: ${STORE_SCHEMA_VERSION}, name: 'slow', up }])
+  client.close()
+  releaseProcessLock(lock)
+}
 const store = isOlder && existsSync('/data/kovo.sqlite') ? null : new Store('/data', { autoRecover: false })
 if (isOlder)
   store?.client.exec("UPDATE workspaces SET name = 'before'; PRAGMA user_version = ${OLD_FORM}")
@@ -154,6 +167,9 @@ test(
       })
       return JSON.parse(stdout)
     }
+    const volume = `${project}_kovo_data:/data`
+    const onVolume = (...command: string[]) =>
+      docker('run', '--rm', '-v', volume, images.newer, ...command)
     /** The form and the workspace of each database on the volume, and its rights. */
     const databases = (): Record<string, unknown> => {
       const script = `
@@ -166,14 +182,49 @@ test(
           const row = db.prepare('SELECT name FROM workspaces').get()
           return [name, [user_version, row.name, (statSync('/data/' + name).mode & 0o777).toString(8)]]
         }))))`
-      const volume = `${project}_kovo_data:/data`
-      return JSON.parse(docker('run', '--rm', '-v', volume, images.newer, 'node', '-e', script))
+      return JSON.parse(onVolume('node', '-e', script))
     }
 
     const first = await kovo('older', 'up')
     assert.equal(first.status, 'ok', JSON.stringify(first))
     const old = [OLD_FORM, 'before', '600']
     assert.deepEqual(databases(), { 'kovo.sqlite': old })
+
+    const server = `${project}-kovo-1`
+    const state = () => docker('inspect', '--format', '{{.State.Status}}', server).trim()
+
+    // Another process holds the data folder, so the new server ends again and again. Then the folder comes free.
+    const holder = `${project}-holder`
+    const hold = `const { DatabaseSync } = require('node:sqlite')
+      new DatabaseSync('/data/process-lock.sqlite').exec('BEGIN EXCLUSIVE')
+      console.log('held')
+      setInterval(() => {}, 1000)`
+    docker('stop', server)
+    const mount = [...strangerOwned, '-v', volume]
+    docker('run', '-d', '--name', holder, ...mount, images.newer, 'node', '-e', hold)
+    t.after(() => docker('rm', '-f', holder))
+    while (!docker('logs', holder).includes('held')) await new Promise(done => setTimeout(done, 50))
+    const held = await kovo('newer', 'upgrade', '--timeout', '4')
+    assert.match(held.data.message, /Kovo stopped the new server.*did not change Kovo's database/)
+    docker('rm', '-f', holder)
+    assert.equal(state(), 'exited', 'nobody is left that could change the database now')
+    assert.deepEqual(databases(), { 'kovo.sqlite': old })
+
+    // A change that takes longer than the wait, and one that is killed in the middle.
+    onVolume('touch', '/data/slow')
+    const startedAt = () => docker('inspect', '--format', '{{.State.StartedAt}}', server)
+    const slow = await kovo('newer', 'upgrade', '--timeout', '4')
+    assert.match(slow.data.message, /still at work on Kovo's database, and it is at step 1 of 1/)
+    assert.doesNotMatch(JSON.stringify(slow), /--back|version before/)
+    const begun = startedAt()
+    const waits = await kovo('newer', 'up', '--timeout', '1')
+    assert.match(waits.data.message, /still at work on Kovo's database/)
+    assert.deepEqual([state(), startedAt()], ['running', begun], 'the same start goes on')
+    docker('kill', server)
+    assert.deepEqual(databases()['kovo.sqlite'], old, 'a change that was cut off is none')
+    const anew = await kovo('newer', 'upgrade', '--timeout', '4')
+    assert.match(anew.data.message, /still at work on Kovo's database/)
+    onVolume('rm', '/data/slow')
 
     const update = await kovo('newer', 'upgrade', '--force')
     assert.deepEqual([update.status, update.data.kind], ['ok', 'upgraded'], JSON.stringify(update))

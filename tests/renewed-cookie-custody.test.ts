@@ -1045,6 +1045,8 @@ interface HopSpec {
   readonly status?: number
   /** The check page named the account right after this answer. */
   readonly verifiedAlive?: boolean
+  /** The check page said the session was over before this answer. */
+  readonly ended?: boolean
   readonly guestSession?: string
   readonly withheld?: boolean
   /** Names the vault or the jar holds beyond the ones on this hop. */
@@ -1082,7 +1084,7 @@ function broker() {
               status: spec.status ?? 200,
               sessionVerifiedAlive: spec.verifiedAlive === true,
               heldCookieNames: new Set([...vault.keys(), ...jarCookieNames, ...(spec.held ?? [])]),
-              standing: 'open',
+              standing: spec.ended === true ? 'ended' : 'open',
             }
     const wire = projectWireAuthCustody(custody, undefined, RUN, {
       outboundHeaders: { cookie: pairs.map(([n, v]) => `${n}=${v}`).join('; ') },
@@ -1524,7 +1526,7 @@ describe('session cookies minted by a refused read', () => {
     ...{ cookies: { sid }, status, setCookie: [`sid=${next}; Path=/`] },
   })
   it('stay unattested, and prove only through a read that carried nothing else', () => {
-    for (const status of [403, 404]) {
+    for (const status of [401, 403, 404]) {
       const { custody, hop, kind } = broker()
       const ledger = custody.renewed(RUN)
       hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1; Path=/'] })
@@ -1554,6 +1556,42 @@ describe('session cookies minted by a refused read', () => {
       assert.equal('refusalProofs' in later, false, 'a plain renewal carries no proof')
       assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound', 'the replaced cookie')
     }
+  })
+  it('a 401 is held apart only for a new value in the slot, on a safe read of a session nobody found over', () => {
+    const isOpen = (spec: Partial<HopSpec>) => {
+      const { custody, hop, kind } = broker()
+      hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1; Path=/'] })
+      hop({ ...refused('r1', 'p1', 401), ...spec })
+      assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound', JSON.stringify(spec))
+      return custody.renewed(RUN).unprovenOn(store) !== null
+    }
+    for (const open of [{}, { verifiedAlive: true }])
+      assert.equal(isOpen(open), true, JSON.stringify(open))
+    for (const over of [
+      { status: 407 },
+      { ended: true },
+      { method: 'POST', body: MINT },
+      { inRedirectChain: true },
+      { setCookie: ['sid=r1; Path=/'] },
+      { setCookie: ['sid=p1; Path=/admin'] },
+      { setCookie: ['sid=p1; Path=/', 'sid=; Max-Age=0'] },
+      { setCookie: [] },
+    ])
+      assert.equal(isOpen(over), false, JSON.stringify(over))
+  })
+  it('after a 401 the vault value renews nothing in any jar until a read proves the session', () => {
+    const { custody, hop, kind } = broker()
+    const ledger = custody.renewed(RUN)
+    hop(refused(ROOT, 'p1', 401))
+    for (const jarId of ['jar-a', 'jar-b']) {
+      hop({ jarId, cookies: { sid: ROOT }, setCookie: [`sid=${jarId}-1; Path=/`] })
+      assert.equal(kind({ jarId, cookies: { sid: `${jarId}-1` } }), 'unbound', jarId)
+    }
+    const asked = hop({ cookies: { sid: 'jar-a-1' }, setCookie: ['sid=p2; Path=/'] })
+    assert.equal(ledger.prove(store, asked.wire.wireCredentialAtoms, 'x-1'), true)
+    assert.equal(kind({ cookies: { sid: 'p2' } }), 'renewed_persona')
+    hop({ jarId: 'jar-c', cookies: { sid: ROOT }, setCookie: ['sid=c1; Path=/'] })
+    assert.equal(kind({ jarId: 'jar-c', cookies: { sid: 'c1' } }), 'renewed_persona')
   })
   it('never ride unasked: a hop that carried them attests nothing it was handed', () => {
     const { custody, hop, kind } = broker()
@@ -1827,7 +1865,11 @@ describe('the kernel reads a renewed session through one helper', () => {
       [404, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2', 'xsrf'), false],
       [404, 'POST', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
       [302, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
-      [401, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
+      [401, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2'), true],
+      [401, 'GET', 'hm-r2', [], false],
+      [401, 'GET', 'hm-r3', proof('hm-r3', 'hm-other'), false],
+      [401, 'POST', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
+      [407, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
       [200, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
     ] as const)
       assert.equal(

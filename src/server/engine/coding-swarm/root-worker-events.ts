@@ -6,8 +6,8 @@
  *     batch until `ackEvents()`, which the session calls once a served turn had it in context. A checkpoint in between
  *     therefore pushes it again, and a report settling during a model call belongs to the next batch.
  *   - park: `parkUntilEvent()` holds a Root with nothing to do at `$0` (no model call) until a worker settles, a finding
- *     is confirmed, a worker posts a board note, the host raises an alert, a worker falls silent, or the run stops. A lead
- *     wakes it only while no running worker has reached the wire: later ones wait on the board for a prover's `claim`.
+ *     is confirmed, a lead is posted while a prover slot is free and no fork of its auditor runs, the host raises an alert, a worker falls silent, or the
+ *     run stops (`root-wake-state.ts`).
  *   - silence: a running worker without a turn, wire hop, prove or board post for `MAX_PROVE_ROUND_TIMEOUT_MS` (the
  *     longest legal round) is reported once per silent episode; any progress starts a new one.
  *
@@ -16,9 +16,8 @@
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
-import { assertNever } from './seam-contracts.ts'
-import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
-import { isRootConversationId } from './types.ts'
+import { shouldWakeRoot, type RootWakeEvent, type RootWakeSlots } from './root-wake-state.ts'
+import type { SwarmBoard } from './swarm-board.ts'
 import type { SwarmWorkerStatus } from './worker-stop-cause.ts'
 
 /** Raw per-worker facts, host-counted at the worker's own runtime and board seams. */
@@ -49,6 +48,10 @@ export interface PendingWorkerEventBatch {
   readonly workers: readonly LiveWorkerCounters[]
   /** Leads opened or given back since the Root was last told. */
   readonly openLeads: readonly OpenBoardLead[]
+  /** Every lead a session holds the claim of. */
+  readonly heldLeads: readonly Required<
+    Pick<OpenBoardLead, 'seq' | 'claimedBy' | 'priorAttempts'>
+  >[]
   readonly quietWorkers: readonly { readonly workerId: string; readonly silentSec: number }[]
 }
 
@@ -58,8 +61,11 @@ export interface RootWorkerEventsPort {
   peekEvents(): PendingWorkerEventBatch | null
   /** A served turn had batch `batchId` in context. */
   ackEvents(batchId: string): void
-  /** Resolves on an event the Root has not read, an abort of `signal`, or at once when no worker runs. */
-  parkUntilEvent(signal: AbortSignal): Promise<void>
+  /**
+   * Resolves on an event the Root has not read, an abort of `signal`, or at once when no worker runs. `slots` is read at
+   * every wake: a lead only wakes the Root while it could start a prover on it.
+   */
+  parkUntilEvent(signal: AbortSignal, slots: () => RootWakeSlots): Promise<void>
   hasActiveChildren(): boolean
   /** A settled report no served turn has read. */
   hasUncollectedEvents(): boolean
@@ -80,36 +86,6 @@ interface WorkerProgress {
   readonly lastProgressMs: number
   /** The current silent episode was already put in a batch. */
   readonly reportedQuiet: boolean
-}
-
-/**
- * Whether a board event wakes a parked Root, given whether a running worker is already probing the wire. Everything else
- * reaches it as a board line before its next turn.
- */
-function wakesParkedRoot(e: SwarmBoardEvent, workerProbing: boolean): boolean {
-  if (isRootConversationId(e.workerId)) return false
-  switch (e.kind) {
-    case 'confirmed':
-      return true
-    case 'lifecycle':
-      return false
-    case 'note':
-      switch (e.audience) {
-        case 'board':
-        case 'all_workers':
-          return true
-        case 'lead':
-          return !workerProbing
-        case 'fact':
-        case 'attempt_group':
-        case 'worker':
-          return false
-        default:
-          return assertNever(e, 'SwarmNoteAudience')
-      }
-    default:
-      return assertNever(e, 'SwarmBoardEvent')
-  }
 }
 
 export class RootWorkerEvents implements RootWorkerEventsPort {
@@ -209,9 +185,17 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
       reports: this.takeReports(),
       workers: this.s.running(),
       openLeads: this.openLeadsDelta().openLeads,
+      heldLeads: this.heldLeads(),
       quietWorkers,
     }
     return this.outstanding
+  }
+
+  private heldLeads(): PendingWorkerEventBatch['heldLeads'] {
+    const rows = this.s.board.leads.rows()
+    return rows.flatMap(({ lead: { seq }, state, priorAttempts }) =>
+      state.kind === 'claimed' ? [{ seq, claimedBy: state.workerId, priorAttempts }] : [],
+    )
   }
 
   ackEvents(batchId: string): void {
@@ -226,10 +210,10 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
     return this.queue.length > 0 || this.outstanding !== null
   }
 
-  async parkUntilEvent(signal: AbortSignal): Promise<void> {
-    if (signal.aborted || !this.hasActiveChildren() || this.wakePending()) return
+  async parkUntilEvent(signal: AbortSignal, slots: () => RootWakeSlots): Promise<void> {
+    if (signal.aborted || !this.hasActiveChildren() || this.wakePending(slots())) return
     this.s.counter('root.parked')
-    while (!signal.aborted && this.hasActiveChildren() && !this.wakePending())
+    while (!signal.aborted && this.hasActiveChildren() && !this.wakePending(slots()))
       await this.next(signal, this.untilQuietMs())
   }
 
@@ -250,11 +234,18 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
     return this.s.board.reads.of(this.s.rootId)
   }
 
-  private wakePending(): boolean {
-    if (this.hasUncollectedEvents() || this.newlyQuiet().length > 0) return true
-    const probing = this.s.running().some(w => w.wireHops > 0 || w.proves > 0)
+  private wakePending(slots: RootWakeSlots): boolean {
+    return this.unreadWakeEvents().some(e => shouldWakeRoot(e, slots))
+  }
+
+  /** Everything that happened since the Root's latest served turn. */
+  private unreadWakeEvents(): readonly RootWakeEvent[] {
     const { events } = this.s.board.readDeltaSince(this.rootReadSeq())
-    return events.some(e => wakesParkedRoot(e, probing))
+    return [
+      ...(this.hasUncollectedEvents() ? [{ kind: 'worker_settled' } as const] : []),
+      ...this.newlyQuiet().map(() => ({ kind: 'worker_quiet' }) as const),
+      ...events.map(event => ({ kind: 'board', event }) as const),
+    ]
   }
 
   /** The workers whose silence reached the bound and is not reported yet. */

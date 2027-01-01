@@ -15,7 +15,7 @@
  * fact can never be flipped until the same conviction passes. A basis its premise does not offer (`not_offered`) admits
  * nothing, so that call is only corrected.
  *
- * The same arguments sent again in the next verdict turn, with no `bash` call in between, and rejected word for word as
+ * The same arguments sent again in the next verdict turn, with nothing read in between, and rejected word for word as
  * before are zero progress: the model neither read more nor changed anything, so the conversation ends `unfinished`.
  * Changed arguments that earn the same text are progress: a rejection names only the first fault, so a verdict with
  * several is often corrected in steps.
@@ -78,7 +78,7 @@ export interface VerdictSubmissions {
    * `unfinished` end the conversation, `rejected` is its tool result.
    */
   readonly submit: (turnToolCalls: number, rawArguments: string) => VerdictSubmission
-  /** One turn's tool calls are all answered; `explored`: a `bash` call was among them. */
+  /** One turn's tool calls are all answered; `explored`: a `bash` call, or a read of the omitted exchanges, was among them. */
   readonly turnEnded: (explored: boolean) => void
   /** What the conversation settles with when it ends without an accepted call. */
   readonly unfinished: () => AttorneyInvocation

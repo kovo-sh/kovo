@@ -15,7 +15,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
-import { bashReply, textReply } from './helpers/engine-chaos-harness.ts'
+import { bashReply, toolReply } from './helpers/engine-chaos-harness.ts'
 import {
   assertRefused,
   scanFamily,
@@ -189,7 +189,7 @@ await kovo.probe(id => outsider.fetch('/api/projects/' + id))`,
     bashReply('own-team', 'kovo-run', ATTACH_SEAMS.prove),
     attachProof('/api/tasks', 'json'),
     attachProof('/api/task-forms', 'form'),
-    textReply('report', 'done'),
+    toolReply('report', 'end_task', { summary: 'done' }),
   ],
   violation: 'A project belongs to one org, and nothing compares that org with the caller.',
   reviewRead: null,

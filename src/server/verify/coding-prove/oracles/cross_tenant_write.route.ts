@@ -86,11 +86,12 @@ const claimsOperation = (f: SealedRoundFacts): boolean =>
 
 /**
  * Universal `kovo-run --prove` candidate (auto): a state-changing probe (a `DELETE` settles in mode `delete`) in a round
- * with a foreign-tenant actor or an equal-rank same-tenant object owner, or one claiming a foreign-key write
- * ({@link namesForeignKey}). A round whose mints name a non-AuthZ claim alone is never one.
+ * with a foreign-tenant actor or an equal-rank same-tenant object owner, or one naming its `fkLeafPath`. A round whose
+ * mints name a non-AuthZ claim alone is never one. The `secondary_fk` label alone only picks a mode ({@link admitModes}):
+ * admitting a one-tenant round on it would hold the round by label (`labelHeldOraclesOf`) and drop its RBAC claim.
  */
 export const canSettle: RouteCanSettle = f =>
-  (claimsOperation(f) || namesForeignKey(f)) &&
+  (claimsOperation(f) || f.paramNames.has('fkLeafPath')) &&
   !hasExclusiveNonAuthzMint(f) &&
   singleProbe(f)?.read === false
 

@@ -17,6 +17,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 
@@ -55,7 +56,7 @@ function stopScript(runSignal: AbortSignal): StopScript {
   let atStopReport: { runAborted: boolean } | null = null
   const brief = (m: { content?: string | null }, area: string) =>
     m.content?.includes(`, area ${area}]`) === true
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     calls: () => 0,
     spendUsd: () => 0,
@@ -68,8 +69,8 @@ function stopScript(runSignal: AbortSignal): StopScript {
         let tools
         if (turn === 0)
           tools = [
-            call('spawn_worker', { area: 'svc/hung', brief: 'hangs' }, 0),
-            call('spawn_worker', { area: 'svc/ok', brief: 'works' }, 1),
+            call('spawn_worker', { duty: 'auditor', area: 'svc/hung', brief: 'hangs' }, 0),
+            call('spawn_worker', { duty: 'auditor', area: 'svc/ok', brief: 'works' }, 1),
           ]
         else if (turn === 1)
           tools = [
@@ -96,7 +97,7 @@ function stopScript(runSignal: AbortSignal): StopScript {
       siblingAbortedAtReply = signal.aborted
       return done()
     },
-  }
+  })
   return {
     llm,
     rootSaw: () => rootSaw,

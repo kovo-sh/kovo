@@ -44,6 +44,7 @@ import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -219,7 +220,7 @@ describe('minimal worker progress + sandbox resilience', () => {
       reply('prove', [bash('c3', 'kovo-run --prove bola --from r1')]),
       reply('done'),
     ]
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       calls: () => seen.length,
       spendUsd: () => 0,
@@ -227,10 +228,10 @@ describe('minimal worker progress + sandbox resilience', () => {
         seen.push(req.messages.map(m => ({ ...m })))
         return script[seen.length - 1] ?? reply('done')
       },
-    }
+    })
     const { rt, counters } = workerRuntime(llm)
     const r = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),
@@ -247,8 +248,8 @@ describe('minimal worker progress + sandbox resilience', () => {
       runway: { kind: 'bounded', budgetUsd: 5, deadlineMs: () => 1_000_000 },
     })
     assert.equal(r.stopReason, 'finished')
-    // Turn 4: the child's prose reply is warned once; turn 5's ends its session.
-    assert.equal(r.turns, 5)
+    // Turn 4 is the child's end_task: accepted on its first call.
+    assert.equal(r.turns, 4)
     // Append-only: every request extends the previous one byte-for-byte (no rewrite, no compaction).
     for (let i = 1; i < seen.length; i += 1) {
       const prev = JSON.stringify(seen[i - 1])
@@ -277,7 +278,7 @@ describe('minimal worker progress + sandbox resilience', () => {
 describe('worker sandbox that never starts', () => {
   test('a WorkerSandboxStartupError ends the lane on the first shell call instead of a per-command tool error', async () => {
     let calls = 0
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       calls: () => calls,
       spendUsd: () => 0,
@@ -285,12 +286,12 @@ describe('worker sandbox that never starts', () => {
         calls += 1
         return calls === 1 ? reply('shell', [bash('c1', 'ls /repos')]) : reply('done')
       },
-    }
+    })
     const refusal = new WorkerSandboxStartupError('ROOTLESS_DOCKER_MOUNT_IDENTITY', 'no mapping')
     const { rt, counters } = workerRuntime(llm, refusal)
     await assert.rejects(
       runMinimalCodingWorker({
-        role: { kind: 'subworker', brief: '' } as const,
+        role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),

@@ -10,7 +10,7 @@ import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { resolveOracleRoute } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import { mutatedInputLabel, type LeadInput, type SettleableLead } from './worker-prefix-fork.ts'
@@ -203,19 +203,20 @@ function refutationRuleOf(oracle: string | null, wire: CitedWire): RefutationRul
         "beside another persona's 2xx GET of the same path in that round",
       exchanges: accessRefutationOf(wire),
     }
-  const route = resolveOracleRoute(oracle)
-  if (route === null) return null
+  // A sealed label (`access_control`) names the routes sealed under it; one whose routes disagree takes no rule.
+  const [family, ...others] = proofFamiliesOf(oracle)
+  if (family === undefined || others.length > 0) return null
   const { cited } = wire
   const citedIf = (...kinds: readonly LeadWireAnswer['kind'][]) =>
     cited.some(r => kinds.includes(r.answer.kind)) ? cited : null
-  if (route.proofFamily === 'authz')
+  if (family === 'authz')
     return {
       takes:
         'an access-control lead takes a 401 / 403 to a persona this same request never served, or its 404 beside ' +
         "another persona's 2xx GET of the same path in that round",
       exchanges: accessRefutationOf(wire),
     }
-  if (route.proofFamily === 'input_execution')
+  if (family === 'input_execution')
     return {
       takes:
         'a lead on an input that executes takes a 2xx answer to a request that carried the input',

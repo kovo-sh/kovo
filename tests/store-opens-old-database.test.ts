@@ -14,8 +14,10 @@ import { browserChainReplaySpecSchema, type DeclarativeReplaySpec } from '../src
 import { Execution } from '../src/server/execution.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { findings as findingsTable } from '../src/server/storage/schema.ts'
+import { ALLOWED_LAZY_RUNTIME_COLUMNS } from '../src/server/storage/store-facade-schema.ts'
 import { STORE_SCHEMA_VERSION } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
+import { STORE_COLUMNS } from './fixtures/store-columns.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
@@ -108,6 +110,53 @@ const columnsOf = (db: Pick<DatabaseSync, 'prepare'>, table: string): string[] =
     .all(table)
     .map(row => String(row.name))
 
+/** `table.column` of all that a start made, and of what this Kovo adds on first use. SQLite's own tables and those of its search are left out. */
+function columnsIn(db: Pick<DatabaseSync, 'prepare'>): Set<string> {
+  const made = db
+    .prepare(
+      `SELECT t.name || '.' || c.name AS path FROM pragma_table_list AS t, pragma_table_info(t.name) AS c
+       WHERE t.schema = 'main' AND t.type = 'table' AND t.name NOT LIKE 'sqlite~_%' ESCAPE '~'`,
+    )
+    .all()
+    .map(row => String(row.path))
+  const lazy = Object.entries(ALLOWED_LAZY_RUNTIME_COLUMNS).flatMap(([table, columns]) =>
+    Object.keys(columns).map(column => `${table}.${column}`),
+  )
+  return new Set([...made, ...lazy])
+}
+
+function assertColumnsOfTheForm(db: Pick<DatabaseSync, 'prepare'>): void {
+  const pinned = new Set(
+    Object.entries(STORE_COLUMNS.tables).flatMap(([table, columns]) =>
+      columns.split(' ').map(column => `${table}.${column}`),
+    ),
+  )
+  const found = columnsIn(db)
+  const added = [...found].filter(path => !pinned.has(path))
+  const gone = [...pinned].filter(path => !found.has(path))
+  assert.deepEqual(
+    { form: STORE_SCHEMA_VERSION, added, gone },
+    { form: STORE_COLUMNS.form, added: [], gone: [] },
+    `Kovo's database no longer has the columns of form ${STORE_COLUMNS.form}.
+  added: ${added.join(', ') || 'none'}
+  gone: ${gone.join(', ') || 'none'}
+  form of this Kovo: ${STORE_SCHEMA_VERSION}
+A change of tables or columns needs a numbered step:
+  1. Raise STORE_SCHEMA_VERSION (src/server/storage/store-session.ts) above ${STORE_COLUMNS.form}, and make the change in a step with that
+     number in buildStoreMigrations (src/server/storage/store-facade-migrations.ts), not in a list that every start applies.
+     Declare the columns in src/server/storage/schema.ts.
+  2. Then write the columns and the number into tests/fixtures/store-columns.ts.
+Why: Kovo saves a copy of the database only when the number rises, and \`kovo upgrade --back\` puts that copy back. Without a new number
+there is no copy, and the Kovo from before refuses the database because of a column it does not know.`,
+  )
+}
+
+test('a new database has the columns that are pinned for its form', t => {
+  const storage = openPrimedStore(join(tempDir(t), 'data'), { autoRecover: false })
+  t.after(() => storage.close())
+  assertColumnsOfTheForm(storage.client)
+})
+
 test('a database of every earlier form opens with its rows, the newer columns and the confirmation guard', async t => {
   const root = tempDir(t)
   for (const { version: form } of Store.migrations) {
@@ -129,6 +178,7 @@ test('a database of every earlier form opens with its rows, the newer columns an
         for (const column of columns.split(' '))
           assert.ok(present.includes(column), `${table}.${column}`)
       }
+      assertColumnsOfTheForm(storage.client)
 
       assert.equal(storage.listWorkspace().projects[0]?.name, 'Old project')
       assert.deepEqual(storage.project('proj-1').sandboxWriteAllowlist, [])

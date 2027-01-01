@@ -1,11 +1,11 @@
 /**
- * One sub-worker mode (Rung 1, `<5s`, `$0`): a scripted LLM drives the real `codingSwarmEngine` (Root session,
+ * Two provers of a black-box run (Rung 1, `<5s`, `$0`): a scripted LLM drives the real `codingSwarmEngine` (Root session,
  * orchestrator, worker pool, board). One worker sweeps an area while another is spawned on the lead the first posted.
  *
- *   1. both open on byte-identical `messages[0..1]`; the area line, the lead and the brief ride `messages[2]` only;
+ *   1. both open on byte-identical `messages[0..1]`; the duty line, the lead and the brief ride `messages[2]` only;
  *   2. both are offered the same tools, and a worker's `kovo-run` proof round is admitted in the session that posted;
  *   3. there is no mode: `spawn_worker` offers none and refuses one;
- *   4. raw worker counts reach the Root (footer, wait result, narration notice), with no finder / prover split.
+ *   4. raw worker counts reach the Root (footer, wait result, narration notice), of which `active_provers` counts those that settle leads.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -24,7 +24,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
@@ -34,6 +34,9 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+
+const PROVER_LINE = workerDutyLine('prover', 'black_box')
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -68,7 +71,7 @@ async function runEngine(script: Script) {
   const proofScripts: string[] = []
   let rootText = ''
   let served = 0
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => served,
@@ -80,7 +83,7 @@ async function runEngine(script: Script) {
       if (id === ROOT) rootText = req.messages.map(m => m.content ?? '').join('\n')
       return script(id, turn, req)
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     runId: 'run-c3-m5',
@@ -166,10 +169,14 @@ describe('area workers through the real engine', () => {
       }
       switch (turn) {
         case 0:
-          return reply('', [['spawn_worker', { area: 'src/api', brief: 'sweep the handlers' }]])
+          return reply('', [
+            ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'sweep the handlers' }],
+          ])
         case 1:
           await posted.opened
-          return reply('', [['spawn_worker', { area: 'src/api', brief: 'settle it', lead: 2 }]])
+          return reply('', [
+            ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'settle it', lead: 2 }],
+          ])
         case 2:
           await bothOpen.opened
           finish.open()
@@ -186,16 +193,15 @@ describe('area workers through the real engine', () => {
       forkWorkerPrefix(guard, 'spawns', turn, id, req.messages)
     assert.equal(guard.telemetry().guardedTurns, 2)
     assert.equal(guard.telemetry().kvPrefixMutations, 0)
-    assert.ok(plain.messages[2]!.content?.includes(`${AREA_WORKER_LINE}\nsweep`))
-    assert.ok(onLead.messages[2]!.content?.includes(`${AREA_WORKER_LINE}\n[lead] #2 lead`))
+    assert.ok(plain.messages[2]!.content?.includes(`${PROVER_LINE}\nsweep`))
+    assert.ok(onLead.messages[2]!.content?.includes(`${PROVER_LINE}\n[lead] #2 lead`))
     for (const { messages } of [plain, onLead])
-      for (const m of messages.slice(0, 2))
-        assert.doesNotMatch(m.content ?? '', /^\[area worker\]/m)
+      for (const m of messages.slice(0, 2)) assert.doesNotMatch(m.content ?? '', /^\[prover\]/m)
 
     assert.deepEqual(plain.tools, onLead.tools)
     assert.deepEqual(
       plain.tools?.map(t => t.function.name),
-      ['bash'],
+      ['bash', 'end_task'],
     )
     assert.equal(proofScripts.length, 2, 'the poster proves in its own session, like the follower')
 
@@ -204,7 +210,7 @@ describe('area workers through the real engine', () => {
     assert.match(rootText, /spawned w1 area='src\/api'; active_children=1 /)
     assert.match(rootText, /\[host progress\][^\n]* active_children=1 /)
     assert.match(rootText, /\[host progress\][^\n]* active_children=2 [^\n]*idle_worker_slots=1 /)
-    assert.doesNotMatch(rootText, /finder|prover|"mode"/)
+    assert.doesNotMatch(rootText, /finder|"mode"/)
   })
 })
 
@@ -214,15 +220,22 @@ describe('spawn arguments and framing', () => {
     kind: 'model_authored',
   }).event
   const parse = (args: Readonly<Record<string, unknown>>) =>
-    parseSpawnFocus(args, board, () => null)
+    parseSpawnFocus({ duty: 'prover', ...args }, board, () => null, 'black_box')
 
   it('spawns with or without a lead, and refuses any mode', () => {
     for (const args of [{}, { mode: null }, { lead: null }, { lead: 0 }])
-      assert.deepEqual(parse(args), { attempt: null, lead: null, packet: null })
+      assert.deepEqual(parse(args), {
+        duty: 'prover',
+        source: 'black_box',
+        attempt: null,
+        forkFrom: null,
+        lead: null,
+        packet: null,
+      })
     const focus = parse({ lead })
     assert.equal(typeof focus === 'string' ? focus : focus.lead?.seq, lead)
     for (const mode of ['prover', 'finder', 'verify'])
-      assert.match(String(parse({ mode, lead })), /there is no mode: every spawned worker explores/)
+      assert.match(String(parse({ mode, lead })), /there is no mode argument$/)
   })
 
   it('offers no mode and frames every spawn by the same line', () => {
@@ -231,15 +244,15 @@ describe('spawn arguments and framing', () => {
       required: readonly string[]
     }
     assert.equal('mode' in properties, false)
-    assert.deepEqual(required, ['area', 'brief'])
+    assert.deepEqual(required, ['area', 'brief', 'duty'])
     const briefOf = (args: Readonly<Record<string, unknown>>): string => {
       const focus = parse(args)
       return typeof focus === 'string' ? assert.fail(focus) : focusedWorkerBrief(focus, null, 'B')
     }
     assert.match(
       briefOf({}),
-      /^\[area worker\] .*kovo-board route.*kovo-board lead <area> --at <file:line>.*kovo-run.*kovo\.probe.*\nB$/,
+      /^\[prover\] .*kovo-board lead <area> --route 'METHOD \/path'.*kovo-run.*kovo\.probe.*\nB$/,
     )
-    assert.match(briefOf({ lead }), /^\[area worker\] .*\n\[lead\] #\d+ lead .*\nB$/)
+    assert.match(briefOf({ lead }), /^\[prover\] .*\n\[lead\] #\d+ lead .*\nB$/)
   })
 })

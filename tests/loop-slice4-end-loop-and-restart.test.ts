@@ -47,6 +47,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { hostShell } from './helpers/host-relay-shell.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const SECRET = 'planted-session-token-9b77aa10'
 const WINDOW = 200_000
@@ -65,7 +66,11 @@ const reply = (text: string, ...calls: readonly Call[]): SwarmLlmResponse => ({
   model: 'mock-model',
 })
 const shell = (id: string, command: string): Call => [id, 'bash', { command }]
-const spawn = (id: string, area: string): Call => [id, 'spawn_worker', { area, brief: 'read it' }]
+const spawn = (id: string, area: string): Call => [
+  id,
+  'spawn_worker',
+  { duty: 'prover', area, brief: 'read it' },
+]
 const finish = (id: string): Call => [
   id,
   'finish_scan',
@@ -142,7 +147,7 @@ async function runLoop(t: TestContext, o: RunOptions) {
   )
   const played = new Map<string, number>()
   const seen: Record<string, SwarmLlmRequest['messages'][]> = {}
-  const llm = {
+  const llm = endsByTask({
     ...{ model: 'mock-model', contextWindow: WINDOW, calls: () => 0, spendUsd: () => 0 },
     complete: async (request: SwarmLlmRequest) => {
       // A fresh conversation is `<agent>.r<n>`.
@@ -160,7 +165,7 @@ async function runLoop(t: TestContext, o: RunOptions) {
         })
       return turn({ cut })
     },
-  }
+  })
   const { recordCounter } = bridge.runtime.telemetry
   const telemetry = {
     ...bridge.runtime.telemetry,
@@ -455,7 +460,6 @@ const RESTARTS: RunOptions['script'] = {
   w1: [
     () => ({ ...reply('nearly full', shell('look', 'true')), usage: FULL }),
     () => reply('nothing here'),
-    () => reply('nothing here'),
   ],
 }
 
@@ -520,7 +524,7 @@ test('every agent is sent byte-identical messages across restarts with recording
     const { seen, scratch } = await runLoop(t, {
       ...{ script: RESTARTS, loopOf: recorded => loop ?? recorded },
     })
-    assert.deepEqual([seen.coordinator?.length, seen.w1?.length], [10, 3])
+    assert.deepEqual([seen.coordinator?.length, seen.w1?.length], [10, 2])
     const text = JSON.stringify(seen).replaceAll(scratch, 'scratch')
     return text.replaceAll(/127\.0\.0\.1:\d+/g, 'target') // each run has its own port
   }

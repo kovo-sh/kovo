@@ -9,7 +9,7 @@
  *     `[A-Za-z0-9_]{1,40}` id (the foreign `|fc_*` item suffix is stripped, longer / non-portable ids become a
  *     deterministic digest), applied identically to the call and its tool result, and counted under
  *     `TOOL_CALL_ID_FAILOVER_SANITIZED_COUNTER`. The rewrite is a pure function of the raw id, so it is prefix-stable.
- * Origins are scoped per conversation (session key) and immutable once recorded (first write wins): providers may
+ * Origins are scoped per conversation (session key; a forked one also reads its parent's) and immutable once recorded (first write wins): providers may
  * reuse call ids across conversations or hops, and a replayed turn's wire rendering must never change once sent.
  * A call id the driver never served (no recorded origin) replays exactly as before: aligned to the target wire.
  */
@@ -48,8 +48,11 @@ export interface ServedCallOrigins {
     actions: ReadonlyArray<{ readonly callId?: unknown }>,
     origin: TurnWireOrigin,
   ): void
-  /** The conversation's origin lookup `toV9PiMessages` replays with. */
-  of(sessionKey: string): (callId: string) => TurnWireOrigin | undefined
+  /** The conversation's origin lookup `toV9PiMessages` replays with; a call it never served is looked up in its parent's. */
+  of(
+    sessionKey: string,
+    parentSessionKey: string | null,
+  ): (callId: string) => TurnWireOrigin | undefined
 }
 
 export function createServedCallOrigins(): ServedCallOrigins {
@@ -62,7 +65,9 @@ export function createServedCallOrigins(): ServedCallOrigins {
         byCall.set(key(sessionKey, callId), origin)
       }
     },
-    of: sessionKey => callId => byCall.get(key(sessionKey, callId)),
+    of: (sessionKey, parentSessionKey) => callId =>
+      byCall.get(key(sessionKey, callId)) ??
+      (parentSessionKey === null ? undefined : byCall.get(key(parentSessionKey, callId))),
   }
 }
 

@@ -22,6 +22,7 @@ import {
   judgedSpanClaimMessagesOf,
   liveSpanClaimCheckOf,
 } from '../src/server/orchestration/run-session-span-claims.ts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import type { AttorneyBrief } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
   decodeSpanClaimReport,
@@ -258,6 +259,7 @@ describe('3. the offered bases follow the premise', () => {
   const conversation = () => {
     const brief: AttorneyBrief = {
       ...{ leadId: 'lead', system: '', caseFile: '', priorBodies: [] },
+      ...NOTHING_OMITTED,
       verdictTool: { name: 'submit_verdict', description: '', parameters: {} },
       ...offerOf(LABELS, READ),
     }

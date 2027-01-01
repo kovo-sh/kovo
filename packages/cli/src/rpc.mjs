@@ -268,7 +268,7 @@ export async function mintPairingLink(ctx, conn, runId) {
   const cookie = ownerCookie(ctx, conn)
   const request = ctx.request ?? httpRequest
   const body = JSON.stringify(runId === null ? { for: 'device' } : { for: 'run', runId })
-  const res = await request(`${conn.url}/_kovo/auth/pairing-link`, {
+  const options = {
     method: 'POST',
     headers: {
       ...hostHeaders(conn),
@@ -280,7 +280,14 @@ export async function mintPairingLink(ctx, conn, runId) {
     },
     body,
     timeoutMs: 10_000,
-  })
+  }
+  let res
+  try {
+    res = await request(`${conn.url}/_kovo/auth/pairing-link`, options)
+  } catch (error) {
+    if (error instanceof CliError) throw error
+    throw await unreachableError(ctx, conn, error)
+  }
   if (res.status !== 200) {
     throw new CliError(`Kovo refused to mint a pairing link (HTTP ${res.status}).`, { hint: authHint(res.status) })
   }

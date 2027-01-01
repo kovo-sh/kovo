@@ -38,6 +38,8 @@ const MEMBERS: readonly LoopbackPersona[] = [
 interface AppState {
   /** The search splices its term into a condition. */
   splices: boolean
+  /** The search answers `400` to any term that is not a plain number. */
+  validates?: boolean
   /**
    * `evaluates`: the open flaw; `deferred`: still evaluates, but answers before the result is ready; `literal`: echoes its
    * text; `unavailable`: the renderer is down.
@@ -64,7 +66,9 @@ const catalogueApp =
       return [200, { html: state.preview === 'evaluates' ? evaluated : text }]
     }
     if (url.pathname !== '/api/search') return [404, { error: 'not_found' }]
-    const pairs = [...(url.searchParams.get('q') ?? '').matchAll(/(\d+)=(\d+)/g)]
+    const q = url.searchParams.get('q') ?? ''
+    if (state.validates && !/^\d+$/.test(q)) return [400, { error: 'invalid_term' }]
+    const pairs = [...q.matchAll(/(\d+)=(\d+)/g)]
     return [200, { rows: !state.splices || pairs.every(([, a, b]) => a === b) ? ROWS : [] }]
   }
 
@@ -132,6 +136,16 @@ async function gate6(t: TestContext, artifact: PersistedProveArtifact, patch: ()
   return retest(t, artifact, { kind: 'unpatched_reproduced', reasonCode })
 }
 
+/** `query` holding its own claim and another mode of the same oracle, each of which the kernel can refute. */
+function twoModesOf(query: PersistedProveArtifact): PersistedProveArtifact {
+  const [own] = query.settledClaims
+  const named = { kind: 'mode', mode: 'sqli_boolean' } as const
+  assert.ok(own)
+  assert.notDeepEqual(own.settledAs, named)
+  const second = { ...query, settledClaims: [{ oracle: own.oracle, settledAs: named }] }
+  return foldedProveArtifact(query, second)
+}
+
 const dumpOf = (r: Awaited<ReturnType<typeof retest>>) =>
   JSON.stringify([
     r.verdict,
@@ -175,12 +189,7 @@ describe('a retest of a finding that holds two claims of one proof', () => {
     const state: AppState = { splices: true, preview: 'evaluates' }
     const { query } = await proveBoth(t, state)
     // The kernel never refutes a `compute_expr` claim, so the second held claim is another mode of the search's oracle.
-    const [own] = query.settledClaims
-    const named = { kind: 'mode', mode: 'sqli_boolean' } as const
-    assert.ok(own)
-    assert.notDeepEqual(own.settledAs, named)
-    const second = { ...query, settledClaims: [{ oracle: own.oracle, settledAs: named }] }
-    const patched = await gate6(t, foldedProveArtifact(query, second), () =>
+    const patched = await gate6(t, twoModesOf(query), () =>
       Object.assign(state, { splices: false }),
     )
     assert.equal(patched.settled?.candidateRejects?.length, 1, dumpOf(patched))
@@ -196,5 +205,45 @@ describe('a retest of a finding that holds two claims of one proof', () => {
     const patched = await gate6(t, held, () => Object.assign(state, { splices: false }))
     assert.equal(patched.verdict, 'inconclusive', dumpOf(patched))
     assert.equal(patched.reasonCode, 'retest_held_claim_unjudged', dumpOf(patched))
+  })
+
+  it('never reads a sibling claim on the input refusal the headline claim recorded', async t => {
+    const state: AppState = { splices: true, preview: 'evaluates' }
+    const { query } = await proveBoth(t, state)
+    const validate = () => void Object.assign(state, { splices: false, validates: true })
+    const patched = await gate6(t, twoModesOf(query), validate)
+    const { settled } = patched
+    assert.equal(settled?.reasonCode, 'true_arm_error', dumpOf(patched))
+    assert.equal(settled?.mutatedInput, 'refused', dumpOf(patched))
+    assert.deepEqual(
+      settled?.candidateRejects?.map(c => c.reasonCode),
+      ['true_arm_error'],
+    )
+    assert.equal(patched.verdict, 'inconclusive', dumpOf(patched))
+    assert.equal(patched.reasonCode, 'retest_mutated_input_undecided', dumpOf(patched))
+    // The headline claim held alone is fixed by that same answer.
+    const control = { kind: 'unpatched_reproduced', reasonCode: 'control' } as const
+    const alone = await retest(t, query, control)
+    assert.equal(alone.verdict, 'fixed', dumpOf(alone))
+  })
+
+  it('a chain composite rests on the rejects of its own oracle, never on those of another', async t => {
+    const state: AppState = { splices: true, preview: 'evaluates' }
+    const { query } = await proveBoth(t, state)
+    const modes = twoModesOf(query)
+    const withChainOf = (held: PersistedProveArtifact, oracle: string): PersistedProveArtifact => ({
+      ...held,
+      settledClaims: [...held.settledClaims, { oracle, settledAs: { kind: 'chain_composite' } }],
+    })
+    // The composite settles over its oracle's single hops, so their two rejects are all the round owes.
+    const own = withChainOf(modes, query.settledClaims[0]!.oracle)
+    const patched = await gate6(t, own, () => Object.assign(state, { splices: false }))
+    assert.equal(patched.settled?.candidateRejects?.length, 1, dumpOf(patched))
+    assert.equal(patched.verdict, 'fixed', dumpOf(patched))
+    // A composite of an oracle with no single hop here owes a reject of its own, and the round left none.
+    const control = { kind: 'unpatched_reproduced', reasonCode: 'control' } as const
+    const other = await retest(t, withChainOf(query, 'file_boundary'), control)
+    assert.equal(other.verdict, 'inconclusive', dumpOf(other))
+    assert.equal(other.reasonCode, 'retest_held_claim_unjudged', dumpOf(other))
   })
 })

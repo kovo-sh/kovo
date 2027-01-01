@@ -115,7 +115,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
     board,
     workerId: 'w1',
     area: 'app',
-    role: { kind: 'subworker', brief: 'read handlers' },
+    role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },
     plane: hostOnlyPlaneOf(tmpdir()),
     ledger: { sourceRoutes },
   })

@@ -15,11 +15,6 @@ import { createActionContext } from '../src/server/app/action-context.ts'
 import { personasRpc } from '../src/server/app/rpc/personas.ts'
 import { projectsRpc } from '../src/server/app/rpc/projects.ts'
 import { buildBoundedRunProjection } from '../src/server/app/rpc/run-projection.ts'
-import {
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
-  rankScopeAssets,
-} from '../src/server/discovery/surface/subdomain-discovery.ts'
 import { runPrimaryOriginOf } from '../src/server/orchestration/run-egress-seal.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -34,7 +29,6 @@ const { registerLabProject } = await load('lab-register.mjs')
 const wire = await load('wire.mjs')
 
 const DEPS = {
-  ...{ rankScopeAssets, autoAdmitAnchorForOrigin, matchesAutoAdmitAnchor },
   ...{ tables, and, desc, eq, inArray, lt, sql },
 }
 const SARIF = JSON.stringify({ version: '2.1.0', runs: [{ results: [] }] })

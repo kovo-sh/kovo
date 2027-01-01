@@ -90,7 +90,7 @@ async function promptsOf(
       const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
       const facts = seamHostFactsOf(seam, target)
       during()
-      for (const kind of ['root', 'child_verify'] as const)
+      for (const kind of ['root', 'child_prover'] as const)
         prompts.push(
           buildWorkerSystemPrompt(
             {

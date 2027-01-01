@@ -5,6 +5,7 @@
  * loopback `/v1/responses` server. Its container is a real host `bash` whose mounts are played by path substitution
  * (`helpers/host-bash-session.ts`).
  */
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -166,6 +167,7 @@ async function reviewCommands(t: TestContext, f: Fixture, commands: readonly str
         system: 'Review the source.',
         caseFile: 'One case.',
         priorBodies: [],
+        ...NOTHING_OMITTED,
         verdictTool: {
           name: 'submit_verdict',
           description: 'Submit.',
@@ -175,6 +177,7 @@ async function reviewCommands(t: TestContext, f: Fixture, commands: readonly str
       {
         submit: () => ({ kind: 'accepted', end: 'verdict' }),
         turnEnded: () => undefined,
+        exchangeRead: () => undefined,
         unfinished: () => 'unfinished',
       },
       signal,

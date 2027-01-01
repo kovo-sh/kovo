@@ -41,6 +41,7 @@ import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -94,7 +95,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
   })
   const ctl = new AbortController()
   let opening = ''
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => 0,
@@ -110,7 +111,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
         model: 'mock',
       }
     },
-  }
+  })
   const rt = {
     ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
@@ -177,6 +178,7 @@ const ZERO: RootFooterFacts = {
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,
+  activeAuditors: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 3,
@@ -199,7 +201,7 @@ const ZERO: RootFooterFacts = {
 }
 
 describe('footer segments', () => {
-  test('raw counts render at zero; an unchanged delta is the runway and the coverage file pointer', () => {
+  test('raw counts render at zero; an unchanged delta is the runway, the worker counts and the coverage file pointer', () => {
     const footer = renderRootFooter(ZERO)
     for (const seg of [
       'proves_run=0 (authz=0 non_authz=0)',
@@ -215,7 +217,7 @@ describe('footer segments', () => {
     const { state } = renderRootFooterDelta(rootFooterSegments(ZERO), FRESH_ROOT_FOOTER)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(ZERO), state).text,
-      'left=$10.00 (100%) / 300s route_coverage=/kovo-shared/route-coverage.json',
+      'left=$10.00 (100%) / 300s active_children=0 idle_worker_slots=3 route_coverage=/kovo-shared/route-coverage.json',
     )
   })
 
@@ -288,18 +290,17 @@ describe('Root and worker doctrine', () => {
   }
 
   test('both session heads carry the scoring objective as its own exact line', () => {
-    for (const kind of ['root', 'child_verify'] as const)
+    for (const kind of ['root', 'child_prover'] as const)
       assert.ok(buildWorkerSystemPrompt(rt, TARGET, kind).split('\n').includes(OBJECTIVE), kind)
   })
 
   test('the Root opening carries no stay-solo cue', () => {
     assert.equal(
       SESSION_OPENING_TAIL.root,
-      'If the target has multiple disjoint areas and idle_worker_slots > 0, fan out with parallel spawn_worker calls in one ' +
-        'turn across every distinct top-level module or route family, up to idle_worker_slots and the remaining budget ' +
-        '(one disjoint area each: one cohesive module or directory, or one controller family, from the source tree and the OP ' +
-        'rows of kovo-board open). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
-        'Each worker proves its own leads and pulls its next row itself.',
+      'If the target has multiple disjoint areas, fan out with parallel spawn_worker calls in one turn across every distinct ' +
+        'top-level module or route family, within the remaining budget (one disjoint area each: one cohesive module or ' +
+        'directory, or one controller family). Do not bundle unrelated modules into one worker while slots and most of the ' +
+        'budget are idle. Then start provers on the leads as they arrive.',
     )
   })
 })

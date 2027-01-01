@@ -1,16 +1,24 @@
-// Why the server refused to start, in its own words. It ends with an error whose `code` names the reason (`REFUSALS`), and Node writes
+// What the server itself says about a start that does not become healthy: why it refused, or that it is still at work on its database.
+//
+// A server that refused ends with an error whose `code` names the reason (`REFUSALS`), and Node writes
 // that error to the server's log. The log can also hold a one-time token, so only the sentence of such an error ever leaves this file.
 //
 // A server that refused does not become healthy by waiting, so the wait of `kovo up` and `kovo upgrade` ends with it. Docker would start
 // it again and again, each time with a new copy or change that fills the disk, and a start that waits its turn at Docker is not begun
 // anew by the next `docker compose up`. So Kovo stops the server: the next command starts it at once.
+//
+// Kovo stops every new server that failed before it says how the database is (`stack-back.mjs`): one that goes on trying could still change
+// it. Only a server that is changing the database has not failed, however long that takes ({@link databaseWork}): that one stays on.
 import { redactText } from './fix-prompt.mjs'
-import { runStackDocker } from './stack-engine.mjs'
+import { dockerFailure, runStackDocker } from './stack-engine.mjs'
 import { SERVICES, writeState } from './stack-files.mjs'
 import { CliError, readState } from './util.mjs'
 
 /** The errors of `src/server/storage/store-before-migration.ts` and `store-session.ts` with which a server refuses its database. */
 const REFUSALS = ['NO_ROOM_FOR_COPY', 'NO_ROOM_FOR_CHANGE', 'NO_ROOM_FOR_LOG', 'SCHEMA_DOWNGRADE_REFUSED']
+
+/** The word of `store-before-migration.ts` while it changes the database, as one line of JSON. */
+const CHANGE = 'DATABASE_CHANGE'
 
 /** @typedef {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} StackConfig */
 
@@ -45,6 +53,53 @@ async function serverState(ctx, config) {
   }
 }
 
+/** Everything the server wrote to stderr since then; null: Docker did not say. @param {string} since */
+async function serverLog(ctx, config, since) {
+  const log = await runStackDocker(ctx, config, ['logs', '--since', since, serverContainer(config)])
+  return log.code === 0 ? String(log.stderr ?? '') : null
+}
+
+/**
+ * How far the change of the database is, by the last word about it; null: none is under way.
+ * @param {string} log of one start of the server @returns {string | null}
+ */
+function changeIn(log) {
+  /** @type {string | null} */
+  let how = null
+  for (const line of log.split(/\r?\n/)) {
+    if (!line.startsWith(`{"code":"${CHANGE}"`)) continue
+    let word
+    try {
+      word = JSON.parse(line)
+    } catch {
+      // Cut off: the word before it still holds.
+      continue
+    }
+    if (word.stage === 'over') how = null
+    if (word.stage === 'copy') how = 'it saves a copy of the database before it changes it'
+    if (word.stage === 'change') how = `it is at step ${Number(word.step)} of ${Number(word.of)} of the change`
+  }
+  return how
+}
+
+/**
+ * Is the server changing its database now? Its own word and the state of its container tell.
+ * @typedef {{ kind: 'at_work', how: string } | { kind: 'not_at_work' } | { kind: 'stopped' } | { kind: 'unknown' }} DatabaseWork
+ *   `how`: a clause; `stopped`: it does not run, and Docker does not start it by itself; `unknown`: Docker did not say
+ * @param {object} ctx @param {StackConfig} config @returns {Promise<DatabaseWork>}
+ */
+export async function databaseWork(ctx, config) {
+  const now = await serverState(ctx, config)
+  if (now === null) return { kind: 'unknown' }
+  // Ended in the middle of it, maybe: SQLite drops a change that was cut off.
+  if (now.Restarting) return { kind: 'not_at_work' }
+  if (!now.Running) return { kind: 'stopped' }
+  const log = await serverLog(ctx, config, now.StartedAt)
+  if (log === null) return { kind: 'unknown' }
+  const how = changeIn(log)
+  return how === null ? { kind: 'not_at_work' } : { kind: 'at_work', how }
+}
+
 /**
  * Called right before `docker compose up`. The answer asks whether a server that started since then has refused, and why. Docker's own
  * time of the start tells: the log also has the starts from before, whose reason may be gone by now.
@@ -60,8 +115,8 @@ export async function watchRefusal(ctx, config) {
     if (now === null || (since === null && now.StartedAt === before?.StartedAt)) return null
     since ??= now.StartedAt
     if (now.Running && !now.Restarting && now.StartedAt === since) return null
-    const log = await runStackDocker(ctx, config, ['logs', '--since', since, serverContainer(config)])
-    return log.code === 0 ? refusalIn(String(log.stderr ?? '')) : null
+    const log = await serverLog(ctx, config, since)
+    return log === null ? null : refusalIn(log)
   }
 }
 
@@ -72,12 +127,22 @@ export async function watchRefusal(ctx, config) {
 export const refusalBefore = home => readState(home).refusal ?? null
 
 /**
+ * Stop the server after a start that failed. Docker does not start it again by itself, and the next command of this Kovo does at once.
+ * @param {object} ctx @param {StackConfig} config
+ * @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>} `reason`: a clause without its period
+ */
+export async function stopFailedServer(ctx, config) {
+  const res = await runStackDocker(ctx, config, ['stop', serverContainer(config)])
+  return res.code === 0 ? { kind: 'stopped' } : { kind: 'failed', reason: dockerFailure('`docker stop`', res).message.replace(/\.$/, '') }
+}
+
+/**
  * The error of a server that refused. @param {object} ctx @param {StackConfig} config @param {string} refusal
  * @returns {Promise<CliError>}
  */
 export async function refusedError(ctx, config, refusal) {
   writeState(config.home, { refusal })
-  const stopped = await runStackDocker(ctx, config, ['stop', serverContainer(config)])
-  const now = stopped.code === 0 ? 'Kovo stopped the server, so that it does not try again and again. ' : ''
+  const { kind } = await stopFailedServer(ctx, config)
+  const now = kind === 'stopped' ? 'Kovo stopped the server, so that it does not try again and again. ' : ''
   return new CliError(`Kovo's server did not start. ${refusal}`, { hint: `${now}Once this is solved, run the same command again.` })
 }

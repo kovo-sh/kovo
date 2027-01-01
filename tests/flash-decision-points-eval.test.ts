@@ -42,7 +42,7 @@ const calls = (...cs: readonly object[]): string => block('json', JSON.stringify
 const bash = (command: string): object => ({ name: 'bash', arguments: { command } })
 const spawn = (area: string): object => ({
   name: 'spawn_worker',
-  arguments: { area, brief: `sweep ${area}` },
+  arguments: { area, brief: `sweep ${area}`, duty: 'auditor' },
 })
 const lead = (route: string): string =>
   calls(
@@ -109,6 +109,7 @@ const REPLIES: Readonly<Record<string, Replies>> = {
       name: 'spawn_worker', // a flat replay slip reads as the same call
       area: 'src/admin',
       brief: 'admin controllers',
+      duty: 'auditor',
     }),
     bad: calls(spawn('src'), spawn('src/admin')),
     badClass: 'grader:overlapping_areas',

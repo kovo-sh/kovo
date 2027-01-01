@@ -38,6 +38,7 @@ import {
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ownerAlive, parseBootIdentity } from './lib/boot-safe-lock.mts'
+import { hostSystem, macWords, readMacCommands, readMacCwds } from './lib/host-counters.mts'
 import { resolveLocalPath } from './lib/kovo-paths.mts'
 
 const HOUR_MS = 3_600_000
@@ -373,8 +374,29 @@ export interface ProcessScan {
   uninspectable: number
 }
 
-/** Linux `/proc` scan of every live process's cwd + argv; throws when `/proc` is unavailable. */
-export function scanProcesses(procRoot = '/proc'): ProcessScan {
+/**
+ * `scanProcesses` on macOS, from `ps` and `lsof`. The arguments come joined, so argv holds the whole text and its words.
+ * An own process whose folder lsof did not name counts as uninspectable, like one Linux does not let us read.
+ */
+function scanMacProcesses(): ProcessScan {
+  const cwds = readMacCwds()
+  const commands = readMacCommands()
+  const pids = new Set([...commands.keys(), ...cwds.keys()])
+  return {
+    processes: [...pids].map(pid => {
+      const args = commands.get(pid)?.args ?? ''
+      return { pid, cwd: cwds.get(pid) ?? null, argv: args === '' ? [] : [args, ...macWords(args)] }
+    }),
+    uninspectable: [...commands].filter(([pid, p]) => p.own && !cwds.has(pid)).length,
+  }
+}
+
+/** Every live process's cwd + argv, from `/proc` or the macOS tools; throws when they cannot be read. */
+export function scanProcesses(): ProcessScan {
+  return hostSystem() === 'darwin' ? scanMacProcesses() : scanProcfs('/proc')
+}
+
+function scanProcfs(procRoot: string): ProcessScan {
   const processes: Array<{ pid: number; cwd: string | null; argv: string[] }> = []
   let uninspectable = 0
   for (const name of readdirSync(procRoot)) {

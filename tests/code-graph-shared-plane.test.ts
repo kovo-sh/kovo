@@ -36,7 +36,7 @@ import {
   renderSharedPlaneReadme,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import {
-  type CodingSwarmToolHandlers,
+  type CodingSwarmSessionHandlers,
   CODING_SWARM_TOOLS,
   dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
@@ -213,7 +213,7 @@ describe('code graph on the run-shared plane', () => {
     const graphCalls: Array<{ argv: string[]; stdin: string | undefined }> = []
     const shells: Array<{ command: string; hostBuiltins: string }> = []
     const counters: string[] = []
-    const h: CodingSwarmToolHandlers = {
+    const h: CodingSwarmSessionHandlers = {
       kovoRun: () => assert.fail('no kovo-run'),
       kovoBoard: () => assert.fail('no kovo-board'),
       kovoGraph: (argv, stdin) => {
@@ -224,6 +224,7 @@ describe('code graph on the run-shared plane', () => {
         shells.push({ command, hostBuiltins })
         return { exitCode: 0, text: '' }
       },
+      endTask: summary => ({ exitCode: 0, text: summary }),
       counter: name => void counters.push(name),
     }
     const call = (command: string) =>

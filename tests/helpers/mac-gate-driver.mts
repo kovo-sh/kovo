@@ -62,9 +62,11 @@ const result = await runShardedRemoteGate(
       total: files.length,
       buildConsumers: [],
     }),
-    // A plan the rig wrote is for all of its shards.
+    // A plan the rig wrote is for all of its shards, and they share the queue with the machine.
     shardsBeside: (req, capacities, selection, held) =>
-      o.ownPlan ? deps.shardsBeside(req, capacities, selection, held) : capacities.length,
+      o.ownPlan
+        ? deps.shardsBeside(req, capacities, selection, held)
+        : { shards: capacities.length, leaveUntilMs: null },
     planShards: async (req, capacities, selection, held) => {
       if (o.ownPlan) {
         const plan = await deps.planShards(req, capacities, selection, held)

@@ -13,6 +13,7 @@ import {
   isPrefixedIdSegment,
   isRedactedPlaceholderSegment,
   isUuidSegment,
+  uuidFileTemplateOf,
 } from '../url/id-segment-shape.ts'
 
 export { ORIGIN_WIDE_CWE_KEYS, isOriginWideCwe, normalizeCwe } from '../../../finding-keys.ts'
@@ -76,10 +77,6 @@ export interface ComputedFindingFingerprint {
   mutatedSource: 'explicit' | 'legacy'
 }
 
-// A UUID-named file (`<uuid>.html`, `<uuid>.tar.gz`): the UUID folds to `:id`, the extension stays, so
-// one root cause served from per-request UUID files keys ONE finding. Dedup-only: the route-shape
-// normalizer in `core/url/path-shape.ts` deliberately keeps these literal for same-page twin checks.
-const UUID_WITH_EXT_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}((?:\.[a-z0-9]+)+)$/i
 // Generic prefixed/underscore runtime IDs containing at least one digit (e.g. `pfx_item_9_5ed534`,
 // `job_export_38_c4f8e5`, `ord_123`), while preserving static words (`api_keys`, `api_v1`).
 const PREFIXED_UNDERSCORE_ID_SEGMENT = /^[a-z]{1,8}_(?!v\d+$)[a-z0-9_]*\d[a-z0-9_]*$/i
@@ -167,12 +164,9 @@ export function normalizeEndpointTemplate(endpoint?: string | null, options?: { 
     ) {
       return ':id'
     }
-    const uuidFile = UUID_WITH_EXT_SEGMENT.exec(decoded)
-    if (uuidFile) {
-      const ext = uuidFile[1]!
-      return `:id${preserveCase ? ext : ext.toLowerCase()}`
-    }
-    return preserveCase ? seg : seg.toLowerCase()
+    // One root cause served from per-request UUID-named files keys ONE finding.
+    const template = uuidFileTemplateOf(decoded) ?? seg
+    return preserveCase ? template : template.toLowerCase()
   })
 
   const normalized = segments.join('/')

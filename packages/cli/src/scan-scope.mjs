@@ -1,7 +1,7 @@
 // Which addresses a scan covers. The project knows the addresses of its lab: `kovo lab boot` put them there. So a scan of a lab covers
 // all that the project approves, whichever of them `--origin` names, and the answer and the report name those it leaves out.
 import { labRecords } from './lab-record.mjs'
-import { ownerLab } from './live-target.mjs'
+import { ownerLab } from './scan-target.mjs'
 
 /**
  * @typedef {{ id: string, origin: string, thirdParty?: boolean }} Candidate an address of the project, as the run lists it

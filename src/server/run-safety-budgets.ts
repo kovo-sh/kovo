@@ -12,6 +12,7 @@
  */
 import { availableParallelism } from 'node:os'
 import { LAB_FORK_STANDBY_HOST_MEMORY_SHARE } from './core/budgets/run-safety-budgets-lab.ts'
+import { resolveLabForkConcurrentBoots } from './core/budgets/run-safety-budgets-workload.ts'
 import {
   DEFAULT_MAX_TUNNEL_LIFETIME_MS,
   parseBoundedBudgetEnv,
@@ -30,6 +31,7 @@ import { MAX_REDACT_INPUT_BYTES } from './core/redact/redact-heuristic.ts'
 
 export { DEFAULT_MAX_TUNNEL_LIFETIME_MS, parseBoundedBudgetEnv, resolveBoundedBudgetCap }
 export { runBoundedParallel, runKeyedExclusive, settledValuesOrThrow }
+export { resolveLabForkConcurrentBoots }
 export type { BoundedSettled } from './core/budgets/run-safety-budgets-parallel.ts'
 export {
   RUN_SAFETY_BUDGET_DEFAULTS,
@@ -563,16 +565,6 @@ export interface LabForkStandbySizing {
   readonly maxConcurrentBoots: number
   /** Whether the host has memory for one more fork beside every boot in flight. */
   readonly bootFits: boolean
-}
-
-/** Cores one fork boot keeps busy at most: app startup is mostly serial, so a higher quota never slows the pacing. */
-const LAB_FORK_BOOT_BUSY_CPUS = 2 // kovo-cap: physical:LAB_FORK_BOOT_BUSY_CPUS (host CPU pacing of fork boots)
-
-/** Fork boots `hostCpus` carry at once: never zero, and an unreadable or unlimited quota counts as a busy boot. */
-export function resolveLabForkConcurrentBoots(hostCpus: number, forkCpus: number): number {
-  const busy = forkCpus > 0 ? Math.min(forkCpus, LAB_FORK_BOOT_BUSY_CPUS) : LAB_FORK_BOOT_BUSY_CPUS
-  const boots = Math.floor(hostCpus / busy)
-  return Number.isFinite(boots) ? Math.max(1, boots) : 1
 }
 
 /**

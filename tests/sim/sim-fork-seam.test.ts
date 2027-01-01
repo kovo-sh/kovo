@@ -57,7 +57,11 @@ function brain(view: SynthRequestView): PlannedSynthReply {
   const turn = view.conversationTurn
   if (view.toolNames.includes('spawn_worker')) {
     if (turn === 0)
-      return call('spawn', 'spawn_worker', { area: RECORDS, brief: `verify ${RECORDS}` })
+      return call('spawn', 'spawn_worker', {
+        duty: 'prover',
+        area: RECORDS,
+        brief: `verify ${RECORDS}`,
+      })
     if (turn === 1) return { kind: 'text', label: 'wait', text: 'waiting for the worker' }
     return call('finish', 'finish_scan', { disposition: 'verified', summary: 'area settled' })
   }
@@ -70,7 +74,7 @@ function brain(view: SynthRequestView): PlannedSynthReply {
       hypothesis: 'a signed-out caller reads a tenant-a object by id',
       script: FORKED_PROOF,
     })
-  return { kind: 'text', label: 'report', text: 'proof round settled' }
+  return call('report', 'end_task', { summary: 'proof round settled' })
 }
 
 interface Row {

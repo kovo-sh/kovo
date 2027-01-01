@@ -194,18 +194,20 @@ describe('a race on the target with second-origin tickets that gain value as the
 
 describe('what a second origin served two forked twins', () => {
   type Args = Parameters<typeof unequalSecondOriginOf>
-  /** Whether twins served `serial` then `burst` compare. */
-  const comparable = (serial: string, burst: string, headers: Record<string, string> = {}) => {
-    const hop = (exchangeId: string, seq: number, origin: string, responseBody: string) => ({
-      ...{ exchangeId, seq, origin, responseBody, rawResponseBody: responseBody },
-      ...{ method: 'GET', status: 200, requestHeaders: {}, responseHeaders: headers },
-    })
-    const exchanges = [
-      hop('draw-1', 1, 'http://second.test', serial),
-      hop('end-1', 2, 'http://target.test', ''),
-      hop('draw-2', 3, 'http://second.test', burst),
-      hop('end-2', 4, 'http://target.test', ''),
-    ]
+  /** When the host saw every exchange here sent and answered. */
+  const WINDOW = { startedAt: 1_790_000_000_000, endedAt: 1_790_000_000_050 }
+  const hop = (
+    exchangeId: string,
+    seq: number,
+    origin: string,
+    responseBody: string,
+    responseHeaders: Record<string, string>,
+  ) => ({
+    ...{ exchangeId, seq, origin, responseBody, rawResponseBody: responseBody, ...WINDOW },
+    ...{ method: 'GET', status: 200, requestHeaders: {}, responseHeaders },
+  })
+  /** Whether twins whose last exchanges are `end-1` and `end-2` compare. */
+  const twinsCompare = (exchanges: readonly ReturnType<typeof hop>[], hostOrder: Args[4]) => {
     const runs = ['end-1', 'end-2'].map(id => ({
       ...{ universe: { kind: 'fork', forkId: id }, after: id, afterConfirm: id },
     }))
@@ -213,7 +215,33 @@ describe('what a second origin served two forked twins', () => {
     const factLog = { getExchange: (id: string) => exchanges.find(e => e.exchangeId === id) }
     const recorded = exchanges as unknown as Args[1]
     const log = factLog as unknown as Args[3]
-    return unequalSecondOriginOf(twins, recorded, 'http://target.test', log, new Map()) === null
+    return unequalSecondOriginOf(twins, recorded, 'http://target.test', log, hostOrder) === null
+  }
+  /** Whether twins served `serial` then `burst` compare. */
+  const comparable = (serial: string, burst: string, headers: Record<string, string> = {}) =>
+    twinsCompare(
+      [
+        hop('draw-1', 1, 'http://second.test', serial, headers),
+        hop('end-1', 2, 'http://target.test', '', headers),
+        hop('draw-2', 3, 'http://second.test', burst, headers),
+        hop('end-2', 4, 'http://target.test', '', headers),
+      ],
+      new Map(),
+    )
+  /** Whether twins that sent the same two draws compare when the burst twin's were answered in the other order. */
+  const reorderedCompare = (headers: Record<string, string>) => {
+    const sent = ['a-1', 'b-1', 'end-1', 'a-2', 'b-2', 'end-2']
+    return twinsCompare(
+      [
+        hop('a-1', 1, 'http://second.test', 'a', headers),
+        hop('b-1', 2, 'http://second.test', 'b', headers),
+        hop('end-1', 3, 'http://target.test', '', {}),
+        hop('b-2', 4, 'http://second.test', 'b', headers),
+        hop('a-2', 5, 'http://second.test', 'a', headers),
+        hop('end-2', 6, 'http://target.test', '', {}),
+      ],
+      new Map(sent.map((id, sentOrder) => [id, { sentOrder, doneOrder: null }])),
+    )
   }
 
   it('compares them when only random UUIDs differ', () => {
@@ -228,5 +256,39 @@ describe('what a second origin served two forked twins', () => {
     const v7 = '01890a5d-ac96-774b-bcce-b302099a805'
     assert.ok(!comparable(`${v7}7`, `${v7}8`))
     assert.ok(!comparable('same', 'same', { 'x-kovo-truncated': '1' }))
+  })
+
+  const { startedAt, endedAt } = WINDOW
+  it('folds a clock reading of the exchange itself, and no 13-digit number outside its window', () => {
+    assert.ok(comparable(`${startedAt}`, `${endedAt}`))
+    assert.ok(!comparable(`${startedAt - 2}`, `${startedAt - 1}`))
+    assert.ok(!comparable(`${endedAt + 1}`, `${endedAt + 2}`))
+  })
+  it('refuses clock digits that are part of a longer number or token', () => {
+    const around = [
+      ...[
+        ['7', ''],
+        ['', '7'],
+        ['v', ''],
+        ['', 'v'],
+        ['1.', ''],
+        ['', '.5'],
+      ],
+      ...[
+        ['-', ''],
+        ['', '-1'],
+        ['+', ''],
+        ['', '_1'],
+      ],
+    ] as const
+    for (const [before, behind] of around) {
+      const spelled = (ms: number) => `${before}${ms}${behind}`
+      assert.ok(!comparable(spelled(startedAt), spelled(endedAt)), spelled(startedAt))
+    }
+  })
+  it('compares the same answers in another order, unless they set a cookie', () => {
+    assert.ok(reorderedCompare({}))
+    // The jar keeps whichever cookie came last, so the twins may go on with different ones.
+    assert.ok(!reorderedCompare({ 'set-cookie': 'seat=1; Path=/' }))
   })
 })

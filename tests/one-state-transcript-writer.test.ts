@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import {
   createV9DurableTranscriptWriter,
   TRANSCRIPT_BATCH_FLUSH_MS,
@@ -53,6 +54,11 @@ const refuseInserts = (writer: V9DurableTranscriptWriter): void => {
   using db = new DatabaseSync(writer.sessionPath)
   db.exec(`CREATE TRIGGER refuse_transcript_write BEFORE INSERT ON entries
     BEGIN SELECT RAISE(ABORT, 'test transcript write refused'); END`)
+}
+/** Until `n` turns are written or the writer fails: real file work can outlast any number of steps of the virtual clock. */
+const written = async (writer: V9DurableTranscriptWriter, n: number): Promise<number> => {
+  while (writer.turnsWritten() < n && writer.durability().error === null) await nextTurn()
+  return writer.turnsWritten()
 }
 const storedTurns = (writer: V9DurableTranscriptWriter): number[] => {
   using db = new DatabaseSync(writer.sessionPath, { readOnly: true })
@@ -150,9 +156,11 @@ test('a full batch leaves no timer, and the next turn waits for a full window of
   assert.equal(runtime.pendingTimers(), 0)
   writer.recordTurn(turn(TRANSCRIPT_BATCH_MAX_ROWS + 1))
   await runtime.advance(TRANSCRIPT_BATCH_FLUSH_MS - 1)
-  assert.equal(writer.turnsWritten(), TRANSCRIPT_BATCH_MAX_ROWS)
+  assert.equal(await written(writer, TRANSCRIPT_BATCH_MAX_ROWS), TRANSCRIPT_BATCH_MAX_ROWS)
+  assert.equal(runtime.pendingTimers(), 1, 'the next turn still waits')
   await runtime.advance(1)
-  assert.equal(writer.turnsWritten(), TRANSCRIPT_BATCH_MAX_ROWS + 1)
+  assert.equal(runtime.pendingTimers(), 0)
+  assert.equal(await written(writer, TRANSCRIPT_BATCH_MAX_ROWS + 1), TRANSCRIPT_BATCH_MAX_ROWS + 1)
   await writer.close()
   const all = Array.from({ length: TRANSCRIPT_BATCH_MAX_ROWS + 1 }, (_, i) => i + 1)
   assert.deepEqual(storedTurns(writer), all)

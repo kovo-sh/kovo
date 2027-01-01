@@ -74,13 +74,11 @@ export async function assertLeak(rt: Rt, { run, leak }: (typeof RUN_KINDS)[numbe
 
 /**
  * Without a check page nobody can prove a cookie a refusal handed out, nor which of two cookies carries the login, and a
- * `401` on a rolling session may be its end: such a leak stays unconfirmed (`renewed-cookie-custody.test.ts`). So does one
- * beside a `401` that replaces the cookie.
+ * `401` on a rolling session may be its end: such a leak stays unconfirmed (`renewed-cookie-custody.test.ts`).
  */
 function isProvable({ check, renewal, denies, themes }: MatrixCell): boolean {
-  if (renewal === 'never') return true
-  if (check === 'none') return renewal === 'served' && denies !== 401 && themes === 'none'
-  return renewal === 'served' || denies !== 401
+  if (renewal === 'never' || check === '/me') return true
+  return renewal === 'served' && denies !== 401 && themes === 'none'
 }
 
 /** Every proof of one refusal status: with and without a check page, a renewed cookie, a second cookie and a re-login. */

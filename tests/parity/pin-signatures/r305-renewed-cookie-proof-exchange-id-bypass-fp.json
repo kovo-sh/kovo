@@ -1,4 +1,4 @@
 {
   "id": "r305-renewed-cookie-proof-exchange-id-bypass-fp",
-  "signature": "surviving_evaluator/field_scope_rls:anon_public_veto+witness_session_unobserved"
+  "signature": "surviving_evaluator/field_scope_rls:anon_public_veto+mask_not_policy+mask_not_replayed+witness_session_unobserved"
 }

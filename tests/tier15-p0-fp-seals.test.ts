@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { bothRoles, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
@@ -571,6 +572,7 @@ test('F10: a conviction that admitted the access is open can never be flipped in
     system: '',
     caseFile: '',
     priorBodies: [],
+    ...NOTHING_OMITTED,
     verdictTool: submitVerdictTool(offerOf(labels)),
     ...offerOf(labels),
   }

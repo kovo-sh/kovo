@@ -12,7 +12,8 @@
  *   3. run the files there as the pre-queue check's test-only shard (tests-only-gate.mts `runOnMachine`), one batch of as
  *      many files as the machine has free cores after the other, last file first: the session starts with the first one.
  *      When a gate or a check waits by the next batch, the rest goes back to the session;
- *   4. tell the session what `openFiles` proves, and what it does not.
+ *   4. tell the session what `openFiles` proves, and what it does not: of each batch as soon as it is done, by its own
+ *      receipt, and at the end of the files no such receipt settled. A file gets one verdict, the first.
  *
  * Trust: the machine gets what a pre-queue shard gets, a commit and a file list, and its text passes `untrustedText` and
  * `quoteUntrusted` before a word of it reaches the session. The job log is a worker's word, so a request names its node
@@ -60,6 +61,7 @@ import {
   type TestsOnlyNode,
   type TestsOnlySide,
 } from './tests-only-gate.mts'
+import type { OpenFile } from './tests-only-failures.mts'
 import { findJobLog } from './worker-inbox.mts'
 
 const CLI = fileURLToPath(import.meta.url)
@@ -313,14 +315,32 @@ async function runThere(
     }
   }
   const back = () => {
-    if (queue.length > 0) answer.say({ kind: 'back', files: queue.splice(0) })
+    if (queue.length > 0 && !stop.aborted) answer.say({ kind: 'back', files: queue.splice(0) })
   }
   const logPath = join(tmp, 'machine.log')
+  const t0 = performance.now()
+  const ms = () => Math.round(performance.now() - t0)
+  const told = new Set<string>()
+  let firstMs: number | null = null
+  const tell = (ran: readonly string[], open: readonly OpenFile[]) => {
+    if (stop.aborted) return // nobody waits for it: what was told stands, the rest gets no verdict
+    const fresh = ran.filter(f => !told.has(f))
+    for (const f of fresh) told.add(f)
+    const why = new Map(open.map(f => [f.file, `${f.why} on ${node.name}: ${f.reason}`]))
+    const proven = fresh.filter(f => !why.has(f))
+    const rest = fresh.flatMap(file => {
+      const reason = why.get(file)
+      return reason === undefined ? [] : [{ file, reason }]
+    })
+    if (proven.length > 0) answer.say({ kind: 'proven', files: proven })
+    if (rest.length > 0) answer.say({ kind: 'open', files: rest })
+    if (fresh.length > 0) firstMs ??= ms()
+  }
   try {
     answer.say({ kind: 'taken', node: node.name, files })
-    const t0 = performance.now()
     const { handed, open } = await runOnMachine({
       ...{ side, node, head: batch(), logPath },
+      onList: tell,
       token: `st-${randomBytes(6).toString('hex')}`,
       more: () => {
         if (queue.length > 0 && !stop.aborted && !wanted()) return batch()
@@ -337,12 +357,10 @@ async function runThere(
       },
     })
     back() // the run ended before it asked for them
-    const why = new Map(open.map(f => [f.file, `${f.why} on ${node.name}: ${f.reason}`]))
-    answer.say({ kind: 'proven', files: handed.filter(f => !why.has(f)) })
-    answer.say({ kind: 'open', files: [...why].map(([file, reason]) => ({ file, reason })) })
+    tell(handed, open)
     say(
       `node=${node.name} asked=${files.length} handed=${handed.length} open=${open.length} ` +
-        `wall_ms=${Math.round(performance.now() - t0)}`,
+        `first_ms=${firstMs ?? '-'} wall_ms=${ms()}`,
     )
   } finally {
     await answer.end()

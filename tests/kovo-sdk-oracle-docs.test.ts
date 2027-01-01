@@ -73,7 +73,7 @@ function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
 }
 
 const TARGET = 'http://app.test'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
 
 /** A minimal prompt runtime (white-box when `repo`): enough for `buildWorkerSystemPrompt` to render every section. */
 const promptRuntime = (repo: boolean) => ({

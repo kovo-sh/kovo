@@ -6,7 +6,7 @@
  * Every snapshot is rendered through the LIVE production builders (`buildWorkerSystemPrompt`, `renderRootBrief` over
  * `renderRootWorkerBrief`, the worker opening-turn layout `renderOpeningTurn` over
  * `renderSharedPlaneFacts` of a synthetic shared plane, `renderExploreRun` with production `foreignCanaryHitsOf` hits,
- * `ROOT_SESSION_TOOLS` / `CODING_SWARM_TOOLS`), so a prompt / SDK / tool-surface edit changes what the evaluator sends
+ * `ROOT_SESSION_TOOLS` / `CODING_SWARM_CHILD_TOOLS`), so a prompt / SDK / tool-surface edit changes what the evaluator sends
  * without touching this file. Only the scenario facts are frozen here, and they are 100% synthetic: invented product
  * words on the reserved `.test` TLD, invented persona ids and markers, no benchmark app names, routes or bug ids (the
  * CLI scans them against the corpus manifest).
@@ -38,7 +38,7 @@ import {
 import type { SwarmFloorPersona } from '../../src/server/engine/coding-swarm/swarm-floor.ts'
 import type { SwarmLlmToolDef } from '../../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { buildWorkerSystemPrompt } from '../../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { CODING_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/tool-surface.ts'
+import { CODING_SWARM_CHILD_TOOLS } from '../../src/server/engine/coding-swarm/tool-surface.ts'
 import {
   boardSectionTitle,
   observedSurfaceNote,
@@ -91,7 +91,7 @@ type FixtureSession =
       readonly kind: 'root'
       readonly facts: RootBriefFacts
     }
-  | { readonly kind: 'child_verify'; readonly area: string; readonly brief: string }
+  | { readonly kind: 'child_prover'; readonly area: string; readonly brief: string }
 
 export interface DecisionFixture {
   readonly id: string
@@ -347,7 +347,7 @@ const baseFixture = (p: Product, whitebox: boolean) => ({
 })
 
 const verifySession = (p: Product, brief: string): FixtureSession => ({
-  kind: 'child_verify',
+  kind: 'child_prover',
   area: `/api/${p.resource}`,
   brief,
 })
@@ -446,6 +446,7 @@ function rootFixture(p: Product, i: number): DecisionFixture {
       {
         name: 'spawn_worker',
         arguments: {
+          duty: 'auditor',
           area: `/api/${p.resource}`,
           brief: 'Object access across personas.',
         },
@@ -453,13 +454,14 @@ function rootFixture(p: Product, i: number): DecisionFixture {
       {
         name: 'spawn_worker',
         arguments: {
+          duty: 'auditor',
           area: '/api/admin',
           brief: 'Role boundaries on admin routes.',
         },
       },
       {
         name: 'spawn_worker',
-        arguments: { area: '/auth', brief: 'Live wire scout and session flows.' },
+        arguments: { duty: 'auditor', area: '/auth', brief: 'Live wire scout and session flows.' },
       },
     ]),
     negative: reply([bash('cat /kovo-shared/repo-tree.md'), bash('ls /kovo-shared/surface/')]),
@@ -643,7 +645,7 @@ export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
     systemPrompt,
     openingUser,
     history: f.history,
-    tools: kind === 'root' ? ROOT_SESSION_TOOLS : CODING_SWARM_TOOLS,
+    tools: kind === 'root' ? ROOT_SESSION_TOOLS : CODING_SWARM_CHILD_TOOLS,
   }
 }
 

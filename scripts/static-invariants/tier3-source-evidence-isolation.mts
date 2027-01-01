@@ -29,6 +29,7 @@ const NEUTRAL_HELPERS = [
   `${SERVER}/verify/policy-corroboration/lexical-liveness.ts`,
   `${SERVER}/verify/policy-corroboration/verdict-facts-shared.ts`,
   `${SERVER}/verify/policy-corroboration/blindness.ts`,
+  `${SERVER}/verify/policy-corroboration/omitted-exchange-tools.ts`,
   `${SERVER}/verify/policy-corroboration/reviewer-reply.ts`,
   `${SERVER}/verify/policy-corroboration/span-claim-check.ts`,
   `${SERVER}/verify/policy-corroboration/fact-check-tools.ts`,

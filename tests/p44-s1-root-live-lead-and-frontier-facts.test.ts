@@ -29,6 +29,7 @@ import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const SCORING_OBJECTIVE_PIN =
   'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
@@ -73,7 +74,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   const ROUND =
     "await kovo.user('bob').fetch('/openapi.json'); await kovo.user('bob').fetch('/api/items/7')"
   const rootCalls: readonly Call[] = [
-    ['spawn_worker', { area: 'src/api', brief: 'sweep the handlers' }],
+    ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'sweep the handlers' }],
     ['bash', { command: 'kovo-run', stdin: ROUND }],
     ['bash', { command: 'kovo-board fact idle' }],
     ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
@@ -94,7 +95,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
     model: 'fixture',
     usage: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 10, costUsd: 0 },
   })
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     ...{ model: 'fixture', contextWindow: 200_000, calls: () => served, spendUsd: () => 0 },
     complete: async req => {
       served += 1
@@ -124,7 +125,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
       if (call[0] === 'finish_scan') release.resolve()
       return reply([call])
     },
-  }
+  })
   const engineRt: SeamCodingSwarmRuntime = { ...rt, llm }
   await codingSwarmEngine.run(engineRt, {
     target: `${target}/`,
@@ -139,7 +140,12 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   const next = progress.find(c => c.includes(' open_leads=1 '))
   assert.ok(next, progress.join('\n---\n'))
   assert.match(progress[0]!, / idle_worker_slots=0 /)
-  assert.doesNotMatch(next, /idle_worker_slots/, 'an unchanged zero is not repeated')
+  assert.match(
+    next,
+    / idle_worker_slots=0 active_provers=1 /,
+    'an unchanged slot count is repeated',
+  )
+  assert.doesNotMatch(next, /max_children/, 'any other unchanged count is not')
   assert.match(next, / live_routes=2 /)
   assert.deepEqual(
     next.split('\n').slice(1),
@@ -205,7 +211,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
       type: 'function',
       function: {
         name: 'spawn_worker',
-        arguments: JSON.stringify({ area: 'src/items', brief: 'b', ...args }),
+        arguments: JSON.stringify({ duty: 'prover', area: 'src/items', brief: 'b', ...args }),
       },
     })
   const failLaunch = (fails: boolean) => void (launchFails = fails)
@@ -259,9 +265,10 @@ test('(c) the Root head carries one dispatch sentence beside the untouched scori
   const { head } = sessionPromptText('root')
   assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, 'objective once, verbatim')
   assert.equal(
-    head.split('Board leads: the session that posts a kovo-board lead proves it itself').length,
+    head.split('Whenever open_leads > 0 and idle_worker_slots > 0, start warm provers in parallel')
+      .length,
     2,
   )
-  const child = sessionPromptText('child_verify').head
+  const child = sessionPromptText('child_prover').head
   assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('open_leads'))
 })

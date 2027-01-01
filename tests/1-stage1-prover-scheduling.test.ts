@@ -102,6 +102,7 @@ function harness(dirs: readonly string[] = []) {
       counter: () => {},
     },
     board,
+    activeAuditors: 0,
     maxChildren: 4,
     secondsLeft: null,
     routeCoverageFile: null,
