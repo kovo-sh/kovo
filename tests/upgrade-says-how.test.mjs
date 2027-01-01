@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -26,8 +27,11 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { inspect } from 'node:util'
+import { rotateModelProviderKey } from '../src/server/runtime/llm/model-providers.ts'
+import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
   changeStoreForm,
+  filesForOlder,
   goBack,
   lookAtStore,
   serverListens,
@@ -126,6 +130,7 @@ async function computer(
   }
   /** What the server's own program answers, in a container of the new image. */
   const onDatabase = action => {
+    if (action === 'files') return filesForOlder(docker.data)
     if (action === 'back') {
       let back = null
       if (docker.killAt === null) return goBack(docker.data)
@@ -1053,6 +1058,101 @@ test('--back names the time of a copy from before the last update, what is lost,
   assert.equal(pc.name(), 'work of 0.0.6')
   const back = await pc.json({ back: true, yes: true })
   assert.match(back.data.message, /is as it was on 2026-01-02 03:04 UTC, before the update/)
+})
+
+/** This version signed an account in: its session has a field that the version before refuses. */
+function signedInHere({ docker }) {
+  const folder = join(docker.data, 'credentials')
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  const path = join(folder, 'persona-0.v3.session')
+  const session = { headers: {}, signedInAs: { issuer: 'https://idp.test', subject: 'ada' } }
+  writeFileSync(path, JSON.stringify({ v: 3, session }), { mode: 0o600 })
+  return () => 'signedInAs' in JSON.parse(readFileSync(path, 'utf8')).session
+}
+
+test('an update that left the database alone is taken back by --back all the same once an account was signed in again: nothing is lost', async t => {
+  for (const sick of [false, true]) {
+    const pc = await updated(t)
+    olderCopy(t, pc, STORE_SCHEMA_VERSION)
+    pc.docker.sick = sick
+    const isNewer = signedInHere(pc)
+    const update = await pc.json()
+    if (sick) {
+      assert.match(update.data.message, /before cannot read every account as this one saved it/)
+      assert.deepEqual(commands(update), [`kovo upgrade --back --dir ${pc.home} --json`])
+    } else assert.equal(update.data.kind, 'upgraded')
+    assert.ok(isNewer(), 'this version has its own form for as long as it runs')
+
+    // The copy from an update before this one stays where it is.
+    const back = await pc.json({ back: true })
+    assert.deepEqual([back.status, back.data.kind, back.data.kept], ['ok', 'back', null])
+    assert.deepEqual([pc.docker.on, pc.name(), isNewer()], [false, 'work of 0.0.6', false])
+    assert.deepEqual(commands(back), [EARLIER, `kovo up --dir ${pc.home} --json`])
+    assert.doesNotMatch(back.data.message, /AI model/)
+  }
+})
+
+test('an update that changed the database and signed an account in again leaves both as the version before reads them', async t => {
+  const pc = await updated(t)
+  const isNewer = signedInHere(pc)
+  assert.equal((await pc.json()).data.kind, 'upgraded')
+  const question = await pc.json({ back: true })
+  assert.deepEqual([question.status, isNewer()], ['needs_human', true])
+  assert.equal((await pc.json({ back: true, yes: true })).status, 'ok')
+  assert.deepEqual([pc.name(), isNewer()], ['before', false])
+})
+
+test('--back says before the yes that the key of the AI model has to be given again, and opens that step of setup', async t => {
+  const key = { requestId: 'r', name: 'x', endpoint: 'https://llm.test/v1', protocol: 'responses' }
+  const model = { ...key, model: 'm', priority: 100, enabled: true }
+  /** A key that this version got first; one that it replaced; one that is as it was. */
+  for (const [before, since] of [
+    [null, 'key-since'],
+    ['key-before', 'key-since'],
+    ['key-before', null],
+  ]) {
+    const pc = await updated(t)
+    const withStore = async action => {
+      const store = new Store(pc.docker.data)
+      await action(store)
+      store.close()
+    }
+    const save = (store, key) =>
+      saveModelProfile({ ...model, key }, store, { skipConnectionCheck: true })
+    const rotate = (store, key) => {
+      const [{ id }] = store.modelProviderRows.list()
+      rotateModelProviderKey({ requestId: 'r', providerId: id, key }, store)
+    }
+    if (before) {
+      await withStore(store => save(store, before))
+      pc.sql(`PRAGMA user_version = ${STORE_SCHEMA_VERSION - 1}`)
+      const copy = `kovo.sqlite.form-${STORE_SCHEMA_VERSION - 1}`
+      rmSync(join(pc.docker.data, copy), { force: true })
+    }
+    assert.equal((await pc.json()).data.kind, 'upgraded')
+    if (since) await withStore(store => (before ? rotate : save)(store, since))
+    const state = await pc.load('setup-state.mjs')
+    const at = '2026-12-31T00:00:00.000Z'
+    const fresh = state.initialSetupState(0)
+    const steps = state.SETUP_STEPS.map(step => [step, { status: 'done', at, details: {} }])
+    const app = { kind: 'repo', path: '/apps/a' }
+    state.saveSetupState(pc.home, { ...fresh, app, steps: Object.fromEntries(steps) })
+    const next = () => state.nextStep(state.loadSetupState(pc.home, 0))
+
+    const isGone = since !== null
+    const question = await pc.json({ back: true })
+    assert.equal(question.status, 'needs_human')
+    const again = /You will have to give Kovo the key of your AI model again/
+    assert.equal(again.test(question.data.message), isGone, question.data.message)
+    assert.equal(next(), null, 'nothing is changed before the yes')
+    const back = await pc.json({ back: true, yes: true })
+    const setup = 'kovo setup --json'
+    assert.deepEqual([back.status, next()], ['ok', isGone ? 'model_key' : null])
+    assert.deepEqual(commands(back).slice(2), isGone ? [setup] : [], back.data.message)
+    const notes = state.loadSetupState(pc.home, 0)
+    assert.deepEqual([notes.app, notes.labBootedAt], [app, isGone ? at : undefined])
+    assert.doesNotMatch(JSON.stringify([question, back]), /key-(before|since)/)
+  }
 })
 
 test('a changed database without a copy for the version before: nobody is sent to --back, and --back says why', async t => {

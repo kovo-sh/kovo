@@ -16,6 +16,8 @@ import {
   openSync,
   renameSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { open } from 'node:fs/promises'
@@ -37,6 +39,15 @@ export function createFileDurable(path: string, data: string | Uint8Array): void
   place(resolve(path), data, OWNER_ONLY, (fresh, target) => {
     linkSync(fresh, target)
     rmSync(fresh)
+  })
+}
+
+/** {@link writeFileDurable} for a file that is there: it keeps its rights and the time of its last write. */
+export function rewriteFileDurable(path: string, data: string | Uint8Array): void {
+  const { atimeMs, mtimeMs, mode } = statSync(path)
+  place(resolve(path), data, mode & 0o777, (fresh, target) => {
+    utimesSync(fresh, atimeMs / 1000, mtimeMs / 1000)
+    renameSync(fresh, target)
   })
 }
 

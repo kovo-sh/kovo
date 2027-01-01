@@ -8,7 +8,9 @@
  * - {@link roomFor} is what a start needs of the disk. Only what surely does not fit is refused: the copy, and a finished change that
  *   does not fit into the database file. The most that a change may need is said once one may have failed on it.
  * - {@link lookAtStore} says what a start would meet, and changes nothing.
- * - {@link goBack} puts the copy in the place of the database and keeps the newer one beside it.
+ * - {@link goBack} puts the copy in the place of the database and keeps the newer one beside it. The files beside the database have no
+ *   copy: they get the form that an older Kovo reads (`files-for-older-kovo.ts`), also when the database keeps its form
+ *   ({@link filesForOlder}).
  *
  * No clock decides here, as one can be set back between two steps. The copies are in the order of their forms: before the form changes, the
  * one that the database has is saved, and each copy of a later form is removed ({@link removeOthers}). Every start that changes the form
@@ -19,7 +21,7 @@
  *
  * Only the copy that a way back would take is checked. A fault in an older one beside it is in nobody's way.
  *
- * `kovo up` and `kovo upgrade` run this file in the server image (`packages/cli/src/stack-back.mjs`), with `look` or
+ * `kovo up` and `kovo upgrade` run this file in the server image (`packages/cli/src/stack-back.mjs`), with `look`, `files` or
  * `back`; it prints one line of JSON. SQLite's own number decides everywhere, never a version of Kovo: a copy has it in its name, and only
  * one that has the same number inside is put back.
  */
@@ -40,6 +42,10 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
+import { readCredentialKey } from '../core/fs/credential-file.ts'
+import { isOk, tryResult } from '../core/fx/result.ts'
+import { hasNewerFiles, readableForOlder } from './files-for-older-kovo.ts'
 import { readStoreSetting, writeStoreSetting } from './repos/telemetry-settings.ts'
 import { openReadOnlySqlite } from './sqlite-read-only.ts'
 import { acquireProcessLock, releaseProcessLock } from './store-facade-open.ts'
@@ -78,17 +84,22 @@ type FreeBytes = (directory: string) => number
  */
 type Since = 'work' | 'served' | 'nothing' | 'unknown'
 
+/** Has a server with this database the key of an AI model that is switched on? `unknown`: the copy is damaged. */
+type ModelKey = 'there' | 'missing' | 'unknown'
+
 export interface StoreCopy {
   readonly form: number
   readonly file: string
   /** When it was made, in milliseconds since 1970: for the user to read, and nothing goes by it. */
   readonly madeAt: number
   readonly since: Since
+  readonly modelKey: ModelKey
 }
 
 /**
  * `copy`: the one from right before the database got its form, read through; `older`: the one before that.
  * `reads`: the form of this server's own, to which it changes an older one.
+ * `files`: of those beside the database, can an older Kovo read each one, or is one `newer`?
  * `refusal`: the sentence with which a server of this version would refuse to start on the database; null when it opens it.
  */
 interface StoreDatabase {
@@ -97,14 +108,24 @@ interface StoreDatabase {
   readonly reads: number
   readonly copy: StoreCopy | null
   readonly older: StoreCopy | null
+  readonly modelKey: ModelKey
+  readonly files: 'readable' | 'newer'
   readonly refusal: string | null
 }
 
 export type StoreLook = { readonly kind: 'none' } | StoreDatabase
 
 export type StoreBack =
-  | { readonly kind: 'back'; readonly form: number; readonly kept: string }
+  | {
+      readonly kind: 'back'
+      readonly form: number
+      readonly kept: string
+      readonly modelKey: ModelKey
+    }
   | { readonly kind: 'nothing_to_put_back' }
+
+/** {@link filesForOlder} is done. */
+type FilesReady = { readonly kind: 'readable' }
 
 /** Rounded up in the unit that is shown: who frees what is named has freed enough. */
 const inUnits = (bytes: number): string =>
@@ -327,8 +348,31 @@ export const serverListens = (client: DatabaseSync): void =>
 const timesListened = (client: DatabaseSync): number =>
   Number(readStoreSetting({ client }, LISTENED) ?? 0)
 
-/** What tells later what came after a copy: see {@link sinceCopy}. */
+/**
+ * {@link ModelKey} of this database in the data folder `directory`. The database names the file of each key, and one that was replaced
+ * has none any more. Before form 15 each model named its own.
+ */
+function modelKeyIn(client: DatabaseSync, directory: string): ModelKey {
+  const byProvider = client
+    .prepare("SELECT 1 FROM pragma_table_info('model_profiles') WHERE name = 'provider_id'")
+    .get()
+  const keys = byProvider
+    ? 'SELECT credential_id AS id FROM model_providers WHERE id IN (SELECT provider_id FROM model_profiles WHERE enabled)'
+    : 'SELECT credential_id AS id FROM model_profiles WHERE enabled'
+  // Whatever it is that is wrong with the file: the server with this database asks for the key again.
+  const isThere = ({ id }: Record<string, unknown>): boolean =>
+    isOk(
+      tryResult(
+        () => readCredentialKey(kovoCredentialsDir(directory), String(id)),
+        () => 'no_key' as const,
+      ),
+    )
+  return client.prepare(keys).all().some(isThere) ? 'there' : 'missing'
+}
+
+/** What tells later what came after a copy ({@link sinceCopy}), and its key. */
 interface InCopy {
+  readonly modelKey: ModelKey
   readonly work: ReadonlySet<unknown>
   readonly listened: number
 }
@@ -341,7 +385,8 @@ function readCopy(path: string, form: number, how: 'all' | 'asked'): InCopy | nu
       if (readForm(copy) !== form) return null
       if (how === 'all' && copy.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok')
         return null
-      return { work: new Set(workIn(copy)), listened: timesListened(copy) }
+      const modelKey = modelKeyIn(copy, dirname(path))
+      return { work: new Set(workIn(copy)), listened: timesListened(copy), modelKey }
     } finally {
       copy.close()
     }
@@ -373,8 +418,14 @@ function olderCopies(client: DatabaseSync, path: string): Pick<StoreDatabase, 'c
   const look = (copied: number | undefined, how: 'all' | 'asked'): StoreCopy | null => {
     if (copied === undefined) return null
     const at = copyOf(path, copied)
-    const since = sinceCopy(client, readCopy(at, copied, how))
-    return { form: copied, file: basename(at), madeAt: statSync(at).mtimeMs, since }
+    const read = readCopy(at, copied, how)
+    return {
+      form: copied,
+      file: basename(at),
+      madeAt: statSync(at).mtimeMs,
+      since: sinceCopy(client, read),
+      modelKey: read?.modelKey ?? 'unknown',
+    }
   }
   return { copy: look(last, 'all'), older: look(before, 'asked') }
 }
@@ -524,6 +575,8 @@ export function lookAtStore(
       form,
       reads,
       ...olderCopies(client, path),
+      modelKey: modelKeyIn(client, directory),
+      files: hasNewerFiles(directory) ? 'newer' : 'readable',
       refusal: refusal?.message ?? null,
     }
   } finally {
@@ -577,10 +630,23 @@ export function goBack(directory: string): StoreBack {
         'The copy from before the update is damaged, so Kovo left its database as it is.',
       )
     const form = settle(path)
+    // First, as this version reads them too: cut off after the next step, nobody would do it any more.
+    readableForOlder(directory)
     const kept = keepBeside(path, form)
     renameSync(join(directory, copy.file), path)
     sync(directory)
-    return { kind: 'back', form: copy.form, kept }
+    return { kind: 'back', form: copy.form, kept, modelKey: copy.modelKey }
+  } finally {
+    releaseProcessLock(lock)
+  }
+}
+
+/** The way back when the database has the form of the version before: only the files beside it are brought to its form. */
+export function filesForOlder(directory: string): FilesReady {
+  const lock = acquireProcessLock(directory)
+  try {
+    readableForOlder(directory)
+    return { kind: 'readable' }
   } finally {
     releaseProcessLock(lock)
   }
@@ -589,8 +655,9 @@ export function goBack(directory: string): StoreBack {
 /** What this file answers to the CLI; an error without its stack. */
 function answer(
   action: string | undefined,
-): StoreLook | StoreBack | { kind: 'failed'; reason: string } {
+): StoreLook | StoreBack | FilesReady | { kind: 'failed'; reason: string } {
   try {
+    if (action === 'files') return filesForOlder(dataDirectory())
     return action === 'back' ? goBack(dataDirectory()) : lookAtStore(dataDirectory())
   } catch (error) {
     return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) }
