@@ -787,7 +787,7 @@ function defineSuite(): void {
 
         // Forced server failure: the error renders in the sticky footer, in view, and takes focus (A-057).
         await page.route('**/_serverFn/**', async route => {
-          if (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('sourceMode')) {
+          if (route.request().method() === 'POST' && (route.request().postData() ?? '').includes('capabilityTier')) {
             await route.fulfill({ status: 500, contentType: 'text/plain', body: 'Simulated run creation failure' })
             return
           }

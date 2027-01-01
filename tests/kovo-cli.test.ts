@@ -998,7 +998,7 @@ function scanServer(
     projectData: () => ({ assets: [{ origin: 'http://target-web:3000', thirdParty: false }], runs: [{ id: RUN_ID }] }),
     createRun: (data: Record<string, unknown>) => {
       assert.equal(data.projectId, PROJECT_ID)
-      assert.equal(data.sourceMode, 'public')
+      assert.equal('sourceMode' in data, false, 'the retired source mode is not sent')
       assert.equal(data.capabilityTier, 2)
       assert.equal(data.budgetUsd, budgetUsd)
       assert.equal(data.maxRpsPerOrigin, 3)
