@@ -1,6 +1,6 @@
 // The real Emulate behind Kovo's compatibility layer, driven by a script with the vendors' own libraries: one container
-// with no network, from the pinned probe image (`scripts/emulate-compat/probe/Dockerfile`). The layer's sources and the
-// script are mounted read-only. Only for tests under `KOVO_REQUIRE_DOCKER_TESTS=1`.
+// with no network, from the pinned probe image (`scripts/emulate-compat/probe/Dockerfile`). The layer's sources, the
+// script and the repo's own scripts are mounted read-only. Only for tests under `KOVO_REQUIRE_DOCKER_TESTS=1`.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
@@ -12,8 +12,10 @@ const ROOT = resolve(import.meta.dirname, '..', '..')
 const LAYER_DIR = join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat')
 const PROBE_DIR = join(ROOT, 'scripts', 'emulate-compat', 'probe')
 const TESTS_DIR = join(ROOT, 'tests')
-/** Where a container finds `tests/`, so a script's imports read as they do here. */
+const SCRIPTS_DIR = join(ROOT, 'scripts')
+/** Where a container finds `tests/`, and `scripts/` beside it: a script's imports, and those of a helper, read as they do here. */
 const TESTS_AT = '/opt/tests'
+const SCRIPTS_AT = '/opt/scripts'
 const execFileAsync = promisify(execFile)
 
 /** `{ skip }` for a test that needs the engine: it runs only when this run asks for Docker tests, and then never skips. */
@@ -55,6 +57,7 @@ export async function runScript(image, script, args = [], options = []) {
     ...['run', '--rm', '--init', '--network', 'none', '--user', 'node', '--cap-drop=ALL'],
     ...['--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp'],
     ...['--volume', `${LAYER_DIR}:/opt/kovo-compat:ro`, '--volume', `${TESTS_DIR}:${TESTS_AT}:ro`],
+    ...['--volume', `${SCRIPTS_DIR}:${SCRIPTS_AT}:ro`],
     ...['--env', 'PATH=/opt/probe/node_modules/.bin:/usr/local/bin:/usr/bin:/bin'],
     ...options,
     ...[image, 'node', `${TESTS_AT}/fixtures/emulate-compat/${script}`, ...args],
