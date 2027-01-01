@@ -225,10 +225,8 @@ export class Execution {
   readonly circuitNotified = this.runState.prefixedSetView('circuitNotified', ':')
   readonly runAuthStarted = this.runState.mapView('runAuthStarted')
   readonly runAuthInFlight = this.runState.mapView('runAuthInFlight')
-  private readonly pendingTier3ApprovalKeys = new Set<string>()
   /** Exact, single-use Tier-3 approvals consumed by the broker fast path (see authorizeStateChange). */
   readonly stateChangeApprovals = new StateChangeApprovalLedger()
-  readonly burstApprovalInstances = new Map<string, { remaining: number; expiresAt: number }>()
   readonly deterministicOnly: boolean
   /** C2-B: per-run workload-scaled wall-clock budget, resolved + persisted once (`run.wall_clock_budget`). */
   readonly wallClock: RunWallClockBudgets
@@ -337,7 +335,6 @@ export class Execution {
       check: job => check(this, job),
       isCanaryDnsConfigured,
       isCanaryListenerConfigured,
-      waitForTier3Approval: (job, input, signal) => this.tier3Approvals.waitForTier3Approval(job, input, signal),
       postVerificationVerdict: (run, opts) => this.board.postVerificationVerdict(run, opts),
       recordSpecVerification: (runId, specId, feedback, summary) =>
         this.storage.recordReplaySpecVerification(runId, specId, feedback, summary),
@@ -352,16 +349,7 @@ export class Execution {
     this.workerRunner = new ExecWorkerRunner({ ...core, workerSessionClones: this.workerSessionClones })
     this.tier3Approvals = new RunTier3ApprovalCoordinator({
       storage: this.storage,
-      broker: this.broker,
       active: this.active,
-      pendingTier3ApprovalKeys: this.pendingTier3ApprovalKeys,
-      stateChangeApprovals: this.stateChangeApprovals,
-      burstApprovalInstances: this.burstApprovalInstances,
-      authorize: job => authorize(this, job),
-      check: job => check(this, job),
-      postApprovalCard: (run, input, secrets) => this.board.postApprovalCard(run, input, secrets),
-      postApprovalResolution: (run, input, secrets) => this.board.postApprovalResolution(run, input, secrets),
-      registerTimer: (runId, name, timer) => this.ensureRunActor(runId).registerTimer(name, timer),
       scheduleWake: () => this.scheduleWake(),
     })
   }

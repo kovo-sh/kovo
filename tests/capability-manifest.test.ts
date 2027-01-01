@@ -55,7 +55,6 @@ export interface BackendCapabilitySnapshot {
     brokerReauthWired: boolean
     tier3CoordinatorWired: boolean
     stateChangeLedgerWired: boolean
-    burstApprovalInstancesWired: boolean
   }
 }
 
@@ -165,7 +164,6 @@ async function emitBackendSnapshot(
       verifier: { backendSupportsVerifyScript(): boolean }
       tier3Approvals: unknown
       stateChangeApprovals: unknown
-      burstApprovalInstances: unknown
       buildGrant: (
         job: { assignment: Assignment; origins: Set<string>; controller: AbortController },
         run: Run,
@@ -245,7 +243,6 @@ async function emitBackendSnapshot(
         brokerReauthWired: typeof reauthHandler === 'function',
         tier3CoordinatorWired: Boolean(internals.tier3Approvals),
         stateChangeLedgerWired: Boolean(internals.stateChangeApprovals),
-        burstApprovalInstancesWired: internals.burstApprovalInstances instanceof Map,
       },
     }
   } finally {
@@ -301,7 +298,7 @@ export function diffCapabilityManifests(expected: CapabilityManifest, actual: Ca
     diffStringList(`${profile}.oracleFamilies.singleHopRules`, exp.oracleFamilies.singleHopRules, act.oracleFamilies.singleHopRules, diff)
     diffStringList(`${profile}.oracleFamilies.v8Families`, exp.oracleFamilies.v8Families, act.oracleFamilies.v8Families, diff)
     diffStringList(`${profile}.approvalBinders.grantBinders`, exp.approvalBinders.grantBinders, act.approvalBinders.grantBinders, diff)
-    for (const flag of ['brokerReauthWired', 'tier3CoordinatorWired', 'stateChangeLedgerWired', 'burstApprovalInstancesWired'] as const) {
+    for (const flag of ['brokerReauthWired', 'tier3CoordinatorWired', 'stateChangeLedgerWired'] as const) {
       if (exp.approvalBinders[flag] !== act.approvalBinders[flag]) {
         if (exp.approvalBinders[flag] && !act.approvalBinders[flag]) {
           diff.removed.push(`${profile}.approvalBinders.${flag}`)
@@ -376,7 +373,6 @@ test('Terminal oracle families and approval binders are complete and aligned', a
     assert.equal(snap.approvalBinders.brokerReauthWired, true)
     assert.equal(snap.approvalBinders.tier3CoordinatorWired, true)
     assert.equal(snap.approvalBinders.stateChangeLedgerWired, true)
-    assert.equal(snap.approvalBinders.burstApprovalInstancesWired, true)
     for (const requiredBinder of ['approvalLeases', 'approvalPolicy', 'canRead', 'isStateChangeApproved', 'scopePolicy']) {
       assert.ok(snap.approvalBinders.grantBinders.includes(requiredBinder), `${profile}: grant missing ${requiredBinder}`)
     }

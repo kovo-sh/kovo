@@ -2,8 +2,6 @@
  * Provider usage and failure contract types, below both the provider stack (`runtime/llm/provider.ts` re-exports them)
  * and its readers, so neither needs an upward import.
  */
-import type { ProviderSettings } from '../../../domain.ts'
-
 export type UsageCostSource = 'provider_reported' | 'token_rates' | 'abort_delta_estimate'
 
 export type UsageEvent = {
@@ -37,6 +35,3 @@ export type ProviderFailureKind =
   | 'no_allowed_host'
   /** Kovo refused to send the request: it is over Kovo's own size limit, on every profile. */
   | 'request_size_limit'
-
-/** Runtime-resolved model profile (the runtime's `ResolvedModelProfile`); boundary code only forwards it. */
-export type LlmJudgeProfile = ProviderSettings & { readonly id: string }

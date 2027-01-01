@@ -152,7 +152,7 @@ export function formatCliHelp(): string {
   ].join('\n')
 }
 
-/** The normalized origin, or a throw. `scan` and `auth-capture` always ask for a lab origin; `retest` passes a flag. */
+/** The normalized origin, or a throw. `scan`, `auth-capture` and `retest` always ask for a lab origin. */
 export function validateOriginForCli(raw: string, localLab: boolean): string {
   return assetOriginForEnvironment(localLab ? 'local-lab' : 'public').parse(raw)
 }

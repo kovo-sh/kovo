@@ -136,7 +136,6 @@
     "src/server/storage/store-projects.ts": { "UNPAGED-STORE-READ": 1 },
     "src/server/storage/store-session-files.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/storage/store-session.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 1 },
-    "src/server/tier3-approval.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/unified-diff.ts": { "ARBITRARY-SLICE": 3 },
     "src/server/verify-claims.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/verify/inline/exec-verify.ts": { "ARBITRARY-SLICE": 1 },

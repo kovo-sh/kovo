@@ -19,9 +19,8 @@
  *
  * C15 split: this file is the backward-compatible facade. The FSM + shared contracts live in
  * `orchestration/run-actor-types.ts`, the `TaskSupervisor` / rejection guard in
- * `orchestration/run-actor-state.ts`, the stateless run helpers in `orchestration/run-actor-helpers.ts`, and
- * the Tier 3 approval coordinator core in `orchestration/run-actor-handlers.ts`; every public symbol is
- * re-exported here unchanged. `RunActor` and the concrete `RunTier3ApprovalCoordinator` stay here.
+ * `orchestration/run-actor-state.ts` and the stateless run helpers in `orchestration/run-actor-helpers.ts`; every
+ * public symbol is re-exported here unchanged. `RunActor` and `RunTier3ApprovalCoordinator` stay here.
  */
 import { and, eq } from 'drizzle-orm'
 import type { Grant, RequestBroker } from './boundary/transport/broker.ts'
@@ -30,7 +29,6 @@ import { sendAsHolder } from './assignment-claim.ts'
 import { OnWorker } from './storage/assignment-machine.ts'
 import { approvalRequests, findings } from './storage/schema.ts'
 import type { Assignment, Run, Store } from './store.ts'
-import { RunTier3ApprovalCoordinatorBase } from './orchestration/run-actor-handlers.ts'
 import { TaskSupervisor } from './orchestration/run-actor-state.ts'
 import {
   canTransition,
@@ -44,6 +42,7 @@ import {
   type SpawnTaskOptions,
   type SupervisedTask,
   type TerminalRunActorState,
+  type Tier3ApprovalCoordinatorHost,
 } from './orchestration/run-actor-types.ts'
 
 export {
@@ -73,13 +72,11 @@ export {
   TaskSupervisor,
 } from './orchestration/run-actor-state.ts'
 export {
-  buildWorkerApprovalRequestFacts,
   isExecutionRunTrackedActive,
   pauseRunsForKillSwitch,
   PHASE_A_FLOOR_MAX_WALL_CLOCK_MS,
   PHASE_A_FLOOR_MIN_WALL_CLOCK_MS,
   PHASE_A_FLOOR_WALL_CLOCK_SHARE,
-  resolveAutoApprovalDecidedBy,
   resolvePhaseAFloorWallClockMs,
   resolveRunTenantId,
 } from './orchestration/run-actor-helpers.ts'
@@ -377,11 +374,101 @@ export async function drainTimedOutRunActor(
 }
 
 /**
- * Concrete per-run Tier 3 approval coordinator: the `orchestration/run-actor-handlers.ts` core plus
- * settled-worker reconciliation and the one direct approval-row write.
+ * Ends the workers that an older Kovo left waiting for an approval. Nothing asks for one any more, so no live job waits:
+ * each such worker goes on or ends as its stored request was decided, canceled or ran out of time.
  */
-export class RunTier3ApprovalCoordinator extends RunTier3ApprovalCoordinatorBase {
-  protected settlePendingApprovalRequest(approvalId: string, status: 'expired' | 'canceled', decidedAt: number): void {
+export class RunTier3ApprovalCoordinator {
+  private readonly host: Tier3ApprovalCoordinatorHost
+
+  constructor(host: Tier3ApprovalCoordinatorHost) {
+    this.host = host
+  }
+
+  private terminateApprovalBlockedAssignment(
+    runId: string,
+    assignmentId: string,
+    decision: 'denied' | 'expired' | 'canceled',
+  ): void {
+    try {
+      this.host.storage.transaction(
+        () => {
+          const current = this.host.storage.worker(assignmentId)
+          // Work that had already ended keeps its end.
+          this.host.storage.sendWorker(assignmentId, OnWorker.Fail(), {
+            approvalParkedAt: null,
+            outcome: `Tier 3 approval ${decision}.`,
+          })
+          if (current.phase === 'verification' && current.stepId) {
+            // H-28d: durably mark pending verification findings inconclusive when approval is denied/expired/canceled.
+            const latestRun = this.host.storage.run(runId)
+            const rows = this.host.storage.db
+              .select()
+              .from(findings)
+              .where(
+                and(
+                  eq(findings.runId, runId),
+                  eq(findings.goalRevision, current.goalRevision),
+                  eq(findings.replaySpecId, current.stepId),
+                ),
+              )
+              .all()
+            for (const row of rows) {
+              if (row.finding.status !== 'pending') continue
+              this.host.storage.updateProposedFinding(latestRun, row.id, {
+                replaySpecId: current.stepId,
+                verificationTier: null,
+                finding: {
+                  status: 'inconclusive',
+                  verificationTier: undefined,
+                  reason: `Tier 3 approval ${decision}.`,
+                  confidence: 'low',
+                },
+              })
+            }
+          }
+        },
+        { behavior: 'immediate' },
+      )
+    } catch {
+      /* worker or run may already be terminal or removed */
+    }
+    this.host.active.remove(assignmentId)
+    this.host.scheduleWake()
+  }
+
+  private reconcileApprovedOrOrphanedWaiter(
+    runId: string,
+    worker: Assignment,
+    reason: string,
+  ): void {
+    try {
+      this.host.storage.transaction(
+        () => {
+          const current = this.host.storage.worker(worker.id)
+          if (current.status !== 'waiting_approval') return
+          if (current.phase === 'verification' || current.phase === 'retest') {
+            this.host.storage.sendWorker(current.id, OnWorker.PutBack(), {
+              approvalParkedAt: null,
+              outcome: null,
+            })
+            return
+          }
+          this.host.storage.sendWorker(current.id, OnWorker.Cancel(), {
+            approvalParkedAt: null,
+            outcome: `Reconciled parked worker (${reason}).`,
+          })
+        },
+        { behavior: 'immediate' },
+      )
+    } catch {
+      /* worker or run may already be terminal or removed */
+    }
+    this.host.active.remove(worker.id)
+    this.host.scheduleWake()
+  }
+
+  /** Settles a still-`pending` approval row (a no-op once decided): the one direct approval-row write. */
+  private settlePendingApprovalRequest(approvalId: string, status: 'expired', decidedAt: number): void {
     this.host.storage.db.update(approvalRequests).set({ status, decidedAt })
       .where(and(eq(approvalRequests.id, approvalId), eq(approvalRequests.status, 'pending'))).run()
   }
@@ -390,7 +477,7 @@ export class RunTier3ApprovalCoordinator extends RunTier3ApprovalCoordinatorBase
     const now = Date.now()
     const workers = this.host.storage.workerList(run.id)
     const waitingWorkers = workers.filter(
-      w => w.status === 'waiting_approval' && !this.host.active.has(w.id) && !this.activeWaiters.has(w.id),
+      w => w.status === 'waiting_approval' && !this.host.active.has(w.id),
     )
     if (waitingWorkers.length > 0) {
       const requests = this.host.storage.listApprovalRequests(run.id)

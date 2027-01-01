@@ -262,7 +262,7 @@ test('a queued retest outside the labs fails unsent and leaves its finished run 
   }
 })
 
-test('a verification goes on only in a lab, and needs no source for it', t => {
+test('the verification phase goes on only in a lab; its checks ask for source themselves', t => {
   for (const origin of [LAB, ...OUTSIDE]) {
     const { store, runId } = oldRun(t, origin)
     placeRun(store, runId, { status: 'running', phase: 'verification' })
