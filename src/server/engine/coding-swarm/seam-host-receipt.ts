@@ -60,6 +60,11 @@ import {
 import { wsEndpointOf } from '../../verify/coding-prove/prove-cross-site-cswsh.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import { agentProofAttribution } from '../../verify/inline/exec-verify-finding-identity.ts'
+import {
+  confirmedDispatchOf,
+  UNDECLARED_OPERATIONS,
+  type OperationReader,
+} from '../../verify/confirmed-dispatch.ts'
 import { resolveConfirmedOpId } from '../../verify/confirmed-finding-identity.ts'
 import { NO_FINDING_PLACES, type FindingPlaceReader } from './finding-place.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -265,6 +270,8 @@ export type PersistHostConfirmedReceipt = (
   receipt: HostConfirmedProofReceipt,
   /** Names the function in the source that answered a request; the run's own reader, never the receipt's word. */
   placeOf: FindingPlaceReader,
+  /** The run's surface ledger reading a request: which pairs of its query or form name a handler. */
+  operationOf: OperationReader,
 ) => HostReceiptRef | null
 
 /** Bind the run's `FindingSink`, fact log and secrets into the seam's direct host-receipt persistence port. */
@@ -272,10 +279,14 @@ export function bindHostReceiptPersistence(deps: {
   readonly sink: FindingSink
   readonly factLog: HostFactLog
   readonly secrets: readonly NamedSecret[]
-}): (receipt: HostConfirmedProofReceipt, placeOf?: FindingPlaceReader) => HostReceiptRef | null {
+}): (
+  receipt: HostConfirmedProofReceipt,
+  placeOf?: FindingPlaceReader,
+  operationOf?: OperationReader,
+) => HostReceiptRef | null {
   const kernel = createProveHostKernel()
-  return (receipt, placeOf = NO_FINDING_PLACES) =>
-    persistHostConfirmedReceipt({ ...deps, kernel, placeOf }, receipt)
+  return (receipt, placeOf = NO_FINDING_PLACES, operationOf = UNDECLARED_OPERATIONS) =>
+    persistHostConfirmedReceipt({ ...deps, kernel, placeOf, operationOf }, receipt)
 }
 
 /**
@@ -637,6 +648,19 @@ export function hostReceiptMutationOf(
 const findingMethodOf = (wireVerb: string): HttpMethod | null =>
   httpMethods.find(m => m === requestMethodOf(wireVerb)) ?? null
 
+/** The finding's title: a worker's own words, or `label` and the route, naming the handler the request chose either way. */
+function titleOf(
+  { hypothesis }: HostConfirmedProofReceipt,
+  label: string,
+  pathAndQuery: string,
+  dispatch: string,
+): string {
+  const path = pathAndQuery.split('?', 1)[0]
+  const own = hypothesis?.trim()
+  if (!own) return `${label} ${path}${dispatch && `?${dispatch}`}`
+  return dispatch === '' || own.includes(dispatch) ? own : `${own} (${path}?${dispatch})`
+}
+
 function persistHostConfirmedReceipt(
   deps: {
     readonly sink: FindingSink
@@ -644,19 +668,20 @@ function persistHostConfirmedReceipt(
     readonly secrets: readonly NamedSecret[]
     readonly kernel: BoundKernel
     readonly placeOf: FindingPlaceReader
+    readonly operationOf: OperationReader
   },
   r: HostConfirmedProofReceipt,
 ): CalibratedHostReceiptRef | null {
   if (!r.confirmed || !isHostSettledIdentity(deps.kernel, r)) return null
   const secrets = [...deps.secrets]
   // Every cited Round-1 / Round-2 exchange must be host-recorded: a forged or dropped id is never silently skipped.
-  const cited = [...new Set(r.exchangeIds)]
-  if (cited.some(id => !deps.factLog.getExchange(id))) return null
-  if (cited.length === 0 && !citesNoExchangeByConstruction(r)) return null
-  if (!compositeIsBound(r, new Set(cited))) return null
+  const citedIds = [...new Set(r.exchangeIds)]
+  if (citedIds.some(id => !deps.factLog.getExchange(id))) return null
+  if (citedIds.length === 0 && !citesNoExchangeByConstruction(r)) return null
+  if (!compositeIsBound(r, new Set(citedIds))) return null
   const oobEventIds = [...new Set(r.oobEventIds)]
   if (oobEventIds.some(id => !deps.factLog.getOobEvent(id))) return null
-  const recorded = deps.factLog.orderedExchanges(cited)
+  const recorded = deps.factLog.orderedExchanges(citedIds)
   const exchangeIds = recorded.map(f => f.exchangeId)
   const target = resolveReceiptTarget(r, deps.factLog, recorded)
   if (!target) return null
@@ -669,10 +694,13 @@ function persistHostConfirmedReceipt(
   const attribution = agentProofAttribution(r.vulnClass)
   const copy = settlementCopy(r)
   const reason = redact(`${copy.confirmedBy}: ${r.reasonCode}`, secrets)
-  const title = redact(
-    r.hypothesis?.trim() || `${attribution.label} on ${method} ${pathAndQuery.split('?')[0]}`,
-    secrets,
-  )
+  const mutation = mutationIdentityOf(r, target, recorded)
+  const cited = recorded.map(f => ({
+    ...{ origin: f.origin, method: f.method, pathAndQuery: f.pathAndQuery },
+    ...{ headers: f.requestHeaders ?? {}, body: f.rawRequestBody ?? null },
+  }))
+  const dispatch = confirmedDispatchOf(target, cited, mutation, deps.operationOf)
+  const title = redact(titleOf(r, `${attribution.label} on ${method}`, pathAndQuery, dispatch), secrets)
   const receipt = kernelCustodyReceiptRow({
     vulnClass: r.vulnClass,
     target: { origin, method: wireVerb, pathAndQuery },
@@ -721,7 +749,8 @@ function persistHostConfirmedReceipt(
     method,
     path: pathAndQuery,
     ...(opId ? { opId } : {}),
-    mutation: mutationIdentityOf(r, target, recorded),
+    mutation,
+    dispatch,
     vulnClass: r.vulnClass,
     sourceOrigins: [...new Set([origin, ...recorded.map(f => f.origin)])],
     receipt,

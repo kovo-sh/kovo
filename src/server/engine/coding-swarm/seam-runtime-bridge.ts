@@ -566,6 +566,7 @@ export function buildCodingSwarmRuntimeFromSeam(
               kind: 'bound',
               held: () => seam.routes ?? [],
             },
+            (request, formPairs) => surfaceLedger.identityOf(request, formPairs),
           ),
         ),
       ),

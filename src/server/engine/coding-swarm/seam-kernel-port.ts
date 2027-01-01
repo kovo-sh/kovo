@@ -55,6 +55,7 @@ import {
   type PersistedProveArtifact,
 } from '../../verify/coding-prove/prove-artifact.ts'
 import { receiptExchangeIdsOf } from '../../verify/coding-prove/prove-receipt-probe.ts'
+import { UNDECLARED_OPERATIONS, type OperationReader } from '../../verify/confirmed-dispatch.ts'
 import { NO_FINDING_PLACES, type FindingPlaceReader } from './finding-place.ts'
 import { seamCredentialVaultPort } from './seam-credential-vault.ts'
 import {
@@ -225,6 +226,8 @@ export function createSeamKernelPort(
     kind: 'unavailable',
     reason: 'seam_no_surface_ledger',
   },
+  /** Reads which operation a confirmed request names, off the run's surface ledger. */
+  operationOf: OperationReader = UNDECLARED_OPERATIONS,
 ): SeamKernelPort {
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
@@ -511,7 +514,7 @@ export function createSeamKernelPort(
     }
     let ref: ReturnType<typeof persist>
     try {
-      ref = persist(receipt, placeOf)
+      ref = persist(receipt, placeOf, operationOf)
     } catch (err) {
       return persistFailed(receipt, err)
     }
