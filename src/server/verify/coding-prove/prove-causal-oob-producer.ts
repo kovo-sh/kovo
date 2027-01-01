@@ -24,7 +24,7 @@ import type {
   OobListenerProtocol,
   OobTriggerShape,
 } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
-import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { FactBinaryCustody, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofFacadeResult, OobCustodyCausalRequest } from '../../kernel/index.ts'
 import {
   type OobBoundaryReceipt,
@@ -110,6 +110,11 @@ export interface OobCausalHostRound {
    * `principal` axis reads THIS plane, exactly as every other round settlement's `roundFactExchanges` does.
    */
   readonly wireAuthCustody: (exchangeId: string) => WireAuthCustodyPlane
+  /**
+   * The raw response bytes the broker held for an exchange whose body is no UTF-8 text (`null`: the recorded text is the
+   * body). The fact log spells each such octet `?`, so its text alone reads as a whole body that lost nothing.
+   */
+  readonly binaryCustody: (exchangeId: string) => FactBinaryCustody | null
 }
 
 export type OobCausalUnarmedReason =
@@ -136,7 +141,7 @@ const unarmed = (reason: OobCausalUnarmedReason): OobCustodyCausalArming => ({
  * to both (QA-F25EF5CEB n5), so an unordered or unwindowed fact stays unstamped and binds no span.
  */
 const ledgerRowOf =
-  (round: Pick<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody'>) =>
+  (round: Pick<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody' | 'binaryCustody'>) =>
   (f: Readonly<HostExchangeFact>, i: number): RawFactExchangeInput => ({
     exchangeId: f.exchangeId,
     seq: i + 1,
@@ -162,6 +167,7 @@ const ledgerRowOf =
     requestBody: f.rawRequestBody,
     responseHeaders: { ...f.responseHeaders },
     responseBody: f.rawResponseBody,
+    responseBinary: round.binaryCustody(f.exchangeId),
   })
 
 const msOrNull = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : null)
@@ -345,6 +351,7 @@ export function settleRoundOobCausal(
     readonly readbackRefs: readonly string[]
     readonly hostOrder: OobCausalHostRound['hostOrder']
     readonly wireAuthCustody: OobCausalHostRound['wireAuthCustody']
+    readonly binaryCustody: OobCausalHostRound['binaryCustody']
   },
   opts: {
     readonly onCounter: ((name: string, delta?: number) => void) | undefined
@@ -389,6 +396,7 @@ export function settleRoundOobCausal(
   const arming = buildOobCustodyCausalRequest({
     ...{ runId: round.runId, facts, probe, watchUntilMs, hostOrder: round.hostOrder },
     wireAuthCustody: round.wireAuthCustody,
+    binaryCustody: round.binaryCustody,
     control: control ? { kind: 'sent', carrier: control } : { kind: 'missing' },
     window:
       l.kind === 'stored_trigger_bound'

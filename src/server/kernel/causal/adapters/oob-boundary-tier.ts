@@ -26,15 +26,32 @@
  * admin webhook / URL-tester shape.
  * Every receipt is run-bound, digest-attested and replay-checked (a spent canary or receipt token fails closed); a
  * run-shared receipt inside the control's watch is never attributed to the probe; an unreadable sealed plane fails
- * closed (`oob_boundary_planes_unsealed`). The window / control / address-class primitives are the shared
- * `oob-custody-trigger.ts` ones the legacy `oob-custody` oracle reads.
+ * closed (`oob_boundary_planes_unsealed`), and so does a control or pre-probe response the decoded sentinel scan cannot
+ * read through (`opaque`): only its `absent` arm shows a secret was not there. The window / control / address-class
+ * primitives are the shared `oob-custody-trigger.ts` ones the legacy `oob-custody` oracle reads.
  */
+import {
+  assessEnvelopeCompleteness,
+  contentBody,
+  frameResponseWireBody,
+} from '../../evidence-view/wire-completeness.ts'
 import { custodyWitness } from '../../support/custody-token.ts'
+import {
+  scanDecodedSentinel,
+  scanText,
+  sentinelForms,
+  UNOBSERVABLE,
+  type BodyScan,
+  type DecodedSentinelScan,
+  type SentinelForms,
+} from '../../support/decoded-sentinel-scan.ts'
 import { sameTargetExceptValue, type SealedRequestPlanes } from '../../support/evidence-binding.ts'
+import { wireHeaderValues } from '../../wire-leaves.ts'
 import { planesWitnessAbsence } from '../../support/plane-decode.ts'
 import {
   type ClockArm,
   hostInstantOf,
+  legacyClockBefore,
   legacyClockStrictlyBefore,
   strictlyBeforeByHostOrder,
 } from '../../support/host-order.ts'
@@ -60,6 +77,8 @@ import {
 import {
   foldSealedOutcome,
   foldStatus,
+  isWholeOkStatus,
+  outcomeAdmits,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
@@ -181,7 +200,7 @@ const SIGNED_PROBE_TOKEN_PREFIX = 'kovo-oob1.'
 const fail = (code: OobTierReject): OobTierResult => ({ ok: false, code })
 const okMs = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 const sameToken = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
-const isLowerHex = (s: unknown, n: number): boolean => {
+const isLowerHex = (s: unknown, n: number): s is string => {
   if (typeof s !== 'string' || s.length !== n) return false
   for (let i = 0; i < n; i++) {
     const c = s.charCodeAt(i)
@@ -197,7 +216,8 @@ interface SealedPlanes {
   readonly sent: number
   readonly done: number
   readonly request: string
-  readonly response: string
+  /** The whole response body: its exact wire text, or the bytes the host held when no text spells them. */
+  readonly body: BodyScan
   /** Sealed response headers + body, for absence / echo-isolation vetoes (never readback credit). */
   readonly responsePlane: string
   /** Every sealed request plane, for the one control-pairing primitive (`sameTargetExceptValue`). */
@@ -211,6 +231,56 @@ function bodyText(p: FactEvidenceProjection, arm: CustodyArm, plane: 'request' |
   return t.suffix === 'envelope_absent' ? '' : null
 }
 
+const HTTP_PARTIAL_CONTENT = 206 // RFC 9110 15.3.7
+/**
+ * The headers let held bytes be one whole, uncoded body (the `file-boundary` oracle's rule): no partial content, no
+ * repeated `Content-Length`, and no content coding, whose bytes would hide a secret from a byte scan.
+ */
+function framesWholeBytes(f: CustodyArm['fact']): boolean {
+  const { values, malformed } = wireHeaderValues(f.responseHeaders)
+  const lines = (name: string): readonly string[] => values.get(name) ?? []
+  return (
+    !malformed &&
+    f.status !== HTTP_PARTIAL_CONTENT &&
+    lines('content-range').length === 0 &&
+    lines('content-length').length <= 1 &&
+    lines('content-encoding').every(v => v.trim().toLowerCase() === 'identity')
+  )
+}
+
+/**
+ * The arm's whole response body: sealed wire text, else the complete bytes of its host binary custody. The bytes pass the
+ * one RFC 9110 framer every sealed text body passes (`204` / `HEAD` / `304` / interim content, declared length, cut mark,
+ * capture ceiling), which reads only their count: a stand-in of that many octets frames exactly as they do.
+ */
+function responseBodyScan(p: FactEvidenceProjection, arm: CustodyArm): BodyScan {
+  const text = bodyText(p, arm, 'response')
+  if (text !== null) return { kind: 'whole_text', text }
+  const f = arm.fact
+  const held = f.responseBinary
+  if (held === null || f.status === null || !framesWholeBytes(f)) return UNOBSERVABLE
+  const bytes = Buffer.from(held.bodyBase64, 'base64')
+  if (bytes.toString('base64') !== held.bodyBase64) return UNOBSERVABLE
+  const frame = {
+    method: f.method,
+    status: f.status,
+    target: f.pathAndQuery,
+    requestHeaders: f.hasRecordedRequestPlane ? Object.entries(f.requestHeaders) : null,
+    responseHeaders: Object.entries(f.responseHeaders),
+  }
+  const framed = frameResponseWireBody(' '.repeat(bytes.length), null, frame, held.truncated)
+  return assessEnvelopeCompleteness(contentBody(framed)).kind === 'complete'
+    ? { kind: 'whole_bytes', bytes }
+    : UNOBSERVABLE
+}
+
+/** The forms of no value: a scan for them only says whether the response could be read through. */
+const NO_SENTINEL: SentinelForms = { frags: new Set(), b64: [] }
+const scanResponse = (s: SealedPlanes, forms: SentinelForms): DecodedSentinelScan =>
+  scanDecodedSentinel(s.body, s.arm.fact.responseHeaders, forms)
+/** Every byte and decoding of the response was read: a sentinel seen in one plane never vouches for another. */
+const readThrough = (s: SealedPlanes): boolean => scanResponse(s, NO_SENTINEL).kind === 'absent'
+
 /** Host-ms sealed planes (receipts are host-ms instants); an arm without sealed causal order stays unsealed too. */
 function sealedPlanesOf(p: FactEvidenceProjection, arm: CustodyArm | null): SealedPlanes | null {
   const o = arm?.fact.hostMs ?? null
@@ -222,7 +292,8 @@ function sealedPlanesOf(p: FactEvidenceProjection, arm: CustodyArm | null): Seal
   )
     return null
   const req = bodyText(p, arm, 'request')
-  const res = bodyText(p, arm, 'response')
+  const body = responseBodyScan(p, arm)
+  const res = scanText(body)
   if (req === null || res === null) return null
   const f = arm.fact
   const head = Object.entries(f.requestHeaders).map(([k, v]) => `${k}: ${v}`)
@@ -243,7 +314,7 @@ function sealedPlanesOf(p: FactEvidenceProjection, arm: CustodyArm | null): Seal
     sent: o.startedAtMs,
     done: o.endedAtMs,
     request,
-    response: res,
+    body,
     responsePlane,
     planes,
   }
@@ -322,6 +393,8 @@ interface TierCtx {
    * probe's send, but the probe's and its readbacks' (isolation: absence at every decode depth).
    */
   readonly iso: readonly string[]
+  /** An isolated response shows the readback secret under some decoding (`scanDecodedSentinel`). */
+  readonly leaked: boolean
   readonly openMs: number
   readonly endMs: number
   readonly gate: (hits: readonly OobSentinelReceipt[]) => AddressClassTier
@@ -342,6 +415,36 @@ function receiptOk(r: OobBrokerReceipt, kinds: readonly Kind[], x: TierCtx): boo
   return isLowerHex(r.servedSecretSha256, SHA256_HEX_CHARS)
 }
 
+/** The response, closed at or after the broker served `secret` (host ms `at`), shows it verbatim. */
+const showsServed = (s: SealedPlanes, secret: string, at: number): boolean =>
+  atOrBefore(at, s.done) && scanText(s.body)?.toLowerCase().includes(secret) === true
+
+/** Next.js Server-Action answers that refuse or move the caller under any status (the sealed fold reads the same two). */
+const ACTION_REFUSAL_HEADERS = ['x-action-redirect', 'x-nextjs-action-not-found'] as const
+
+/**
+ * `arm` is a served read whose own body shows the readback secret. It only picks the read a redirected twin rests on;
+ * whether that secret proves a fetch is `readbackTier`'s verdict alone. Bytes no fold decodes carry no readable outcome,
+ * so they need a whole `2xx` and neither Server-Action refusal header.
+ */
+export function servedReadShows(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  rb: Extract<OobReadbackCustody, { readonly kind: 'host_held_secret' }>,
+): boolean {
+  const read = sealedPlanesOf(p, arm)
+  if (read === null || !showsServed(read, rb.responseSecret, rb.receipt.receivedAtMs)) return false
+  if (read.body.kind !== 'whole_bytes')
+    return outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
+  return (
+    isWholeOkStatus(p.view.read(p.view.status(arm.ref))) &&
+    ACTION_REFUSAL_HEADERS.every(name => {
+      const values = p.view.wireHeaders(arm.ref, 'response', name)
+      return !('kind' in values) && values.length === 0
+    })
+  )
+}
+
 /** Tier A: the receipt-attested broker secret echoed by the probe's sealed response or its sealed readback. */
 function readbackTier(x: TierCtx): Tier {
   const rb = x.b.readback
@@ -358,7 +461,8 @@ function readbackTier(x: TierCtx): Tier {
     return fail('oob_readback_unattested')
   // Non-echo seal: `iso` holds EVERY sealed request plane (the probe's own included), so a secret any request carried,
   // e.g. the probe's URL-request canary, is an echo and never a fetch.
-  if (!custodyWitness(x.iso, secret, 'absence')) return fail('oob_readback_echo_not_isolated')
+  if (x.leaked || !custodyWitness(x.iso, secret, 'absence'))
+    return fail('oob_readback_echo_not_isolated')
   // The receipt rides the probe's own host-minted callback (the broker minted the secret for that fetch), or an
   // unsigned companion; a signed token on any other carrier, or a secret equal to either canary, never reads back.
   const t = rb.receipt.token
@@ -375,9 +479,7 @@ function readbackTier(x: TierCtx): Tier {
       x.c.httpHitAtMs !== at)
   )
     return fail('oob_readback_unattested')
-  const echoes = (s: SealedPlanes): boolean =>
-    atOrBefore(at, s.done) && s.response.toLowerCase().includes(secret)
-  if (![x.probe, ...x.afterRead].some(echoes)) return null
+  if (![x.probe, ...x.afterRead].some(s => showsServed(s, secret, at))) return null
   // Audit 12: an external `readback_served` full-read reaches internal space only from an attested-private base; a
   // public / unattested one is the by-design public fetcher (the blind internal / IMDS / redirect tiers decide). An
   // admin's URL tester reads a private base by design too, so both principals clear the writer gate.
@@ -436,8 +538,10 @@ function storedControlFirstPlanes(p: FactEvidenceProjection, x: TierCtx): readon
     const s = sealedPlanesOf(p, p.arm(f))
     if (s === null) return null
     planes.push(s.request)
-    if (!atOrBefore(writer.sent, s.sent) || p.view.order(writer.arm.ref, s.arm.ref) !== 'before')
+    if (!atOrBefore(writer.sent, s.sent) || p.view.order(writer.arm.ref, s.arm.ref) !== 'before') {
+      if (!readThrough(s)) return null
       planes.push(s.responsePlane)
+    }
   }
   return planes
 }
@@ -575,6 +679,18 @@ const httpTier = (t: OobBoundaryTier): boolean =>
 const firstProven = (a: Tier, i: Tier): OobTierResult =>
   i?.ok === true ? i : (a ?? i ?? fail('oob_external_blind_webhook_only'))
 
+/**
+ * `s` was sent after the probe, on the sealed host order and never against the ms clock: a pre-probe read sent in the
+ * probe's own millisecond stays a pre-probe read.
+ */
+const sentAfterProbe = (probe: SealedPlanes, s: SealedPlanes): boolean => {
+  const sent = (x: SealedPlanes): ClockArm => ({
+    span: hostInstantOf(x.arm.fact.hostOrder?.sent),
+    timestampMs: x.sent,
+  })
+  return strictlyBeforeByHostOrder(sent(probe), sent(s), legacyClockBefore)
+}
+
 /** Derives the K4 boundary tier of a direct-trigger OOB callback (first proven tier, Tier A before Tier B). */
 export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim): OobTierResult {
   const b = c.boundary
@@ -589,20 +705,27 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
     return fail('oob_boundary_planes_unsealed')
   const reads = afterRead.filter(a => a !== null)
   const own = new Set([c.probeExchangeId, c.controlExchangeId])
-  if (reads.some(a => own.has(a.arm.fact.exchangeId) || !atOrBefore(probe.sent, a.sent)))
+  if (reads.some(a => own.has(a.arm.fact.exchangeId) || !sentAfterProbe(probe, a)))
     return fail('oob_boundary_planes_unsealed')
   const echoSources = new Set([c.probeExchangeId, ...afterIds])
+  const secret = rb.kind === 'host_held_secret' ? rb.responseSecret : null
+  const forms = isLowerHex(secret, RESPONSE_SECRET_HEX_CHARS) ? sentinelForms(secret) : NO_SENTINEL
   const iso: string[] = []
+  let leaked = false
   for (const f of p.facts) {
     const s = sealedPlanesOf(p, p.arm(f))
     if (s === null) return fail('oob_boundary_planes_unsealed')
     iso.push(s.request)
-    // Every request plane, the control's response and every response of an exchange not sent at or after the probe's
+    // Every request plane, the control's response and every response of an exchange not sent after the probe's
     // send (pre-probe and straddling ones included): a post-probe exchange (an async `settle()` poll) relaying the
     // secret the probe's fetch minted is a readback, never an echo.
-    const postProbe = atOrBefore(probe.sent, s.sent)
-    if (!echoSources.has(f.exchangeId) && (f.exchangeId === c.controlExchangeId || !postProbe))
+    const postProbe = sentAfterProbe(probe, s)
+    if (!echoSources.has(f.exchangeId) && (f.exchangeId === c.controlExchangeId || !postProbe)) {
+      // Only a response read through to the end can show the secret absent: an opaque one isolates nothing.
+      if (!readThrough(s)) return fail('oob_boundary_planes_unsealed')
+      leaked ||= scanResponse(s, forms).kind === 'present'
       iso.push(s.responsePlane)
+    }
   }
   const spent = new Set(b.spentTokens.map(t => t.toLowerCase()))
   const receipts = [...b.sentinelReceipts, ...(rb.kind === 'host_held_secret' ? [rb.receipt] : [])]
@@ -616,6 +739,7 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
     control,
     afterRead: reads,
     iso,
+    leaked,
     openMs: probe.sent,
     endMs: probe.done,
     gate,

@@ -22,6 +22,7 @@ import {
   oobCausalConfirmationOf,
   settleRoundOobCausal,
 } from '../prove-causal-oob-producer.ts'
+import type { FactBinaryCustody } from '../../../kernel/fact-graph/types.ts'
 import type { HostOrderFields } from '../prove-host-order.ts'
 import {
   evidenceFactLog,
@@ -48,12 +49,14 @@ import {
   afterReadBodies,
   bindStoredTriggerLineage,
   carriedMints,
+  controlAnswerScan,
   inertMintDiagnostic,
   externalOnlyHint,
   INTERNAL_CONTROL_OVERLAP_HINT,
   lineageCounter,
   noHitCallbackBaseDiagnostic,
   oobTriggerLineageFact,
+  opaqueControlFact,
   pendingControlWatchMs,
 } from './trigger-lineage.ts'
 import {
@@ -133,6 +136,8 @@ export async function attestRoundOobCustody(args: {
   readonly causalCore: CausalKisCore
   /** The round's monotonic host order stamps (`roundHostOrder`): the causal ledger's order, never wall-clock ms. */
   readonly hostOrder: (exchangeId: string) => HostOrderFields
+  /** The broker's raw bytes of a recorded response that is no UTF-8 text (`null`: none held). */
+  readonly binaryCustody: (exchangeId: string) => FactBinaryCustody | null
   readonly onCounter?: ((name: string, delta?: number) => void) | undefined
 }): Promise<ProveOobRoundAttestation> {
   const { port } = args
@@ -235,6 +240,7 @@ export async function attestRoundOobCustody(args: {
     {
       ...{ custody, runId: args.runId, mints: args.mints, facts, settled },
       ...{ readbackRefs: args.readbackRefs, hostOrder: args.hostOrder },
+      binaryCustody: args.binaryCustody,
       wireAuthCustody: id => wireAuthCustodyPlane(factLog, factLog.getExchange(id), args.onCounter),
     },
     { onCounter: args.onCounter, causalCore: args.causalCore },
@@ -257,6 +263,12 @@ export async function attestRoundOobCustody(args: {
     args.onCounter?.(`coding_prove.oob.custody_rejected.${reasonCode}`)
     const diagnostic =
       oobTriggerLineageFact(settled.lineage) +
+      opaqueControlFact(
+        controlAnswerScan(
+          { facts, readbackRefs: args.readbackRefs, binaryCustody: args.binaryCustody },
+          settled.input,
+        ),
+      ) +
       (kernelCode === 'oob_control_missing'
         ? inertMintDiagnostic(args.mints, settled.inertControl)
         : kernelCode === 'control_twin_unordered'
