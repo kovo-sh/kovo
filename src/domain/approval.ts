@@ -248,6 +248,27 @@ function extractRawPathname(pathAndQuery: string): string {
   return raw.startsWith('/') ? raw : `/${raw}`
 }
 
+const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true })
+
+/**
+ * The one percent-decoding the address checks judge by: every valid escape is decoded whatever stands beside it, a
+ * malformed `%` stays as spelled and bytes that are no UTF-8 read as U+FFFD, so a bad escape never hides a good one.
+ */
+export function decodeValidEscapes(text: string): string {
+  // @syntactic-regex: rfc RFC 3986 §2.1 percent-encoded octets
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, run =>
+    UTF8.decode(Uint8Array.from(run.slice(1).split('%'), hex => parseInt(hex, 16))),
+  )
+}
+
+/** The decoded path of a request; `null` when its encoding is malformed, so servers may disagree on what it names. */
+function decodedPathname(pathAndQuery: string): string | null {
+  const raw = extractRawPathname(pathAndQuery)
+  const decoded = decodeValidEscapes(raw)
+  // @syntactic-regex: rfc RFC 3986 §2.1 a `%` that starts no percent-encoded octet
+  return /%(?![0-9a-f]{2})/i.test(raw) || decoded.includes('\uFFFD') ? null : decoded
+}
+
 /**
  * Browser-safe normalization mirroring `normalizeApprovalPathPattern(..., { source: 'card_path' })`:
  * collapses concrete ID segments to `*`, escapes worker `*`/`**` segments to `%2a`/`%2a%2a`, and
@@ -276,15 +297,12 @@ export function normalizeClientApprovalPath(pathAndQuery: string): string {
 
 /**
  * True when a request path targets a high-risk, destructive, financial, external-comms, admin,
- * credential, upload, or worker-glob route that a host-wide non-destructive lease MUST NEVER cover.
+ * credential, upload, or worker-glob route that a host-wide non-destructive lease MUST NEVER cover, or has a
+ * malformed encoding.
  */
 export function isHighRiskOrExternalMutationPath(pathAndQuery: string): boolean {
-  let pathname = extractRawPathname(pathAndQuery)
-  try {
-    pathname = decodeURIComponent(pathname)
-  } catch {
-    // Keep raw pathname when percent-encoding is malformed.
-  }
+  const pathname = decodedPathname(pathAndQuery)
+  if (pathname === null) return true
   for (const seg of pathname.split('/')) {
     if (!seg) continue
     if (seg.includes('*') || hasDestructiveActionToken(seg)) return true
@@ -361,16 +379,12 @@ const PRIVILEGE_OR_CREDENTIAL_SUBJECTS: readonly string[] = [
 /**
  * True when any path segment anchors a privilege (`admin`, `roles`, `permissions`, ...) or credential (`password`,
  * `apikeys`, `mfa`, ...) subject from {@link HIGH_RISK_SUBJECT_GROUPS} at a word boundary (`adminUsers`,
- * `reset-password`, `userroles`), or is a worker glob (fail closed). Account, role and credential routes are never
- * disposable local-lab writes.
+ * `reset-password`, `userroles`), is a worker glob, or the path's encoding is malformed (fail closed). Account, role
+ * and credential routes are never disposable local-lab writes.
  */
 export function isPrivilegeOrCredentialPath(pathAndQuery: string): boolean {
-  let pathname = extractRawPathname(pathAndQuery)
-  try {
-    pathname = decodeURIComponent(pathname)
-  } catch {
-    // Keep raw pathname when percent-encoding is malformed.
-  }
+  const pathname = decodedPathname(pathAndQuery)
+  if (pathname === null) return true
   return pathname.split('/').some(seg => {
     if (!seg) return false
     if (seg.includes('*')) return true
