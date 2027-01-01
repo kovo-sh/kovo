@@ -77,10 +77,44 @@ describe('recordBrokerExchange: request header names fold case-insensitively', (
     assert.equal(repeats, true)
   })
 
+  test('0 FP: a wire repeat matching the caller value still keeps every spelling', () => {
+    const wire = { 'X-Org': 'org-b', 'x-org': 'org-a' }
+    const { headers, repeats } = recorded({ 'X-ORG': 'org-a' }, wire)
+    assert.deepEqual(headers, { 'X-ORG': 'org-a', ...wire })
+    assert.equal(repeats, true)
+  })
+
   test('0 FP: a name the caller itself repeated stays repeated', () => {
     const { repeats } = recorded({ 'X-Org': 'org-a', 'x-org': 'org-b' }, { 'x-org': 'org-b' })
     assert.equal(repeats, true)
   })
+
+  test('0 FP: a whitespace-padded caller repeat stays repeated', () => {
+    const { headers, repeats } = recorded(
+      { ' X-Org': 'org-a', 'X-Org': 'org-b' },
+      { 'x-org': 'org-b' },
+    )
+    assert.deepEqual(headers, { ' X-Org': 'org-a', 'X-Org': 'org-b', 'x-org': 'org-b' })
+    assert.equal(repeats, true)
+  })
+
+  test('0 FP: a non-ASCII respelling never folds into an ASCII wire name', () => {
+    const { headers, repeats } = recorded({ 'X-\u212aey': 'v' }, { 'x-key': 'v' })
+    assert.deepEqual(headers, { 'X-\u212aey': 'v', 'x-key': 'v' })
+    assert.equal(repeats, true)
+  })
+
+  for (const [callerName, wireName] of [
+    ['Constructor', 'constructor'],
+    ['Prototype', 'prototype'],
+    ['__Proto__', '__proto__'],
+  ] as const)
+    test(`0 FP: mixed-case ${callerName} is preserved when wire carries lowercase ${wireName}`, () => {
+      const wire = Object.assign(Object.create(null) as Headers, { [wireName]: 'secret-mode' })
+      const { headers, repeats } = recorded({ [callerName]: 'secret-mode' }, wire)
+      assert.deepEqual(headers, { [callerName]: 'secret-mode' })
+      assert.equal(repeats, false)
+    })
 })
 
 const TOKENS = { victim: 'victim-session-3c71e9a04b', peer: 'peer-session-58d2f6b1c7' } as const
@@ -252,6 +286,71 @@ test('TP: a redacted mixed-case Cookie line keeps the cross-site form POST findi
   assert.equal(out.confirmed, true, JSON.stringify(out))
 })
 
+describe('0 FP: mixed-case reserved-key custom headers stay on the fact and veto CSRF', () => {
+  for (const [callerName, wireName] of [
+    ['Constructor', 'constructor'],
+    ['Prototype', 'prototype'],
+    ['__Proto__', '__proto__'],
+  ] as const)
+    test(`0 FP: ${callerName} is not erased when wire carries lowercase ${wireName}`, () => {
+      const origin = 'https://app-a.test'
+      const log = new HostFactLog({ signingKey: 'test-signing-key-0003' })
+      const hop = (id: string, arm: 'control' | 'probe', email: string, respHeaders: Headers) => {
+        const isProbe = arm === 'probe'
+        const target = { origin, method: isProbe ? 'POST' : 'GET', pathAndQuery: '/v1/profile' }
+        const form: Headers = isProbe
+          ? { origin: 'https://evil.example', 'content-type': 'application/x-www-form-urlencoded' }
+          : {}
+        const reqWire = isProbe
+          ? Object.assign(Object.create(null) as Headers, {
+              cookie: '[redacted]',
+              ...form,
+              [wireName]: '1',
+            })
+          : { cookie: '[redacted]' }
+        log.recordBrokerExchange(
+          id,
+          {
+            ...target,
+            headers: {
+              Cookie: 'sid=alice-session-001',
+              ...form,
+              ...(isProbe ? { [callerName]: '1' } : {}),
+            },
+            ...(isProbe ? { body: `email=${encodeURIComponent(email)}` } : {}),
+          },
+          {
+            ...target,
+            personaHandle: 'alice',
+            status: 200,
+            reqHeaders: reqWire,
+            respHeaders: { 'content-type': 'application/json', ...respHeaders },
+            body: JSON.stringify({ email }),
+            bodyTruncated: false,
+            durationMs: 1,
+          },
+          { arm, actorTenant: 'acme', actorRole: 'member', startedAt: log.size * 1000 + 1000 },
+        )
+      }
+      hop('ex-pre', 'control', 'alice@app-a.test', {
+        'set-cookie': 'sid=alice-session-001; Path=/; SameSite=None; Secure',
+      })
+      hop('ex-prb', 'probe', 'pwned@evil.example', {})
+      hop('ex-post', 'control', 'pwned@evil.example', {})
+      const out = verifyReceipt(
+        {
+          vulnClass: 'csrf',
+          target: { origin, method: 'POST', pathAndQuery: '/v1/profile' },
+          exchangeIds: ['ex-pre', 'ex-prb', 'ex-post'],
+          claimedDelta:
+            'Email changed via cross-origin POST requiring CORS-unsafe reserved-key header',
+        },
+        log.toHostSignedTranscript(),
+      )
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+    })
+})
+
 const CANARY = 'kovo_tc_f82d9c4b1e7a6035d28f4a9c1b3e5760'
 type Plane = { readonly query?: string; readonly headers?: Headers }
 
@@ -386,4 +485,131 @@ describe('a value the broker redacted never reads as an anonymous read', () => {
   test('0 FP: a short secret-named query value may have authenticated the read', () => {
     assert.equal(anonymousReadConfirms({}, { query: 'api_key=k12345' }), false)
   })
+
+  for (const [callerName, wireName] of [
+    ['Constructor', 'constructor'],
+    ['Prototype', 'prototype'],
+    ['__Proto__', '__proto__'],
+  ] as const)
+    test(`0 FP: unredacted mixed-case ${callerName} on the probe never reads as an anonymous read`, () => {
+      const origin = 'http://app-a.test'
+      const log = new HostFactLog()
+      const note = JSON.stringify({ id: '101', tenant: 'tenant-a', body: CANARY })
+      const hop = (
+        persona: 'victim' | 'peer' | null,
+        [method, p, status, resBody]: [string, string, number, string],
+        extra: Headers,
+        body?: string,
+      ) => {
+        const json: Headers = body ? { 'content-type': 'application/json' } : {}
+        const wireExtra = Object.create(null) as Headers
+        for (const [k, v] of Object.entries(extra)) wireExtra[k.toLowerCase()] = v
+        const fact = log.recordBrokerExchange(
+          `ex-${log.size}`,
+          {
+            origin,
+            method,
+            pathAndQuery: p,
+            headers: { ...json, ...extra },
+            ...(body ? { body } : {}),
+            ...(persona ? { persona } : {}),
+          },
+          {
+            origin,
+            method,
+            pathAndQuery: p,
+            personaHandle: persona,
+            status,
+            reqHeaders: Object.assign(
+              Object.create(null) as Headers,
+              json,
+              wireExtra,
+              persona ? { 'x-session': `[persona:${persona}:secret]` } : {},
+            ),
+            respHeaders: { 'content-type': 'application/json' },
+            body: resBody,
+            bodyTruncated: false,
+            durationMs: 2,
+            ...(persona
+              ? {
+                  wireCredentialProvenance: {
+                    authenticated: true,
+                    source: 'persona_vault' as const,
+                    sources: ['persona_vault' as const],
+                    personaHandle: persona,
+                    session: null,
+                    headerNames: ['x-session'],
+                    cookieNames: [],
+                    vaultCookieNames: [],
+                    jarCookieNames: [],
+                    vaultHeaderNames: ['x-session'],
+                    callerAuthHeaderNames: [],
+                    authMutated: false,
+                  },
+                }
+              : {}),
+          },
+          {
+            ...(persona ? { actorTenant: TENANTS[persona], actorRole: 'member' } : {}),
+            startedAt: 1000 * (log.size + 1),
+          },
+        )
+        return {
+          exchangeId: fact.exchangeId,
+          seq: fact.seq,
+          origin: fact.origin,
+          method: fact.method,
+          path: fact.pathAndQuery,
+          status: fact.status ?? 0,
+          requestHeaders: { ...fact.requestHeaders },
+          requestBody: fact.rawRequestBody ?? undefined,
+          responseHeaders: { ...fact.responseHeaders },
+          responseBody: resBody,
+          responseJson: JSON.parse(resBody) as unknown,
+          actorPersona: fact.actor ?? 'anonymous',
+          actorTenant: fact.actorTenant,
+          startedAt: fact.startedAt,
+          endedAt: fact.endedAt,
+          timestampMs: fact.timestampMs,
+          attestedAuthHeaders: fact.wireCredentialProvenance?.vaultHeaderNames ?? [],
+        }
+      }
+      const setup = hop(
+        'victim',
+        ['POST', '/notes', 201, note],
+        {},
+        JSON.stringify({ body: CANARY }),
+      )
+      const anon = hop(
+        null,
+        ['POST', '/notes', 401, '{"error":"unauthorized"}'],
+        {},
+        '{"body":"x"}',
+      )
+      const peer = hop('peer', ['GET', '/notes/101', 403, '{"error":"forbidden"}'], {})
+      const probe = hop(null, ['GET', '/notes/101', 200, note], {
+        [callerName]: 'internal-read-key',
+      })
+      assert.equal(Object.hasOwn(probe.requestHeaders, callerName), true, wireName)
+      const verdict = evaluateAnonymousPrivateRead({
+        mode: 'read',
+        victimCanary: CANARY,
+        hostMintLedger: [
+          {
+            canary: CANARY,
+            purpose: 'victim_seed',
+            ownerPersona: 'victim',
+            ownerTenant: 'tenant-a',
+            mintedInExchangeId: setup.exchangeId,
+          },
+        ],
+        victimSetupExchange: setup,
+        probeExchange: probe,
+        controlExchanges: [peer],
+        anonExchanges: [anon],
+        transcript: [setup, anon, peer, probe],
+        priorRunGrants: [],
+      } as Parameters<typeof evaluateAnonymousPrivateRead>[0])
+      assert.equal(verdict.confirmed, false, JSON.stringify(verdict))
+    })
 })

@@ -1122,18 +1122,31 @@ export function decodeRequestFields(step: {
 /**
  * `caller` without the headers `wire` carries under another letter case with the SAME value: one header, not a repeat
  * (RFC 9110 section 5.1). A value the broker redacted or replaced is not the one the caller sent, so that name keeps both
- * spellings and still reads as repeated; so does a name the caller itself repeated.
+ * spellings and still reads as repeated; so does a name the caller or the wire repeated, a non-ASCII key, or a reserved
+ * prototype key whose lowercase `wire` copy `freezeRequestHeaderPlane` strips (folding would erase the header instead of
+ * deduplicating it).
  */
 function withoutWireRespellings(
   caller: Readonly<Record<string, string>>,
   wire: Readonly<Record<string, string>>,
 ): Record<string, string> {
-  const names = Object.keys(caller).map(k => k.toLowerCase())
+  const callerNames = Object.keys(caller).map(k => k.trim().toLowerCase())
+  const wireNames = Object.keys(wire).map(k => k.trim().toLowerCase())
   return Object.fromEntries(
     Object.entries(caller).filter(([k, v]) => {
       const name = k.toLowerCase()
-      const isCallerRepeat = names.indexOf(name) !== names.lastIndexOf(name)
-      return isCallerRepeat || !Object.hasOwn(wire, name) || wire[name] !== v
+      const trimmed = name.trim()
+      const isCallerRepeat = callerNames.indexOf(trimmed) !== callerNames.lastIndexOf(trimmed)
+      const isWireRepeat = wireNames.indexOf(trimmed) !== wireNames.lastIndexOf(trimmed)
+      const hasNonAscii = [...k].some(c => c.charCodeAt(0) > 127)
+      return (
+        isCallerRepeat ||
+        isWireRepeat ||
+        hasNonAscii ||
+        RESERVED_PROTO_KEYS.has(name) ||
+        !Object.hasOwn(wire, name) ||
+        wire[name] !== v
+      )
     }),
   )
 }
