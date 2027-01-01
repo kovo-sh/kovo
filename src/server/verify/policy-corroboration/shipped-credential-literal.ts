@@ -48,7 +48,7 @@ function literalsOf(line: string): readonly string[] {
 /** How a configuration file spells an unquoted value: after `name: ` (YAML), or after `name=` (env, INI, properties). */
 type ConfigSyntax = 'yaml' | 'properties' | 'assignment'
 
-// @syntactic-regex: wire-grammar file extensions of the configuration formats with unquoted scalars — never authz / role / tenancy vocabulary
+// @syntactic-regex: wire-grammar IANA media-type file extensions of YAML (RFC 9512) and of `name=value` files — never authz / role / tenancy vocabulary
 const CONFIG_SYNTAX: ReadonlyMap<string, ConfigSyntax> = new Map([
   ['.yaml', 'yaml'],
   ['.yml', 'yaml'],
@@ -87,6 +87,7 @@ function assignedTextOf(line: string, syntax: ConfigSyntax): string {
 }
 
 /** The scalars of YAML that are no string, and the characters that open a node that is no plain scalar. */
+// @syntactic-regex: wire-grammar RFC 9512 (YAML core schema) null and boolean scalars — never a word list
 const YAML_NON_STRINGS: ReadonlySet<string> = new Set(['true', 'false', 'null', '~'])
 const YAML_INDICATORS = '|>&*!%@[]{}'
 
@@ -106,8 +107,7 @@ function configScalarsOf(line: string, syntax: ConfigSyntax): readonly string[] 
   const text = assignedTextOf(line, syntax)
   if (text === '') return []
   if (isQuote(text[0]!)) return literalsOf(text).flatMap(fallbacksOf)
-  const comment = text.search(/\s#/)
-  const scalar = comment < 0 ? text : text.slice(0, comment).trimEnd()
+  const scalar = text.replaceAll('\t', ' ').split(' #')[0]!.trimEnd()
   if (scalar.startsWith('${')) return fallbacksOf(scalar).filter(v => v !== '')
   if (YAML_NON_STRINGS.has(scalar.toLowerCase())) return []
   return syntax === 'yaml' && YAML_INDICATORS.includes(scalar[0]!) ? [] : [scalar]

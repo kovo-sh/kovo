@@ -224,7 +224,7 @@ describe('a default credential in a committed configuration file', () => {
       shippedCredentialGapOf(
         { restrictionBasis: 'shipped_source_credential' },
         verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [
-          { path, startLine: 1, endLine: 2, role: 'restriction' },
+          { path, startLine: 1, endLine: 2 },
         ]),
         credential,
       )
@@ -346,4 +346,3 @@ describe('the open work of a signed-out request that a carrier let in', () => {
     }
   })
 })
-

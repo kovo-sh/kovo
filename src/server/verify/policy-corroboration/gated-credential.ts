@@ -81,8 +81,7 @@ function slotsOf(f: KisFact): ReadonlyMap<string, Slot> | null {
     const text = stableCanonicalJson(raw)
     if (text === null) return null
     const isScalar = typeof raw === 'string' || typeof raw === 'number'
-    const isCredential =
-      isScalar && classifyAntiForgeryFormField(name, String(raw)) !== 'canonical'
+    const isCredential = isScalar && classifyAntiForgeryFormField(name, String(raw)) !== 'canonical'
     const values = isCredential ? [String(raw)] : []
     slots.set(`argument ${name}`, { carrier: `argument ${name}`, text, values })
   }
@@ -201,7 +200,12 @@ function gatedPathValuesOf(snapshot: KernelInputSnapshotV1, probe: KisFact): rea
     if (segment === '' || isNumericSegment(segment)) return []
     const value = percentDecode(segment)
     const [before, after] = [segments.slice(0, i), segments.slice(i + 1)]
-    const without = new Set([[...before, ...after], [...before, '', ...after]].map(s => s.join('/')))
+    const without = new Set(
+      [
+        [...before, ...after],
+        [...before, '', ...after],
+      ].map(s => s.join('/')),
+    )
     const bare = refusals.find(f => without.has(f.path) && presentsSameSlots(probe, f))
     const other = refusals.find(
       f => swappedValueOf(probe, f, value) !== null && !isServedToAnybody(f),

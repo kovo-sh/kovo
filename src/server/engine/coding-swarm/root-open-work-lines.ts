@@ -143,7 +143,11 @@ const untestedOf = (row: OpenWorkRow): string => {
 
 /** `bare:401`, `x-service-token:200`: what a signed-out request presented, and the status it drew. */
 const carrierAnswerText = ({ carriers, status }: CarrierAnswer): string =>
-  `${carrierNamesOf(carriers).map(name => inertText(name, '')).join('+') || 'bare'}:${status}`
+  `${
+    carrierNamesOf(carriers)
+      .map(name => inertText(name, ''))
+      .join('+') || 'bare'
+  }:${status}`
 
 /** `anon_split=(bare:401,x-service-token:200)`: each refusal a further carrier turned into a serve (`[]`: none). */
 const anonymousSplitCells = ({ anonymousSplits }: OpenWorkRow): string[] =>
