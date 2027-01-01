@@ -25,7 +25,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { isFrozenId } from '../../../domain/lab-copies.ts'
 import type { FrozenId } from '../../../domain/lab-copies.ts'
-import { askLabCopyGate } from './lab-copy-gate-client.ts'
+import { isErr, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
+import { askLabCopyGate, labCopyGateError } from './lab-copy-gate-client.ts'
+import type { LabCopyGateFault } from './lab-copy-gate-client.ts'
 
 const ledgerDir = (stateDir: string): string => join(stateDir, 'lab-copies')
 const ENDING = '.json'
@@ -114,30 +117,38 @@ export class LabCopyLedger {
 }
 
 /** Why the gate still has `frozen`, null when it has not. */
-async function removedAt(gate: string, frozen: FrozenId): Promise<string | null> {
+async function removedAt(
+  gate: string,
+  frozen: FrozenId,
+): Promise<Result<string | null, LabCopyGateFault>> {
   const request = { kind: 'remove', what: { kind: 'frozen', frozen } } as const
   const answer = await askLabCopyGate(gate, request, new AbortController().signal, () => {})
-  if (answer.kind === 'removed' || answer.kind === 'unknown_frozen') return null
-  return 'reason' in answer ? answer.reason : `The gate answered ${answer.kind}.`
+  if (isErr(answer)) return answer
+  const { value } = answer
+  return ok(value.kind === 'removed' || value.kind === 'unknown_frozen' ? null : value.reason)
 }
 
-async function clearLedger(path: string): Promise<void> {
+/** Without an answer of the gate nobody knows what is left there: the ledger stays as it is. */
+async function clearLedger(path: string): Promise<Result<void, LabCopyGateFault>> {
   const own = locked(path)
-  if (own === null) return
+  if (own === null) return ok(undefined)
   try {
     const left: Held = []
     for (const one of heldSchema.parse(JSON.parse(readFileSync(`${path}${ENDING}`, 'utf8')))) {
       const why = await removedAt(one.gate, one.frozen)
-      if (why === null) continue
+      if (isErr(why)) return why
+      if (why.value === null) continue
       left.push(one)
-      console.warn(`[lab] copies of a server that is gone are still there: ${why}`)
+      console.warn(`[lab] copies of a server that is gone are still there: ${why.value}`)
     }
-    if (left.length === 0) return discard(own)
-    write(own, left)
+    if (left.length === 0) discard(own)
+    else write(own, left)
+    return ok(undefined)
   } catch (err) {
     // Its process, or another server that started, was done with it just before.
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return discard(own)
-    throw err
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    discard(own)
+    return ok(undefined)
   } finally {
     if (own.lock.isOpen) own.lock.close()
   }
@@ -151,12 +162,19 @@ export async function removeLeftLabCopies(stateDir: string): Promise<void> {
   const dir = ledgerDir(stateDir)
   try {
     const names = readdirSync(dir).filter(name => name.endsWith(ENDING))
-    for (const name of names)
+    for (const name of names) {
+      const isLeft = (cause: unknown): void =>
+        console.warn(
+          `[lab] the copies in ${name} are left to the next start of Kovo. Cause:`,
+          cause,
+        )
       try {
-        await clearLedger(join(dir, name.slice(0, -ENDING.length)))
+        const cleared = await clearLedger(join(dir, name.slice(0, -ENDING.length)))
+        if (isErr(cleared)) isLeft(labCopyGateError(cleared.error))
       } catch (err) {
-        console.warn(`[lab] the copies in ${name} are left to the next start of Kovo. Cause:`, err)
+        isLeft(err)
       }
+    }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
       console.warn('[lab] no ledger of copies:', err)

@@ -49,6 +49,8 @@ export interface FakeGate {
   copiesAnswer(answer: Answer): void
   /** It ends over the next request of `kind`, before it answers, and runs again: every copy is gone and forgotten. */
   dies(kind: LabCopyRequest['kind'], why: 'out_of_memory' | 'not_known'): void
+  /** It hangs up on the next request before that has its turn, as one that ends over the work of somebody else. */
+  hangsUp(): void
   /** It restarts: every copy is gone and forgotten. */
   restart(): Promise<void>
   /** It does not answer any more. */
@@ -84,6 +86,7 @@ export async function fakeLabCopyGate(
     []
   const garbled: { kind: LabCopyRequest['kind']; text: string }[] = []
   const deaths: { kind: LabCopyRequest['kind']; why: 'out_of_memory' | 'not_known' }[] = []
+  let hangUps = 0
   let lastEnd: 'out_of_memory' | 'not_known' = 'not_known'
   const holds: { kind: string; arrived: () => void; go: Promise<void> }[] = []
   const app = await listenDisposable(t, (req, res) => original(req, res, data, null))
@@ -156,6 +159,10 @@ export async function fakeLabCopyGate(
     req.on('end', () => {
       turn = turn.then(async () => {
         if (gone) return
+        if (hangUps > 0) {
+          hangUps -= 1
+          return void res.destroy()
+        }
         res.writeProcessing()
         const read = readLabCopyRequest(body)
         if (read.kind !== 'request') return void res.end(JSON.stringify(read))
@@ -203,6 +210,7 @@ export async function fakeLabCopyGate(
     write: now => void (data = now),
     copiesAnswer: answer => void (copyAnswer = answer),
     dies: (kind, why) => void deaths.push({ kind, why }),
+    hangsUp: () => void (hangUps += 1),
     restart: async () => {
       frozen.clear()
       await dropCopies(() => true)

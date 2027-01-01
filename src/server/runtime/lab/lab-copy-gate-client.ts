@@ -9,33 +9,48 @@ import type {
   CopyId,
   FrozenId,
   LabCopyAnswer,
+  LabCopyRefusal,
   LabCopyRefusalKind,
   LabCopyRequest,
 } from '../../../domain/lab-copies.ts'
 import { isCopyId, isFrozenId } from '../../../domain/lab-copies.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import { err, isErr, ok, tryResultAsync } from '../../core/fx/result.ts'
+import type { Err, Result } from '../../core/fx/result.ts'
 
-/** The gate gave no answer: it does not run, or it went away before it was done. */
-export class LabCopyGateAway extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'LabCopyGateAway')
-  }
-
-  constructor(cause: unknown) {
-    super('The part of Kovo that makes private copies of a lab does not answer.', { cause })
-    this.name = 'LabCopyGateAway'
-  }
+/** Why there is no answer to a request. What the gate says no to is no fault: it is an answer, and names its reason itself. */
+export interface LabCopyGateFault {
+  readonly kind:
+    /** Nobody took the request, so nothing of it is done. */
+    | 'unreachable'
+    /** The gate went away before it was done: what it was asked may be done or not. */
+    | 'no_answer'
+    /** The gate runs and did answer, and Kovo cannot read what: it may be done or not. */
+    | 'unreadable'
+    /** This server could not keep what came. The gate did nothing wrong. */
+    | 'not_kept'
+  /** One sentence for the run. */
+  readonly reason: string
+  /** What lies under it, for the log of the server. */
+  readonly cause: unknown
 }
 
-/** The gate runs and did answer, so what it was asked may be done or not. `what` never quotes the answer: it may hold rows. */
-export class LabCopyAnswerUnreadable extends Error {
-  constructor(what: string) {
-    super('The part of Kovo that makes private copies of a lab gave an answer Kovo cannot read.', {
-      cause: new Error(what),
-    })
-    this.name = 'LabCopyAnswerUnreadable'
-  }
-}
+const noAnswer = (kind: 'unreachable' | 'no_answer', cause: unknown): LabCopyGateFault => ({
+  ...{ kind, cause },
+  reason: 'The part of Kovo that makes private copies of a lab does not answer.',
+})
+
+/** `what` never quotes the answer: it may hold rows. */
+export const unreadable = (what: string): LabCopyGateFault => ({
+  kind: 'unreadable',
+  reason: 'The part of Kovo that makes private copies of a lab gave an answer Kovo cannot read.',
+  cause: new Error(what),
+})
+
+/** A fault for a caller whose own contract is to reject, and for the log. */
+export const labCopyGateError = ({
+  reason,
+  cause,
+}: Pick<LabCopyGateFault, 'reason' | 'cause'>): Error => new Error(reason, { cause })
 
 /** Every way the gate says no (a kind without an entry fails `tsc`). */
 const REFUSALS = Object.keys({
@@ -89,9 +104,27 @@ const answer: z.ZodType<LabCopyAnswer> = z.union([
   z.object({ kind: z.enum(REFUSALS), reason: z.string() }),
 ])
 
+/** What the gate answers to each request that it did. */
+const DONE = {
+  freeze: 'frozen',
+  copy: 'copied',
+  read: 'rows',
+  lost: 'not_known',
+  remove: 'removed',
+} as const satisfies Record<LabCopyRequest['kind'], LabCopyAnswer['kind']>
+type Asked = LabCopyRequest['kind']
+/** What the gate may answer to a request of kind `K`. */
+export type LabCopyAnswerTo<K extends Asked> =
+  | Extract<LabCopyAnswer, { readonly kind: (typeof DONE)[K] }>
+  | LabCopyRefusal
+export type LabCopyAsked<K extends Asked> = Promise<Result<LabCopyAnswerTo<K>, LabCopyGateFault>>
+
+const isAnswerTo = <K extends Asked>(asked: K, given: LabCopyAnswer): given is LabCopyAnswerTo<K> =>
+  'reason' in given || given.kind === DONE[asked]
+
 /** Takes an answer while it comes. `end`: the last line, which is the answer itself and has no end of its own. */
 export interface AnswerLines {
-  take(piece: Buffer): Promise<void>
+  take(piece: Buffer): Promise<Result<void, LabCopyGateFault>>
   end(): string
 }
 
@@ -99,66 +132,90 @@ export interface AnswerLines {
 function oneLine(): AnswerLines {
   const pieces: Buffer[] = []
   return {
-    take: async piece => void pieces.push(piece),
+    take: async piece => {
+      pieces.push(piece)
+      return ok(undefined)
+    },
     end: () => Buffer.concat(pieces).toString('utf8'),
   }
 }
-
-/** What went wrong on this side while an answer came: the gate did nothing wrong. */
-class NotTaken extends Error {}
 
 function responseOf(
   gate: string,
   body: string,
   signal: AbortSignal,
   interim: () => void,
-): Promise<IncomingMessage> {
-  return new Promise((resolve, reject) => {
-    const asked = request(gate, { method: 'POST', signal, agent: false }, resolve)
-    asked.on('information', ({ statusCode }) => {
-      if (statusCode === 102) interim()
-    })
-    asked.on('error', reject)
-    asked.end(body)
+): Promise<Result<IncomingMessage, LabCopyGateFault>> {
+  return new Promise(resolve => {
+    let reached: 'unreachable' | 'no_answer' = 'unreachable'
+    const failed = (cause: unknown): void => resolve(err(noAnswer(reached, cause)))
+    try {
+      const asked = request(gate, { method: 'POST', signal, agent: false }, got => resolve(ok(got)))
+      asked.on('socket', socket => socket.once('connect', () => (reached = 'no_answer')))
+      asked.on('information', ({ statusCode }) => {
+        if (statusCode === 102) interim()
+      })
+      asked.on('error', failed)
+      asked.end(body)
+    } catch (cause) {
+      failed(cause) // The setting names no address.
+    }
   })
 }
 
-function answerIn(text: string): LabCopyAnswer {
+function answerIn<K extends Asked>(
+  asked: K,
+  text: string,
+): Result<LabCopyAnswerTo<K>, LabCopyGateFault> {
   let raw: unknown
   try {
     raw = JSON.parse(text)
   } catch {
-    throw new LabCopyAnswerUnreadable('it is not JSON')
+    return err(unreadable('it is not JSON'))
   }
   const read = answer.safeParse(raw)
-  if (read.success) return read.data
-  const faults = read.error.issues.map(({ code, path }) => `${code} at /${path.join('/')}`)
-  throw new LabCopyAnswerUnreadable(`it is not in the form of an answer: ${faults.join(', ')}`)
+  if (!read.success) {
+    const faults = read.error.issues.map(({ code, path }) => `${code} at /${path.join('/')}`)
+    return err(unreadable(`it is not in the form of an answer: ${faults.join(', ')}`))
+  }
+  const given: LabCopyAnswer = read.data
+  if (isAnswerTo(asked, given)) return ok(given)
+  const reason = `The gate answered ${given.kind}, which is no answer to this.`
+  return err({ ...unreadable(`it is no answer to ${asked}`), reason })
 }
 
 /**
- * What the gate at `gate` answers; `interim` is called at each interim answer: the first says that the request has its
- * turn there. What an answer has before its last line goes to `lines`. Rejects with {@link LabCopyGateAway} when no
- * whole answer came, with {@link LabCopyAnswerUnreadable} when one came that is none, with what `lines` rejects with,
- * and with the signal's reason when nobody waits any more.
+ * What the gate at `gate` answers, or why there is no answer; `interim` is called at each interim answer: the first says that
+ * the request has its turn there. What an answer has before its last line goes to `lines`. Rejects with the signal's reason when
+ * nobody waits any more.
  */
-export async function askLabCopyGate(
+export async function askLabCopyGate<K extends Asked>(
   gate: string,
-  asked: LabCopyRequest,
+  asked: LabCopyRequest & { readonly kind: K },
   signal: AbortSignal,
   interim: () => void,
   lines: AnswerLines = oneLine(),
-): Promise<LabCopyAnswer> {
+): LabCopyAsked<K> {
   signal.throwIfAborted()
-  try {
-    const response = await responseOf(gate, JSON.stringify(asked), signal, interim)
-    for await (const piece of response)
-      await lines.take(piece as Buffer).catch((cause: unknown) => {
-        throw new NotTaken('an answer of the gate was not taken', { cause })
-      })
-  } catch (err) {
+  const failed = (fault: LabCopyGateFault): Err<LabCopyGateFault> => {
     signal.throwIfAborted()
-    throw err instanceof NotTaken ? err.cause : new LabCopyGateAway(err)
+    return err(fault)
   }
-  return answerIn(lines.end())
+  const response = await responseOf(gate, JSON.stringify(asked), signal, interim)
+  if (isErr(response)) return failed(response.error)
+  const pieces = response.value[Symbol.asyncIterator]()
+  try {
+    for (;;) {
+      const next = await tryResultAsync(
+        () => pieces.next(),
+        cause => noAnswer('no_answer', cause),
+      )
+      if (isErr(next)) return failed(next.error)
+      if (next.value.done === true) return answerIn(asked.kind, lines.end())
+      const taken = await lines.take(next.value.value as Buffer)
+      if (isErr(taken)) return failed(taken.error)
+    }
+  } finally {
+    response.value.destroy()
+  }
 }
