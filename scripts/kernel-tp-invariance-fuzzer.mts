@@ -263,13 +263,14 @@ const withNoise = (fuzzed: FuzzRun, source: FixtureSource, noise: NoiseLane): Fu
   unreadable: noise.unreadable,
 })
 
-async function main(pool: CleanTwinPool): Promise<number> {
+/** The CLI on `argv`, its corpus replays on `pool` (the caller closes it); returns the exit code. */
+export async function main(argv: readonly string[], pool: CleanTwinPool): Promise<number> {
   const started = performance.now()
   let args: Args
   let baseline: TpInvarianceBaseline | null
   let source: FixtureSource
   try {
-    args = parseArgs(process.argv.slice(2))
+    args = parseArgs(argv)
     baseline = args.cassettes === null ? readBaseline(args.baseline) : null
     if (baseline === null && !args.updateBaseline && args.cassettes === null)
       throw new UsageError(
@@ -414,9 +415,11 @@ async function main(pool: CleanTwinPool): Promise<number> {
 /** One worker per side of the wire fixtures and two for the noise families: more would wait on the longer side anyway. */
 const POOL_WORKERS = 4
 
-const pool = createCleanTwinPool(POOL_WORKERS)
-try {
-  process.exitCode = await main(pool)
-} finally {
-  await pool.close()
+if (import.meta.main) {
+  const pool = createCleanTwinPool(POOL_WORKERS)
+  try {
+    process.exitCode = await main(process.argv.slice(2), pool)
+  } finally {
+    await pool.close()
+  }
 }
