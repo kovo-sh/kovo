@@ -286,6 +286,12 @@ export function roundUniverseUseOf({
   }
 }
 
+/** Whether every hop of the round dialed a lab copy: it was served one, and no race pass reached a second origin live. */
+export const ranOnCopiesOnly = (fork: RoundForkLedger): boolean =>
+  roundUniverseUseOf(fork) === 'fork' &&
+  fork.served.length > 0 &&
+  !(fork.raceTwins.kind === 'replaying' && fork.raceTwins.secondOrigin === 'live')
+
 /**
  * Whether a twins scope, or an explore round's `kovo.fork`, is open (a nested entry refuses). It never says which
  * universe the scope runs on: a `twins_live` scope is on the live target ({@link livePlaneOf}).

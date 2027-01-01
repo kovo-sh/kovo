@@ -668,7 +668,7 @@ export class CodingProveHost {
         ],
       })
       const attestedOwners = attestedOwnersOf(exchanges, probe?.actorPersona, out.victimHandles)
-      return { ...rejection, attestedOwners }
+      return { ...rejection, attestedOwners, ...(out.copiesOnly ? { copiesOnly: true } : {}) }
     }
     const attempt1 = await runRoundInQuietWindow(
       rounds,

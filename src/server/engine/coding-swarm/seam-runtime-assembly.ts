@@ -490,6 +490,7 @@ export function createSeamSend(
       const bump = (err: unknown) =>
         st.bump(socketLossOf(err) === null ? 'broker.circuit_open_wait' : 'broker.socket_loss_wait')
       const scope = resendScopeOf(proveHop ? follow : true)
+      const dialed = { origin: wire.origin, forkDial: wire.forkDial ?? null }
       // A swarm worker's own stop (`roundCancelOf`) also ends the wait, not just the run / round signal.
       const waitSignal = roundCancelOf(signal ?? st.seam.signal ?? null, req.caller) ?? undefined
       const exchange = resendingExploreReset(
@@ -500,7 +501,7 @@ export function createSeamSend(
       )
       res = await (waitSignal === undefined
         ? exchange()
-        : sendThroughOriginRecovery(exchange, scope, waitSignal, recoveryFor(url.origin), bump))
+        : sendThroughOriginRecovery(exchange, scope, waitSignal, recoveryFor(dialed), bump))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) {

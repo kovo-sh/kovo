@@ -74,6 +74,7 @@ const reopen = (runId: string, origin: string, consecutiveOpens: number): Broker
   kind: 'broker.origin_breaker_open',
   runId,
   origin,
+  from: 'live_target',
   statusClass: 'origin_down',
   consecutiveOpens,
   reason: 'Observed 5 connection resets/timeouts within 30s.',

@@ -31,7 +31,7 @@ import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import { stripBracketsAndZone, requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { type BrokerRejection, err, ok, type Result, unwrapOrThrow } from '../../core/fx/index.ts'
 import { BrokerCircuitBase } from './broker-admission-helpers.ts'
-import { ForkAdmissionLanes } from './broker-fork-admission.ts'
+import { ForkAdmissionLanes, loadSourceOf } from './broker-fork-admission.ts'
 import { resolveRunOriginBudgetBreaker } from './origin-budget-breaker.ts'
 import {
   type AllowedAdmissionDecision,
@@ -130,7 +130,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     origin: string,
     status: number,
     audit: Grant['audit'],
-    meta?: {
+    meta: {
       routeTemplate?: RouteScope
       headers?: IncomingHttpHeaders
       configuredRps?: number
@@ -141,11 +141,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       runId?: string | null
       storage?: SecondOrderStore | undefined
       /** The admission lane that answered (`ForkAdmissionLanes`): a fork hop's own, else the origin itself. */
-      lane?: string
+      lane: string
     },
   ) {
-    const lane = meta?.lane ?? origin
-    const state = this.health(lane, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
+    const { lane } = meta
+    const state = this.health(lane, meta.configuredRps ?? defaultMaxRpsPerOrigin)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs
     const threshold5xx =
@@ -158,17 +158,17 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     state.probeInduced5xx = state.probeInduced5xx.filter(ts => now - ts < windowMs)
     const echoCredit = this.liveThrottleEchoCredit(state, now, windowMs)
     // Server-declared rate-limit facts: the reset is the authoritative cooldown; the windowed quota caps recovery.
-    const declared = parseRateLimitHeaders(meta?.headers, now)
+    const declared = parseRateLimitHeaders(meta.headers, now)
     if (declared.policy !== null) state.declaredQuota = declared.policy
 
     if (statusClass === 'throttled') {
       const retryAfter = declared.resetSec
-      const configured = Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
-      const routeTemplate = meta?.routeTemplate
+      const configured = Math.max(1, meta.configuredRps ?? defaultMaxRpsPerOrigin)
+      const routeTemplate = meta.routeTemplate
       const scope = this.recordRouteThrottle(lane, routeTemplate, retryAfter, now, windowMs)
       // Self-induced (exclusive burst holder) 429s never pace the shared origin; they only answer an in-flight slot.
       // A rate-limit probe's own 429 is its evidence: like a self-induced one it never paces the origin.
-      const unpaced = scope === 'self_induced' || meta?.rawRateLimitProbe === true
+      const unpaced = scope === 'self_induced' || meta.rawRateLimitProbe === true
       const step = unpaced
         ? { pacing: 'echo' as const, echoCredit: Math.max(0, echoCredit - 1) }
         : stepThrottlePacing({ echoCredit, othersInFlight: state.inFlight })
@@ -200,8 +200,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       this.emitLoadEvent(
         {
           kind: 'broker.target_throttled',
-          runId: meta?.runId ?? null,
+          runId: meta.runId ?? null,
           origin,
+          from: loadSourceOf(requireCanonicalOrigin(origin), lane),
           status,
           statusClass,
           ...(retryAfter !== null ? { retryAfterSec: retryAfter } : {}),
@@ -217,12 +218,13 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
                 }; ${rpsNote}).`
               : `${where} returned HTTP ${status} (${rpsNote}).`,
         },
-        meta?.storage,
+        meta.storage,
       )
       if (paced && scope === 'origin' && state.errors429.length >= threshold429) {
         this.armOriginThrottleCooldown(origin, state, now, windowMs, {
-          runId: meta?.runId ?? null,
-          storage: meta?.storage,
+          runId: meta.runId ?? null,
+          storage: meta.storage,
+          lane,
           status,
           declaredResetSec: retryAfter,
         })
@@ -244,7 +246,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           state,
           `Observed ${state.errors5xx.length} HTTP ${status} responses within ${Math.round(windowMs / 1000)}s.`,
           audit,
-          { runId: meta?.runId ?? null, storage: meta?.storage, status },
+          { runId: meta.runId ?? null, storage: meta.storage, status, lane },
         )
       }
       return
@@ -261,10 +263,10 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     }
 
     if (statusClass === 'transient') {
-      const routeTemplate = meta?.routeTemplate ?? routeTemplateForPath('/')
+      const routeTemplate = meta.routeTemplate ?? routeTemplateForPath('/')
       this.recordRouteStatus(origin, routeTemplate, status, audit, {
-        runId: meta?.runId ?? null,
-        storage: meta?.storage,
+        runId: meta.runId ?? null,
+        storage: meta.storage,
         lane,
       })
       return
@@ -272,7 +274,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
 
     // Any 2xx–4xx (non-429) response proves the origin is up — and that no origin-wide limiter rejected it.
     this.markOriginAnswered(state, now)
-    this.recordOriginAdmission(lane, meta?.routeTemplate, now)
+    this.recordOriginAdmission(lane, meta.routeTemplate, now)
     // Healthy response: recover an adaptive RPS cap toward the configured ceiling.
     if (statusClass === 'healthy') {
       state.throttleCooldowns = 0
@@ -280,7 +282,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         // AIMD additive increase: one `+1 req/s` step per recovery window, capped by the declared quota rate.
         const step = stepThrottleRecovery({
           adaptiveRps: state.adaptiveRps,
-          configuredRps: Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin),
+          configuredRps: Math.max(1, meta.configuredRps ?? defaultMaxRpsPerOrigin),
           // A rate decreased before this field existed anchors its first window at this response.
           lastStepAt: state.adaptiveStepAt ?? now,
           now,
@@ -294,7 +296,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     }
 
     // Any non-5xx response from a route proves half-open recovery for that route only.
-    if (status < 500 && meta?.routeTemplate) {
+    if (status < 500 && meta.routeTemplate) {
       const route = this.routeCircuits.get(
         routeCircuitKey(requireCanonicalOrigin(lane), meta.routeTemplate),
       )
@@ -404,6 +406,8 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     meta: {
       runId: string | null
       storage: SecondOrderStore | undefined
+      /** The admission lane `state` belongs to. */
+      lane: string
       status: number
       /** Server-declared reset (`parseRateLimitHeaders`); authoritative cooldown when positive. */
       declaredResetSec: number | null
@@ -423,6 +427,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         kind: 'broker.target_throttled',
         runId: meta.runId,
         origin,
+        from: loadSourceOf(requireCanonicalOrigin(origin), meta.lane),
         status: meta.status,
         statusClass: classifyTargetLoadStatus(meta.status),
         ...(meta.declaredResetSec !== null ? { retryAfterSec: meta.declaredResetSec } : {}),

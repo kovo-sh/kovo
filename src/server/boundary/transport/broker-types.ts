@@ -44,6 +44,7 @@ import type {
 } from './request-admission.ts'
 import type { EgressDenyCode } from '../egress/gateway-types.ts'
 import type { SseCaptureSummary } from '../egress/gateway-sse.ts'
+import type { LoadSource } from './broker-fork-admission.ts'
 import type { OriginBudgetEventKind } from './origin-budget-breaker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { PersonaLane } from './persona-round-lease.ts'
@@ -550,8 +551,8 @@ export interface BrokerLoadEvent {
   kind: BrokerLoadEventKind
   runId: string | null
   origin: string
-  /** The fork lane a budget event is about; absent when it is about the live origin. */
-  forkLane?: string
+  /** The live target, or the lab copy of `origin` this is about: a copy's outage says nothing about the live target. */
+  from: LoadSource
   status?: number
   statusClass?: TargetLoadStatusClass
   retryAfterSec?: number
