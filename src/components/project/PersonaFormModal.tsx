@@ -190,7 +190,6 @@ export function PersonaFormModal({
     captureBusy,
     captureError,
     setCaptureError,
-    setBrowserNavError,
     cancelActiveCaptureSession,
     handleStartInteractiveCapture,
   } = capture
@@ -254,7 +253,6 @@ export function PersonaFormModal({
     setStaticKind(init.staticKind)
     setLoginAdapter(init.adapter)
     setCaptureError('')
-    setBrowserNavError('')
     setCapturedToken('')
     setImportedStorageStateJson('')
     setCapturedSummary(null)
@@ -343,7 +341,6 @@ export function PersonaFormModal({
     setImportJsonText('')
     setImportNote('')
     setCaptureError('')
-    setBrowserNavError('')
     setAdvancedOpen(false)
   }
 

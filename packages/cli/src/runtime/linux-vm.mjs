@@ -27,6 +27,7 @@ import { assertNever, cloudInitSeed, GUEST_NET_ID, livePid, namesDisk, qemuArgs 
 import { ENDS_AT_LOGOUT, outliveLogin } from './linux-vm-session.mjs'
 import { guestLabs, guestLabsCommand, guestStopLine, powerOffFirst } from './linux-vm-shutdown.mjs'
 import { commandFailure, ensureKeypair, ssh, SSH_TIMEOUT_MS } from './linux-vm-ssh.mjs'
+import { readRunState, runStateTurn, saveRunState } from './linux-vm-run-state.mjs'
 import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
 import { loggedLines } from './serial-log.mjs'
 import { holdRestart, NOT_RESTARTED, restarted } from './sick-vm.mjs'
@@ -302,7 +303,10 @@ async function boot(ctx, p, artifacts, opts, disk) {
       ...qemuArgs(p, { arch, accel, cpus: opts.cpus, memoryMb: opts.memoryMb, sshPort, firmware }),
       '-smbios', `type=1,serial=ds=nocloud;s=http://${SLIRP_HOST_ADDR}:${seed.port}/`,
     ]
-    await ctx.fs.rm(p.qmpSocket, { recursive: true, force: true })
+    // Also what an earlier VM that died was reached by: nobody may take that for the new one.
+    await runStateTurn(ctx, p, async () => {
+      for (const file of [p.qmpSocket, p.runState]) await ctx.fs.rm(file, { recursive: true, force: true })
+    })
     const before = await readOrNull(ctx, p.serialLog)
     const launched = await ctx.exec(argv[0], argv.slice(1), { env: artifacts.qemu.env, timeoutMs: QEMU_LAUNCH_TIMEOUT_MS })
     if (launched.code !== 0) {
@@ -313,7 +317,7 @@ async function boot(ctx, p, artifacts, opts, disk) {
     }
     /** @type {RunState} */
     const runState = { sshPort, accel, forwards: [] }
-    await ctx.fs.writeFile(p.runState, `${JSON.stringify(runState)}\n`, { mode: 0o600 })
+    await runStateTurn(ctx, p, () => saveRunState(ctx, p, runState))
     // At once: a first boot takes minutes, and a logout must not end it.
     session = await leaveSession(ctx, p, sshPort)
     const budget = { login: READY_ATTEMPTS.login[accel], docker: READY_ATTEMPTS[firstBoot ? 'firstBoot' : 'boot'][accel] }
@@ -454,23 +458,40 @@ export async function forwardPort(ctx, { hostPort, guestPort }) {
   for (const port of [hostPort, guestPort]) {
     if (!Number.isInteger(port) || port < 1 || port > 65_535) return { kind: 'failed', reason: `invalid port ${port}` }
   }
+  return changeForwards(ctx, p => forwardInTurn(ctx, p, { hostPort, guestPort }))
+}
+
+/**
+ * @param {VmCtx} ctx @param {(p: ReturnType<typeof vmPaths>) => Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>} work
+ * @returns {Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>}
+ */
+async function changeForwards(ctx, work) {
   const p = vmPaths(ctx.homedir)
+  // Asked first: without a VM there is nothing to take turns for.
   const status = await vmStatus(ctx)
   if (status.kind !== 'running') return { kind: 'failed', reason: `the Kovo VM is not running (${status.kind})` }
+  try {
+    return await runStateTurn(ctx, p, () => work(p))
+  } catch (error) {
+    return { kind: 'failed', reason: `Kovo could not change ${p.runState}: ${error?.message ?? error}` }
+  }
+}
+
+/** {@link forwardPort} for the holder of the turn. @returns {Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>} */
+async function forwardInTurn(ctx, p, { hostPort, guestPort }) {
   const runState = await readRunState(ctx, p)
   if (runState === null) return { kind: 'failed', reason: `${p.runState} is missing` }
   const existing = runState.forwards.find(f => f.hostPort === hostPort)
   if (existing?.guestPort === guestPort) return { kind: 'ok' }
   const reply = await withQmp(ctx, p, async session => {
-    if (existing) {
-      const removed = await removeForward(session, hostPort)
-      if (removed.kind === 'error') return removed
-    }
+    // Also without a record: a command that was cut off can have left the forward in QEMU, which refuses to add it twice.
+    const removed = await removeForward(session, hostPort)
+    if (removed.kind === 'error') return removed
     return humanMonitorCommand(session, `hostfwd_add ${GUEST_NET_ID} tcp:127.0.0.1:${hostPort}-:${guestPort}`)
   })
   if (reply.kind === 'error') return { kind: 'failed', reason: `port forward ${hostPort}->${guestPort}: ${reply.reason}` }
   const forwards = [...runState.forwards.filter(f => f.hostPort !== hostPort), { hostPort, guestPort }]
-  await ctx.fs.writeFile(p.runState, `${JSON.stringify({ ...runState, forwards })}\n`, { mode: 0o600 })
+  await saveRunState(ctx, p, { ...runState, forwards })
   return { kind: 'ok' }
 }
 
@@ -488,7 +509,11 @@ async function removeForward(session, hostPort) {
  * @param {VmCtx} ctx @returns {Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>}
  */
 export async function closeForwards(ctx) {
-  const p = vmPaths(ctx.homedir)
+  return changeForwards(ctx, p => closeInTurn(ctx, p))
+}
+
+/** {@link closeForwards} for the holder of the turn. @returns {Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>} */
+async function closeInTurn(ctx, p) {
   const runState = await readRunState(ctx, p)
   if (runState === null) return { kind: 'failed', reason: `${p.runState} is missing or damaged` }
   let { forwards } = runState
@@ -500,7 +525,7 @@ export async function closeForwards(ctx) {
     }
     return { kind: 'ok', value: '' }
   })
-  await ctx.fs.writeFile(p.runState, `${JSON.stringify({ ...runState, forwards })}\n`, { mode: 0o600 })
+  await saveRunState(ctx, p, { ...runState, forwards })
   return reply.kind === 'error' ? { kind: 'failed', reason: reply.reason } : { kind: 'ok' }
 }
 
@@ -553,7 +578,9 @@ async function stopInTurn(ctx, p) {
       how = 'killed'
     }
   }
-  for (const file of runFiles(p)) await ctx.fs.rm(file, { recursive: true, force: true })
+  await runStateTurn(ctx, p, async () => {
+    for (const file of runFiles(p)) await ctx.fs.rm(file, { recursive: true, force: true })
+  })
   return { kind: 'stopped', how }
 }
 
@@ -621,17 +648,6 @@ function failed(reason, remediation) {
 
 function retry() {
   return [{ title: 'Retry setup (it resumes at the sandbox step)', command: RESUME_COMMAND }]
-}
-
-/** @returns {Promise<RunState | null>} null also when only a part of it was written (a full disk) */
-async function readRunState(ctx, p) {
-  const text = await readOrNull(ctx, p.runState)
-  try {
-    return text === null ? null : JSON.parse(text)
-  } catch (error) {
-    ctx.log(`kovo vm: ${p.runState} is damaged: ${error}`)
-    return null
-  }
 }
 
 /** @returns {Promise<boolean>} the guest took the order */

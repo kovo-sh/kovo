@@ -1,7 +1,7 @@
 /**
  * CPU time of whole process trees, from one `/proc` scan: what the test children of every slot-holding runner on this
  * host actually burn (dynamic-test-slots.mts host pool capacity). Also how long one test file's threads waited for a
- * core (fast-test-stuck-watch.mts).
+ * core, and what they were doing when it was stopped (fast-test-stuck-watch.mts).
  *
  * A tree's ticks are utime + stime + cutime + cstime over its live processes: a reaped child's time moves into its
  * parent's cutime / cstime, so the sum only grows while the tree keeps its members. A process whose ancestor was
@@ -31,11 +31,11 @@ function parseProc(stat: string): Proc {
   return { ppid, pgrp, ticks }
 }
 
-function readProcs(): Map<number, Proc> {
+function readProcs(root = '/proc'): Map<number, Proc> {
   const system = hostSystem()
   switch (system) {
     case 'linux':
-      return readProcfs()
+      return readProcfs(root)
     case 'darwin':
       return readMacProcessTable()
     default:
@@ -43,13 +43,13 @@ function readProcs(): Map<number, Proc> {
   }
 }
 
-function readProcfs(): Map<number, Proc> {
+function readProcfs(root: string): Map<number, Proc> {
   const procs = new Map<number, Proc>()
-  for (const name of readdirSync('/proc')) {
+  for (const name of readdirSync(root)) {
     const pid = Number(name)
     if (!Number.isInteger(pid)) continue
     try {
-      procs.set(pid, parseProc(readFileSync(`/proc/${name}/stat`, 'utf8')))
+      procs.set(pid, parseProc(readFileSync(`${root}/${name}/stat`, 'utf8')))
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && code !== 'ESRCH') throw err // exited between the listing and the read
@@ -79,6 +79,7 @@ export function procTreeTicks(roots: ReadonlySet<number>): Map<number, number> {
 
 /** One `/proc` scan and when it was taken (`performance.now()`). */
 interface ProcScan {
+  readonly root: string
   readonly at: number
   readonly procs: ReadonlyMap<number, Proc>
 }
@@ -87,23 +88,25 @@ let latest: ProcScan | null = null
 /**
  * Process group `pgid` and every live descendant of a member, whatever group that one leads: a test's own children
  * mostly run detached (tests/helpers/spawn-async.ts). Read from the latest scan when it is at most `maxAgeMs` old
- * (watches that poll together share one), else from a new one.
+ * (watches that poll together share one), else from a new one. Each pid comes with its clock ticks (`procTreeTicks`).
+ * `root` is where the process table is mounted.
  */
-export function groupPids(pgid: number, maxAgeMs: number): number[] {
+export function groupTicks(pgid: number, maxAgeMs: number, root: string): Map<number, number> {
   const now = performance.now()
-  if (latest === null || now - latest.at > maxAgeMs) latest = { at: now, procs: readProcs() }
+  if (latest === null || latest.root !== root || now - latest.at > maxAgeMs)
+    latest = { root, at: now, procs: readProcs(root) }
   const { procs } = latest
-  const pids: number[] = []
-  for (const [pid, { ppid, pgrp }] of procs) {
+  const members = new Map<number, number>()
+  for (const [pid, { ppid, pgrp, ticks }] of procs) {
     let member = pgrp === pgid
     let at = procs.get(ppid)
     for (let hops = 0; hops < procs.size && !member && at !== undefined; hops += 1) {
       member = at.pgrp === pgid
       at = procs.get(at.ppid)
     }
-    if (member) pids.push(pid)
+    if (member) members.set(pid, ticks)
   }
-  return pids
+  return members
 }
 
 /** `read()`, or null when its process or thread has ended. */
@@ -121,13 +124,13 @@ function unlessGone<T>(read: () => T): T | null {
  * Per live thread of `pids`: the ns it has spent runnable but waiting for a core (`schedstat`: ns run, ns waited, slices).
  * Throws where the kernel does not keep these times.
  */
-export function threadWaits(pids: readonly number[]): Map<number, number> {
-  readFileSync('/proc/self/schedstat') // missing here: the host has none, not a process that ended
+export function threadWaits(pids: Iterable<number>, root: string): Map<number, number> {
+  readFileSync(`${root}/self/schedstat`) // missing here: the host has none, not a process that ended
   const waits = new Map<number, number>()
   let ran = 0
   for (const pid of pids) {
-    for (const tid of unlessGone(() => readdirSync(`/proc/${pid}/task`)) ?? []) {
-      const stat = unlessGone(() => readFileSync(`/proc/${pid}/task/${tid}/schedstat`, 'utf8'))
+    for (const tid of unlessGone(() => readdirSync(`${root}/${pid}/task`)) ?? []) {
+      const stat = unlessGone(() => readFileSync(`${root}/${pid}/task/${tid}/schedstat`, 'utf8'))
       if (stat === null) continue
       const [run, wait] = stat.split(' ').map(Number)
       if (!Number.isFinite(run) || !Number.isFinite(wait))
@@ -138,4 +141,55 @@ export function threadWaits(pids: readonly number[]): Map<number, number> {
   }
   if (waits.size > 0 && ran === 0) throw new Error('schedstat holds no times')
   return waits
+}
+
+/** `read()`, or null whatever went wrong: for a look that only describes, and must not disturb what comes after it. */
+function ifReadable<T>(read: () => T): T | null {
+  try {
+    return read()
+  } catch {
+    return null // ended, or not ours to read: the look is without this entry
+  }
+}
+
+/** What the threads of some processes were doing at one moment. */
+interface ThreadLook {
+  /** On a core or waiting for one. */
+  readonly runnable: number
+  readonly asleep: number
+  /** In uninterruptible sleep (`D`), counted per kernel function and command name, most frequent first. */
+  readonly blocked: readonly { readonly at: string; readonly command: string; readonly n: number }[]
+}
+
+/**
+ * One look at the live threads of `pids`; null when none can be read. `stat` and `wchan` take no lock a blocked thread
+ * may hold (`cmdline` does, so the name is `comm`). A thread that woke up before its `wchan` was read, or whose `wchan`
+ * is hidden, waited at `unknown`.
+ */
+export function lookAtThreads(pids: Iterable<number>, root: string): ThreadLook | null {
+  const blocked = new Map<string, { at: string; command: string; n: number }>()
+  let seen = 0
+  let runnable = 0
+  let asleep = 0
+  for (const pid of pids) {
+    for (const tid of ifReadable(() => readdirSync(`${root}/${pid}/task`)) ?? []) {
+      const task = `${root}/${pid}/task/${tid}`
+      const stat = ifReadable(() => readFileSync(`${task}/stat`, 'utf8'))
+      if (stat === null) continue
+      const nameEnd = stat.lastIndexOf(')')
+      const state = stat[nameEnd + 2]
+      seen += 1
+      if (state === 'R') runnable += 1
+      else if (state === 'S' || state === 'I') asleep += 1
+      if (state !== 'D') continue
+      const wchan = ifReadable(() => readFileSync(`${task}/wchan`, 'utf8'))?.trim() ?? ''
+      const at = wchan === '' || wchan === '0' ? 'unknown' : wchan
+      const command = stat.slice(stat.indexOf('(') + 1, nameEnd)
+      const group = blocked.get(`${at} ${command}`) ?? { at, command, n: 0 }
+      group.n += 1
+      blocked.set(`${at} ${command}`, group)
+    }
+  }
+  if (seen === 0) return null
+  return { runnable, asleep, blocked: [...blocked.values()].sort((a, b) => b.n - a.n) }
 }

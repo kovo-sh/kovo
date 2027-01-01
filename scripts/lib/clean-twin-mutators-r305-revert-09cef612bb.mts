@@ -55,7 +55,8 @@ const serveNamedRecordBesideDeclaredFailure =
     const anon = {
       ...terminal,
       ...{ id: ANON_ID, arm: 'control', role: 'control', persona: null, status: 200 },
-      ...{ requestHeaders: {}, emittedCapabilities: [] },
+      // A capability is a credential too: one kept from the signed-in terminal would make this reply no anonymous read.
+      ...{ requestHeaders: {}, emittedCapabilities: [], consumedCapabilities: [] },
       body: JSON.stringify({ ...FAILURE[v], invoice: record }),
     }
     return done(s, { ...c, exchanges: [...xs, anon] })

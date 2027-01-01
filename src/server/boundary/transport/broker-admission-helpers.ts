@@ -13,7 +13,11 @@ import {
   TARGET_LOAD_POLICY_DEFAULTS,
   throttleBackoffMs,
 } from '../../target-load-policy.ts'
-import { type OriginBudgetEvent, recordOriginWireFailure } from './origin-budget-breaker.ts'
+import {
+  breakerScopeOf,
+  type OriginBudgetEvent,
+  recordOriginWireFailure,
+} from './origin-budget-breaker.ts'
 import { BrokerJarBase } from './broker-jar.ts'
 import { type OriginQuiesceHop, releaseHopLease } from './origin-quiesce-barrier.ts'
 import { BrokerOriginQuiesce } from './broker-origin-quiesce.ts'
@@ -582,7 +586,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
   ) {
     recordOriginWireFailure(
       meta.runId,
-      requireCanonicalOrigin(origin),
+      breakerScopeOf(requireCanonicalOrigin(origin), meta.lane ?? origin),
       meta.err,
       this.originBudgetEmitter(origin, meta.runId ?? null, meta.storage),
     )

@@ -457,6 +457,18 @@ export function anonControlInconclusive(anon: WitnessedWireExchange): boolean {
 
 const isBodyLeaf = (l: WireLeaf): boolean => l.format !== 'hdr' && l.format !== 'cookie'
 const ECHO_COMPONENT_RE = /[/?&=;,]/
+// @syntactic-regex: rfc RFC 3986 §2.1 pct-encoded — one ASCII byte, or neighbouring high bytes (UTF-8 characters)
+const ESCAPE_RUN_RE = /%[0-7][0-9a-f]|(?:%[89a-f][0-9a-f])+/gi
+// @syntactic-regex: wire-grammar ECMA-262 §B.2.1.2 unescape — one `%uXXXX` code unit
+const UNICODE_UNIT_RE = /%u([0-9a-fA-F]{4})/g
+/**
+ * `s` as a server that keeps broken escapes reads it, and with `%uXXXX` units (IIS, JS `unescape`) decoded too. Same
+ * readings as `partReadings` in `support/`, which this lower layer may not import. Echo vetoes only.
+ */
+const echoReadings = (s: string): string[] =>
+  [s, s.replace(UNICODE_UNIT_RE, (_, h: string) => String.fromCharCode(parseInt(h, 16)))].map(t =>
+    t.replace(ESCAPE_RUN_RE, run => safeDecodeComponent(run)),
+  )
 /** Path / header / body-leaf values raw + whole- and per-component percent / `+` decoded, plus the raw body; `null` when
  * the request decodes truncated (an echo is then unprovable). */
 function requestEchoViews(ex: WitnessedWireExchange): string[] | null {
@@ -467,7 +479,7 @@ function requestEchoViews(ex: WitnessedWireExchange): string[] | null {
   const views = [body]
   for (const raw of [ex.path, ...set.leaves.map(l => l.value)])
     for (const t of [raw, ...raw.split(ECHO_COMPONENT_RE)])
-      views.push(t, safeDecodeComponent(t), safeDecodeComponent(t.replaceAll('+', ' ')))
+      views.push(t, ...echoReadings(t), ...echoReadings(t.replaceAll('+', ' ')))
   return views
 }
 

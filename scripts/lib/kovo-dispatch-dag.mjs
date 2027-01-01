@@ -17,7 +17,7 @@
  *
  * Leases: a job may declare `lease: string[]` (repo-relative file globs), a SOFT HINT (kovo-dispatch-optimistic-lease.mts):
  * concurrent overlapping leases launch at once (SOFT_LEASE_OVERLAP_HINT) unless a side sets `"exclusive": true`, which
- * chains the pair by a `leaseWait` edge and takes a per-node cross-process claim released when the node terminates.
+ * chains the pair by a `leaseWait` edge and takes a per-node cross-process claim until nothing of the node can land.
  * After a green implement node, `auditNodeLease` fails the node (dependents skipped) only for a kernel-boundary or
  * train-owned generated file; other out-of-hint files log SOFT_LEASE_WIDENED. Files a landing gate of the run
  * admitted are judged by that verdict: an admitted, landed node never becomes a failed row.
@@ -50,10 +50,8 @@ import {
 } from './kovo-dispatch-results.mjs'
 import { TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
 import { defaultSalvageGit } from './kovo-dispatch-velocity.mjs'
-import {
-  QUEUE_WAIT_TIMEOUT_EXIT_CODE,
-  withNodeExclusiveGate,
-} from './kovo-dispatch-lease-queue.mts'
+import { withNodeExclusiveGate } from './kovo-dispatch-exclusive-gate.mts'
+import { QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './kovo-dispatch-lease-queue.mts'
 import { auditNodeLease, branchTouchedFiles } from './kovo-dispatch-dag-lease.mjs'
 import { killCmdGroup, runDagCmd } from './kovo-dispatch-dag-cmd.mts'
 import { retryStreamLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
@@ -216,9 +214,15 @@ export async function runDagDispatch(opts, host) {
     // Before the exclusive gate: a run that looks at our files from here on must find this node `active`.
     const shown = start.working()
     if (!shown.ok && node.lease?.length) return { exit: 1, detail: 'active-not-published' }
-    // OPTIMISTIC-GIT-CONCURRENCY: an exclusive node holds its per-node claim exactly until it terminates.
+    // OPTIMISTIC-GIT-CONCURRENCY: an exclusive node holds its per-node claim through the retry of a failed landing.
     const gate = { wait: host.exclusiveWait, signal: abortCtl.signal, abortExit: ABORT_EXIT_CODE }
-    const { early, ...r } = await withNodeExclusiveGate(node, gate, () => runNodeBody(node, start))
+    const out = await withNodeExclusiveGate(node, gate, async () =>
+      retryOnce(node, await runNodeBody(node, start)),
+    )
+    return 'refused' in out ? retryOnce(node, out.refused) : out
+  }
+  /** The result of a node after the early alert and the one salvage of a failed one. */
+  const retryOnce = async (node, { early, ...r }) => {
     if (r.exit === 0 || r.exit === ABORT_EXIT_CODE || abort.aborted) return r
     // RECALL-GT-TURBO C: alert + one bounded salvage the moment a node with waiters fails (dag-runner.mts).
     const f = {

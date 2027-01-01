@@ -261,12 +261,22 @@ function claimAndDispatchWorker(
           })
         return
       }
-      if (skipIfUnauthorized && !authorize(ctx, job)) return
       const refused = error instanceof AddressRefusedError
       // The run is paused, and nothing was tried: `claim.release()` below queues the verification again.
       if (refused && eventPrefix === 'worker') return
       const reason = error instanceof Error ? error.message : String(error)
       const msg = refused ? reason : redact(reason).slice(0, 400)
+      if (skipIfUnauthorized) {
+        // A storage fault here is no answer, so the failure is still recorded: the write below is the lease holder's only.
+        const allowed = settleOrReport(
+          run.id,
+          'worker.failure_authorize',
+          () => authorize(ctx, job),
+          (id, k, m, d) => ctx.safeEvent(id, k, m, d),
+          { assignmentId: claimed.id, failure: msg },
+        )
+        if (allowed.ok && !allowed.value) return
+      }
       recordVerificationOrRetestFailure(ctx.storage, run, claimed, eventPrefix, failureLabel, msg)
     } finally {
       scope.dispose()

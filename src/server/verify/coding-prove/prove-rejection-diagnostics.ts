@@ -89,7 +89,10 @@ export interface RecordedProveExchange extends HostHopCarrier {
   readonly requestJson: unknown
   /** The structured byte body the hop sent, sealed at record time (replays resend it exactly); absent = a text body. */
   readonly wireRequestBody?: RuntimeWireBody
+  /** `0`: the target gave no status. */
   readonly status: number
+  /** The code the send failed with: nothing was answered. Absent = the hop was answered. */
+  readonly sendFailure?: string
   readonly responseHeaders: ExchangeHeaderPlane<'recorded_response'>
   readonly responseBody: string
   readonly responseJson: unknown
