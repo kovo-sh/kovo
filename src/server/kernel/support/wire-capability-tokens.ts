@@ -3,7 +3,6 @@
  * decoded and baseline sub-runs, and the issued-capability floor a run must clear (baseline id, >128-char token, 6+
  * digit code, base64 / path token, or mailbox). The caller supplies its oracle family's minimum capability length.
  */
-import { partReadings } from './decoded-request-plane.ts'
 import { hasPeriodicBody, isValidBaselineObjectId } from './value-provenance.ts'
 
 const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
@@ -27,6 +26,15 @@ const isBaselineChar = (c: number): boolean =>
 const isWireTokenChar = (c: number): boolean =>
   isBaselineChar(c) || c === 37 || c === 43 || c === 47 || c === 61 || c === 64
 
+function decodeUriSafe(s: string): string | null {
+  try {
+    return decodeURIComponent(s)
+  } catch (err) {
+    if (err instanceof URIError) return null
+    throw err
+  }
+}
+
 function pushBaselineRuns(s: string, out: string[]): void {
   let start = -1
   for (let i = 0; i <= s.length; i++) {
@@ -42,7 +50,10 @@ function pushBaselineRuns(s: string, out: string[]): void {
   }
 }
 
-/** Maximal wire-capability runs (`[A-Za-z0-9_.:+/=@%-]`) plus decoded and baseline sub-runs (zero regexes). */
+/**
+ * Maximal wire-capability runs (`[A-Za-z0-9_.:+/=@%-]`) plus decoded and baseline sub-runs (zero regexes). Strict: a run
+ * with a broken escape has no decoded reading, as a match also lifts vetoes (`unattestedTargetCapability`, `heldBefore`).
+ */
 export function capabilityTokens(s: string): string[] {
   const out: string[] = []
   let start = -1
@@ -61,10 +72,8 @@ export function capabilityTokens(s: string): string[] {
         if (end > 0) out.push(piece.slice(0, end))
       }
       if (piece.includes('%')) {
-        // Every reading beside a broken escape (`/join/50%off/ic%3A8R`): the good escapes still spell a code.
-        for (const reading of partReadings(piece, 'literal')) {
-          if (reading === piece) continue
-          const dec = reading.toLowerCase()
+        const dec = decodeUriSafe(piece)?.toLowerCase()
+        if (dec && dec !== piece) {
           out.push(dec)
           pushBaselineRuns(dec, out)
         }

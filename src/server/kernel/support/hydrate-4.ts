@@ -227,8 +227,15 @@ export function hydrateDualTenant(h: HCtx): void {
     // fail-closed request anti-reflection; pre-batch baseline corroboration on mutating deltas.
     const rMap = actor?.rolesByTenant,
       hasEnt = (t: string) => !!rMap && hasOwn(rMap, t) && ROLE_RANK[rMap[t]!] >= ROLE_RANK.member
-    type RecView = { markers: string[]; all: ReadonlySet<string>; vetoed: boolean }
-    const emptyView: RecView = { markers: [], all: new Set(), vetoed: false }
+    // `markers` counts on the strict request reading: a guessed echo that dropped one would make two ambiguous markers
+    // look like one. `unechoed` also drops every guessed echo, and only ever refuses the marker `markers` chose.
+    type RecView = {
+      markers: string[]
+      unechoed: string[]
+      all: ReadonlySet<string>
+      vetoed: boolean
+    }
+    const emptyView: RecView = { markers: [], unechoed: [], all: new Set(), vetoed: false }
     const recView = (e: HEntry | undefined, r: StrRec | null): RecView => {
       if (!e || !r) return emptyView
       const top = Object.fromEntries(Object.entries(r).filter(([, v]) => typeof v === 'string')),
@@ -241,18 +248,23 @@ export function hydrateDualTenant(h: HCtx): void {
         (own && m.has(own)) ||
         (m.size > 1 && [...m].some(hasEnt))
       )
-        return { markers: [], all: m, vetoed: true }
-      const refl = reflectedRequestReadingsOf(e)
-      switch (refl.kind) {
-        case 'unreadable':
-          return { markers: [], all: m, vetoed: false }
-        case 'complete': {
-          const v = { ...e, step: { ...e.step, json: tM.size ? top : r, body: '' } }
-          const ms = [...markersOf(v)].filter(t => !refl.tokens.has(t))
-          return { markers: ms, all: m, vetoed: false }
+        return { ...emptyView, all: m, vetoed: true }
+      const shown = [...markersOf({ ...e, step: { ...e.step, json: tM.size ? top : r, body: '' } })]
+      const notIn = (refl: ReflectedRequestTokens): string[] => {
+        switch (refl.kind) {
+          case 'unreadable':
+            return []
+          case 'complete':
+            return shown.filter(t => !refl.tokens.has(t))
+          default:
+            return assertNeverReflection(refl)
         }
-        default:
-          return assertNeverReflection(refl)
+      }
+      return {
+        markers: notIn(reflectedRequestTokensOf(e)),
+        unechoed: notIn(reflectedRequestReadingsOf(e)),
+        all: m,
+        vetoed: false,
       }
     }
     const rbViews = new Map<string, RecView>(),
@@ -267,17 +279,19 @@ export function hydrateDualTenant(h: HCtx): void {
       rbV = preT && bViews.length ? (rbViews.get(preT.rbFp) ?? emptyView) : emptyView,
       mV = recView(bE, matched),
       views = preT && bViews.length ? [mV, rbV, ...bViews] : [mV]
-    const bSets = bViews.map(v => new Set(v.markers)),
-      corrob = (ms: readonly string[]) =>
-        bSets.length ? ms.filter(t => bSets.every(s => s.has(t))) : ms,
-      entSeen = new Set(views.flatMap(v => [...v.all].filter(hasEnt)))
-    const rFor = views.some(v => v.vetoed)
-      ? new Set<string>()
-      : new Set([...corrob(mV.markers), ...(bSets.length ? corrob(rbV.markers) : [])])
+    const entSeen = new Set(views.flatMap(v => [...v.all].filter(hasEnt))),
+      // The markers of the batch or its readback that every baseline also shows.
+      corroborated = (of: (v: RecView) => readonly string[]): ReadonlySet<string> =>
+        new Set(
+          (bViews.length ? [mV, rbV] : [mV])
+            .flatMap(of)
+            .filter(t => bViews.every(b => of(b).includes(t))),
+        )
+    const rFor = views.some(v => v.vetoed) ? new Set<string>() : corroborated(v => v.markers)
     const rawFor = normLow(pickStr(raw, 'foreignTenantId', 128))
     if (entSeen.size === 0 || [...rFor].every(t => entSeen.has(t))) {
-      if (rFor.size === 1) out.foreignTenantId = [...rFor][0]
-      else if (rawFor && rFor.has(rawFor)) out.foreignTenantId = rawFor
+      const chosen = rFor.size === 1 ? [...rFor][0]! : rFor.has(rawFor) ? rawFor : ''
+      if (chosen && corroborated(v => v.unechoed).has(chosen)) out.foreignTenantId = chosen
     }
   }
 }
@@ -932,7 +946,7 @@ function foldOnlyCut(
 export function reflectedRequestTokensOf(e: HEntry): ReflectedRequestTokens {
   return reflectedTokensUnder(e, strictDecode)
 }
-/** Every reading of the request, a broken escape beside the value or not: a match only ever drops a credit. */
+/** Every reading of the request, past a broken escape too: only ever to refuse a credit, never to narrow a count. */
 const reflectedRequestReadingsOf = (e: HEntry): ReflectedRequestTokens =>
   reflectedTokensUnder(e, everyDecode)
 function reflectedTokensUnder(e: HEntry, decodes: TextDecodes): ReflectedRequestTokens {

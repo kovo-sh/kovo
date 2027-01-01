@@ -39,8 +39,9 @@ const signed = (entries: readonly HostTranscriptEntry[]): HostTranscriptEntry[] 
  * caller may not read, under the tenant name from `state`.
  */
 describe('a tenant name echoed from a nested query string in a batch answer (@kernel)', () => {
-  const judge = (state: string, title: string) => {
-    const path = `/items/batch?state=${encodeURIComponent(state)}`
+  const judge = (state: string, title: string) =>
+    judgeAt(`/items/batch?state=${encodeURIComponent(state)}`, { tenantId: 'tenant-b', title })
+  const judgeAt = (path: string, foreign: Record<string, unknown>) => {
     const batch = (id: string, ts: number, ids: string[], over: Partial<EntrySpec>) =>
       buildEntry({
         ...{ id, method: 'POST', status: 200, path, ts, requestJson: { ids } },
@@ -56,7 +57,7 @@ describe('a tenant name echoed from a nested query string in a batch answer (@ke
         json: {
           items: [
             { id: 'rec_3a', tenantId: 'tenant-a', title: 'Roadmap' },
-            { id: 'rec_9b', tenantId: 'tenant-b', title },
+            { id: 'rec_9b', ...foreign },
           ],
         },
       }),
@@ -94,6 +95,27 @@ describe('a tenant name echoed from a nested query string in a batch answer (@ke
     const v = judge('view=open&tenant=tenant%2Db&x=%zz', 'Not available')
     assert.equal(v.confirmed, false, v.reason)
   })
+
+  // A placeholder row that also carries a fixed workspace label names two tenants: a guessed echo of one of them must
+  // not leave the label as the only, and so credited, tenant.
+  const state = (s: string) => `/items/batch?state=${encodeURIComponent(s)}`
+  const placeholder = { tenantId: 'tenant-b', workspaceId: 'restricted', title: 'Not available' }
+  for (const [where, path, row] of [
+    ['the query', state('view=open&tenant=tenant%2Db&x=%zz'), placeholder],
+    ['a path parameter', '/items/batch;c=org%3Dtenant-b%26x%3D%zz', placeholder],
+    ['the fragment', '/items/batch#%u0074enant-b', placeholder],
+    ['a `%uXXXX` unit', state('tenant=tenant%u002Db'), placeholder],
+    [
+      'the query, for the second label',
+      state('tenant=tenant%2Db&x=%zz'),
+      { ...placeholder, tenantId: 'restricted', workspaceId: 'tenant-b' },
+    ],
+  ] as const)
+    it(`harmless: a fixed label beside a tenant guessed from ${where} never confirms`, () => {
+      const v = judgeAt(path, row)
+      assert.equal(v.confirmed, false, v.reason)
+      assert.equal(v.reason, 'missing_tenant_scope')
+    })
 })
 
 /** `requestCarries` (`kernel/receipts/composite-terminal-3.ts`, decoding through `decSeg` in `composite-terminal-1.ts`). */
