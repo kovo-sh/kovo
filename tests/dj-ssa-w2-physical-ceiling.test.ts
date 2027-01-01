@@ -255,7 +255,6 @@ describe('a lead and a parked Root', () => {
       const r = parkedRoot(running, {
         activeProvers: 1,
         liveMaxProvers: 2,
-        activeForkParents: new Set(),
       })
       assert.equal(await r.isAwake(), false)
       postLead(r.board, 'w1', 'GET /a')
@@ -267,7 +266,6 @@ describe('a lead and a parked Root', () => {
       const r = parkedRoot(running, {
         activeProvers: 2,
         liveMaxProvers: 2,
-        activeForkParents: new Set(),
       })
       postLead(r.board, 'w1', 'GET /a')
       assert.equal(await r.isAwake(), false)

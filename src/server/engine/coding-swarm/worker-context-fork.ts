@@ -145,11 +145,6 @@ export class AuditorSnapshots {
     return (this.forksOf.get(auditorId) ?? []).filter(isRunning)
   }
 
-  /** The auditors with a running prover forked from them. */
-  activeForkParents(isRunning: (workerId: string) => boolean): ReadonlySet<string> {
-    return new Set([...this.forksOf.keys()].filter(id => this.activeForksOf(id, isRunning).length))
-  }
-
   /** Why a `fork_from` cannot be forked (`null`: it can, or none was named). */
   refusalOf(forkFrom: string | null, auditorIds: ReadonlySet<string>): string | null {
     if (forkFrom === null || this.byAuditor.has(forkFrom)) return null
