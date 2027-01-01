@@ -471,6 +471,11 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
    * it is session loss, never a role denial (`sessionExpiredOf`).
    */
   readonly sessionDoubt?: true
+  /**
+   * Lowercased persona headers a browser document load left out while it carried none of the persona's credentials
+   * (`withheldPersonaHeaders`; names only); absent = none were.
+   */
+  readonly withheldPersonaHeaders?: readonly string[]
   /** Where the hop stands beside the persona's last unasked session end; absent = the hop was not judged. */
   readonly personaSession?: PersonaSessionStamp
   /**

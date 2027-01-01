@@ -80,6 +80,7 @@ function diffRound() {
     bind: slots => void bound.push(slots),
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: handle => handle === OWNER_CANARY,
+    isSinkHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},

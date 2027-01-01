@@ -28,7 +28,11 @@ import {
   attestedPersonas,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PERSONAS = [
@@ -223,39 +227,24 @@ describe('only recorded exchange ids become terminal evidence', () => {
 })
 
 describe('Gate-6 retest wiring binds a recording fact log', () => {
-  it('every brokered retest hop is recorded and becomes recorded evidence', async () => {
+  it('every brokered retest hop is recorded and becomes recorded evidence', async t => {
+    const { origin } = await listenDisposable(t, (_req, res) => {
+      res.writeHead(403, { 'content-type': 'application/json' }).end('{}')
+    })
     const artifact = buildPersistedProveArtifact({
       proof: { oracle: 'auth_state_machine', script: TERMINAL_SCRIPT },
-      targetOrigin: ORIGIN,
+      targetOrigin: origin,
       personas: PERSONAS,
       createdAt: 0,
     })
-    const broker = {
-      executeHttp: async (req: { origin: string; method: string; pathAndQuery: string }) => ({
-        ...req,
-        finalOrigin: req.origin,
-        redirectOrigins: [],
-        personaHandle: null,
-        status: 403,
-        mediaType: 'application/json',
-        reqHeaders: {},
-        respHeaders: {},
-        setCookies: [],
-        bodyPreview: '{}',
-        body: '{}',
-        bodySha256: '',
-        bodyBytes: 2,
-        bodyTruncated: false,
-        durationMs: 1,
-      }),
-    }
-    const grant = {
-      personas: new Map([['alice', { handle: 'alice', tenantRef: 't-a', privilege: 'member' }]]),
-    }
+    const { broker, grant, run } = realGrant(t, {
+      origins: [origin],
+      personas: [
+        { handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'gate6AliceToken42' },
+      ],
+    })
     const deps = gate6ProveRetestDeps({
-      runId: 'g6',
-      broker: broker as never,
-      grant: grant as never,
+      ...{ runId: run.id, broker, grant },
       artifact,
       sanitizedRepoDir: null,
     })
@@ -265,7 +254,7 @@ describe('Gate-6 retest wiring binds a recording fact log', () => {
       'alice',
       {
         method: 'GET',
-        url: `${ORIGIN}/api/me`,
+        url: `${origin}/api/me`,
         hopCustody: 'isolated_prove',
         round: { kind: 'no_round', reason: 'test' },
       },

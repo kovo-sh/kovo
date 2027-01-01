@@ -73,7 +73,9 @@ function plainDocumentLoad(d: RuntimeBrowserDocumentLoad): RuntimeBrowserDocumen
     finalUrl: d.finalUrl,
     status: d.status,
     hops: Object.freeze(
-      d.hops.map(h => Object.freeze(documentHopOf(h.url, h.status, h.exchangeId))),
+      d.hops.map(h =>
+        Object.freeze(documentHopOf(h.url, h.status, h.exchangeId, h.withheldPersonaHeaders)),
+      ),
     ),
   })
 }

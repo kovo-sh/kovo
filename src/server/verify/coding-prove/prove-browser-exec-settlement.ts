@@ -82,10 +82,9 @@ import {
   sweepCrossPrincipalRenders,
   type RenderSweepBrowserPort,
   type RenderSweepBudget,
-  type RenderSweepCandidate,
   type RenderSweepHost,
 } from './prove-browser-render-sweep.ts'
-import { silentCandidateOf, unreadTracedPagesOf } from './prove-run-render-targets.ts'
+import { sweptProbeCandidate, unreadTracedPagesOf } from './prove-run-render-targets.ts'
 import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import {
@@ -126,6 +125,7 @@ import {
   type Page,
 } from './prove-browser-exec-twin-controls.ts'
 import { twinHydrationUnsettledFactsOf } from './prove-browser-exec-twin-unsettled.ts'
+import { unservedDocumentHint, unservedSilentPage } from './prove-browser-exec-unserved-document.ts'
 import { sameWireDocument } from './prove-browser-wire-document.ts'
 
 export {
@@ -375,6 +375,11 @@ function sealBrowserExecNavigations(
   if (state.browserExecNonces.length === 0) return reject('browser_exec_nonce_not_minted')
   const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
   if (mint === undefined) return reject('browser_exec_nonce_not_host_minted')
+  // Before every clean-twin gate: a page that refused the probe is named as such, whatever its twin showed.
+  if (unservedSilentPage(probe)) {
+    const hint = unservedDocumentHint(probe)
+    return reject('browser_exec_probe_document_unserved', fallbackPath, hint)
+  }
   if (twin !== null && twin.attestationNonce !== mint.nonce) {
     return reject('browser_exec_clean_twin_nonce_mismatch')
   }
@@ -549,16 +554,6 @@ export async function recordChainNavigations(
   })
 }
 
-type RenderedCandidate = Extract<RenderSweepCandidate, { kind: 'paired' | 'probe_only' }>
-
-/** The round's probe: an attested render (paired with its pre-write twin first), else the most telling paired silent one. */
-function sweptProbeCandidate(all: readonly RenderSweepCandidate[]): RenderedCandidate | null {
-  const rendered = all.filter(c => c.kind === 'paired' || c.kind === 'probe_only')
-  const paired = rendered.filter(c => c.kind === 'paired')
-  const attested = (c: RenderedCandidate) => c.probe.attestation.callbackCount > 0
-  return paired.find(attested) ?? rendered.find(attested) ?? silentCandidateOf(paired)
-}
-
 /** Sweep the run's pages after the round's planting write; `null` = no write, no sweep, or nothing rendered. */
 export async function sweptNavigationsOf(
   state: RoundState,
@@ -600,9 +595,7 @@ export async function sweptNavigationsOf(
     probe: sweptRecordOf(state, chosen.probe, PROBE_TAG),
     twin: chosen.kind === 'paired' ? sweptRecordOf(state, chosen.twin, CLEAN_TWIN_TAG) : null,
     alsoRendered: result.candidates.flatMap(c =>
-      c !== chosen && (c.kind === 'paired' || c.kind === 'probe_only')
-        ? [sweptRecordOf(state, c.probe, PROBE_TAG)]
-        : [],
+      c !== chosen && 'probe' in c ? [sweptRecordOf(state, c.probe, PROBE_TAG)] : [],
     ),
     unread: result.unread,
   }
@@ -660,10 +653,11 @@ export async function sealBrowserExecRoundWithRenderSweep(
   if (probe !== null) {
     const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
     const sealManual = async (judged: BrowserAttestationRecord) => {
-      // A silence never observed settled is rejected whatever a control shows: no inert visit is spent on it.
-      const gate = silenceUnobserved(judged)
-        ? null
-        : await reflectedInertGate(state, input, judged, controlBrowser)
+      // An unsettled silence or a refused page is rejected whatever a control shows: no inert visit is spent on it.
+      const gate =
+        silenceUnobserved(judged) || unservedSilentPage(judged)
+          ? null
+          : await reflectedInertGate(state, input, judged, controlBrowser)
       if (gate?.kind === 'failed') return rejectedGate(gate.reject)
       const prewriteTwin = prewriteTwinForProbe(state, judged, mint, prewrite)
       const twin = cleanTwinOf(judged, twinSlot, prewriteTwin, 'control') ?? gate?.inertTwin ?? null

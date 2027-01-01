@@ -260,8 +260,34 @@ test('kovo down while the start of a lab ends: the next kovo up brings the lab b
   await atWork(t, pc, pc.shop, `process.on('SIGTERM', () => { ${ends} })`)
   assert.equal((await pc.cli('down')).code, 0)
   assert.deepEqual(labOf(pc), [false, true])
+  const late = await pc.cli('wait', '--json')
+  assert.doesNotMatch(late.said, STOPS['kovo down'].said, 'it has never waited for that start')
   await up(pc)
   assert.deepEqual([jobs, labOf(pc)], [[restoreOf(pc.shop)], BACK])
+})
+
+test('the user stops the lab while a boot that goes by its start still looks around: the boot says so, and kovo setup starts nothing', async t => {
+  const pc = await labComputer(t, SYSTEMS.macOS.make)
+  const jobs = withJobs(pc)
+  setupsOwn(pc)
+  publishJob(pc.home, labJobName(pc.shop), jobOf(bootOf(pc.shop), RUNNING))
+  await atWork(t, pc, pc.shop)
+  // Because of the link, the boot asks whether Kovo's Docker is on. The user's stop comes before the answer.
+  pc.link()
+  const { runner } = pc.world
+  let stopped = null
+  pc.world.runner = async (...call) => {
+    if (stopped === null) {
+      stopped = stop(pc)
+      assert.equal((await stopped).code, 0)
+    }
+    return runner(...call)
+  }
+  const boot = await pc.cli('lab', 'boot', '--repo', pc.shop, '--json')
+  assert.match(boot.said, STOPS['kovo lab stop'].said)
+  pc.putBack()
+  await NEXT['kovo setup'](pc)
+  assert.deepEqual([jobs.filter(({ repo }) => repo !== undefined), labOf(pc)], [[], [false, false]])
 })
 
 /** The boot of the lab behind a link is killed before it begins, with the command that waits for it. Its task has the user's yes. */

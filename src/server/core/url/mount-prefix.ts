@@ -44,36 +44,46 @@ interface LivePath {
   readonly shape: string
 }
 
+/** The numeric mount of one route group, and whether source spells two or more of its routes past it ({@link spelledPast}). */
+interface GroupMount {
+  readonly mount: NumericMount
+  readonly spelledBySource: boolean
+}
+
 /**
- * The numeric mount every member of one top-level route group runs through, else `[]`. Walks the segments all members
+ * The numeric mount every member of one top-level route group runs through, else `null`. Walks the segments all members
  * share down to the first numeric one. A slot whose value varies, a member that stops above the slot (a collection) or
  * on it (`/items/17`: a leaf record; `/17/` is a mount's landing directory) proves a record id, never a mount.
  * A literal beside the number (`/en/login` beside `/en/123/users`, `/items/recent` beside `/items/17/notes`) fits both, so
  * there the source decides (`spelledPast`).
  */
-function sharedNumericMountOf(group: readonly LivePath[], source: SourceSpellings): NumericMount {
+function sharedNumericMountOf(
+  group: readonly LivePath[],
+  source: SourceSpellings,
+): GroupMount | null {
   const run: string[] = []
   let members = group
   for (;;) {
     const depth = run.length
     const slot = members.map(m => m.segs[depth])
-    if (slot.some(s => s === undefined)) return []
+    if (slot.some(s => s === undefined)) return null
     const values = [...new Set(slot.flatMap(s => (s && !isPlaceholderSegment(s) ? [s] : [])))]
     const ids = values.filter(s => normalizeRouteShape(`/${s}`) === '/{id}')
     const [value, ...others] = ids.length === 0 ? values : ids
-    if (value === undefined || others.length > 0) return []
+    if (value === undefined || others.length > 0) return null
     run.push(value)
     if (values.length > 1) members = members.filter(({ segs }) => isMountSlot(segs[depth]!, run))
     if (isNumericSegment(value)) break
-    if (slot.some(s => s !== value) || normalizeRouteShape(`/${value}`) === '/{id}') return []
+    if (slot.some(s => s !== value) || normalizeRouteShape(`/${value}`) === '/{id}') return null
   }
   const leaves = members.filter(m => m.segs.length === run.length)
   // A folded template drops the trailing slash, so a bare `/:id` is the landing directory only beside a concrete `/17/`.
   const landing = leaves.some(m => m.directory)
   const isRecord = (m: LivePath): boolean =>
     !m.directory && !(landing && isPlaceholderSegment(m.segs.at(-1)!))
-  if (leaves.some(isRecord)) return []
-  return members.length === group.length || spelledPast(members, run.length, source) ? run : []
+  if (leaves.some(isRecord)) return null
+  const spelledBySource = spelledPast(members, run.length, source)
+  return members.length === group.length || spelledBySource ? { mount: run, spelledBySource } : null
 }
 
 /** Whether a segment at the numeric slot of `mount` is its number, concrete or folded. */
@@ -106,9 +116,11 @@ function spelledPast(
 }
 
 /**
- * The invariant numeric mount of the live paths (`/1/api/items`, `/1/users/7` -> `['1']`), else `[]`: a dominant share
- * of the distinct live shapes continues past it, and every live path under its top-level segment runs through it, but for
- * the literal ones source tells apart (`sharedNumericMountOf`). Only the first numeric segment qualifies, so record ids
+ * The invariant numeric mount of the live paths (`/1/api/items`, `/1/users/7` -> `['1']`), else `[]`: every live path under
+ * its top-level segment runs through it, but for the literal ones source tells apart (`sharedNumericMountOf`), and either a
+ * dominant share of the distinct live shapes continues past it, or source itself spells two or more routes past it, however
+ * many other pages the app has. Two such groups name no one mount.
+ * Only the first numeric segment qualifies, so record ids
  * after the mount always fold. `sourceTemplates` are the routes as source spells them (none: the wire alone decides).
  */
 export function observedNumericMountOf(
@@ -129,17 +141,21 @@ export function observedNumericMountOf(
   }
   const declared = new Set(Array.from(sourceTemplates, t => normalizeRouteShape(t)))
   const source = { declared, unserved: new Set([...declared].filter(s => !shapes.has(s))) }
+  const spelled: NumericMount[] = []
   for (const members of byRoot.values()) {
-    const mount = sharedNumericMountOf(members, source)
-    if (mount.length === 0) continue
+    const shared = sharedNumericMountOf(members, source)
+    if (shared === null) continue
+    const { mount, spelledBySource } = shared
     const past = new Set(
       members
         .filter(m => m.segs.length > mount.length && isMountSlot(m.segs[mount.length - 1]!, mount))
         .map(m => m.shape),
     )
     if (isDominant(past.size, shapes.size)) return mount
+    if (spelledBySource) spelled.push(mount)
   }
-  return []
+  const [only, ...others] = spelled
+  return only === undefined || others.length > 0 ? [] : only
 }
 
 /**

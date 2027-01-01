@@ -21,7 +21,6 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { renderProveTimelineLines } from '../src/server/core/text/prove-timeline-text.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { openRunSession } from '../src/server/orchestration/run-session.ts'
@@ -51,6 +50,7 @@ import {
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { brokerOver, NO_NETWORK } from './helpers/real-never-casts.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
@@ -236,14 +236,8 @@ describe('1. close ordering', () => {
     const graph = composeRun(
       {
         storage,
-        broker: {
-          runtime: liveHostRuntime,
-          bindRunEgressSeal: () => undefined,
-          bindRunHostExchanges: () => undefined,
-          executeHttp: async () => Promise.reject(new Error('no network')),
-        } as never,
+        ...brokerOver(storage, NO_NETWORK),
         personaAuth,
-        canaryBroker: new CanaryBroker({ storage }),
         profiles: [],
         signal: new AbortController().signal,
         maxDurationMs: 60_000,

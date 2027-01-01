@@ -1325,6 +1325,8 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # The tagged suites run side by side, and the first one the tree under test fails (exit 1, a repeated timeout of its own
 # included) settles them all: the others are stopped, on their nodes too, and none starts again on a second node. A suite
 # without a verdict (75: no node, daemon or image, a lost transport) stops nothing.
+# On a host without a Docker daemon the plain ones (lib/mac-docker-suites.mts) run side by side on one free Mac that the compute
+# pool names for it, and its pass counts; whatever it does not pass goes to a pool node (lib/mac-docker-group.mts).
 # The last argument is who asks, stated by the caller: on the pool a landing's suite is placed before a pre-queue one
 # (lib/merge-docker-suite.mts `--lane`, which gives no verdict (75) without it).
 # A pre-queue check gives way to a landing for the whole check: while a landing's suite runs or waits on the pool
@@ -1436,6 +1438,7 @@ run_docker_fidelity() {
       local need=()
       (( kvm == 0 )) || need+=(--require-kvm)
       (( podman == 0 )) || need+=(--require-podman)
+      (( kvm + podman > 0 )) || need+=(${mac_args[@]+"${mac_args[@]}"})
       KOVO_DOCKER_LANE_JOB_ID="$lane_job" node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --lane "$lane" --root "$dir" --images "$2" \
         ${need[@]+"${need[@]}"} --test "$1" >&2 ||
         suite_rc=$?
@@ -1508,12 +1511,20 @@ run_docker_fidelity() {
   }
   # run_docker_suites <what they check> <suite...>: run these (images: suite_images) side by side. 0, or the exit code that
   # stands. The caller waits for the slowest suite, not for their sum, and for none once one of them failed.
+  # One process beside them runs the plain ones on a free Mac (lib/mac-docker-group.mts); each suite's runner waits for its
+  # answer. It ends with the suites, and is waited for: it gives the Mac back clean.
   local -A suite_images=()
   run_docker_suites() {
-    local what="$1" suite suite_rc i alive ended names rc=0
+    local what="$1" suite suite_rc i alive ended names rc=0 mac_group="" mac_dir="" mac_args=()
     local -A running=()
     shift
     ! landing_stands || { echo "merge-stream: ${gives_way}" >&2; return 75; }
+    if (( has_docker == 0 )) && [[ -f "${SCRIPT_DIR:-}/lib/mac-docker-group.mts" ]] && mac_dir="$(mktemp -d)"; then
+      node "${SCRIPT_DIR}/lib/mac-docker-group.mts" --lane "$lane" --repo "$dir" --base "$base_sha" --tip "$tip_sha" \
+        --answers "$mac_dir" "$@" >&2 &
+      mac_group=$!
+      mac_args=(--mac-answers "$mac_dir" --mac-group "$mac_group")
+    fi
     for suite in "$@"; do
       run_docker_suite "$suite" "${suite_images[$suite]}" &
       running["$!"]="$suite"
@@ -1527,7 +1538,7 @@ run_docker_fidelity() {
       if [[ -z "$ended" ]]; then
         landing_stands || { sleep 0.1; continue; }
         names="$(printf '%s\n' "${running[@]}" | sort | paste -sd, -)"
-        stop_suites "${!running[@]}"
+        stop_suites "${!running[@]}" ${mac_group:+"$mac_group"}
         echo "merge-stream: stopped ${names}: ${gives_way}" >&2
         (( rc != 0 )) || rc=75
         break
@@ -1543,13 +1554,15 @@ run_docker_fidelity() {
         DOCKER_FAILED_SUITES=("$suite" "${DOCKER_FAILED_SUITES[@]}")
         (( ${#running[@]} > 0 )) || break
         echo "merge-stream: ${suite} failed; stopping $(printf '%s\n' "${running[@]}" | sort | paste -sd, -)" >&2
-        stop_suites "${!running[@]}"
+        stop_suites "${!running[@]}" ${mac_group:+"$mac_group"}
         break
       fi
       (( suite_rc == 75 )) || DOCKER_FAILED_SUITES+=("$suite")
       # A suite's own failure outranks another's missing verdict (75).
       (( rc != 0 && rc != 75 )) || rc="$suite_rc"
     done
+    [[ -z "$mac_group" ]] || wait "$mac_group" || true
+    [[ -z "$mac_dir" ]] || rm -rf "$mac_dir"
     return "$rc"
   }
   # A diff to a tagged suite runs it as well, whatever else it touches.

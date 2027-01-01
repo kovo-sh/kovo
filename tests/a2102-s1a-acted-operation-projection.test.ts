@@ -85,8 +85,8 @@ function surface() {
       assert.ok(key !== null)
       const names = { origin: null, route: key, oracle: 'intra_tenant_rbac' } as const
       board.postLead('w1', 'src', `no guard on ${route}`, { kind: 'model_authored' }, names)
-      const operations = () => ledger.snapshot().operations
-      return servedLeadRowsOf(board.leads.openRows(), () => true, operations).length > 0
+      const surface = () => ledger.snapshot()
+      return servedLeadRowsOf(board.leads.openRows(), () => true, surface).length > 0
     },
   }
 }

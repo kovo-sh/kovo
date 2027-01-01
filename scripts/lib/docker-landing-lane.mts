@@ -24,6 +24,9 @@ const MERGE_STREAM = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-
 /** Starts the pool runner's one line about a suite's second worker (`_SKIPPED`: there was none). */
 export const DOCKER_SUITE_RETRY_TAG = '[docker-suite] DOCKER_SUITE_CROSS_HOST_RETRY'
 
+/** Starts the one line about a group of suites on a Mac (mac-docker-group.mts). */
+export const MAC_DOCKER_GROUP_TAG = '[docker-suite] MAC_DOCKER_GROUP'
+
 /** `DOCKER_FAILED_SUITE <file>`: a suite whose failure stands, in the pre-enqueue check's failure text. */
 export const DOCKER_FAILED_SUITE = 'DOCKER_FAILED_SUITE '
 

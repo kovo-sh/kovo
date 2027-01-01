@@ -3,8 +3,9 @@
  * the footer's `served_2xx` rows. A raw read of the board and the surface ledger (Harness Law 3): it ranks, claims and gates nothing, and a claim, an acquittal or a confirmation removes the row with the lead's
  * `open` state.
  */
-import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
+import type { RunSurfaceSnapshot } from '../../core/coverage/surface-ledger-types.ts'
 import { namesDispatch, takesSentDispatch } from '../../core/coverage/operation-identity.ts'
+import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
 import {
   parseCanonicalOperationKey,
   splitLeadOperationKey,
@@ -23,12 +24,17 @@ export interface ServedLeadRow extends UnprovedOperationRow {
 export function servedLeadRowsOf(
   open: readonly BoardLeadRow[],
   isAnchored: (leadSeq: number) => boolean,
-  operations: () => readonly SurfaceOperationRecord[],
+  surface: () => Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>,
 ): ServedLeadRow[] {
   const anchored = open.filter(r => r.lead.route !== null && isAnchored(r.lead.seq))
   if (anchored.length === 0) return []
-  const served = operations().flatMap(({ answers, identity }) => {
-    const acted = answers.filter(a => a.phase === 'live' && hasActed(a, identity.operation))
+  const { operations, mounts } = surface()
+  const mountsOn = signInMountsOf(mounts)
+  const served = operations.flatMap(({ answers, identity }) => {
+    const onOrigin = mountsOn(identity.origin)
+    const acted = answers.filter(
+      a => a.phase === 'live' && hasActed(a, identity.operation, onOrigin),
+    )
     return acted.length === 0 ? [] : [{ identity, sent: acted.map(a => a.undeclaredAction) }]
   })
   return anchored.flatMap(({ lead: { seq, origin, route } }) => {
