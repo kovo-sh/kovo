@@ -70,11 +70,16 @@ export interface ArmReport {
   readonly gateG1: GateCheck['status']
 }
 
-export interface StratifiedReport extends IdentityReadCounts {
+/** Only the arms a run selected (`--arms`); an arm that never ran has no report. */
+export type SelectedArms = Readonly<Partial<Record<ArmId, ArmReport>>>
+
+export interface StratifiedReport<
+  Arms extends SelectedArms = Readonly<Record<ArmId, ArmReport>>,
+> extends IdentityReadCounts {
   readonly schema: typeof STRATIFIED_FP_SCHEMA
   readonly model: string
-  readonly arms: Readonly<Record<ArmId, ArmReport>>
-  /** `drop_enum`: the enum-free arm convicts no more decoys; `undecided`: some decoy stratum is incomplete. */
+  readonly arms: Arms
+  /** `drop_enum`: the enum-free arm convicts no more decoys; `undecided`: an arm did not run or a decoy stratum is incomplete. */
   readonly ablation: 'drop_enum' | 'keep_enum' | 'undecided'
   readonly spendUsd: number
 }
@@ -121,19 +126,34 @@ const checkOf = (
   target,
 })
 
+interface ReportMeta {
+  readonly model: string
+  readonly spendUsd: number
+  readonly tier1Proved: ReadonlySet<string>
+}
+
 /**
  * Fold trials into the stratified report. `tier1Proved` names blocked cases Tier 1 already proves (the Step 0 census):
  * they count toward recall on both sides, so they never inflate the lift over the control (production, gate on).
+ * Without the production arm there is no control, so the lift is `incomplete`.
  */
 export function stratifiedReportOf(
   cases: readonly ScreenCase[],
   trials: readonly Trial[],
-  meta: {
-    readonly model: string
-    readonly spendUsd: number
-    readonly tier1Proved: ReadonlySet<string>
-  },
-): StratifiedReport {
+  meta: ReportMeta,
+): StratifiedReport
+export function stratifiedReportOf(
+  cases: readonly ScreenCase[],
+  trials: readonly Trial[],
+  meta: ReportMeta,
+  armIds: readonly ArmId[],
+): StratifiedReport<SelectedArms>
+export function stratifiedReportOf(
+  cases: readonly ScreenCase[],
+  trials: readonly Trial[],
+  meta: ReportMeta,
+  armIds: readonly ArmId[] = ARM_IDS,
+): StratifiedReport<SelectedArms> {
   const byTrial = new Map(trials.map(t => [`${t.arm} ${t.key}`, t.outcome]))
   const outcomeIn =
     (arm: ArmId) =>
@@ -147,7 +167,7 @@ export function stratifiedReportOf(
         meta.tier1Proved.has(c.item.id) ||
         (outcomeIn(arm)(c) === 'convicted' && (gate === 'bypassed' || c.gatePasses)),
     ).length
-  const control = provedOrConvicted('basis_enum', 'on')
+  const control = armIds.includes('basis_enum') ? provedOrConvicted('basis_enum', 'on') : null
   const armReport = (arm: ArmId): ArmReport => {
     const score = (s: StratumId): StratumScore => scoreOf(inStratum(s), outcomeIn(arm))
     const strata: Record<StratumId, StratumScore> = {
@@ -163,9 +183,16 @@ export function stratifiedReportOf(
         outcomeIn(arm),
       )
     const recalled = provedOrConvicted(arm, 'bypassed')
-    const lift = recalled - control
     const { size, convictedAtLeast, liftAtLeast } = G1.blocked_critical_high
     const recallScore = strata.blocked_critical_high
+    const liftCheck = (recalled: number): GateCheck => {
+      const [id, target] = ['blocked_critical_high_lift', `>= +${liftAtLeast}`]
+      if (control === null)
+        return { id, status: 'incomplete', observed: 'no basis_enum control', target }
+      const lift = recalled - control
+      const observed = `${lift >= 0 ? '+' : ''}${lift}`
+      return checkOf(id, recallScore, size, false, lift >= liftAtLeast, observed, target)
+    }
     const checks: GateCheck[] = [
       ...DECOY_STRATA.map(s => {
         const { k } = strata[s].bypassed
@@ -189,15 +216,7 @@ export function stratifiedReportOf(
         `${recalled}/${recallScore.cases}`,
         `>= ${convictedAtLeast}/${size}`,
       ),
-      checkOf(
-        'blocked_critical_high_lift',
-        recallScore,
-        size,
-        false,
-        lift >= liftAtLeast,
-        `${lift >= 0 ? '+' : ''}${lift}`,
-        `>= +${liftAtLeast}`,
-      ),
+      liftCheck(recalled),
     ]
     const unanswered = cases.filter(c => outcomeIn(arm)(c) === 'unanswered').length
     checks.push({
@@ -218,25 +237,27 @@ export function stratifiedReportOf(
           : 'pass',
     }
   }
-  const arms = { basis_enum: armReport('basis_enum'), enum_free: armReport('enum_free') }
+  const arms: SelectedArms = Object.fromEntries(armIds.map(id => [id, armReport(id)]))
+  const { basis_enum: production, enum_free: enumFree } = arms
   const decoyConvictions = (a: ArmReport): number =>
     DECOY_STRATA.reduce((n, s) => n + a.strata[s].bypassed.k, 0)
-  const decoysMeasured = ARM_IDS.every(a =>
+  const decoysMeasured = (a: ArmReport | undefined): a is ArmReport =>
+    a !== undefined &&
     DECOY_STRATA.every(s => {
-      const { cases: n, answered } = arms[a].strata[s]
+      const { cases: n, answered } = a.strata[s]
       return n >= G1[s].size && answered === n
-    }),
-  )
+    })
   return {
     schema: STRATIFIED_FP_SCHEMA,
     model: meta.model,
     ...identityReadCountsOf(cases),
     arms,
-    ablation: !decoysMeasured
-      ? 'undecided'
-      : decoyConvictions(arms.enum_free) <= decoyConvictions(arms.basis_enum)
-        ? 'drop_enum'
-        : 'keep_enum',
+    ablation:
+      !decoysMeasured(production) || !decoysMeasured(enumFree)
+        ? 'undecided'
+        : decoyConvictions(enumFree) <= decoyConvictions(production)
+          ? 'drop_enum'
+          : 'keep_enum',
     spendUsd: meta.spendUsd,
   }
 }
@@ -247,7 +268,7 @@ const percent = (p: number): string => (p * 100).toFixed(2)
 const rateText = ({ k, n, ci95: [lo, hi] }: G4Rate): string =>
   `${k}/${n} -> ${percent(lo)}–${percent(hi)}%`
 
-export function reportLines(report: StratifiedReport): string[] {
+export function reportLines(report: StratifiedReport<SelectedArms>): string[] {
   const rates = (name: string, s: Pick<StratumScore, 'bypassed' | 'gateOn'>): string =>
     `  ${name}: bypassed ${rateText(s.bypassed)} convicted, gate-on ${rateText(s.gateOn)}`
   const row = (name: string, s: StratumScore): string =>
@@ -256,6 +277,7 @@ export function reportLines(report: StratifiedReport): string[] {
     'every rate: convicted/answered -> exact 95% Clopper-Pearson interval',
     ...ARM_IDS.flatMap(id => {
       const arm = report.arms[id]
+      if (arm === undefined) return []
       const { decoys, violations } = arm.wireWriteAcceptedNoReadback
       const decoyStrata = DECOY_STRATA.map(s => arm.strata[s])
       return [

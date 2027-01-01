@@ -22,6 +22,21 @@ import type { ScreenCase } from './tier2-stratified-census.mts'
 
 export const ARM_IDS = ['basis_enum', 'enum_free'] as const
 export type ArmId = (typeof ARM_IDS)[number]
+
+/** The arms an `--arms <csv>` value names, in the order given and without repeats; every arm when it is omitted. */
+export function parseArmIds(csv: string | undefined): readonly ArmId[] {
+  if (csv === undefined) return ARM_IDS
+  const arms = csv.split(',').map(raw => {
+    const arm = ARM_IDS.find(id => id === raw.trim())
+    if (arm === undefined)
+      throw new Error(
+        `--arms: unknown or empty arm ${JSON.stringify(raw.trim())} (valid: ${ARM_IDS.join(', ')})`,
+      )
+    return arm
+  })
+  return [...new Set(arms)]
+}
+
 const BASIS = 'restrictionBasis'
 
 /** `text` without everything from `from` up to (not including) `to`; throws when production wording drifted. */
