@@ -207,34 +207,33 @@ describe('frontier.sealed_still_open', () => {
     const stale = s.open()
     s.prove('sealed')
     assert.equal(stillOpen(s, stale), '1/1', 'listed beside another persona that is owed')
-    assert.equal(stillOpen(s), '0/1', 'the row is open for the other persona alone')
+    assert.equal(stillOpen(s), '0/1', 'the first seal closed the row')
     s.prove('confirmed', { persona: 'editor' })
     assert.equal(stillOpen(s, stale), '2/2')
     assert.equal(stillOpen(s), '0/2')
   })
 
-  it('leaves the other served id of a request open without an alarm', () => {
+  it('leaves the other served id of a request a fact, without an alarm', () => {
     const ids = ['item', 'org']
     const s = run()
     s.serve('viewer', ids)
     const stale = s.open()
     s.prove('sealed', { ids, varied: ['item'] })
-    assert.deepEqual(
-      s.open()[0]?.servedOwners.map(o => o.prober),
-      ['viewer'],
-    )
+    assert.deepEqual(s.open()[0]?.accessOpen, [{ persona: 'viewer', reason: 'unjudged' }])
     assert.equal(stillOpen(s), '0/1')
     s.prove('sealed', { ids, varied: ['org'] })
     assert.equal(stillOpen(s), '0/2')
     assert.equal(stillOpen(s, stale), '2/2')
   })
 
-  it('leaves a signed-out request that presented a key open without an alarm', () => {
+  it('leaves a signed-out request that presented a key a fact, without an alarm', () => {
     const s = run()
     s.serve('anonymous')
     s.serve('anonymous', [], { 'x-app-key': 'k-1' })
     s.prove('sealed', { persona: 'anonymous', carriers: BARE })
-    assert.ok(s.open()[0]?.outstandingProofFamilies.includes('authz'))
+    assert.deepEqual(s.open()[0]?.accessOpen, [
+      { persona: 'anonymous', reason: 'anonymous_untested' },
+    ])
     assert.equal(stillOpen(s), '0/1')
   })
 

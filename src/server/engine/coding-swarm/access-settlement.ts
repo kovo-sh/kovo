@@ -2,11 +2,7 @@
  * Whose access an access-control verdict settles ({@link AccessSubject}): one persona's, and for a signed-out request only
  * with the carriers the probe presented. An effect sealed for the policy review settles it as any other verdict does.
  */
-import {
-  ANONYMOUS_PERSONA,
-  canonicalPersonaId,
-  isRealTenant,
-} from '../../core/auth/unauthenticated-persona.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import {
   type AnonymousCarrierFootprint,
   carrierNamesOf,
@@ -32,7 +28,7 @@ type CarrierFootprint =
   | { readonly kind: 'signed_in' }
   | { readonly kind: 'unrecorded' }
 
-/** Whose access an answer or a verdict speaks of. A settling verdict closes all access control of its subject. */
+/** Whose access an answer or a verdict speaks of. A settling verdict judges its subject alone. */
 export interface AccessSubject {
   readonly persona: string
   readonly carrierFootprint: CarrierFootprint
@@ -172,46 +168,29 @@ export interface AccessOpenFact {
   readonly reason: AccessOpenReason
 }
 
-/** Where the host's roster places a persona. */
-export interface PersonaGrade {
-  /** Its host-declared rank (`null`: none declared, which orders it against nobody). */
-  readonly rank: number | null
-  /** Its host-attested tenant (`null`: none attested, which it shares with nobody). */
-  readonly tenant: string | null
-}
-
-/** Reads each persona of the run's roster its grade; one the roster does not hold is ordered against nobody. */
-export function personaGradesOf(
+/** Reads each persona of the run's roster its host-declared rank (`null`: none declared, or not on the roster). */
+export function personaRanksOf(
   roster: readonly SiblingPersona[],
-): (persona: string) => PersonaGrade {
-  const grades = new Map(
-    roster.map(({ tenant = null, role = null, ...p }) => [
-      p.id,
-      { rank: declaredPersonaRank({ ...p, role }), tenant },
-    ]),
+): (persona: string) => number | null {
+  const ranks = new Map(
+    roster.map(({ role = null, ...p }) => [p.id, declaredPersonaRank({ ...p, role })]),
   )
-  return persona => grades.get(persona) ?? { rank: null, tenant: null }
+  return persona => ranks.get(persona) ?? null
 }
 
-/** A signed-in persona the app acted for on one operation. */
-export interface PersonaRankInfo extends PersonaGrade {
-  readonly persona: string
-  /** An answer it drew there showed another persona's canary. */
-  readonly servedForeignCanary: boolean
-}
-
-/** What settled all of one persona's access on an operation; only a seal speaks for anybody above it in its tenant. */
+/** What settled all of one persona's access on an operation. */
 export type PersonaAccessStanding = 'judged' | 'policy_sealed'
 
 interface AccessReading {
-  readonly actedPersonas: readonly PersonaRankInfo[]
+  /** The signed-in personas the app acted for there. */
+  readonly actedPersonas: readonly string[]
   /** By persona; one left out has access still to judge. */
   readonly settledByPersona: ReadonlyMap<string, PersonaAccessStanding>
   /** Who drew `401` / `403` on the operation's template ({@link accessRefusalsOf}). */
   readonly refusedPersonas: ReadonlySet<string>
 }
 
-/** Each persona with an access question left on an operation, owed a proof or not ({@link sealCoveredPersonasOf}). */
+/** Each persona with an access question left on an operation: a fact, never a proof owed. */
 export function accessOpenFactsOf({
   actedPersonas,
   settledByPersona,
@@ -222,7 +201,7 @@ export function accessOpenFactsOf({
   readonly anonymousActed: boolean
   readonly anonymousJudged: boolean
 }): readonly AccessOpenFact[] {
-  const signedIn = actedPersonas.flatMap(({ persona }): AccessOpenFact[] => {
+  const signedIn = actedPersonas.flatMap((persona): AccessOpenFact[] => {
     const standing = settledByPersona.get(persona)
     if (standing === 'judged') return []
     if (refusedPersonas.has(persona)) return [{ persona, reason: 'refusal_recorded' }]
@@ -231,37 +210,6 @@ export function accessOpenFactsOf({
   return anonymousActed && !anonymousJudged
     ? [...signedIn, { persona: ANONYMOUS_PERSONA, reason: 'anonymous_untested' }]
     : signedIn
-}
-
-/** Whether `upper` ranks strictly above `lower` in one attested tenant: a peer never does, nor anybody of another tenant. */
-const outranksInTenant = (upper: PersonaGrade, lower: PersonaGrade): boolean =>
-  upper.rank !== null &&
-  lower.rank !== null &&
-  upper.rank > lower.rank &&
-  isRealTenant(upper.tenant) &&
-  upper.tenant?.trim().toLowerCase() === lower.tenant?.trim().toLowerCase()
-
-/**
- * The unjudged personas that owe no access proof because a sealed effect already put the operation before the policy review
- * as somebody of a strictly lower rank in the same tenant. An equal or undeclared rank, another or unattested tenant, a
- * refusal of either one, or another persona's canary served to the covered one keeps it owed: a seal of A's access to B's
- * object says nothing of B's access to A's.
- */
-export function sealCoveredPersonasOf({
-  actedPersonas,
-  settledByPersona,
-  refusedPersonas,
-}: AccessReading): ReadonlySet<string> {
-  const sealers = actedPersonas.filter(
-    ({ persona }) =>
-      settledByPersona.get(persona) === 'policy_sealed' && !refusedPersonas.has(persona),
-  )
-  const isCovered = (p: PersonaRankInfo): boolean =>
-    !p.servedForeignCanary &&
-    !settledByPersona.has(p.persona) &&
-    !refusedPersonas.has(p.persona) &&
-    sealers.some(sealer => outranksInTenant(p, sealer))
-  return new Set(actedPersonas.filter(isCovered).map(p => p.persona))
 }
 
 /**

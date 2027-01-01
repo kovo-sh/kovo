@@ -1,6 +1,6 @@
 /**
  * One round never closes a whole operation (Rung 1, `$0`, no internal mocks): an `effect_policy_open` verdict speaks for
- * its own actor, object owner and oracle only, and a write answered `400` / `422` is a sent write, never an unsent one.
+ * its own actor and object owner, and closes access control alone on the open list, and a write answered `400` / `422` is a sent write, never an unsent one.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -126,7 +126,7 @@ describe('an effect_policy_open settlement', () => {
     assert.deepEqual(scope, { kind: 'claim', persona: null, attestedOwners: [] })
   })
 
-  it('settles access control for its own persona alone, and no browser-execution claim on the operation', () => {
+  it('settles access control on the operation, and no browser-execution claim there', () => {
     const s = surface()
     s.source('PUT /notes/:id')
     s.hop(OP, 'bob', 200)
@@ -151,12 +151,13 @@ describe('an effect_policy_open settlement', () => {
     const open = s.row('PUT /notes/:id').row
     assert.equal(open.proveAttempts, 1, 'the round itself is on the ledger')
     assert.deepEqual(open.proberOwnerPairs, [{ prober: 'bob', attestedOwner: 'cy' }])
-    // The policy review decides the sealed effect: bob owes no further access prove, until another persona is served.
+    // The policy review decides the sealed effect: no further access prove is owed, and cy, served later, is a fact.
     assert.deepEqual(open.outstandingProofFamilies, ['input_execution', 'header_contract'])
     s.hop(OP, 'cy', 200)
     const { row } = s.row('PUT /notes/:id')
-    assert.deepEqual(row.outstandingProofFamilies, ['authz', 'input_execution', 'header_contract'])
-    // A `browser_exec` proof there still settles as its own claim, and leaves cy's access claim owed.
+    assert.deepEqual(row.outstandingProofFamilies, ['input_execution', 'header_contract'])
+    assert.deepEqual(row.accessOpen, [{ persona: 'cy', reason: 'unjudged' }])
+    // A `browser_exec` proof there still settles as its own claim.
     const confirmed: ProofScriptOutcome = {
       ...{ confirmed: true, receiptId: 'rc', oracle: 'browser_exec', round: 2 },
       ...{ probeMethod: 'PUT', pathTemplate: '/notes/:id', probeDispatch: '', probeOrigin: A },
@@ -165,10 +166,7 @@ describe('an effect_policy_open settlement', () => {
     assert.equal(settlesOperation(d), true)
     assert.equal(d.origin, canonicalA)
     record(confirmed)
-    assert.deepEqual(s.row('PUT /notes/:id').row.outstandingProofFamilies, [
-      'authz',
-      'header_contract',
-    ])
+    assert.deepEqual(s.row('PUT /notes/:id').row.outstandingProofFamilies, ['header_contract'])
   })
 })
 

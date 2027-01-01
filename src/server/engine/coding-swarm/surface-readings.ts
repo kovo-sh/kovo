@@ -7,7 +7,6 @@ import {
   type RunSurfaceSnapshot,
   type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
-import type { PersonaGrade } from './access-settlement.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { operationReachOf, type MethodSiblings, wasSent } from './method-sibling-frontier.ts'
 import { openWorkRowsOf, probedUnservedRowsOf } from './open-work-rows.ts'
@@ -39,8 +38,6 @@ interface SurfaceReading {
   readonly siblings: MethodSiblings
   /** Every persona id of the run. */
   readonly personas: readonly string[]
-  /** A persona's host-declared rank and attested tenant. */
-  readonly gradeOf: (persona: string) => PersonaGrade
   /** Declared GraphQL root fields no answered request has shown a path for yet. */
   readonly unplaced: readonly DeclaredGraphqlRow[]
   readonly sourceReads: SourceReadRanges
@@ -102,7 +99,6 @@ export function surfaceTallyOf({
   params,
   siblings,
   personas,
-  gradeOf,
   unplaced,
   sourceReads,
   verbsSent,
@@ -113,7 +109,7 @@ export function surfaceTallyOf({
 }): RouteLedgerTally {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const count = (is: (o: SurfaceOperationRecord) => boolean): number => operations.filter(is).length
-  const open = openWorkRowsOf(operations, mounts, params, personas, gradeOf)
+  const open = openWorkRowsOf(operations, mounts, params, personas)
   const unsent = count(o => !wasSent(o))
   return {
     open,
@@ -146,7 +142,6 @@ export function surfaceCoverageOf({
   params,
   siblings,
   personas,
-  gradeOf,
   unplaced,
   sourceReads,
 }: SurfaceReading): SurfaceCoverage {
@@ -166,7 +161,7 @@ export function surfaceCoverageOf({
       liveExemplar: o.liveExemplar,
     })),
     mounts,
-    open_operations: openOperationsOf(operations, mounts, params, personas, gradeOf),
+    open_operations: openOperationsOf(operations, mounts, params, personas),
     unsent_mutating_ops: unsentMutating,
     unsent_source_reads: unsentSourceReads,
     get_only_paths: getOnlyPaths,

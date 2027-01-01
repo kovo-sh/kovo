@@ -1,6 +1,6 @@
 /**
- * One sealed effect stops further access proofs of whoever ranks above the sealing persona, and of another worker's lead on the
- * same operation and claim (Rung 1, `$0`, no internal mocks). Real tap projection, surface ledger, adapter and board; the lead
+ * One sealed effect closes access control on its operation for every persona, and another worker's lead on the same operation
+ * and claim (Rung 1, `$0`, no internal mocks). Real tap projection, surface ledger, adapter and board; the lead
  * half takes its seal from the real prover and kernel over a loopback app.
  */
 import assert from 'node:assert/strict'
@@ -130,7 +130,7 @@ function surface() {
   }
 }
 
-describe('a seal covers whoever ranks above the sealing persona', () => {
+describe('one access verdict closes the row, and whom it did not judge stays a fact', () => {
   it('TP: the admin owes nothing once the member sealed, and stays listed as a fact', () => {
     const s = surface()
     for (const persona of ['admin', 'member']) s.send(ITEMS, persona)
@@ -142,78 +142,61 @@ describe('a seal covers whoever ranks above the sealing persona', () => {
     assert.equal(s.adapter.coverage().open_operations[0]!.accessOpen?.length, 1)
   })
 
-  it('a viewer below the member stays owed until its own verdict', () => {
-    const s = surface()
-    for (const persona of ['admin', 'member', 'viewer']) s.send(ITEMS, persona)
-    s.settle('member')
-    const open = ['admin:unjudged', 'viewer:unjudged']
-    assert.deepEqual(s.access(), { open, owing: ['viewer'], isOwed: true })
-    s.settle('viewer')
-    assert.deepEqual(s.access(), { open: ['admin:unjudged'], owing: [], isOwed: false })
-  })
+  for (const [sealer, others] of [
+    ['member', ['admin', 'viewer']],
+    ['admin', ['member']],
+    ['member', ['member2', 'opaque']],
+    ['principal_a', ['admin', 'admin_b', 'unplaced_admin']],
+    ['unplaced_member', ['unplaced_admin']],
+  ] as const)
+    it(`a seal of the ${sealer} closes the row, whatever rank or tenant ${others.join()} has`, () => {
+      const s = surface()
+      for (const persona of [sealer, ...others]) s.send(ITEMS, persona)
+      s.settle(sealer)
+      const open = others.map(persona => `${persona}:unjudged`)
+      assert.deepEqual(s.access(), { open, owing: [], isOwed: false })
+    })
 
-  it('an admin seal covers nobody below it, and an equal or undeclared rank is never covered', () => {
-    const above = surface()
-    for (const persona of ['admin', 'member']) above.send(ITEMS, persona)
-    above.settle('admin')
-    assert.deepEqual(above.access().owing, ['member'])
-    const beside = surface()
-    for (const persona of ['member', 'member2', 'opaque']) beside.send(ITEMS, persona)
-    beside.settle('member')
-    assert.deepEqual(beside.access().owing, ['member2', 'opaque'])
-  })
-
-  it("reverse direction: principal_a's seal on principal_b's object leaves principal_b, its peer in another tenant, owed", () => {
+  it("reverse direction: principal_a's seal on principal_b's object leaves principal_b, its peer in another tenant, a fact", () => {
     const s = surface()
     s.sendShowing(ITEMS, 'principal_a', 'principal_b')
     s.send(ITEMS, 'principal_b')
     s.settle('principal_a')
     const open = ['principal_b:unjudged']
-    assert.deepEqual(s.access(), { open, owing: ['principal_b'], isOwed: true })
+    assert.deepEqual(s.access(), { open, owing: [], isOwed: false })
     s.settle('principal_b')
     assert.deepEqual(s.access(), { open: [], owing: [], isOwed: false })
   })
 
-  it('a seal covers a higher rank of its own attested tenant alone', () => {
-    const s = surface()
-    for (const persona of ['principal_a', 'admin', 'admin_b', 'unplaced_admin'])
-      s.send(ITEMS, persona)
-    s.settle('principal_a')
-    assert.deepEqual(s.access().owing, ['admin_b', 'unplaced_admin'])
-    const unplaced = surface()
-    for (const persona of ['unplaced_member', 'unplaced_admin']) unplaced.send(ITEMS, persona)
-    unplaced.settle('unplaced_member')
-    assert.deepEqual(unplaced.access().owing, ['unplaced_admin'])
-  })
-
-  it('a signed-out 2xx stays owed', () => {
+  it('a signed-out 2xx stays a fact', () => {
     const s = surface()
     for (const persona of ['admin', 'member', 'anonymous']) s.send(ITEMS, persona)
     s.settle('member')
     const open = ['admin:unjudged', 'anonymous:anonymous_untested']
-    assert.deepEqual(s.access(), { open, owing: ['anonymous'], isOwed: true })
+    assert.deepEqual(s.access(), { open, owing: [], isOwed: false })
   })
 
-  it('a seal on one of two served ids covers nobody', () => {
+  it('a seal on one of two served ids closes the row and judges nobody whole', () => {
     const servedIdParams = ['order', 'warehouse']
     const s = surface()
     for (const persona of ['admin', 'member'])
       s.send(`${ITEMS}?order=7&warehouse=9`, persona, { servedIdParams })
     s.settle('member', { servedIdParams, varied: 'order' })
-    assert.deepEqual(s.access().owing, ['admin', 'member'])
+    const open = ['admin:unjudged', 'member:unjudged']
+    assert.deepEqual(s.access(), { open, owing: [], isOwed: false })
     s.settle('member', { servedIdParams, varied: 'warehouse' })
     assert.deepEqual(s.access(), { open: ['admin:unjudged'], owing: [], isOwed: false })
   })
 
   for (const refused of ['admin', 'member'])
     for (const status of [401, 403])
-      it(`a ${status} of the ${refused} on an encoded spelling keeps access owed`, () => {
+      it(`a ${status} of the ${refused} on an encoded spelling stays a fact`, () => {
         const s = surface()
         for (const persona of ['admin', 'member']) s.send(ITEMS, persona)
         s.send('/api/%69tems', refused, { status })
         s.settle('member')
         const { open, isOwed } = s.access()
-        assert.equal(isOwed, true)
+        assert.equal(isOwed, false)
         assert.ok(open.includes(`${refused}:refusal_recorded`), open.join())
       })
 
@@ -262,28 +245,23 @@ describe('a seal covers whoever ranks above the sealing persona', () => {
     }
   })
 
-  it("another persona's canary served to the admin keeps it owed; a confirmation covers nobody", () => {
+  it("another persona's canary served to the admin, and a confirmation, leave it a fact too", () => {
     const canary = surface()
     canary.sendShowing(ITEMS, 'admin', 'member')
     canary.send(ITEMS, 'member')
     canary.settle('member')
-    assert.deepEqual(canary.access().owing, ['admin'])
+    const expected = { open: ['admin:unjudged'], owing: [], isOwed: false }
+    assert.deepEqual(canary.access(), expected)
     const confirmed = surface()
     for (const persona of ['admin', 'member']) confirmed.send(ITEMS, persona)
     confirmed.settle('member', { confirmed: true })
-    assert.deepEqual(confirmed.access().owing, ['admin'])
+    assert.deepEqual(confirmed.access(), expected)
   })
 
   it('accessOpenFactsOf names a refusal first and leaves a judged persona out', () => {
-    const acted = (persona: string) => ({
-      persona,
-      rank: 1,
-      tenant: 'tenant-a',
-      servedForeignCanary: false,
-    })
     assert.deepEqual(
       accessOpenFactsOf({
-        actedPersonas: ['a', 'b', 'c'].map(acted),
+        actedPersonas: ['a', 'b', 'c'],
         settledByPersona: new Map([
           ['a', 'policy_sealed'],
           ['b', 'judged'],

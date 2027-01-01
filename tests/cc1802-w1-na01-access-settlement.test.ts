@@ -1,7 +1,6 @@
 /**
- * An effect the host sealed for the policy review settles access control for the persona it was witnessed as (Rung 1, `$0`, no
- * internal mocks): one seal is enough, whatever claim it names, and it says nothing of any other persona, signed-out carrier
- * or served id. Real tap projection, surface ledger, adapter and checkpoint.
+ * An effect the host sealed for the policy review settles access control on its operation (Rung 1, `$0`, no internal mocks):
+ * one seal is enough, whatever claim it names, and any other persona, signed-out carrier or served id stays a raw fact. Real tap projection, surface ledger, adapter and checkpoint.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -79,7 +78,7 @@ function surface(ledger = new RunSurfaceLedger()) {
   }
 }
 
-/** The open row's served personas still owed a verdict and whether `authz` is owed, live and resumed alike. */
+/** Whether `authz` is owed on the open row and to whom, and whom `accessOpen` names, live and resumed alike. */
 function access(s: ReturnType<typeof surface>) {
   const body: unknown = JSON.parse(JSON.stringify(surfaceCheckpointOf(s.ledger.snapshot())))
   const read = parseSurfaceCheckpoint(body)
@@ -92,24 +91,25 @@ function access(s: ReturnType<typeof surface>) {
     return {
       unjudged: [...new Set(row.servedOwners.map(o => o.prober))].toSorted(),
       isOwed: row.outstandingProofFamilies.includes('authz'),
+      facts: (row.accessOpen ?? []).map(f => f.persona),
     }
   })
   assert.deepEqual(again, live)
   return live
 }
 
-describe('one sealed effect settles access control for its persona', () => {
+describe('one sealed effect settles access control on its operation', () => {
   const PATH = '/api/settings'
 
-  it('TP: the sealed persona drops out, and authz closes once every served persona is settled', () => {
+  it('TP: the first seal closes authz, and the persona it did not judge stays a fact', () => {
     const s = surface()
     s.serve(PATH, 'viewer')
     s.serve(PATH, 'editor')
-    assert.deepEqual(access(s), { unjudged: ['editor', 'viewer'], isOwed: true })
+    assert.deepEqual(access(s), { unjudged: ['editor', 'viewer'], isOwed: true, facts: [] })
     s.seal(PATH, 'viewer')
-    assert.deepEqual(access(s), { unjudged: ['editor'], isOwed: true })
+    assert.deepEqual(access(s), { unjudged: [], isOwed: false, facts: ['editor'] })
     s.seal(PATH, 'editor')
-    assert.deepEqual(access(s), { unjudged: [], isOwed: false })
+    assert.deepEqual(access(s), { unjudged: [], isOwed: false, facts: [] })
   })
 
   it('TP: each access-control claim the host can seal is enough on its own', () => {
@@ -119,28 +119,28 @@ describe('one sealed effect settles access control for its persona', () => {
       const s = surface()
       s.serve(PATH, 'viewer')
       s.seal(PATH, 'viewer', { claims: [spec.sealedAs] })
-      assert.deepEqual(access(s), { unjudged: [], isOwed: false }, spec.sealedAs)
+      assert.deepEqual(access(s), { unjudged: [], isOwed: false, facts: [] }, spec.sealedAs)
     }
   })
 
-  it('clean twin: a signed-in seal leaves the signed-out 2xx open until that one is judged', () => {
+  it('clean twin: a signed-in seal leaves the signed-out 2xx a fact until that one is judged', () => {
     const s = surface()
     s.serve(PATH, 'viewer')
     s.serve(PATH, 'anonymous')
     s.seal(PATH, 'viewer')
-    assert.deepEqual(access(s), { unjudged: ['anonymous'], isOwed: true })
+    assert.deepEqual(access(s), { unjudged: [], isOwed: false, facts: ['anonymous'] })
     s.seal(PATH, 'anonymous', { anonymousCarriers: BARE })
-    assert.deepEqual(access(s), { unjudged: [], isOwed: false })
+    assert.deepEqual(access(s), { unjudged: [], isOwed: false, facts: [] })
   })
 
-  it('clean twin: a bare signed-out seal leaves the 2xx a key drew open', () => {
+  it('clean twin: a bare signed-out seal leaves the 2xx a key drew a fact', () => {
     const s = surface()
     s.serve(PATH, 'anonymous', { 'x-app-key': 'k-1' })
     s.seal(PATH, 'anonymous', { anonymousCarriers: BARE })
-    assert.deepEqual(access(s), { unjudged: ['anonymous'], isOwed: true })
+    assert.deepEqual(access(s), { unjudged: [], isOwed: false, facts: ['anonymous'] })
   })
 
-  it('clean twin: a seal on one of two served ids leaves the other open', () => {
+  it('clean twin: a seal on one of two served ids leaves the other a fact', () => {
     const servedIdParams = ['order', 'warehouse']
     const s = surface()
     // A checkpoint saves a tested name only where the app declares it.
@@ -148,15 +148,15 @@ describe('one sealed effect settles access control for its persona', () => {
     s.adapter.seedDeclaredRoutes([{ method: 'GET', pathTemplate: PATH, paramSlots }])
     s.serve(`${PATH}?order=7&warehouse=9`, 'viewer', {}, servedIdParams)
     s.seal(PATH, 'viewer', { servedIdParams, varied: 'order' })
-    assert.deepEqual(access(s), { unjudged: ['viewer'], isOwed: true })
+    assert.deepEqual(access(s), { unjudged: [], isOwed: false, facts: ['viewer'] })
     s.seal(PATH, 'viewer', { servedIdParams, varied: 'warehouse' })
-    assert.deepEqual(access(s), { unjudged: [], isOwed: false })
+    assert.deepEqual(access(s), { unjudged: [], isOwed: false, facts: [] })
   })
 
   it('clean twin: a seal on no access-control claim settles none', () => {
     const s = surface()
     s.serve(PATH, 'viewer')
     s.seal(PATH, 'viewer', { claims: ['xss_stored'] })
-    assert.deepEqual(access(s), { unjudged: ['viewer'], isOwed: true })
+    assert.deepEqual(access(s), { unjudged: ['viewer'], isOwed: true, facts: [] })
   })
 })

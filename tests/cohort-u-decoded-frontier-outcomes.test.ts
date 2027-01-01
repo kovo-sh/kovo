@@ -284,7 +284,7 @@ describe('a form write answered by a redirect', () => {
     }
   })
 
-  it('owes an access verdict for each persona whose write it answered', async t => {
+  it('owes an access verdict, and names each persona whose write it answered that none judged', async t => {
     const s = await surface(t)
     await s.form('ada', 303, '/orders/7')
     await s.form('bob', 303, '/orders/8')
@@ -296,9 +296,11 @@ describe('a form write answered by a redirect', () => {
         reasonCode: 'public_operation_veto',
       })
     const owesAccess = () => s.row().outstandingProofFamilies.includes('authz')
+    assert.equal(owesAccess(), true)
     judge('ada')
-    assert.equal(owesAccess(), true, 'bob was served too')
-    judge('bob')
     assert.equal(owesAccess(), false)
+    assert.deepEqual(s.row().accessOpen, [{ persona: 'bob', reason: 'unjudged' }])
+    judge('bob')
+    assert.deepEqual([owesAccess(), s.row().accessOpen], [false, undefined])
   })
 })
