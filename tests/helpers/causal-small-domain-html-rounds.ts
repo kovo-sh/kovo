@@ -24,10 +24,7 @@ import {
   type RoundState,
 } from '../../src/server/verify/coding-prove/prove-round-state.ts'
 import { withPeerSelfSuccess } from './peer-forgery-plane.ts'
-import {
-  boundKernelSnapshotTestPort,
-  testProveHostCore,
-} from './prove-host-test-ports.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './prove-host-test-ports.ts'
 import { ledgerRoleWitnesses } from './real-prove-host-a.ts'
 
 export const ORIGIN = 'https://app.example.test'

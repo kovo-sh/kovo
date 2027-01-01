@@ -12,10 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  boundKernelSnapshotTestPort,
-  testProveHostCore,
-} from './helpers/prove-host-test-ports.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { ledgerRoleWitnesses } from './helpers/real-prove-host-a.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import {

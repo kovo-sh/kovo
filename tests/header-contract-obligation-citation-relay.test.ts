@@ -66,7 +66,10 @@ function round(arms: (canary: string) => readonly Arm[]) {
     }
   })
   ;(state as unknown as { exchanges: unknown[] }).exchanges = exchanges
-  const core = testProveHostCore({ runId: 'run-header-contract-citation-relay', targetOrigin: ORIGIN })
+  const core = testProveHostCore({
+    runId: 'run-header-contract-citation-relay',
+    targetOrigin: ORIGIN,
+  })
   return { core, state, exchanges }
 }
 

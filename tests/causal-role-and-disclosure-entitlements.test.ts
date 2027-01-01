@@ -29,10 +29,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleSensitiveDisclosureCausal } from './helpers/judged-settlement.ts'
 import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
-import {
-  boundKernelSnapshotTestPort,
-  testProveHostCore,
-} from './helpers/prove-host-test-ports.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { ledgerRoleWitnesses } from './helpers/real-prove-host-a.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 

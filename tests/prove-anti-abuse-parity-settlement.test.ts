@@ -32,10 +32,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import {
-  boundKernelSnapshotTestPort,
-  testProveHostCore,
-} from './helpers/prove-host-test-ports.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4307'
 const LOGIN = '/api/session'

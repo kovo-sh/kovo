@@ -34,10 +34,7 @@ import {
   statePlaneDomainOf,
   statePlaneDomainOrigins,
 } from '../src/server/verify/coding-prove/prove-state-plane-domain.ts'
-import {
-  barrierQuiescePort,
-  testProveHostCore,
-} from './helpers/prove-host-test-ports.ts'
+import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const SHARED_PLANE = { kind: 'unattested_shared_plane', reason: 'no_state_plane_attested' } as const
 

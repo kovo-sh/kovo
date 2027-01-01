@@ -27,10 +27,7 @@ import type {
 import { MINT_CONTRACT } from '../src/server/verify/coding-prove/prove-mint-contract.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import {
-  testProveHostCore,
-  testProvePersona,
-} from './helpers/prove-host-test-ports.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const SHARED = 'principal_a'
 const SIGNUP = 'auth-handshake:signup'

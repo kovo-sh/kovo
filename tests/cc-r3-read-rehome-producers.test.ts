@@ -12,10 +12,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CodecDocument } from '../src/server/kernel/causal/entity-binding.ts'
-import {
-  boundKernelSnapshotTestPort,
-  testProveHostCore,
-} from './helpers/prove-host-test-ports.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { ledgerRoleWitnesses } from './helpers/real-prove-host-a.ts'
 import { settleCanarylessCausalRead } from './helpers/judged-settlement.ts'
 import { deriveRehomeTarget } from '../src/server/verify/coding-prove/prove-causal-rehome-producer.ts'

@@ -68,7 +68,10 @@ async function settle(sidePages: number) {
     exchangeOf('redir-variant', 'variant', 1, `${canary}/x`),
     exchangeOf('redir-control', 'control', 2, '/home'),
   ]
-  const core = testProveHostCore({ runId: 'run-header-contract-http-arms-side-page', targetOrigin: ORIGIN })
+  const core = testProveHostCore({
+    runId: 'run-header-contract-http-arms-side-page',
+    targetOrigin: ORIGIN,
+  })
   return settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',

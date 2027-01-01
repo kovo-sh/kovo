@@ -20,10 +20,7 @@ import {
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { KIS_CAUSAL_SCHEMA_VERSION } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import {
-  boundKernelSnapshotTestPort,
-  testProveHostCore,
-} from './helpers/prove-host-test-ports.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 
 const OWNER_CANARY_VETO = { kind: 'owner_canary_veto' } as const

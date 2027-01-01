@@ -20,10 +20,7 @@ import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { settleAppStatedLimitsRound } from '../src/server/verify/coding-prove/prove-app-stated-limits-route.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import {
-  testProveHostCore,
-  testProvePersona,
-} from './helpers/prove-host-test-ports.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
 

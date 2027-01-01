@@ -25,10 +25,7 @@ import {
   yieldRoundSubspanHold,
 } from '../src/server/verify/coding-prove/prove-round-quiesce.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import {
-  barrierQuiescePort,
-  testProveHostCore,
-} from './helpers/prove-host-test-ports.ts'
+import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))

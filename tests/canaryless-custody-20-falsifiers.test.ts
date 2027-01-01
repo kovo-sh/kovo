@@ -38,10 +38,7 @@ import {
   settleCanarylessCausalRead,
   settleSensitiveDisclosureCausal,
 } from './helpers/judged-settlement.ts'
-import {
-  boundKernelSnapshotTestPort,
-  testProveHostCore,
-} from './helpers/prove-host-test-ports.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { ledgerRoleWitnesses } from './helpers/real-prove-host-a.ts'
 import {
   CONFIRMED,
