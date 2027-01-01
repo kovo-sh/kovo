@@ -89,13 +89,27 @@ export function swappedValueOf(asked: KisFact, f: KisFact, value: string): strin
 const vaultSecretAbsentFrom = ({ wireAuthCustody: wire }: KisFact): boolean =>
   wire?.kind === 'projected' && wire.custody.vaultSecretAbsent === true
 
+/** The fewest digits a mailed or texted one-time code has. */
+const ONE_TIME_CODE_DIGITS = 4
+
+/**
+ * Whether `value` may be what let the request in: a server may have issued it, or it is a bare number as long as a one-time
+ * code (`4821`, `48-213`). The same number may be a count or a serial, which `readsAsIssued` takes it for: its other callers
+ * credit an issued value, so there the doubt falls the other way.
+ */
+function mayBeSecret(value: string): boolean {
+  const digits = value.replaceAll(' ', '').replaceAll('-', '')
+  const isNumber = [...digits].every(ch => ch >= '0' && ch <= '9')
+  return (isNumber && digits.length >= ONE_TIME_CODE_DIGITS) || readsAsIssued(value.toLowerCase())
+}
+
 /**
  * The refusal that shows an anonymous `probe` was let in by naming one of `owners`. It is the same request, sent before the
  * probe with nothing written in between, which named nobody the host knows and was refused on authentication (a `404` only
  * says that nobody has that name, as a public profile does).
  *
  * The name must be no secret: an identity the host attests for that owner, on a request in which the broker found no vault
- * secret, and beside which nothing was sent that a server may have issued (a mailed code would be what let the probe in).
+ * secret, and beside which nothing was sent that may be one (`mayBeSecret`: a mailed code would be what let the probe in).
  */
 export function decoySelectorRefusalOf(
   snapshot: KernelInputSnapshotV1,
@@ -111,7 +125,7 @@ export function decoySelectorRefusalOf(
   const sent = [...slots.values()].map(String)
   const selector = sent.find(v => named.has(selfIdNorm(v)))
   if (selector === undefined) return null
-  if (sent.some(v => v !== selector && readsAsIssued(v.toLowerCase()))) return null
+  if (sent.some(v => v !== selector && mayBeSecret(v))) return null
   const { precedes, isQuiet } = windowOf(snapshot, probe)
   return (
     snapshot.facts.find(f => {

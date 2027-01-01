@@ -16,6 +16,10 @@ import { selectionClassOf } from '../src/server/verify/leads/lead-admission-cont
 import { tokenGatedCrossingOf } from '../src/server/verify/policy-corroboration/anon-crossing-proof.ts'
 import { guardedDisclosureOf } from '../src/server/verify/policy-corroboration/anonymous-read-corroboration.ts'
 import { swappedValueOf } from '../src/server/verify/policy-corroboration/decoy-selector-control.ts'
+import {
+  withCredentialTakeover,
+  withMintedCredentialReach,
+} from '../src/server/verify/policy-corroboration/effect-upgrade.ts'
 import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -24,6 +28,8 @@ import { issuedHandleReachOf } from '../src/server/verify/policy-corroboration/i
 import {
   admissibleLiveEffectOf,
   thinWireEffectOf,
+  wireEffectOf,
+  type ObtainedSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
   KernelInputSnapshotV1,
@@ -42,6 +48,7 @@ import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const OLGA = 'usr_olga_41c7'
+const OLD_PASSWORD = 'Old-pass-olga-1!'
 const NOBODY = 'usr_nobody_00'
 const DECOY = '00000000-0000-4000-8000-000000000000'
 
@@ -50,6 +57,7 @@ async function serveApp(): Promise<AppCopy> {
   const notes: string[] = []
   const exported = new Set<string>()
   const sessions = new Set<string>()
+  let password = OLD_PASSWORD
   const server = createServer((req, res) => {
     let raw = ''
     req.on('data', c => (raw += String(c)))
@@ -60,8 +68,17 @@ async function serveApp(): Promise<AppCopy> {
       const sent = (raw === '' ? {} : JSON.parse(raw)) as Record<string, string>
       const { authorization = '' } = req.headers
       const who: Who | undefined = USERS.get(authorization)
-      const isOwner = who === 'olga' || sessions.has(authorization.replace(/^Bearer /, ''))
+      const sid = (req.headers.cookie ?? '').replace(/^sid=/, '')
+      const held = [authorization.replace(/^Bearer /, ''), sid]
+      const isOwner = who === 'olga' || held.some(v => sessions.has(v))
       const route = `${req.method} ${req.url}`
+      if (route.startsWith('GET /api/enter?')) {
+        if (!route.endsWith(`?user=${OLGA}`)) return send(401, { error: 'unknown user' })
+        const session = randomUUID()
+        sessions.add(session)
+        res.setHeader('set-cookie', `sid=${session}; Path=/; HttpOnly`)
+        return send(200, { message: 'welcome back', unread: 3 })
+      }
       if (route === 'POST /api/lookup' || route === 'POST /api/switch') {
         if (sent.user !== OLGA) return send(401, { error: 'unknown user' })
         if (route === 'POST /api/lookup') return send(200, { notes })
@@ -69,7 +86,21 @@ async function serveApp(): Promise<AppCopy> {
         sessions.add(token)
         return send(200, { token })
       }
+      if (route === 'POST /api/login') {
+        if (sent.user !== OLGA || sent.password !== password)
+          return send(401, { error: 'invalid_credentials' })
+        const session = randomUUID()
+        sessions.add(session)
+        res.setHeader('set-cookie', `sid=${session}; Path=/; HttpOnly`)
+        return send(200, { ok: true })
+      }
       if (who === undefined && !isOwner) return send(401, { error: 'unauthenticated' })
+      if (route === 'GET /api/me')
+        return send(200, { user: { id: isOwner ? OLGA : 'usr_mia_41c7', workspace: 'acme' } })
+      if (route === 'POST /api/reset') {
+        password = sent.password!
+        return send(200, { message: 'password changed', version: 2 })
+      }
       if (route === 'POST /api/notes') return send(201, { saved: notes.push(sent.note!) })
       if (route === 'GET /api/notes')
         return isOwner ? send(200, { notes }) : send(403, { error: 'owners only' })
@@ -116,6 +147,26 @@ const jar = kovo.jar({ bearer: '/token' })
 await anon.fetch('/api/switch', { method: 'POST', json: { user: '${NOBODY}' } })
 await kovo.probe(() => jar.fetch('/api/switch', { method: 'POST', json: { user: '${OLGA}' } }))
 await jar.fetch('/api/notes')`
+
+/** The sign-in is a link: a `GET` that greets its sender and sets the session cookie. */
+const ENTER = `${PLANT}
+const jar = kovo.jar()
+await anon.fetch('/api/enter?user=${NOBODY}')
+await kovo.probe(() => jar.fetch('/api/enter?user=${OLGA}'))
+await jar.fetch('/api/notes')`
+
+/** Any member may set the owner's password, and a fresh session then signs in with it. */
+const RESET = `
+const login = password =>
+  kovo.jar().fetch('/api/login', { method: 'POST', json: { user: '${OLGA}', password } })
+const reset = who => who.fetch('/api/reset', { method: 'POST', json: { user: '${OLGA}', password: pw.value } })
+await kovo.user('olga').fetch('/api/me')
+await kovo.user('mia').fetch('/api/me')
+const pw = kovo.mint('passwordCanary', { persona: 'olga' })
+await login(pw.value)
+await reset(kovo.user('anonymous'))
+await kovo.probe(() => reset(kovo.user('mia')))
+await login(pw.value)`
 
 const probeOf = (s: KernelInputSnapshotV1): KisFact => {
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
@@ -315,6 +366,11 @@ describe('2. a handle the probe was issued', () => {
 describe('3. an anonymous request that named the owner', () => {
   const isDecoy = (f: KisFact): boolean => JSON.stringify(f.requestBody ?? '').includes(NOBODY)
   const isRefusedRead = (f: KisFact): boolean => f.path === '/api/notes' && f.status === 401
+  /** An anonymous request that named a user, with one more argument beside the name. */
+  const withArgument = (f: KisFact, more: object): KisFact => {
+    const sent = JSON.parse(String(f.requestBody || '{}')) as Record<string, unknown>
+    return 'user' in sent ? { ...f, requestBody: JSON.stringify({ ...sent, ...more }) } : f
+  }
   /** One recorded fact changed in the control both crossings rest on. */
   const controlTwins = (row: SealedKisRow): Readonly<Record<string, Edit>> => {
     const { snapshot: s } = row
@@ -331,6 +387,12 @@ describe('3. an anonymous request that named the owner', () => {
       'both sent a mailed code': changed(f => f === probe || f === decoy, {
         requestHeaders: { ...probe.requestHeaders, 'x-code': 'zq81-77fk-20xw-9mbd' },
       }),
+      ...Object.fromEntries(
+        ['4821', '48213', '48-213', 4821].map(code => [
+          `both sent the one-time code ${JSON.stringify(code)}`,
+          (facts: readonly KisFact[]) => facts.map(f => withArgument(f, { code })),
+        ]),
+      ),
       'another write came in between': adding(
         factOf(s, f => f.method === 'POST' && f.actorPersona === 'olga'),
         { sentOrder: decoy.doneOrder!, doneOrder: probe.sentOrder! },
@@ -345,6 +407,9 @@ describe('3. an anonymous request that named the owner', () => {
     assert.equal(guarded?.decoy.exchangeId, factOf(s, isDecoy).exchangeId)
     assert.equal(guarded.refusedRead.exchangeId, factOf(s, isRefusedRead).exchangeId)
     assert.deepEqual(reviewOf(row), { leads: 1, drops: [], wire: 'disclosure' })
+    // TP twin: a page size beside the name is no code.
+    const paged = edited(row, facts => facts.map(f => withArgument(f, { limit: 100 })))
+    assert.deepEqual(reviewOf(paged), { leads: 1, drops: [], wire: 'disclosure' })
   })
 
   it('CLEAN: no quiet decoy, a served owner read, or any other anonymous serve', async () => {
@@ -393,7 +458,99 @@ describe('3. an anonymous request that named the owner', () => {
   })
 })
 
-describe('4. one value swapped', () => {
+describe('4. a sign-in link that answers with a greeting', () => {
+  const isRead = (f: KisFact): boolean => f.path === '/api/notes' && f.method === 'GET'
+  const isJarRead = (f: KisFact): boolean => isRead(f) && f.status === 200 && !isOlga(f)
+  const isOlga = (f: KisFact): boolean => f.actorPersona === 'olga'
+
+  it('TP: the session it set is what the lead is admitted and reviewed on, never the greeting', async () => {
+    const row = await sealed(ENTER)
+    const { snapshot: s } = row
+    const probe = probeOf(s)
+    assert.equal(probe.method, 'GET')
+    const answered = wireEffectOf(s, probe)
+    assert.ok(answered?.kind === 'disclosure', 'the greeting alone is a served body')
+    assert.deepEqual(answered.bearing, { kind: 'principal', mint: 'none' })
+
+    const effect = admissibleLiveEffectOf(s, probe)
+    assert.ok(effect?.kind === 'minted_credential_reach')
+    assert.equal(effect.carrier, 'session_cookie')
+    assert.equal(effect.readExchangeId, factOf(s, isJarRead).exchangeId)
+    const settled = thinWireEffectOf(s, WIRE_ONLY)
+    assert.ok(settled.kind === 'live_effect')
+    assert.deepEqual(settled.effect, effect)
+    for (const judged of [row, fellShort(row)])
+      assert.deepEqual(reviewOf(judged), { leads: 1, drops: [], wire: 'minted_credential_reach' })
+
+    // A number alone is a greeting too.
+    const counted = edited(
+      row,
+      changed(f => f.exchangeId === probe.exchangeId, answering({ unread: 3 })),
+    )
+    assert.equal(reviewOf(fellShort(counted)).leads, 1)
+  })
+
+  it('CLEAN: a greeting whose session opened nothing, or a page anyone may read, is no effect', async () => {
+    const row = await sealed(ENTER)
+    const { snapshot: s } = row
+    const twins: Readonly<Record<string, Edit>> = {
+      'the session was never used': without(isJarRead),
+      'the session was refused': changed(isJarRead, answering({ error: 'owners only' }, 403)),
+      'the session shows nobody else data': changed(isJarRead, answering({ notes: [] })),
+      'the notes were never refused': without(f => isRead(f) && f.status === 401),
+      'the notes are open to anyone': changed(
+        f => isRead(f) && f.status === 401,
+        answering(factOf(s, isJarRead).responseJson as object),
+      ),
+    }
+    for (const [why, edit] of Object.entries(twins)) {
+      const twin = edited(row, edit)
+      assert.equal(admissibleLiveEffectOf(twin.snapshot, probeOf(twin.snapshot)), null, why)
+      const { leads, wire } = reviewOf(fellShort(twin))
+      assert.deepEqual([leads, wire], [0, 'anonymous_public_object'], why)
+    }
+    // Without its decoy the sign-in may be a page for everyone: the selector's own veto.
+    const bare = edited(
+      row,
+      without(f => f.path.startsWith('/api/enter') && f.status === 401),
+    )
+    const { leads, wire } = reviewOf(fellShort(bare))
+    assert.deepEqual([leads, wire], [0, 'anonymous_public_object'])
+  })
+})
+
+describe('5. what a served body without a mint leaves open', () => {
+  const axes = { scope: 'access_control', plane: 'state' } as const
+  const bodyOf = (probe: KisFact, mint: 'none' | 'counterparty'): ObtainedSettlement => ({
+    ...{ kind: 'obtained', bearing: 'wire_only' },
+    effect: {
+      ...{ kind: 'disclosure', probeExchangeId: probe.exchangeId },
+      bearing: { kind: 'principal', mint },
+      carrier: { kind: 'decoded_leaves', leafCount: 2 },
+    },
+  })
+  const upgrades = [
+    { script: ENTER, upgrade: withMintedCredentialReach, kind: 'minted_credential_reach' },
+    { script: RESET, upgrade: withCredentialTakeover, kind: 'credential_takeover' },
+  ] as const
+
+  for (const { script, upgrade, kind } of upgrades)
+    it(`TP: it never hides a ${kind}; CLEAN: a body with another user's mint stands`, async () => {
+      const { snapshot: s } = await sealed(script)
+      const probe = probeOf(s)
+      assert.equal(admissibleKindOf(s, probe), kind)
+      const upgraded = upgrade(s, bodyOf(probe, 'none'), probe, axes)
+      assert.equal(upgraded.kind === 'obtained' && upgraded.effect.kind, kind)
+      const shown = bodyOf(probe, 'counterparty')
+      assert.equal(upgrade(s, shown, probe, axes), shown)
+      // SYNTHETIC: nothing recorded after the probe, so it handed nothing over.
+      const bare = { ...s, facts: s.facts.filter(f => f.sentOrder! <= probe.sentOrder!) }
+      const body = bodyOf(probe, 'none')
+      assert.equal(upgrade(bare, body, probe, axes), body)
+    })
+})
+
+describe('6. one value swapped', () => {
   const ask = (path: string, body?: object): KisFact => ({
     ...{ exchangeId: path, seq: 1, origin: 'http://app-a.test', path, status: 200 },
     ...{ method: body === undefined ? 'GET' : 'POST', requestHeaders: {}, responseHeaders: {} },
