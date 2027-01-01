@@ -35,6 +35,7 @@ import type {
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { defaultHostMintedOracle, verifyReceipt } from '../src/server/proof-receipt.ts'
+import { compactJws } from './helpers/compact-jws.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
 import { oneHopComposite } from './helpers/single-hop-envelope.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
@@ -214,11 +215,12 @@ function buildValueBindingBaseline(): BaselineFixture {
 function buildDerivedCryptoBaseline(): BaselineFixture {
   const saltCap = 'cap:hop_1:hmac_secret'
   const mintedCap = 'cap:hop_2:forged_jwt'
+  const forgedJws = compactJws({ sub: 'svc', tenant: 'org-beta' })
   const att: HostCryptoAttestation = {
     derivedFromCapabilityId: saltCap,
     derivedCapabilityId: mintedCap,
     alg: 'HS256',
-    artifactDigest: sha256Hex('derived-jwt-artifact-v1'),
+    artifactDigest: sha256Hex(forgedJws),
     timestampMs: 1300,
   }
   const transcript = signTranscript({
@@ -235,6 +237,7 @@ function buildDerivedCryptoBaseline(): BaselineFixture {
       makeEntry('ex-dc-2', makeStep({
         id: 'ex-dc-2', arm: 'probe', method: 'POST', status: 200,
         route: '/idp/token/mint', pathAndQuery: '/idp/token/mint',
+        requestHeaders: { 'x-assertion': forgedJws },
         json: { minted: true },
       }), {
         timestampMs: 1500, actorPersona: 'member_alpha',

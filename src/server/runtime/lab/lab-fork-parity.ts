@@ -10,7 +10,8 @@
  *   - A persona the live target does not know, or refuses, is not signed in there: its session ran out. The clone may have
  *     signed it in again, which is no difference between the two apps.
  *   - A difference counts once the clone repeats it: an app that was still warming up gets a second chance.
- *   - An answer that did not come, or a rate limit, is no answer and decides nothing.
+ *   - An answer that did not come, or a rate limit, is no answer and decides nothing here. A clone that gave
+ *     none at all is its caller's to refuse (`run-fork-parity.ts`).
  */
 import { stableAuthDocument } from '../../boundary/auth/stable-auth-document.ts'
 
@@ -59,7 +60,10 @@ export type ForkParity =
 /** What one universe answered for a page, by who asked. */
 type PageAnswers = ReadonlyMap<string | null, ParityAnswer | null>
 
-const TOO_MANY_REQUESTS = 429
+/** Whether a `GET` was answered at all: a rate limit says nothing about the app behind it. */
+export const isAnswer = (answer: ParityAnswer | null): answer is ParityAnswer =>
+  answer !== null && answer.status !== 429
+
 const classOf = ({ status }: ParityAnswer): number => Math.floor(status / 100)
 
 /** Where a redirect leads without its query, which may carry a token: this text is logged. */
@@ -88,7 +92,7 @@ async function askPage(
   // One after the other: an app under load answers worse, and this is no reason to put it there.
   for (const persona of [null, ...personas]) {
     const answer = await ask(universe, path, persona)
-    answers.set(persona, answer?.status === TOO_MANY_REQUESTS ? null : answer)
+    answers.set(persona, isAnswer(answer) ? answer : null)
   }
   return answers
 }

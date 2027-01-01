@@ -52,6 +52,7 @@ import type { EarlierRound } from './prove-own-earlier-round.ts'
 import type { BracketedPostRead } from './prove-post-read-bracket.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { HostOnlyVaultAtom } from '../../boundary/transport/broker-types.ts'
+import type { ReadbackReplyBody } from '../../boundary/transport/canary-broker-types.ts'
 import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
 import type { RuntimeHostOmitCredentialAtom } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -73,6 +74,7 @@ import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbo
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import type { RoundSettlementIntent } from './choreography/control-arm-builders.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
+import { newRoundForgedSessions, type RoundForgedSessions } from './prove-forge-session-ledger.ts'
 import { type CodingProveWsInput, ProveWsRequestError } from './prove-ws-external.ts'
 import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
 import type { SettleSeriesRecord } from './prove-settle-poll.ts'
@@ -150,6 +152,8 @@ interface MintEntry {
   readonly handle: string
   readonly kind: ProveMintKind | RoundLedgerMintKind | ChainValueMintKind
   readonly plaintext: string
+  /** What an `oobCanary` callback URL serves whoever fetches it; absent: another kind of mint. */
+  readonly reply?: ReadbackReplyBody
 }
 
 /** One host-minted `browser_exec` sink nonce (its plaintext also sits in `mints` under `handle`). */
@@ -258,8 +262,9 @@ export interface MathMintRecord {
   readonly benignLiteral: string
   readonly openDelim: string
   readonly closeDelim: string
-  /** Caller `{a}` / `{b}` operand-slot syntax (`null`: delimited `a*b`); a host-minted sibling reuses it. */
+  /** Caller `{a}` / `{b}` operand-slot syntax (`null`: delimited infix); a host-minted sibling reuses it. */
   readonly template: string | null
+  /** The host-stamped operands and `operator`; a host-minted sibling reuses the operator. */
   readonly challenge: HostMintedExpressionChallenge
 }
 
@@ -351,6 +356,8 @@ export interface RoundState {
   readonly openWsSockets: Set<RoundSocketHandle>
   /** `kovo.chain` / `kovo.hop` / `kovo.bindFromHop` proof-chain ledger (round-scoped). */
   chain: RoundChainState
+  /** The sessions the host forged this round and the keys it signed them with (`kovo.forgeSession`). */
+  readonly forgedSessions: RoundForgedSessions
   /** Completed `kovo.probe` calls of the round (`prove-fork-blocks.ts`): the universal set settlement's witnesses. */
   readonly proveCalls: ProveCallRecord[]
   /** The phases of the round's proof and what its probe is anchored on (`prove-phase-ledger.ts`; never a sub-round's). */
@@ -534,6 +541,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'deltaMints'
   | 'openWsSockets'
   | 'chain'
+  | 'forgedSessions'
   | 'proveCalls'
   | 'phases'
   | 'settleSeries'
@@ -562,6 +570,7 @@ export const newRoundExecLedgers = (): Pick<
   deltaMints: new Map(),
   openWsSockets: new Set(),
   chain: { kind: 'undeclared' },
+  forgedSessions: newRoundForgedSessions(),
   proveCalls: [],
   phases: newRoundPhaseLedger(),
   settleSeries: [],

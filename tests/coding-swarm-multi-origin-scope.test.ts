@@ -54,6 +54,7 @@ function scopedSeam(): { seam: V9Option7ExecutionSeam; wire: EngineHttpRequest[]
   const seam = createTestExecutionSeam({
     storage: {
       event: () => undefined,
+      recordProofAttempt: () => {},
       run: id => ({ id, approvedPersonaIds: [], budgetUsd: 5, spentUsd: 0 }),
     },
     v9Transport: async req => {

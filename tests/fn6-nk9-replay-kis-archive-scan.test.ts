@@ -123,7 +123,7 @@ describe('query_differential arm senders', () => {
     )
   }
   const select = (snapshot: KernelInputSnapshotV1) => {
-    const leads = createWireLeadAccumulator()
+    const leads = createWireLeadAccumulator([])
     leads.add({ id: 'row', snapshot })
     return leads.select([])
   }

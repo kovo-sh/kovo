@@ -42,6 +42,7 @@ import {
   signedInPageOf,
 } from './broker-fork-session.ts'
 import { assertForkHopIsolated } from './broker-contracts.ts'
+import type { RecoveredCredential } from './broker-reauth-recovery.ts'
 import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { ExchangeCtx, WireRequest } from './spi.ts'
@@ -539,7 +540,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     s: ExchangeHopState,
     req: BrokerHttpRequest,
     grant: Grant,
-    reauthAttempted: boolean | undefined,
+    reauthAttempted: boolean | RecoveredCredential | undefined,
   ): ReturnType<BrokerExchangeStagesBase['recoverExchangePersona']> {
     const windows = this.authCustody.sessionWindows
     const answeredAt = windows.tick()
@@ -570,7 +571,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     s: ExchangeHopState,
     req: BrokerHttpRequest,
     grant: Grant,
-    reauthAttempted: boolean | undefined,
+    reauthAttempted: boolean | RecoveredCredential | undefined,
     answeredAt: number,
   ): Promise<Awaited<ReturnType<RequestBroker['refreshPersonaHeadersForRetry']>> | null> {
     const { personaHandle } = s,
@@ -653,7 +654,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         : {
             latches: this.forkLogins,
             s0Epoch: req.forkDial.s0Epoch,
-            rode: forkRideOf(req, s.effectivePersona.isolatedKey, s.loginRide),
+            rode:
+              typeof reauthAttempted === 'object' && ctx.hop.index === 0
+                ? reauthAttempted
+                : forkRideOf(req, s.effectivePersona.isolatedKey, s.loginRide),
           }
     // An inconclusive answer recovers nothing. On a fork the sentinel still says whether it is evidence: a bare `403`
     // after a redirected write may be the answer to somebody signed out.

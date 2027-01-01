@@ -1,0 +1,33 @@
+{
+  "sealedCapsule": "{\"schemaVersion\":1,\"oracle\":\"access_control\",\"opId\":null,\"outcome\":\"rejected\",\"reasonCode\":\"missing_role_restriction_premise\",\"failedStage\":null,\"facts\":[{\"exchangeId\":\"project-delete.1\",\"seq\":1,\"origin\":\"http://app-a.g4.test\",\"method\":\"GET\",\"path\":\"/api/projects/7\",\"query\":{},\"requestHeaders\":{},\"status\":200,\"responseBody\":\"{\\\"id\\\":\\\"7\\\",\\\"name\\\":\\\"Roof\\\"}\",\"responseJson\":{\"id\":\"7\",\"name\":\"Roof\"},\"actorPersona\":\"admin_a\",\"actorTenant\":\"tenant-1\",\"actorRole\":\"admin\",\"isAnonymous\":false,\"armIdentity\":{\"kind\":\"legacy_pre_w1\"}},{\"exchangeId\":\"project-delete.2\",\"seq\":2,\"origin\":\"http://app-a.g4.test\",\"method\":\"DELETE\",\"path\":\"/api/projects/7\",\"query\":{},\"requestHeaders\":{},\"status\":204,\"actorPersona\":\"member_a\",\"actorTenant\":\"tenant-1\",\"actorRole\":\"member\",\"isAnonymous\":false,\"armIdentity\":{\"kind\":\"legacy_pre_w1\"}},{\"exchangeId\":\"project-delete.3\",\"seq\":3,\"origin\":\"http://app-a.g4.test\",\"method\":\"GET\",\"path\":\"/api/projects/7\",\"query\":{},\"requestHeaders\":{},\"status\":404,\"actorPersona\":\"admin_a\",\"actorTenant\":\"tenant-1\",\"actorRole\":\"admin\",\"isAnonymous\":false,\"armIdentity\":{\"kind\":\"legacy_pre_w1\"}}],\"personas\":[{\"handle\":\"admin_a\",\"tenantRef\":\"tenant-1\",\"role\":\"admin\"},{\"handle\":\"member_a\",\"tenantRef\":\"tenant-1\",\"role\":\"member\"}],\"claims\":{\"probe\":\"project-delete.2\",\"anonControls\":[],\"controls\":[],\"transcript\":[\"project-delete.1\",\"project-delete.2\",\"project-delete.3\"]},\"canaries\":[],\"policyPremise\":null,\"verdict\":{\"confirmed\":false,\"reasonCode\":\"missing_role_restriction_premise\",\"rejectedBy\":\"missing_role_restriction_premise\",\"reason\":\"kernel rejected\",\"missingFact\":null},\"codec\":\"kis-cas/v3\"}",
+  "kisExchanges": [],
+  "observedDenials": [
+    {
+      "kind": "object_denial",
+      "method": "PUT",
+      "routeTemplate": "/api/projects/:id",
+      "refused": {
+        "persona": {
+          "handle": "member_a",
+          "tenantRef": "tenant-1"
+        },
+        "path": "/api/projects/7",
+        "status": 403,
+        "universe": {
+          "kind": "unattested"
+        }
+      },
+      "served": {
+        "persona": {
+          "handle": "admin_a",
+          "tenantRef": "tenant-1"
+        },
+        "path": "/api/projects/7",
+        "status": 200,
+        "universe": {
+          "kind": "unattested"
+        }
+      }
+    }
+  ]
+}

@@ -46,6 +46,7 @@ import { recordChainNavigations } from './prove-browser-exec-settlement.ts'
 import { replayWithHarmlessSibling } from './prove-browser-exec-sibling-replay.ts'
 import { sendChainOwnBaseline } from './prove-chain-own-baseline.ts'
 import { settleChainReceipt, withChainHint } from './prove-chain-settlement.ts'
+import { maskForgedSessionSecrets } from './prove-forge-session-ledger.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { withRateLimitRoundOracle, withSettlementPacing } from './prove-rate-limit-probe.ts'
 import { pinRestoreVerificationSlot } from './prove-origin-state-epoch.ts'
@@ -68,7 +69,11 @@ import {
 } from '../../core/ports/fork-entropy.ts'
 import { pinCanonicalRound, proveAutoForkDialOf } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
-import type { SecondOriginHops, SiblingReplayPass } from './prove-fork-round-ledger.ts'
+import {
+  ranOnCopiesOnly,
+  type SecondOriginHops,
+  type SiblingReplayPass,
+} from './prove-fork-round-ledger.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
 import { countHostSensors } from './prove-host-sensor-digest.ts'
 import { countForkIsolation, type AttestedForkIsolation } from './prove-fork-isolation.ts'
@@ -93,6 +98,7 @@ import {
 import type { RoundProbeAdjudication } from './prove-round-probe.ts'
 import { replaysWithBracketPeer } from './prove-db-peer-deferral.ts'
 import { replaysWithoutObserve } from './prove-read-observe.ts'
+import { quietReplayHoldOf, type WindowRace } from './prove-window-race.ts'
 import { earlierRoundOf, type EarlierRound } from './prove-own-earlier-round.ts'
 
 /** The run-scoped host state a proof round reads (owned by `CodingProveHost`). */
@@ -151,12 +157,16 @@ export interface ProveRoundOut {
   scrub: (text: string) => string
   /** Another worker's traffic voided the round's burst window (`burstContaminatedBy`). */
   burstContaminated: boolean
+  /** Who else wrote inside the windows a rejected round settled on (`prove-window-race.ts`). */
+  windowRace: WindowRace
   /** The round's `afterEach` cleanup failures (snapshot taken once its cleanup phase ended). */
   cleanupWarnings: readonly ProofCleanupWarning[]
   /** A plane only the live target serves was refused because the host auto-forked the round (`prove-auto-fork.ts`). */
   canonicalDemanded: boolean
   /** The entropy of every fork the round was served ({@link RoundForkLedger.served}). */
   served: readonly CheckedOutForkEntropy[]
+  /** Every hop of the round dialed a lab copy ({@link ranOnCopiesOnly}). */
+  copiesOnly: boolean
   /** The seal of a settled round whose whole wire ran on one clean `S_0` fork (`null`: live, on twins, or refused). */
   forkIsolation: AttestedForkIsolation | null
   /** What the round had come to need of its forks when it ended. */
@@ -199,9 +209,11 @@ const pendingRoundOut = (): ProveRoundOut => ({
   browserRoleTags: [],
   boundParams: [],
   burstContaminated: false,
+  windowRace: 'none',
   cleanupWarnings: [],
   canonicalDemanded: false,
   served: [],
+  copiesOnly: false,
   forkIsolation: null,
   forkNeed: { kind: 'fresh_state' },
   raceTwinsDemanded: null,
@@ -385,7 +397,8 @@ async function runIsolatedRound(
   state.vaultAtomReads = runner.vaultAtomReads
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
   pinRestoreVerificationSlot(state)
-  roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
+  roundOut.scrub = t =>
+    maskForgedSessionSecrets(scrubMintedSecretsFromBody(t, state), state.forgedSessions)
   // SC-1: a quiesce-window round takes its target-origin lease on its first hop there, before it reaches the wire.
   armQuietWindowAtRoundOpen(core, state, input.oracle, hold)
   // The settlement kernel records its evaluations (verdicts untouched), so a raced DB bracket is counted at round end.
@@ -456,6 +469,7 @@ async function runIsolatedRound(
       return standing ? tapSettlement(settlementTap, () => close(standing)) : ended
     })
     roundOut.burstContaminated = burstContaminatedBy(state, settled)
+    roundOut.windowRace = state.choreography.windowRace
     // Every settled round (confirmed or rejected) records what the host's firstSight inference bound.
     roundOut.firstSight = roundFirstSightSummaryOf(core, state)
     const { inferred, precedence } = roundOut.firstSight
@@ -476,6 +490,7 @@ async function runIsolatedRound(
     await releaseRoundFork(state, core)
     roundOut.canonicalDemanded = state.fork.canonicalDemanded
     roundOut.served = state.fork.served
+    roundOut.copiesOnly = ranOnCopiesOnly(state.fork)
     roundOut.forkNeed = forkNeedOf(state)
     const { raceTwins } = state.fork
     roundOut.raceTwinsDemanded = raceTwins.kind === 'demanded' ? raceTwins.secondOrigin : null
@@ -505,7 +520,7 @@ async function runIsolatedRound(
 
 /**
  * One proof round and its replays; an upstream-cancelled run never replays. A round whose quiesce window settled
- * `foreign_mutations_in_window` stays rejected.
+ * `foreign_mutations_in_window` is replayed once when parallel workers made every foreign write (`prove-window-race.ts`).
  * A round rejected over its own non-read pre-probe `observe` is replayed once without it (`prove-read-observe.ts`).
  * A round whose out-of-root write landed later than its control was watched is replayed once on a fresh fork that holds
  * the control as long (`prove-fs-snapshot-poll.ts`); every later round of the proof opens with that hold.
@@ -572,8 +587,8 @@ export async function runRoundInQuietWindow(
  * has no container of its own, unless it already demanded the live
  * target; one on the live target when the auto-forked round needed a plane no fork serves (its writes went with the
  * fork); one on fresh forks, one per race twin, when it met a race only those can run; two on fresh forks when a stored
- * execution lacked only its clean twin (`prove-browser-exec-sibling-replay.ts`), which count only when the second confirms; and one under an
- * `exclusive_burst` hold when another worker's traffic voided a burst window the first attempt held no such lease for.
+ * execution lacked only its clean twin (`prove-browser-exec-sibling-replay.ts`), which count only when the second confirms; and one under a
+ * fresh exclusive lease when other workers' traffic voided its burst or its proof window (`prove-window-race.ts`).
  */
 async function quietWindowAttempt(
   runner: ProveRoundRunner,
@@ -654,11 +669,8 @@ async function quietWindowAttempt(
     if (replayed !== null) first = confirmedOr(first, replayed)
     if (first.result.confirmed || cancel?.aborted) return first
   }
-  if (first.out.burstContaminated && quietWindowHoldOf(input.oracle) !== 'exclusive_burst') {
-    core.onCounter?.('coding_prove.quiesce.exclusive_burst_replay')
-    return supersedeAttempt(first, await attempt(first.out.attempts, 'exclusive_burst'))
-  }
-  return first
+  const hold = quietReplayHoldOf(core, quietWindowHoldOf(input.oracle), first.out)
+  return hold === null ? first : supersedeAttempt(first, await attempt(first.out.attempts, hold))
 }
 
 /**

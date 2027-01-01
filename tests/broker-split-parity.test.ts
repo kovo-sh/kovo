@@ -420,6 +420,7 @@ describe('request broker split parity', () => {
     const event: BrokerLoadEvent = {
       kind: 'broker.target_throttled',
       origin,
+      from: 'live_target',
       runId: null,
       reason: 'paced',
       status: 429,

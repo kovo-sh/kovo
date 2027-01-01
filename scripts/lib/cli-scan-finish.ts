@@ -19,6 +19,7 @@ import {
 import { exportReportMarkdown } from '../../src/server/report-export.ts'
 import { exportReportSarif } from '../../src/server/sarif-export.ts'
 import type { Store } from '../../src/server/store.ts'
+import { exportedAccountOf } from '../../src/shared/unfinished-checks.ts'
 import type { CliOptions } from './cli-args.ts'
 import {
   buildCliTierSummary,
@@ -165,6 +166,7 @@ function exportFiles(
     outcome: verdict.outcome,
     stopReason: verdict.stopReason,
     settlement: verdict.settlement,
+    ...exportedAccountOf(finalRun),
     failOn: opts.failOn,
     exitCode: verdict.exitCode,
     // Reportable = runtime-confirmed + static-verified; confirmedCount is Tier 1 Proved only. Tier 2 Live Verified,

@@ -79,6 +79,15 @@ export const LANE_PRIORITY = {
   'pre-queue': 'low',
 } as const satisfies Readonly<Record<string, TicketPriority>>
 export type DockerLane = keyof typeof LANE_PRIORITY
+/**
+ * The job kind of its pick. A landing's suite never waits for a free core. A pre-queue check's does, like the check itself:
+ * merge gates go first, and a node that runs none of them (`gateDisabled`) may take it. Placed as a landing's, the suites of
+ * three checks filled four busy workers on 2027-01-01, and a merge gate's own Docker test ran out of time beside them.
+ */
+export const LANE_JOB_KIND = {
+  landing: 'merge-train-check',
+  'pre-queue': 'pre-enqueue-check',
+} as const satisfies Readonly<Record<DockerLane, string>>
 export const isLane = (v: string | undefined): v is DockerLane =>
   v !== undefined && Object.hasOwn(LANE_PRIORITY, v)
 
@@ -86,8 +95,8 @@ export const isLane = (v: string | undefined): v is DockerLane =>
 const DOCKER_LANE_JOB_ENV = 'KOVO_DOCKER_LANE_JOB_ID'
 
 /**
- * What one suite books on its node; `merge-train-check` alone books a type check's 2 cores and 8 GB. Measured 2026-12-31
- * on five workers, with a suite's processes and labelled containers summed:
+ * What one suite books on its node, in place of its job kind's cost. Measured 2026-12-31 on five workers, with a suite's
+ * processes and labelled containers summed:
  *
  *   peak memory (109 runs)              0.19 GB median, 0.6 GB p90, 2.0 GB most (MySQL)
  *   a container without an owner label  up to 0.5 GB, not in that sum
@@ -418,7 +427,7 @@ export function runDockerSuite(call: SuiteCall): SuiteRun {
     argv: ['bash', '-c', RUN_SUITE, 'merge-docker-suite', suite, kvm!, podman!, ...images],
     host: {
       label: 'merge-docker-suite',
-      jobKind: 'merge-train-check',
+      jobKind: LANE_JOB_KIND[lane],
       requiredCap: call.needsPodman ? 'podman' : null,
       cost: SUITE_COST,
       writes: [],

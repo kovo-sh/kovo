@@ -7,6 +7,7 @@ import { type NamedSecret, redact } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import { type BrokerAuditMeta, type BrokerLoadEvent, normalizeRunKey } from './broker-types.ts'
 import type { BrokerOptions, Grant } from './broker.ts'
+import { forkLaneDetail } from './broker-fork-admission.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import { brokerLoadEventFeed } from './run-keyed-feed.ts'
 
@@ -27,7 +28,7 @@ export function publishBrokerLoadEvent(
   if (store === undefined) return
   const detail: Record<string, unknown> = {
     origin: fullEvent.origin,
-    ...(fullEvent.forkLane !== undefined ? { forkLane: fullEvent.forkLane } : {}),
+    ...forkLaneDetail(fullEvent.from),
     ...(fullEvent.status !== undefined ? { status: fullEvent.status } : {}),
     ...(fullEvent.statusClass !== undefined ? { statusClass: fullEvent.statusClass } : {}),
     ...(fullEvent.retryAfterSec !== undefined ? { retryAfterSec: fullEvent.retryAfterSec } : {}),

@@ -583,6 +583,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
       session: jar ? jar.session : null,
       authMutated: Boolean(req.authMutation),
       ephemeralObservedAuth: s.prepared.ephemeralObservedAuth,
+      hostForgedSession: req.hostForgedSession !== undefined,
       redeemedHeaderNames: redeemedHeaderNamesOf(outboundHeaders, digest =>
         this.isRedeemedTokenAdmitted(
           this.resolveScopeRunKey(req, grant),
@@ -823,7 +824,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
             boundSignal(ctx),
             {
               ...options,
-              reauthAttempted: true,
+              reauthAttempted: refreshed.credential,
               ...(refreshed.rebuilt ? { refreshedPersonaHeaders: refreshed.rebuilt } : {}),
             },
           )

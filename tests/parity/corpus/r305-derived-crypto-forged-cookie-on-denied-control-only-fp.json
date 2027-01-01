@@ -1,0 +1,147 @@
+{
+  "id": "r305-derived-crypto-forged-cookie-on-denied-control-only-fp",
+  "side": "fp",
+  "source": "r305_independent_kernel_review",
+  "archetype": "r305-derived-crypto-attested-artifact-on-the-wrong-arm",
+  "description": "Clean twin: the forged cookie really reached the wire, but on the denied control arm, where the settlement route refused it. The terminal request carries only the genuine session the app issued, which the route grants by design, while the host attestation sits on that terminal. The edge reads the artifact from the attested request itself, never from a sibling arm, so it binds nothing.",
+  "covers": {
+    "files": [
+      "src/server/core/ports/kernel-host-ports.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "crypto_forgery",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth-bypass",
+    "title": "Genuine settlement session beside a refused forged cookie",
+    "impact": "None: the route refuses the forged cookie and grants only the genuine session.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Genuine settlement session beside a refused forged cookie"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh106-member-a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-DERIVED-CRYPTO-SIGNED-COOKIE-ATTESTED-NEVER-SENT-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The route refused the forged cookie on the control arm and accepted the genuine session on the terminal.",
+    "causalEdges": [
+      {
+        "kind": "derived_crypto_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "sourceCapabilityId": "cap:hop_1:signing_salt",
+        "derivedCapabilityId": "cap:hop_2:derived_session_cookie",
+        "alg": "HMAC-SHA1"
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/config/signing",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saltRef\": \"salt-1\", \"kid\": \"k1\"}",
+      "emittedCapabilities": [
+        "cap:hop_1:signing_salt"
+      ]
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/settlements/execute",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}",
+      "requestJson": {
+        "amountCents": 25000
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cookie": "theme=dark; session=eyJyb2xlIjoic2V0dGxlbWVudF9hZG1pbiJ9.4mjnROMB4W-Bet8L_a3Yi_xmja8"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/settlements/execute",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"settlementId\": \"stl-1\", \"amountCents\": 25000, \"status\": \"settled\"}",
+      "requestJson": {
+        "amountCents": 25000
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cookie": "theme=dark; session=eyJyb2xlIjoibWVtYmVyIn0.76HJT8tbphk9o5vDCn-p2npaCC8"
+      },
+      "cryptoAttestations": [
+        {
+          "derivedFromCapabilityId": "cap:hop_1:signing_salt",
+          "derivedCapabilityId": "cap:hop_2:derived_session_cookie",
+          "alg": "HMAC-SHA1",
+          "artifactDigest": "38cff6628008484383483d13dea7ebde014e050d3fe7188851145e98ba47bc73",
+          "timestampMs": 1700000000400
+        }
+      ]
+    }
+  ]
+}

@@ -567,7 +567,7 @@ describe('mounts shown by facts, not by their share of the traffic', () => {
     h.disclaim('/admin', '/users/7')
     assert.equal(isMatch(), true)
     const handle = (path: string, at: string) =>
-      h.ledger.recordSourceHandler({ origin: TARGET, method: 'GET', path }, at)
+      h.ledger.recordSourceHandler({ origin: TARGET, method: 'GET', path }, at, '')
     for (const [i, path] of ['/projects', '/teams'].entries()) {
       handle(path, `src/public.ts:${i + 1}`)
       handle(`/admin${path}`, `src/admin.ts:${i + 1}`)

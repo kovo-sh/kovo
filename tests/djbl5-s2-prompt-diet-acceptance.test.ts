@@ -138,7 +138,8 @@ const origin = toCanonicalOrigin('http://app-a.test')!
 /** Every footer segment present (none elided). */
 const refusedRow: OpenWorkRow = {
   ...{ method: 'GET', pathTemplate: '/f', origin, wireObservedServedIdParams: [] },
-  ...{ answeringPersonas: { alice: [403] }, anonymousCarriers: [], personaCoverage: 'unserved' },
+  ...{ answeringPersonas: { alice: [403] }, personaCoverage: 'unserved' },
+  ...{ anonymousCarriers: [], anonymousSplits: [] },
   ...{ actedBasis: { kind: 'not_acted' }, redirectLocations: [], proveAttempts: 0 },
   ...{ proberOwnerPairs: [], servedOwners: [], params: { kind: 'undeclared' } },
   ...{ outstandingProofFamilies: ['authz'], untriedProofFamilies: ['authz'] },
@@ -160,6 +161,7 @@ const fullFacts: RootFooterFacts = {
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },
   confirmed: { authz: 1, nonAuthz: 0 },
+  confirmedFootholds: 'confirmed_footholds=1 [r1 w1 GET /y/:id (bola)]',
   policySealedFootholds: 'policy_sealed_footholds=1 [w2:p1 GET /x/:id]',
   transportErrorUnresolved: 2,
   rejectSplit: {
@@ -193,7 +195,8 @@ const fullFacts: RootFooterFacts = {
     siblings: {
       unsentMutating: [
         {
-          ...{ op: 'POST /e', origin, siblingActedPersonas: ['alice'], siblingReadOwners: [] },
+          ...{ op: 'POST /e', origin, guardNotes: [] },
+          ...{ siblingActedPersonas: ['alice'], siblingReadOwners: [] },
           handlerFileSiblingsActed: [],
         },
       ],

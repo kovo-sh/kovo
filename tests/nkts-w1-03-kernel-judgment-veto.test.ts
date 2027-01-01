@@ -125,6 +125,7 @@ function kisPort(insertOf: (nth: number) => 'keep' | 'throw' | 'clip') {
       return { ...insert, id: `kis-${kept.length}`, attemptIndex: kept.length, createdAt: '' }
     },
     event: () => {},
+    recordProofAttempt: () => {},
     run: (id: string) => ({ id, approvedPersonaIds: [] }),
   })
   const seam = createTestExecutionSeam({

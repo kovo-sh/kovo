@@ -23,13 +23,14 @@ import {
   blindExecChallengesOf,
   mintBlindExecChallenge,
 } from '../src/server/verify/coding-prove/prove-blind-exec-mints.ts'
+import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const unread = (): never => assert.fail('the mint never reads mail, sink or IdP planes')
 
 /** The mountless template exactly as the usage text documents it. */
 function documentedTemplate(): string {
-  const m = /template: '(; [^']*\{a1\}[^']*)'/.exec(BLIND_EXEC_MINT_USAGE)
+  const m = /template: '(\.\/[^']*\{a1\}[^']*)'/.exec(BLIND_EXEC_MINT_USAGE)
   assert.ok(m, 'BLIND_EXEC_MINT_USAGE documents a mountless { template } example')
   return m[1]!
 }
@@ -67,8 +68,14 @@ function mintPairs(template: string): readonly { expr: string; evaluated: string
 
 const shells = ['/bin/sh', '/bin/bash'].filter(existsSync)
 
-/** Runs `true x<expr>` in a cwd holding one executable named `evaluated` (empty PATH); true when the shell ran it. */
-function runsByExec(shell: string, expr: string, evaluated: string): boolean {
+/** Where the target puts the field: it is the whole command, or it is appended to one (the script adds a separator). */
+const CONTEXTS = [
+  ['standalone', (expr: string) => expr],
+  ['appended', (expr: string) => `true x; ${expr}`],
+] as const
+
+/** Runs `command` in a cwd holding one executable named `evaluated` (empty PATH); true when the shell ran it. */
+function runsByExec(shell: string, command: string, evaluated: string): boolean {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-slashless-'))
   try {
     const marker = join(dir, 'ran')
@@ -78,7 +85,7 @@ function runsByExec(shell: string, expr: string, evaluated: string): boolean {
     const emptyPath = join(dir, 'empty-path')
     mkdirSync(emptyPath)
     try {
-      execFileSync(shell, ['-c', `true x${expr}`], {
+      execFileSync(shell, ['-c', command], {
         cwd: dir,
         env: { PATH: emptyPath },
         stdio: 'ignore',
@@ -95,23 +102,39 @@ function runsByExec(shell: string, expr: string, evaluated: string): boolean {
 describe('mountless blindExecChallenge: the documented command word reaches execve', () => {
   it('the documented template names its command word with a slash (never a PATH lookup)', () => {
     const template = documentedTemplate()
-    const word = template.replace(/^;\s*/, '').split(/\s/)[0]!
+    const word = template.split(/\s/)[0]!
+    assert.ok(word.startsWith('./'), `no leading separator: ${word}`)
     assert.ok(word.includes('/'), `the command word must contain a slash: ${word}`)
   })
 
   for (const shell of shells)
-    it(`${shell}: the documented expression execs the evaluated path; its slash-less twin never does`, () => {
-      const template = documentedTemplate()
-      assert.ok(shells.length > 0)
-      for (const { expr, evaluated } of mintPairs(template)) {
-        assert.equal(runsByExec(shell, expr, evaluated), true, 'slash path: handed to execve')
-        const slashless = expr.replace('./', '')
-        assert.notEqual(slashless, expr)
-        assert.equal(
-          runsByExec(shell, slashless, evaluated),
-          false,
-          'slash-less name: PATH search only, the cwd file is never exec-resolved',
-        )
-      }
+    for (const [context, commandOf] of CONTEXTS)
+      it(`${shell}, ${context}: the documented expression execs the evaluated path; its slash-less twin never does`, () => {
+        const template = documentedTemplate()
+        for (const { expr, evaluated } of mintPairs(template)) {
+          assert.equal(
+            runsByExec(shell, commandOf(expr), evaluated),
+            true,
+            'slash path: handed to execve',
+          )
+          const slashless = expr.replace('./', '')
+          assert.notEqual(slashless, expr)
+          assert.equal(
+            runsByExec(shell, commandOf(slashless), evaluated),
+            false,
+            'slash-less name: PATH search only, the cwd file is never exec-resolved',
+          )
+        }
+      })
+
+  for (const shell of shells)
+    it(`${shell}: a leading separator is a syntax error when the field is the whole command`, () => {
+      for (const { expr, evaluated } of mintPairs(documentedTemplate()))
+        assert.equal(runsByExec(shell, `; ${expr}`, evaluated), false)
     })
+
+  it('no documented example starts with a separator', () => {
+    const { doc } = SDK_SURFACE_SPEC.mints.blindExecChallenge
+    for (const text of [BLIND_EXEC_MINT_USAGE, doc]) assert.doesNotMatch(text, /['`]; ?(echo|\.\/)/)
+  })
 })

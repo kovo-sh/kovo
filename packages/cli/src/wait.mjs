@@ -255,8 +255,11 @@ async function answer(ctx, flags, overrides, emit, home, { over, faults, going, 
       nameAll()
       if (own === null) return emit(status, text, all, steps, more)
       const next = { kind: 'run', step: own.step, command: own.command }
+      const others = steps.filter(fix => fix.command !== own.command)
+      // A call for the key brings nothing that the code would not.
+      const first = own.step === 'model_key' ? others.filter(fix => fix === PASTE_CODE) : []
       return emit(status, text, { ...all, complete: false, next }, [
-        remediation(own.text, own.command), ...steps.filter(fix => fix.command !== own.command),
+        ...first, remediation(own.text, own.command), ...others.filter(fix => !first.includes(fix)),
       ], more)
     })
   } catch (error) {

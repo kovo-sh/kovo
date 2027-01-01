@@ -16,10 +16,11 @@
  * `proveDispositionOf`, keyed by origin, operation AND oracle, and retire an anomaly only as its kind's `ANOMALY_RETIREMENT` row allows.
  */
 import { join } from 'node:path'
-import type {
-  OperationIdentity,
-  OperationSpelling,
-  ScopedOperationKey,
+import {
+  sourceIdentityOf,
+  type OperationIdentity,
+  type OperationSpelling,
+  type ScopedOperationKey,
 } from '../../core/coverage/operation-identity.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import type {
@@ -42,7 +43,7 @@ import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-f
 import { foldSecretSegments } from '../../core/redact/redact-path-projection.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import type { SentParams } from '../../protocol/sent-params.ts'
+import type { ParamName, SentParams } from '../../protocol/sent-params.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
 import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
@@ -346,9 +347,17 @@ export class RunSurfaceAdapter {
       this.counter('route_ledger.source_routes_spelled')
   }
 
-  /** Record the verified `path:line` a taken route is anchored at. */
-  recordSourceHandler(row: NamedRoute, at: string): void {
-    this.ledger.recordSourceHandler(spellingOf(row, this.target), at)
+  /** Record the verified `path:line` a taken route is anchored at, and its guard note. */
+  recordSourceHandler(row: NamedRoute, at: string, note: string): void {
+    this.ledger.recordSourceHandler(spellingOf(row, this.target), at, note)
+  }
+
+  /** Record the inputs a worker read a taken route's handler take, each spelled in its anchored file. */
+  recordSourceInputs(row: NamedRoute, inputs: readonly ParamName[]): void {
+    const named = sourceIdentityOf(spellingOf(row, this.target))
+    if (named.kind === 'rejected') return this.counter(`route_ledger.${named.reason}`)
+    this.params.declare(named.identity.key, inputs, ['source_read_input'])
+    this.counter('route_ledger.source_inputs_registered', inputs.length)
   }
 
   /** Record the handler file of a route the ledger took; an unreadable directory is counted, never an empty one. */

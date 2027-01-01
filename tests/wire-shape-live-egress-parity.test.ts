@@ -39,6 +39,7 @@ import type {
   WireBindingHmac,
   WireCredentialAtom,
 } from '../src/server/core/ports/kernel-host-ports.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
   createV9BrokerTransport,
   type V9EngineHttpRequest,
@@ -598,6 +599,7 @@ function oobRound(
     },
     wireAuthCustody: id => wireAuthCustodyPlane(log, log.getExchange(id)),
     binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
   }
   const arming = buildOobCustodyCausalRequest(round)
   assert.equal(arming.kind, 'armed', JSON.stringify(arming))

@@ -119,9 +119,15 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     )
     const unowned = { siblingReadOwners: [], handlerFileSiblingsActed: [] }
     assert.deepEqual(coverage.unsent_mutating_ops, [
-      { op: 'POST /items', origin: A, siblingActedPersonas: [], ...unowned },
-      { op: 'DELETE /jobs/:id', origin: B, siblingActedPersonas: [], ...unowned },
-      { op: 'PATCH /items/:id', origin: A, siblingActedPersonas: ['alice'], ...unowned },
+      { op: 'POST /items', origin: A, guardNotes: [], siblingActedPersonas: [], ...unowned },
+      { op: 'DELETE /jobs/:id', origin: B, guardNotes: [], siblingActedPersonas: [], ...unowned },
+      {
+        op: 'PATCH /items/:id',
+        origin: A,
+        guardNotes: [],
+        siblingActedPersonas: ['alice'],
+        ...unowned,
+      },
     ])
     assert.deepEqual(siblings.unsentMutating, coverage.unsent_mutating_ops)
     assert.deepEqual(siblings.getOnlyPaths, coverage.get_only_paths)

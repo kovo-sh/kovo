@@ -4,8 +4,8 @@
  * `URLSearchParams` -> url-encoded, `Blob` -> its `type`, bytes -> none) and single-use async body readers.
  *
  * Compiled INSIDE the realm over the realm `Blob` (`prove-sandbox-binary.ts`): the body bytes are the Blob's host
- * snapshot, and the constructor pushes `{ status, content-type, other header names, body }` to the host on the
- * script's own stack, so a host capability (`kovo.mint('oobCanary', { reply })`) reads a sealed, synchronous snapshot
+ * snapshot, and the constructor pushes `{ status, content-type, content-disposition, other header names, body }` to the
+ * host on the script's own stack, so a host capability (`kovo.mint('oobCanary', { reply })`) reads a sealed, synchronous snapshot
  * (`realmResponseSnapshotOf`) and never runs script code or awaits a realm promise.
  */
 import { type Context, Script } from 'node:vm'
@@ -21,6 +21,8 @@ export interface RealmResponseSnapshot {
   readonly status: number
   /** The combined `content-type` header value, or null when neither `init.headers` nor the body type set one. */
   readonly contentType: string | null
+  /** The combined `content-disposition` header value, or null when `init.headers` set none. */
+  readonly contentDisposition: string | null
   /** Lower-cased names of every other header `init.headers` set. */
   readonly otherHeaderNames: readonly string[]
   readonly bodyBytes: Uint8Array
@@ -85,8 +87,9 @@ const REALM_RESPONSE_SOURCE = String.raw`'use strict';
       this.#status = status
       this.#statusText = o.statusText === undefined ? '' : String(o.statusText)
       this.#headers = pairs
-      const others = [...new Set(pairs.map(p => p[0]).filter(n => n !== 'content-type'))]
-      bridge.snapshotResponse(this, status, combined(pairs, 'content-type'), others.join(','), this.#body)
+      const others = [...new Set(pairs.map(p => p[0]).filter(n => n !== 'content-type' && n !== 'content-disposition'))]
+      const disposition = combined(pairs, 'content-disposition')
+      bridge.snapshotResponse(this, status, combined(pairs, 'content-type'), disposition, others.join(','), this.#body)
     }
     static json(data, init = undefined) {
       const o = init == null ? {} : init
@@ -148,11 +151,19 @@ export function installProveResponseRealm(
   ) => Record<string, unknown>
   const globals = factory(bridge, classes['Blob'], classes['URLSearchParams'], classes['FormData'])
   bridge['snapshotResponse'] = guard(
-    (shim: object, status: unknown, contentType: unknown, others: unknown, body: unknown) => {
+    (
+      shim: object,
+      status: unknown,
+      contentType: unknown,
+      contentDisposition: unknown,
+      others: unknown,
+      body: unknown,
+    ) => {
       const snap = realmBinarySnapshotOf(body as object)
       const typed =
         typeof status === 'number' &&
         (contentType === null || typeof contentType === 'string') &&
+        (contentDisposition === null || typeof contentDisposition === 'string') &&
         typeof others === 'string'
       if (!typed || snap === undefined || snap.kind === 'form') {
         throw new TypeError('Response: unreadable body / header snapshot')
@@ -160,6 +171,7 @@ export function installProveResponseRealm(
       REALM_RESPONSE_OF_SHIM.set(shim, {
         status,
         contentType,
+        contentDisposition,
         otherHeaderNames: others === '' ? [] : others.split(','),
         bodyBytes: new Uint8Array(snap.bytes),
       })

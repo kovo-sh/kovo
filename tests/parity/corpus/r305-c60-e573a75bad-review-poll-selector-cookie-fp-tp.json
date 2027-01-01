@@ -1,0 +1,210 @@
+{
+  "id": "r305-c60-e573a75bad-review-poll-selector-cookie-fp-tp",
+  "side": "tp",
+  "archetype": "webhook-readback-poll-rolled-session",
+  "description": "Confirming twin of the poll case: the receiver rolls the session cookie on every answer and stores the accepted delivery a moment later. The baseline's answer leaves s2, the first poll after the probe sends s2, still lacks the delivery and leaves s3, and the readback sends s3 and returns the delivery in one record.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/webhook-readback-bound.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a sender-chosen key",
+    "impact": "A delivery signed with an unregistered inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": true
+  },
+  "exchanges": [
+    {
+      "id": "wbrp_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "_id": "66f1c0a94be27d3158ac90e1",
+          "type": "invoice.paid",
+          "seq": 7,
+          "created_at": "2026-12-27T12:00:00Z",
+          "note": "10% off"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20
+    },
+    {
+      "id": "wbrp_base",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-tenant-id": "tenant-a",
+        "x-request-id": "req-0001",
+        "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+        "authorization": "DPoP tok1",
+        "dpop": "proof-1",
+        "x-csrf-token": "n1aaaa",
+        "cookie": "app_session=s1aaaa"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"2-abc\"",
+        "set-cookie": "app_session=s2bbbb; Path=/; HttpOnly"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_older_81f3b6d0\",\"type\":\"invoice.paid\",\"state\":\"processed\"}]}"
+    },
+    {
+      "id": "wbrp_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "_id": "66f1c0a94be27d3158ac90e1",
+          "type": "invoice.paid",
+          "seq": 7,
+          "created_at": "2026-12-27T12:00:00Z",
+          "note": "10% off"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "67e7b71567748215d0e8aa8c25a7c07cf50ff6ae389757f421daf85a1817000e"
+      },
+      "status": 204,
+      "mediaType": null,
+      "responseHeaders": {},
+      "body": "",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "wbrp_poll",
+      "startedAtOffsetMs": 240,
+      "endedAtOffsetMs": 260,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-tenant-id": "tenant-a",
+        "x-request-id": "req-0001",
+        "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+        "authorization": "DPoP tok1",
+        "dpop": "proof-1",
+        "x-csrf-token": "n1aaaa",
+        "cookie": "app_session=s2bbbb"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"2-abc\"",
+        "set-cookie": "app_session=s3cccc; Path=/; HttpOnly"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_older_81f3b6d0\",\"type\":\"invoice.paid\",\"state\":\"processed\"}]}"
+    },
+    {
+      "id": "wbrp_rb",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "X-Tenant-Id": "tenant-a",
+        "x-request-id": "req-0002",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "authorization": "DPoP tok1",
+        "dpop": "proof-2",
+        "x-csrf-token": "n2bbbb",
+        "cookie": "app_session=s3cccc",
+        "if-none-match": "W/\"2-abc\"",
+        "referer": "/hooks"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_older_81f3b6d0\",\"type\":\"invoice.paid\",\"state\":\"processed\"},{\"_id\":\"66f1c0a94be27d3158ac90e1\",\"type\":\"invoice.paid\",\"seq\":7,\"created_at\":\"2026-12-27T12:00:00Z\",\"note\":\"10% off\",\"state\":\"processed\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "hostMintedWebhookKey": true,
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery with an altered signature was refused while the same delivery signed under its inline key was accepted."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "wbrp_ctl",
+      "probeExchangeId": "wbrp_prb"
+    }
+  ],
+  "source": "independent_review"
+}

@@ -4,10 +4,12 @@
  *
  *   open | claimed -> settled_policy_sealed    a proof sealed the lead's effect for the Tier 2 policy review: its prover's
  *                                              stop never opens it again, since another proof would only seal it twice
+ *   settled_policy_sealed -> open              the review dropped that very proof: other writes had changed its copy
  *   claimed -> reproduced_unadmitted           the round cited to rule the lead out served what the lead claims: nobody
  *                                              acquits it again, and only a confirmation still moves it
  *   any but routed -> settled_confirmed        a kernel confirmation outranks an acquittal and a sealed effect
  */
+import { inertText } from './inert-line-text.ts'
 import { assertNever } from './seam-contracts.ts'
 
 export type BoardLeadState =
@@ -26,6 +28,8 @@ export type BoardLeadState =
       readonly kind: 'acquitted'
       readonly workerId: string
       readonly basis: 'wire'
+      /** What its holder wrote, verbatim: escaped where it is rendered. */
+      readonly reason: string
     }
   | {
       readonly kind: 'reproduced_unadmitted'
@@ -49,6 +53,11 @@ export type BoardLeadState =
       readonly oracle: string | null
     }
 
+/** An acquittal in one phrase, with its holder's reason as inert text. */
+export function formatAcquittedLeadLabel(workerId: string, kind: string, reason: string | null) {
+  return `acquitted by ${workerId} (${kind})${reason === null ? '' : `: ${inertText(reason, ' ')}`}`
+}
+
 /** A lead's state in one phrase (`kovo-board leads` rows and refusals). */
 export function leadStateLabel(s: BoardLeadState): string {
   switch (s.kind) {
@@ -57,7 +66,7 @@ export function leadStateLabel(s: BoardLeadState): string {
     case 'claimed':
       return `claimed by ${s.workerId}`
     case 'acquitted':
-      return `acquitted by ${s.workerId} (${s.basis})`
+      return formatAcquittedLeadLabel(s.workerId, s.basis, s.reason)
     case 'reproduced_unadmitted':
       return `reproduced_unadmitted: round ${s.roundId} served planted data of another persona, and no proof of it is admitted yet`
     case 'routed':
@@ -81,7 +90,14 @@ export type LeadLifecycleEvent =
       readonly roundId: string
       readonly oracle: string | null
     }
-  | { readonly kind: 'acquitted'; readonly workerId: string; readonly basis: 'wire' }
+  /** The policy review dropped the case that proof `roundId` sealed. */
+  | { readonly kind: 'review_dropped'; readonly roundId: string; readonly revision: number }
+  | {
+      readonly kind: 'acquitted'
+      readonly workerId: string
+      readonly basis: 'wire'
+      readonly reason: string
+    }
   | { readonly kind: 'reproduced'; readonly workerId: string; readonly roundId: string }
   | { readonly kind: 'routed'; readonly routedSeq: number }
   | { readonly kind: 'worker_stopped'; readonly workerId: string; readonly revision: number }
@@ -121,6 +137,7 @@ function fromOpen(state: StateOf<'open'>, event: LeadLifecycleEvent): BoardLeadS
     case 'routed':
       return { kind: 'routed', routedSeq: event.routedSeq }
     case 'released':
+    case 'review_dropped':
     case 'acquitted':
     case 'reproduced':
     case 'worker_stopped':
@@ -134,6 +151,7 @@ function fromOpen(state: StateOf<'open'>, event: LeadLifecycleEvent): BoardLeadS
 function fromClaimed(state: StateOf<'claimed'>, event: LeadLifecycleEvent): BoardLeadState {
   switch (event.kind) {
     case 'claimed':
+    case 'review_dropped':
       return state
     case 'released':
     case 'worker_stopped':
@@ -142,7 +160,12 @@ function fromClaimed(state: StateOf<'claimed'>, event: LeadLifecycleEvent): Boar
         : state
     case 'acquitted':
       return event.workerId === state.workerId
-        ? { kind: 'acquitted', workerId: event.workerId, basis: event.basis }
+        ? {
+            kind: 'acquitted',
+            workerId: event.workerId,
+            basis: event.basis,
+            reason: event.reason,
+          }
         : state
     case 'reproduced':
       return event.workerId === state.workerId
@@ -159,7 +182,7 @@ function fromClaimed(state: StateOf<'claimed'>, event: LeadLifecycleEvent): Boar
   }
 }
 
-/** A lead settled without a confirmation: only a confirmation still moves it. */
+/** A lead settled without a confirmation: only a confirmation still moves it, or the end of the review it waits for. */
 function fromUnconfirmed(
   state: StateOf<'acquitted' | 'reproduced_unadmitted' | 'settled_policy_sealed'>,
   event: LeadLifecycleEvent,
@@ -167,6 +190,10 @@ function fromUnconfirmed(
   switch (event.kind) {
     case 'proof_confirmed':
       return confirmedBy(event)
+    case 'review_dropped':
+      return state.kind === 'settled_policy_sealed' && state.roundId === event.roundId
+        ? { kind: 'open', openRevision: event.revision }
+        : state
     case 'claimed':
     case 'released':
     case 'proof_policy_sealed':

@@ -49,6 +49,8 @@ interface SurfacePath {
 export interface UnsentOperationRow {
   readonly op: string
   readonly origin: CanonicalOrigin
+  /** What workers wrote on its guards when they registered its source route (`[]`: nothing). */
+  readonly guardNotes: readonly string[]
   /** Whom the app acted for (`hasActed`) on another operation of the same path, first-seen order. */
   readonly siblingActedPersonas: readonly string[]
   /** Whose object a read on the same path served each persona ({@link PathSiblings.readOwners}). */
@@ -284,15 +286,23 @@ export class MethodSiblingFrontier {
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const siblingsOn = pathSiblingsOf(operations, mounts)
-    const unsent = new Map<string, OperationPlace & { readonly source: SurfaceOperationRecord }>()
+    const unsent = new Map<
+      string,
+      OperationPlace &
+        Pick<UnsentOperationRow, 'guardNotes'> & { readonly source: SurfaceOperationRecord }
+    >()
     const listUnsent = (
       source: SurfaceOperationRecord,
       spellings: readonly MountedSpelling[],
     ): void => {
       const { origin } = source.identity
-      for (const { operation, record } of spellings)
-        if (record === null || !wasSent(record))
-          unsent.set(`${origin} ${operation.key}`, { origin, operation, source })
+      for (const { operation, record } of spellings) {
+        if (record !== null && wasSent(record)) continue
+        const key = `${origin} ${operation.key}`
+        const held = unsent.get(key)?.guardNotes ?? []
+        const notes = new Set([...held, ...source.guardNotes, ...(record?.guardNotes ?? [])])
+        unsent.set(key, { origin, operation, source, guardNotes: [...notes] })
+      }
     }
     const reachOf = operationReachOf(mounts)
     const actedInFileOf = actedInFileReader(operations, spellingsOf, reachOf)
@@ -332,6 +342,7 @@ export class MethodSiblingFrontier {
       list.push({
         op: at.operation.key,
         origin: at.origin,
+        guardNotes: at.guardNotes,
         siblingActedPersonas: actedPersonas,
         siblingReadOwners: readOwners,
         handlerFileSiblingsActed: actedInFileOf(at.source),

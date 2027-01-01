@@ -10,6 +10,7 @@ import {
   live,
   liveMachine,
   nothing,
+  number,
   states,
 } from '../../interlock/machine.ts'
 import type { SupervisedTargetState } from '../sandbox/container-supervisor-contract.ts'
@@ -38,7 +39,10 @@ export interface LabBoot {
   /** The steps that give back all that `run` took, in order. */
   readonly giveBack: () => readonly GiveBack[]
 }
-/** Who asked for the stop also knows what else goes with the lab. `removeContainers` is the supervisor's part. */
+/**
+ * Who asked for the stop also knows what else goes with the lab. `removeContainers` is the supervisor's part. The same object
+ * asks for the same things: they are removed once, however often it comes during one stop.
+ */
 export interface LabStop {
   readonly takeDown: (runId: string, removeContainers: GiveBack) => readonly GiveBack[]
 }
@@ -62,20 +66,33 @@ type Then =
 type RestOrBoot = Exclude<Then, { readonly kind: 'fail' }>
 const none: Old = { kind: 'none' }
 const rest: RestOrBoot = { kind: 'rest' }
-/** A boot that failed by itself: nobody asked for more than its own cleanup. */
-const onlyTheBoot: LabStop = { takeDown: (_, removeContainers) => [removeContainers] }
+/** Nobody asked for more: the containers, and what a boot took. */
+export const onlyContainers: LabStop = { takeDown: (_, removeContainers) => [removeContainers] }
+
+const stop = {
+  left: live<Left>('kind'),
+  /** Everybody who asked, in order. Their lists are taken one after the other; now that of `by[at]`. */
+  by: live<readonly LabStop[]>('length'),
+  at: number,
+  then: live<Then>('kind'),
+  /** What could not be given back so far. */
+  failures: live<readonly LabFailure[]>('length'),
+}
 
 export const Lab = states({
   NotRunning: {},
   Booting: { boot: live<LabBoot>('giveBack'), old: live<Old>('kind') },
   Running: { stack: live<Stack>('proxyDir') },
-  Stopping: { left: live<Left>('kind'), by: live<LabStop>('takeDown'), then: live<Then>('kind') },
+  Stopping: stop,
+  /** The same with the next list: work begins only with a new kind of state, so the two take turns. */
+  StoppingMore: stop,
   Failed: { failure: live<LabFailure>('kind') },
   /** What an earlier process left is being removed. */
   Recovering: { recovery: live<LabRecovery>('run'), then: live<RestOrBoot>('kind') },
 })
 export type Lab = AnyOf<typeof Lab>
 type In<K extends Lab['kind']> = Extract<Lab, { kind: K }>
+type Ending = In<'Stopping' | 'StoppingMore'>
 
 export const On = events({
   Start: { boot: live<LabBoot>('giveBack') },
@@ -105,14 +122,12 @@ export interface LabTools {
   readonly removeContainers: (runId: string, left: Left) => Promise<void>
 }
 
+const stopOf = (left: Left, by: LabStop, then: Then): Lab =>
+  Lab.Stopping({ left, by: [by], at: 0, then, failures: [] })
 const failed = (s: In<'Booting'>, failure: LabFailure): Lab =>
   s.old.kind === 'serving'
     ? Lab.Running({ stack: s.old.stack }) // the new start was refused before it took anything
-    : Lab.Stopping({
-        left: { kind: 'boot', boot: s.boot },
-        by: onlyTheBoot,
-        then: { kind: 'fail', failure },
-      })
+    : stopOf({ kind: 'boot', boot: s.boot }, onlyContainers, { kind: 'fail', failure })
 const booting = jobOf<In<'Booting'>, Lab, LabTools>()({
   run: (_, s, __, stop) => s.boot.run(stop),
   done: s =>
@@ -141,21 +156,33 @@ export const giveAllBack = async (
 }
 const begin = (then: RestOrBoot): Lab =>
   then.kind === 'rest' ? Lab.NotRunning() : Lab.Booting({ boot: then.boot, old: none })
-const stopping = jobOf<In<'Stopping'>, Lab, LabTools>()({
-  run: (runId, { left, by }, tools) => {
-    const others = by.takeDown(runId, () => tools.removeContainers(runId, left))
-    if (left.kind !== 'boot') return giveAllBack(others)
+/** The list of `by[at]` has been taken: the next one follows, whatever went wrong. */
+const taken = (s: Ending, failures: readonly LabFailure[]): Lab => {
+  const { then, at, by } = s
+  if (at + 1 < by.length) {
+    const next = { ...s, at: at + 1, failures }
+    return s.kind === 'Stopping' ? Lab.StoppingMore(next) : Lab.Stopping(next)
+  }
+  // Why the boot failed comes first; what it could not give back must not hide it.
+  const all = then.kind === 'fail' ? [then.failure, ...failures] : failures
+  const [failure, ...more] = all
+  if (failure === undefined) return begin(then.kind === 'fail' ? rest : then)
+  if (more.length === 0) return Lab.Failed({ failure })
+  const errors = all.map(({ error }) => error)
+  const error = new AggregateError(errors, errors.map(textOf).join('; '))
+  return Lab.Failed({ failure: LabFailure.NotRemoved({ error }) })
+}
+const stopping = jobOf<Ending, Lab, LabTools>()({
+  run: (runId, { left, by, at }, tools) => {
+    // The first list takes the containers, and what a boot took, for all.
+    const isFirst = at === 0
+    const others = by[at]!.takeDown(runId, () => isFirst && tools.removeContainers(runId, left))
+    if (left.kind !== 'boot' || !isFirst) return giveAllBack(others)
     return giveAllBack([...left.boot.giveBack(), () => tools.settleBoot(runId), ...others])
   },
-  done: ({ then }) => (then.kind === 'fail' ? Lab.Failed({ failure: then.failure }) : begin(then)),
-  failed: ({ then }, failure) => {
-    if (then.kind !== 'fail') return Lab.Failed({ failure })
-    // Why the boot failed comes first; what it could not give back must not hide it.
-    const errors = [then.failure.error, failure.error]
-    const error = new AggregateError(errors, errors.map(textOf).join('; '))
-    return Lab.Failed({ failure: LabFailure.NotRemoved({ error }) })
-  },
-  crashed: (_, error) => Lab.Failed({ failure: LabFailure.Crashed({ error }) }),
+  done: s => taken(s, s.failures),
+  failed: (s, failure) => taken(s, [...s.failures, failure]),
+  crashed: (s, error) => taken(s, [...s.failures, LabFailure.Crashed({ error })]),
 })
 const recovering = jobOf<In<'Recovering'>, Lab, LabTools>()({
   run: (_, { recovery }) => recovery.run(),
@@ -170,13 +197,30 @@ const noLab = {
     Start: (_: Lab, { boot }: { readonly boot: LabBoot }) => Lab.Booting({ boot, old: none }),
     Replace: No.NotBooting,
     Up: No.NotBooting,
-    Stop: (_: Lab, { by }: { readonly by: LabStop }) =>
-      Lab.Stopping({ left: { kind: 'no_lab' }, by, then: rest }),
+    Stop: (_: Lab, { by }: { readonly by: LabStop }) => stopOf({ kind: 'no_lab' }, by, rest),
     Reaped: ignore,
     Recover: (_: Lab, { recovery }: { readonly recovery: LabRecovery }) =>
       Lab.Recovering({ recovery, then: rest }),
   },
 } as const
+
+const ending = (again: (s: Omit<Ending, 'kind'>) => Lab) =>
+  ({
+    // A start waits for the stop. A boot that failed is still its own start until it has given everything back.
+    Start: (s: Ending, { boot }: { readonly boot: LabBoot }) =>
+      s.then.kind === 'rest' ? again({ ...s, then: { kind: 'boot', boot } }) : No.Booting,
+    Replace: No.NotBooting,
+    Up: No.NotBooting,
+    // What this one asks for besides is removed too, and no start waits any more.
+    Stop: (s: Ending, { by }: { readonly by: LabStop }) => {
+      const isKnown = s.by.includes(by)
+      if (isKnown && s.then.kind !== 'boot') return ignore
+      const then = s.then.kind === 'boot' ? rest : s.then
+      return again({ ...s, by: isKnown ? s.by : [...s.by, by], then })
+    },
+    Reaped: ignore,
+    Recover: No.Stopping,
+  }) as const
 
 export const lab = liveMachine<typeof Lab, typeof On, No, LabTools>(Lab, On, {
   NotRunning: noLab,
@@ -188,12 +232,12 @@ export const lab = liveMachine<typeof Lab, typeof On, No, LabTools>(Lab, On, {
       Replace: ({ boot }) => Lab.Booting({ boot, old: none }),
       Up: (_, { stack }) => Lab.Running({ stack }),
       Stop: ({ boot, old }, { by }) =>
-        Lab.Stopping({
-          // While the old lab serves, the new boot has taken nothing.
-          left: old.kind === 'serving' ? { kind: 'lab', stack: old.stack } : { kind: 'boot', boot },
+        // While the old lab serves, the new boot has taken nothing.
+        stopOf(
+          old.kind === 'serving' ? { kind: 'lab', stack: old.stack } : { kind: 'boot', boot },
           by,
-          then: rest,
-        }),
+          rest,
+        ),
       Reaped: ({ boot }) => Lab.Booting({ boot, old: none }),
       Recover: No.Booting,
     },
@@ -204,24 +248,13 @@ export const lab = liveMachine<typeof Lab, typeof On, No, LabTools>(Lab, On, {
       Start: ({ stack }, { boot }) => Lab.Booting({ boot, old: { kind: 'serving', stack } }),
       Replace: No.NotBooting,
       Up: No.Running,
-      Stop: ({ stack }, { by }) => Lab.Stopping({ left: { kind: 'lab', stack }, by, then: rest }),
+      Stop: ({ stack }, { by }) => stopOf({ kind: 'lab', stack }, by, rest),
       Reaped: () => Lab.NotRunning(),
       Recover: No.Running,
     },
   },
-  Stopping: {
-    work: stopping,
-    on: {
-      // A start waits for the stop. A boot that failed is still its own start until it has given everything back.
-      Start: (s, { boot }) =>
-        s.then.kind === 'rest' ? Lab.Stopping({ ...s, then: { kind: 'boot', boot } }) : No.Booting,
-      Replace: No.NotBooting,
-      Up: No.NotBooting,
-      Stop: s => (s.then.kind === 'boot' ? Lab.Stopping({ ...s, then: rest }) : ignore),
-      Reaped: ignore,
-      Recover: No.Stopping,
-    },
-  },
+  Stopping: { work: stopping, on: ending(Lab.Stopping) },
+  StoppingMore: { work: stopping, on: ending(Lab.StoppingMore) },
   Recovering: {
     work: recovering,
     on: {
@@ -232,7 +265,7 @@ export const lab = liveMachine<typeof Lab, typeof On, No, LabTools>(Lab, On, {
           : No.Booting,
       Replace: No.NotBooting,
       Up: No.NotBooting,
-      Stop: (_, { by }) => Lab.Stopping({ left: { kind: 'no_lab' }, by, then: rest }),
+      Stop: (_, { by }) => stopOf({ kind: 'no_lab' }, by, rest),
       Reaped: ignore,
       Recover: No.Recovering,
     },
@@ -244,23 +277,25 @@ export const servingIn = (s: Lab): Stack | undefined => {
   if (s.kind === 'Running') return s.stack
   return s.kind === 'Booting' && s.old.kind === 'serving' ? s.old.stack : undefined
 }
+export const isStoppingIn = (s: Lab): s is Ending =>
+  s.kind === 'Stopping' || s.kind === 'StoppingMore'
 /** The lab whose containers may still exist: the one that serves, or the one being removed. */
 export const stackIn = (s: Lab): Stack | undefined =>
-  s.kind === 'Stopping' && s.left.kind === 'lab' ? s.left.stack : servingIn(s)
+  isStoppingIn(s) && s.left.kind === 'lab' ? s.left.stack : servingIn(s)
 /** The launch profile of the lab, or of the boot, that the state is about. */
 export const profileIn = (s: Lab): LabLaunchProfile | undefined => {
   const stack = stackIn(s)
   if (stack !== undefined) return stack.profile
   if (s.kind === 'Booting') return s.boot.profile
-  return s.kind === 'Stopping' && s.left.kind === 'boot' ? s.left.boot.profile : undefined
+  return isStoppingIn(s) && s.left.kind === 'boot' ? s.left.boot.profile : undefined
 }
 /** A boot holds containers and claims until all of them are given back. */
 export const isBootingIn = (s: Lab): boolean =>
-  s.kind === 'Booting' || (s.kind === 'Stopping' && s.left.kind === 'boot')
+  s.kind === 'Booting' || (isStoppingIn(s) && s.left.kind === 'boot')
 /** Whether this start has no answer yet: it waits, it boots, or it gives back what it took. */
 export const isUndecided = (s: Lab, boot: LabBoot): boolean => {
   if (s.kind === 'Booting') return s.boot === boot
-  if (s.kind !== 'Stopping' && s.kind !== 'Recovering') return false
+  if (!isStoppingIn(s) && s.kind !== 'Recovering') return false
   if (s.then.kind === 'boot' && s.then.boot === boot) return true
-  return s.kind === 'Stopping' && s.left.kind === 'boot' && s.left.boot === boot
+  return isStoppingIn(s) && s.left.kind === 'boot' && s.left.boot === boot
 }

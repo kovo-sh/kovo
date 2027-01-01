@@ -4,6 +4,7 @@
  * (`subRoundOf`): it demands its own arms, and a memo of the parent never answers for it (`measuredLimits` alone is shared).
  */
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import type { WindowRace } from '../prove-window-race.ts'
 import type { CsrfSurfaceOutcome } from './csrf-surface-custody.ts'
 import { CandidateTranscriptOverlay } from './transcript-overlay.ts'
 
@@ -65,6 +66,8 @@ export interface RoundChoreographyState {
   readonly unfetchedListings: Set<string>
   /** The exchange a settlement found inside its burst window (`burstContaminatedBy`; `null`: none voided one). */
   burstIntruder: string | null
+  /** Who else wrote inside the windows the round settled on (`prove-window-race.ts`). */
+  windowRace: WindowRace
 }
 
 export const newRoundChoreographyState = (): RoundChoreographyState => ({
@@ -76,4 +79,5 @@ export const newRoundChoreographyState = (): RoundChoreographyState => ({
   reportedTwins: new Set(),
   unfetchedListings: new Set(),
   burstIntruder: null,
+  windowRace: 'none',
 })

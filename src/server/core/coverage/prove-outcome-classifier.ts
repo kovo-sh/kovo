@@ -73,7 +73,7 @@ const CIRCUIT_REFUSAL_REASON_CODES: Readonly<Record<string, true>> = {
 const HOST_STORE_FAULT_CODE = 'ERR_SQLITE_ERROR'
 
 /** A brokered-send `code` without its `kovo.ws` channel prefix (`ws_` = the same failure over `kovo.ws`). */
-const sendCodeOf = (code: string): string => (code.startsWith('ws_') ? code.slice(3) : code)
+export const sendCodeOf = (code: string): string => (code.startsWith('ws_') ? code.slice(3) : code)
 
 /**
  * Wire phase of a socket loss, keyed by the structural `code` the node / undici transport raised (never message
@@ -202,6 +202,7 @@ export const REASON_CLASS = Object.freeze({
   rate_limited: 'transient_error',
   verify_backend_unavailable: 'transient_error',
   script_verifier_unavailable: 'transient_error',
+  infra_unavailable: 'transient_error',
 
   kernel_confirmed: 'open',
   evidence_not_in_fact_log: 'host_unarmed',
@@ -338,7 +339,9 @@ function denialWitnessReadingOf(outcome: ProveOutcomeEvidence): DenialWitnessRea
 }
 
 /** The typed fact a rejection's witness carries, its fields unread (`null`: none). */
-function witnessFactOf(outcome: ProveOutcomeEvidence): Readonly<Record<string, unknown>> | null {
+export function witnessFactOf(
+  outcome: ProveOutcomeEvidence,
+): Readonly<Record<string, unknown>> | null {
   const witness: unknown = outcome.rejectionFacts?.witness
   if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return null
   const { fact } = witness
@@ -531,7 +534,6 @@ type HostStageCode =
   | 'missing_witness_role'
   | 'off_scope_origin'
   | 'BROKER_THROTTLED'
-  | 'infra_unavailable'
   | 'run_aborted'
 
 /** Only a judged code or a forwarded token has no cause: a new unjudged code fails to compile until it is listed. */
@@ -671,7 +673,9 @@ export function proveGapKindOf(evidence: ProveOutcomeEvidence): ProveGapKind {
     settled === 'blocked_missing_prereq' ||
     settled === 'transient_error' ||
     hostPremiseCauseOf(evidence) !== null ||
-    reasonClassOf(evidence.reasonCode) === 'host_unarmed'
+    // Whatever stage the round had reached: an outage relabel keeps the stage of the verdict it replaces.
+    reasonClassOf(evidence.reasonCode) === 'host_unarmed' ||
+    reasonClassOf(evidence.reasonCode) === 'transient_error'
   return unarmed ? 'host_unarmed' : 'kernel_open'
 }
 

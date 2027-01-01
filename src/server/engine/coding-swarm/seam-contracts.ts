@@ -5,8 +5,8 @@
  * switch with `assertNever`, so a new variant fails compilation at every consumer instead of falling through.
  *
  *   - `RunTimeHorizon`  — a wall-clock-bounded run (deadline + abort signal together), or an explicitly unbounded one;
- *   - `RunLlmBinding`   — how a cell's LLM port is served (the seam's own pool, a cassette observing / replaying it, or
- *                         an explicit no-LLM binding the engine fails closed);
+ *   - `RunLlmBinding`   — how a cell's LLM port is served (the seam's own pool, a cassette observing / replaying it, a
+ *                         script before it or instead of it, or an explicit no-LLM binding the engine fails closed);
  *   - `RunBrowserPort`  — the run's ONE `ScopedBrowser`, or the named reason none is bound;
  *   - `RunRepoPort`     — the run's readable repo mount (container `/repos`); a seam without one is refused;
  *   - `RunWorkspacePort` — the run's docker worker shell pool backing per-worker workspaces, or the named reason none is bound.
@@ -100,6 +100,7 @@ export function createStallCreditedRunTimeHorizon(input: {
 /**
  * How the engine's LLM port is served: the seam's provider pool (a cassette only observes / replays it), or an explicit
  * no-LLM binding (host-port harnesses; the engine fails such a run closed, `NO_LLM_RETIRED`; never a silent `null` port on a live cell).
+ * A script can also serve the first turns of chosen conversations in front of that pool, or every turn without any pool.
  */
 export type RunLlmBinding =
   | { readonly kind: 'live' }
@@ -110,6 +111,10 @@ export type RunLlmBinding =
       /** Record / replay observer over the seam's port; fails closed when no port bound (never a silent no-LLM cell). */
       readonly wrap: (llm: SwarmLlmPort | null) => SwarmLlmPort | null
     }
+  /** Scripted first turns, then the seam's own port; a cell whose seam bound none fails closed. */
+  | { readonly kind: 'split_scripted'; readonly wrap: (live: SwarmLlmPort) => SwarmLlmPort }
+  /** Every turn is scripted: the cell needs no model profile and no credential. */
+  | { readonly kind: 'scripted_offline'; readonly llm: SwarmLlmPort }
 
 export type RunBrowserUnavailableReason =
   | 'disabled_by_config'

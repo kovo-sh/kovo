@@ -36,7 +36,7 @@ import {
 } from './board-frontier.ts'
 import { claimNameOf } from './board-claim-names.ts'
 import { factBasisTag, factFlagsOf } from './fact-evidence-basis.ts'
-import { leadStateLabel } from './lead-state-machine.ts'
+import { formatAcquittedLeadLabel, leadStateLabel } from './lead-state-machine.ts'
 import type { LeadWireRow } from './lead-wire-answer.ts'
 import {
   APP_PRELUDE_FILE,
@@ -67,7 +67,8 @@ export const KOVO_BOARD_USAGE =
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] [--param <name>] | " +
   'kovo-board acquit <lead#> --basis wire --round (r<N> | p<N>) <text> | ' +
   'kovo-board route METHOD[,METHOD] /path --at <file:line> ' +
-  '[--origin <origin>] [guard] (or - with stdin rows: METHOD[,METHOD] /path file:line [guard])'
+  '[--origin <origin>] [--param query|body|header:<name>]... [guard] ' +
+  '(or - with stdin rows: METHOD[,METHOD] /path file:line [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
 const boardUsageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 2, text })
@@ -556,13 +557,14 @@ function acquitBoardLead(
       `kovo-board acquit: nothing was acquitted; #${seq} is now ${leadStateLabel(out.state)}. ` +
         'That answer is evidence for the lead, not against it: prove it with kovo-run --prove',
     )
-  const { route, oracle, scope } = out.acquittal
+  const { route, oracle, scope, basis } = out.acquittal
   const pair = [route ?? 'no route', oracle].filter(v => v !== null).join(' ')
   return {
     exitCode: 0,
     text:
       `acquitted #${seq} for [${pair}] on wire evidence (scope=${scope}: board posts are team ` +
-      'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review)',
+      'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review); ' +
+      `kovo-board leads shows [${formatAcquittedLeadLabel(workerId, basis.kind, basis.summary)}]`,
   }
 }
 

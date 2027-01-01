@@ -7,7 +7,7 @@
 import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { keep } from '../../interlock/memory.ts'
 import {
-  type EndedBy,
+  EndedBy,
   Login,
   type LoginFacts,
   loginIn,
@@ -88,6 +88,12 @@ export class PersonaAuthLifecycle {
       this.login(personaKey).began,
       this.login(personaLoginKey(personaKey, origin)).began,
     )
+  }
+
+  /** The app refused the shared login itself, and nothing renewed it. One that only an isolated login ended may live. */
+  isSharedLoginDead({ personaKey }: { readonly personaKey: string }): boolean {
+    const login = this.state(personaKey)
+    return login.kind === 'Ended' && login.by === EndedBy.shared_session
   }
 
   /** A death was blamed on `suspect`: the login of its account forgets it. */

@@ -4,6 +4,7 @@
  *     edit. A malformed export, or an id that is not its file's name (so no two files share one), throws at load;
  *   - `modelFacingFiles`: the repo paths whose change can alter an eval, for `--if-changed`.
  */
+import { execFileSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -91,6 +92,30 @@ export function modelFacingFiles(
     }
   }
   return new Set([...seen, ...dirs.map(d => `${rel(d)}/`)])
+}
+
+/**
+ * `git diff --name-only <base>...HEAD` in `cwd` under `env`;
+ * a git failure throws (an unknown base never reads as unchanged).
+ */
+export function changedPathsSince(
+  base: string,
+  { cwd, env }: { readonly cwd: string; readonly env: NodeJS.ProcessEnv },
+): string[] {
+  let out: string
+  try {
+    out = execFileSync('git', ['diff', '--name-only', `${base}...HEAD`, '--'], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  } catch (err) {
+    const stderr = (err as { stderr?: unknown }).stderr
+    const why = typeof stderr === 'string' && stderr.trim() !== '' ? stderr.trim() : String(err)
+    throw new SpecError([`--if-changed ${base}: git diff failed: ${why}`])
+  }
+  return out.split('\n').filter(l => l !== '')
 }
 
 /** The changed paths (git `--name-only` output) inside the spec's model-facing files and directories. */

@@ -266,6 +266,7 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
       )
       assert.deepEqual(unrecorded, {
         kind: 'run_window',
+        race: 'none',
         proof: { kind: 'unquiesced', reason: 'intervening_mutations_not_excluded' },
       })
 

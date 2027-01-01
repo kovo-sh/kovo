@@ -30,7 +30,8 @@ import {
 
 /**
  * What a persona hop's vault credentials stand for. `open`: nothing says the session is over. `ended`: the check page said
- * so. `declared`: the caller may be ending the session itself, so its credentials are read as sent.
+ * so, or the app refused a login found dead. `declared`: the caller may be ending the session itself, so its credentials are
+ * read as sent.
  */
 export type PersonaHopStanding = 'open' | 'ended' | 'declared'
 
@@ -153,6 +154,8 @@ export const sessionLoginOf = ({ personaKey, origin }: SessionRef): string =>
 type StandingSlots = Pick<
   ExchangeHopState,
   | 'evidenceInvalid'
+  | 'readsSignedOut'
+  | 'response'
   | 'sessionSentAt'
   | 'sessionStanding'
   | 'personaSession'
@@ -177,10 +180,13 @@ export class PersonaSessionWindows {
   readonly #records = new Map<string, Map<string, SessionRecord>>()
   /** When the login in use on `x` began, by {@link tick}. */
   readonly #beganAt: (x: SessionRef) => number
+  /** Whether the login in use on `x` was found dead, and nothing renewed it. */
+  readonly #isEnded: (x: SessionRef) => boolean
   #clock = 0
 
-  constructor(beganAt: (x: SessionRef) => number) {
+  constructor(beganAt: (x: SessionRef) => number, isEnded: (x: SessionRef) => boolean) {
     this.#beganAt = beganAt
+    this.#isEnded = isEnded
   }
 
   tick(): number {
@@ -347,10 +353,14 @@ export class PersonaSessionWindows {
       return
     }
     const record = this.#known(x)
+    const isClosed = record?.isOver === true && answeredAt > record.verifiedAt
+    // A dead login is refused for being dead. What the app still serves it is judged like any other serve, and a redirect
+    // is one (a write answers `303`) unless it reads as signed out.
+    const { status } = s.response
+    const isRefusal = status >= 400 || (s.readsSignedOut && !isHttp2xxStatus(status))
+    const isDeadRefusal = isRefusal && this.#isEnded(x)
     const isOver =
-      record?.isOver === true &&
-      answeredAt > record.verifiedAt &&
-      s.wireCredentialProvenance.callerAuthHeaderNames.length === 0
+      (isClosed || isDeadRefusal) && s.wireCredentialProvenance.callerAuthHeaderNames.length === 0
     const isLastRead = record !== undefined && record.endedByRead === s.sessionSentAt
     const login = sessionLoginOf(x)
     s.personaSession = { login, answeredAt, gaps: record?.gaps ?? [], isOver: isOver || isLastRead }

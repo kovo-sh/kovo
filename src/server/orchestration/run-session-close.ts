@@ -516,7 +516,7 @@ export function closeRunSession(
     session.confirmedOperations,
     () => heldRoutesOf(session),
     () => {
-      const history = warm ?? createRunEvidenceHistory()
+      const history = warm ?? createRunEvidenceHistory(session.secrets)
       warm = null
       return history
     },

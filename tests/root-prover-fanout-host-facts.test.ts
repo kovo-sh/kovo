@@ -17,9 +17,9 @@ import {
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, progressOf, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
-import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { crossPersonaOps, sourceOpenOps } from './helpers/open-rows.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -90,13 +90,7 @@ function surface() {
       assert.equal(out.kind, 'recorded')
     },
     prove: (method: string, path: string, persona = 'alice', oracle = 'intra_tenant_rbac') => {
-      const verdict = judgedVerdictOf('open')
-      const by = {
-        oracle,
-        persona,
-        verdict,
-        reasonCode: 'public_operation_veto',
-      }
+      const by = { oracle, persona, ...closingVerdictOf(oracle) }
       assert.equal(
         ledger.recordProve({
           attestedOwners: [],
@@ -162,6 +156,7 @@ describe('the unproved facts', () => {
       uncollectedReports: 0,
       provesRun: { authz: 0, nonAuthz: 0 },
       confirmed: { authz: 0, nonAuthz: 0 },
+      confirmedFootholds: null,
       policySealedFootholds: null,
       transportErrorUnresolved: 0,
       rejectSplit: {

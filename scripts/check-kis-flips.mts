@@ -1,13 +1,20 @@
 /**
- * `$0 / <5s` live-KIS counterfactual flip-check: replays every persisted `kernel_input_snapshots` row from retained
- * live runs against THIS worktree's kernel (`evaluateSnapshot`, read-only) and reports, per app, how many recorded
+ * `$0` offline replay of recorded kernel inputs: re-judges every persisted `kernel_input_snapshots` row of retained live
+ * runs on THIS worktree's kernel (`lib/kis-replay-core.mts`, read-only) and reports, per app, how many recorded
  * rejections now confirm (flips), how many recorded confirmations now reject (regressions), and which reject code
  * still vetoes the rest (`TOP_REMAINING_VETO`; `vetoShifts` counts rejections whose code changed — a hidden 2nd-layer
  * veto behind a fixed first one). Run it before spending a live Canary smoke on a kernel/prove fix.
  *
+ * `outcome` says whether the corpus was fully replayed (`KisReplayOutcome`), `gaps` why not. A round the host refused
+ * before any kernel ran (`hostGap`) is no gap; a round a kernel judged whose input was not saved (`capsuleLost`) is.
+ *
  * Inputs: `--sqlite <db...>` and/or `--runs-dir <dir>` (every `kovo.sqlite` below it); with neither, the most recently
- * modified canary directory (`lib/kis-canary-runs-dir.mts`). Exit 0 ok, 1 regression under `--fail-on-regression`, 1 any
- * drift under `--fail-on-drift` (a flip, regression or veto shift, or a snapshot that no longer reads), 2 error.
+ * modified canary directory (`lib/kis-canary-runs-dir.mts`).
+ *
+ * Exits, first match wins: 2 on a usage error or an unreadable database; 1 when `--fail-on-regression` meets a
+ * regression, `--fail-on-drift` a flip, regression, veto shift or refused row, or `--fail-on-fp` a clean twin that now
+ * confirms; 2 under `--require-complete` (and only then) when `outcome` is not `complete`; else 0. A count of 0 false
+ * positives proves nothing without clean twins, so a certifying gate passes `--require-complete --fail-on-fp`.
  *
  * `--db-link-census` instead counts, over the parity corpus plus any `--capsules` / `--sqlite` / `--runs-dir` recording,
  * how many DB brackets the kernel's `actorLinked` guard links, and how many each schema-typing rule would unlink (see
@@ -15,172 +22,137 @@
  */
 import { lstatSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 import { redact } from '../src/server/redact.ts'
-import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { sqliteKisExchangeResolvers } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { runDirOf } from './bench-trajectory-digest.mts'
 import { dbLinkCensus, renderCensus } from './lib/db-link-census.mts'
-import { hasTable, latestCanaryRunsDir, runSqliteFiles } from './lib/kis-canary-runs-dir.mts'
+import type { KisCapsuleEvaluation } from './lib/kis-capsule-evaluation.mts'
+import { latestCanaryRunsDir, runSqliteFiles } from './lib/kis-canary-runs-dir.mts'
+import {
+  type KisDrift,
+  kisDriftOf,
+  type KisReplaySource,
+  replayKisCorpus,
+} from './lib/kis-replay-core.mts'
 
 const USAGE =
   'Usage: node scripts/check-kis-flips.mts [--sqlite <db...>] [--runs-dir <dir>] [--json] ' +
-  '[--fail-on-regression] [--fail-on-drift]\n' +
+  '[--fail-on-regression] [--fail-on-drift] [--fail-on-fp] [--require-complete]\n' +
   '       node scripts/check-kis-flips.mts --db-link-census [--capsules <file|dir|glob>...] [--sqlite <db...>] ' +
   '[--runs-dir <dir>] [--json]'
 
 interface KisFlipChange {
-  readonly kind: 'flip' | 'regression' | 'veto_shift'
-  readonly runId: string
+  readonly app: string
+  readonly kind: Exclude<KisDrift, 'none'>
+  readonly runId: string | null
   readonly oracle: string
   readonly opId: string | null
   readonly beforeRejectCode: string | null
   readonly afterRejectCode: string | null
 }
 
-function tally() {
-  return {
-    databases: 0,
-    snapshots: 0,
-    replayed: 0,
-    beforeConfirmed: 0,
-    afterConfirmed: 0,
-    flipped: 0,
-    regressions: 0,
-    vetoShifts: 0,
-    invalidSnapshots: 0,
-    /** c111 W0-B: v3 rows refused because a content-addressed body is missing or fails its SHA-256 digest. */
-    integrityRejectedSnapshots: 0,
-    /** Legacy v1 (plain) / v2 (`kis-tagged/v1`) rows upcast on read by the single reader. */
-    legacyUpcastSnapshots: 0,
-    unsupportedSnapshots: 0,
-    /** `custody: 'host_gap'` rows: rounds the host rejected before any kernel ran, so there is no verdict to replay. */
-    hostGapSnapshots: 0,
-    /** `custody: 'kernel_direct'` rows: rounds a codec-less kernel judged, so there is no recorded input to replay. */
-    kernelDirectSnapshots: 0,
-    /** `custody: 'kernel_capsule_lost'` rows: rounds a kernel judged whose own capsule the store did not keep. */
-    kernelCapsuleLostSnapshots: 0,
-    remainingVetoes: {} as Record<string, number>,
-  }
-}
-type Tally = ReturnType<typeof tally>
+/** The table's counts of one app; the whole corpus's own are the replay core's totals. */
+const appTally = () => ({
+  snapshots: 0,
+  beforeConfirmed: 0,
+  afterConfirmed: 0,
+  flips: 0,
+  regressions: 0,
+  vetoShifts: 0,
+  remainingVetoes: {} as Record<string, number>,
+})
+type AppTally = ReturnType<typeof appTally>
 
-function replayDatabase(path: string, t: Tally, changes: KisFlipChange[]): void {
-  using db = new DatabaseSync(path, { readOnly: true })
-  ++t.databases
-  if (!hasTable(db, 'kernel_input_snapshots')) return
-  const exchangesOf = sqliteKisExchangeResolvers(db)
-  const rows = db.prepare(
-    'SELECT run_id, oracle, outcome, snapshot_json FROM kernel_input_snapshots ORDER BY run_id, attempt_index, id',
-  )
-  for (const row of rows.iterate()) {
-    ++t.snapshots
-    const runId = String(row.run_id)
-    const read =
-      typeof row.snapshot_json === 'string'
-        ? readKernelInputSnapshot(row.snapshot_json, exchangesOf(runId))
-        : null
-    if (
-      read !== null &&
-      !read.ok &&
-      (read.reason === 'missing_exchange' || read.reason === 'digest_mismatch')
-    )
-      ++t.integrityRejectedSnapshots
-    const s = read?.ok ? read.snapshot : null
-    if (!s || s.oracle !== row.oracle || s.outcome !== row.outcome) {
-      ++t.invalidSnapshots
-      continue
-    }
-    if (read?.ok && read.storage !== 'v3_content_addressed') ++t.legacyUpcastSnapshots
-    const after = evaluateSnapshot(s)
-    if (after === null) {
-      if (s.custody === 'host_gap') ++t.hostGapSnapshots
-      else if (s.custody === 'kernel_direct') ++t.kernelDirectSnapshots
-      else if (s.custody === 'kernel_capsule_lost') ++t.kernelCapsuleLostSnapshots
-      else ++t.unsupportedSnapshots
-      continue
-    }
-    ++t.replayed
-    const before = s.verdict.confirmed
-    const beforeCode = before
-      ? null
-      : (s.verdict.rejectedBy ?? s.verdict.reasonCode ?? s.reasonCode)
-    const afterCode = after.confirmed ? null : (after.rejectedBy ?? after.reasonCode ?? 'unknown')
-    if (before) ++t.beforeConfirmed
-    if (after.confirmed) ++t.afterConfirmed
-    else t.remainingVetoes[afterCode!] = (t.remainingVetoes[afterCode!] ?? 0) + 1
-    const kind: KisFlipChange['kind'] | null =
-      !before && after.confirmed
-        ? 'flip'
-        : before && !after.confirmed
-          ? 'regression'
-          : !before && beforeCode !== afterCode
-            ? 'veto_shift'
-            : null
-    if (kind === null) continue
-    if (kind === 'flip') ++t.flipped
-    else if (kind === 'regression') ++t.regressions
-    else ++t.vetoShifts
-    changes.push({
-      kind,
-      runId,
-      oracle: s.oracle,
-      opId: s.opId,
-      beforeRejectCode: beforeCode,
-      afterRejectCode: afterCode,
-    })
+const DRIFT_COUNT = {
+  flip: 'flips',
+  regression: 'regressions',
+  veto_shift: 'vetoShifts',
+} as const satisfies Record<KisFlipChange['kind'], keyof AppTally>
+
+const bump = (m: Record<string, number>, key: string, n = 1): void => {
+  m[key] = (m[key] ?? 0) + n
+}
+
+/** Count one re-judged row; its change, or `null` when the verdict held. */
+function tallyEvaluated(
+  app: string,
+  t: AppTally,
+  { before, after, rowId, snapshot }: Extract<KisCapsuleEvaluation, { kind: 'evaluated' }>,
+): KisFlipChange | null {
+  if (before.kind === 'confirmed') ++t.beforeConfirmed
+  if (after.kind === 'confirmed') ++t.afterConfirmed
+  else bump(t.remainingVetoes, after.rejectCode)
+  const kind = kisDriftOf(before, after)
+  if (kind === 'none') return null
+  ++t[DRIFT_COUNT[kind]]
+  return {
+    ...{ app, kind, runId: rowId.runId, oracle: snapshot.oracle, opId: snapshot.opId },
+    beforeRejectCode: before.kind === 'rejected' ? before.rejectCode : null,
+    afterRejectCode: after.kind === 'rejected' ? after.rejectCode : null,
   }
 }
 
 const topVeto = (v: Record<string, number>): string | null =>
   Object.entries(v).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null
 
-function checkKisFlips(inputs: {
+async function checkKisFlips(inputs: {
   readonly sqlite: readonly string[]
   readonly runsDir: string | null
 }) {
-  const targets: { path: string; root: string }[] = inputs.sqlite.map(p => ({
+  const sources: Extract<KisReplaySource, { kind: 'sqlite' }>[] = inputs.sqlite.map(p => ({
+    kind: 'sqlite',
     path: resolve(p),
     root: process.cwd(),
   }))
   if (inputs.runsDir !== null) {
     const root = resolve(inputs.runsDir)
-    for (const path of runSqliteFiles(root)) targets.push({ path, root })
+    for (const path of runSqliteFiles(root)) sources.push({ kind: 'sqlite', path, root })
   }
-  const byApp = new Map<string, Tally>()
-  const changes: (KisFlipChange & { app: string })[] = []
-  for (const { path, root } of targets) {
+  const appOf = new Map<string, string>()
+  const byApp = new Map<string, AppTally>()
+  for (const { path, root } of sources) {
     if (!lstatSync(path, { throwIfNoEntry: false })?.isFile())
       throw new Error(`Not a sqlite file: ${path}`)
     const app = relative(root, runDirOf(path)) || runDirOf(path)
-    let t = byApp.get(app)
-    if (!t) byApp.set(app, (t = tally()))
-    const local: KisFlipChange[] = []
-    replayDatabase(path, t, local)
-    for (const c of local) changes.push({ app, ...c })
+    appOf.set(path, app)
+    byApp.set(app, appTally())
   }
-  const totals = tally()
+  const changes: KisFlipChange[] = []
+  const integrityReasons: Record<string, number> = {}
+  const unreadable: { source: string; detail: string }[] = []
+  const { kind: outcome, report } = await replayKisCorpus(sources, event => {
+    if (event.kind === 'input_gap' && event.reason === 'unreadable')
+      unreadable.push({ source: event.source, detail: event.detail })
+    if (event.kind !== 'capsule') return
+    const e = event.evaluation
+    const app = appOf.get(e.rowId.source)!
+    const t = byApp.get(app)!
+    ++t.snapshots
+    if (e.kind === 'integrity_rejected') bump(integrityReasons, e.reason)
+    if (e.kind !== 'evaluated') return
+    const change = tallyEvaluated(app, t, e)
+    if (change !== null) changes.push(change)
+  })
+  const remainingVetoes: Record<string, number> = {}
   const apps = [...byApp.keys()].sort().map(app => {
     const t = byApp.get(app)!
-    for (const k of Object.keys(totals) as (keyof Tally)[]) {
-      if (k === 'remainingVetoes') {
-        for (const [code, n] of Object.entries(t.remainingVetoes))
-          totals.remainingVetoes[code] = (totals.remainingVetoes[code] ?? 0) + n
-      } else totals[k] += t[k]
-    }
+    for (const [code, n] of Object.entries(t.remainingVetoes)) bump(remainingVetoes, code, n)
     return { app, ...t, topRemainingVeto: topVeto(t.remainingVetoes) }
   })
   return {
     replayUnit: 'kernel_input_snapshot',
+    outcome,
+    gaps: report.gaps,
     apps,
-    totals: { ...totals, topRemainingVeto: topVeto(totals.remainingVetoes) },
+    cohorts: report.cohorts,
+    totals: { ...report.totals, remainingVetoes, topRemainingVeto: topVeto(remainingVetoes) },
+    integrityReasons,
+    unreadable: unreadable.map(u => ({ ...u, isDatabase: appOf.has(u.source) })),
     changes,
   } as const
 }
 
-type Report = ReturnType<typeof checkKisFlips>
+type Report = Awaited<ReturnType<typeof checkKisFlips>>
 
 function render(report: Report): string {
   const head = [
@@ -192,7 +164,7 @@ function render(report: Report): string {
     'REGRESSIONS',
     'TOP_REMAINING_VETO',
   ]
-  const row = (label: string, c: Report['totals']) => {
+  const row = (label: string, c: AppTally & { readonly topRemainingVeto: string | null }) => {
     const veto =
       c.topRemainingVeto === null
         ? '-'
@@ -202,7 +174,7 @@ function render(report: Report): string {
       c.snapshots,
       c.beforeConfirmed,
       c.afterConfirmed,
-      c.flipped,
+      c.flips,
       c.regressions,
       veto,
     ].map(String)
@@ -218,32 +190,56 @@ function render(report: Report): string {
   const { totals } = report
   if (totals.snapshots === 0)
     lines.push('No kernel_input_snapshots rows found (nothing to replay).')
-  if (totals.invalidSnapshots + totals.unsupportedSnapshots > 0) {
+  if (totals.integrityRejected + totals.unsupportedOracle > 0) {
+    const reasons = Object.entries(report.integrityReasons).map(([reason, n]) => `${reason} ${n}`)
     lines.push(
-      `Not replayed: ${totals.invalidSnapshots} invalid (${totals.integrityRejectedSnapshots} kis_exchanges integrity), ` +
-        `${totals.unsupportedSnapshots} unsupported snapshots.`,
+      `Not replayed: ${totals.integrityRejected} refused (${reasons.join(', ') || 'none'}), ` +
+        `${totals.unsupportedOracle} unsupported snapshots.`,
     )
   }
-  if (totals.hostGapSnapshots > 0)
-    lines.push(`Host gaps (no kernel verdict to replay): ${totals.hostGapSnapshots} snapshots.`)
-  if (totals.kernelDirectSnapshots > 0)
+  if (totals.hostGap > 0)
+    lines.push(`Host gaps (no kernel verdict to replay): ${totals.hostGap} snapshots.`)
+  if (totals.kernelDirect > 0)
     lines.push(
-      `Codec-less kernel rounds (no recorded input to replay): ${totals.kernelDirectSnapshots} snapshots.`,
+      `Codec-less kernel rounds (no recorded input to replay): ${totals.kernelDirect} snapshots.`,
     )
-  if (totals.kernelCapsuleLostSnapshots > 0)
-    lines.push(
-      `Kernel rounds whose capsule was not saved: ${totals.kernelCapsuleLostSnapshots} snapshots.`,
-    )
+  if (totals.capsuleLost > 0)
+    lines.push(`Kernel rounds whose capsule was not saved: ${totals.capsuleLost} snapshots.`)
   for (const c of report.changes) {
     lines.push(
       `${c.kind.toUpperCase()} ${c.app} ${c.oracle} ${c.opId ?? '-'}: ${c.beforeRejectCode ?? 'confirmed'} -> ` +
         `${c.afterRejectCode ?? 'confirmed'}`,
     )
   }
+  for (const u of report.unreadable) lines.push(`Unreadable: ${u.source}: ${u.detail}`)
+  const perCohort = report.cohorts.map(
+    c => `${c.cohort} ${c.cleanTwinFPs}/${c.cleanTwinSnapshotsEvaluated}`,
+  )
+  lines.push(
+    `Clean-twin false positives: ${totals.cleanTwinFPs}/${totals.cleanTwinSnapshotsEvaluated} ` +
+      `(${perCohort.join(', ') || 'no cohort'})`,
+    `Replay outcome: ${report.outcome}${report.gaps.length > 0 ? ` (${report.gaps.join(', ')})` : ''}`,
+  )
   return lines.join('\n')
 }
 
-function run(args: string[]): number {
+interface Gates {
+  readonly failOnRegression: boolean
+  readonly failOnDrift: boolean
+  readonly failOnFp: boolean
+  readonly requireComplete: boolean
+}
+
+function exitCodeOf({ totals, changes, outcome, unreadable }: Report, gates: Gates): 0 | 1 | 2 {
+  // A database that cannot be read is an input error, with or without a gate.
+  if (unreadable.some(u => u.isDatabase)) return 2
+  if (gates.failOnDrift && changes.length + totals.integrityRejected > 0) return 1
+  if (gates.failOnRegression && totals.regressions > 0) return 1
+  if (gates.failOnFp && totals.cleanTwinFPs > 0) return 1
+  return gates.requireComplete && outcome !== 'complete' ? 2 : 0
+}
+
+async function run(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     options: {
@@ -252,6 +248,8 @@ function run(args: string[]): number {
       json: { type: 'boolean' },
       'fail-on-regression': { type: 'boolean' },
       'fail-on-drift': { type: 'boolean' },
+      'fail-on-fp': { type: 'boolean' },
+      'require-complete': { type: 'boolean' },
       'db-link-census': { type: 'boolean' },
       capsules: { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h' },
@@ -264,12 +262,20 @@ function run(args: string[]): number {
     )
     return 0
   }
+  const gates: Gates = {
+    failOnRegression: values['fail-on-regression'] === true,
+    failOnDrift: values['fail-on-drift'] === true,
+    failOnFp: values['fail-on-fp'] === true,
+    requireComplete: values['require-complete'] === true,
+  }
   // `--sqlite a b` (shell-glob friendly): bare positionals are sqlite paths too.
   const sqlite = [...(values.sqlite ?? []), ...positionals]
   let runsDir = values['runs-dir'] ?? null
   if (values['db-link-census']) {
-    if (values['fail-on-regression'] || values['fail-on-drift'])
-      throw new Error('--db-link-census reports counts only: it takes no --fail-on-* gate')
+    if (Object.values(gates).includes(true))
+      throw new Error(
+        '--db-link-census reports counts only: it takes no --fail-on-* or --require-complete gate',
+      )
     const paths = [...sqlite, ...(runsDir === null ? [] : [runsDir]), ...(values.capsules ?? [])]
     const census = dbLinkCensus(paths)
     process.stdout.write(`${values.json ? JSON.stringify(census) : renderCensus(census)}\n`)
@@ -281,17 +287,17 @@ function run(args: string[]): number {
     if (runsDir === null)
       throw new Error('no --sqlite/--runs-dir given and no canary run directory')
   }
-  const report = checkKisFlips({ sqlite, runsDir })
+  const report = await checkKisFlips({ sqlite, runsDir })
   process.stdout.write(`${values.json ? JSON.stringify({ runsDir, ...report }) : render(report)}\n`)
-  if (values['fail-on-drift'] && report.changes.length + report.totals.invalidSnapshots > 0)
-    return 1
-  return values['fail-on-regression'] && report.totals.regressions > 0 ? 1 : 0
+  for (const u of report.unreadable)
+    process.stderr.write(`check-kis-flips: unreadable ${redact(`${u.source}: ${u.detail}`)}\n`)
+  return exitCodeOf(report, gates)
 }
 
 /** The CLI on `argv`; returns its exit code. */
-export function main(argv: readonly string[]): number {
+export async function main(argv: readonly string[]): Promise<number> {
   try {
-    return run([...argv])
+    return await run([...argv])
   } catch (error) {
     process.stderr.write(
       `check-kis-flips: ${redact(error instanceof Error ? error.message : String(error))}\n${USAGE}\n`,
@@ -300,4 +306,4 @@ export function main(argv: readonly string[]): number {
   }
 }
 
-if (import.meta.main) process.exitCode = main(process.argv.slice(2))
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2))

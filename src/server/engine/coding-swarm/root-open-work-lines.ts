@@ -8,9 +8,12 @@
  */
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { carrierNamesOf } from '../../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { CarrierAnswer } from './anonymous-carrier-split.ts'
 import type { TracedSink } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
+import { inertText } from './inert-line-text.ts'
 import type { UnsentOperationRow } from './method-sibling-frontier.ts'
 import { is2xx } from './catch-all-projection.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
@@ -24,6 +27,7 @@ import {
   siblingReadOwnerCells,
   type OpenWorkRow,
 } from './open-work-rows.ts'
+import type { ConfirmedCapsule } from './shared-plane-receipts.ts'
 import { rangesText } from './source-read-ranges.ts'
 import type { RouteFileRow, RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
 import {
@@ -53,21 +57,6 @@ const leafShapeOf = (path: string): string =>
     .map(token => (String(Number.parseInt(token, 10)) === token ? '*' : token))
     .join('/')
 
-// Every character that could end a line, hide text or close a list, row or fact of the line below.
-// @syntactic-regex: lexer `formatPolicySealedFootholdsLine` — the delimiters of the host's own line, and ECMA-262 `\u` escapes
-const LINE_SYNTAX = /[\p{C}\p{Z}\\;,()[\]]/gu
-
-/** Target text as one inert run of a host line: each `LINE_SYNTAX` character but `keep` is spelled `\uXXXX`. */
-const inertText = (text: string, keep: string): string =>
-  text.replace(LINE_SYNTAX, found =>
-    found === keep
-      ? found
-      : found
-          .split('')
-          .map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
-          .join(''),
-  )
-
 /** `policy_sealed_footholds=N [<round> <operation> (mutation=<names> leaves=<pointers>); ...]`, every row (`null`: none). */
 export function formatPolicySealedFootholdsLine(
   rows: readonly PolicySealedFootholdRow[],
@@ -82,6 +71,34 @@ export function formatPolicySealedFootholdsLine(
     return `${roundId} ${inertText(operation, ' ')}${facts.length === 0 ? '' : ` (${facts.join(' ')})`}`
   })
   return `policy_sealed_footholds=${rows.length} [${named.join('; ')}]`
+}
+
+/** One kernel confirmation on the board, as its `confirmed` event states it. */
+export interface ConfirmedFootholdRow {
+  readonly workerId: string
+  readonly oracle: string
+  /** `null`: the proof names no method-exact operation. */
+  readonly operationKey: string | null
+  readonly receiptId: string
+  readonly capsule: ConfirmedCapsule
+}
+
+const isGradedCritical = ({ capsule }: ConfirmedFootholdRow): boolean =>
+  capsule.kind === 'written' && capsule.severity === 'critical'
+
+/**
+ * `confirmed_footholds=N [<receiptId> <worker> <operation> (<oracle>); ...]`: every confirmation not graded Critical, in
+ * board order (`null`: none). Each is counted in `confirmed` already; a policy-sealed proof is never one of these rows.
+ */
+export function formatConfirmedFootholdsLine(rows: readonly ConfirmedFootholdRow[]): string | null {
+  const named = rows
+    .filter(row => !isGradedCritical(row))
+    .map(({ receiptId, workerId, operationKey, oracle }) =>
+      [receiptId, workerId, ...(operationKey === null ? [] : [inertText(operationKey, ' ')])]
+        .concat(`(${inertText(oracle, '')})`)
+        .join(' '),
+    )
+  return named.length === 0 ? null : `confirmed_footholds=${named.length} [${named.join('; ')}]`
 }
 
 /** One list: each row's name and its facts, as the line spells them (`''`: the name says it all). */
@@ -126,6 +143,19 @@ export const unsentNamesOf = (
 ): string[] =>
   opNamesOf(rows.map(({ op, origin }) => ({ op, origin, wireObservedServedIdParams: [] })))
 
+/** `[guard: <note>]`: what a worker wrote on the route's guards when it registered it (`''`: nothing). */
+const guardTagOf = (note: string | null): string =>
+  note === null ? '' : `[guard: ${inertText(note, ' ')}]`
+
+/** Every guard note of an operation as one (`null`: none). */
+export const guardNoteOf = (notes: readonly string[]): string | null =>
+  notes.length === 0 ? null : notes.join(' | ')
+
+/** An operation no request reached, with its guard note: `PATCH /a/:id [guard: requireOwner]`. */
+export function formatUnsentOpWithGuard(operation: string, guardNote: string | null): string {
+  return [inertText(operation, ' '), guardTagOf(guardNote)].filter(Boolean).join(' ')
+}
+
 const bareRows = (names: readonly string[]): NamedRows => new Map(names.map(name => [name, '']))
 
 const listOf = (personas: readonly string[]): string => personas.join(',') || 'none'
@@ -139,7 +169,28 @@ const untestedOf = (row: OpenWorkRow): string => {
   return `untested=${listOf([...(isAskedBare(row) ? [] : [ANONYMOUS_PERSONA]), ...signedIn])}`
 }
 
-/** `coverage=single_persona_2xx served=ada untested=anonymous,bob proves=0`: the row's raw coverage, zeros included. */
+/** `bare:401`, `x-service-token:200`: what a signed-out request presented, and the status it drew. */
+const carrierAnswerText = ({ carriers, status }: CarrierAnswer): string =>
+  `${
+    carrierNamesOf(carriers)
+      .map(name => inertText(name, ''))
+      .join('+') || 'bare'
+  }:${status}`
+
+/** `anon_split=(bare:401,x-service-token:200)`: each refusal a further carrier turned into a serve (`[]`: none). */
+const anonymousSplitCells = ({ anonymousSplits }: OpenWorkRow): string[] =>
+  anonymousSplits.length === 0
+    ? []
+    : [
+        `anon_split=${anonymousSplits
+          .map(s => `(${carrierAnswerText(s.refused)},${carrierAnswerText(s.served)})`)
+          .join(',')}`,
+      ]
+
+/**
+ * `coverage=single_persona_2xx served=ada untested=anonymous,bob proves=0`: the row's raw coverage, zeros included, and its
+ * signed-out splits when it has any.
+ */
 function coverageFactsOf(row: OpenWorkRow): string {
   const served = Object.entries(row.answeringPersonas).flatMap(([persona, statuses]) =>
     statuses.some(s => is2xx(s) && !isGraphqlRefusal(row, persona, s)) ? [persona] : [],
@@ -149,6 +200,7 @@ function coverageFactsOf(row: OpenWorkRow): string {
     `served=${listOf(served)}`,
     untestedOf(row),
     `proves=${row.proveAttempts}`,
+    ...anonymousSplitCells(row),
   ].join(' ')
 }
 
@@ -188,12 +240,13 @@ function readOf({ read }: RouteFileRow): string {
 }
 
 /**
- * Each unsent operation, with whom the app acted for on another one of its path, whose objects a read there served, and the
- * operations of its handler file the app acted on.
+ * Each unsent operation, with its guard note, whom the app acted for on another one of its path, whose objects a read there
+ * served, and the operations of its handler file the app acted on.
  */
 function unsentRowsOf(rows: readonly UnsentOperationRow[]): NamedRows {
   const factsOf = (r: UnsentOperationRow): string =>
     [
+      ...(r.guardNotes.length === 0 ? [] : [guardTagOf(guardNoteOf(r.guardNotes))]),
       ...(r.siblingActedPersonas.length === 0
         ? []
         : [`(sibling_acted=${r.siblingActedPersonas.join(',')})`]),

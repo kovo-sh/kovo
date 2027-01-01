@@ -31,6 +31,7 @@
  * notes never carry nonce or marker plaintext.
  */
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
+import { WS_EXCHANGE_METHOD } from '../../../core/http/request-method.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   browserPrincipalOf,
@@ -95,6 +96,7 @@ export type StoredSinkDecline =
   | 'writer_not_low'
   | 'write_carries_foreign_seed_marker'
   | 'write_carries_caller_auth_headers'
+  | 'write_not_http_replayable'
   | 'reject_not_rearmable'
 
 export type StoredSinkPlan =
@@ -237,14 +239,19 @@ function replantPlan(
 const isViewerUnbound = (code: string): boolean =>
   code === 'clean_twin_not_viewer' || code === 'writer_viewer_persona_unattested'
 
-/** The script's own credential would ride every replay: such a write is never replanted. */
+/** A replay is an HTTP send: a WebSocket conversation's frames cannot be re-sent through it. */
+const rodeWebsocket = (write: RecordedProveExchange): boolean => write.method === WS_EXCHANGE_METHOD
+
+/** The script's own credential would ride every replay: such a write is never replanted, nor is a WebSocket one. */
 const guardedReplantPlan = (
   write: RecordedProveExchange,
   personas: readonly StoredSinkPersona[],
-): StoredSinkPlan =>
-  hasCallerAuthHeaders(write)
+): StoredSinkPlan => {
+  if (rodeWebsocket(write)) return declined('write_not_http_replayable')
+  return hasCallerAuthHeaders(write)
     ? declined('write_carries_caller_auth_headers')
     : replantPlan(write, personas)
+}
 
 /** The visitor is a second principal only beside a signed-in writer of declared low privilege. */
 function visitorPlan(
@@ -301,6 +308,7 @@ export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
       return declined('reject_not_rearmable')
     case 'oob':
       if (code === 'trigger_is_actor' || code === 'oob_control_trigger_missing') {
+        if (rodeWebsocket(write)) return declined('write_not_http_replayable')
         if ([write, ...surface.triggers].some(hasCallerAuthHeaders))
           return declined('write_carries_caller_auth_headers')
         return asPrincipalB('retrigger_as')

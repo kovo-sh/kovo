@@ -61,7 +61,7 @@ type RoundExchange = RoundState['exchanges'][number]
 
 /**
  * Planting writes (`findHandlePlantingWrites`, the sweep's own primitive): host-ordered before the probe started,
- * carried the minted handle, decoded as a non-read operation and committed 2xx or PRG. A refused or read hop stored
+ * carried the minted handle, decoded as a non-read operation and committed (`plantingWriteCommitOf`). A refused or read hop stored
  * nothing, so it never names the writer. `ambiguous` = originating writes by several actors (writer unattributable).
  */
 export function plantingWriteOf(
@@ -76,7 +76,7 @@ export function plantingWriteOf(
   const planted = originatingPlantingWrites(state.exchanges, committed, mint)
   const actors = planted.map(w => `${w.exchange.actorPersona}\0${w.exchange.credentialFingerprint}`)
   if (new Set(actors).size > 1) return { kind: 'ambiguous' }
-  // A PRG write binds only a distinct-principal render (a self-render may be a validation flash). The sweep already
+  // A PRG or WebSocket write binds only a distinct-principal render (a self-render may be a validation flash). The sweep already
   // emitted its PRG-bound counter when it bound this write, so the judge does not count it again.
   const write = planted
     .filter(w => bindPlantingWriteViewer(w, probe.persona, () => undefined).kind === 'bound')

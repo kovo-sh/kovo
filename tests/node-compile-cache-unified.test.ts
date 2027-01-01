@@ -1,8 +1,9 @@
 /**
- * ONE `NODE_COMPILE_CACHE` dir for every spawn: dispatch-worker (`ensureNodeCompileCacheEnv`), the remote job shell
- * (`nodeCompileCacheShellLines`), the remote gate (`remoteGateCacheLines`, `REMOTE_COMPILE_CACHE`), worker-gate.sh and
- * run-fast-tests.sh all resolve `$HOME/.cache/kovo/node-compile-cache` (no `kovo-node-compile-cache` /
- * `$XDG_CACHE_HOME` split), and the worker spawn path never walks or prunes the cache.
+ * Which `NODE_COMPILE_CACHE` folder a spawn gets. A checkout `<dir>/wt` that a remote job or merge gate makes on a pool
+ * machine has its own `<dir>/node-compile-cache` (`checkoutCompileCacheShellLines`; the whole generated scripts run in
+ * compile-cache-per-checkout.test.ts). Everything else, dispatch-worker (`ensureNodeCompileCacheEnv`), worker-gate.sh and
+ * run-fast-tests.sh, shares `$HOME/.cache/kovo/node-compile-cache` (no `kovo-node-compile-cache` / `$XDG_CACHE_HOME`
+ * split). The worker spawn path never walks or prunes a cache.
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,29 +22,26 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  checkoutCompileCacheShellLines,
   ensureNodeCompileCacheEnv,
-  nodeCompileCacheShellLines,
 } from '../scripts/lib/node-compile-cache.mts'
-import { remoteGateCacheLines } from '../scripts/lib/pool-remote-run.mts'
 import { buildHermeticTestEnv } from '../scripts/runtime-profile.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
-const { REMOTE_COMPILE_CACHE } = (await import('../scripts/pool-scheduler.mjs' as string)) as {
-  REMOTE_COMPILE_CACHE: string
-}
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SHARED = '.cache/kovo/node-compile-cache'
 
-/** Run POSIX sh `lines` under a clean env with HOME=`home`; print the resolved NODE_COMPILE_CACHE. */
-function shellCacheDir(lines: string, home: string, extra: Record<string, string> = {}): string {
-  const script = `slots=1\n${lines}\nprintf '%s' "\${NODE_COMPILE_CACHE:-}"`
-  return execFileSync('sh', ['-c', script], {
+/** The folder the remote scripts give the checkout `wt`, resolved by POSIX sh under a clean env with HOME=`home`. */
+function checkoutCacheDir(wt: string, home: string, extra: Record<string, string> = {}): string {
+  const lines = checkoutCompileCacheShellLines().join('\n')
+  const script = `set -eu\nWT=$1\n${lines}\nprintf '%s' "\${NODE_COMPILE_CACHE:-}"`
+  return execFileSync('sh', ['-c', script, 'sh', wt], {
     env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, ...extra },
     encoding: 'utf8',
   })
 }
 
-test('every caller resolves $HOME/.cache/kovo/node-compile-cache', t => {
+test('a pool checkout gets the folder beside it, every other caller $HOME/.cache/kovo/node-compile-cache', t => {
   const home = mkdtempSync(join(tmpdir(), 'ncc-home-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const want = join(home, SHARED)
@@ -52,11 +50,13 @@ test('every caller resolves $HOME/.cache/kovo/node-compile-cache', t => {
   assert.deepEqual(res.status, { kind: 'enabled', dir: want })
   assert.equal(res.env.NODE_COMPILE_CACHE, want)
 
-  assert.equal(shellCacheDir(nodeCompileCacheShellLines().join('\n'), home), want)
-  // $XDG_CACHE_HOME no longer splits the remote gate from the worker / fast-test cache.
   const xdg = { XDG_CACHE_HOME: join(home, 'xdg') }
-  assert.equal(shellCacheDir(remoteGateCacheLines().join('\n'), home, xdg), want)
-  assert.equal(shellCacheDir(REMOTE_COMPILE_CACHE, home, xdg), want)
+  for (const dir of ['kovo-gate-slot-0', 'kovo-gate-slot-1', 'kovo-remote-abc123']) {
+    const own = join(home, 'tmp', dir, 'node-compile-cache')
+    assert.equal(checkoutCacheDir(join(home, 'tmp', dir, 'wt'), home), own)
+    assert.equal(checkoutCacheDir(join(home, 'tmp', dir, 'wt'), home, xdg), own)
+  }
+  assert.equal(existsSync(want) && readdirSync(want).length, 0, 'the shared folder stays empty')
 
   // The bash entry points spell the same path ($HOME, not $XDG_CACHE_HOME / kovo-node-compile-cache).
   const gate = readFileSync(join(ROOT, 'scripts/worker-gate.sh'), 'utf8')
@@ -75,7 +75,7 @@ test('the spawn path never walks or prunes the cache', t => {
   const res = ensureNodeCompileCacheEnv({ HOME: home })
   assert.equal(res.status.kind, 'enabled')
   assert.ok(existsSync(join(dir, 'deadbeef')), 'cache entry survived the spawn-path call')
-  const shell = nodeCompileCacheShellLines().join('\n')
+  const shell = checkoutCompileCacheShellLines().join('\n')
   assert.doesNotMatch(shell, /\bdu\b|rm -rf/, 'no size walk / prune in the remote spawn shell')
 })
 
@@ -158,7 +158,6 @@ describe(
           KOVO_FAST_TEST_TIMINGS: '0',
           KOVO_FAST_TEST_COMPILE_CACHE: cache,
           KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB: '1',
-          KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB: '0',
         },
         signal: t.signal,
       })

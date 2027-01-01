@@ -121,7 +121,7 @@ describe('undeclared fields across a checkpoint', () => {
     assert.equal(unnamed.resume('callback').owes(), true)
   })
 
-  it('a sole one stays closed under a schema, whether or not its verdict named it', () => {
+  it('a sole refuted one stays open under a schema too, whether or not its verdict named it', () => {
     for (const probed of [undefined, named('title')]) {
       const schemaless = session()
       schemaless.send({ title: 'v' })
@@ -130,10 +130,10 @@ describe('undeclared fields across a checkpoint', () => {
       const s = session([CREDENTIAL_SLOT.name])
       s.send({ title: 'v' })
       s.refute(probed)
-      assert.equal(s.owes(), false)
+      assert.equal(s.owes(), true, 'its other sinks are untried')
       const resumed = s.resume('title')
-      assert.equal(resumed.owes(), false)
-      assert.equal(resumed.resume('title').owes(), false)
+      assert.equal(resumed.owes(), true)
+      assert.equal(resumed.resume('title').owes(), true)
     }
   })
 
