@@ -18,6 +18,10 @@ import {
   type BrowserClickjackingInput,
 } from '../../src/server/kernel/oracles/browser-clickjacking.ts'
 import {
+  evaluateBrowserCsrf,
+  type BrowserCsrfInput,
+} from '../../src/server/kernel/oracles/browser-csrf.ts'
+import {
   evaluateBrowserCswsh,
   type BrowserCswshInput,
 } from '../../src/server/kernel/oracles/browser-cswsh.ts'
@@ -140,6 +144,10 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
     }
     case 'browser_clickjacking': {
       const v = evaluateBrowserClickjacking(subject.input as BrowserClickjackingInput)
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
+    }
+    case 'browser_csrf': {
+      const v = evaluateBrowserCsrf(subject.input as BrowserCsrfInput)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
     }
     case 'economic_conservation': {
@@ -381,6 +389,7 @@ export function fuzzScopedSeeds(
     | 'cryptoScope'
     | 'evalRound'
     | 'clickjacking'
+    | 'browserCsrf'
     | 'conservation'
     | 'forcedLogout'
     | 'credentialRedemption'
@@ -508,6 +517,14 @@ export function fuzzScopedSeeds(
         ['r305_bk_root_path_bounce', 'r305_dt_clickjacking_twin_pre_state'].includes(
           mutatorCategoryOf(m.name),
         ),
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'browser-csrf',
+      fixtures: corpus.browserCsrf,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_ea_csrf_unanswered_twin',
       ),
       evaluate: evaluateFuzzSubject,
     },
