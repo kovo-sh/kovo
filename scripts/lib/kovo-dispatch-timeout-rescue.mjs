@@ -232,9 +232,15 @@ export function checkpointWorktree(wt, { subject, git, excludes = [] }) {
 /**
  * Bring a folder forward when its branch moved on elsewhere (a merge in another worktree, a fetch). The folder still has
  * the files of the commit it was last on, the newest line of its own HEAD log, so a checkpoint would undo what came
- * since. Local edits stay; git refuses when one of them is in a file that changed on the branch.
+ * since. Local edits stay; git refuses when one of them is in a file that changed on the branch. A merge with open
+ * conflicts belongs to whoever started it: a commit would end it with the conflict markers in the files.
  */
-function followMovedBranch(wt, git) {
+function readyForCheckpoint(wt, git) {
+  const unmerged = git(wt, ['ls-files', '--unmerged']).stdout.trim()
+  if (unmerged) {
+    const detail = `conflicts are open in ${unmerged.split('\t')[1]?.split('\n')[0]}`
+    return { committed: false, error: 'merge-unfinished', detail }
+  }
   const last = git(wt, ['log', '-g', '-1', '--format=%H', 'HEAD']).stdout.trim()
   const head = git(wt, ['rev-parse', 'HEAD']).stdout.trim()
   if (!last || last === head) return null
@@ -274,7 +280,7 @@ export function checkpointDirtyResumes(
         resumeCheckpointSubject(job.stream),
         isDocsAuthor(job.model ?? ''),
       )
-      r = followMovedBranch(wt, git) ?? checkpointWorktree(wt, { subject, git, excludes })
+      r = readyForCheckpoint(wt, git) ?? checkpointWorktree(wt, { subject, git, excludes })
     } finally {
       probe.claim.release()
     }

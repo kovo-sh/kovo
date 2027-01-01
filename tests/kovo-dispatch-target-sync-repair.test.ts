@@ -466,3 +466,16 @@ test('a folder that came forward is committed as usual afterwards', t => {
   assert.equal(fx.checkpoint()?.committed, true)
   assert.equal(fx.ok(fx.folder, 'diff', '--name-status', fx.tip, 'HEAD'), 'M\tchanged')
 })
+
+test('a merge with open conflicts is left to whoever started it', t => {
+  const fx = movedBranch(t)
+  fx.checkpoint()
+  fx.ok(fx.folder, 'checkout', '-q', '-b', 'other', 'main')
+  writeFileSync(join(fx.folder, 'changed'), 'other\n')
+  fx.ok(fx.folder, 'commit', '-q', '-a', '-m', 'other')
+  assert.notEqual(jobGit(fx.folder, ['merge', '-q', JOB_BRANCH]).code, 0)
+  const done = fx.checkpoint()
+  assert.deepEqual(done && [done.committed, done.error], [false, 'merge-unfinished'])
+  assert.match(done?.detail ?? '', /changed$/)
+  assert.ok(fx.ok(fx.folder, 'rev-parse', 'MERGE_HEAD'))
+})
