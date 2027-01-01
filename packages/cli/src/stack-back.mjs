@@ -124,6 +124,7 @@ export async function unfinishedStart(ctx, home, command) {
       return `${what} ${work.how}. \`${command}\` goes on waiting for it.`
     case 'stopped':
       return `${what} its new server is stopped, so nothing changes Kovo's database now. \`${command}\` starts it again.`
+    case 'tries_again':
     case 'not_at_work':
       return `${what} its new server is not healthy. \`${command}\` goes on with it.`
     case 'unknown':
@@ -220,7 +221,8 @@ function installEarlier(ctx, config, flags, pin) {
 
 /**
  * The error of a server that did not become healthy. After an update it says what gets the user back, and only once the server is
- * stopped: what the database is like then, it stays. One that is still changing the database stays on, and no way back is named.
+ * stopped: what the database is like then, it stays. One that is still changing the database, in its first try, stays on, and no way back
+ * is named.
  * @param {object} ctx @param {ReturnType<typeof resolveStackConfig>} config @param {'up' | 'upgrade'} command that waited
  * @param {{ dir?: string, json?: boolean }} flags its own @param {string} failure a clause without its period
  * @param {string} inspect where to look for the cause @returns {Promise<CliError>}

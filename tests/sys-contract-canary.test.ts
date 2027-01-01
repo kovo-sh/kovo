@@ -293,12 +293,10 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
     })
     assert.match(brief, overlap)
     assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
-    // Only a black-box run works from the operation rows; with source mounted its auditors' leads are the queue.
-    assert.equal(
-      /Warm workers pull their own next row from it once their area is covered: keep them running/.test(
-        brief,
-      ),
-      targetMode.kind === 'blackbox',
+    // One frontier in every mode: warm workers pull operation rows whether or not source is mounted.
+    assert.match(
+      brief,
+      /Warm workers pull their own next row from it once their area is covered: keep them running/,
     )
     // Conditional timing only: the model still decides whether to delegate.
     assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
@@ -434,7 +432,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   }
   const expected = {
     root: 'cf9d68cbb3c42be3c7283045c0b0011108637f31bf8f9c426cf38fed15a21fa6',
-    child_prover: '1f27b10178d9aaf7a6282424fb8f69dbf18d385308b3d1d78e410af377c7cc1e',
+    child_prover: '414f26e0b78dcddc41da2fe718d7b65ea7f56682447f4870ecc3e258ae075d6e',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')

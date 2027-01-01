@@ -39,6 +39,9 @@ export const CUSTODY_MANIFEST = z.strictObject({
   loginEntryRoutes: z.array(CUSTODY_TUPLE).default([]),
   sessionEndRoutes: z.array(CUSTODY_TUPLE).default([]),
   redirectTargets: z.array(CUSTODY_TUPLE).optional(),
+  guestEntryRoutes: z
+    .array(CUSTODY_TUPLE.extend({ cookieDomains: z.array(z.string().min(1)) }))
+    .optional(),
   credentialUses: z
     .array(
       CUSTODY_TUPLE.partial({ method: true }).extend({

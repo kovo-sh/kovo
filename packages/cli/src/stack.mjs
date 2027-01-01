@@ -95,7 +95,7 @@ async function readContainerBootstrap(ctx, config) {
  * Poll /health until `ok` or the timeout. Connection errors and non-degraded failures (still starting) are retried;
  * a definite `degraded` body (the server is up but docker-proxy cannot reach the engine) returns at once, and so does a server that
  * `refused` to start (`server-refusal.mjs`): the answer then has its `refusal`. The timeout begins anew once the server is no longer
- * `atWork` on its database, for a call that waits for that ({@link followWork}).
+ * `atWork` on its database, for a call that waits for that ({@link followWork}); a server that failed and tries again is not.
  * @param {() => Promise<string | null>} refused @param {() => Promise<boolean>} atWork
  */
 export async function waitForHealth(ctx, conn, timeoutSec, refused, atWork) {
