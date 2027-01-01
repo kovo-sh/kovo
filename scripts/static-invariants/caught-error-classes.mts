@@ -85,7 +85,6 @@ const LISTED: readonly string[] = [
   'EngineArgvExitError src/server/runtime/lab/engine-argv-exit-error.ts',
   'SeedRecipeDriftError src/server/runtime/lab/ext-mock-http.ts',
   'LabCopyGateAway src/server/runtime/lab/lab-copy-gate-client.ts',
-  'LabVolumeCloneError src/server/runtime/lab/lab-fork-volume-clone.ts',
   'Auth0ManagementRefusal src/server/runtime/lab/lab-idp-auth0-management-answers.ts',
   'LabBootError src/server/runtime/lab/lab-proxy-spec.ts',
   'SeedApplyDriftError src/server/runtime/lab/seed-apply-drift.ts',
