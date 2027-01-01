@@ -35,7 +35,9 @@
  * anything but held test slots (tsc, static checks, coding workers, advisory fuzzers). Test-child CPU is MEASURED (the
  * slot holders' process trees, proc-tree-cpu.mts), never estimated from slot weights: a throttled child burns less than
  * its weight, so an estimate would hide outside load exactly when the node is saturated, and would feed the pool's own
- * size back into its capacity. The same window / EWMA / hysteresis as the per-runner clamp applies.
+ * size back into its capacity. The same window / EWMA / hysteresis as the per-runner clamp applies. A Mac runs nothing but
+ * tests, and its outside load is macOS itself, which the unshared fifth is there for: it offers
+ * `min(floor(0.8 * cores), floor(cores - outside))`.
  *
  * Merge gates (GATE-SLOTS a, SECOND-GATE-SLOTS a, `gateCpuRank`): in both counts above, a merge gate in the `landing` or
  * `speculative` lane does not count the CPU of the slices the kernel already ranks below it (coding workers, advisory
@@ -57,7 +59,7 @@ import { availableParallelism, cpus, homedir, loadavg } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isShardChild } from './flake-ledger-sink.mts'
-import { hostSystem, macCpuTimes } from './host-counters.mts'
+import { type HostSystem, hostSystem, macCpuTimes } from './host-counters.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import type { GateCpuLane } from './gate-priority-lane.mts'
 import { readLivePidLockHolder } from './pid-claim.mts'
@@ -505,10 +507,12 @@ export interface HostSlotCapacityPlan {
 }
 
 /**
- * Pure live capacity: the test share of the cores minus the cores busy OUTSIDE held test slots, at most the ceiling.
+ * Pure live capacity: the test share of the cores (on a Mac all cores) minus the cores busy OUTSIDE held test slots, at
+ * most the ceiling.
  * Never below the heaviest child's weight, so every child always fits a pool that drains.
  */
 export function planHostSlotCapacity(o: {
+  readonly system: HostSystem
   readonly cores: number
   readonly outsideCores: number
 }): HostSlotCapacityPlan {
@@ -516,13 +520,15 @@ export function planHostSlotCapacity(o: {
   if (!Number.isFinite(o.outsideCores) || o.outsideCores < 0)
     throw new RangeError(`outsideCores must be a finite non-negative number, got ${o.outsideCores}`)
   const ceiling = hostTestSlotCount({ nproc: cores })
-  const free = Math.floor(cores * TEST_SLOT_CORE_SHARE - o.outsideCores)
+  const usable = o.system === 'darwin' ? cores : cores * TEST_SLOT_CORE_SHARE
+  const free = Math.floor(usable - o.outsideCores)
   const slots = Math.min(ceiling, Math.max(TEST_SLOT_HEAVY_CORES, free))
   return { slots, ceiling, cores, outsideCores: o.outsideCores }
 }
 
 /** Host readers behind the pool capacity: `cpuTimes().busy` and `load1` exclude the held test slots' own work. */
 export interface OutsideLoadProbe extends LoadProbe {
+  readonly system: HostSystem
   /** Schedulable cores (respects a cgroup CPU quota, so it can be below `statCores`). */
   readonly cores: () => number
 }
@@ -576,6 +582,7 @@ export function outsideLoadProbe(
   let heldOutranked = 0 // the part inside the outranked slices: already out of `busy`, so never discounted twice
   let seen: ReadonlyMap<number, number> = new Map()
   return {
+    system: hostSystem(),
     cores: () => availableParallelism(),
     statCores: () => cpus().length,
     cpuTimes: () => {
@@ -618,7 +625,7 @@ export function createHostSlotCapacity(probe: OutsideLoadProbe): () => HostSlotR
   const read = (): HostSlotReading => {
     const { busy, outranked, source } = meter()
     const at = (outsideCores: number) =>
-      planHostSlotCapacity({ cores: probe.cores(), outsideCores })
+      planHostSlotCapacity({ system: probe.system, cores: probe.cores(), outsideCores })
     const shared = sharedBand(at(busy), source).slots
     const own = ownBand(at(Math.max(0, busy - outranked)), source)
     return {
