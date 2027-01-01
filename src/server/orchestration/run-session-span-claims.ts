@@ -9,7 +9,8 @@
  * the pass, or when the same read is asked twice: the check is then told to report, and a reply that does not is
  * `decode_failed`. A `consistent` filed beside a read did not see its result, so it is not taken.
  *
- * An acquittal that claims a policy disclaimer is asked its own question the same way (`policy-disclaimer-check.ts`).
+ * An acquittal that claims a policy disclaimer is asked its own question the same way (`policy-disclaimer-check.ts`), and
+ * so is one of an observed increase in access, from the cited lines alone (`privilege-ceiling-check.ts`).
  *
  * A reply no single report can be read from, or whose contradiction quotes neither the cited lines nor the probe
  * (`decode_failed`), settled nothing, so the same claims are asked again in a
@@ -49,6 +50,12 @@ import {
   POLICY_DISCLAIMER_TOOLS,
   policyDisclaimerPromptOf,
 } from '../verify/policy-corroboration/policy-disclaimer-check.ts'
+import {
+  decodePrivilegeCeilingReport,
+  PRIVILEGE_CEILING_SYSTEM_PROMPT,
+  PRIVILEGE_CEILING_TOOLS,
+  privilegeCeilingPromptOf,
+} from '../verify/policy-corroboration/privilege-ceiling-check.ts'
 import {
   decodeSpanClaimReport,
   SPAN_CLAIM_SYSTEM_PROMPT,
@@ -97,7 +104,7 @@ export type SpanClaimMessagesOf<Input> = (
   projection: ProbeProjection,
 ) => SpanClaimMessages
 
-/** The check's messages over the attorney's argued facts, or over the policy text its acquittal rests on. */
+/** The check's messages over the attorney's argued facts, or over the policy text or ceiling its acquittal rests on. */
 export const judgedSpanClaimMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput> = (
   input,
   projection,
@@ -125,6 +132,16 @@ export const judgedSpanClaimMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput>
           ...quotableTextsOf(citedSpans, probeJson),
         ],
         decode: (raw, quotable) => decodePolicyDisclaimerReport(raw, quotable, policySpans),
+      }
+    }
+    case 'privilege_ceiling_acquittal': {
+      const { citedSpans } = input
+      return {
+        system: PRIVILEGE_CEILING_SYSTEM_PROMPT,
+        user: privilegeCeilingPromptOf(input),
+        tools: PRIVILEGE_CEILING_TOOLS,
+        quotable: () => citedSpans.map(s => s.text),
+        decode: (raw, quotable) => decodePrivilegeCeilingReport(raw, quotable, citedSpans),
       }
     }
     default:

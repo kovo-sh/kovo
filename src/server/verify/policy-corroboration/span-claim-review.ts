@@ -21,7 +21,7 @@ import type {
   SpanClaimSpan,
 } from './span-claim-check.ts'
 import { SUBMIT_VERDICT_TOOL_NAME } from './submit-verdict.ts'
-import { SOURCE_FACT_KEYS } from './verdict-facts-shared.ts'
+import { SOURCE_FACT_KEYS, type CitationRole } from './verdict-facts-shared.ts'
 
 /** The one answer to a conviction resting on a claim the evidence does not establish: the exact finding, no hint of a label. */
 export const unestablishedCorrectionOf = (detail: string): string => `\
@@ -76,7 +76,7 @@ export const verdictCardOf = (
 })
 
 /** What a check needs of its pass. */
-interface CheckingPass {
+export interface CheckingPass {
   readonly repo: PinnedRepo
   readonly liveness: SourceLiveness
   readonly timeline: ReviewTimeline
@@ -85,7 +85,7 @@ interface CheckingPass {
 }
 
 /** One check, watched by the run timeline. What it throws is the host's fault, never a finding. */
-async function checked(
+export async function checked(
   pass: CheckingPass,
   packet: ReviewPacket,
   cited: readonly CitedLines[],
@@ -106,7 +106,7 @@ async function checked(
   }
 }
 
-interface CheckedClaim {
+export interface CheckedClaim {
   readonly packet: ReviewPacket
   readonly review: SpanClaimReview
   readonly reply: DefenseAttorneyReply
@@ -147,6 +147,34 @@ export function checkSpanClaims(
   }))
 }
 
+interface VerifiedCode {
+  readonly span: CitedSpan
+  readonly role: CitationRole
+}
+
+/** The code an acquittal cites: only what resolved (`checks`: one per citation of the reply, in order). */
+export const verifiedCodeOf = (
+  reply: DefenseAttorneyReply,
+  checks: readonly SpanVerification[],
+): readonly VerifiedCode[] =>
+  checks.flatMap((c, i) =>
+    c.kind === 'verified' ? [{ span: c.span, role: reply.citations[i]!.role }] : [],
+  )
+
+export const citedLinesOf = ({ span: { path, startLine, endLine }, role }: VerifiedCode) => ({
+  ...{ path, startLine, endLine, role },
+})
+
+/** That code as a check is shown it: committed lines, non-executable text masked. */
+export const shownCodeOf = (
+  pass: Pick<CheckingPass, 'liveness' | 'repo'>,
+  code: readonly VerifiedCode[],
+): readonly SpanClaimSpan[] =>
+  code.map(cited => ({
+    ...citedLinesOf(cited),
+    text: maskedSpanText(pass.liveness, pass.repo, cited.span),
+  }))
+
 /** The fresh-context check of the committed policy text one acquittal rests on. */
 export function checkPolicyDisclaimer(
   pass: CheckingPass,
@@ -162,13 +190,9 @@ export function checkPolicyDisclaimer(
     readonly policySpans: readonly VerifiedPolicyDisclaimerSpan[]
   },
 ): Promise<SpanClaimOutcome> {
-  const code = checks.flatMap((c, i) =>
-    c.kind === 'verified' ? [{ span: c.span, role: reply.citations[i]!.role }] : [],
-  )
+  const code = verifiedCodeOf(reply, checks)
   const cited = [
-    ...code.map(({ span: { path, startLine, endLine }, role }) => ({
-      ...{ path, startLine, endLine, role },
-    })),
+    ...code.map(citedLinesOf),
     ...policySpans.map(({ path, startLine, endLine }) => ({
       ...{ path, startLine, endLine, role: POLICY_TEXT_ROLE },
     })),
@@ -177,9 +201,6 @@ export function checkPolicyDisclaimer(
   return checked(pass, packet, cited, () => ({
     kind: 'policy_disclaimer_acquittal',
     ...{ review, violationCase, steelmanDefense, addressedDenials, policySpans },
-    citedSpans: code.map(({ span, role }): SpanClaimSpan => ({
-      ...{ path: span.path, startLine: span.startLine, endLine: span.endLine, role },
-      text: maskedSpanText(pass.liveness, pass.repo, span),
-    })),
+    citedSpans: shownCodeOf(pass, code),
   }))
 }
