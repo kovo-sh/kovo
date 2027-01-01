@@ -9,8 +9,6 @@ description: >-
 
 # Bitter-Lesson Factory
 
-Reusable loop that ranks the largest guess-based heuristic cluster and replaces it with a universal host primitive.
-
 ## Procedure
 
 1. **Rank (`$0`):** run `node scripts/bitter-lesson-factory.mts --rank --json` to select the top heuristic cluster; render the live view with `node scripts/bitter-lesson-factory.mts --render-live <path>`.

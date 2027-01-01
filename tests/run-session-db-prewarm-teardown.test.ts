@@ -4,7 +4,15 @@
  * close aborts the prewarm; `dispose()` resolves only once that child's process is gone.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -45,7 +53,7 @@ fs.writeFileSync(${JSON.stringify(started)}, '')
     KOVO_LAB_STATE_DIR: join(dir, 'lab-state'),
   })
   const storage = new Store(dir)
-  const { runId } = await setupApprovedRun(storage, {
+  const { runId, repoDir } = await setupApprovedRun(storage, {
     environment: 'local-lab',
     seeds: [`http://127.0.0.1:${port}`],
     tier: 2,
@@ -71,10 +79,18 @@ fs.writeFileSync(${JSON.stringify(started)}, '')
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), {
-    kind: 'null',
-    worker: { title: 'prewarm teardown', objective: 'close while the DB prewarm runs' },
-  })
+  const open = () =>
+    openRunSession(graph, storage.run(runId), {
+      kind: 'null',
+      worker: { title: 'prewarm teardown', objective: 'close while the DB prewarm runs' },
+    })
+  const away = join(dir, 'source-away')
+  renameSync(repoDir, away)
+  const workers = storage.workerList(runId).length
+  assert.throws(open, { name: 'RunIntakeRefusedError', code: 'source_missing' })
+  assert.equal(storage.workerList(runId).length, workers, 'a session without source opens nothing')
+  renameSync(away, repoDir)
+  const session = open()
   while (!existsSync(started)) await delay(10, undefined, { signal: t.signal })
   await session.dispose()
   assert.ok(existsSync(exited), 'the aborted prewarm child outlived the session dispose')

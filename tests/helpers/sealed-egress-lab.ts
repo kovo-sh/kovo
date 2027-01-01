@@ -499,6 +499,7 @@ export function dockerShim(t: Teardown, topology: ShimTopology): DockerShim {
     engine: { host: hostname(), rootDir },
     topology,
     fault: { kind: 'none' },
+    held: new Set(),
   }
   const calls: (readonly string[])[] = []
   const reply = async (req: IncomingMessage, res: ServerResponse) => {

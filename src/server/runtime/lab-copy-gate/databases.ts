@@ -485,9 +485,9 @@ const isSqliteCheck = (said: string): said is SqliteCheck =>
   said === 'whole' || said === 'damaged' || said === 'not_checked'
 
 /**
- * Prints the {@link SqliteCheck} of the file named by its argument. SQLite's codes: 11 and 26 say that the file itself is
- * broken or none of SQLite's, 1 that a statement cannot be run. Any other is a fault of the reader and ends it. Where the check
- * of the whole file cannot be run, each table is checked for itself.
+ * Prints the {@link SqliteCheck} of the file named by `KOVO_SQLITE_FILE`, or by its argument (which Bun's `-e` drops).
+ * SQLite's codes: 11 and 26 say that the file itself is broken or none of SQLite's, 1 that a statement cannot be run. Any
+ * other is a fault of the reader and ends it. Where the check of the whole file cannot be run, each table is checked for itself.
  */
 const CHECK = `
 const { DatabaseSync } = require('node:sqlite')
@@ -518,7 +518,8 @@ const checked = file => {
   const each = tables.map(({ name }) => check(db, '("' + name.replaceAll('"', '""') + '")'))
   return each.includes('damaged') ? 'damaged' : 'not_checked'
 }
-console.log(checked(process.argv[1]))`
+const { env, argv } = process
+console.log(checked(env.KOVO_SQLITE_FILE || argv[1]))`
 
 /** What SQLite says of the database at `file` in a reader container. */
 export async function sqliteCheckOf(
@@ -528,7 +529,8 @@ export async function sqliteCheckOf(
   signal: AbortSignal,
 ): Promise<SqliteCheck> {
   const cmd = ['node', '--experimental-sqlite', '-e', CHECK, '--', file]
-  const { exitCode, stdout } = await engine.exec(reader, { cmd, env: ['NODE_OPTIONS='] }, signal)
+  const env = ['NODE_OPTIONS=', `KOVO_SQLITE_FILE=${file}`]
+  const { exitCode, stdout } = await engine.exec(reader, { cmd, env }, signal)
   if (exitCode !== 0) throw new ClientEnded(exitCode)
   const said = stdout.trim()
   if (isSqliteCheck(said)) return said

@@ -135,6 +135,7 @@ describe('(1) untrimmed, token-wide caret code frame', () => {
 
 const KINDS: Readonly<Record<ProveDispositionKind, true>> = {
   confirmed: true,
+  policy_sealed: true,
   not_applicable: true,
   no_round: true,
   host_unarmed: true,

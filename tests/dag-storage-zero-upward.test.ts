@@ -24,6 +24,7 @@ import { untestedCoverage, untestedReason } from '../src/server/storage/store-se
 import { Store } from '../src/server/store.ts'
 
 const ORIGIN = 'https://app.example.test'
+const LAB_ORIGIN = 'https://app.localhost'
 
 describe('former upward owners re-export the one authoritative binding', () => {
   test('verify-layer check modules forward the storage check rules', () => {
@@ -165,7 +166,7 @@ describe('moved primitives keep their behavior', () => {
     const project = store.createProject({
       requestId: randomUUID(),
       name: 'claim port',
-      seeds: [ORIGIN],
+      seeds: [LAB_ORIGIN],
       environment: 'local-lab',
     })
     const { id: runId } = store.createRun(
@@ -176,7 +177,7 @@ describe('moved primitives keep their behavior', () => {
     )
     const run = store.run(runId)
     const asset = run.candidates[0]!
-    const stepInput = { hypothesis: 'h', targetAssetIds: [asset.id], sourceOrigins: [ORIGIN] }
+    const stepInput = { hypothesis: 'h', targetAssetIds: [asset.id], sourceOrigins: [LAB_ORIGIN] }
     const parent = store.addChainStep(run, { ...stepInput, title: 'parent' })
     const child = store.addChainStep(run, {
       ...stepInput,

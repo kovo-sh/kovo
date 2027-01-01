@@ -100,7 +100,10 @@ const foreign = path => {
 console.log(JSON.stringify(foreign(Buffer.from(process.argv[1]))))
 `
 
-/** Prints a SHA-256 over every entry under `argv[1]` in byte order: name, type, mode, link target and contents. */
+/**
+ * Prints a SHA-256 over every entry under `argv[1]` in byte order: name, type, mode, link target and contents. A directory
+ * with nothing in it has `empty` after its hash.
+ */
 const CONTENT_DIGEST_JS = `
 const fs = require('node:fs')
 const hash = require('node:crypto').createHash('sha256')
@@ -123,7 +126,8 @@ const add = (path, name) => {
   }
 }
 add(Buffer.from(process.argv[1]), Buffer.alloc(0))
-console.log(hash.digest('hex'))
+const empty = fs.statSync(process.argv[1]).isDirectory() && fs.readdirSync(process.argv[1]).length === 0
+console.log(hash.digest('hex') + (empty ? ' empty' : ''))
 `
 
 export interface VolumeReadIo {
@@ -200,15 +204,21 @@ export async function foreignOwnerOf(
   }
 }
 
-/** The SHA-256 of everything in an `S_0` volume's copy, at its root or where a mount's clone keeps it. */
+/** Whether a copy holds anything at all: a directory without an entry does not, a file does. */
+export type VolumeContents = 'empty' | 'holds_entries'
+
+/** What is in an `S_0` volume's copy, at its root or where a mount's clone keeps it: the SHA-256 of it all, and if it is any. */
 export async function contentDigestOf(
   io: VolumeReadIo,
   input: VolumeReadInput,
   volume: { readonly name: string; readonly user: string; readonly layout: LabDataCloneLayout },
-): Promise<Sha256Hex> {
+): Promise<{ readonly digest: Sha256Hex; readonly contents: VolumeContents }> {
   const at = volume.layout === 'clone_subpath' ? `,volume-subpath=${LAB_MOUNT_CLONE_SUBPATH}` : ''
   const source = `type=volume,source=${volume.name}${at}`
   const read = { source, user: volume.user, script: CONTENT_DIGEST_JS }
   // Anything but a digest would seal an `S_0` nobody read.
-  return sha256HexDigest.parse(await readVolumeWith(io, input, read, []))
+  const said = await readVolumeWith(io, input, read, [])
+  const contents = said.endsWith(' empty') ? 'empty' : 'holds_entries'
+  const hash = contents === 'empty' ? said.slice(0, -' empty'.length) : said
+  return { digest: sha256HexDigest.parse(hash), contents }
 }

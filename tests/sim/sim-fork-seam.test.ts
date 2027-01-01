@@ -93,6 +93,7 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
     KOVO_OFFLINE: undefined,
     KOVO_NETWORK_FIXTURE: undefined,
     DOCKER_HOST: 'unix:///run/kovo-test/docker.sock',
+    KOVO_TIER2_ATTORNEY_PROFILE: 'off', // as in sim-scan.ts: one judging would take the whole budget
     PATH: `${bin}:${process.env.PATH ?? ''}`,
   })
   const storage = openPrimedStore(dir)
@@ -107,7 +108,7 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
     const forks = createSimEngine({ runtime, target, behavior })
     // The attached stack's health path is known, so the session asks no engine for it.
     recordOriginBootFacts(target.origin, { healthPath: RECORDS, observedColdBootMs: 0 })
-    const { runId, repoDir } = await setupApprovedRun(storage, {
+    const { runId } = await setupApprovedRun(storage, {
       environment: 'local-lab',
       seeds: [target.origin],
       tier: 3,
@@ -120,7 +121,6 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
         tenantRef: `tenant-${tenant}`,
       })),
     })
-    rmSync(repoDir, { recursive: true }) // the seed orders no source-parsing thread (`approveRun` of sim-scan.ts)
     for (const [method, pathTemplate] of [
       ['GET', RECORDS],
       ['POST', RECORDS],
@@ -209,6 +209,19 @@ type Scan = Awaited<ReturnType<typeof scan>>
 const forkIdsOf = (s: Scan, kind: SimForkEvent['kind']): string[] =>
   s.forkEvents.filter(e => e.kind === kind).map(e => e.forkId)
 
+/** The forks the rounds got, in order: the first checkout is the host's own, which it compared with the live target. */
+function roundForksOf(s: Scan): string[] {
+  const [compared, ...ofRounds] = forkIdsOf(s, 'checked_out')
+  const parity = s.runEvents.filter(e => e.kind === 'lab.fork.state_parity').map(e => e.detail)
+  assert.deepEqual(
+    parity.map(({ forkId, kind }) => ({ forkId, kind })),
+    [{ forkId: compared, kind: 'no_difference' }],
+  )
+  const reads = s.exchanges.filter(e => e.universe === `fork:${compared}`)
+  assert.ok(reads.length > 0 && reads.every(e => e.request === 'GET /'), 'no round ran on it')
+  return ofRounds
+}
+
 const kindsOf = (s: Scan, prefix: string): string[] =>
   s.runEvents.map(e => e.kind).filter(kind => kind.startsWith(prefix))
 
@@ -230,7 +243,7 @@ function assertSettled(s: Scan): void {
 
 /** The explore round and the one proof round each ran wholly on their own fork, and the finding is durable. */
 function assertForked(s: Scan): void {
-  const [explored, ...proved] = forkIdsOf(s, 'checked_out')
+  const [explored, ...proved] = roundForksOf(s)
   assert.ok(explored !== undefined)
   assert.equal(proved.length, 1, 'Round 1 decides on its attested fork')
   const on = (forkId: string) =>
@@ -300,15 +313,18 @@ test('a boot longer than a whole round is credited to the round, to the millisec
     s.counters['coding_prove.fork.checkout_wait_credited_ms'],
     waits.reduce((sum, ms) => sum + ms, 0),
   )
-  // The prewarm's elapsed time is the run clock's: exactly one boot.
+  // The prewarm's elapsed time is the run clock's: until the fork after the compared one, booted beside it, was ready.
   const ready = s.runEvents.find(e => e.kind === 'fork_prewarm.ready')
-  assert.equal(ready?.detail['elapsedMs'], SLOW_BOOT_MS)
+  const [compared, standby] = s.forkEvents.filter(e => e.kind === 'booted').map(e => e.atMs)
+  assert.equal(compared, SLOW_BOOT_MS)
+  assert.equal(ready?.detail['elapsedMs'], standby)
+  assert.ok(standby! < 2 * SLOW_BOOT_MS, 'the two boots overlapped')
 })
 
 test('a fork whose teardown fails is retained, reported, and reaped with the run', async t => {
   const s = await scan(t, { kind: 'dispose_fails' })
   assertSettled(s)
-  const [explored, ...proved] = forkIdsOf(s, 'checked_out')
+  const [explored, ...proved] = roundForksOf(s)
   assert.ok(explored !== undefined)
   // A proof round's fork is torn down after its verdict, so a teardown fault never voids the round.
   assert.equal(proved.length, 1)

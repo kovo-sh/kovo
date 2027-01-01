@@ -272,12 +272,14 @@ export function createVerdictSubmissions(
   const check = (turnToolCalls: number, rawArguments: string): SubmitVerdictCall => {
     if (turnToolCalls !== 1) return notSoleCall(turnToolCalls)
     const { checked, decoded, admitted } = read(rawArguments)
-    // A conviction that only lacks a citation role, or cites a document beside it, is still a conviction (nothing else earns
-    // either reason).
+    // A conviction that only lacks a citation role or its defect class, or cites a document beside it, is still a conviction
+    // (nothing else earns these reasons).
     const convicts =
       (decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED') ||
       (decoded?.kind === 'fact_rejected' &&
-        (decoded.fault === 'missing_role' || decoded.fault === 'misplaced_disclaimer'))
+        (decoded.fault === 'missing_role' ||
+          decoded.fault === 'missing_defect_class' ||
+          decoded.fault === 'misplaced_disclaimer'))
     if (admission.kind === 'admitted' && (admitted !== null || convicts))
       return stickyContradiction(admission.detail)
     if (admitted !== null) admission = { kind: 'admitted', detail: admitted }

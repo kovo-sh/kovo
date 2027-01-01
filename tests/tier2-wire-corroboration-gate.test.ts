@@ -16,7 +16,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { bothRoles, LIVE_EFFECT, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import {
+  QUOTES_RECORD,
+  SERVED_RECORD,
+  bothRoles,
+  LIVE_EFFECT,
+  WIRE_ONLY,
+  NO_SOURCE_FACTS,
+} from './helpers/review-offer.ts'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import {
@@ -227,7 +234,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
       span,
       executableText: span.text,
     })),
-    spanClaim: { kind: 'consistent' as const },
+    spanClaim: QUOTES_RECORD,
   }
   const premise = {
     operation: { kind: 'decoded', effect: 'read' },
@@ -238,6 +245,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
   const base = {
     ...{ operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' },
     preWriteOwner: 'none' as const,
+    probeResponse: SERVED_RECORD,
   }
   const refusals: readonly (readonly [ThinWireSettlement, string])[] = [
     [
