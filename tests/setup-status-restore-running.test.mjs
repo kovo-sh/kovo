@@ -5,12 +5,17 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs, { readFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import { dirname } from 'node:path'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { imageDiskFull } from '../packages/cli/src/full-disk.mjs'
+import { cmdSetupStatus } from '../packages/cli/src/setup-status.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
+import { unhealthyError } from '../packages/cli/src/stack-back.mjs'
+import { resolveStackConfig } from '../packages/cli/src/stack-engine.mjs'
 import { writeState } from '../packages/cli/src/stack-files.mjs'
+import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { keepStartedFiles } from './helpers/started-files.mjs'
 
@@ -268,5 +273,53 @@ test('status names the update whose server refused to start, why, and what goes 
   assert.match(
     (await h.status()).data.message,
     /^Kovo is not running \(for example after a restart\)/,
+  )
+})
+
+test('setup and status tell an update that is still at work on the database from one whose server was stopped', async t => {
+  const h = await finishedSetup(t)
+  Object.assign(h.world, { kovo: false, lab: 'down' })
+  writeState(h.home, { formerServers: { from: 7, byForm: {} } })
+  const server = { isOn: true, log: '{"code":"DATABASE_CHANGE","stage":"change","step":2,"of":3}\n' }
+  const runner = async (_cmd, args) => {
+    const ok = (stdout, stderr = '') => ({ code: 0, stdout, stderr })
+    if (args.includes('{{json .State}}'))
+      return ok(`{"Running":${server.isOn},"Restarting":false,"StartedAt":"2026-12-31T00:00:00Z"}`)
+    if (args.includes('logs')) return ok('', server.log)
+    if (args.includes('stop')) server.isOn = false
+    if (args.at(-1) === 'look') return ok('{"kind":"database","form":8,"copy":null,"refusal":null}')
+    return ok('')
+  }
+  h.setup.startStack = async ctx => {
+    const on = { ...ctx, stackRuntime: h.readyRuntime, runner }
+    throw await unhealthyError(on, resolveStackConfig(on, h.home), { json: true }, 'Too late', 'Look.')
+  }
+  const status = async () => {
+    let stdout = ''
+    const say = { stdout: text => (stdout += text), stderr: () => {} }
+    const homedir = dirname(h.home)
+    const ctx = createContext({ env: {}, homedir, cwd: h.repo, platform: 'linux', runner, ...say })
+    await cmdSetupStatus({ ...ctx, stackRuntime: h.readyRuntime }, { json: true }, h.setup)
+    return JSON.parse(stdout)
+  }
+
+  const waits = (await h.runSetup()).envelope
+  assert.equal(waits.status, 'error')
+  const said = JSON.stringify(waits)
+  assert.match(said, /still at work on Kovo's database, and it is at step 2 of 3 of the change/)
+  assert.match(said, /Run the same command again: it goes on waiting/)
+  assert.doesNotMatch(said, /--back|go back/)
+  assert.match(
+    (await status()).data.message,
+    /^An update of Kovo is not finished: .* at step 2 of 3 of the change\. `kovo setup --json` goes on waiting for it\./,
+  )
+
+  server.log = ''
+  const failed = JSON.stringify((await h.runSetup()).envelope)
+  assert.match(failed, /The update changed Kovo's database/)
+  assert.match(failed, /Kovo stopped the new server/)
+  assert.match(
+    (await status()).data.message,
+    /^An update of Kovo is not finished: its new server is stopped, .*`kovo setup --json` starts it again\./,
   )
 })

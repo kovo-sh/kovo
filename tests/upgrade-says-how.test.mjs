@@ -617,11 +617,10 @@ const UPGRADE = 'upgrade'
 async function started(pc, command) {
   if (command === UPGRADE) {
     const { data, remediation } = await pc.json()
-    const hint = remediation.filter(fix => fix.command === null).map(fix => fix.message)
-    return { said: [data.message, ...hint].join(' '), named: commands({ remediation }) }
+    return { said: data.message, named: commands({ remediation }) }
   }
   const { error } = await pc.upgrade({}, { up: true })
-  return { said: `${error.message} ${error.hint}`, named: commands(error) }
+  return { said: error.message, named: commands(error) }
 }
 const status = pc => pc.upgrade({}, { status: true })
 
@@ -682,7 +681,7 @@ test('a change of the database that takes longer than the wait goes on, and the 
     for (const command of [UPGRADE, UP]) {
       const { said, named } = await started(pc, command)
       assert.match(said, how)
-      assert.match(said, /Nothing has failed.* Run the same command again: it goes on waiting\.$/)
+      assert.match(said, /Nothing has failed.* Run the same command again: it goes on waiting\./)
       assert.doesNotMatch(said, /--back|go back|version before/i)
       assert.deepEqual(named, [])
       assert.equal(pc.docker.on, true)
@@ -695,7 +694,7 @@ test('a change of the database that takes longer than the wait goes on, and the 
   // It gets healthy while the next command waits.
   new Store(pc.docker.data).close()
   const { stdout } = await pc.upgrade({ json: true }, { serverUp: true })
-  assert.equal(JSON.parse(stdout).status, 'ok', stdout)
+  assert.deepEqual([JSON.parse(stdout).status, JSON.parse(stdout).data.kind], ['ok', 'upgraded'])
   assert.deepEqual([pc.docker.starts, pc.saved().formerServers.from, pc.name()], [3, null, 'before'])
 
   // Over, and still not healthy: that is a failed start of a changed database.

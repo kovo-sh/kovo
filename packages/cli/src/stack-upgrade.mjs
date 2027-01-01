@@ -230,8 +230,9 @@ async function upgradeStack(ctx, flags) {
     await dropOlderImages(ctx, home, log)
   }
 
-  // The saved tag alone does not tell: an upgrade that failed half way has saved the new one.
-  const same = previousTag === config.tag && before.kovoImage === config.kovoImage && before.workerImage === config.workerImage &&
+  // The saved tag alone does not tell: an upgrade that failed half way, or took longer than its wait, has saved the new one.
+  const same = (before.formerServers?.from ?? null) === null && previousTag === config.tag &&
+    before.kovoImage === config.kovoImage && before.workerImage === config.workerImage &&
     isDeepStrictEqual(before.server?.running, server.running)
   const summary = {
     ...(same ? { kind: 'unchanged', newer: newerKovo(ctx, flags) } : { kind: 'upgraded' }),

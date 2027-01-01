@@ -222,8 +222,9 @@ function installEarlier(ctx, config, flags, pin) {
 export async function unhealthyError(ctx, config, flags, failure, inspect) {
   const work = await databaseWork(ctx, config)
   if (work.kind === 'at_work') {
-    const text = `The update of Kovo takes longer: its new server is still at work on Kovo's database, and ${work.how}.`
-    return new CliError(`${text} Nothing has failed, and Kovo did not stop it.`, { hint: 'Run the same command again: it goes on waiting.' })
+    const text = `The update of Kovo takes longer: its new server is still at work on Kovo's database, and ${work.how}. ` +
+      'Nothing has failed, and Kovo did not stop it. Run the same command again: it goes on waiting.'
+    return new CliError(text)
   }
   // Before the labs are looked at, so that the answer names none that is as it was.
   await giveLabsBack(labEngine(ctx, config.home, config), config.home)
@@ -241,24 +242,24 @@ export async function unhealthyError(ctx, config, flags, failure, inspect) {
       'which stops it first.'
     return new CliError(`${failure}. ${text}`, { hint: inspect, remediation: [next('Take the update back', back)] })
   }
-  const hint = `Kovo stopped the new server, so that it changes nothing any more; the same command starts it again. ${inspect}`
+  const stopped = `${failure}. Kovo stopped the new server, so nothing changes its database now; the same command starts it again.`
   const look = await onDatabase(ctx, config, 'look')
   if (look.kind !== 'database') {
     const text = `To go back, install the version you had before; if that one cannot open the database, run \`${back}\` first.`
-    return new CliError(`${failure}. ${text}`, { hint })
+    return new CliError(`${stopped} ${text}`, { hint: inspect })
   }
   if (look.refusal !== null) {
     writeState(config.home, { refusal: look.refusal })
-    return new CliError(`${failure}. ${look.refusal}`, { hint })
+    return new CliError(`${stopped} ${look.refusal}`, { hint: inspect })
   }
   if (look.form > from) {
     const text = `The update changed Kovo's database, so the version before cannot open it as it is. To go back, run \`${back}\`.`
-    return new CliError(`${failure}. ${text}`, { hint, remediation: [next('Take the update back', back)] })
+    return new CliError(`${stopped} ${text}`, { hint: inspect, remediation: [next('Take the update back', back)] })
   }
   if (await needsFolders(ctx, config, look.form)) {
     const text = `The update did not change Kovo's database, but ${machineHere(ctx)} has to be made ready for the version before. ` +
       `To go back, run \`${back}\`.`
-    return new CliError(`${failure}. ${text}`, { hint, remediation: [next('Take the update back', back)] })
+    return new CliError(`${stopped} ${text}`, { hint: inspect, remediation: [next('Take the update back', back)] })
   }
   const labs = await labsOfThisOne(ctx, config, look.form)
   if (labs.kind === 'failed' || labs.due) {
@@ -266,14 +267,14 @@ export async function unhealthyError(ctx, config, flags, failure, inspect) {
       ? `Kovo could not check whether the version before can start the labs: ${labs.reason}`
       : 'the version before cannot start the labs that this one stopped'
     const text = `The update did not change Kovo's database, but ${but}. To go back, run \`${back}\`.`
-    return new CliError(`${failure}. ${text}`, { hint, remediation: [next('Take the update back', back)] })
+    return new CliError(`${stopped} ${text}`, { hint: inspect, remediation: [next('Take the update back', back)] })
   }
   const { text, fixes } = installEarlier(ctx, config, flags, serverAt(config, look.form))
   const remediation = fixes.map(fix => next(fix.text, fix.command))
   const so = labs.stay.length === 0 ? 'going back needs no more than the version before' : 'the version before can open it as it is'
   const unchanged = `The update did not change Kovo's database, so ${so}.`
   const held = labs.stay.map(lab => heldText(ctx, lab, back))
-  return new CliError([`${failure}.`, unchanged, text, ...held].join(' '), { hint, remediation })
+  return new CliError([stopped, unchanged, text, ...held].join(' '), { hint: inspect, remediation })
 }
 
 /** @param {object} ctx @param {{ dir?: string }} flags */
@@ -321,7 +322,8 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
     }
     const { text, fixes } = look.kind === 'none' ? { text: '', fixes: [] } : installEarlier(ctx, config, flags, serverAt(config, look.form))
     const earlier = fixes.length === 0 ? '' : ` The version before can open the database as it is. ${text}`
-    const none = `There is no copy of an older database to go back to, so Kovo ${isOpen ? 'only stopped its server' : 'changed nothing'}.${earlier}`
+    const did = isOpen ? 'only stopped its server' : 'changed nothing'
+    const none = `There is no copy of an older database to go back to, so Kovo ${did}.${earlier}`
     throw new CliError([none, ...labs.stay.map(lab => heldText(ctx, lab, again))].join(' '))
   }
   await refuseWhileScanning(ctx, config, flags, stopping)

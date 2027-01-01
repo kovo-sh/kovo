@@ -142,6 +142,7 @@ export async function stopFailedServer(ctx, config) {
  */
 export async function refusedError(ctx, config, refusal) {
   writeState(config.home, { refusal })
-  const now = (await stopFailedServer(ctx, config)).kind === 'stopped' ? 'Kovo stopped the server, so that it does not try again and again. ' : ''
+  const { kind } = await stopFailedServer(ctx, config)
+  const now = kind === 'stopped' ? 'Kovo stopped the server, so that it does not try again and again. ' : ''
   return new CliError(`Kovo's server did not start. ${refusal}`, { hint: `${now}Once this is solved, run the same command again.` })
 }
