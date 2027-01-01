@@ -1,7 +1,7 @@
 /** Run timeline, Turn-0: the planner records every surface-mapping step and behaves the same (no network, <5s). */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import {
@@ -73,7 +73,7 @@ function exchange(origin: string, path: string, status: number): BrokerExchangeR
 async function plannerFor(
   t: TestContext,
   sites: Readonly<Record<string, Answer>>,
-  options: { readonly budgetRequests?: number } = {},
+  options: { readonly budgetRequests?: number; readonly sourceRepo?: string } = {},
 ) {
   const env = withEnv({ KOVO_PHASE0_ORIGIN_CONCURRENCY: '1' })
   t.after(() => env[Symbol.dispose]())
@@ -122,9 +122,8 @@ async function plannerFor(
 const rootOnly = (path: string) => (path === '/' ? 200 : 404)
 
 test('a surface map records its five kinds of step in order, with counts and timed requests', async t => {
-  const map = await plannerFor(t, { [APP]: rootOnly })
+  const map = await plannerFor(t, { [APP]: rootOnly }, { sourceRepo: 'org-a/app-a' })
   const repo = join(map.storage.directory, 'repos', map.projectId, 'org-a', 'app-a')
-  mkdirSync(repo, { recursive: true })
   writeFileSync(join(repo, 'schema.graphql'), 'type Query { items: [String] }\n')
   map.storage.upsertProjectSpecRaw(map.projectId, {
     name: 'api.json',
@@ -143,7 +142,7 @@ test('a surface map records its five kinds of step in order, with counts and tim
   assert.deepEqual(names, [...FIXED_STEPS.slice(0, 2), `probe ${APP}`, ...FIXED_STEPS.slice(2)])
   assert.deepEqual(map.detail(FIXED_STEPS[0]!), {
     kind: 'mounted_repos_read',
-    result: { kind: 'ran', repoCount: 1, fileCount: 1, warnings: [] },
+    result: { kind: 'ran', repoCount: 1, fileCount: 3, warnings: [] },
   })
   const declared = map.detail(FIXED_STEPS[1]!)
   assert.ok(declared?.kind === 'declared_surface_loaded' && declared.result.kind === 'ran')

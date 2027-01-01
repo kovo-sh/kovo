@@ -131,9 +131,9 @@ describe('board leads ride the footer, never a finish hold', () => {
     board.recordWorkerLifecycle('w8', { phase: 'spawned', area: 'src/claimed/sub' })
     board.postLead('w9', 'src/open', 'unprobed write path on items', { kind: 'model_authored' })
     assert.match(root.hostFacts(), / board_leads=2 anchored_dirs=0\/0 /)
-    // `verified` at confirmed=0 with posted leads and an unattempted tier-0 row: an advisory label, accepted.
+    // `verified` at confirmed=0 with posted leads and an unattempted tier-0 row: accepted, reported `inconclusive`.
     const out = await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' }))
-    assert.deepEqual(out, { kind: 'finished', disposition: 'verified', summary: 's' })
+    assert.deepEqual(out, { kind: 'finished', disposition: 'inconclusive', summary: 's' })
     assert.ok(
       !counters.some(c => c.startsWith('root.finish.verified_refused_')),
       counters.join(','),

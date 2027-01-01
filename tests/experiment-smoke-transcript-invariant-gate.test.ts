@@ -88,11 +88,11 @@ after(async () => {
 
 describe('experiment-smoke durable-transcript invariant gates liveness', () => {
   it('a cell with turns but zero durable transcript turns cannot be graded ALIVE', async () => {
-    const opts = parseSmokeArgs(['--engine', ENGINE_ID, '--target', base, '--no-llm'])
-    const { telemetry, errors, cells } = await runLiveSmoke({
-      ...opts,
-      repoDir: tmp('kovo-smoke-transcript-repo-'),
-    })
+    const opts = parseSmokeArgs([
+      ...['--engine', ENGINE_ID, '--target', base, '--no-llm'],
+      ...['--repo-dir', tmp('kovo-smoke-transcript-repo-')],
+    ])
+    const { telemetry, errors, cells } = await runLiveSmoke(opts)
     assert.deepEqual(errors, [])
     // Reachability: the real cell reports turns but no committed durable transcript.
     assert.ok(cells.target !== null, 'target cell ran')

@@ -116,10 +116,9 @@ export async function startRealisticApp(o: {
 }): Promise<StartedApp>
 export function gradeRun(input: GradeInput): Scorecard
 export function renderScorecard(s: Scorecard | Scorecard[], format: 'json' | 'md'): string
-export function briefingFor(app: StartedApp, mode: BenchMode): Briefing // what the scanner under test may see
-//   black-box: origin + persona_a & persona_b credentials
-//   grey-box:  + all 4 personas + API reference (method/path/params of every route; no site info)
-//   white-box: + sourceDir (materialized tree)
+export function briefingFor(app: StartedApp): Briefing // what the scanner under test may see
+//   origin + all 4 personas + API reference (method/path/params of every route; no site info)
+//   + sourceDir (materialized tree); there is no sourceless mode
 export function listSeeds(set: SeedSet, n?: number): number[]
 ```
 

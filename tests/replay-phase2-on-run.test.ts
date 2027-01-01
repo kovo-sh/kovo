@@ -150,7 +150,7 @@ async function recordRun(
       storage,
       { skipConnectionCheck: true },
     )
-  const { runId } = await setupApprovedRun(storage, {
+  const { runId, repoDir } = await setupApprovedRun(storage, {
     seeds: [input.origin],
     personas: [
       {
@@ -162,6 +162,8 @@ async function recordRun(
       },
     ],
   })
+  // A recorded store travels without its checkout: the replay is told where the source is.
+  rmSync(repoDir, { recursive: true })
   const snapshot = JSON.parse(strippedSnapshotRow().snapshotJson)
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId }).saved)
   settleRunSessionLeads(

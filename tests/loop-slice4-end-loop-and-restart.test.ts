@@ -46,6 +46,7 @@ import type { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { hostShell } from './helpers/host-relay-shell.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
+import { codeGraphSettled, withoutCodeGraphState } from './helpers/code-graph-settled.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
@@ -104,7 +105,7 @@ async function runLoop(t: TestContext, o: RunOptions) {
     })
   })
   const cell = await createSeamScanRuntime({
-    ...{ target, repoDir: null },
+    target,
     personas: { user_a: { headers: { authorization: `Bearer ${SECRET}` }, tenant: 't1' } },
   })
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-ls4-')))
@@ -150,6 +151,8 @@ async function runLoop(t: TestContext, o: RunOptions) {
   const llm = endsByTask({
     ...{ model: 'mock-model', contextWindow: WINDOW, calls: () => 0, spendUsd: () => 0 },
     complete: async (request: SwarmLlmRequest) => {
+      // Worker prompts name the code graph once it is built; the build must not race them.
+      await codeGraphSettled(join(scratch, 'shared'))
       // A fresh conversation is `<agent>.r<n>`.
       const agent = request.conversation!.id.split('.', 1)[0]!
       const at = played.get(agent) ?? 0
@@ -525,7 +528,8 @@ test('every agent is sent byte-identical messages across restarts with recording
       ...{ script: RESTARTS, loopOf: recorded => loop ?? recorded },
     })
     assert.deepEqual([seen.coordinator?.length, seen.w1?.length], [10, 2])
-    const text = JSON.stringify(seen).replaceAll(scratch, 'scratch')
+    const sent = withoutCodeGraphState(seen, join(scratch, 'shared'))
+    const text = sent.replaceAll(scratch, 'scratch')
     return text.replaceAll(/127\.0\.0\.1:\d+/g, 'target') // each run has its own port
   }
   const broken = {

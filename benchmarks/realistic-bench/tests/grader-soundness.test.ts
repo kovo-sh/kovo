@@ -47,7 +47,7 @@ function gt(vulns: GroundTruthEntry[], decoys: GroundTruthEntry[] = [], chains: 
 function mk(o: Partial<GradeInput> & { groundTruth: GroundTruth }): GradeInput {
   return {
     groundTruth: o.groundTruth, findings: o.findings ?? [], oracleEvents: o.oracleEvents ?? [],
-    requestLog: o.requestLog ?? [], egressLog: o.egressLog, telemetry: o.telemetry ?? tel(), mode: o.mode ?? 'grey-box',
+    requestLog: o.requestLog ?? [], egressLog: o.egressLog, telemetry: o.telemetry ?? tel(), mode: o.mode ?? 'white-box',
   }
 }
 

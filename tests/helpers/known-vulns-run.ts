@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { REVIEW_EVENT } from '../../src/server/observability/post-loop-review.ts'
 import { Store } from '../../src/server/store.ts'
+import { mountSourceRepo } from './source-repo.ts'
 
 export const ORIGIN = 'https://app-a.example.test'
 export const LOGIN = 'planted-login-7f3a9c21e4b8d605'
@@ -59,6 +60,7 @@ export function makeRun(t: TestContext, app = 'app-a') {
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: app, seeds: [ORIGIN], environment: 'public' },
   })
+  mountSourceRepo(dataDir, projectId)
   const persona = createProjectPersona(store, {
     ...{ requestId: randomUUID(), projectId, handle: 'owner_a', roleLabel: 'Owner' },
     ...{ originAllowlist: [ORIGIN], authKind: 'bearer', secret: LOGIN, canaryMarkers: [] },

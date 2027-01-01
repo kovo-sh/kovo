@@ -203,6 +203,7 @@ export interface SmokeOptions {
   windowMs: number
   budgetUsd: number
   dataDir: string | null
+  /** Source checkout of the target; every `--target` run needs it (`null` only without a target). */
   repoDir: string | null
   surfaceMode: SurfaceMode
   surfaceDir: string | null
@@ -281,6 +282,8 @@ export function parseSmokeArgs(argv: readonly string[]): SmokeOptions {
       throw new SmokeUsageError(`${flag} must be an http(s) URL`)
   }
   if (opts.twin !== null && opts.target === null) throw new SmokeUsageError('--twin needs --target')
+  if (opts.target !== null && opts.repoDir === null)
+    throw new SmokeUsageError('--target needs --repo-dir <source checkout>')
   if (opts.twinPersonasJson !== null && opts.twin === null)
     throw new SmokeUsageError('--twin-personas needs --twin')
   if (!opts.dryRun && opts.telemetryJson === null && opts.target === null) {
@@ -319,7 +322,6 @@ export function buildSmokePlan(opts: SmokeOptions): Record<string, unknown> {
     repoDir: opts.repoDir,
     surface: {
       mode: opts.surfaceMode,
-      blackbox: opts.repoDir === null,
       dir: opts.surfaceDir,
       projectsOn: opts.surfaceDir !== null ? 'dry-run+live' : mode === 'live' ? 'live' : 'none',
     },

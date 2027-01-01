@@ -9,7 +9,6 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import type { Finding } from '../../src/domain.ts'
-import { projectReposDir } from '../../src/server/remediation/github-repo-sync-api.ts'
 import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import { findings, reports } from '../../src/server/storage/schema.ts'
 import type { Store } from '../../src/server/store.ts'
@@ -93,12 +92,10 @@ export async function seedPricedModel(storage: Store, endpoint: string): Promise
 /** A stopped run with a budget of $5, `leftUsd` of it not spent. */
 export async function seedPatchRun(storage: Store, leftUsd: number) {
   const budgetUsd = 5
-  const { runId } = await setupApprovedRun(storage, {
-    ...{ budgetUsd, environment: 'public', seeds: [ORIGIN] },
+  const { runId, repoDir } = await setupApprovedRun(storage, {
+    ...{ budgetUsd, environment: 'public', seeds: [ORIGIN], sourceRepo: REPO },
   })
   const run = storage.run(runId)
-  const repoDir = join(projectReposDir(storage.directory, run.projectId), REPO)
-  mkdirSync(repoDir, { recursive: true })
   writeFileSync(join(repoDir, 'app.js'), APP_SOURCE)
 
   const findingId = randomUUID()

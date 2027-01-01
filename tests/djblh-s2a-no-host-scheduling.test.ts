@@ -38,7 +38,7 @@ import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'black_box')
+const PROVER_LINE = workerDutyLine('prover', 'mounted')
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []

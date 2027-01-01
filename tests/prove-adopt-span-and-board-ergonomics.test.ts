@@ -42,7 +42,7 @@ describe('kovo-board: standalone - reads piped stdin', () => {
       runKovoBoardCommand(
         b,
         'w1',
-        ['fact', '-'],
+        ['fact', '--basis', 'source_only', '-'],
         'piped fact\n',
         new SourceRouteSink(),
         boardLeadHost(),
@@ -61,15 +61,21 @@ describe('kovo-board: standalone - reads piped stdin', () => {
       0,
     )
     assert.equal(
-      runKovoBoardCommand(b, 'w1', ['fact', '-'], undefined, new SourceRouteSink(), boardLeadHost())
-        .exitCode,
+      runKovoBoardCommand(
+        b,
+        'w1',
+        ['fact', '--basis', 'source_only', '-'],
+        undefined,
+        new SourceRouteSink(),
+        boardLeadHost(),
+      ).exitCode,
       2,
     )
     assert.equal(
       runKovoBoardCommand(
         b,
         'w1',
-        ['fact', 'a', '-'],
+        ['fact', '--basis', 'source_only', 'a', '-'],
         'ignored',
         new SourceRouteSink(),
         boardLeadHost(),
@@ -77,9 +83,9 @@ describe('kovo-board: standalone - reads piped stdin', () => {
       0,
     )
     assert.deepEqual(b.readDeltaSince(0).events.map(renderSwarmBoardEvent), [
-      '#1 fact (w1) piped fact',
+      '#1 fact (w1) [untested source hypothesis] piped fact',
       '#2 lead (w1) -> orders [GET /orders]: piped lead',
-      '#3 fact (w1) a -',
+      '#3 fact (w1) [untested source hypothesis] a -',
     ])
   })
 })

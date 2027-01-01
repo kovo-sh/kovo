@@ -201,7 +201,7 @@ describe("the Root's board delta", () => {
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src' })
     board.claimAttempt('w1', 'src', { group: 'g', k: 2 })
     board.postNote('w1', 'a note')
-    board.postFact('w1', 'a fact', UNANCHORED_LEAD)
+    board.postFact('w1', 'a fact', UNANCHORED_LEAD, { kind: 'source_only' }, () => null)
     board.postSystemAlert('host', '[auth_degraded] ada')
     board.postMessage('w1', 'root', 'for the Root')
     board.postLead('w1', 'src', 'an area lead', by)

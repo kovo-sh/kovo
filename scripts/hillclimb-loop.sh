@@ -37,11 +37,11 @@ if ! docker ps >/dev/null 2>&1; then
   echo 1 >"$OUT/agentic.rc"
 elif [[ "$MODE" == "--full" ]]; then
   run agentic env KOVO_ALLOW_LOCAL_LAB=1 node "$ROOT/scripts/benchmark-agentic-matrix.ts" \
-    --apps acme-saas,shopflow,opsportal --seeds 1 --modes grey-box --budget-usd 2 \
+    --apps acme-saas,shopflow,opsportal --seeds 1 --modes white-box --budget-usd 2 \
     --max-duration-ms 600000 --concurrency 3 --data-dir "$DATA_DIR" --verifier docker --out-dir "$OUT/ag"
 else
   run agentic env KOVO_ALLOW_LOCAL_LAB=1 node "$ROOT/scripts/benchmark-agentic-matrix.ts" \
-    --apps acme-saas,shopflow,opsportal --seeds 1 --modes grey-box --smoke \
+    --apps acme-saas,shopflow,opsportal --seeds 1 --modes white-box --smoke \
     --concurrency 3 --data-dir "$DATA_DIR" --verifier docker --out-dir "$OUT/ag"
 fi
 

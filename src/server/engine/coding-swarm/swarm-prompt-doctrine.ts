@@ -306,13 +306,13 @@ const ROOT_OPEN_LEADS_LINE =
 
 /**
  * C54 M5 board visibility (both sub-worker heads): a `fact` is appended to every sibling worker's scoped board view
- * (live siblings and later spawns alike), scoped to its `(route, oracle)` when it rules one pair out; a `note` reaches
- * the Root only. The fact flags themselves live once, in the bash schema (`KOVO_BOARD_USAGE`).
+ * (live siblings and later spawns alike), scoped to its `(route, oracle)` when it rules one pair out,
+ * and labelled by its basis. The fact flags themselves live once, in the bash schema (`KOVO_BOARD_USAGE`).
  */
 const BOARD_VISIBILITY_LINE =
-  'Share a reusable discovery with kovo-board fact: it is appended to every sibling worker (live and later ' +
-  'spawns); scope a rule-out to the route and oracle you tested, never the whole route. kovo-board note reaches ' +
-  'the Root only.'
+  'Share discoveries with kovo-board fact: every sibling sees it; scope a rule-out to the route and oracle ' +
+  'you tested, never the whole route. --basis wire cites exchanges; source_only is an untested hypothesis ' +
+  'that closes no work.'
 
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
 export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {

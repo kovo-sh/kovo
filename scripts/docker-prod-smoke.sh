@@ -1001,6 +1001,9 @@ http.createServer((req, res) => {
     const { proveSpineActivations } = await import(`${appRoot}/scripts/lib/prove-spine-activation.mts`)
     process.env.KOVO_ALLOW_LOCAL_LAB = "1"
     const dataDir = fs.mkdtempSync(path.join(scratchBase, "kovo-prove-smoke-"))
+    const repoDir = path.join(dataDir, "prove-smoke-source")
+    fs.mkdirSync(repoDir)
+    fs.writeFileSync(path.join(repoDir, "index.js"), "export const page = () => `<h1>Smoke Home</h1>`\n")
     const storage = new Store(dataDir)
     const canaryBroker = new CanaryBroker({ storage })
     let cell = null
@@ -1012,7 +1015,7 @@ http.createServer((req, res) => {
         maxTokens: 4096, thinkingLevel: "medium", roleAffinity: "tactical", inputCostPerMtok: 0, cachedInputCostPerMtok: 0,
         outputCostPerMtok: 0 }, storage, { skipConnectionCheck: true })
       cell = await createInProcessExecutionSeam({
-        storage, repo: { kind: "blackbox" }, target: origin, environment: "local-lab", capabilityTier: 2,
+        storage, repo: { kind: "whitebox", repoDir }, target: origin, environment: "local-lab", capabilityTier: 2,
         services: { broker: new RequestBroker({ storage, canaryBroker }), personaAuth: new PersonaAuthManager(), canaryBroker },
         goal: "kovo prod smoke benign canary", personas: [], budgetUsd: 1, maxRpsPerOrigin: maxRpsPerOriginCeiling,
         maxDurationMs: 60000, signal: AbortSignal.timeout(90000),

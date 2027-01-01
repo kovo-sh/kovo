@@ -2,7 +2,7 @@
 /**
  * recall-canary: first-class ~3-minute live OSS recall canary (fail-closed gate) over the warm-farm cluster.
  *
- *   node scripts/recall-canary.mjs [flags]   (see USAGE; `--no-repo` = black-box race, no /repos mount)
+ *   node scripts/recall-canary.mjs [flags]   (see USAGE)
  *   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>   (worker side)
  *
  * Engines: `--engines <csv>` (default `coordinator`; one engine = vuln + twin = 2 cells). Short aliases resolve to
@@ -105,7 +105,7 @@ export { ENGINE_ALIASES, resolveEngineAlias }
 export const TABLE_REJECT_COLUMNS = 3
 export const USAGE_EXIT_CODE = 2
 export const USAGE = `Usage: node scripts/recall-canary.mjs --target <app> [--host <ssh-host|local>]
-    [--engines <csv>] [--timeout-sec <s>] [--budget-usd <usd>] [--no-clean-twin] [--no-repo]
+    [--engines <csv>] [--timeout-sec <s>] [--budget-usd <usd>] [--no-clean-twin]
     [--record-cassettes [<dir>]|--no-record-cassettes|--playback-cassettes <dir>] [--foundry-dir <dir>]
     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>]
     [--run-id <new-id>] [--dry-run] [--no-sync-remote]
@@ -217,7 +217,6 @@ export function parseCanaryArgs(argv, env = process.env) {
         '--no-record-cassettes': ['recordCassettes', false],
         '--dry-run': ['dryRun', true],
         '--no-sync-remote': ['noSyncRemote', true],
-        '--no-repo': ['noRepo', true],
       },
       optionals: { '--record-cassettes': ['recordCassettes', true, 'recordCassettesDir'] },
     },
@@ -326,7 +325,6 @@ export function buildCanaryPlan(opts, env = process.env) {
     runId,
     '--out',
     paths.racePath,
-    ...(opts.noRepo ? ['--no-repo'] : []), // before the cassette pair: raceHelp may slice it off
     ...(cassetteFlag ? [cassetteFlag, paths.cassetteDir] : []),
   ]
   // Exit 1 with a written scorecard = scored without a WINNER: not an anomaly for the babysitter.
@@ -348,7 +346,6 @@ export function buildCanaryPlan(opts, env = process.env) {
     budgetUsd: opts.budgetUsd,
     timeoutSec: opts.timeoutSec,
     recordCassettes: opts.recordCassettes,
-    noRepo: Boolean(opts.noRepo),
     cassetteFlag,
     foundryDir,
     targetLabels: opts.targetLabels ?? null,
@@ -642,7 +639,6 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
     engines: plan.engines,
     budgetUsd: plan.budgetUsd,
     timeoutSec: plan.timeoutSec,
-    noRepo: Boolean(plan.noRepo),
     targetManifest: plan.targetManifest ?? null,
     cassetteDir: plan.cassetteDir,
     racePath: plan.racePath,

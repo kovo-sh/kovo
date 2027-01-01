@@ -3,8 +3,8 @@
  *
  *   (a) `finish_scan` is never applied while a sub-worker runs or its settled report is uncollected; once both are
  *       `0` the next valid call is accepted at once (no reflection, no delta on new board leads / worker reports);
- *   (b) `disposition=verified` with `confirmed=0` and unresolved transport-error proves is accepted as the model's
- *       advisory label (`root.finish.verified_refused_*` never counted); the raw transport fact stays on the footer;
+ *   (b) `disposition=verified` with `confirmed=0` and unresolved transport-error proves is accepted and
+ *       reported `inconclusive` (`root.finish.verified_refused_*` never counted); the raw transport fact stays on the footer;
  *       `ProveTransportErrorLedger` resolves a key on any later non-transport verdict;
  *   (c) a clean finish is accepted on call #1 at turn 0 with no spend: no turn or budget minimum.
  */
@@ -138,17 +138,18 @@ describe('(a) the one structural hold: sub-worker results in flight', () => {
   })
 })
 
-describe('(b) the disposition is advisory: no verified-label refusal', () => {
+describe('(b) a verified claim is never refused, and reported only on a host confirmation', () => {
   it('accepts verified with confirmed=0 and unresolved transport errors on call #1', async () => {
     const h = harness({ transportErrors: 2 })
     assert.match(h.root.hostFacts(), / transport_error_unresolved=2 /)
-    assert.deepEqual(await h.finish('verified'), finished('verified'))
-    assert.equal(h.root.disposition, 'verified')
+    assert.deepEqual(await h.finish('verified'), finished('inconclusive'))
+    assert.equal(h.root.disposition, 'inconclusive')
     assert.ok(
       !h.counters.some(c => c.startsWith('root.finish.verified_refused_')),
       h.counters.join(','),
     )
-    assert.ok(h.counters.includes('root.finish.verified'))
+    assert.ok(h.counters.includes('root.finish.inconclusive'))
+    assert.ok(!h.counters.includes('root.finish.verified'))
   })
 
   it('ProveTransportErrorLedger tracks the latest verdict per oracle + operation key', () => {
@@ -173,7 +174,7 @@ describe('(b) the disposition is advisory: no verified-label refusal', () => {
 describe('(c) clean finish has zero turn / budget minimums', () => {
   it('accepts the first finish_scan at turn 0 with no spend, no children', async () => {
     const h = harness()
-    assert.deepEqual(await h.finish('verified'), finished('verified'))
+    assert.deepEqual(await h.finish('verified'), finished('inconclusive'))
     assert.ok(!h.counters.includes('root.finish.refused_children_in_flight'))
   })
 })

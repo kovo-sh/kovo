@@ -160,6 +160,7 @@ export function appendSharedFact(
     workerId: fact.workerId,
     route: anchoredRouteOf(fact),
     oracle: fact.oracle,
+    basis: fact.basis,
     text: redact(fact.text, secrets),
   })
   appendLineShared(join(plane.hostDir, SHARED_FACTS_FILE), line)

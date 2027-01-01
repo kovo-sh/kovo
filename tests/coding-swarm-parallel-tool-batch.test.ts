@@ -160,7 +160,7 @@ describe('codingSwarmCallScheduling', () => {
       [bash('2', "kovo-run <<'EOF' | rg 200\nreturn 1\nEOF"), 'ordered'],
       [bash('2b', 'kovo-board list | rg lead'), 'ordered'],
       [bash('3', 'kovo-run', "await kovo.user('alice').fetch('/x')"), 'concurrent'],
-      [bash('4', 'kovo-board fact the list route is paginated'), 'concurrent'],
+      [bash('4', 'kovo-board fact --basis source_only the list route is paginated'), 'concurrent'],
       [bash('5', "rg -n 'tenant' src && sed -n '1,40p' src/a.ts"), 'concurrent'],
       [malformed, 'concurrent'],
     ]

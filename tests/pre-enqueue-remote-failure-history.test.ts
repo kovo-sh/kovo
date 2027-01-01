@@ -222,6 +222,20 @@ describe('recorded gate failures sent to a pool node', () => {
     }
   })
 
+  test('an open gate failure of the branch itself: the plan names the tests over its budget too', () => {
+    const failure = { status: 'GATE_FAILED', sha: tip, failedMainSha: main, failedTests: [OWN] }
+    const planFor = (branch: string) => {
+      const train = state({ [QUEUE]: { entries: [{ branch, state: 'failed', failure }] } })
+      return runPlan(gateFailureArgs(resolveFor(train)))
+    }
+    const own = planFor('agents/mine')
+    assert.deepEqual(own.extra?.toSorted(), [OVERLAP, RECENT, ONCE, NODE_ONLY].toSorted())
+    // The same failure of another branch promotes its test, and nothing more.
+    const other = planFor('agents/earlier')
+    assert.equal(other.extra, undefined)
+    assert.deepEqual(own.tests, other.tests)
+  })
+
   test('unsharded tree: the node runs the sent names', () => {
     const args = gateFailureArgs(resolveFor(trainState()))
     const r = node(join(ROOT, TREE_REL), ['tree', ...range(), ...args])
@@ -247,6 +261,7 @@ describe('recorded gate failures sent to a pool node', () => {
       [body({ recentOnce: 'tests/a.test.ts' })],
       [body({ recentOnce: ['tests/../../x.test.ts'] })],
       [body({ unreadable: -1 })],
+      [body({ ownGateFailed: 'yes' })],
       [body({ recent: ['tests/../../x.test.ts'] })],
       [body({ overlap: ["tests/a'; id;.test.ts"] })],
     ]

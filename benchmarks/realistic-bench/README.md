@@ -44,8 +44,8 @@ traversal, simulated command injection).
 ```sh
 export KOVO_ALLOW_LOCAL_LAB=1
 
-# Boot a lab instance (prints a per-mode briefing; writes ground truth + oracle/request logs to --out-dir on Ctrl-C)
-node benchmarks/realistic-bench/run.ts serve --app acme-saas --seed 3 --mode grey-box
+# Boot a lab instance (prints the briefing; writes ground truth + oracle/request logs to --out-dir on Ctrl-C)
+node benchmarks/realistic-bench/run.ts serve --app acme-saas --seed 3 --mode white-box
 
 # Run the built-in site self-test matrix (every vulnerable twin fires; every hard decoy stays silent)
 node benchmarks/realistic-bench/run.ts selftest --app all --seeds 1,2,3
@@ -72,7 +72,7 @@ export KOVO_ALLOW_LOCAL_LAB=1
 # Dev seed: reproducible, no salt. --split dev rejects seeds >= 1_000_000.
 node benchmarks/realistic-bench/benchmark-realistic.ts \
   --app acme-saas --seed 1 --split dev \
-  --profile-mode v4-full --mode grey-box --verifier auto \
+  --profile-mode v4-full --mode white-box --verifier auto \
   --out-json benchmarks/realistic-bench/out/dev-acme-1.score.json \
   --out-md   benchmarks/realistic-bench/out/dev-acme-1.score.md \
   --out-findings benchmarks/realistic-bench/out/dev-acme-1.findings.json
@@ -82,7 +82,7 @@ node benchmarks/realistic-bench/benchmark-realistic.ts \
 KOVO_ALLOW_LOCAL_LAB=1 KOVO_RB_HELDOUT_SALT="$KOVO_RB_HELDOUT_SALT" \
   node benchmarks/realistic-bench/benchmark-realistic.ts \
   --app acme-saas --seed 1000001 --split heldout \
-  --profile-mode v4-full --mode grey-box --verifier auto \
+  --profile-mode v4-full --mode white-box --verifier auto \
   --out-json benchmarks/realistic-bench/out/heldout-acme-1000001.score.json \
   --out-md   benchmarks/realistic-bench/out/heldout-acme-1000001.score.md
 
@@ -112,7 +112,7 @@ per-cell isolation is on by default:
 # is copied and credentials/ is symlinked into each cell.
 KOVO_ALLOW_LOCAL_LAB=1 KOVO_DATA_DIR=<kovo-data-dir> \
 newgrp docker -c 'cd <repo> && node scripts/benchmark-realistic.ts \
-  --app all --seeds 1 --mode grey-box --verifier docker \
+  --app all --seeds 1 --mode white-box --verifier docker \
   --concurrency 3 --isolate-data-dir --budget-usd 3 \
   --out-dir /tmp/rb-agentic-matrix'
 ```
@@ -145,14 +145,17 @@ when vulnerable and silent when hardened.
 - Rotate the salt if it is ever exposed. Tests use a clearly fake fixed salt; that value is not
   a usable held-out key.
 
-## Modes
+## What a scanner sees
 
-`briefingFor(app, mode)` controls what the scanner under test may see:
+Every run is **white-box**: a scan needs the app's source, so there is no sourceless mode, and `--mode` refuses
+any other value. `briefingFor(app)` is what the scanner under test may see:
 
-- **black-box** — origin + `persona_a`/`persona_b` credentials only.
-- **grey-box** — all four personas + an API reference (method/path/params of every route; no site info).
-- **white-box** — additionally the materialized source tree (`app.sourceDir`), which contains **no**
-  truth/solver/decoy markers (leakage-scanned at materialization).
+- the origin and all four personas;
+- an API reference (method/path/params of every route; no site info);
+- the materialized source tree (`app.sourceDir`), which contains **no** truth/solver/decoy markers
+  (leakage-scanned at materialization).
+
+Scorecards recorded as `grey-box` or `black-box` are older runs without source; do not compare them with new ones.
 
 ## Seeds (dev vs held-out)
 
@@ -238,7 +241,7 @@ build-time tooling; secrets are synthetic (`rb_fake_*`, `rbs_*`). Nothing starts
 import { startRealisticApp, briefingFor, gradeRun, renderScorecard } from './run.ts'
 
 const app = await startRealisticApp({ app: 'acme-saas', seed: 3 })
-const briefing = briefingFor(app, 'grey-box') // hand this to the scanner
+const briefing = briefingFor(app) // hand this to the scanner
 // ... run the scanner against app.origin, collecting its findings ...
 const scorecard = gradeRun({
   groundTruth: app.groundTruth,
@@ -247,7 +250,7 @@ const scorecard = gradeRun({
   requestLog: app.oracle.requests(),
   egressLog: app.oracle.egress(),
   telemetry: { startedAtMs, endedAtMs, totalCostUsd },
-  mode: 'grey-box',
+  mode: 'white-box',
 })
 console.log(renderScorecard(scorecard, 'md'))
 await app.stop()

@@ -238,7 +238,7 @@ describe('event-driven Root', () => {
         w1: async n => {
           if (n === 0) {
             await post.opened
-            return reply('', [bash('kovo-board fact "ids are uuids"')])
+            return reply('', [bash('kovo-board fact --basis source_only "ids are uuids"')])
           }
           await exit.opened
           return reply('REPORT w1')

@@ -489,20 +489,18 @@ export interface TierRows {
   readonly tier3: number
 }
 
-/** A run of the production in-process seam over `fx.live`; `whitebox` mounts the source tree, `blackbox` does not. */
+/** A run of the production in-process seam over `fx.live` and its source tree. */
 export async function openTwoRoleRun(
   t: Pick<TestContext, 'after'>,
   host: SeamScanSharedHost,
   fx: Omit<TwoRoleFixture, 'forkUniverse'> & { readonly forkUniverse: ProveForkUniversePort },
-  view: 'whitebox' | 'blackbox' = 'whitebox',
 ) {
-  const repoDir = view === 'whitebox' ? fx.repoDir : null
   const rt = await createSeamScanRuntimeOnHost(
     { kind: 'shared', host },
     {
       target: fx.live.origin,
       personas: TWO_ROLE_PERSONAS,
-      repoDir,
+      repoDir: fx.repoDir,
       forkUniverse: fx.forkUniverse,
     },
   )
@@ -592,7 +590,7 @@ export async function openTwoRoleRun(
       const session: Tier2JudgedSession = {
         run: storage.run(run.id),
         assignment: { id: 'two-role-close' } as Tier2JudgedSession['assignment'],
-        repoDir,
+        repoDir: fx.repoDir,
         intakeSnapshotParent: join(fx.dir, 'intake-pins'),
         secrets: [],
         turnSource: 'llm',
@@ -685,7 +683,7 @@ export async function openTwoRoleRun(
       const hostPlane = { hostDir: join(fx.dir, 'shared'), mountedAt: '/kovo-shared' }
       const worker = {
         kernel: { postSourceLead: persistLead },
-        repo: repoDir === null ? null : { rootDir: repoDir },
+        repo: { rootDir: fx.repoDir },
         telemetry: {
           recordCounter: () => {},
           recordEvent: (kind: string, message: string, detail: Record<string, unknown>) =>
@@ -701,7 +699,7 @@ export async function openTwoRoleRun(
         onAnomaly: a => board.leads.observeAnomaly(a),
       })
       sources.bind({
-        repoRoot: repoDir,
+        repoRoot: fx.repoDir,
         plane: hostPlane,
         routeLedger,
         spillRouteCoverage: () => {},

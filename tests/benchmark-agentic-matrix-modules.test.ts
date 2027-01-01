@@ -46,7 +46,7 @@ const OBSERVED_CONFIG: EffectiveConfigSnapshot = {
   wordlistOn: false,
   proofReceiptMode: 'host',
   verifierBackend: 'docker',
-  mode: 'grey-box',
+  mode: 'white-box',
   kovoEnv: {},
 }
 
@@ -116,12 +116,12 @@ test('cells: stable plan, private env and data dir, child CLI', () => {
   assert.deepEqual(
     cells.map(c => [c.label, c.seedSet]),
     [
-      ['shopflow-seed1-grey-box', 'dev'],
-      ['shopflow-seed3-grey-box', 'dev'],
+      ['shopflow-seed1-white-box', 'dev'],
+      ['shopflow-seed3-white-box', 'dev'],
     ],
   )
   const env = cellEnv(cells[0]!, args, {})
-  assert.equal(env.KOVO_DATA_DIR, '/out/data/shopflow-seed1-grey-box')
+  assert.equal(env.KOVO_DATA_DIR, '/out/data/shopflow-seed1-white-box')
   assert.equal(env.KOVO_CREDENTIALS_DIR, '/data/credentials')
   assert.notEqual(env.KOVO_CELL_ID, cellEnv(cells[1]!, args, {}).KOVO_CELL_ID)
   const child = cellChildArgs(cells[0]!, args)
@@ -182,7 +182,7 @@ test('results: a failed cell invalidates the matrix and is named in the table', 
   assert.equal(summarizeMatrix(results.slice(0, 1)).recall, 0.75)
   assert.match(
     renderMatrixTable(results),
-    /! shopflow-seed1-grey-box: scorecard missing \(error: worker session lost\)/,
+    /! shopflow-seed1-white-box: scorecard missing \(error: worker session lost\)/,
   )
   assert.match(
     renderMatrixSummary(totals),

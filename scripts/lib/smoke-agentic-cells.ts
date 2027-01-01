@@ -5,14 +5,14 @@ import { dirname, join } from 'node:path'
 
 import { normalizeRole } from '../../src/server/oracle-invariants.ts'
 import { start as startZeroVulnTrap } from '../../tests/fixtures/fp-traps/zero-vuln.ts'
+import { cellSlug, realisticArtifactPaths } from './realistic-cell-artifacts.ts'
 import {
   computeCellAccounting,
   countCrashes,
-  metaPath,
   readJson,
   readLog,
   resolveLiftBaseline,
-  scorecardPath,
+  SMOKE_CELL_MODE,
   type MetaLike,
   type ResolvedLiftBaseline,
   type ScorecardLike,
@@ -80,7 +80,7 @@ function realisticArgs(plan: CellPlan, opts: SmokeArgs): string[] {
     '--seed',
     String(opts.seed),
     '--mode',
-    'grey-box',
+    SMOKE_CELL_MODE,
     '--max-duration-ms',
     String(durationMs),
     '--budget-usd',
@@ -132,12 +132,11 @@ export async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise
   }
   const logPath = join(plan.outDir, 'run.log')
   // The out dir is fixed per cell: a previous run's card must never be scored for a run that crashed or hard-stopped.
-  for (const stale of [
-    scorecardPath(plan.outDir, plan.app, opts.seed),
-    metaPath(plan.outDir, plan.app, opts.seed),
-  ]) {
-    rmSync(stale, { force: true })
-  }
+  const { jsonPath, metaPath } = realisticArtifactPaths(
+    plan.outDir,
+    cellSlug(plan.app, opts.seed, SMOKE_CELL_MODE),
+  )
+  for (const stale of [jsonPath, metaPath]) rmSync(stale, { force: true })
   const result = await spawnLogged({
     command: 'node',
     args: ['scripts/benchmark-realistic.ts', ...realisticArgs(plan, opts)],
@@ -147,8 +146,8 @@ export async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise
     docker: true,
     killAfterMs: opts.durationSec * 1000 + 180_000,
   })
-  const card = readJson<ScorecardLike>(scorecardPath(plan.outDir, plan.app, opts.seed))
-  const meta = readJson<MetaLike>(metaPath(plan.outDir, plan.app, opts.seed))
+  const card = readJson<ScorecardLike>(jsonPath)
+  const meta = readJson<MetaLike>(metaPath)
   const resolvedBaseline =
     plan.kind === 'lift'
       ? resolveLiftBaseline({

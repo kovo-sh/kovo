@@ -19,6 +19,7 @@ import {
 import { finishReply } from './helpers/engine-chaos-harness.ts'
 import { holdEnv } from './helpers/env-hold.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const roots: string[] = []
 const servers: Server[] = []
@@ -83,6 +84,7 @@ describe('arena smoke preflight on a live (LLM-bound) race', () => {
         parseArenaArgs([
           ...['--engines', 'coding-swarm-solo', '--apps', 'bake-app'],
           ...['--target-urls', `bake-app=${app.url}`, '--personas-json', personasJson],
+          ...['--repo-dirs', `bake-app=${SOURCE_REPO_DIR}`],
           ...['--data-dir', dataDir, ...extra],
         ])
 

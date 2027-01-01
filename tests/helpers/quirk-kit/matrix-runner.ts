@@ -52,6 +52,7 @@ import { IDIOM_QUIRK_AXES } from './quirks-idiom.ts'
 import { SESSION_STATE_QUIRK_AXES } from './quirks-session-state.ts'
 import { WIRE_QUIRK_AXES } from './quirks-wire.ts'
 import { checkShardBudget, measureShardCost, type ShardCost } from '../shard-cpu-budget.ts'
+import { SOURCE_REPO_DIR } from '../source-repo.ts'
 import {
   classifyReachability,
   createSeamPool,
@@ -559,7 +560,7 @@ export async function runMatrixCell(
   try {
     result = await runCell({
       storage: pool.storage,
-      repo: { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
       llm: { kind: 'live' },
       services: pool.cellServices({ kind: 'tcp' }),
       engine: scriptedProveEngine(row.defect.proof(row.selection), sink),

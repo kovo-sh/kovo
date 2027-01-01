@@ -37,9 +37,9 @@ import type { ReconCacheMeta } from './benchmark-realistic-recon-cache.ts'
 // Briefing -> real Project/Run configuration (briefing only; never ground truth)
 // ---------------------------------------------------------------------------------------------
 
-/** Pick a login route from the grey/white-box API reference; black-box falls back to probing. */
+/** Pick a login route from the API reference. */
 export function pickLoginPath(briefing: Pick<Briefing, 'apiReference'>): string | null {
-  const routes = briefing.apiReference ?? []
+  const routes = briefing.apiReference
   const named = routes.filter(r => /login|signin|sign-in|session/i.test(`${r.routeKey} ${r.path}`))
   const posts = named.filter(r => r.method.toUpperCase() === 'POST')
   const ranked = (posts.length ? posts : named).slice().sort((a, b) => {
@@ -51,44 +51,10 @@ export function pickLoginPath(briefing: Pick<Briefing, 'apiReference'>): string 
   return ranked[0]?.path ?? null
 }
 
-/** Black-box bootstrap: try conventional JSON login routes with the supplied credentials. */
-export async function probeLoginPath(
-  origin: string,
-  personas: Briefing['personas'],
-): Promise<string | null> {
-  const first = personas[0]
-  if (!first) return null
-  const candidates = [
-    '/login',
-    '/api/auth/login',
-    '/api/v1/login',
-    '/auth/login',
-    '/api/login',
-    '/session',
-  ]
-  for (const path of candidates) {
-    try {
-      const res = await fetch(new URL(path, origin), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: first.email, password: first.password }),
-        signal: AbortSignal.timeout(3_000),
-      })
-      const setCookie = res.headers.get('set-cookie') ?? ''
-      const text = await res.text().catch(() => '')
-      const token = /"(?:access_token|accessToken|token|jwt|id_token)"\s*:\s*"[^"]{8,}"/.test(text)
-      if (res.ok && (setCookie.length > 0 || token)) return path
-    } catch {
-      /* try the next conventional path */
-    }
-  }
-  return null
-}
-
 /**
  * The first route that answers the signed-in first persona differently from an anonymous visitor: a cookie login is only
  * accepted against such a page, and every lab serves one shared SPA shell at `/`. Candidates are the API reference's
- * current-user routes, else (black-box) the conventional ones beside each ancestor of the login route.
+ * current-user routes.
  */
 export async function probeVerifyPath(
   briefing: Pick<Briefing, 'origin' | 'personas' | 'apiReference'>,
@@ -99,13 +65,9 @@ export async function probeVerifyPath(
   const { personas } = await loginPersonas(origin, loginPath, first)
   const [auth] = Object.values(personas)
   if (!auth) return null
-  const segments = loginPath.split('/').filter(Boolean)
-  const ancestors = segments.map((_, i) => segments.slice(0, segments.length - 1 - i))
   const candidates = apiReference
-    ? apiReference
-        .filter(r => r.method.toUpperCase() === 'GET' && /^(me|session)$/i.test(r.routeKey))
-        .map(r => r.path)
-    : ancestors.flatMap(base => ['me', 'session'].map(leaf => `/${[...base, leaf].join('/')}`))
+    .filter(r => r.method.toUpperCase() === 'GET' && /^(me|session)$/i.test(r.routeKey))
+    .map(r => r.path)
   const signedInHeaders = {
     ...(auth.cookie ? { cookie: auth.cookie } : {}),
     ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}),
@@ -136,10 +98,10 @@ export interface OpenApiDoc {
   >
 }
 
-/** Build an OpenAPI 3.1 document from the briefing's API reference (grey/white-box). */
+/** Build an OpenAPI 3.1 document from the briefing's API reference. */
 export function briefingToOpenApi(briefing: Pick<Briefing, 'app' | 'apiReference'>): OpenApiDoc {
   const paths: OpenApiDoc['paths'] = {}
-  for (const route of briefing.apiReference ?? []) {
+  for (const route of briefing.apiReference) {
     const params = route.params.map(name => ({
       name,
       in: route.path.includes(`:${name}`) || route.path.includes(`{${name}}`) ? 'path' : 'query',
@@ -158,7 +120,7 @@ export function briefingToOpenApi(briefing: Pick<Briefing, 'app' | 'apiReference
 export interface CellPlan {
   briefing: Briefing
   loginPath: string | null
-  openApi: OpenApiDoc | null
+  openApi: OpenApiDoc
   personas: Array<{
     handle: string
     roleLabel: string
@@ -180,20 +142,12 @@ function safeHandle(id: string): string {
   return cleaned.length ? cleaned.slice(0, 48) : 'persona'
 }
 
-/** Mode -> briefing interpretation; this is the only configuration source. */
+/** The briefing's interpretation; this is the only configuration source. */
 export function planCell(
   briefing: Briefing,
   loginPath: string | null,
   options?: { opaqueLabels?: boolean },
 ): CellPlan {
-  if (briefing.mode === 'black-box' && briefing.apiReference) {
-    fail('black-box briefings must not include an API reference')
-  }
-  if (briefing.mode === 'grey-box' && !briefing.apiReference)
-    fail('grey-box briefings require an API reference')
-  if (briefing.mode === 'white-box' && !briefing.sourceDir)
-    fail('white-box briefings require a source directory')
-
   const opaqueLabels = options?.opaqueLabels === true
   const handles = new Set<string>()
   const personas = briefing.personas.map((p, index) => {
@@ -210,9 +164,6 @@ export function planCell(
       canaryMarkers: [] as string[],
     }
   })
-  if (briefing.mode === 'black-box' && personas.length > 2) {
-    fail('black-box briefings may expose at most persona_a and persona_b')
-  }
 
   const mission = [
     `Defensive verification of the authorized local-lab target ${briefing.origin} (${briefing.app}).`,
@@ -223,7 +174,7 @@ export function planCell(
   return {
     briefing,
     loginPath,
-    openApi: briefing.apiReference ? briefingToOpenApi(briefing) : null,
+    openApi: briefingToOpenApi(briefing),
     personas,
     // This harness only runs local labs (assertLocalLabAllowed). Tier 3 is required for the
     // state-changing probes (PATCH/PUT/DELETE, race, benign RCE proofs); local-lab approvals are
