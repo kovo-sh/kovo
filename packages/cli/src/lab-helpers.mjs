@@ -53,9 +53,10 @@ export function labHelpers(override) {
 }
 
 /**
- * @typedef {{ kind: 'whole', ids: string[] } | { kind: 'part_off', off: string[] } | { kind: 'app_off', service: string }
- *   | { kind: 'unknown', reason: string }} LabRunning `whole`: the app and every helper of Kovo's run, `ids`: all that runs of the
- *   lab; `part_off`: the app runs, and these helpers do not; `unknown`: Docker did not say
+ * @typedef {{ kind: 'whole', ids: string[] } | { kind: 'part_off', off: string[] }
+ *   | { kind: 'app_off', service: string, off: string[], ids: string[] } | { kind: 'unknown', reason: string }} LabRunning `whole`: the
+ *   app and every helper of Kovo's run; `ids`: all that runs of the lab; `off`: the helpers that do not run, while the app does
+ *   (`part_off`) or is off too (`app_off`); `unknown`: Docker did not say
  */
 
 /**
@@ -79,10 +80,11 @@ export async function labRunning(engine, project, restore) {
     .filter(line => line.trim() !== '')
     .map(line => line.trim().split(' '))
   const running = new Set(rows.map(([, service]) => service))
+  const ids = rows.map(([id]) => id)
   if (restore !== null) {
-    if (!running.has(restore.service)) return { kind: 'app_off', service: restore.service }
     const off = labHelpers(restore.override).filter(name => !running.has(name))
+    if (!running.has(restore.service)) return { kind: 'app_off', service: restore.service, off, ids }
     if (off.length > 0) return { kind: 'part_off', off }
   }
-  return { kind: 'whole', ids: rows.map(([id]) => id) }
+  return { kind: 'whole', ids }
 }

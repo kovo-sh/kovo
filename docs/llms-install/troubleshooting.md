@@ -293,6 +293,12 @@ network before it reports ready. The restart runs in the background, so you may 
 If the lab cannot be restored, setup returns `lab_boot_failed`: run `kovo lab boot --json`. `kovo up` also starts
 Kovo's managed engine by itself.
 
+`kovo setup` and `kovo up` also bring back the labs of other apps that ran before the restart, one after the other in the
+background, the lab of setup's own app first. Until then such a lab can run without its network gate and its stand-ins:
+`kovo status --json` has a warning with the code `lab_part_off` for each, and `kovo doctor` a row, with the command that starts
+it. A lab that Kovo may not start, or that could not be restored, is stopped, and its data stays. When there is not enough memory
+for all of them, the rest stay off. A warning with the code `lab_stays_off` names each lab and its command.
+
 A lab that was stopped with `kovo lab stop` stays stopped, also after a restart or an update: `data.live.kind` is then
 `lab_stopped`. It starts with `kovo lab boot --json`, or when the user says yes to `kovo setup` in a terminal.
 

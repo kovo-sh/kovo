@@ -10,7 +10,7 @@ import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { publishJob, readJob } from '../packages/cli/src/background-job.mjs'
+import { peekJob, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
 import { markStoppedByDown, recordStart, yesTo } from '../packages/cli/src/lab-folders.mjs'
 import { labContainers } from '../packages/cli/src/lab-stop.mjs'
@@ -323,6 +323,11 @@ test('a reset ends the restore of a lab, and another job outlives its signal: th
   for (let i = 0; ended === null && i < 40; i++) ended = await halfEnded(t)
   assert.ok(ended !== null)
   const { pc, jobs } = ended
+  // One restore at a time: this one follows when the other job has ended.
+  const other = readJob(pc.home, labJobName(join(pc.homedir, 'zoo')))
+  process.kill(other.pid, 'SIGKILL')
+  while (peekJob(pc.home, labJobName(join(pc.homedir, 'zoo')), Date.now())?.kind === 'running')
+    await delay(5)
   await up(pc)
   assert.ok(jobs().some(({ kind, repo }) => kind === 'lab_restore' && repo === pc.shop))
   assert.deepEqual(labOf(pc), BACK)

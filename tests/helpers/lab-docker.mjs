@@ -63,7 +63,7 @@ export function dockerOf(homedir, mark = '') {
       return ok(
         listed
           .filter(one => args[1].includes('a') || isOn(one))
-          .map(({ id }) => `${id}\n`)
+          .map(({ id, name }) => (cmd.includes('compose.service"}}') ? `${id} ${name}\n` : `${id}\n`))
           .join(''),
       )
     }
@@ -115,6 +115,8 @@ export function dockerOf(homedir, mark = '') {
     ...{ kovoProject: 'kovo', docker, compose },
     sandbox: { ...clock, homedir, env, err: () => {}, runner },
   }
+  /** What Kovo adds to a lab, by its project: none has a restart policy. */
+  const helpers = new Map()
   /** What Docker, or Kovo's start list, starts again with the next start of Docker. */
   let listed = []
   const shutdown = () => {
@@ -127,10 +129,11 @@ export function dockerOf(homedir, mark = '') {
     listed.forEach(start)
   }
   return {
-    ...{ engine, changes, asked, world },
+    ...{ engine, changes, asked, world, helpers },
     /** `memory`: the limit that the lab file has. */
     up: (project, memory = 0) => {
-      for (const [name, policy] of Object.entries(POLICIES)) {
+      const added = (helpers.get(project) ?? []).map(name => [name, 'no'])
+      for (const [name, policy] of [...Object.entries(POLICIES), ...added]) {
         const id = `${mark}${name}-of-${project}`
         const fresh = {
           id,

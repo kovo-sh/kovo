@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { check, engineHost, FAIL, firstLine, isProbeFailure, LIMITS_TITLE, PASS, SCAN_WORKER_TITLE, WARN } from './doctor-scan-checks.mjs'
 import { inspectGate } from './lab-copy-gate.mjs'
+import { halfLabs } from './labs-after-restart.mjs'
 import { resolveHome } from './rpc.mjs'
 import { checkBuildx, updateDockerTool } from './runtime/docker-tools.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
@@ -136,6 +137,14 @@ export async function wslKeeperChecks(ctx, before, engineRuns) {
       throw new Error(`unhandled WSL keeper: ${JSON.stringify(before)}`)
   }
 }
+
+/**
+ * The labs that run without what Kovo adds to them: a row for each. @param {Parameters<typeof halfLabs>[0]} ctx @param {string} home
+ * @param {import('./lab-network.mjs').LabEngine['docker']} docker
+ */
+export const halfLabChecks = async (ctx, home, docker) =>
+  (await halfLabs(ctx, () => ({ docker }), home, null)).map(({ what, next }) =>
+    check('lab-part-off', 'Labs run with all their parts', false, WARN, what, next))
 
 /** Whose Docker answers, for a Kovo that is on this Linux computer and not in its VM. @param {boolean} inUse */
 export async function reusedNote(ctx, home, inUse, probes) {
