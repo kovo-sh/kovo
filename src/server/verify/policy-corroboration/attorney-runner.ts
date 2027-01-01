@@ -288,7 +288,7 @@ export interface Tier2JudgedSummary {
   readonly peakSandboxes: number
   /** How the provider's health paced the pass. */
   readonly burst: BurstTelemetry
-  /** What the fresh-context span-claim check reported on would-be convictions and on policy text an acquittal rests on. */
+  /** What the fresh-context span-claim check reported on would-be convictions and on the policy text or ceiling an acquittal rests on. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
   /** Convictions with a contradicted or unestablished claim that went back to their reviewer (at most one per review). */
   readonly spanClaimsSentBack: number

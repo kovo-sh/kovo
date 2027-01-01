@@ -23,6 +23,7 @@ import {
   type DisclaimerClaim,
   type HeldDisclaimer,
 } from './policy-disclaimer-claim.ts'
+import { ceilingCorrectionOf, checkPrivilegeCeilingClaim } from './privilege-ceiling-check.ts'
 import { convictionBeforeSpanClaimOf, type AdjudicatedOutcome } from './reviewer-reply.ts'
 import { verifyCitedSpans, verifyPolicyDisclaimerSpans } from './span-attestor.ts'
 import type { SpanClaimOutcome } from './span-claim-check.ts'
@@ -60,7 +61,9 @@ interface ReviewMemory {
 
 /**
  * One submission, decoded fail closed, every citation resolved at the pinned intake commit, with the check its mint
- * requires; the check is asked only about a conviction nothing else refuses, or an acquittal that rests on policy text.
+ * requires; the check is asked only about a conviction nothing else refuses, or an acquittal that rests on policy text or
+ * answers for an observed increase in access. One that needs both is asked about its text first: refused text stays refused,
+ * so its ceiling is checked only once the text holds.
  */
 async function assess(
   pass: ConversationPass,
@@ -90,6 +93,7 @@ async function assess(
   pass.timeline.verdictGiven(packet, () => verdictCardOf(reply, checks, policyChecks))
   const intakeCommitSha = pass.repo.intakeHeadSha
   const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: brief, intakeCommitSha })
+  const ceilingOf = () => checkPrivilegeCeilingClaim(pass, { packet, review, reply, checks })
   let spanClaim: SpanClaimOutcome
   if (argued.kind === 'convicted') {
     spanClaim = await checkSpanClaims(pass, { packet, review, reply, verified: argued.spans })
@@ -101,7 +105,10 @@ async function assess(
     switch (disclaimed.kind) {
       case 'none':
         // The mint reports this same gap first, so no check ran and there is no report to read.
-        return { ...outcome, spanClaim: { kind: 'decode_failed', detail: argued.reason } }
+        if (argued.reason !== 'label_intentionally_open' || !brief.authorityRaised)
+          return { ...outcome, spanClaim: { kind: 'decode_failed', detail: argued.reason } }
+        spanClaim = await ceilingOf()
+        break
       case 'held': {
         memory.disclaimer = disclaimed.held
         const { finding, policyDisclaimerCitations } = disclaimed.held
@@ -113,7 +120,16 @@ async function assess(
       }
       case 'to_check': {
         const claim = { packet, review, reply, checks, policySpans: disclaimed.spans }
-        spanClaim = await checkPolicyDisclaimer(pass, claim)
+        const text = await checkPolicyDisclaimer(pass, claim)
+        spanClaim = text
+        if (text.kind === 'host_fault' || text.kind === 'wall_exhausted' || text.kind === 'not_paid')
+          break
+        memory.disclaimer = disclaimerAfterCheck(reply, text)
+        if (memory.disclaimer.kind !== 'none' || !brief.authorityRaised) break
+        count(text)
+        const ceiling = await ceilingOf()
+        // Both hold: the one finding the mint reads carries the text's quote and the ceiling.
+        spanClaim = ceiling.kind === 'consistent' ? { ...text, ...ceiling } : ceiling
         break
       }
       default:
@@ -130,7 +146,6 @@ async function assess(
     case 'not_established':
     case 'decode_failed':
       count(spanClaim)
-      if (argued.kind === 'gap') memory.disclaimer = disclaimerAfterCheck(reply, spanClaim)
       return { ...outcome, spanClaim }
     default:
       return assertNever(spanClaim, 'SpanClaimOutcome')
@@ -144,8 +159,8 @@ interface Assessed {
 }
 
 /**
- * Where one conversation stands. `open`: the submissions assessed so far, in order, and which of its two corrections it has
- * used; each is given once, in either order. `refuted`: the check withheld a conviction for good, and nothing submitted
+ * Where one conversation stands. `open`: the submissions assessed so far, in order, and which of its corrections it has
+ * used (`ceilingAsked`: an acquittal was told its cited lines set no ceiling); each is given once, in either order. `refuted`: the check withheld a conviction for good, and nothing submitted
  * later replaces it.
  */
 type Conversation =
@@ -154,6 +169,7 @@ type Conversation =
       readonly assessed: readonly Assessed[]
       readonly sentBack: boolean
       readonly clarified: boolean
+      readonly ceilingAsked: boolean
     }
   | { readonly kind: 'refuted'; readonly end: Adjudication }
 
@@ -170,7 +186,7 @@ const endOf = (assessed: readonly Assessed[], args: unknown): Adjudication | und
  * repeats an assessed call, or ends without another, keeps what that call settled: the same claims are never checked
  * twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once which fact is missing, also
  * after a conviction was sent back, whatever the finding. An acquittal whose policy text does not hold goes back too
- * (`policy-disclaimer-claim.ts`).
+ * (`policy-disclaimer-claim.ts`), and so does, once, one whose cited lines set no ceiling on an observed increase in access.
  */
 async function converse(
   pass: ConversationPass,
@@ -178,7 +194,10 @@ async function converse(
   tally: ReviewTally,
   memory: ReviewMemory,
 ): Promise<Adjudication> {
-  let state: Conversation = { kind: 'open', assessed: [], sentBack: false, clarified: false }
+  let state: Conversation = {
+    ...{ kind: 'open', assessed: [] },
+    ...{ sentBack: false, clarified: false, ceilingAsked: false },
+  }
   /** Moves the conversation on by one assessed submission; it reads the state only after the check has ended. */
   const correctionAfter = (
     args: unknown,
@@ -197,8 +216,14 @@ async function converse(
     state = open
     if (end.kind !== 'replied') return null
     const { spanClaim } = end
-    if (end.reply.label === 'INTENTIONALLY_OPEN_OR_UNSPECIFIED')
-      return disclaimerCorrectionOf(before, memory.disclaimer)
+    if (end.reply.label === 'INTENTIONALLY_OPEN_OR_UNSPECIFIED') {
+      // While policy text is held, the finding is about that text, never about a ceiling.
+      if (memory.disclaimer.kind !== 'none') return disclaimerCorrectionOf(before, memory.disclaimer)
+      const refused = spanClaim.kind === 'contradicted' || spanClaim.kind === 'not_established'
+      if (!refused || open.ceilingAsked) return null
+      state = { ...open, ceilingAsked: true }
+      return ceilingCorrectionOf(spanClaim.detail)
+    }
     switch (spanClaim.kind) {
       case 'contradicted':
       case 'not_established':

@@ -118,8 +118,11 @@ export function policyDisclaimerPromptOf(
   return withProbe(opening, input, projection)
 }
 
-/** A report's own quote, apart from the arguments every check shares. */
-function splitQuote(rawArguments: string): { readonly quote: unknown; readonly shared: string } {
+/** A report's own quote under `key`, apart from the arguments every check shares. */
+export function splitQuote(
+  rawArguments: string,
+  key: string,
+): { readonly quote: unknown; readonly shared: string } {
   let raw: unknown
   try {
     raw = JSON.parse(rawArguments)
@@ -128,7 +131,7 @@ function splitQuote(rawArguments: string): { readonly quote: unknown; readonly s
   }
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
     return { quote: undefined, shared: rawArguments }
-  const { [BOUNDARY_QUOTE_KEY]: quote, ...shared } = raw as Record<string, unknown>
+  const { [key]: quote, ...shared } = raw as Record<string, unknown>
   return { quote, shared: JSON.stringify(shared) }
 }
 
@@ -141,7 +144,7 @@ export function decodePolicyDisclaimerReport(
   quotable: () => readonly string[],
   policySpans: readonly VerifiedPolicyDisclaimerSpan[],
 ): SpanClaimFinding {
-  const { quote, shared } = splitQuote(rawArguments)
+  const { quote, shared } = splitQuote(rawArguments, BOUNDARY_QUOTE_KEY)
   const finding = decodeSpanClaimReport(shared, quotable)
   if (finding.kind !== 'consistent') return finding
   if (typeof quote !== 'string')
