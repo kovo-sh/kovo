@@ -205,6 +205,50 @@ describe('B. a change of a list two quiet reads show the same', () => {
     assert.deepEqual(effectOf({ ...renamed, probe: rename }), ['.entries#1.name'], 'the TP twin')
   })
 
+  describe('a new order the probe sent to the object', () => {
+    const BOARD = '/boards/board-7'
+    const board = (...entries: readonly unknown[]) => ({ title: 'plan', entries })
+    const put = (body: unknown) => ({ ...post(BOARD, body), method: 'PUT' })
+    const round = {
+      read: { path: BOARD },
+      probe: put(board(B, A)),
+      before: twice(board(A, B)),
+      after: [board(B, A)],
+    }
+    const MOVED = ['.entries#0.id', '.entries#0.name', '.entries#1.id', '.entries#1.name']
+
+    test('TP: as the whole object, or as the ids of its entries', () => {
+      assert.deepEqual(effectOf(round)?.toSorted(), MOVED)
+      const patch = { ...put({ order: [B.id, A.id] }), method: 'PATCH' }
+      assert.deepEqual(effectOf({ ...round, probe: patch })?.toSorted(), MOVED)
+      const tags = { before: twice({ tags: ['x', 'y'] }), after: [{ tags: ['y', 'x'] }] }
+      const retag = put({ tags: ['y', 'x'] })
+      assert.equal(effectOf({ ...round, ...tags, probe: retag })?.length, 2)
+    })
+
+    test('CLEAN: an order the probe did not send, whole or in part', () => {
+      for (const body of [board(A, B), { order: [A.id, B.id] }, { order: [B.id] }, { id: B.id }])
+        assert.equal(effectOf({ ...round, probe: put(body) }), null, JSON.stringify(body))
+      const two = (a: readonly string[], b: readonly string[]) => ({ a, b })
+      const both = {
+        before: twice(two(['x', 'y'], ['p', 'q'])),
+        after: [two(['y', 'x'], ['q', 'p'])],
+      }
+      assert.equal(effectOf({ ...round, ...both, probe: put({ a: ['y', 'x'] }) }), null)
+    })
+
+    test('CLEAN: reads on one side that disagree, one read before it, or another object', () => {
+      assert.equal(effectOf({ ...round, before: [board(B, A), board(A, B)] }), null)
+      assert.equal(effectOf({ ...round, before: [board(A, B)] }), null)
+      assert.equal(effectOf({ ...round, after: [board(B, A), board(A, B)] }), null)
+      const [was, now] = [board(A, B, C), board(B, A, C)]
+      const drifting = { before: [board(A, C, B), was], after: [now], probe: put(now) }
+      assert.equal(effectOf({ ...round, ...drifting }), null, 'only some leaves stood still')
+      assert.equal(effectOf({ ...round, read: { path: '/boards/board-8' } }), null)
+      assert.equal(effectOf({ ...round, beside: put(board(B, A)) }), null, 'another write')
+    })
+  })
+
   test('CLEAN: a count that disagrees, an emptied list, and a read after it that disagrees', () => {
     const before = twice(list(B, A))
     assert.equal(effectOf({ before, after: [{ count: 4, entries: [C, B, A] }] }), null)

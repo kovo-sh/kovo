@@ -11,7 +11,10 @@ import { isRecord } from '../../protocol/wire-error.ts'
 import { scalarLeaves, type ScalarLeaf } from '../coding-prove/support/json-leaves.ts'
 import { clockOf } from './counterparty-witness.ts'
 
-/** `reordered`: the same entries in another order. `unexplained`: no change, or any other one. Neither shows a write. */
+/**
+ * `reordered`: the same entries in another order, which shows a write only when that order was sent (`isSentOrder`).
+ * `unexplained`: no change, or any other one.
+ */
 export type CollectionDelta = 'inserted' | 'removed' | 'reordered' | 'unexplained'
 
 /** The neighbouring entries one list gained or lost: `count` of them from `at`, in `entries`, the longer of its two states. */
@@ -27,13 +30,18 @@ export type CollectionChange =
       readonly kind: Extract<CollectionDelta, 'inserted' | 'removed'>
       readonly runs: readonly [EntryRun, ...EntryRun[]]
     }
-  | { readonly kind: Extract<CollectionDelta, 'reordered' | 'unexplained'> }
+  /** `lists`: every list that changed its order, as it stands now. */
+  | {
+      readonly kind: Extract<CollectionDelta, 'reordered'>
+      readonly lists: readonly (readonly unknown[])[]
+    }
+  | { readonly kind: Extract<CollectionDelta, 'unexplained'> }
 
 /** One difference between the two documents. */
 type Step =
   | { readonly kind: 'run'; readonly by: number; readonly run: EntryRun }
   | { readonly kind: 'number'; readonly by: number }
-  | { readonly kind: 'reordered' }
+  | { readonly kind: 'reordered'; readonly list: readonly unknown[] }
   /** One entry of a list changed in its place. */
   | {
       readonly kind: 'entry'
@@ -66,7 +74,7 @@ function listStepOf(
     const [at, ...others] = moved
     if (at !== undefined && others.length === 0)
       return { kind: 'entry', path, entries: was, at, now: now[at] }
-    return isSameMultiset(was, now) ? { kind: 'reordered' } : null
+    return isSameMultiset(was, now) ? { kind: 'reordered', list: now } : null
   }
   const [entries, rest] = by > 0 ? [now, was] : [was, now]
   const count = Math.abs(by)
@@ -97,7 +105,8 @@ const UNEXPLAINED: CollectionChange = { kind: 'unexplained' }
 /** How the lists of the document changed from `was` to `now`. */
 export function collectionChangeOf(was: unknown, now: unknown): CollectionChange {
   const steps = stepsOf(was, now) ?? []
-  if (steps.length > 0 && steps.every(s => s.kind === 'reordered')) return { kind: 'reordered' }
+  const lists = steps.flatMap(s => (s.kind === 'reordered' ? [s.list] : []))
+  if (lists.length > 0 && lists.length === steps.length) return { kind: 'reordered', lists }
   const runs = steps.flatMap(s => (s.kind === 'run' ? [s] : []))
   const [first, ...others] = runs
   if (first === undefined) return UNEXPLAINED
@@ -123,11 +132,40 @@ export const runLeavesOf = (runs: readonly EntryRun[]): readonly string[] =>
       .map(([leaf]) => leaf.join('.')),
   )
 
-/** The entry at `at` holds an id of `ids` in a field that tells all the entries apart. */
-function isNamedEntry(entries: readonly unknown[], at: number, ids: ReadonlySet<string>): boolean {
-  const rows = entries.map(
+/** Every entry as its scalars by field, each as id text. */
+const idRowsOf = (entries: readonly unknown[]): readonly ReadonlyMap<string, string | null>[] =>
+  entries.map(
     entry => new Map(scalarLeaves(entry).map(([p, value]) => [JSON.stringify(p), idTextOf(value)])),
   )
+
+/** Every list a JSON value holds, at any depth. */
+const listsIn = (value: unknown): readonly (readonly unknown[])[] => {
+  if (value === null || typeof value !== 'object') return []
+  const inner = Object.values(value).flatMap(listsIn)
+  return Array.isArray(value) ? [value, ...inner] : inner
+}
+
+/** `sent` is `list` itself, or the ids of its entries in their order (`["b","a"]` of `[{"id":"b"},{"id":"a"}]`). */
+function spellsOrderOf(sent: readonly unknown[], list: readonly unknown[]): boolean {
+  if (sent.length !== list.length) return false
+  if (isDeepStrictEqual(sent, list)) return true
+  const ids = sent.map(v => (typeof v === 'string' || typeof v === 'number' ? idTextOf(v) : null))
+  if (ids.includes(null) || new Set(ids).size !== ids.length) return false
+  const rows = idRowsOf(list)
+  return [...(rows[0]?.keys() ?? [])].some(field =>
+    rows.every((row, i) => row.get(field) === ids[i]),
+  )
+}
+
+/** The arguments `args` of a request spell the order every one of `lists` now has. */
+export function isSentOrder(lists: readonly (readonly unknown[])[], args: unknown): boolean {
+  const sent = listsIn(args)
+  return lists.every(list => sent.some(candidate => spellsOrderOf(candidate, list)))
+}
+
+/** The entry at `at` holds an id of `ids` in a field that tells all the entries apart. */
+function isNamedEntry(entries: readonly unknown[], at: number, ids: ReadonlySet<string>): boolean {
+  const rows = idRowsOf(entries)
   const isKey = (field: string): boolean => {
     const values = rows.map(row => row.get(field) ?? null)
     return !values.includes(null) && new Set(values).size === values.length
