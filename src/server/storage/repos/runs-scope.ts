@@ -3,6 +3,7 @@
  * scope revisions with transitive revocation of derived artifacts (workers, digests, approvals, board
  * messages), and goal revisions.
  */
+import { On } from '../run-machine.ts'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import {
   assetOriginForEnvironment,
@@ -41,7 +42,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     const isApp = (asset: { origin: string }) =>
       project.environment === 'local-lab' && project.seeds.includes(asset.origin)
     const inventory = [...assets.filter(isApp), ...assets.filter(asset => !isApp(asset))]
-    this.updateRun(run.id, { phase: 'discovery', status: 'running' })
+    this.send(run.id, On.Approve({ phase: 'discovery' }))
     const worker = this.makeWorker(
       run,
       'discovery',
@@ -62,9 +63,8 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       undefined,
       [initial.id],
     )
+    this.send(run.id, On.Ask({ phase: 'review' }))
     this.updateRun(run.id, {
-      phase: 'review',
-      status: 'waiting',
       candidates: inventory.map(asset => ({ ...asset, sourceEvidenceId: initial.id })),
     })
     this.session.event(
@@ -340,7 +340,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         : added.length && run.phase === 'verification'
           ? 'investigation'
           : run.phase
-    const status = run.phase === 'review' ? 'running' : run.status
 
     const plan = run.reviewPlan
     let reviewPlan = plan
@@ -369,11 +368,11 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         ? deriveDefaultEnvironmentMode(project.environment, capabilityTier, nextApprovalPolicy)
         : undefined
 
+    if (run.phase === 'review') this.send(run.id, On.Approve({ phase }))
+    else if (phase !== run.phase) this.send(run.id, On.Enter({ phase }))
     const updated = this.updateRun(run.id, {
       approved,
       scopeRevision,
-      phase,
-      status,
       reviewPlan,
       capabilityTier,
       approvedPersonaIds,
@@ -476,10 +475,10 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       'operator',
       `Revised goal: ${goal}`,
     )
+    if (phase !== run.phase) this.send(run.id, On.Enter({ phase }))
     this.updateRun(run.id, {
       goal,
       goalRevision: revision,
-      phase,
       reviewPlan: { status: 'pending', goalMessageId },
     })
     for (const assignment of this.workerList(run.id)) {

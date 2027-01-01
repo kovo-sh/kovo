@@ -29,7 +29,10 @@ import type { BrowserSeedCookie } from './scoped-browser.ts'
 const LOCAL_NETWORK_ACCESS = 'local-network-access'
 const ROUTE_INSTALLERS = ['route', 'routeFromHAR', 'routeWebSocket'] as const
 
-export type CrossSiteLauncher = ChromiumPlaywrightLauncher<PlaywrightBrowser>['launch']
+/** The calls Mode 2 makes on its Chromium. */
+type CrossSiteChromium = Pick<PlaywrightBrowser, 'newContext' | 'close'>
+
+export type CrossSiteLauncher = ChromiumPlaywrightLauncher<CrossSiteChromium>['launch']
 
 export interface CrossSiteSessionRequest {
   /** The target origin under test (http / https). */
@@ -76,7 +79,7 @@ export function forbidRouting(target: object): void {
 
 /** A Mode 2 Chromium launch: the adopted browser, or the launch failure (never an abort: that rejects). */
 type CrossSiteChromiumLaunch =
-  | { readonly kind: 'launched'; readonly browser: PlaywrightBrowser }
+  | { readonly kind: 'launched'; readonly browser: CrossSiteChromium }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**
@@ -87,7 +90,7 @@ export async function adoptCrossSiteChromium(
   signal: AbortSignal,
   pin: Parameters<typeof buildCrossSitePlaywrightChromiumLaunchOptions>[0],
   launcher: CrossSiteLauncher | undefined,
-  adopt: (browser: PlaywrightBrowser) => void,
+  adopt: (browser: CrossSiteChromium) => void,
 ): Promise<CrossSiteChromiumLaunch> {
   try {
     const browser = await acquireUnderSignal(signal, {
@@ -114,7 +117,7 @@ export async function openCrossSiteBrowserSession(
   req.signal.throwIfAborted()
   // Register-close-before-await (`browser-resource-custody.ts`): the teardown keys on the resources that exist.
   let ownedOrigin: CrossSiteOrigin | null = null
-  let ownedBrowser: PlaywrightBrowser | null = null
+  let ownedBrowser: CrossSiteChromium | null = null
   let closing: Promise<void> | null = null
   const close = (): Promise<void> => {
     req.signal.removeEventListener('abort', onAbort)

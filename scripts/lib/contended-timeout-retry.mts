@@ -21,20 +21,25 @@
  * the retry's own passing result.
  *
  * An OVERLOADED host (the pool scheduler's dual-horizon CPU load per core above OVERLOAD_LOAD_PER_CORE, the same
- * signal merge-gate-load-placement.mts places gates by) still gets exactly one real re-run per file, routed by the
- * explicit CrossHostRunner of this run (crossHostRunnerOf):
- *   - `sharded_gate` (a merge-batch shard child, `KOVO_GATE_SHARD_CHILD=1` from remote-sharded-gate.mts
- *     shardGateCmd): no same-node retry (the node would starve it again). The files stay FAILs here (`cross_host`,
+ * signal merge-gate-load-placement.mts places gates by) still gets exactly one real re-run per file, and who runs it
+ * depends on the run:
+ *   - a merge-batch shard child (`KOVO_GATE_SHARD_CHILD=1` from remote-sharded-gate.mts shardGateCmd): no same-node
+ *     retry (the node would starve it again), from this pass or any other: the overlap flake retry and the isolated
+ *     re-run of a timed-out warm file ask the same rule (`overloadedHandOff`). The files stay FAILs here (`cross_host`,
  *     one `CONTENDED_RETRY_CROSS_HOST` line each) and the coordinator re-runs them on another pool node, whose result
  *     decides: they pass and the gate goes on without this shard's failure, or its FAIL stands
  *     (sharded-gate-cross-host-retry.mts `host_cleared` / `fail_stands`). They only time out there too: the coordinator
  *     runs them once more, alone, with every retry of the runner off (`KOVO_NO_FLAKE_RETRY=1`);
- *   - `none` (unsharded callers: worker gate, pre-enqueue checks, a local run): one `CONTENDED_RETRY_OVERLOADED_RERUN`
+ *   - any other run (worker gate, pre-enqueue checks, a local run): one `CONTENDED_RETRY_OVERLOADED_RERUN`
  *     line each, then the same one-at-a-time concurrency=1 re-run on this node as a contended host.
+ * A shard host that is not overloaded keeps its same-node retries: they clear a timeout in one file's time, while a
+ * hand-off ends the shard's queue, and with no other node free it would fail the gate.
  */
 import {
   type FlakeLedgerSink,
   type FlakeRowHost,
+  failingRunCause,
+  foldFlakeCauses,
   isShardChild,
   writeFlakeRows,
 } from './flake-ledger-sink.mts'
@@ -86,9 +91,6 @@ export type SkipReason =
   | 'non_timeout'
   | 'too_many'
   | 'host_idle'
-/** Who re-runs a timed-out file this overloaded node must not: the sharded gate's coordinator on another pool node,
- *  or nobody (the file re-runs here at concurrency=1). */
-type CrossHostRunner = { readonly kind: 'sharded_gate' } | { readonly kind: 'none' }
 export type ContendedPlan<R extends FileRunResult> =
   | { readonly kind: 'retry'; readonly candidates: readonly R[] }
   | {
@@ -159,10 +161,24 @@ function overloadPerCore(load: HostLoad): number | null {
   return lpc !== null && lpc > OVERLOAD_LOAD_PER_CORE ? lpc : null
 }
 
-/** The run's cross-host runner: a merge-batch shard child (`KOVO_GATE_SHARD_CHILD=1`, remote-sharded-gate.mts
- *  shardGateCmd) has the coordinator's cross-host retry; unset / empty has none. Any other value throws (fail closed). */
-function crossHostRunnerOf(env: Readonly<Record<string, string | undefined>>): CrossHostRunner {
-  return isShardChild(env) ? { kind: 'sharded_gate' } : { kind: 'none' }
+/** The failing cases of a file's runs so far: its own and, when that one re-ran a failed warm run, the warm run's. */
+export interface FailedRuns {
+  readonly unlistedFailures: readonly FailingCase[]
+  readonly warmFailures?: readonly FailingCase[]
+}
+/**
+ * Whether this node must not run a failed file again, because it is an overloaded shard of a split gate and the file only
+ * timed out: another node's run decides it. Timed out by the typed cause the coordinator reads (`GATE_FILE_FAIL_CAUSE`),
+ * so a file it could not clear (a case failed before the kill) is not handed off and keeps its retry here.
+ */
+export function overloadedHandOff(
+  failed: FailedRuns,
+  load: HostLoad,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  if (!isShardChild(env) || overloadPerCore(load) === null) return false
+  const runs = [failed.unlistedFailures, ...(failed.warmFailures ? [failed.warmFailures] : [])]
+  return foldFlakeCauses(runs.map(failingRunCause)) === 'timeout'
 }
 
 /** `KOVO_CONTENDED_LOAD_SHARE` (a finite share >= 0), else the default. Malformed values throw (fail closed). */
@@ -178,7 +194,7 @@ export function contendedLoadShare(env: Readonly<Record<string, string | undefin
 function planContendedTimeoutRetry<R extends FileRunResult>(
   results: readonly R[],
   { enabled, isolated, load }: Pick<ContendedRetryDeps<R>, 'enabled' | 'isolated' | 'load'>,
-  crossHost: CrossHostRunner,
+  shardChild: boolean,
 ): ContendedPlan<R> {
   const failed = results.filter(r => !r.ok)
   if (failed.length === 0) return { kind: 'skip', reason: 'no_failures' }
@@ -188,26 +204,20 @@ function planContendedTimeoutRetry<R extends FileRunResult>(
   if (failed.length > CONTENDED_RETRY_MAX_FILES) return { kind: 'skip', reason: 'too_many' }
   const overloaded = overloadPerCore(load)
   if (overloaded !== null) {
-    switch (crossHost.kind) {
-      case 'sharded_gate':
-        return { kind: 'cross_host', candidates: failed, loadPerCore: overloaded }
-      case 'none':
-        return { kind: 'overloaded_rerun', candidates: failed, loadPerCore: overloaded }
-      default:
-        return assertNever(crossHost)
-    }
+    const kind = shardChild ? 'cross_host' : 'overloaded_rerun'
+    return { kind, candidates: failed, loadPerCore: overloaded }
   }
   if (!hostContended(load)) return { kind: 'skip', reason: 'host_idle' }
   return { kind: 'retry', candidates: failed }
 }
 
-/** Plan, then re-run each candidate once, strictly sequentially; the first failed retry fails closed. The cross-host
- *  runner is this process's own (`KOVO_GATE_SHARD_CHILD`, crossHostRunnerOf). */
+/** Plan, then re-run each candidate once, strictly sequentially; the first failed retry fails closed. A shard child
+ *  (this process's own `KOVO_GATE_SHARD_CHILD`) hands an overloaded node's files off instead. */
 export async function retryContendedTimeouts<R extends FileRunResult>(
   results: readonly R[],
   deps: ContendedRetryDeps<R>,
 ): Promise<ContendedOutcome<R>> {
-  const plan = planContendedTimeoutRetry(results, deps, crossHostRunnerOf(process.env))
+  const plan = planContendedTimeoutRetry(results, deps, isShardChild(process.env))
   switch (plan.kind) {
     case 'skip':
       return { kind: 'skipped', reason: plan.reason, ok: plan.reason === 'no_failures' }

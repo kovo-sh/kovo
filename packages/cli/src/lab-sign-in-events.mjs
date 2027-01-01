@@ -10,7 +10,7 @@ import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { eventsCommand } from './lab-sign-in-services.mjs'
 import { kovoCommand } from './user-command.mjs'
 
-/** @typedef {{ code: 'sign_in_events_not_taken', message: string }} EventsWarning */
+/** @typedef {import('./lab-news.mjs').FoundAgain<'sign_in_events_not_taken'>} EventsWarning */
 
 /**
  * @param {{ now: () => number, platform: string }} ctx @param {import('./lab-network.mjs').LabEngine} engine

@@ -25,6 +25,7 @@
  *     0 volumes, 0 live timers, `PRAGMA integrity_check = ok`, every already-confirmed finding (and none of the
  *     aborted one), and the exact committed USD spend so an exhausted budget still refuses to run on.
  */
+import { placeRun } from './helpers/place-run.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -147,6 +148,7 @@ import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 const { Store } = await import(${JSON.stringify(moduleUrl('../src/server/store.ts'))})
 const { newProject, newRun, runCommand } = await import(${JSON.stringify(moduleUrl('../src/domain.ts'))})
+const { placeRun } = await import(${JSON.stringify(moduleUrl('./helpers/place-run.ts'))})
 const [dir, handoffPath, origin] = process.argv.slice(1)
 const store = new Store(dir)
 store.client.exec('PRAGMA wal_autocheckpoint = 0')
@@ -165,7 +167,7 @@ function startRun(goal) {
     requestId: randomUUID(), runId: id, action: 'scope', assetIds: disc.candidates.map(c => c.id),
     expectedScopeRevision: disc.scopeRevision, consent: true, saveProject: false, capabilityTier: 2,
   }))
-  store.updateRun(id, { status: 'running', phase: 'investigation' })
+  placeRun(store, id, { status: 'running', phase: 'investigation' })
   const run = store.run(id)
   const asset = run.candidates[0]
   const workers = ['settled', 'inflight'].map(role => {
@@ -304,7 +306,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
             saveProject: false,
             capabilityTier: 2,
           }))
-          seedStore.updateRun(runId, { phase: status === 'complete' ? 'complete' : 'investigation' })
+          placeRun(seedStore, runId, { phase: status === 'complete' ? 'complete' : 'investigation' })
           const run = seedStore.run(runId)
           const asset = run.candidates[0]!
 
@@ -387,7 +389,6 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
             .run(parkedWorker.id, parkedStep.id)
           seedStore.client.prepare("UPDATE board_members SET state = 'working', active_assignment_id = ? WHERE run_id = ? AND handle = 'coordinator'")
             .run(runningWorker.id, runId)
-          seedStore.client.prepare('UPDATE runs SET status = ? WHERE id = ?').run(status, runId)
 
           seeded.set(status, {
             status,
@@ -410,6 +411,10 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
       } finally {
         seedStore.close()
       }
+      // The crash left each run in its status with all of the rows above, which no orderly change of the run would do.
+      const crashed = new DatabaseSync(join(dir, 'kovo.sqlite'))
+      for (const { status, runId } of seeded.values()) crashed.prepare('UPDATE runs SET status = ? WHERE id = ?').run(status, runId)
+      crashed.close()
     }
 
     // 2. Reopen via AppRuntime with autoRecoverStore: false (Store constructor MUST NOT delete lab_containers before startupRecover!)
@@ -510,6 +515,38 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     assert.equal(second.reclaimedContainers.length, 0)
   })
 
+  test('recovery counts what the crash left, not what the pause of the run puts on hold or repairs first', t => {
+    const store = new Store(makeTempDir(t), { autoRecover: false })
+    t.after(() => store.close())
+    const project = store.createProject(newProject.parse({
+      requestId: randomUUID(), name: 'Recovery counts', environment: 'local-lab', seeds: [ORIGIN],
+    }))
+    const { id: runId } = store.createRun(newRun.parse({
+      requestId: randomUUID(), projectId: project.id, goal: 'Count the repair',
+      sourceMode: 'public', capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
+    }))
+    store.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }))
+    placeRun(store, runId, { status: 'running', phase: 'investigation' })
+    const run = store.run(runId)
+    const asset = run.candidates[0]!
+    const [waiting, working] = ['Waiting', 'Working'].map(title => store.makeWorker(run, 'investigation', asset, title, title))
+    const step = store.addChainStep(run, {
+      title: 'Interrupted', hypothesis: 'h', targetAssetIds: [asset.id], skills: ['bola'],
+      dependsOnFactIds: [], dependsOnStepIds: [], sourceOrigins: [ORIGIN],
+    })
+    store.updateWorker(working!.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 30_000 })
+    store.updateChainStep(step.id, { status: 'running', assignedWorkerId: working!.id })
+    store.updateBoardMemberState(runId, 'coordinator', { state: 'working', activeAssignmentId: working!.id })
+    store.recordLabContainer({ runId, containerName: 'kovo-lab-counted', status: 'running' }) // so that the whole report is an event
+
+    store.recover()
+    const event = store.client.prepare("SELECT detail FROM events WHERE kind = 'recovery.completed'").get() as { detail: string }
+    const { pausedRuns, requeuedAssignments, requeuedSteps, resetBoardMembers } = JSON.parse(event.detail) as Record<string, number>
+    assert.deepEqual([pausedRuns, requeuedAssignments, requeuedSteps, resetBoardMembers], [1, 1, 1, 1])
+    assert.deepEqual([waiting, working].map(w => store.worker(w!.id).status), ['queued', 'queued'])
+    assert.equal(store.run(runId).status, 'paused')
+  })
+
   test('standalone Store(dir) stashes reclaimed lab_containers so AppRuntime.startupRecover() still hands them to LabRunner', async t => {
     const dir = makeTempDir(t, 'kovo-crash-standalone-')
     let runId: string
@@ -556,7 +593,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
         requestId: randomUUID(), projectId: project.id, goal: 'Web startup recovery',
         sourceMode: 'public', capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
       })).id
-      seed.client.prepare("UPDATE runs SET status = 'running' WHERE id = ?").run(crashedRunId)
+      placeRun(seed, crashedRunId, { status: 'running' })
       seed.recordLabContainer({ runId: crashedRunId, containerName: 'kovo-lab-web-orphan', status: 'running' })
       seed.close()
     }
@@ -570,7 +607,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
       requestId: randomUUID(), projectId: liveProject.id, goal: 'Fresh live run',
       sourceMode: 'public', capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
     })).id
-    runtime.store.updateRun(liveRunId, { status: 'running', phase: 'investigation' })
+    placeRun(runtime.store, liveRunId, { status: 'running', phase: 'investigation' })
 
     // The live run's status the instant the lab recovery reaches the container CLI (after its store pass).
     const statusAtRecovery: string[] = []

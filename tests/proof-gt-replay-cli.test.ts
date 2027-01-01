@@ -1,5 +1,6 @@
 /**
- * `scripts/proof-gt-replay.mts` real-process contract: recorded Proof-GT cassettes (plain `.jsonl` and gzipped
+ * `scripts/proof-gt-replay.mts` contract, its `main` called in this process and the real script started once for each exit
+ * code it can end with here and for the memory cap: recorded Proof-GT cassettes (plain `.jsonl` and gzipped
  * `.jsonl.gz`) replay through the untouched `createKernel()` replay path; a TP finding confirms, its clean-twin decoy
  * rejects (`fpP0: 0`), `--fail-on-fp` exits 1 on a confirming decoy, and `--bucket` / `--baseline` / `--write-live-md`
  * behave end to end; the retired raw `--export-parity` flag is refused (recall seeds enter git only as
@@ -25,6 +26,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { loopbackPool } from './helpers/loopback-pool.ts'
+import { runCliInProcess } from './helpers/run-cli-in-process.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { cassette, MEMBER_FP, OWNER_FP, roleRound } from './helpers/proof-gt-rbac-cassette.ts'
 import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
@@ -34,6 +36,7 @@ import {
   type PairRow,
 } from '../scripts/lib/proof-gt-pair-accounting.mts'
 import { evaluateProveFlipGate } from '../scripts/lib/prove-flip-gate.mts'
+import { main } from '../scripts/proof-gt-replay.mts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'proof-gt-replay.mts')
@@ -54,13 +57,28 @@ function scratch(t: TestContext): string {
 }
 const jsonl = (rows: readonly object[]): string =>
   `${rows.map(r => JSON.stringify(r)).join('\n')}\n`
-const run = (t: TestContext, args: readonly string[], env: NodeJS.ProcessEnv = process.env) =>
-  spawnAsync(t, process.execPath, [CLI, ...args], { cwd: REPO_ROOT, signal: t.signal, env })
+/** The environment of a real start: an in-process run elsewhere in this file swaps `process.env` while it runs. */
+const HOST_ENV: NodeJS.ProcessEnv = { ...process.env }
+/** The script's `main` in this process: what it replays, writes, prints and returns. */
+const run = (args: readonly string[], env: Readonly<Record<string, string>> = {}) =>
+  runCliInProcess(main, args, { cwd: REPO_ROOT, env })
+/** The real script, for what only a process shows: one case for each exit code it can end with here (0, 1, 64, 75). */
+const start = (
+  t: TestContext,
+  args: readonly string[],
+  env: Readonly<Record<string, string>> = {},
+) =>
+  spawnAsync(t, process.execPath, [CLI, ...args], {
+    cwd: REPO_ROOT,
+    signal: t.signal,
+    env: { ...HOST_ENV, ...env },
+  })
 const readJson = (p: string): Record<string, any> => JSON.parse(readFileSync(p, 'utf8'))
 
 /**
- * Every case below owns its own `mkdtemp` dir and only reads the shared fixtures, so cases (and the independent CLI runs
- * inside a case) run concurrently; the 160 MB memory-cap case stays serial after this group.
+ * Every case below owns its own `mkdtemp` dir and only reads the shared fixtures, so cases run concurrently:
+ * real starts beside each other, in-process runs in turn (`runCliInProcess`). The 160 MB memory-cap case stays serial after
+ * this group.
  */
 describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () => {
   test('fixtures: the TP capsule confirms and its clean twin rejects under the live kernel', () => {
@@ -74,7 +92,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     writeFileSync(path, gzipSync(jsonl([TP, DECOY])))
     const out = join(dir, 'report.json')
     const md = join(dir, 'md', 'proof-gt-loop.md')
-    const r = await run(t, [
+    const r = await start(t, [
       '--cassettes',
       path,
       '--json',
@@ -121,7 +139,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const dir = scratch(t)
     const path = join(dir, 'cassettes.jsonl')
     writeFileSync(path, jsonl([TP, DECOY, FP_DECOY]))
-    const r = await run(t, ['--cassettes', path, '--fail-on-fp'])
+    const r = await start(t, ['--cassettes', path, '--fail-on-fp'])
     assert.equal(r.status, 1, r.stderr)
     assert.match(r.stdout, /FP_DECOY alpha-fp-decoy oracle=intra_tenant_rbac_bfla/)
     assert.match(r.stdout, /fpP0=1/)
@@ -147,7 +165,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const failing = write('failing.jsonl', [TP, DECOY, FP_DECOY])
     const sha = createHash('sha256').update(readFileSync(old)).digest('hex')
     const stale = (path: string, ...args: string[]) =>
-      run(t, ['--cassettes', path, '--summary', '--fail-on-fp', '--fail-on-stale', ...args])
+      run(['--cassettes', path, '--summary', '--fail-on-fp', '--fail-on-stale', ...args])
     const [aged, matching, wrongPulse, partial, wrongSha, noDate, lenient, fp, badSha] =
       await Promise.all([
         stale(old),
@@ -156,7 +174,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
         stale(mixed, '--expect-pulse', 'pulse-a'),
         stale(old, '--expect-sha', '0'.repeat(64)),
         stale(undated),
-        run(t, ['--cassettes', undated, '--fail-on-fp']),
+        run(['--cassettes', undated, '--fail-on-fp']),
         stale(failing),
         stale(old, '--expect-sha', 'zz'),
       ])
@@ -186,7 +204,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const rows = [TP, DECOY, { ...FP_DECOY, caseId: 'quuxly-decoy-1' }]
     writeFileSync(path, jsonl(rows.map(r => ({ ...r, ...named }))))
     const md = join(dir, 'live.md')
-    const r = await run(t, ['--cassettes', path, '--write-live-md', md])
+    const r = await run(['--cassettes', path, '--write-live-md', md])
     assert.equal(r.status, 0, r.stderr)
     const text = readFileSync(md, 'utf8')
     assert.doesNotMatch(text, /quuxly/)
@@ -201,8 +219,8 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const out = join(dir, 'report.json')
     const md = join(dir, 'live.md')
     const [r, look] = await Promise.all([
-      run(t, ['--cassettes', path, '--json', out, '--write-live-md', md, '--fail-on-fp']),
-      run(t, ['--cassettes', path]),
+      run(['--cassettes', path, '--json', out, '--write-live-md', md, '--fail-on-fp']),
+      run(['--cassettes', path]),
     ])
     // Zero replayed decoys is no evidence: the gate fails with its own reason, never `gate=pass` / exit 0.
     assert.equal(r.status, 1, r.stdout)
@@ -229,12 +247,12 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
       ['--cassettes', path],
       ['--cassettes', path, '--fail-on-fp'],
     ]) {
-      const r = await run(t, args)
+      const r = await run(args)
       assert.equal(r.status, 1, `${args.join(' ')}: ${r.stderr}`)
       assert.match(r.stdout, /ACCOUNTING_BROKEN: ZERO_TWIN_KEY_OVERLAP/)
       assert.match(r.stderr, /proof-gt-replay: ACCOUNTING_BROKEN/)
     }
-    const retired = await run(t, ['--cassettes', path, '--fail-on-accounting-broken'])
+    const retired = await run(['--cassettes', path, '--fail-on-accounting-broken'])
     assert.equal(retired.status, 64, retired.stderr)
   })
 
@@ -244,7 +262,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     writeFileSync(bad, `${JSON.stringify(TP)}\n{not json\n`)
     const v2 = join(dir, 'v2.jsonl')
     writeFileSync(v2, jsonl([{ ...TP, schema: 'proof_gt_cassette_v2' }]))
-    const [r1, r2] = await Promise.all([run(t, ['--cassettes', bad]), run(t, ['--cassettes', v2])])
+    const [r1, r2] = await Promise.all([run(['--cassettes', bad]), run(['--cassettes', v2])])
     assert.equal(r1.status, 75)
     assert.match(r1.stderr, /malformed JSON/)
     assert.equal(r2.status, 75)
@@ -269,9 +287,9 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const out = join(dir, 'report.json')
     const parity = join(dir, 'parity')
     const [rb, r, raw] = await Promise.all([
-      run(t, ['--cassettes', cdir, '--bucket', 'old_veto', '--json', bucketed]),
-      run(t, ['--cassettes', cdir, '--baseline', baseline, '--json', out]),
-      run(t, ['--cassettes', cdir, '--baseline', baseline, '--export-parity', parity]),
+      run(['--cassettes', cdir, '--bucket', 'old_veto', '--json', bucketed]),
+      run(['--cassettes', cdir, '--baseline', baseline, '--json', out]),
+      run(['--cassettes', cdir, '--baseline', baseline, '--export-parity', parity]),
     ])
     assert.equal(rb.status, 0, rb.stderr)
     assert.equal(readJson(bucketed).replayed, 1)
@@ -293,8 +311,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const dir = scratch(t)
     writeFileSync(join(dir, 'latest.jsonl.gz'), gzipSync(jsonl([TP, DECOY])))
     const out = join(dir, 'report.json')
-    const env = { ...process.env, KOVO_PROOF_GT_CASSETTES_DIR: dir }
-    const r = await run(t, ['--fail-on-fp', '--json', out], env)
+    const r = await run(['--fail-on-fp', '--json', out], { KOVO_PROOF_GT_CASSETTES_DIR: dir })
     assert.equal(r.status, 0, r.stderr)
     assert.equal(readJson(out).cassettes, join(dir, 'latest.jsonl.gz'))
     assert.equal(readJson(out).replayed, 2)
@@ -307,7 +324,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     writeFileSync(path, jsonl([TP, DECOY, other]))
     const [byApp, byBucket, none] = await Promise.all(
       [['app-b'], ['old_veto'], ['no-such-target']].map(([target]) =>
-        run(t, ['--cassettes', path, '--target', target!, '--json', join(dir, `${target}.json`)]),
+        run(['--cassettes', path, '--target', target!, '--json', join(dir, `${target}.json`)]),
       ),
     )
     assert.equal(byApp!.status, 0, byApp!.stderr)
@@ -331,7 +348,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     writeFileSync(path, jsonl([TP, DECOY, FP_DECOY]))
     const baseline = join(dir, 'baseline.json')
     writeFileSync(baseline, JSON.stringify({ schema: 'proof_gt_replay_report_v2', cases: [] }))
-    const r = await run(t, ['--cassettes', path, '--summary', '--baseline', baseline])
+    const r = await run(['--cassettes', path, '--summary', '--baseline', baseline])
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stdout, /^proof-gt-replay: provable0fp=/)
     assert.match(r.stdout, /\npairs: /)
@@ -345,10 +362,10 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const bad = join(dir, 'bad.jsonl')
     writeFileSync(bad, '{not json\n')
     const [missing, unknown, invalid, unreadable] = await Promise.all([
-      run(t, [], { ...process.env, KOVO_PROOF_GT_CASSETTES_DIR: join(dir, 'empty-default') }),
-      run(t, ['--cassettes', dir, '--bogus']),
-      run(t, ['--cassettes', bad]),
-      run(t, ['--cassettes', join(dir, 'absent.jsonl')]),
+      start(t, [], { KOVO_PROOF_GT_CASSETTES_DIR: join(dir, 'empty-default') }),
+      run(['--cassettes', dir, '--bogus']),
+      start(t, ['--cassettes', bad]),
+      run(['--cassettes', join(dir, 'absent.jsonl')]),
     ])
     assert.equal(missing.status, 64, missing.stdout)
     assert.match(
@@ -388,7 +405,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const reports = await Promise.all(
       ['1', '2'].map(async jobs => {
         const out = join(dir, `report-${jobs}.json`)
-        const r = await run(t, ['--cassettes', path, '--jobs', jobs, '--json', out, '--fail-on-fp'])
+        const r = await run(['--cassettes', path, '--jobs', jobs, '--json', out, '--fail-on-fp'])
         assert.equal(r.status, 1, r.stderr)
         assert.match(r.stdout, /fpP0=1/)
         assert.match(r.stdout, /FP_DECOY alpha-fp-decoy oracle=intra_tenant_rbac_bfla/)
@@ -415,8 +432,8 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const md = join(dir, 'proof-gt-loop.md')
     const multi = join(dir, 'multi.json')
     const [r1, r2] = await Promise.all([
-      run(t, ['--cassettes', path, '--write-live-md', md, '--json', live]),
-      run(t, ['--cassettes', path, '--jobs', '3', '--json', multi]),
+      run(['--cassettes', path, '--write-live-md', md, '--json', live]),
+      run(['--cassettes', path, '--jobs', '3', '--json', multi]),
     ])
     assert.equal(r1.status, 0, r1.stderr)
     assert.match(
@@ -439,7 +456,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const dir = scratch(t)
     const path = join(dir, 'cassettes.jsonl')
     writeFileSync(path, jsonl([TP]))
-    const r = await run(t, ['--cassettes', path, '--compare-tenancy-causal'])
+    const r = await run(['--cassettes', path, '--compare-tenancy-causal'])
     assert.equal(r.status, 64, r.stderr)
     assert.match(r.stderr, /compare-tenancy-causal/)
   })
@@ -455,10 +472,10 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const cut = join(dir, 'cut.jsonl.gz')
     writeFileSync(cut, gz.subarray(0, gz.length - 12))
     const [r0, r, rd, rc] = await Promise.all([
-      run(t, ['--cassettes', path, '--jobs', '0']),
-      run(t, ['--cassettes', path, '--jobs', '2']),
-      run(t, ['--cassettes', dup, '--jobs', '2']),
-      run(t, ['--cassettes', cut, '--write-live-md', join(dir, 'cut.md')]),
+      run(['--cassettes', path, '--jobs', '0']),
+      run(['--cassettes', path, '--jobs', '2']),
+      run(['--cassettes', dup, '--jobs', '2']),
+      run(['--cassettes', cut, '--write-live-md', join(dir, 'cut.md')]),
     ])
     assert.equal(r0.status, 64)
     assert.match(r0.stderr, /--jobs must be a positive integer/)
@@ -543,16 +560,9 @@ async function assertLiveMdUnderCap(
   treeCapMiB: number,
 ): Promise<void> {
   const md = join(dir, 'proof-gt-loop.md')
-  const r = await spawnAsync(
-    t,
-    process.execPath,
-    [CLI, '--cassettes', bundlePath, '--write-live-md', md],
-    {
-      cwd: REPO_ROOT,
-      signal: t.signal,
-      env: { ...process.env, NODE_OPTIONS: '--max-old-space-size=7372' },
-    },
-  )
+  const r = await start(t, ['--cassettes', bundlePath, '--write-live-md', md], {
+    NODE_OPTIONS: '--max-old-space-size=7372',
+  })
   assert.equal(r.status, 0, r.stderr)
   const m = LIVE_LINE.exec(r.stdout)
   assert.ok(m, r.stdout)

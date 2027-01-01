@@ -1,6 +1,6 @@
 /**
  * A codex session runs under the same memory cap as every other worker, and a kernel review that memory ended before it
- * judged anything is run again once instead of failing the job. Real codex / agy dispatch code over fake CLIs;
+ * judged anything is run again once instead of failing the job. Real codex dispatch code over a fake CLI;
  * `systemd-run` / `systemctl` are PATH shims, so no scope is created on this host.
  */
 import assert from 'node:assert/strict'
@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { CODEX_NICE_LEVEL, runCodexWorker } from '../scripts/lib/dispatch-codex.mjs'
 import {
@@ -25,7 +25,6 @@ import {
 import { runReviewPass } from '../scripts/lib/kovo-dispatch-kernel-review-pass.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
-const ROOT = resolve(import.meta.dirname, '..')
 const LINUX = { skip: process.platform === 'linux' ? false : 'systemd scopes exist on Linux only' }
 const GIB = 1024 ** 3
 const OPUS = 'claude-opus-5-6'
@@ -129,20 +128,11 @@ test('a codex session the cap killed ends with exit 137 and says why', LINUX, as
   )
 })
 
-type Reply = { status: number | null; stdout?: string; signal?: string }
+type Reply = { status: number | null; stdout?: string; stderr?: string; signal?: string }
 
-/** One review pass on a host whose agy runs `agy`; `opus` answers each Opus session in order. */
-function review(
-  t: TestContext,
-  agy: string,
-  opus: readonly Reply[],
-  kind: 'neon' | 'opus' = 'neon',
-) {
+/** One review pass; `opus` answers each session in order. */
+function review(t: TestContext, opus: readonly Reply[]) {
   const h = host(t, { result: 'oom-kill' })
-  h.env.KOVO_DISPATCH_AGY_BIN = h.script(join(h.dir, 'agy'), agy)
-  const up = { online: true, agyVersion: '1', signedIn: true, geminiRemainingPct: 50 }
-  const node = { ...up, node: 'local', updatedAt: '2026-01-01T00:00:00Z' }
-  writeFileSync(join(h.dir, 'state/agy-nodes.json'), JSON.stringify({ nodes: [node] }))
   const repo = join(h.dir, 'repo')
   mkdirSync(repo)
   const git = (...args: string[]) => {
@@ -155,25 +145,17 @@ function review(
   git('checkout', '-q', '-b', 'agents/feat')
   git('commit', '-q', '--allow-empty', '-m', 'feat')
   const head = git('rev-parse', 'HEAD')
-  const ran: string[] = []
+  let ran = 0
   const lines: string[] = []
   const spawn = ((cmd: string, args: string[], opts: object) => {
     // The launcher runs inside a `systemd-run` scope of its own.
     const launches = (script: string) => args.some(a => a.endsWith(script))
-    if (launches('dispatch-agy.mts')) {
-      ran.push('neon')
-      // Its lease is the caller's: this host's real load never delays the test.
-      const env = { ...h.env, KOVO_POOL_NODE: 'local' }
-      return spawnSync(cmd, args, { ...opts, env, cwd: ROOT })
-    }
     if (!launches('dispatch-worker.mjs')) return spawnSync(cmd, args, opts)
-    const reply = opus[ran.filter(r => r === 'opus').length]
+    const reply = opus[ran++]
     assert.ok(reply, 'an unplanned Opus session started')
-    ran.push('opus')
     return { stdout: '', stderr: '', signal: null, ...reply }
   }) as unknown as typeof spawnSync
-  const model = kind === 'opus' ? OPUS : 'gemini-4-neon-high'
-  const reviewer: KernelReviewer = { kind, model, reason: 'test', sumPct: null, node: null }
+  const reviewer: KernelReviewer = { model: OPUS, reason: 'default_opus' }
   const deps = {
     ...{ repoRoot: repo, env: h.env, spawnSync: spawn, reviewer, attestedHead: head },
     say: (line: string) => void lines.push(line),
@@ -192,59 +174,50 @@ function review(
       head,
       { pass: 'full' },
     )
-  return { failure: run(), ran, deps, log: lines.join('\n') }
+  const failure = run()
+  return { failure, ran, deps, log: lines.join('\n') }
 }
-const OPUS_REJECTS = { status: 0, stdout: 'KERNEL_REVIEW_REJECT\na clean twin confirms' }
 
 test(
-  'a Neon review that memory ended without a verdict goes to Opus, whose rejection stands',
+  'a review that memory ended without a verdict is run again, and that rejection stands',
   LINUX,
   t => {
-    // Killed itself, or it finished after the cap killed one of its children.
-    for (const agy of [KILLED, `echo '{"result":"my repro script was killed"}'`, 'exit 0']) {
-      const r = review(t, agy, [OPUS_REJECTS])
-      assert.deepEqual(r.ran, ['neon', 'opus'], r.log)
-      assert.match(
-        r.log,
-        /KERNEL_REVIEW_SPILLOVER_FALLBACK .*reason=session_oom detail="oom:MemoryMax=8G:result:oom-kill;/,
-      )
-      assert.equal(r.deps.reviewer.model, OPUS)
-      assert.match(r.failure?.detail ?? '', /^reviewer rejected/)
-    }
+    const rejects = { status: 0, stdout: 'KERNEL_REVIEW_REJECT\na clean twin confirms' }
+    const r = review(t, [{ status: 137 }, rejects])
+    assert.equal(r.ran, 2, r.log)
+    assert.match(r.log, /KERNEL_REVIEW_OOM_RERUN .*reason=session_oom detail="exit-137;/)
+    assert.equal(r.deps.reviewer.model, OPUS)
+    assert.match(r.failure?.detail ?? '', /^reviewer rejected/)
   },
 )
 
 test('a rejection of a session that lost a child to the cap is never reviewed away', LINUX, t => {
   const line = `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: 'reject', bypassCaseId: 'c', summary: 'no' })}`
-  for (const text of ['KERNEL_REVIEW_REJECT\na clean twin confirms', line]) {
-    const r = review(t, `cat <<'J'\n${JSON.stringify({ result: text })}\nJ`, [])
-    assert.deepEqual(r.ran, ['neon'], r.log)
+  const stderr = '[child-mem-cap] post-job oom:MemoryMax=8G:result:oom-kill'
+  for (const stdout of ['KERNEL_REVIEW_REJECT\na clean twin confirms', line]) {
+    const r = review(t, [{ status: 0, stdout, stderr }])
+    assert.equal(r.ran, 1, r.log)
     assert.match(r.failure?.detail ?? '', /^reviewer rejected/)
   }
 })
 
 test('memory reruns a review once per chain, then it fails closed as no rejection', LINUX, t => {
   const oom = { status: 137 }
-  const cases = [
-    { kind: 'neon', opus: [oom], ran: ['neon', 'opus'] },
-    { kind: 'opus', opus: [oom, oom], ran: ['opus', 'opus'] },
-    { kind: 'opus', opus: [{ status: null, signal: 'SIGKILL' }, oom], ran: ['opus', 'opus'] },
-  ] as const
-  for (const { kind, opus, ran } of cases) {
-    const r = review(t, KILLED, opus, kind)
-    assert.deepEqual(r.ran, ran, r.log)
+  for (const first of [oom, { status: null, signal: 'SIGKILL' }]) {
+    const r = review(t, [first, oom])
+    assert.equal(r.ran, 2, r.log)
     assert.match(r.failure?.detail ?? '', /^reviewer exit=137/)
     assert.equal(r.failure?.rejection, null)
     assert.equal(r.deps.reviewedSession, null)
-    if (kind === 'opus') assert.match(r.log, /KERNEL_REVIEW_OOM_RERUN .*reason=session_oom /)
+    assert.match(r.log, /KERNEL_REVIEW_OOM_RERUN .*reason=session_oom /)
   }
-  // Any other failed Opus session still fails at once.
-  assert.deepEqual(review(t, KILLED, [{ status: 1 }], 'opus').ran, ['opus'])
+  // Any other failed session still fails at once.
+  assert.equal(review(t, [{ status: 1 }]).ran, 1)
 })
 
 test('only memory evidence counts as a memory kill', () => {
   assert.equal(sessionMemoryKill({ status: 0 }), null)
-  assert.equal(sessionMemoryKill({ status: 1, stderr: 'reason=agy-oom:x' }), null)
+  assert.equal(sessionMemoryKill({ status: 1 }), null)
   assert.equal(sessionMemoryKill({ status: null, signal: 'SIGTERM' }), null)
   assert.equal(sessionMemoryKill({ status: 137 }), 'exit-137')
 })

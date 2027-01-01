@@ -179,8 +179,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'every explore round of every worker, one appended line per exchange',
     schema:
       '{workerId, roundId, origin, method, pathTemplate, persona, status, bytes, bodyDigest, ' +
-      'redirectLocationTemplate, redirectTarget, fork, opId, surfacePath, wireRoute, ' +
-      "graphqlErrors?: {kind: 'refused'|'partial', erroredFields}} (graphqlErrors: a 2xx GraphQL answer held errors; " +
+      'redirectLocationTemplate, redirectTarget, attestedOwners, fork, opId, surfacePath, wireRoute, ' +
+      "graphqlErrors?: {kind: 'refused'|'partial', erroredFields}} (attestedOwners: the personas whose planted data " +
+      'the answer showed its sender; graphqlErrors: a 2xx GraphQL answer held errors; ' +
       'refused: none of the fields asked for, so not served; wireRoute: the path as sent, ids ' +
       "unfolded; redirectTarget: null | {kind: 'route', status, relation: 'same_origin'|'cross_origin', origin, pathTemplate, " +
       "dispatch, queryKeys, carriesValue, effect: 'sign_in_bounce'|'session_cookie_issued'|'none'} | " +

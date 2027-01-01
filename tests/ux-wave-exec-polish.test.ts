@@ -11,6 +11,7 @@ import { Execution } from '../src/server/execution.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
@@ -79,7 +80,7 @@ function createAndApproveRun(
     consent: true,
     ...(opts.approvedPersonaIds ? { approvedPersonaIds: opts.approvedPersonaIds } : {}),
   }))
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   return { projectId: project.id, runId, origin }
 }
 
@@ -249,7 +250,7 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
     consent: true,
     approvedPersonaIds: [createdPersona.id],
   }))
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
 
   const calls: Array<{ method: string; url: string; ts: number }> = []
   const execution = new Execution(storage, { broker: makeStubBroker(calls) })

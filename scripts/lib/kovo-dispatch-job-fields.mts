@@ -129,7 +129,7 @@ export function choice<T extends string>(flag: string, value: unknown, choices: 
   const known = (v: unknown): v is T => (choices as readonly unknown[]).includes(v)
   if ((choices as readonly string[]) === REVIEW_MODEL_CHOICES && !known(value))
     throw new KovoDispatchUsageError(
-      `${flag} must be opus (got ${JSON.stringify(value)}): a job may only pin opus; the reviewer setting picks Neon`,
+      `${flag} must be opus (got ${JSON.stringify(value)}): a job may only pin opus`,
     )
   if (!known(value))
     throw new KovoDispatchUsageError(

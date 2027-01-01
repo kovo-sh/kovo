@@ -5,6 +5,7 @@
  * finalize-time per-origin coverage facts, and pure-v9 Report/UI parity (OWASP coverage cells via a
  * host callback, seeded chain-step settlement, threat-model entries, Wave-2 round telemetry).
  */
+import { On } from '../storage/run-machine.ts'
 import { isLocalLabAutoApprovalOrigin, type CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import { projectLabGateway } from '../boundary/custody/lab-gateway.ts'
@@ -216,7 +217,7 @@ const PRE_INVESTIGATION_PHASE: Readonly<Record<Phase, boolean>> = {
 export function markV9InvestigationPhase(host: Pick<LiveRunGraph, 'storage'>, run: Run): void {
   try {
     const fresh = host.storage.run(run.id)
-    if (fresh.status === 'running' && PRE_INVESTIGATION_PHASE[fresh.phase]) host.storage.updateRun(run.id, { phase: 'investigation' })
+    if (fresh.status === 'running' && PRE_INVESTIGATION_PHASE[fresh.phase]) host.storage.send(run.id, On.Enter({ phase: 'investigation' }))
   } catch { /* store closed / run gone: the phase is cosmetic and finalize still closes the run */ }
 }
 

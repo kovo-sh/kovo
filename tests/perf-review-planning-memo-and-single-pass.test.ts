@@ -177,7 +177,7 @@ describe('1. one settlement per lead', () => {
     s.seal(probedBy(stripped(), 'viewer_a'))
     s.seal({ ...probedBy(stripped(), 'viewer_a'), oracle: 'bola' })
     s.seal({ ...stripped(), oracle: 'tenancy_canary' })
-    await s.close(s.open(), 'complete')
+    await s.closePaused(s.open())
     const open = s.leads()
     assert.equal(open.length, 3)
 
@@ -393,7 +393,7 @@ test('3. an exchange and a capsule are read once until `release`, and again afte
   }
   const [id] = s.record([hit])
   s.seal(stripped())
-  await s.close(s.open(), 'complete')
+  await s.closePaused(s.open())
   const session = s.open()
   const { storage } = session.graph
   const seen = { exchanges: 0, readers: 0, open: 0 }

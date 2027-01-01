@@ -59,6 +59,8 @@ const detailsOf = (s: Scan, kind: string): Record<string, unknown>[] =>
   s.storage.eventsAfter(s.runId, 0).flatMap(e => (e.kind === kind ? [e.detail] : []))
 const convictionsOf = (s: Scan) => s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId)
 const convict = (s: Scan) => s.close(s.open(), 'complete', async () => CONVICTS)
+/** The same, with the run paused as its review ends, so a resume closes it again. */
+const convictPaused = (s: Scan) => s.closePaused(s.open(), async () => CONVICTS)
 
 const CLAIMS = ['access_control', 'field_scope_rls'].map(name => ({
   vulnClass: name,
@@ -83,7 +85,7 @@ describe('EFFECT: one sealed effect, one conviction', () => {
   test('a claim sealed after the conviction buys no second one', async t => {
     const s = await closeScan(t)
     s.seal(under('field_scope_rls', stripped()))
-    assert.equal((await convict(s)).argued.length, 1)
+    assert.equal((await convictPaused(s)).argued.length, 1)
     s.seal(stripped())
     assert.deepEqual((await convict(s)).argued, [])
     assert.equal(s.leads().length, 2)
@@ -217,13 +219,13 @@ describe('PARAM: the sealed object selector is part of the operation', () => {
   test('a selector sealed in a later close keeps the stored lead, its conviction and its triage', async t => {
     const s = await closeScan(t)
     s.seal(attempt('p-first', { doc_id: FILE_ID }, null))
-    const { argued } = await convict(s)
+    const { argued } = await convictPaused(s)
     const [lead] = s.leads()
     assert.ok(lead !== undefined)
     assert.deepEqual(argued, [lead.id])
 
     s.seal(byDoc)
-    const again = await convict(s)
+    const again = await convictPaused(s)
     assert.deepEqual(again.argued, [], 'the convicted effect is not paid for twice')
     assert.equal(again.settled?.['retracted'], 0)
     assert.deepEqual(
@@ -254,7 +256,7 @@ describe('PARAM: the sealed object selector is part of the operation', () => {
   test('a lead the operator dismissed stays dismissed once its selector is sealed', async t => {
     const s = await closeScan(t)
     s.seal(attempt('p-first', { doc_id: FILE_ID }, null))
-    await s.close(s.open(), 'complete')
+    await s.closePaused(s.open())
     const [lead] = s.leads()
     assert.ok(lead !== undefined)
     s.storage.setVerificationLeadDisposition(s.runId, lead.id, 'dismissed')

@@ -52,6 +52,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
@@ -282,7 +283,7 @@ test('a run that left a board lead alone skips the pass: no conversation, no rev
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
   const graph = composeRun(
     {
       storage,

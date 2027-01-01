@@ -30,7 +30,7 @@ import { isPlace, OPENROUTER_PLACE, OTHER_PROVIDERS } from './model-providers.mj
 import { HOST_PROCESSES, isSameProcess, isSurelySameProcess, processMark } from './process-identity.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
 import { acquireLockFile, lockRecord, mtimeOrNull } from './setup-lock.mjs'
-import { SIGN_IN_STAGES } from './setup-state.mjs'
+import { aboutNow, SIGN_IN_STAGES } from './setup-state.mjs'
 import { recordSignInFailure, supersedeSignInFailure } from './signin-failure.mjs'
 import { CliError, createContext } from './util.mjs'
 
@@ -51,11 +51,12 @@ const LISTENER_START_MS = 10_000
  * @typedef {{source: string, profileId: string, profileName: string, model: string,
  *   credit: import('./openrouter-auth.mjs').CreditStatus}} SavedProfile
  * @typedef {({kind:'waiting', pid:number, sink:SignInSink, url:string, expiresAt:number}
- *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile}
+ *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile, setupId?:string|null}
  *   | {kind:'staged', pid:number, sink:'stage'}
  *   | ({kind:'needs_human', pid:number, sink:SignInSink, action:string, url:string|null} & SignInFailure)
  *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)) & {way: SignInWay, madeAt?: number}
- *   & import('./process-identity.mjs').ProcessMark} ListenerState
+ *   & import('./process-identity.mjs').ProcessMark} ListenerState `saved.setupId`: whose server got the key (`aboutNow`), null
+ *   for that of the first setup; a listener of an older Kovo does not say it
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
  * @typedef {({kind:'ready'} & SavedProfile) | {kind:'staged'}
  *   | {kind:'needs_human', reason:string, action:string, url:string, way:SignInWay}
@@ -219,13 +220,24 @@ const isLinkOpen = (home, state, nowMs) =>
   state.kind === 'waiting' && nowMs < state.expiresAt && isSameProcess(...listenerOf(home, state))
 
 /**
- * The background sign-in as it stands now: `waiting` only while its link can still be used. A listener writes how it ended and then
+ * Did this sign-in save its key in a server that Kovo has no more? One that does not say where is for the server to answer.
+ * @param {string} home @param {Extract<ListenerState, { kind: 'saved' }>} state
+ */
+export function isInOtherServer(home, { setupId }) {
+  const now = aboutNow(home)
+  return setupId !== undefined && now !== null && setupId !== (now.setupId ?? null)
+}
+
+/**
+ * The background sign-in as it stands now: `waiting` only while its link can still be used, `saved` only while Kovo has the server that got
+ * the key. A listener writes how it ended and then
  * exits, so what a gone one left is read once more. One that is gone without a word (the computer slept or restarted) left a link
  * that has ended.
  * @param {string} home @param {number} nowMs @returns {ListenerState | null}
  */
 export function signInNow(home, nowMs) {
   const first = readSignInState(home)
+  if (first?.kind === 'saved' && isInOtherServer(home, first)) return null
   if (first?.kind !== 'waiting' || isLinkOpen(home, first, nowMs)) return first
   const last = readSignInState(home)
   if (last?.kind !== 'waiting' || isLinkOpen(home, last, nowMs)) return last
@@ -424,8 +436,10 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     if (saved.kind === 'ready') {
       answer(connected())
       const { source, profileId, profileName, model, credit } = saved
+      const now = aboutNow(home)
       return publish({
         kind: 'saved',
+        ...(now === null ? {} : { setupId: now.setupId ?? null }),
         profile: { source, profileId, profileName, model, credit },
       })
     }

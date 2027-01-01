@@ -17,6 +17,7 @@ import { buildCoverageGapReport } from '../src/server/app/export/coverage-gaps/c
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -80,7 +81,7 @@ function seedRun(
       consent: true,
     }),
   )
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   storage.setEnvironmentMode(storage.run(runId), mode)
   return { storage, runId }
 }

@@ -41,6 +41,7 @@ import {
   type DbSession, type FtsMode, type MigrationContext, type MigrationRunReport, type MigrationStep, type StoreOptions,
 } from './storage/store-session.ts'
 import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
+import { forceToDisk } from './core/fs/durable-file.ts'
 import { changeStoreForm } from './storage/store-before-migration.ts'
 import { acquireProcessLock, openStoreReadOnly, releaseProcessLock, type StoreProcessLock } from './storage/store-facade-open.ts'
 import {
@@ -419,6 +420,16 @@ export class Store {
     return this.session.transaction(fn, options)
   }
 
+  /**
+   * What was committed, and which keys and sign-ins were removed, before this call is on the disk when it resolves. `scripts/serve.ts`
+   * waits for it before it answers a call that changes something, so no such call has to ask for it. A scan goes on meanwhile.
+   */
+  async forceToDisk(): Promise<void> {
+    const { logFile } = this.dbContext
+    if (logFile !== null) await forceToDisk(logFile, 'file')
+    await forceToDisk(kovoCredentialsDir(this.directory), 'folder')
+  }
+
   afterCommit(fn: () => void): void { this.session.afterCommit(fn) }
   /** Authoritative W1-B storage transaction context (`storage/db-context.ts`) behind `transaction` / `afterCommit`. */
   get dbContext() { return this.session.dbContext }
@@ -539,6 +550,7 @@ export class Store {
   makeWorker(...args: Parameters<RunsRepository['makeWorker']>) { return this.runsRepo.makeWorker(...args) }
   updateRun(...args: Parameters<RunsRepository['updateRun']>) { return this.runsRepo.updateRun(...args) }
   updateWorker(...args: Parameters<RunsRepository['updateWorker']>) { return this.runsRepo.updateWorker(...args) }
+  send(...args: Parameters<RunsRepository['send']>) { return this.runsRepo.send(...args) }
   setStatus(...args: Parameters<RunsRepository['setStatus']>) { return this.runsRepo.setStatus(...args) }
   writeReport(...args: Parameters<RunsRepository['writeReport']>) { return this.runsRepo.writeReport(...args) }
   command(...args: Parameters<RunsRepository['command']>) { return this.runsRepo.command(...args) }

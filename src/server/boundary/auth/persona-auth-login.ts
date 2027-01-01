@@ -241,8 +241,12 @@ export async function browserLoginStrategy(
       await act(submitting)
       const pressing = { submitting, activity }
       const reached = await answerToPress(p, covering, next, pressing, deps.timeoutMs)
-      if (next.length === 0 || reached?.state === 'hidden' || submitting.stopped.aborted)
+      if (next.length === 0 || reached?.state === 'hidden' || submitting.stopped.aborted) {
+        const untilMs = Date.now() + deps.timeoutMs
         await activity.quiet(submitting.over, deps.timeoutMs)
+        // The app's answer may end the step while the page it leads to has yet to come.
+        await activity.arrived(containment.signal, Math.max(1, untilMs - Date.now()))
+      }
     })
   }
   const isLabFirebase = whenCanonicalOrigin(origin =>

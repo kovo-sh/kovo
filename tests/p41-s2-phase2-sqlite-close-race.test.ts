@@ -38,6 +38,7 @@ import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-inpu
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const DRAIN_MS = 40
 
@@ -108,7 +109,7 @@ async function closingScan(
     saveKernelInputSnapshot(storage, JSON.parse(strippedSnapshotRow().snapshotJson), { runId })
       .saved,
   )
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
 
   let ended: 'replied' | 'aborted' | null = null
   let onArguing = (): void => undefined

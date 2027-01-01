@@ -1,7 +1,8 @@
 /**
  * Real Chromium: a sign-in form that shows its button switched on before the script that hears a press is there. A press that
  * nothing followed is done once more when the page is more ready, and never when the page sent something: the app counts the
- * requests here. When that does nothing either, the message says that nothing was sent, and blames no account.
+ * requests here. When that does nothing either, the message says that nothing was sent, and blames no account. Also a press that
+ * worked and whose page comes slowly: that is no press that failed.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
@@ -9,9 +10,9 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
-import { mailSignInApp } from './helpers/mail-sign-in-app.ts'
-import { chromiumGap, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
-import { signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
+import { mailSignInApp, StubCatcher } from './helpers/mail-sign-in-app.ts'
+import { chromiumGap, SESSION_COOKIE, signedInAs } from './helpers/real-sign-in-browser.ts'
+import { formPostIdp, signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP = await chromiumGap()
@@ -225,5 +226,123 @@ describe('a press that nothing followed', { concurrency: 4 }, () => {
     assert.equal(ended.code, 'AUTH_FAILED', ended.message)
     assert.match(ended.message, /refused nobody/)
     assert.deepEqual([presses, writes], [1, []])
+  })
+})
+
+/** Longer than a press may take, and less than the step has. */
+const SLOW_MS = 5_500
+const IN = { status: 303, headers: { ...SESSION_COOKIE, location: '/home' } }
+
+describe('a press that opens a page which comes slowly', { concurrency: 4 }, () => {
+  const post = (action: string, inside: string) =>
+    `<form method="post" action="${action}">${inside}</form>`
+  const BUTTON = '<button>Sign in</button>'
+
+  for (const [by, button] of [
+    ['its button', BUTTON],
+    ['Enter', BUTTON.replace('>', ' hidden>')],
+  ] as const)
+    test(`a password form sent by ${by} is signed in with, and sent once`, async t => {
+      if (SKIP !== null) return t.skip(SKIP)
+      const { ended, writes } = await signIn(t, post('/enter', EMAIL + PASSWORD + button), {
+        routes: { 'POST /enter': { ...IN, afterMs: SLOW_MS } },
+      })
+      signedInAs(ended)
+      assert.deepEqual(writes, ['POST /enter'])
+    })
+
+  test('a form that hides once it is sent is no page that arrived', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const hides =
+      '<script>document.forms[0].onsubmit = event => { event.target.hidden = true }</script>'
+    const { ended, writes } = await signIn(t, post('/enter', EMAIL + PASSWORD + BUTTON) + hides, {
+      routes: { 'POST /enter': IN, 'GET /home': { afterMs: SLOW_MS } },
+    })
+    signedInAs(ended)
+    assert.deepEqual(writes, ['POST /enter'])
+  })
+
+  test('a form whose page still loads a script is sent once', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const { ended, writes } = await signIn(t, post('/enter', EMAIL + PASSWORD + BUTTON) + LIBRARY, {
+      routes: { ...library(''), 'POST /enter': { ...IN, afterMs: SLOW_MS } },
+    })
+    signedInAs(ended)
+    assert.deepEqual(writes, ['POST /enter'])
+  })
+
+  test('an address step that leads to another page goes on there', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const { ended, writes } = await signIn(t, post('/address', EMAIL + BUTTON), {
+      routes: {
+        'POST /address': { status: 303, headers: { location: '/secret' } },
+        'GET /secret': { body: post('/enter', PASSWORD + BUTTON), afterMs: SLOW_MS },
+        'POST /enter': IN,
+      },
+    })
+    signedInAs(ended)
+    assert.deepEqual(writes, ['POST /address', 'POST /enter'])
+  })
+
+  test('the way to a provider, and the way back from its page', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    // What its page took before it showed the button is gone from the time of the press, and not from the time of what follows.
+    const [shownAfterMs, timeoutMs] = [4_000, SLOW_MS + 3_500]
+    const idp = await formPostIdp(
+      t,
+      origin => ({
+        ...{ status: 302, headers: { location: `${origin}/callback?code=c-1` } },
+        afterMs: SLOW_MS,
+      }),
+      `<style>button { visibility: hidden }</style><script>setTimeout(() => {
+      document.querySelector('button').style.visibility = 'visible' }, ${shownAfterMs})</script>`,
+    )
+    const app = await signInFlowApp(t, {
+      'GET /login': { body: post('/start', BUTTON) },
+      'POST /start': { status: 303, headers: { location: idp.signInUrl }, afterMs: SLOW_MS },
+      'GET /callback': IN,
+    })
+    idp.returnTo(app.origin)
+    signedInAs(await signInAt(app.origin, { vendorRoutes: idp.routes, timeoutMs }))
+    assert.equal(idp.signIns.length, 1)
+  })
+
+  for (const slow of ['answer', 'page after it'] as const)
+    test(`the button behind a mailed link, with a slow ${slow}`, async t => {
+      if (SKIP !== null) return t.skip(SKIP)
+      const mailbox = new StubCatcher()
+      const token = '3f9a1c7be0d2445f8a61'
+      const app = await signInFlowApp(t, {
+        'GET /login': { body: post('/request', EMAIL + BUTTON) },
+        'POST /request': () => {
+          const links = [`${app.origin}/verify?token=${token}`]
+          mailbox.deliver({ to: [ACCOUNT.email], links, lines: ['Sign in'] })
+          return { body: 'Check your email' }
+        },
+        'GET /verify': {
+          body: post('/confirm', `<input type="hidden" name="token" value="${token}">${BUTTON}`),
+        },
+        'POST /confirm': { ...IN, afterMs: slow === 'answer' ? SLOW_MS : 0 },
+        'GET /home': { afterMs: slow === 'answer' ? 0 : SLOW_MS },
+      })
+      const mail = { kind: 'lab_mail', secret: 'link', hint: null, mailbox } as const
+      signedInAs(await signInAt(app.origin, { mail, timeoutMs: LIMIT_MS }))
+      assert.deepEqual(app.writes, ['POST /request', 'POST /confirm'])
+    })
+
+  test('a control that opens a page without a form was pressed', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const info = t.mock.method(console, 'info', () => {})
+    const { ended } = await signIn(t, '<a href="/about">About</a>', {
+      routes: { 'GET /about': { body: '<p>About us</p>', afterMs: SLOW_MS } },
+      timeoutMs: 15_000,
+    })
+    assert.ok(ended instanceof PersonaAuthError, String(ended))
+    assert.match(ended.message, /Kovo pressed 1 of its controls/)
+    const said = info.mock.calls.map(call => String(call.arguments[0]))
+    assert.deepEqual(
+      said.filter(line => line.includes('click_failed')),
+      [],
+    )
   })
 })

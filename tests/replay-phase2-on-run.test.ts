@@ -47,6 +47,7 @@ import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synt
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'replay-phase2-on-run.mts')
 const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
@@ -179,7 +180,7 @@ async function recordRun(
       ...{ route, origin: null, routePath: null, oracle, text },
     })
   // A finished run that spent its whole operator budget: the replay reopens both on its clone.
-  storage.updateRun(runId, { status: 'complete', phase: 'complete' })
+  placeRun(storage, runId, { status: 'complete', phase: 'complete' })
   storage.updateRun(runId, { spentUsd: storage.run(runId).budgetUsd })
   storage.flushNow()
   const db = join(root, 'data', 'kovo.sqlite')

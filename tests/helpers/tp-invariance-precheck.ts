@@ -17,7 +17,23 @@ import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../../scripts/lib/merge-train-ke
 import { cleanTwinPrecheckHarness, REPO } from './clean-twin-precheck-harness.ts'
 import { corpusDirOf, smallRunEnv, smallTpCorpusFiles } from './small-fuzz-run.ts'
 
-export const REAL_TP_FUZZER = pathToFileURL(join(REPO, TP_INVARIANCE_FUZZER_REL)).href
+const REAL_TP_FUZZER = pathToFileURL(join(REPO, TP_INVARIANCE_FUZZER_REL)).href
+const WORKER_POOL = pathToFileURL(join(REPO, 'scripts/lib/clean-twin-worker-pool.mts')).href
+
+/**
+ * Script text that runs the real CLI on its own argv plus `flags`. Importing the CLI starts nothing (its start line runs only
+ * in the started program), so the text makes the pool, calls `main` and closes the pool, as that line does.
+ */
+export const realTpFuzzer = (...flags: readonly string[]): string => `
+const { main } = await import(${JSON.stringify(REAL_TP_FUZZER)})
+const { createCleanTwinPool } = await import(${JSON.stringify(WORKER_POOL)})
+const pool = createCleanTwinPool(4)
+try {
+  process.exitCode = await main([...process.argv.slice(2), ...${JSON.stringify(flags)}], pool)
+} finally {
+  await pool.close()
+}
+`
 
 export function tpPrecheckHarness() {
   const scratch = mkdtempSync(join(tmpdir(), 'clean-twin-tp-precheck-'))
@@ -65,6 +81,4 @@ registerHooks({
     return { ...loaded, source: source.replace(call, () => broken) + evaluator }
   },
 })
-process.argv.push('--no-combos')
-await import(${JSON.stringify(REAL_TP_FUZZER)})
-`
+${realTpFuzzer('--no-combos')}`

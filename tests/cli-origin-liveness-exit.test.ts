@@ -24,6 +24,7 @@ import {
 } from '../src/server/engine/coding-swarm/run-failure-settlement.ts'
 import type { Store } from '../src/server/store.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** A real store with one scan run; `end` records the terminal event the live seam emits for that ending. */
 function settledScan(
@@ -72,7 +73,7 @@ function settledScan(
     storage.event(runId, 'v9.option7.completed', 'completed', { stopReason: 'finished' })
   }
   // A failed engine with partial progress still settles the run row complete (live-adapters finalizeRun).
-  storage.updateRun(runId, { phase: 'complete', status: 'complete' })
+  placeRun(storage, runId, { phase: 'complete', status: 'complete' })
   return { storage, runId }
 }
 

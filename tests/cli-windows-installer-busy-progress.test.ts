@@ -183,7 +183,7 @@ test(
       home,
       'runtime',
       { kind: 'runtime' },
-      { runtime: runtime.runtimeFor },
+      { runtime: runtime.runtimeFor, bootId: async () => 'boot-1' },
       Date.now(),
     )
     assert.equal(elevated.length, 1)

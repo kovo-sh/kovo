@@ -173,6 +173,24 @@ function isNamedEntry(entries: readonly unknown[], at: number, ids: ReadonlySet<
   return [...rows[at]!].some(([field, id]) => id !== null && ids.has(id) && isKey(field))
 }
 
+/** Some list lost every entry it had. */
+export const emptiesList = (change: CollectionChange): boolean =>
+  change.kind === 'removed' && change.runs.some(({ entries, count }) => entries.length === count)
+
+/**
+ * Some list of the document lost the one entry `ids` name and kept the others as they were, whatever else changed beside
+ * it. That tells what two reads show, for advice; it credits no write (`vanishedEntryOf` does).
+ */
+export function lostNamedEntry(was: unknown, now: unknown, ids: ReadonlySet<string>): boolean {
+  if (Array.isArray(was) && Array.isArray(now)) {
+    const step = listStepOf(was, now, [])
+    if (step?.kind === 'run' && step.by === -1) return isNamedEntry(was, step.run.at, ids)
+    return was.length === now.length && was.some((entry, i) => lostNamedEntry(entry, now[i], ids))
+  }
+  if (!isRecord(was) || !isRecord(now)) return false
+  return Object.keys(was).some(k => Object.hasOwn(now, k) && lostNamedEntry(was[k], now[k], ids))
+}
+
 /** The leaves of the one entry the document lost, when `ids` name it. `[]`: no such entry. */
 export function vanishedEntryOf(
   change: CollectionChange,

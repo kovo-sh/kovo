@@ -21,7 +21,7 @@ import { APPEND_FLAG, APPEND_WINDOW_SEC } from './kovo-dispatch-dag-inbox.mts'
 import { DEFAULT_RED_LOCK_WAIT_SEC } from './kovo-dispatch-dag-red-main.mts'
 import { DEFAULT_AUTO_REPAIR } from './kovo-dispatch-dag.mjs'
 import { NO_AUTO_ESCALATE_FLAG, OPENCODE_TIER, OPUS56_MODEL } from './kovo-dispatch-escalation.mts'
-import { DEFAULT_REVIEW_MODEL, REVIEW_MODEL_CHOICES } from './kovo-dispatch-kernel-review-brief.mts'
+import { REVIEW_MODEL_CHOICES } from './kovo-dispatch-kernel-review-brief.mts'
 import { MERGE_LOCK_TIMEOUT_MS } from './kovo-dispatch-merge-lock.mjs'
 import { PREFLIGHT_REVIEW_USAGE } from './kovo-dispatch-preflight-review.mjs'
 import { MERGE_REMOTE_GATE } from './kovo-dispatch-results.mjs'
@@ -268,10 +268,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --allow-deep-dag <reason>  --dag / --append only: launch despite a DAG_PARALLELISM_VIOLATION (critical path > 3 hops, a > 5
                          src/scripts-file blocker with >= 2 waiters, or a CLI-wide --after-branch barrier); >= 8 chars, names every
                          flagged job id, logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
-  --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort of an Opus reviewer (Neon always runs high; omitted: the
-                         reviewer's default). Per job: "reviewEffort" wins over the CLI default.
-  --review-model ${REVIEW_MODEL_CHOICES.join('|')}  pin the R3-05 reviewer of a job to claude-opus-5-6 (default: KERNEL_REVIEWER_SETTING,
-                         now ${DEFAULT_REVIEW_MODEL}). auto/neon are rejected (exit 2): the setting, never a job, picks Neon.
+  --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort of the kernel reviewer (omitted: its default). Per job: "reviewEffort" wins over the CLI default.
+  --review-model ${REVIEW_MODEL_CHOICES.join('|')}  the R3-05 reviewer, claude-opus-5-6 for every job; any other value is rejected (exit 2).
                          Per job: "reviewModel" wins over the CLI default.
   --allow-kernel         implement jobs may touch scripts/kernel-manifest.json / src/server/kernel/** files. Without it
                          (or --kernel-review), such a job fails KERNEL_MANIFEST_VIOLATION <files> before any merge (branch
