@@ -4,6 +4,7 @@
  * followed a write naming the account's own attested principal (another persona's role or credential change) is reported
  * with the exchange that caused it.
  */
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { keep } from '../../interlock/memory.ts'
 import {
   type EndedBy,
@@ -84,7 +85,7 @@ export class PersonaAuthLifecycle {
   }
 
   send(personaKey: string, event: On): void {
-    this.#logins.send(personaKey, event)
+    unwrapOrThrow(this.#logins.send(personaKey, event), no => new Error(no))
   }
 
   /** When the login in use on an origin began: an account has one shared login for all of them, an isolated one is for one. */
