@@ -147,7 +147,9 @@ describe('a canary that crossed principals', () => {
   const canaries = {
     foreign_canary: { foreignCanaryHits: [{ ...hit, relation: 'foreign_canary' }] },
     vertical_canary: {
-      foreignCanaryHits: [{ ...hit, source: 'grant_seed', relation: 'vertical_canary', actorPrivilege: 'low' }],
+      foreignCanaryHits: [
+        { ...hit, source: 'grant_seed', relation: 'vertical_canary', actorPrivilege: 'low' },
+      ],
     },
   } as const satisfies Record<string, Extra>
 

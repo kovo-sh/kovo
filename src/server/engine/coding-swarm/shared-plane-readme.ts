@@ -218,7 +218,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts, " +
       "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
-      'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, anonymousCarriers, personaCoverage, ' +
+      'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, ' +
+      'anonymousCarriers, personaCoverage, ' +
       'graphqlRefusedPersonas?, actedBasis: {kind}, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +

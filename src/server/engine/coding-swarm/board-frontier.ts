@@ -2,8 +2,8 @@
  * The run's open work as `kovo-board open` prints it and `kovo-board claim` takes it: one typed list of raw host facts
  * (Harness Law 3), the same rows `route-coverage.json` spells as `open_operations`, `unsent_allowed_methods`,
  * `unplaced_graphql_operations` and `get_only_paths`, plus the unsent operations a page's `<form>`
- * declared and the unretired wire anomalies still open (`RouteLedgerSettlement.openOn`), which only this list names. Nothing is ranked, clipped,
- * assigned or gated: each kind keeps the order the run first saw its rows in.
+ * declared and the unretired wire anomalies still open (`RouteLedgerSettlement.openOn`), which only this list names.
+ * Nothing is ranked, clipped, assigned or gated: each kind keeps the order the run first saw its rows in.
  *
  * Who holds a row lives in the board's one lease table (`BoardLeadLifecycle`), and what a lease is called in
  * `board-claim-names.ts`. An operation claim always names its origin and its parsed route, so a claim on no operation
