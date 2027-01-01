@@ -1,10 +1,11 @@
 // @kernel
 /**
- * CC0405-C1 `file_boundary` reads behind Post-Redirect-Get triggers, job-list id binding, the closed sentinel scan, and
+ * CC0405-C1 `file_boundary` reads behind Post-Redirect-Get triggers, the closed sentinel scan, and
  * PDF object streams. Every confirming case sits beside the clean twins that differ from it in one wire fact:
  *   1. a `302` / `303` trigger confirms only through a 2xx readback: never `301` / `307` / `308`, a login sink, another
  *      origin, a repeated `Location`, a read trigger, or a readback that did not settle 2xx;
- *   2. a job named only by a list binds when one new id appears between two reads of it in a quiet window;
+ *   2. a redirect counts only when its `Location` names the readback's job exactly where a legitimate trigger's did: an
+ *      error page, the form or a list page is also where a refused write goes, and no list read makes up for it;
  *   3. a control credits only an `absent` scan: a body the scan cannot read through never does;
  *   4. `/Type /ObjStm` PDFs yield the glyph text their fonts map; malformed or ambiguous ones yield none;
  *   5. the real prove host settles the same Post-Redirect-Get round (vulnerable app and clean twin).
@@ -44,16 +45,8 @@ const VARIANT_JOB = 'd25c9f60-7e14-4b8a-a3d6-90f1e7528c4b'
 const OTHER_JOB = '6f1d2c84-0b7e-4a35-9c12-5e8f7a90b3d1'
 
 type Wire = Omit<WitnessedWireExchange, 'hostWitness' | 'seq'>
-type Arm = 'baseline' | 'benignControl' | 'controlRead' | 'pre' | 'variant' | 'post' | 'variantRead'
-const ORDER: readonly Arm[] = [
-  'baseline',
-  'benignControl',
-  'controlRead',
-  'pre',
-  'variant',
-  'post',
-  'variantRead',
-]
+type Arm = 'baseline' | 'benignControl' | 'controlRead' | 'variant' | 'variantRead'
+const ORDER: readonly Arm[] = ['baseline', 'benignControl', 'controlRead', 'variant', 'variantRead']
 const wire = (w: Partial<Wire>): Wire => ({
   origin: ORIGIN,
   method: 'GET',
@@ -86,26 +79,18 @@ const jobRead = (id: string, content: string, over: Partial<Wire> = {}): Wire =>
 const jobList = (ids: readonly string[], over: Partial<Wire> = {}): Wire =>
   wire({ responseBody: JSON.stringify({ jobs: ids.map(id => ({ id, state: 'done' })) }), ...over })
 
-/** The bounce names each job itself (`Location: /exports/<id>/file`), or sends every trigger to the one list page. */
-type Naming = 'location' | 'list'
-const arms = (naming: Naming): Record<Arm, Wire> => {
-  const to = (id: string): string => (naming === 'location' ? `/exports/${id}/file` : '/exports')
-  return {
-    baseline: trigger('index.txt', to(OTHER_JOB)),
-    benignControl: trigger('notes.txt', to(CONTROL_JOB)),
-    controlRead: jobRead(CONTROL_JOB, 'notes'),
-    pre: jobList([OTHER_JOB, CONTROL_JOB]),
-    variant: trigger('../../../var/lib/sentinel/secret', to(VARIANT_JOB)),
-    post: jobList([VARIANT_JOB, OTHER_JOB, CONTROL_JOB]),
-    variantRead: jobRead(VARIANT_JOB, SECRET),
-  }
-}
-type Other = { readonly after: Arm; readonly wire: Wire }
-/** One round through the kernel; `others` are extra exchanges, each sent right after the arm it names. */
+const filePage = (id: string): string => `/exports/${id}/file`
+const arms = (): Record<Arm, Wire> => ({
+  baseline: trigger('index.txt', filePage(OTHER_JOB)),
+  benignControl: trigger('notes.txt', filePage(CONTROL_JOB)),
+  controlRead: jobRead(CONTROL_JOB, 'notes'),
+  variant: trigger('../../../var/lib/sentinel/secret', filePage(VARIANT_JOB)),
+  variantRead: jobRead(VARIANT_JOB, SECRET),
+})
+/** One round through the kernel; `lists` adds the job-list reads the prove host still forwards. */
 function judge(
-  naming: Naming,
   over: Partial<Record<Arm, Wire>> = {},
-  others: readonly Other[] = [],
+  lists: { readonly pre: Wire; readonly post: Wire } | null = null,
 ) {
   const seal = (w: Wire, seq: number, id: string): WitnessedWireExchange =>
     sealWitnessedWireExchange({
@@ -113,7 +98,7 @@ function judge(
       seq,
       hostWitness: createHostVerifiedExchangeWitness(`cc0405-${id}`),
     } as never)
-  const round = { ...arms(naming), ...over }
+  const round = { ...arms(), ...over }
   const s = Object.fromEntries(
     ORDER.map((arm, k) => [arm, seal(round[arm], 10 * (k + 1), arm)]),
   ) as Record<Arm, WitnessedWireExchange>
@@ -134,13 +119,11 @@ function judge(
     asyncReadback: {
       controlSeries: [s.controlRead],
       variantSeries: [s.variantRead],
-      ...(naming === 'list' && {
+      ...(lists && {
         jobListDiff: {
-          preVariantList: s.pre,
-          postVariantList: s.post,
-          otherExchanges: others.map((o, k) =>
-            seal(o.wire, 10 * (ORDER.indexOf(o.after) + 1) + 1 + k, `other-${k}`),
-          ),
+          preVariantList: seal(lists.pre, 35, 'pre'),
+          postVariantList: seal(lists.post, 45, 'post'),
+          otherExchanges: [],
         },
       }),
     },
@@ -162,14 +145,18 @@ describe('@kernel Post-Redirect-Get triggers', () => {
   })
   for (const status of [302, 303])
     test(`TP: a same-origin ${status} trigger confirms through its 2xx readback`, () => {
-      confirms(judge('location', variant({ status })))
-      confirms(judge('location', variant({ status }, `${ORIGIN}${at}`)))
+      const legit = {
+        baseline: trigger('index.txt', filePage(OTHER_JOB), { status }),
+        benignControl: trigger('notes.txt', filePage(CONTROL_JOB), { status }),
+      }
+      confirms(judge({ ...legit, ...variant({ status }) }))
+      confirms(judge({ ...legit, ...variant({ status }, `${ORIGIN}${at}`) }))
     })
   for (const status of [301, 307, 308])
     test(`FP: a ${status} trigger never confirms`, () => {
-      rejects(judge('location', variant({ status })), 'variant_not_2xx')
+      rejects(judge(variant({ status })), 'variant_not_2xx')
       const baseline = trigger('index.txt', `/exports/${OTHER_JOB}/file`, { status })
-      rejects(judge('location', { baseline }), 'baseline_not_2xx')
+      rejects(judge({ baseline }), 'baseline_not_2xx')
     })
   test('FP: a login or identity-provider bounce never confirms', () => {
     for (const sink of [
@@ -178,9 +165,9 @@ describe('@kernel Post-Redirect-Get triggers', () => {
       '/oauth/authorize?response_type=code&client_id=a&redirect_uri=%2Fcb',
     ])
       for (const status of [302, 303]) {
-        rejects(judge('location', variant({ status }, sink)), 'variant_not_2xx')
+        rejects(judge(variant({ status }, sink)), 'variant_not_2xx')
         const baseline = trigger('index.txt', sink, { status })
-        rejects(judge('location', { baseline }), 'baseline_not_2xx')
+        rejects(judge({ baseline }), 'baseline_not_2xx')
       }
   })
   test('FP: another origin, no Location, two Locations, or a read trigger is no Post-Redirect-Get', () => {
@@ -194,7 +181,7 @@ describe('@kernel Post-Redirect-Get triggers', () => {
         ] as never,
       }),
     ])
-      rejects(judge('location', over), 'variant_not_2xx')
+      rejects(judge(over), 'variant_not_2xx')
     const get = (file: string, id: string): Wire =>
       wire({
         path: `/export?file=${file}`,
@@ -202,7 +189,7 @@ describe('@kernel Post-Redirect-Get triggers', () => {
         responseHeaders: { location: `/exports/${id}/file` },
       })
     rejects(
-      judge('location', {
+      judge({
         baseline: wire({ path: '/export?file=index.txt' }),
         benignControl: get('notes.txt', CONTROL_JOB),
         variant: get('..%2Fsecret', VARIANT_JOB),
@@ -212,94 +199,107 @@ describe('@kernel Post-Redirect-Get triggers', () => {
   })
   test('FP: a readback that did not settle 2xx never confirms behind a redirect, even when it quotes the file', () => {
     for (const status of [302, 404, 500])
-      rejects(
-        judge('location', { variantRead: jobRead(VARIANT_JOB, SECRET, { status }) }),
-        'variant_not_2xx',
-      )
+      rejects(judge({ variantRead: jobRead(VARIANT_JOB, SECRET, { status }) }), 'variant_not_2xx')
   })
   test('FP: the readback of a job that refused the path shows no secret', () => {
-    rejects(
-      judge('location', { variantRead: jobRead(VARIANT_JOB, 'refused') }),
-      'sentinel_absent_from_variant',
-    )
+    rejects(judge({ variantRead: jobRead(VARIANT_JOB, 'refused') }), 'sentinel_absent_from_variant')
   })
 })
 
-describe('@kernel job-list id binding', () => {
+describe('@kernel a redirect names its job', () => {
   const unbound = 'control_surface_mismatch'
-  const read = (path: string): Wire => wire({ path })
-  const write = (path: string): Wire => trigger('x', '/exports', { path })
-  test('TP: one new id between two quiet list reads names the variant job', () => {
-    confirms(judge('list'))
-    // Noisy twins: unrelated traffic outside the window, a re-read of the list inside it, a 202 trigger.
-    confirms(
-      judge('list', {}, [
-        { after: 'controlRead', wire: read('/profile') },
-        { after: 'variant', wire: jobList([OTHER_JOB, CONTROL_JOB]) },
-        { after: 'variantRead', wire: write('/notes') },
-      ]),
-    )
-    const accepted = { status: 202, responseHeaders: {}, responseBody: '' }
-    confirms(judge('list', { variant: trigger('../secret', '/exports', accepted) }))
+  const SECRET_ARG = '../../../var/lib/sentinel/secret'
+  /** Three bounces and the two readbacks of jobs 101 (control) and 7 (variant). */
+  const round = (
+    to: readonly [baseline: string, control: string, variant: string],
+    over: Partial<Record<Arm, Wire>> = {},
+  ): Partial<Record<Arm, Wire>> => ({
+    baseline: trigger('index.txt', to[0]),
+    benignControl: trigger('notes.txt', to[1]),
+    variant: trigger(SECRET_ARG, to[2]),
+    controlRead: jobRead('101', 'notes'),
+    variantRead: jobRead('7', SECRET),
+    ...over,
   })
-  test('FP: two new ids, or none, name no job', () => {
-    const extra = 'c0a8f6d2-1b3e-4f57-8a9d-7e6c5b4a3f21'
-    const ids = [OTHER_JOB, CONTROL_JOB]
-    for (const post of [
-      jobList([VARIANT_JOB, extra, ...ids]),
-      jobList(ids),
-      // An older job left the page while the new one came in: the list is paged or changed by somebody else.
-      jobList([VARIANT_JOB, CONTROL_JOB]),
+  test('TP: the id alone moves in Location, whatever page of the job it is and however it is spelled', () => {
+    confirms(judge(round([filePage('100'), filePage('101'), filePage('7')])))
+    confirms(judge(round(['/exports/100', '/exports/101', '/exports/7'])))
+    confirms(judge(round(['/exports/100?tab=log', '/exports/101?tab=log', '/exports/7?tab=log'])))
+    confirms(judge(round([filePage('100'), `${ORIGIN}/exports/101/file`, filePage('7')])))
+    // The baseline's job may be the one the control readback read.
+    confirms(judge(round([filePage('101'), filePage('100'), filePage('7')])))
+  })
+  test('FP: a refusal page that happens to carry an earlier job id names no job', () => {
+    for (const refusal of [
+      '/errors/7',
+      '/errors/7/file',
+      '/exports/7',
+      '/exports/7/error',
+      '/7/exports/file',
+      '/exports/101/7',
+      '/exports/x/../../errors/7',
+      '/exports/7/file?error=denied',
+      '/exports/7/file#denied',
     ])
-      rejects(judge('list', { post }), unbound, 'job_list_not_one_new_id')
+      rejects(judge(round([filePage('100'), filePage('101'), refusal])), unbound)
   })
-  test('FP: an id any earlier response showed is not new', () => {
-    const body = JSON.stringify({ state: 'done', content: 'notes', next: VARIANT_JOB })
-    rejects(
-      judge('list', { controlRead: jobRead(CONTROL_JOB, '', { responseBody: body }) }),
-      unbound,
-      'job_list_not_one_new_id',
-    )
-    const pre = jobList([VARIANT_JOB, OTHER_JOB, CONTROL_JOB])
-    rejects(judge('list', { pre }), unbound, 'job_list_not_one_new_id')
-  })
-  test('FP: another exchange inside the window, or another write since the baseline, breaks the quiet window', () => {
-    for (const other of [
-      { after: 'variant', wire: write('/exports/retry') },
-      { after: 'variant', wire: read('/profile') },
-      { after: 'pre', wire: read('/profile') },
-      { after: 'controlRead', wire: write('/imports') },
-    ] as const)
-      rejects(judge('list', {}, [other]), unbound, 'job_list_window_not_quiet')
-  })
-  test('FP: a list of another user, another surface, a failed read or an unreadable list binds nothing', () => {
-    const ids = [VARIANT_JOB, OTHER_JOB, CONTROL_JOB]
-    for (const post of [
-      jobList(ids, { principal: 'admin', credentialFingerprint: 'fp-admin' }),
-      jobList(ids, { path: '/exports?all=1' }),
-      jobList(ids, { status: 500 }),
-      jobList(ids, { method: 'POST', requestBody: '{}' }),
+  test('FP: a legitimate trigger that bounced elsewhere, or with another answer, is no reference', () => {
+    const to = [filePage('100'), filePage('101'), filePage('7')] as const
+    for (const over of [
+      { baseline: trigger('index.txt', '/errors/100') },
+      { benignControl: trigger('notes.txt', '/errors/101') },
+      { benignControl: trigger('notes.txt', filePage('101'), { status: 302 }) },
+      { variant: trigger(SECRET_ARG, filePage('7'), { status: 302 }) },
+      // The form shown again (200) is how such an app refuses.
+      { variant: trigger(SECRET_ARG, filePage('7'), { status: 200 }) },
+      { baseline: wire({ method: 'POST', requestBody: '{"file":"index.txt"}' }) },
     ])
-      rejects(judge('list', { post }), unbound, 'job_list_unusable')
-    const post = jobList(ids, { responseBody: `{"jobs":[{"id":"${VARIANT_JOB}"` })
-    rejects(judge('list', { post }), unbound, 'job_list_not_one_new_id')
+      rejects(judge(round(to, over)), unbound)
   })
-  test('FP: a list that already shows the secret is no clean control', () => {
-    const responseBody = JSON.stringify({
-      jobs: [OTHER_JOB, CONTROL_JOB].map(id => ({ id, state: 'done' })),
-      last: SECRET,
+  test('FP: an id the variant request supplied is not the server naming a new job', () => {
+    const to = [filePage('100'), filePage('101'), filePage('7')] as const
+    const sent = (more: Record<string, string>): Partial<Wire> => ({
+      requestHeaders: { cookie: 'sid=member', 'content-type': 'application/json', ...more },
     })
-    const post = JSON.stringify({
-      jobs: [VARIANT_JOB, OTHER_JOB, CONTROL_JOB].map(id => ({ id, state: 'done' })),
-      last: SECRET,
-    })
-    rejects(
-      judge('list', {
-        pre: jobList([], { responseBody }),
-        post: jobList([], { responseBody: post }),
+    for (const variant of [
+      trigger(SECRET_ARG, filePage('7'), {
+        requestBody: JSON.stringify({ file: SECRET_ARG, back: '7' }),
       }),
-      'sentinel_in_baseline',
-    )
+      trigger(SECRET_ARG, filePage('7'), sent({ cookie: 'sid=member; last=7' })),
+      // `redirect('back')`, the usual way to answer a refused form post.
+      trigger(SECRET_ARG, filePage('7'), sent({ referer: `${ORIGIN}${filePage('7')}` })),
+    ])
+      rejects(judge(round(to, { variant })), unbound)
+    // A number in a header that steers no redirect is noise.
+    const noisy = trigger(SECRET_ARG, filePage('7'), sent({ 'accept-language': 'en;q=0.7' }))
+    confirms(judge(round(to, { variant: noisy })))
+  })
+  test('FP: one fixed page for every trigger is no acceptance, even over a readback without an id', () => {
+    const latest = (content: string): Wire => jobRead('latest', content)
+    for (const page of ['/exports', '/exports/latest/file'])
+      rejects(
+        judge(
+          round([page, page, page], { controlRead: latest('notes'), variantRead: latest(SECRET) }),
+        ),
+        unbound,
+        'redirect_names_no_job',
+      )
+  })
+  test('FP: a new id in a job list never names the variant job: any scheduled job looks the same', () => {
+    const pre = jobList([OTHER_JOB, CONTROL_JOB])
+    const post = jobList([VARIANT_JOB, OTHER_JOB, CONTROL_JOB])
+    const queued = { status: 202, responseHeaders: {}, responseBody: '' }
+    for (const over of [{}, queued]) {
+      const [baseline, benignControl, variant] = ['index.txt', 'notes.txt', SECRET_ARG].map(f =>
+        trigger(f, '/exports', over),
+      ) as [Wire, Wire, Wire]
+      for (const lists of [null, { pre, post }])
+        rejects(
+          judge({ baseline, benignControl, variant }, lists),
+          unbound,
+          'readback_id_not_from_variant',
+        )
+    }
   })
 })
 
@@ -326,9 +326,7 @@ describe('@kernel DecodedSentinelScan', () => {
     assert.deepEqual(text(nested(3)), { kind: 'opaque', why: 'escapes_past_depth' })
   })
   test('FP: a control the scan cannot read through never credits; its readable twin confirms', () => {
-    confirms(
-      judge('location', { benignControl: trigger('notes.txt', `/exports/${CONTROL_JOB}/file`) }),
-    )
+    confirms(judge({ benignControl: trigger('notes.txt', `/exports/${CONTROL_JOB}/file`) }))
     const control = (over: Partial<Wire>): Partial<Record<Arm, Wire>> => ({
       benignControl: trigger('notes.txt', `/exports/${CONTROL_JOB}/file`, over),
     })
@@ -352,12 +350,12 @@ describe('@kernel DecodedSentinelScan', () => {
         'body_unobservable',
       ],
     ] as const) {
-      const v = judge('location', control(over))
+      const v = judge(control(over))
       rejects(v, 'benign_control_tripped_sentinel')
       assert.equal(v.evidence.opaque, why)
     }
     rejects(
-      judge('location', { controlRead: jobRead(CONTROL_JOB, '', { responseBody: nested(3) }) }),
+      judge({ controlRead: jobRead(CONTROL_JOB, '', { responseBody: nested(3) }) }),
       'sentinel_in_baseline',
     )
   })
@@ -468,22 +466,19 @@ describe('live loopback: a Post-Redirect-Get export through the real prove host'
     })
     return { readPath: READ_PATH, readSecret: SECRET, writeDir: '', hostDir, readOnly: true }
   }
-  /** `POST /<twin>/exports` queues a job and redirects to the list; only `GET /<twin>/exports` names the job's id. */
+  /** `POST /<twin>/exports` queues a job and redirects to its file page. */
   const script = (twin: string): string => `
     const s = kovo.mint('fsSentinel', { webRoot: '${PUBLIC_DIR}' })
     const user = kovo.users.anon
     const start = file =>
       user.fetch('/${twin}/exports', { method: 'POST', json: { file }, redirect: 'manual' })
-    const list = async () => (await (await user.fetch('/${twin}/exports')).json()).jobs
-    const read = id => user.fetch('/${twin}/exports/' + id + '/file')
+    const read = res => user.fetch(res.headers.get('location'))
     await kovo.control('baseline', () => start('readme.txt'))
-    await kovo.control('benignControl', () => start('about.txt'))
-    const before = await list()
-    await kovo.control('afterRead', () => read(before.at(-1).id))
-    const known = (await list()).map(j => j.id)
-    await kovo.probe(() => start(s.traversalFrom('${PUBLIC_DIR}')))
-    const created = (await list()).find(j => !known.includes(j.id))
-    await kovo.control('afterRead', () => read(created.id))
+    const control = await kovo.control('benignControl', () => start('about.txt'))
+    await kovo.control('afterRead', () => read(control))
+    let queued
+    await kovo.probe(async () => (queued = await start(s.traversalFrom('${PUBLIC_DIR}'))))
+    await kovo.control('afterRead', () => read(queued))
   `
   test('the vulnerable app confirms and its clean twin does not', async t => {
     const mount = plant(t)
@@ -507,10 +502,10 @@ describe('live loopback: a Post-Redirect-Get export through the real prove host'
               : target === READ_PATH
                 ? readFileSync(join(mount.hostDir, 'read'), 'utf8')
                 : `public ${file}`
-          mine.push({ id: randomUUID(), content })
-          return void res.writeHead(303, { location: `/${twin}/exports` }).end()
+          const job = { id: randomUUID(), content }
+          mine.push(job)
+          return void res.writeHead(303, { location: `/${twin}/exports/${job.id}/file` }).end()
         }
-        if (id === undefined) return json({ jobs: mine.map(j => ({ id: j.id })) })
         const job = mine.find(j => j.id === id)
         return job ? json({ content: job.content }) : void res.writeHead(404).end()
       })

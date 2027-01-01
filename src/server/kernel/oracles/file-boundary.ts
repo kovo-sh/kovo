@@ -91,7 +91,6 @@ import {
   writeTriggerReject,
   type FileBoundaryAsyncReadback,
   type FileBoundaryEarlierStages,
-  type FileBoundaryJobListDiff,
   type FileBoundaryReadbackProbes,
   type WriteRequestReader,
 } from './file-boundary-async.ts'
@@ -738,12 +737,7 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
     return verdict(mode, 'arm_principal_mismatch')
   const ar = i.asyncReadback as Partial<FileBoundaryAsyncReadback> | null | undefined
   const series = (x: unknown): WWE[] => (Array.isArray(x) ? x : [])
-  const lists: Partial<FileBoundaryJobListDiff> | null | undefined = ar?.jobListDiff
-  const round = roundView([
-    ...[b, c, v, ...series(ar?.controlSeries), ...series(ar?.variantSeries)],
-    ...series([lists?.preVariantList, lists?.postVariantList].filter(x => x !== undefined)),
-    ...series(lists?.otherExchanges),
-  ])
+  const round = roundView([b, c, v, ...series(ar?.controlSeries), ...series(ar?.variantSeries)])
   const points = hostTimeline([s.mintedSeq, b, c])
   if (round === null || points === null) return unsealable(mode)
   const minted = [b, c].every(e => points(s.mintedSeq, e))
@@ -827,6 +821,11 @@ const readbackProbes = (value: string, r: Round): FileBoundaryReadbackProbes => 
     discloses: e => responseDiscloses(r, e, value),
     binding,
     recorded: e => recorded(r, e),
+    redirectInputs: e => {
+      const { values } = wireHeaderValues(e.requestHeaders)
+      const steering = [...(values.get('cookie') ?? []), ...(values.get('referer') ?? [])]
+      return [...escDecode(e.path), ...steering, ...escDecode(r.body(e, 'request') ?? '')]
+    },
     requestRecorded: e => requestRecorded(r, e),
     bodyRecorded: e => bodyRecorded(r, e),
     before: r.before,
