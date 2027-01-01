@@ -21,6 +21,7 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { createRouteHopTap } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
 import { paramNamesOf } from '../src/server/protocol/param-name.ts'
+import { checkRunGate } from './helpers/run-gate-check.ts'
 import { appAndForkCopy, type Lane, type LaneRequest, seamLanes } from './helpers/seam-lanes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -307,3 +308,5 @@ describe('what is kept', () => {
     assert.equal(grouped.length, 7)
   })
 })
+
+it('the run of these cases still refuses what its operator did not allow', checkRunGate)

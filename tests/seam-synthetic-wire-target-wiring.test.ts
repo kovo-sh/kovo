@@ -16,7 +16,8 @@ import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { resolveProveWire } from '../src/server/verify/coding-prove/prove-chain-ablation.ts'
 import { matchedFact } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { decodedRequestOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
-import { appAndForkCopy, type LaneRequest, seamLanes } from './helpers/seam-lanes.ts'
+import { checkRunGate } from './helpers/run-gate-check.ts'
+import { appAndForkCopy, type LaneApp, type LaneRequest, seamLanes } from './helpers/seam-lanes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -50,11 +51,11 @@ beforeEach(() => {
 
 /**
  * `explore` is the shared exploring send. It refuses a GraphQL document (no endpoint is confirmed yet) and a file, so a scan
- * sends those while exploring on a fork of the lab: `exploreFork`.
+ * sends those while exploring on a fork of the lab: `exploreFork`. A lab without a fork (`lab`) explores on the target.
  */
-function harness(t: TestContext) {
-  const { origin } = app
-  const { send, st, factLog, proveSend } = seamLanes(t, app)
+function harness(t: TestContext, lab: LaneApp = app) {
+  const { origin } = lab
+  const { send, st, factLog, proveSend } = seamLanes(t, lab)
   const lanes = {
     explore: (path: string, extra?: LaneRequest) => send('explore', path, extra),
     exploreFork: (path: string, extra?: LaneRequest) => send('exploreFork', path, extra),
@@ -175,7 +176,7 @@ describe('a proof script', () => {
   })
 
   it('fetches an operation key through the whole prove host', async t => {
-    const h = harness(t)
+    const h = harness(t, { origin: app.origin })
     const out = await h.kernel.runExploreScript({
       script: `const r = await kovo.users.anon.fetch('/settings#next-action:${ACTION_A}', { method: 'POST' })
         console.log('STATUS ' + r.status)`,
@@ -184,6 +185,7 @@ describe('a proof script', () => {
     assert.equal(out.ok, true, JSON.stringify(out))
     assert.ok(out.consoleLines.includes('STATUS 200'), JSON.stringify(out.consoleLines))
     assert.deepEqual(hits, [{ line: 'POST /settings', action: ACTION_A }])
+    assert.deepEqual(answeredBy, ['target'])
   })
 
   it('records two actions of one page as two operations, so neither passes for the control of the other', () => {
@@ -311,3 +313,5 @@ describe('the GraphQL document an operation-key POST must carry', () => {
     })
   }
 })
+
+it('the run of these cases still refuses what its operator did not allow', checkRunGate)

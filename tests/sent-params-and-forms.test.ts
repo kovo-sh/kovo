@@ -11,6 +11,7 @@ import { CSRF_HTML_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-bu
 import { extractHtmlFormActions } from '../src/server/core/http/csrf-extract.ts'
 import { graphqlRootArgsOf } from '../src/server/protocol/graphql-root-args.ts'
 import { type SentParams, sentParamsOf } from '../src/server/protocol/sent-params.ts'
+import { checkRunGate } from './helpers/run-gate-check.ts'
 import { type Lane, type LaneRequest, seamLanes } from './helpers/seam-lanes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -232,3 +233,5 @@ describe('the fields a page offers through its forms', () => {
     assert.deepEqual(actionsOf(long), ['POST /items body:title!'])
   })
 })
+
+it('the run of these cases still refuses what its operator did not allow', checkRunGate)
