@@ -644,6 +644,7 @@ async function scan(ctx, typed, emit) {
   const created = await rpcCall(ctx, conn, 'createRun', runInput)
   const runId = created?.id
   if (!runId) throw new CliError('createRun returned no run id.')
+  if (created.reviewError) throw new CliError(`Run ${runId} did not reach scope review: ${created.reviewError}`)
   // The server's own estimate, before the scan has spent anything; the scan starts all the same.
   if (created.budgetWarning) warnOnce({ code: 'budget_too_small', message: created.budgetWarning })
   const inCwd = path => (path === undefined ? null : resolve(ctx.cwd, path))
