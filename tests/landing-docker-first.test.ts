@@ -31,8 +31,8 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const [A, B] = ['kovo-test-node-a', 'kovo-test-node-b'] as const
-/** An idle 256 GB node with 61.5 GB available: room for one container test (2.5 GB) and no second. */
-const ROOM_FOR_ONE = `0.00 0.00 64 268435456 ${61.5 * 1024 * 1024} 1 1 1 0`
+/** An idle 20 GB node with 9.2 GB available, 6 GB of it in reserve: room for one container test (2.5 GB) and no second. */
+const ROOM_FOR_ONE = `0.00 0.00 64 ${20 * 1024 * 1024} ${9.2 * 1024 * 1024} 1 1 1 0`
 /** A refused suite asks again after 200 ms, not after 20 s. */
 const SHORT_SLEEPS = `data:text/javascript,${encodeURIComponent(
   'const wait = Atomics.wait; Atomics.wait = (a, i, v, ms) => wait(a, i, v, Math.min(ms, 200))',

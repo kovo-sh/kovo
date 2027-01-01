@@ -60,6 +60,7 @@ import {
   renderArmDemandLine,
   renderSubbucketLines,
 } from './lib/proof-gt-arm-demand.mts'
+import { publicHandle } from './lib/proof-gt-bundle-pin.mts'
 import {
   type BundleFreshnessVerdict,
   bundleFreshness,
@@ -67,7 +68,6 @@ import {
   bundleSha256,
   type HeadInfo,
   headInfo,
-  publicHandle,
   renderProvenanceLine,
   renderStaleBanner,
   type Staleness,
@@ -82,6 +82,7 @@ import {
   type ProofGtVerdictKind,
 } from './lib/proof-gt-pair-accounting.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
+import { type CaseDelta, caseDelta } from './lib/proof-gt-replay-delta.mts'
 import { PROOF_GT_REPLAY_USAGE_EXIT } from './lib/proof-gt-replay-exits.mts'
 import { ProofGtKernelThrew, replayCassettesParallel } from './lib/proof-gt-replay-worker.mts'
 
@@ -115,11 +116,8 @@ interface ClassRate {
   passRatePct: number
 }
 
-interface Delta {
+interface Delta extends CaseDelta {
   readonly baseline: string
-  readonly newlyUnlocked: readonly string[]
-  readonly regressed: readonly string[]
-  readonly newFpDecoys: readonly string[]
 }
 
 const caseRow = (r: ProofGtReplayRow): CaseRow => ({
@@ -215,14 +213,7 @@ function readBaseline(path: string): ReadonlyMap<string, boolean> {
 }
 
 function deltaOf(baselinePath: string, rows: readonly CaseRow[]): Delta {
-  const before = readBaseline(baselinePath)
-  const was = (id: string): boolean => before.get(id) === true
-  return {
-    baseline: baselinePath,
-    newlyUnlocked: rows.filter(r => !r.isDecoy && r.confirmed && !was(r.caseId)).map(r => r.caseId),
-    regressed: rows.filter(r => !r.isDecoy && !r.confirmed && was(r.caseId)).map(r => r.caseId),
-    newFpDecoys: rows.filter(r => r.isDecoy && r.confirmed && !was(r.caseId)).map(r => r.caseId),
-  }
+  return { baseline: baselinePath, ...caseDelta(readBaseline(baselinePath), rows) }
 }
 
 // ------------------------------------------------------------------------------------------------

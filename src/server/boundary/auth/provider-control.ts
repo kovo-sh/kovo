@@ -211,7 +211,11 @@ export async function followControl(
     page,
     page.locator(control),
     isOwn,
-    (element, leftMs) => element.click({ timeout: leftMs() }),
+    async (element, leftMs) => {
+      // A window may open as the mouse arrives: only this tells, for a click that waits for nothing does not.
+      await element.hover({ timeout: leftMs() })
+      await element.click({ timeout: leftMs(), noWaitAfter: true })
+    },
     clickMs,
   )
   await click.catch((error: unknown) => {

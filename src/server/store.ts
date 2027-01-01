@@ -41,6 +41,7 @@ import {
   type DbSession, type FtsMode, type MigrationContext, type MigrationRunReport, type MigrationStep, type StoreOptions,
 } from './storage/store-session.ts'
 import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
+import { forceToDisk } from './core/fs/durable-file.ts'
 import { changeStoreForm } from './storage/store-before-migration.ts'
 import { acquireProcessLock, openStoreReadOnly, releaseProcessLock, type StoreProcessLock } from './storage/store-facade-open.ts'
 import {
@@ -417,6 +418,16 @@ export class Store {
 
   transaction<T>(fn: () => T, options?: Pick<DbWriteOptions, 'behavior' | 'durable'>): T {
     return this.session.transaction(fn, options)
+  }
+
+  /**
+   * What was committed, and which keys and sign-ins were removed, before this call is on the disk when it resolves. `scripts/serve.ts`
+   * waits for it before it answers a call that changes something, so no such call has to ask for it. A scan goes on meanwhile.
+   */
+  async forceToDisk(): Promise<void> {
+    const { logFile } = this.dbContext
+    if (logFile !== null) await forceToDisk(logFile, 'file')
+    await forceToDisk(kovoCredentialsDir(this.directory), 'folder')
   }
 
   afterCommit(fn: () => void): void { this.session.afterCommit(fn) }

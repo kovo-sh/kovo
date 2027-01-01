@@ -580,6 +580,7 @@ export class RunSurfaceAdapter {
       const { persona, status, bodyDigest, bytes, exchangeId } = ex
       const redirectTarget = hop === undefined ? (ex.redirectTarget ?? null) : hop.redirectTarget
       const locationTemplate = locationTemplateOf(redirectTarget)
+      const attestedOwners = this.ownersOf(ex.foreignCanaryHits)
       lines.push(
         JSON.stringify({
           workerId,
@@ -592,13 +593,13 @@ export class RunSurfaceAdapter {
           bodyDigest,
           redirectLocationTemplate: locationTemplate,
           redirectTarget,
+          attestedOwners,
           ...hopFactsOf(hop),
           origin: url.origin,
         }),
       )
       const { identity } = identified
       this.openExchangeAnomalies(ex, identity, fold)
-      const attestedOwners = this.ownersOf(ex.foreignCanaryHits)
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },

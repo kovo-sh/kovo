@@ -126,7 +126,7 @@ function ownPick(s: CapacityWaitSpec, turn: Turn, offload: () => OffloadOutcome)
     clock: s.clock,
     say: s.say,
   })
-  turn.line?.refused(asked.mark, asked.at, { action: 'wait', reason: out.reason }, [])
+  turn.line?.refused(asked.mark, asked.at, { action: 'wait', reason: out.reason })
   return { kind: 'full', out, mark: asked.mark }
 }
 

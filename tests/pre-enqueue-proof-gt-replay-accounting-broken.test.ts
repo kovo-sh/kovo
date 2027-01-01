@@ -7,24 +7,30 @@
  * Real path: the base-pinned grader materializes this checkout's HEAD `scripts/proof-gt-replay.mts` (the merged tree
  * at the merge gate) and replays a gzipped bundle through the untouched kernel.
  * The clean twin (the decoy joins the finding) still passes.
+ *
+ * The same real path for a lost real finding: a kernel change that stops confirming the recorded case is refused by name.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { cassette, MEMBER_FP, OWNER_FP } from './helpers/proof-gt-rbac-cassette.ts'
-import { proofGtTreeReplayFailure } from '../scripts/lib/pre-enqueue-proof-gt-replay.mts'
+import {
+  proofGtReplayFailure,
+  proofGtTreeReplayFailure,
+} from '../scripts/lib/pre-enqueue-proof-gt-replay.mts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const root = mkdtempSync(join(tmpdir(), 'kovo-pgt-acct-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 
-function git(...args: string[]): string {
-  const r = spawnSync('git', ['-C', REPO_ROOT, ...args], { encoding: 'utf8' })
+const git = (...args: string[]): string => gitIn(REPO_ROOT, ...args)
+function gitIn(cwd: string, ...args: string[]): string {
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
   return r.stdout.trim()
 }
@@ -35,7 +41,13 @@ const TP = cassette('alpha-tp', false, OWNER_FP)
 /** A clean-twin decoy that rejects; `findingId` decides whether it joins the TP finding. */
 const decoy = (findingId: string) => ({ ...cassette('alpha-decoy', true, MEMBER_FP), findingId })
 
-function replay(name: string, rows: readonly object[]) {
+type Guard = typeof proofGtTreeReplayFailure
+function replay(
+  name: string,
+  rows: readonly object[],
+  guard: Guard = proofGtTreeReplayFailure,
+  tree = REPO_ROOT,
+) {
   const dir = join(root, name)
   mkdirSync(dir, { recursive: true })
   writeFileSync(
@@ -44,7 +56,7 @@ function replay(name: string, rows: readonly object[]) {
   )
   const lines: string[] = []
   const env = { ...process.env, KOVO_PROOF_GT_CASSETTES_DIR: dir, KOVO_TMPDIR: root }
-  const verdict = proofGtTreeReplayFailure(REPO_ROOT, BASE, { env, log: l => lines.push(l) })
+  const verdict = guard(tree, BASE, { env, log: l => lines.push(l) })
   return { verdict, lines }
 }
 
@@ -64,4 +76,34 @@ test('clean twin: a decoy that joins its finding replays with ok accounting and 
   const r = replay('clean-twin', [TP, decoy(TP.findingId)])
   assert.deepEqual(r.verdict, { kind: 'conclusive', value: null }, JSON.stringify(r))
   assert.match(r.lines[0]!, /status=pass$/)
+})
+
+const KERNEL_LANE_FILE = 'src/server/kernel/index.ts'
+const EVALUATE = 'src/server/verify/replay/kis-evaluate-snapshot.ts'
+const kernelGuard: Guard = (wt, main, deps) =>
+  proofGtReplayFailure(wt, { main, changedFiles: [KERNEL_LANE_FILE] }, deps)
+
+test('the real replay: a kernel that stops confirming a recorded real case is refused by name', () => {
+  const wt = join(root, 'candidate')
+  gitIn(root, 'clone', '-q', '--shared', '--no-checkout', REPO_ROOT, wt)
+  gitIn(wt, 'checkout', '-q', BASE, '--', 'src', 'scripts/kernel-manifest.json')
+  gitIn(wt, 'update-ref', '--no-deref', 'HEAD', BASE)
+  symlinkSync(join(REPO_ROOT, 'node_modules'), join(wt, 'node_modules'))
+  const rows = [TP, decoy(TP.findingId)]
+  const source = readFileSync(join(wt, EVALUATE), 'utf8')
+  const renamed = source.replace('export function evaluateSnapshot(', 'function strictEvaluate(')
+  assert.notEqual(renamed, source)
+  writeFileSync(
+    join(wt, EVALUATE),
+    `${renamed}
+export function evaluateSnapshot(s: KernelInputSnapshotV1) {
+  const r = strictEvaluate(s)
+  return r && { ...r, confirmed: false, rejectedBy: 'new_veto' }
+}
+`,
+  )
+  const lost = replay('loss', rows, kernelGuard, wt)
+  assert.ok(lost.verdict.kind === 'conclusive' && lost.verdict.value, JSON.stringify(lost))
+  assert.match(lost.verdict.value.firstError, /no longer confirmed: alpha-tp$/)
+  assert.match(lost.lines[0]!, /status=fail lost=1 declared=0$/)
 })

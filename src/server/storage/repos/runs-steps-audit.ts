@@ -14,6 +14,7 @@ import {
 import { validateLifecycleTransition } from '../../core/ports/lifecycle.ts'
 import { applyRunStatusCoTransitions } from './lifecycle-persistence.ts'
 import { redact, redactZdrJsonValue } from '../../redact.ts'
+import { isTerminalRunStatus } from '../../run-status.ts'
 import * as tables from '../schema.ts'
 import {
   TenantIsolationError,
@@ -367,6 +368,8 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
         { id, status: statusOf(from), goalRevision: this.run(id).goalRevision },
         statusOf(to),
       )
+      // Once anybody can read that the run is over, a power cut must not take back the end, its report or what was found before.
+      if (isTerminalRunStatus(statusOf(to))) this.session.dbContext.forceAtCommit()
     },
   })
 

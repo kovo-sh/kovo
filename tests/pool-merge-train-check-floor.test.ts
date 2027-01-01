@@ -131,6 +131,20 @@ describe('merge-train-check on a CPU-saturated pool', () => {
     assert.deepEqual([d.action, d.reason, d.cpuFloor], ['wait', 'pool_saturated', undefined])
   })
 
+  it('bookings must leave room for the check, and only really free RAM counts for the share', () => {
+    // 2027-01-01 09:14 UTC: every worker refused the landing's Docker suites with 30 to 54 GB really free.
+    const busy = (ramGb: number) => ({ [A]: { cores: 0, ramGb, jobs: 6 } })
+    const worker = node(A, 40, { memTotalKb: 91 * GB, memAvailKb: 45 * GB })
+    const d = selectNode([worker], CHECK, busy(27)) // 12 GB left by count, 14 % of the node
+    assert.deepEqual([d.action, d.node, d.reason], ['place', A, 'floor'])
+    assert.equal(selectNode([worker], CHECK, busy(33)).action, 'wait', '6 GB left for a job of 8')
+    assert.equal(selectNode([worker], 'generic', busy(27)).action, 'wait', 'other kinds as before')
+    const short = { ...worker, memAvailKb: 20 * GB } // 16 % really free
+    assert.equal(selectNode([short], CHECK, busy(0)).action, 'wait')
+    const stalled = { ...worker, pressure: psi({ memory: 24 }) }
+    assert.equal(selectNode([stalled], CHECK, busy(27)).action, 'wait', 'memory pressure')
+  })
+
   it('a node with headroom wins over a floor place, even on the merge_checks_first node', () => {
     const d = selectNode([node(A, 40), node(B, 2), node(C, 36)], CHECK)
     assert.deepEqual([d.action, d.node, d.reason], ['place', B, undefined])
