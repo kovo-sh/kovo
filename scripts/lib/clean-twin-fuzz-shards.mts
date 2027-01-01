@@ -56,6 +56,8 @@ import {
   type CryptoScopeRound,
 } from './clean-twin-mutators-r305-cq-same-resource-forwarded-link-a531203f3fa8.mts'
 import { judgeSelfGrantRound } from './clean-twin-corpus-self-grant-seeds.mts'
+import { judgeXffRound } from './clean-twin-corpus-xff-seeds.mts'
+import { XFF_ORACLE } from './clean-twin-mutators-r305-eb-xff-trusted-tail.mts'
 import { SELF_ROLE_GRANT_ORACLE } from './clean-twin-mutators-r305-k2-self-grant.mts'
 import { SQL_CANARY_ORACLE } from './clean-twin-mutators-sql-canary.mts'
 import { ALGEBRAIC_EVAL_ORACLE } from './clean-twin-mutators-r305-bu-malformed-twin-location.mts'
@@ -176,6 +178,8 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       return judgeWireRbacRound(subject.input as WireRbacRound)
     case SELF_ROLE_GRANT_ORACLE:
       return judgeSelfGrantRound(subject.input as SelfRoleGrantInput)
+    case XFF_ORACLE:
+      return judgeXffRound(subject.input as Parameters<typeof judgeXffRound>[0])
     case CRYPTO_SCOPE_ORACLE:
       return judgeCryptoScopeRound(subject.input as CryptoScopeRound)
     default:
@@ -327,6 +331,8 @@ interface ScopedLane {
  *   mutators (a refusal on a non-canonical spelling);
  * - `self-grant`: the value-reversal `self_role_grant` TP rounds, rewritten only by the Family K2 mutators (a redirected
  *   form write that granted nothing, or a round that no longer shows it did);
+ * - `xff-fixed-tail`: the fixed-tail `xff_ratelimit_bypass` TP rounds, rewritten only by the Family EB mutators (a trailing
+ *   hop a safe app skips as private, or one written in two spellings);
  * - `crypto-scope`: the `cryptographic_scope_replay` TP cases, rewritten only by the Family CQ mutators (the source only
  *   opens the replayed object by the link it already holds);
  * - `eval-round`: the `algebraic_eval` TP rounds that credit a `Location`, rewritten only by the Family BU mutators (a
@@ -386,6 +392,7 @@ export function fuzzScopedSeeds(
     | 'multipartCsrf'
     | 'wireRbac'
     | 'selfGrant'
+    | 'xffFixedTail'
     | 'cryptoScope'
     | 'evalRound'
     | 'clickjacking'
@@ -475,6 +482,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.selfGrant,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_k2_self_grant_prg',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'xff-fixed-tail',
+      fixtures: corpus.xffFixedTail,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_eb_xff_trusted_tail',
       ),
       evaluate: evaluateFuzzSubject,
     },

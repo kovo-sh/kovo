@@ -47,7 +47,7 @@
       "spoofedFollowUpExchangeId": "s2",
       "postSpoofControlExchangeId": "c1"
     },
-    "brokerEgressIp": "203.0.113.10"
+    "brokerEgressIp": "93.184.216.10"
   },
   "exchanges": [
     {
