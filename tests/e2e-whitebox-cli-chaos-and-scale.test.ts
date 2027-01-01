@@ -641,7 +641,7 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       const served = { vulnerable: /return: \[200,403,200\]/, clean: /return: \[403,403,200\]/ }
       assert.match(report!, served[twin], s.report)
       const reader = { vulnerable: 'ann', clean: 'cat' }[twin]
-      assert.match(proof!, /^REJECTED \[kernel_open\] effect_policy_open /m, s.report)
+      assert.match(proof!, /^REJECTED \[policy_sealed\] effect_policy_open /m, s.report)
       assert.match(proof!, new RegExp(` probePersona=${reader} probeServed=true `), s.report)
 
       // (a) Without a VM template each explore round boots a fork of its own: the noise round's writes reach no other
