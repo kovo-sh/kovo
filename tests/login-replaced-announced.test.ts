@@ -39,10 +39,8 @@ test('a run that signs its accounts in again ends their degraded state', async t
   await lab.signIn()
   assert.equal(lab.count(HEALED), 1)
   assert.deepEqual(await threeReads(lab), ['200', '200', '200'])
-  assert.equal(
-    lab.events('broker.persona_auth.pool_rotation_synced').at(-1)?.detail.cause,
-    'sign_in',
-  )
+  const renewals = lab.count('broker.persona_auth.pool_rotation_synced')
+  assert.equal(renewals, 0, 'a sign-in is no renewal')
 })
 
 test('a login put into an entry that is still there is announced too', async t => {
