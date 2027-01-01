@@ -65,10 +65,12 @@ export const SIGN_IN_ENDED = 'That sign-in link has ended. Run `kovo setup` for 
 /**
  * Wait until the browser sign-in is over: at the latest when its link ends.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<unknown> }} ctx @param {string} home
+ * @param {AbortSignal} [signal] nobody waits any more
  * @returns {Promise<boolean>} whether setup has something to go on with: a key, or a sign-in that failed. False when the link ended.
  */
-export async function signInOver(ctx, home) {
+export async function signInOver(ctx, home, signal) {
   for (;;) {
+    if (signal?.aborted) return false
     if (keyReceived(home)) return true
     const first = readSignInState(home)
     // A listener writes how it ended and then exits: read again once it is gone.
@@ -88,4 +90,5 @@ export async function signInOver(ctx, home) {
 export const nextCallFlags = flags => ({
   ...(flags['model-key'] || flags['found-key'] === 'no' || flags['model-provider'] ? { 'model-key': true } : {}),
   ...(flags['browser-signin'] === undefined ? {} : { 'browser-signin': flags['browser-signin'] }),
+  ...(flags['signin-code'] === undefined ? {} : { 'signin-code': '' }),
 })

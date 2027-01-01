@@ -12,6 +12,7 @@ import { WAIT_UNTIL_OVER } from './agent-wait.mjs'
 import { keyLine } from './key-line.mjs'
 import { keyPlace, keyReceived, keyTurn, modelKeyState, withReceivedKey } from './model-key-state.mjs'
 import { keyName } from './model-providers.mjs'
+import { signInNow } from './openrouter-signin.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -22,7 +23,7 @@ import { RESTART_QUESTION, restartChoices, waitingSignInAhead } from './setup-wi
 import { scanBlock, scansAtWork, shownScans } from './scan-overview.mjs'
 import { screenOf } from './terminal-progress.mjs'
 import {
-  AFTER_SIGN_IN, AFTER_TYPED_KEY, localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME, WAIT_FIX, waitForKey,
+  AFTER_SIGN_IN, AFTER_TYPED_KEY, localConnection, PASTE_CODE, remediation, skippedFixes, STEP_COMMAND_RESUME, WAIT_FIX, waitForKey,
 } from './setup-recovery.mjs'
 import {
   askLeftQuestion, JOB_WAIT_MS, LAB_BOOT, LAB_STARTED, labHeld, labLiveness, labReturn, markFailureShown, setupLabWay,
@@ -92,7 +93,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const next = bootUnread && known.next.kind === 'run' ? { ...known.next, command: LAB_BOOT } : known.next
   const data = { ...known, next, server: serverStatus(ctx, home) }
   const work = workNow(home, state, run, { platform: ctx.platform, now: ctx.now() })
-  const signIn = waitingSignInAhead(home, state, ctx.now())
+  const signIn = waitingSignInAhead(ctx, home, state)
   const signInData = signIn.kind === 'none' ? {} : { signInUrl: signIn.url }
   const working = (/** @type {string} */ progress) => {
     const said = signIn.kind === 'none' ? progress : `${progress} ${signIn.reason}`
@@ -248,6 +249,9 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
     return emit('ok', `${signIn.reason} ${restart.message}`, { ...data, ...signInData }, restart.fixes)
   }
   if (data.next.kind === 'needs_human' && data.next.step === 'model_key' && keyTurn(ctx, home, false).kind === 'waiting') {
+    const open = signInNow(home, ctx.now())
+    if (open?.kind === 'waiting' && open.way === 'code')
+      return emit('ok', message, { ...data, signInUrl: open.url }, [PASTE_CODE, ...skippedFixes(state)], [...labSays, ...workerSays])
     const wait = waitForKey(data.next.command, keyLine(home)?.kind === 'given' ? AFTER_TYPED_KEY : AFTER_SIGN_IN)
     return emit('ok', message, { ...data, next: { ...data.next, command: wait.command } }, [wait], [...labSays, ...workerSays])
   }

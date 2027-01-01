@@ -13,7 +13,9 @@
 ## Remote machine (SSH) key
 
 - General fallback key-prompt lines per OS. «`~/.kovo/bin/kovo setup --key-prompt`» «`& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`»
-- Why the browser sign-in cannot finish over SSH. «it returns to `localhost` on the Kovo machine»
+- Why the normal link cannot finish over SSH. «it returns to `localhost` on the Kovo machine»
+- How long the code works, and why it may go through the chat. «ends 10 minutes after the page showed it» «nobody can use it»
+- The other link over SSH, for who forwards the port. «`kovo setup --json --browser-signin`»
 
 ## Step 2: setup loop
 

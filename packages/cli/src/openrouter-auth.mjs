@@ -1,13 +1,15 @@
 // The model key of `kovo setup` (step `model_key`): the one-click OpenRouter sign-in, and for each provider of `model-providers.mjs`
 // the check of a key that was typed, piped or found, and its save.
 //
-// What OpenRouter's "OAuth PKCE" docs allow (openrouter.ai/docs/use-cases/oauth-pkce, read 2026-12-16):
+// What OpenRouter's "OAuth PKCE" docs allow (openrouter.ai/docs/guides/overview/auth/oauth, read 2026-12-31):
 //   - Auth page: `https://openrouter.ai/auth?callback_url=…&code_challenge=…&code_challenge_method=S256` (+ optional
 //     `state`, echoed on success only, and `key_label`). Only `S256` is documented.
 //   - Callback: "Localhost callbacks are supported on any port" (e.g. `http://localhost:51423/callback`). We listen
 //     on 127.0.0.1 on an ephemeral port and advertise `http://localhost:<port>/callback`.
+//   - Without `callback_url` ("headless") the page shows the code, and the user brings it back. `state` is not returned then. The docs
+//     give the code no shape and no length.
 //   - Exchange: `POST https://openrouter.ai/api/v1/auth/keys` JSON `{ code, code_verifier, code_challenge_method }`
-//     -> `{ key }`. 403 = invalid/expired code (codes live 10 minutes), 400 = method mismatch.
+//     -> `{ key }`. 403 = invalid/expired code (one works once, for 10 minutes) or another verifier, 400 = method mismatch.
 //   - Balance: `GET /api/v1/credits` -> `{ data: { total_credits, total_usage } }` answers only owner/admin keys
 //     (403 otherwise). `GET /api/v1/key` answers any key: `{ data: { limit_remaining, is_free_tier, … } }` (the
 //     per-key cap, never the account balance).
@@ -38,6 +40,7 @@ export const MIN_CREDIT_USD = 0.5
 export const SIGN_IN_TIMEOUT_MS = 15 * 60_000
 /** Why a sign-in is over that nobody used. */
 export const LINK_ENDED = 'The OpenRouter sign-in link ended before it was used.'
+const CODE_REFUSED = 'OpenRouter rejected the sign-in code: it has ended, was used already, or is from an earlier link.'
 const CALLBACK_PATH = '/callback'
 const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
 
@@ -73,10 +76,10 @@ export function createPkcePair() {
   return { verifier, challenge }
 }
 
-/** Every string leaving this module passes here: the CLI redactor plus the literal key, wherever it appears. */
-function scrub(text, key) {
-  const raw = String(text ?? '')
-  return redactText(key ? raw.split(key).join('[redacted]') : raw, { max: 500 })
+/** Every string leaving this module passes here: the CLI redactor plus the literal secrets (key, code, verifier), wherever they appear. */
+function scrub(text, ...secrets) {
+  const raw = secrets.filter(Boolean).reduce((said, secret) => said.split(secret).join('[redacted]'), String(text ?? ''))
+  return redactText(raw, { max: 500 })
 }
 
 const RETRY_OAUTH = 'Run `kovo setup --json` again for a fresh OpenRouter sign-in link, '
@@ -160,6 +163,34 @@ export function callbackPage(outcome) {
       }
 }
 
+/** The auth page's address; it carries only public PKCE values, so it is safe to show. @param {Record<string, string>} more */
+function authPage(authOrigin, challenge, more) {
+  const url = new URL('/auth', authOrigin)
+  url.search = new URLSearchParams({ ...more, code_challenge: challenge, code_challenge_method: 'S256', key_label: 'Kovo' }).toString()
+  return url.href
+}
+
+/** How often the listener looks for a code that the user has brought back. */
+const CODE_LOOK_MS = 250
+
+/**
+ * The same for a link without a way back to this computer: its page shows the code, and `takeCode` has it once the user brought it.
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<unknown> }} ctx
+ * @param {{ publishUrl: (url: string) => void, timeoutMs: number, authOrigin: string, takeCode: () => string | null }} options
+ * @returns {Promise<{ kind: 'code', code: string, verifier: string, answer: AnswerPage } | ConnectNeedsHuman>}
+ */
+async function waitForPastedCode(ctx, { publishUrl, timeoutMs, authOrigin, takeCode }) {
+  const { verifier, challenge } = createPkcePair()
+  const endsAt = ctx.now() + timeoutMs
+  publishUrl(authPage(authOrigin, challenge, {}))
+  for (;;) {
+    const code = takeCode()
+    if (code !== null) return { kind: 'code', code, verifier, answer: NO_PAGE }
+    if (ctx.now() >= endsAt) return needsHuman('link_ended', LINK_ENDED, RETRY_OAUTH)
+    await ctx.sleep(CODE_LOOK_MS)
+  }
+}
+
 /**
  * Run the browser half of the PKCE flow: loopback server on 127.0.0.1, publish the link to the auth page, wait for `?code=`.
  * Kovo never opens that page itself: the user does, once they know what it is for.
@@ -210,16 +241,10 @@ export function waitForOAuthCode({ publishUrl, timeoutMs, authOrigin }) {
     )))
     server.listen(0, '127.0.0.1', () => {
       const { port } = /** @type {import('node:net').AddressInfo} */ (server.address())
-      const authUrl = new URL('/auth', authOrigin)
-      authUrl.searchParams.set('callback_url', `http://localhost:${port}${CALLBACK_PATH}`)
-      authUrl.searchParams.set('code_challenge', challenge)
-      authUrl.searchParams.set('code_challenge_method', 'S256')
-      authUrl.searchParams.set('state', state)
-      authUrl.searchParams.set('key_label', 'Kovo')
+      const url = authPage(authOrigin, challenge, { callback_url: `http://localhost:${port}${CALLBACK_PATH}`, state })
       timer = setTimeout(() => finish(needsHuman('link_ended', LINK_ENDED, RETRY_OAUTH)), timeoutMs)
-      // The auth URL carries only public PKCE values, so it is safe to show.
       try {
-        publishUrl(authUrl.href)
+        publishUrl(url)
       } catch (error) {
         finish(needsHuman('callback', `Kovo could not show the sign-in link (${scrub(error?.message ?? error)}).`, RETRY_OAUTH))
       }
@@ -240,9 +265,9 @@ export async function exchangeCode(ctx, { code, verifier, apiOrigin }) {
       timeoutMs: 30_000,
     })
   } catch (error) {
-    return blocked('code_exchange', `Cannot reach OpenRouter (${scrub(error?.code ?? error?.message)}).`, [{ title: 'Retry the model key step', command: 'kovo setup' }])
+    return blocked('code_exchange', `Cannot reach OpenRouter (${scrub(error?.code ?? error?.message, code, verifier)}).`, [{ title: 'Retry the model key step', command: 'kovo setup' }])
   }
-  if (res.status === 403) return needsHuman('code_exchange', 'OpenRouter rejected the sign-in code (expired or already used).', RETRY_OAUTH)
+  if (res.status === 403) return needsHuman('code_exchange', CODE_REFUSED, RETRY_OAUTH)
   let key
   try {
     key = JSON.parse(res.text)?.key
@@ -343,16 +368,19 @@ const PROMPT_BYTES = 513
 /**
  * Read one line from a TTY with echo off (raw mode: the terminal shows nothing while the user types or pastes).
  * Bytes collect in one fixed buffer that is zeroed before returning.
- * `maxBytes` sizes that buffer (default: a model key); one more byte reads as `too_long`.
- * @param {{ input: NodeJS.ReadStream, output: { write: (text: string) => unknown }, prompt: string, maxBytes?: number }} io
+ * `maxBytes` sizes that buffer (default: a model key); one more byte reads as `too_long`. `signal` takes the question back.
+ * @param {{ input: NodeJS.ReadStream, output: { write: (text: string) => unknown }, prompt: string, maxBytes?: number,
+ *   signal?: AbortSignal }} io
  * @returns {Promise<{ kind: 'line', text: string } | { kind: 'too_long' } | { kind: 'cancelled' }>}
  */
-export function readHiddenLine({ input, output, prompt, maxBytes = PROMPT_BYTES }) {
+export function readHiddenLine({ input, output, prompt, maxBytes = PROMPT_BYTES, signal }) {
   return new Promise(resolve => {
     const buf = Buffer.alloc(maxBytes)
     let len = 0
     let overflow = false
+    const takenBack = () => finish({ kind: 'cancelled' })
     const finish = result => {
+      signal?.removeEventListener('abort', takenBack)
       input.removeListener('data', onData)
       input.setRawMode(false)
       input.pause()
@@ -379,6 +407,8 @@ export function readHiddenLine({ input, output, prompt, maxBytes = PROMPT_BYTES 
     input.setRawMode(true)
     input.on('data', onData)
     input.resume()
+    if (signal?.aborted) return takenBack()
+    signal?.addEventListener('abort', takenBack)
   })
 }
 
@@ -408,7 +438,8 @@ export async function promptOpenRouterKey({ input, output, place = OPENROUTER_PL
  * The key of this call: `--key-stdin`, one that was there already (`found-model-key.mjs`), or the browser sign-in.
  * @returns {Promise<KeyResult>}
  */
-async function obtainOpenRouterKey(ctx, { place, found, keyStdin, readStdin, publishUrl, timeoutMs, authOrigin, apiOrigin }) {
+async function obtainOpenRouterKey(ctx, options) {
+  const { place, found, keyStdin, readStdin, publishUrl, takeCode, timeoutMs, authOrigin, apiOrigin } = options
   if (keyStdin) {
     const key = String(await readStdin()).trim()
     if (!KEY_RE.test(key)) {
@@ -422,7 +453,9 @@ async function obtainOpenRouterKey(ctx, { place, found, keyStdin, readStdin, pub
   }
   // Only the background listener has a place for the link; every other caller brings a key.
   if (publishUrl === undefined) throw new CliError('No OpenRouter key was given.')
-  const got = await waitForOAuthCode({ publishUrl, timeoutMs, authOrigin })
+  const got = takeCode === undefined
+    ? await waitForOAuthCode({ publishUrl, timeoutMs, authOrigin })
+    : await waitForPastedCode(ctx, { publishUrl, timeoutMs, authOrigin, takeCode })
   if (got.kind !== 'code') return got
   const exchanged = await exchangeCode(ctx, { code: got.code, verifier: got.verifier, apiOrigin })
   if (exchanged.kind === 'key') return { ...exchanged, answer: got.answer }
@@ -433,9 +466,10 @@ async function obtainOpenRouterKey(ctx, { place, found, keyStdin, readStdin, pub
 /**
  * Acquire and validate a key before the local server is available.
  * @param {object} ctx
- * @param {{ publishUrl?: (url: string) => void, keyStdin?: boolean, readStdin?: () => Promise<string>,
+ * @param {{ publishUrl?: (url: string) => void, takeCode?: () => string | null, keyStdin?: boolean, readStdin?: () => Promise<string>,
  *   found?: { key: string, source: KeySource }, timeoutMs?: number, openRouterOrigin?: string, place?: ModelPlace }} options
- *   `publishUrl` takes the browser sign-in's link; without it and without a key this throws; `place`: whose key it is
+ *   `publishUrl` takes the browser sign-in's link; without it and without a key this throws; `takeCode`: the user brings the code back,
+ *   and no callback does; `place`: whose key it is
  * @returns {Promise<{kind:'prepared', key:string, source:KeySource, credit:CreditStatus, place:ModelPlace, answer:AnswerPage}
  *   | ConnectNeedsHuman | ConnectBlocked>} `answer` reports the save (or staging) result to the
  *   waiting browser tab
@@ -450,6 +484,7 @@ export async function prepareOpenRouter(ctx, options) {
     keyStdin: options.keyStdin === true,
     readStdin: options.readStdin ?? readProcessStdin,
     publishUrl: options.publishUrl,
+    takeCode: options.takeCode,
     timeoutMs: options.timeoutMs ?? SIGN_IN_TIMEOUT_MS,
     authOrigin: origin,
     apiOrigin: origin,

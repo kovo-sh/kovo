@@ -9,6 +9,7 @@ import { findModelKey, windowsUserKey } from '../packages/cli/src/found-model-ke
 import { OPENROUTER_PLACE } from '../packages/cli/src/model-providers.mjs'
 import { pendingKeyFile, runDir } from '../packages/cli/src/openrouter-signin.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
+import { withCodeSignIn } from './helpers/code-sign-in.mjs'
 import { harness, parkedWindows, signInUrl, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const ENV = 'sk-or-v1-made-up-environment-env1'
@@ -219,7 +220,7 @@ test('a refused key is named, once, and the next place or the sign-in has its tu
   assert.deepEqual(commands(asked), [YES, NO])
 })
 
-test('a refused key of another tool leads to the sign-in, and over SSH to the line for a new key', async t => {
+test('a refused key of another tool leads to the sign-in, and over SSH to the link that shows a code', async t => {
   const h = withKeys(t, harness(t), { tool: entry(TOOL) }, { [TOOL]: 'refused' })
   await h.agent()
   const out = await h.agent('--found-key', 'yes')
@@ -231,11 +232,11 @@ test('a refused key of another tool leads to the sign-in, and over SSH to the li
 
   const more = { SSH_TTY: '/dev/pts/1' }
   const remote = withKeys(t, harness(t), { env: ENV, more }, { [ENV]: 'refused' })
-  remote.setup.browserSignIn = undefined
-  const line = await remote.agent()
+  withCodeSignIn(t, remote)
+  const line = await remote.agent('--full')
   assert.ok(line.data.message.startsWith(REFUSED_ENV), line.data.message)
-  assert.equal(line.data.remote, true)
-  assert.equal(commands(line)[0], '~/.kovo/bin/kovo setup --key-prompt')
+  assert.ok(line.data.message.includes(line.data.signInUrl))
+  assert.equal(commands(line)[0], 'kovo setup --json --signin-code <code>')
 })
 
 test('a value that is no key is named without asking OpenRouter', async t => {

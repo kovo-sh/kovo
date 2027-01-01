@@ -152,7 +152,7 @@ its memory is free. Data volumes (projects, runs, findings) are kept unless --vo
   setup: {
     options: {
       json: bool, resume: bool, reset: bool, 'restart-now': bool, 'restart-later': bool, 'key-stdin': bool,
-      'browser-signin': bool, 'key-prompt': bool,
+      'browser-signin': bool, 'signin-code': str, 'key-prompt': bool,
       'skip-model-key': bool, 'model-key': bool, 'found-key': str, 'model-provider': str, 'model-region': str,
       'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
       runtime: str, full: bool,
@@ -170,9 +170,9 @@ With --json, setup never waits for the OpenRouter browser sign-in: it continues 
 \`kovo wait --json\` ends when it is over. In your own terminal, setup waits for the sign-in and goes on by itself.
 Use --key-stdin to read an existing OpenRouter key from stdin.
 Use --key-prompt in your own terminal to type or paste a key at a hidden prompt (needs a TTY; agents never run it).
-Over SSH Kovo skips the browser sign-in (its localhost redirect cannot reach a remote browser): create a key at
-https://openrouter.ai/settings/keys and run kovo setup --key-prompt; or use --browser-signin to force it when you
-forward the sign-in port yourself.
+Over SSH the sign-in link opens on any device, and its page shows a code: bring it back with --signin-code <code>, or paste
+it where setup asks for it. Use --signin-code without a value for such a link anywhere else, such as in a container. Use
+--browser-signin over SSH for the link that returns to localhost, when you forward the sign-in port yourself.
 Setup uses an OpenRouter key that is there already: from OPENROUTER_API_KEY, or kept from an earlier install. Before it
 uses one that another tool saved (OpenCode), it asks: --found-key yes uses it. Use --found-key no to sign in for another key.
 Use --model-provider deepinfra, fireworks or together for the AI model of another provider than OpenRouter (openrouter goes
@@ -675,6 +675,20 @@ function parse(argv, options, allowPositionals) {
   }
 }
 
+/** Not an option, and not missing. A code may start with a dash. @param {string | undefined} arg */
+const isCode = arg => arg !== undefined && !arg.startsWith('--') && arg !== '-h'
+
+/**
+ * `kovo setup --signin-code` takes a code or none, which `parseArgs` cannot say: without one the value becomes empty.
+ * @param {string[]} argv
+ */
+function withSignInCodeValue(argv) {
+  const at = argv.indexOf('--signin-code')
+  if (at === -1) return argv
+  const code = argv[at + 1]
+  return [...argv.slice(0, at), `--signin-code=${isCode(code) ? code : ''}`, ...argv.slice(isCode(code) ? at + 2 : at + 1)]
+}
+
 /** Run the CLI with `argv` (without node/script). Returns the process exit code. */
 export async function runCli(argv, overrides = {}) {
   const plain = createContext(overrides)
@@ -737,7 +751,8 @@ export async function runCli(argv, overrides = {}) {
     }
 
     const maxPositionals = spec.positionals ?? 0
-    const { values, positionals } = parse(rest, spec.options, maxPositionals > 0)
+    const typed = command === 'setup' ? withSignInCodeValue(rest) : rest
+    const { values, positionals } = parse(typed, spec.options, maxPositionals > 0)
     if (values.help) {
       help(spec.help)
       return 0

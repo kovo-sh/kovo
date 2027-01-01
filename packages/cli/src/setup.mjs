@@ -8,7 +8,7 @@ import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
 import { keyPlace, keyReceived, keyReceivedText, withReceivedKey } from './model-key-state.mjs'
 import { aKey, askedPlace, samePlace, wantedPlace, withAskedPlace } from './model-providers.mjs'
-import { dropPendingKey, movePendingKey, pendingKeyFile, pendingKeyRecord } from './openrouter-signin.mjs'
+import { dropPendingKey, movePendingKey, pendingKeyFile, pendingKeyRecord, signInNow } from './openrouter-signin.mjs'
 import { withInstallBehind } from './install-behind.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -41,6 +41,9 @@ import { recordLabBoot } from './lab-boot-consent.mjs'
 import { labRecorded, labRevival, setupLabBoot } from './setup-revival.mjs'
 import { pickNamedApp } from './named-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
+import {
+  askSignInCode, checkCodeFlags, hasKey, KEY_IN_PLACE_OF_CODE, looksLikeKey, submitSignInCode, withCodeNews,
+} from './signin-code.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { readyReader, readyReport } from './setup-ready.mjs'
 import {
@@ -181,7 +184,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       if (windowed) leaveAnswer(home, status)
       return plainEmit(status, message, data, fixes, [...warnings, ...others])
     }
-    const emit = chosenAppEmit(withInstallBehind(say, ctx), ctx, deps, home)
+    let emit = chosenAppEmit(withInstallBehind(say, ctx), ctx, deps, home)
     const interactive = surface.kind === 'terminal'
     const named = explicitApp(flags)
     runtimeFlag(ctx, flags)
@@ -200,6 +203,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       throw new CliError('Choose either --found-key or another option for the key.', { exitCode: 8 })
     if (flags['key-prompt'] && flags['key-stdin'])
       throw new CliError('Choose either --key-prompt or --key-stdin.', { exitCode: 8 })
+    checkCodeFlags(flags)
     /** The setup state with the provider that this call names. */
     const stateOfCall = () => {
       const state = flags.reset ? initialSetupState(ctx.now()) : loadSetupState(home, ctx.now())
@@ -208,6 +212,20 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     }
     // Before anything runs: an option that is wrong is said at once.
     if (flags['model-provider'] !== undefined || flags['model-region'] !== undefined) stateOfCall()
+    const plainAnswer = emit
+    /** What became of the code this call brought. @type {import('./signin-code.mjs').CodeEnd | null} */
+    let codeEnd = null
+    if (flags['signin-code'] !== undefined) {
+      const code = flags['signin-code'].trim()
+      if (looksLikeKey(code))
+        return emit('needs_human', KEY_IN_PLACE_OF_CODE, {}, [remediation('Show the sign-in link again', STEP_COMMAND_RESUME)])
+      // Without a turn at setup: another one can be at work, or wait for this very code.
+      if (code !== '') codeEnd = await submitSignInCode(ctx, home, code)
+      if (codeEnd !== null) emit = withCodeNews(emit, ctx, home, codeEnd)
+      // The key step takes up what came of it, also once it has passed. From here on nothing holds the code.
+      const isForStep = code === '' || codeEnd?.kind === 'key' || codeEnd?.kind === 'failed' || !hasKey(ctx, home)
+      flags = { ...flags, 'signin-code': '', ...(isForStep ? { 'model-key': true } : {}) }
+    }
     /** Keep the key given to a call that ends here, without a turn at setup. @returns the answer when it was not kept, else null */
     const keepWithoutTurn = async () => {
       if (!flags['key-stdin']) return null
@@ -274,7 +292,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       const what = data.signInUrl ?? reason
       if (!(window || alone()) || what === askedFor) return
       askedFor = what
-      const ways = otherWays(fixes, data).map(personFix)
+      const ways = otherWays(fixes, data).map(fix => personFix(fix.byHand ?? fix))
       ctx.err([reason, ...ways.map(({ text, command }) => `  ${text}${command ? ` (${command})` : ''}`)].join('\n'))
     }
     /** The key they were asked for is there. */
@@ -295,7 +313,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       // They have that very link already.
       if (signIn && data.signInUrl === askedFor) return agentExitCode('setup', status)
       const say = withNews
-      withNews = emit
+      withNews = plainAnswer
       if (signIn) return say(status, message, data, otherWays(fixes, data), ...rest)
       const end = stepEndOf(status, data)
       shown.end(end === 'agent' && alone() ? 'person' : end)
@@ -316,9 +334,14 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
         if (window && stop) await notifyStopped(ctx, deps, stop, home)
         if (!signIn) return code
         ctx.err(waitsForSignIn(window))
-        if (await signInOver(ctx, home)) continue
+        const open = signInNow(home, ctx.now())
+        const asksCode = interactive && open?.kind === 'waiting' && open.way === 'code'
+        const end = asksCode
+          ? await steps.pausedFor(() => askSignInCode(ctx, home, deps.promptCode))
+          : (await signInOver(ctx, home)) ? 'over' : 'link_ended'
+        if (end === 'over') continue
         shown.end('person')
-        ctx.err(SIGN_IN_ENDED)
+        if (end === 'link_ended') ctx.err(SIGN_IN_ENDED)
         return code
       }
     } catch (error) {

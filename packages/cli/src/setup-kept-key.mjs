@@ -185,7 +185,8 @@ const sameKey = (a, b) => a.provider === b.provider && a.from === b.from && a.ma
  *   call, explains what the user has to do; `ask`: the terminal of a person; `say`: what goes into the answer besides the outcome
  * @returns {Promise<{ kind: 'staged' } | { kind: 'once_kovo_runs' }
  *   | { kind: 'question' | 'outcome', outcome: ReturnType<typeof modelOutcome>, note: string | null }>} `once_kovo_runs`: only the server
- *   can tell whether it has the kept key; `question`: Kovo found a key that it may only use once the user has agreed; `note`: what the
+ *   can tell whether it has the kept key; `question`: the user answers in the chat, with a yes or no to a key that Kovo found, or with the
+ *   code of the sign-in; `note`: what the
  *   final message says besides, and nothing before it
  */
 export async function modelKeyStep(ctx, home, state, flags, deps, how) {
@@ -315,9 +316,11 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   }
   const { url, origin } = localConnection(ctx, home)
   const signed = await deps.browserSignIn(ctx, home, {
-    ...{ sink, conn: sink === 'stage' ? null : { url, origin }, forceBrowser: Boolean(flags['browser-signin']), inChat },
+    ...{ sink, conn: sink === 'stage' ? null : { url, origin }, inChat },
+    ...{ forceBrowser: Boolean(flags['browser-signin']), forceCode: flags['signin-code'] !== undefined },
   })
-  if (signed.kind === 'remote') noteKeyLine(home, ctx.now())
+  // The user brings the code into the chat, as they answer a question.
+  if ('way' in signed && signed.way === 'code') return { ...ends(signed), kind: 'question' }
   if (signed.kind !== 'staged') return ends(signed)
   // The link was from before the server ran, and the user has just used it.
   if (sink === 'save') return takeModelKey(ctx, home, state, flags, deps, { sink, command, inChat, ask, show, say })
