@@ -62,6 +62,8 @@ export const SCAN_RUNNING_REASON = 'scan_running'
 export const GATE_HOST_UNHEALTHY_REASON = 'gate_host_unhealthy'
 /** This pick gave the node up to a waiting `critical` job (pool-scheduler-priority `yieldToCritical`). */
 export const HELD_FOR_CRITICAL_REASON = 'held_for_critical'
+/** A job has the node to itself (pool-scheduler pick `alone`) until its lease ends. */
+export const HELD_ALONE_REASON = 'held_alone'
 /**
  * Admission refusals that clear on their own (an SSH probe miss, disk freed by GC, active containers exiting):
  * the refused node may take the job on a later probe. Every other refusal (missing capability, `headless_only`)
@@ -79,6 +81,7 @@ export const TRANSIENT_REFUSAL_REASONS: readonly string[] = Object.freeze([
   'not_online:draining',
   GATE_HOST_UNHEALTHY_REASON,
   HELD_FOR_CRITICAL_REASON,
+  HELD_ALONE_REASON,
 ])
 interface Refusal {
   readonly node: string
