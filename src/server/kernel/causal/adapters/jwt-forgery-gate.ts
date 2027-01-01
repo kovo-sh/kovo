@@ -202,7 +202,7 @@ const showsUnsecuredJws = (baseline: CustodyArm): boolean =>
 
 /**
  * Why the baseline's `Authorization` credential cannot be read off the recorded plane (`null`: it is readable, or none
- * rode). Its stamp vouches for a forgery in that same header only, so every other carrier refuses on this gap.
+ * rode). Its stamp vouches for a forgery in that same header only, so a request slot refuses on this gap.
  */
 function scrubbedAuthorizationGap(baseline: CustodyArm): string | null {
   const values = carrierValues(BEARER, baseline)
@@ -219,8 +219,9 @@ function scrubbedAuthorizationGap(baseline: CustodyArm): string | null {
  *  - a credential the broker scrubbed (`[redacted]`, or an atom whose header the recorded plane never shows) is read off
  *    the `jwsCustody` stamp of every sealed atom in the same carrier: only all `signed_jws` is a signed baseline;
  *    `non_jws` (an older recording too) witnesses nothing;
- *  - a baseline that carried no credential there (a host-issued session) confirms only when the sealed broker wire-auth
- *    custody attests it, and no scrubbed `Authorization` credential rode in its place.
+ *  - a baseline that carried no credential there (a host-issued session, or a bearer beside a cookie or custom-header
+ *    forgery) confirms only when the sealed broker wire-auth custody attests it. An unsecured one anywhere is refused
+ *    before this ({@link isStampedUnsecured}), so a scrubbed bearer there hides no scheme of its own.
  */
 function headerBaselineSignedGap(c: HeaderJwtCarrier, baseline: CustodyArm): string | null {
   const values = carrierValues(c, baseline)
@@ -240,8 +241,7 @@ function headerBaselineSignedGap(c: HeaderJwtCarrier, baseline: CustodyArm): str
   if (atoms === null) return unread
   // A scrubbed `Cookie` line names no cookie, so an atom-free one carried none of this name; any other scrubbed header
   // is the carrier itself and must have its atom.
-  if (atoms.length === 0)
-    return isScrubbed && c.kind !== 'cookie' ? unread : scrubbedAuthorizationGap(baseline)
+  if (atoms.length === 0) return isScrubbed && c.kind !== 'cookie' ? unread : null
   // The `authorization` stamp is read behind `Bearer `: it says nothing of a bare token in that header.
   const isCarrierStamp = c.kind !== 'custom_header' || carrierLine(c, '')[0] !== 'authorization'
   return isCarrierStamp && atoms.every(a => a.jwsCustody === 'signed_jws') ? null : unread

@@ -3,8 +3,10 @@
  * against a genuine baseline whose credential in the carrier is a fully witnessed signed JWS, or a host-issued session
  * that the sealed broker wire-auth custody attests carried nothing in that carrier. A missing, unattested, scrubbed,
  * redacted, opaque or already-unsigned baseline fails closed (`jwt-forgery-gate.ts` `headerBaselinePlane`). CC1132-C3: a
- * baseline the broker scrubbed is read off its sealed `jwsCustody` stamp, for a forgery in that same carrier only and
- * with no unsecured credential beside it; an unsecured write is always refused (its baseline is another request). Every verdict runs the real kernel (`createKernel().evaluateCausalProof` -> `adaptJwtOauthBypass` -> `jwtForgeryGate`).
+ * baseline the broker scrubbed is read off its sealed `jwsCustody` stamp, with no unsecured credential beside it, and a
+ * scrubbed bearer never hides a forgery in a cookie or custom header the baseline left empty; an unsecured write is
+ * always refused (its baseline is another request). Every verdict runs the real kernel
+ * (`createKernel().evaluateCausalProof` -> `adaptJwtOauthBypass` -> `jwtForgeryGate`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -404,6 +406,7 @@ function replays(pins: readonly CorpusPin[]) {
 for (const id of [
   'r305-jwt-alg-none-missing-or-unparsed-baseline-fp',
   'r305-cc1132-c3-jwt-alg-none-fp',
+  'r305-cc1132-c3-scrubbed-bearer-other-carrier-fp',
 ]) {
   describe(`corpus ${id} (real causal kernel)`, () => {
     const CASE = corpusOf(id)
@@ -416,11 +419,17 @@ for (const id of [
     replays(CASE.causalSealerPins)
   })
 }
-describe('corpus r305-cc1132-c3-jwt-alg-none-tp (real causal kernel)', () => {
-  const CASE = corpusOf('r305-cc1132-c3-jwt-alg-none-tp')
-  it('is a confirming case', () => {
-    assert.equal(CASE.expected.confirmed, true)
-    assert.ok(CASE.causalSealerPins.length > 0 && CASE.causalSealerPins.every(p => p.side === 'tp'))
+for (const id of [
+  'r305-cc1132-c3-jwt-alg-none-tp',
+  'r305-cc1132-c3-scrubbed-bearer-other-carrier-tp',
+]) {
+  describe(`corpus ${id} (real causal kernel)`, () => {
+    const CASE = corpusOf(id)
+    it('is a confirming case', () => {
+      assert.equal(CASE.expected.confirmed, true)
+      const pins = CASE.causalSealerPins
+      assert.ok(pins.length > 0 && pins.every(p => p.side === 'tp'))
+    })
+    replays(CASE.causalSealerPins)
   })
-  replays(CASE.causalSealerPins)
-})
+}

@@ -45,7 +45,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     res.end(JSON.stringify(v))
   }
   const query = new URL(req.url ?? '/', 'http://app.test').searchParams.get('access_token')
-  const token = query ?? (req.headers.authorization ?? '').replace('Bearer ', '')
+  const own = req.headers.authorization ?? String(req.headers['x-auth-token'] ?? '')
+  const token = query ?? own.replace('Bearer ', '')
   const isMember = (req.headers.cookie ?? '').includes(`sid=${SID}`)
   if (!isMember && !admits(twin as Twin, token)) return send(401, { error: 'denied' })
   if (route === 'me') return send(200, { user: { id: 'user-7', plan: 'team-private-plan' } })
@@ -95,6 +96,7 @@ await kovo.control('baseline', () => kovo.user(who).fetch(base + '/me'))
 await kovo.control(() => me('kovo-invalid-probe'))
 await kovo.control('unauthControl', () => me(null))
 await kovo.probe(() => me(forged))`
+const READ_HEADER = READ.replace("{ authorization: 'Bearer ' + token }", "{ 'x-auth-token': token }")
 const READ_QUERY = `
 const { base, who, forged } = kovo.args
 const me = token => kovo.user('anonymous').fetch(base + '/me' + (token === null ? '' : '?access_token=' + token))
@@ -138,6 +140,11 @@ describe('an unsecured bearer forged beside a vault bearer baseline, through the
   it('read: confirms on the vulnerable app; the verifying twin is refused', async () => {
     await confirms(READ, 'signed')
     await refuses(READ, 'clean', 'signed', /probe_not_served/)
+  })
+  it('read: a token forged in another header confirms beside the scrubbed bearer', async () => {
+    await confirms(READ_HEADER, 'signed')
+    await refuses(READ_HEADER, 'clean', 'signed', /probe_not_served/)
+    await refuses(READ_HEADER, 'vuln', 'unsecured', /alg_none_baseline_unsigned/)
   })
   it('0 FP: an app whose own tokens are unsecured by design', () =>
     refuses(READ, 'vuln', 'unsecured', /alg_none_baseline_unsigned/))
