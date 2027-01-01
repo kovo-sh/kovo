@@ -87,7 +87,11 @@ const { createMemoryLeaseStore, readLeaseSnapshot } = (await import(
 }
 
 const TRAIN_STATES = new Set(['queued', 'in_flight', 'landed', 'failed', 'superseded'])
-const CLAIMED_BY = 'coord-backlog-drainer'
+export const CLAIMED_BY = 'coord-backlog-drainer'
+/** `<state>/<WAVES_DIR>/<first row>/` holds a wave's manifest, its briefs and the log of its dispatch. */
+export const WAVES_DIR = 'coord-backlog-drainer'
+export const WAVE_MANIFEST = 'wave.dag.json'
+export const WAVE_LOG = 'dispatch.stdout.log'
 const CODING_JOB_KINDS = new Set([REMOTE_DEMAND.jobKind, LOCAL_DEMAND.jobKind])
 /** Coding WIP is only the drainer's two dispatch kinds: never merge-gate / pre-enqueue-check / kernel-review leases. */
 export const isCodingLease = (lease: { jobKind: string }) => CODING_JOB_KINDS.has(lease.jobKind)
@@ -485,8 +489,8 @@ export async function planWave(
   if (!first) return { status: 'blocked', reason: 'no-headroom', waits, ...patchDetail }
   const claims = selected.flatMap(item => waves.get(item.id) ?? [])
 
-  const dir = join(stateDir, 'coord-backlog-drainer', first.id)
-  const manifestPath = join(dir, 'wave.dag.json')
+  const dir = join(stateDir, WAVES_DIR, first.id)
+  const manifestPath = join(dir, WAVE_MANIFEST)
   const { manifest, briefs } = compileDag(selected.map(briefItem), {
     out: manifestPath,
     briefDir: dir,

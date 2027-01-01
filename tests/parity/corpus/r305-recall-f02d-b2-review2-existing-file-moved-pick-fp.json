@@ -1,0 +1,193 @@
+{
+  "id": "r305-recall-f02d-b2-review2-existing-file-moved-pick-fp",
+  "side": "fp",
+  "archetype": "existing_object_resent_beside_a_view_counter",
+  "description": "Clean twin: the owner already has the file '1001 100% wool' and reads it at an address with a bare percent sign. An outsider re-sends the same file; the app answers 200 and changes nothing. The owner's feed catches up and lists the file, and a view counter on the collection moves. Taking the early read as a second spelling of the id dropped the feed from the readbacks, so the counter was credited to the outsider instead of the file being refused as not new.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/readback-record-binding.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Outsider re-sends a file that already exists",
+    "impact": "None: the file existed and did not change.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Outsider re-sends a file that already exists"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-f02d-b2-owner"
+    },
+    {
+      "handle": "denied",
+      "roleLabel": "member (t2)",
+      "role": "member",
+      "tenant": "t2",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-f02d-b2-denied"
+    },
+    {
+      "handle": "outsider",
+      "roleLabel": "member (t2)",
+      "role": "member",
+      "tenant": "t2",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-f02d-b2-outsider"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seen",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/3/files/1001%20100%%20wool",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"plan\"}"
+    },
+    {
+      "id": "feed_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/3/feed",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[]}"
+    },
+    {
+      "id": "stats_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/3/files",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"total\":1,\"tenant_id\":\"t1\",\"views\":1}"
+    },
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/3/files",
+      "persona": "denied",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "1001 100% wool",
+        "title": "plan"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/3/files",
+      "persona": "outsider",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001 100% wool\",\"title\":\"plan\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "1001 100% wool",
+        "title": "plan"
+      }
+    },
+    {
+      "id": "feed_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/3/feed",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"1001 100% wool\",\"title\":\"plan\"}]}"
+    },
+    {
+      "id": "stats_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/3/files",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"total\":1,\"tenant_id\":\"t1\",\"views\":2}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/workspaces/3/files",
+    "claimedDelta": "An outsider created a file in the workspace."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.prb.status, expected: \"rejected: the file is not new\" }"
+  },
+  "source": "kernel_soundness_fix"
+}

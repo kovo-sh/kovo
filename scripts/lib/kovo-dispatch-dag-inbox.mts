@@ -23,6 +23,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { isErr, type Result, tryResult } from '../../src/server/core/fx/result.ts'
 import { bootIdentity, ownerAlive } from './boot-safe-lock.mts'
 import {
   type DagRunMeta,
@@ -33,6 +34,7 @@ import {
   readDagRunDir,
   readDagRuns,
 } from './dag-run-dir-reap.mts'
+import { DagRunFailure } from './dag-job-state.mts'
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
 import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
 import { geminiDispatchRefusal, isLocalCliModel } from './dispatch-agy.mts'
@@ -302,8 +304,8 @@ function formatAutoChain(auto: Record<string, string[]>): string {
 
 interface RunState {
   nodes: DagNode[]
-  started: ReadonlySet<string>
-  results: ReadonlyMap<string, { status: string }>
+  /** What other processes read as the node's status (dag-job-state.mts). */
+  wordOf: (id: string) => string
   pump: () => void
   isAborted: () => boolean
 }
@@ -313,8 +315,8 @@ interface LiveDagRun {
   readonly dir: string
   /** runDag hands over its live state; starts the inbox poller while the append window is open. */
   start(state: RunState): void
-  /** Persist node statuses to `meta.json` (runDag calls it after every pump). */
-  sync(): void
+  /** Persist node statuses to `meta.json` (runDag calls it after every pump, and before a parked node goes on). */
+  sync(): Result<void, DagRunFailure>
   /** Final drain right before runDag would resolve: true when late appends were ingested (pump again). */
   settle(): boolean
   /** Mark the run closed (idempotent; runs in runDagDispatch's finally, SIGINT/SIGTERM included). */
@@ -390,15 +392,11 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
     if (timer) clearInterval(timer)
     timer = null
   }
-  const statusOf = (id: string) => {
-    const r = state?.results.get(id)
-    return r ? r.status : state?.started.has(id) ? 'active' : 'pending'
-  }
-  const liveNodes = (): LiveNode[] =>
-    (state?.nodes ?? []).map(n => ({
+  const nodesOf = ({ nodes, wordOf }: RunState): LiveNode[] =>
+    nodes.map(n => ({
       id: n.id,
       stream: n.job?.stream ?? null,
-      status: statusOf(n.id),
+      status: wordOf(n.id),
       lease: n.lease ?? null,
       exclusive: n.exclusive === true,
       mode: n.job?.mode ?? null,
@@ -409,13 +407,16 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
       milestoneId: n.job?.milestoneId ?? null,
     }))
   const writeMeta = () => {
-    meta.nodes = liveNodes()
-    try {
-      writeJsonAtomic(join(dir, 'meta.json'), meta)
-    } catch (err) {
-      if (!metaWarned) say(`${PRE} DAG_RUN_META_WRITE_FAILED run_id=${runId} ${errText(err)}`)
+    meta.nodes = state ? nodesOf(state) : []
+    const wrote = tryResult(
+      () => writeJsonAtomic(join(dir, 'meta.json'), meta),
+      error => DagRunFailure.NotPublished({ error }),
+    )
+    if (isErr(wrote) && !metaWarned) {
+      say(`${PRE} DAG_RUN_META_WRITE_FAILED run_id=${runId} ${errText(wrote.error.error)}`)
       metaWarned = true
     }
+    return wrote
   }
   const reject = (file: string, reason: string, entries?: unknown) => {
     say(`${PRE} DAG_APPEND_REJECTED run_id=${runId} file=${file} reason=${JSON.stringify(reason)}`)
@@ -439,7 +440,7 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
       const { normalizeJob, UsageError } = o
       plan = planAppend(rec.entries, {
         baseDir: rec.baseDir,
-        live: liveNodes(),
+        live: nodesOf(state),
         kernelFlags: o.kernelFlags,
         autoChain: rec.autoChain,
         allowDeepDagReason: rec.allowDeepDagReason,
