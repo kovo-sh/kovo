@@ -39,6 +39,9 @@ import {
 import type { UnusableTwinAnswer } from './round-choreography-state.ts'
 import { sendWithOriginDownResend } from './spine.ts'
 
+/** Whether the round's `guest` jar was used, so that somebody has to end it. */
+type GuestJar = 'opened' | 'unopened'
+
 /** What a page twin rode: made-up credentials, or the cookies a guest is given. */
 type PageTwin = 'made_up' | 'guest'
 
@@ -133,7 +136,7 @@ async function askPageAs(
  * ends each claim it could refute unjudged (`prepared-arm-settlement.ts`). No other claim turns on who else is served the
  * page, and a revocation or CORS proof counts the anonymous reads of its surface.
  *
- * A guest read leaves its cookies on the round's `guest` jar, which the caller ends ({@link endGuest}).
+ * `opened`: a guest went looking for cookies on the round's `guest` jar, which the caller ends ({@link endGuest}).
  */
 export async function sendPageTwins(
   core: ProveHostCore,
@@ -141,24 +144,25 @@ export async function sendPageTwins(
   probe: RecordedRoundExchange,
   plan: AnonControlPlan,
   send: AnonControlSend,
-): Promise<void> {
+): Promise<GuestJar> {
   if (!isReplaySafeReadMethod(probe.method.toUpperCase()) || plan.placement === 'before_probe')
-    return
+    return 'unopened'
   const { madeUpTwins } = state.choreography
-  if (madeUpTwins.has(probe.exchangeId)) return
-  if (probe.actorPersona === ANONYMOUS_PERSONA || !is2xx(probe)) return
+  if (madeUpTwins.has(probe.exchangeId)) return 'unopened'
+  if (probe.actorPersona === ANONYMOUS_PERSONA || !is2xx(probe)) return 'unopened'
   // A declared tenancy round (`after_probe`) is not covered: a page any cookie opens still reads as an open policy there.
-  if (plan.placement === 'after_probe' && state.settlementIntent.kind !== 'universal') return
+  if (plan.placement === 'after_probe' && state.settlementIntent.kind !== 'universal')
+    return 'unopened'
   // Beside the round's own mints, a universal claim may stand on an id the round adopted, which its plan names.
   const minted = state.canaries.flatMap(c => (c.kind === 'victimCanary' ? [c.plaintext] : []))
   const planted = [...minted, ...plan.keepSecrets]
   const isShown = (e: RecordedRoundExchange): boolean =>
     is2xx(e) && planted.some(value => responseShows(e, value))
-  if (!isShown(probe)) return
+  if (!isShown(probe)) return 'unopened'
   const calls = anonCallsOf(state, probe, plan).filter(e => e.origin === probe.origin)
   const answers = (e: RecordedRoundExchange): boolean =>
     isShown(e) || (pageTwinOf(e) === 'made_up' && isSettledStatus(e.status))
-  if (calls.length === 0 || calls.some(answers)) return
+  if (calls.length === 0 || calls.some(answers)) return 'unopened'
   const unobserved = (answer: UnusableTwinAnswer): void =>
     noteUnobservedTwin(core, state, probe, answer)
   const settle = (e: RecordedRoundExchange): void => {
@@ -170,18 +174,25 @@ export async function sendPageTwins(
   const lane = madeUpTwinLaneOf(core, probe)
   if (lane === null) {
     unobserved({ kind: 'no_response', reason: SESSION_ENDED })
-    return
+    return 'unopened'
   }
   const madeUp = await askPageAs(core, state, probe, send, 'made_up', lane)
   if (madeUp.kind === 'unusable') {
     unobserved(madeUp.answer)
-    return
+    return 'unopened'
   }
   settle(madeUp.exchange)
   core.onCounter?.('coding_prove.anon_control.made_up_twin_sent')
-  if (isShown(madeUp.exchange)) return
+  if (isShown(madeUp.exchange)) return 'unopened'
 
-  await askAsGuest(core, state, probe, send, { settle, isShown, unobserved })
+  try {
+    await askAsGuest(core, state, probe, send, { settle, isShown, unobserved })
+  } catch (err) {
+    // The caller never learns of the jar then.
+    endGuest(core, state)
+    throw err
+  }
+  return 'opened'
 }
 
 /** What a guest's read of the page settles. */

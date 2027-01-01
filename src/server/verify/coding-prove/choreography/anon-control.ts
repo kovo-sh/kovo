@@ -317,13 +317,13 @@ export async function runIsolatedAnonControl(
   send: AnonControlSend,
 ): Promise<void> {
   await sendIsolatedControl(core, state, probe, plan, send)
+  const guestJar = await sendPageTwins(core, state, probe, plan, send)
   try {
-    await sendPageTwins(core, state, probe, plan, send)
     // A soft error at the probe's address vetoes a write or delete round too, and it may be a script's own read, so this
     // hangs on no placement, probe method or host send (no such reply: nothing is sent).
     await sendAbsentObjectControls(core, state, probe, send)
   } finally {
-    endGuest(core, state)
+    if (guestJar === 'opened') endGuest(core, state)
   }
 }
 
