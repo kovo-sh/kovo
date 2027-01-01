@@ -7,6 +7,7 @@
 import { spawn } from 'node:child_process'
 import { z } from 'zod'
 import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
+import { assertNever } from '../run-status.ts'
 import { isPatchWithheldPath } from './patch-path-custody.ts'
 import { parseRipgrepJsonRecords } from './patch-search-records.ts'
 import { mapResult, type Result } from '../core/fx/result.ts'
@@ -90,10 +91,16 @@ export function readRepoFileLines(
   })
 }
 
-const READ_TOOL_ERROR: Readonly<Record<RepoReadFailure, string>> = {
-  absent: 'file not found or not a regular file',
-  not_regular: 'file not found or not a regular file',
-  unreadable: 'file could not be read',
+function readToolError(failure: RepoReadFailure): string {
+  switch (failure) {
+    case 'absent':
+    case 'not_regular':
+      return 'file not found or not a regular file'
+    case 'unreadable':
+      return 'file could not be read'
+    default:
+      return assertNever(failure, 'Unhandled RepoReadFailure in the author read tool')
+  }
 }
 
 /** Spawn ripgrep, collecting stdout up to the registered byte ceiling (the process is stopped past it). */
@@ -155,7 +162,7 @@ export async function runAuthorTool(
     return JSON.stringify(
       lines.ok
         ? { tool: 'read', ...lines.value }
-        : { tool: 'read', file, error: READ_TOOL_ERROR[lines.error] },
+        : { tool: 'read', file, error: readToolError(lines.error) },
     )
   }
   if (req.tool === 'rg') {

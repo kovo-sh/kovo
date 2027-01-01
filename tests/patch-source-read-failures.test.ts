@@ -3,20 +3,12 @@
  * patch-workflow surface: never "does not exist", never "not a regular file", never left out of the work copy.
  */
 import assert from 'node:assert/strict'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { runAuthorTool } from '../src/server/remediation/patch-workflow-author-tools.ts'
 import { createPatchAuthorSession } from '../src/server/remediation/patch-workflow-author.ts'
-import type { PatchWorkflowParams } from '../src/server/remediation/patch-workflow-types.ts'
 import { verifyPatchApplicability } from '../src/server/remediation/patch-workflow-validate.ts'
 import {
   REPO_EXEC_TOOLCHAINS,
@@ -52,7 +44,7 @@ const applicability = (repoRoot: string, file = 'src/a.ts') =>
 test('validate names an unreadable cited file instead of calling it missing', async t => {
   const { repo, source } = repoFixture(t)
   const healthy = await applicability(repo)
-  assert.equal(healthy.fixAppliedToCitedFile, true, healthy.error)
+  assert.equal(healthy.fixAppliedToCitedFile, true)
   assert.match((await applicability(repo, 'src/gone.ts')).error ?? '', /does not exist in app/)
   using _ = failFs('openSync', 'EMFILE', path => path === source)
   const unread = await applicability(repo)
@@ -105,7 +97,14 @@ test('the author session reports an unreadable cited file and never drafts a dif
   const { base, repo, source } = repoFixture(t)
   const reply = {
     coverageInventory: [
-      { file: 'src/a.ts', line: 1, symbol: 'a', role: 'primary_sink', coveredByPatch: true, notes: '' },
+      {
+        file: 'src/a.ts',
+        line: 1,
+        symbol: 'a',
+        role: 'primary_sink',
+        coveredByPatch: true,
+        notes: '',
+      },
     ],
     fixBefore: 'export const a = 1',
     fixAfter: 'export const a = 2',
@@ -114,21 +113,35 @@ test('the author session reports an unreadable cited file and never drafts a dif
   }
   const session = (prompts: string[], onCall: () => void = () => {}) =>
     createPatchAuthorSession({
+      runId: 'run-read-failures',
       reposDir: base,
       repo: 'app',
-      finding: { id: 'f1', title: 't', codeLocations: reply.codeLocations },
+      finding: {
+        id: 'f1',
+        title: 'Foreign read',
+        status: 'confirmed',
+        severity: 'high',
+        origin: 'http://127.0.0.1:1',
+        category: 'access_control',
+        cwe: 'CWE-639',
+        reason: 'bob read an item of another tenant',
+        remediation: 'Check the tenant.',
+        evidenceIds: [],
+        scopeRevision: 1,
+        codeLocations: reply.codeLocations,
+      },
       registryPolicy: 'offline_only',
-      authorLlmCall: async ({ userPrompt }: { userPrompt: string }) => {
+      authorLlmCall: async ({ userPrompt }) => {
         prompts.push(userPrompt)
         if (prompts.length > 2) throw new Error(`unexpected third author turn: ${userPrompt}`)
         onCall()
         return JSON.stringify({ ...reply, rationale: `draft ${prompts.length}` })
       },
-    } as unknown as PatchWorkflowParams)
+    })
 
   const healthy: string[] = []
   const first = await session(healthy).propose()
-  assert.equal(first?.applicability?.applicable, true, first?.applicability?.error)
+  assert.equal(first?.applicability?.applicable, true)
   assert.equal(JSON.parse(healthy[0]!).files[0].content, BODY)
   assert.equal(repo, join(base, 'app'))
 
@@ -162,8 +175,5 @@ test('repoExec staging names an unreadable manifest and still stages a readable 
     { path: 'package-lock.json', content: '{}' },
   ])
   using _ = failFs('openSync', 'EMFILE', path => path === join(repo, 'package-lock.json'))
-  assert.throws(
-    () => stageLockfilesOnly(repo, npm, staging),
-    /could not read "package-lock\.json"/,
-  )
+  assert.throws(() => stageLockfilesOnly(repo, npm, staging), /could not read "package-lock\.json"/)
 })

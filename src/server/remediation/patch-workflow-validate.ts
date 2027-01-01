@@ -227,10 +227,17 @@ const failApplicability = (error: string, output?: string): PatchApplicabilityRe
   error,
 })
 
-const CITED_READ_ERROR: Readonly<Record<RepoReadFailure, string>> = {
-  absent: 'does not exist',
-  not_regular: 'is not a regular file',
-  unreadable: 'could not be read',
+function citedReadError(failure: RepoReadFailure): string {
+  switch (failure) {
+    case 'absent':
+      return 'does not exist'
+    case 'not_regular':
+      return 'is not a regular file'
+    case 'unreadable':
+      return 'could not be read'
+    default:
+      return assertNever(failure, 'Unhandled RepoReadFailure for the cited file')
+  }
 }
 
 export async function verifyPatchApplicability(params: {
@@ -264,7 +271,7 @@ export async function verifyPatchApplicability(params: {
   // A patch may create the cited file, so without `fixBefore` only an unreadable one is refused.
   if (citedRead && !citedRead.ok && (fixBefore.trim() || citedRead.error === 'unreadable'))
     return failApplicability(
-      `Referenced file ${primaryRelFile} ${CITED_READ_ERROR[citedRead.error]} in ${repo}.`,
+      `Referenced file ${primaryRelFile} ${citedReadError(citedRead.error)} in ${repo}.`,
     )
   if (citedRead?.ok && fixBefore.trim() && !citedRead.value.includes(fixBefore))
     return failApplicability(
