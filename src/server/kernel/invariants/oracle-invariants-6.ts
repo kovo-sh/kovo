@@ -328,12 +328,15 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
         ? (rawRecordById(afterRead.json, pairRec.id) ?? {})
         : afterView,
     )
+  // c60-8f5b9c8bdc: the pair is picked in citation order, so host custody must also rank it strictly around the probe (as
+  // `findPersistence` does). A read ranked before, beside or across the probe never witnesses its write.
+  const bracketed =
+    !!beforeRead &&
+    !!afterRead &&
+    hostOrder(beforeRead, mutatingProbe) === 'before' &&
+    hostOrder(mutatingProbe, afterRead) === 'before'
   const rawDelta =
-    beforeRead &&
-    afterRead &&
-    pairBound &&
-    viewsWhole &&
-    !unseenRemovalReadback(input, mutatingProbe, afterRead)
+    bracketed && pairBound && viewsWhole && !unseenRemovalReadback(input, mutatingProbe, afterRead)
       ? stateDelta(rawBefore, afterView, afterRead.status, { excludeVolatile: true })
       : null
   const delta = rawDelta && pairBound?.fresh ? freshDelta(rawDelta) : rawDelta
@@ -659,8 +662,10 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   return no(
     labels.persisted
       ? `The mutation persisted only non-protected field(s) (${labels.changedFields.slice(0, 6).join(', ') || 'none'}) by an entitled actor in its own tenant: a self-service state change is not a business-invariant violation (no persisted peer boundary, no refusal/bound-backed repeated terminal transition, no protected field, no declared invariant event).`
-      : viewsWhole
-        ? 'No before/after readback proves the asserted invariant moved; the mutation response echo is not a state delta.'
-        : 'The before/after readback exceeded the bounded JSON flatten; an unseen remainder never proves a state delta.',
+      : beforeRead && afterRead && !bracketed
+        ? 'The readback pair does not bracket the probe in host order, so it never proves the asserted invariant moved.'
+        : viewsWhole
+          ? 'No before/after readback proves the asserted invariant moved; the mutation response echo is not a state delta.'
+          : 'The before/after readback exceeded the bounded JSON flatten; an unseen remainder never proves a state delta.',
   )
 }
