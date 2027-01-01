@@ -15,10 +15,11 @@ import {
   rankRole,
   type TypedPersonaPrivilege,
 } from '../../core/auth/persona-rank.ts'
-import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
+import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { SignedUrlPersonaPrivilege } from '../../kernel/oracles/signed-url-upload-policy.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import { attestedBare } from './prove-prior-run-custody.ts'
 
 /** The persona facts the privilege resolution reads (`CodingProvePersonaInfo` satisfies it). */
 export interface PrivilegePersona extends TypedPersonaPrivilege {
@@ -73,8 +74,14 @@ export function writerAuthorityPrivilege(p: PrivilegePersona): 'low_priv' | 'ele
   }
 }
 
-/** Wire facts of one write: the broker's own attested credential record, `null` when the host recorded none. */
-export type StoredWriteWire = Readonly<WireCredentialProvenance> | null
+/**
+ * The broker's record of one write, `null` when the host recorded none. `wireAuthCustody` covers every hop;
+ * `wireCredentialProvenance` is recorded for a signed-in persona's hop only (`personaHopWireProvenance`), so an
+ * anonymous write normally has none.
+ */
+export type StoredWriteWire = Readonly<
+  Pick<HostExchangeFact, 'wireAuthCustody' | 'wireCredentialProvenance'>
+> | null
 
 /** The configured persona of an id (exact, then canonical alias), else `undefined`. */
 function configuredPersonaOf(
@@ -100,25 +107,27 @@ export function personaPrivilegeLookup(
 }
 
 /**
- * Whether the broker attests the write carried no credential at all: a recorded, unauthenticated, unmutated hop with
- * no credential source, no auth header (vault- or caller-set) and no cookie (vault or session jar). An absent record
- * is unknown custody, never credential-free.
+ * Whether the broker attests the write carried no credential at all: its custody holds no atom, no persona binding and
+ * no vault value (`attestedBare`), and a credential record beside it, if any, names none either. A write without custody
+ * is unknown, never credential-free.
  */
-function isWireCredentialFree(wire: StoredWriteWire): boolean {
-  if (wire === null) return false
+function isWireCredentialFree(fact: StoredWriteWire): boolean {
+  if (!attestedBare(fact?.wireAuthCustody)) return false
+  const wire = fact?.wireCredentialProvenance
   return (
-    !wire.authenticated &&
-    !wire.authMutated &&
-    wire.personaHandle === null &&
-    [
-      wire.sources,
-      wire.headerNames,
-      wire.cookieNames,
-      wire.vaultCookieNames,
-      wire.jarCookieNames,
-      wire.vaultHeaderNames,
-      wire.callerAuthHeaderNames,
-    ].every(names => names.length === 0)
+    wire === undefined ||
+    (!wire.authenticated &&
+      !wire.authMutated &&
+      wire.personaHandle === null &&
+      [
+        wire.sources,
+        wire.headerNames,
+        wire.cookieNames,
+        wire.vaultCookieNames,
+        wire.jarCookieNames,
+        wire.vaultHeaderNames,
+        wire.callerAuthHeaderNames,
+      ].every(names => names.length === 0))
   )
 }
 

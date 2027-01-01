@@ -451,6 +451,26 @@ const GIT_ID = ['-c', 'user.email=g4@kovo.test', '-c', 'user.name=g4', '-c', 'co
 export const gitIn = (dir: string, ...args: string[]): void =>
   void execFileSync('git', ['-C', dir, ...GIT_ID, ...args], { stdio: 'ignore' })
 
+/** One app stages to one commit sha whatever the clock reads: an acquittal key carries it from one close to the next. */
+const GIT_AT = '2026-01-01T00:00:00Z'
+
+/** Commit everything in `dir` and pin that commit as the production intake does. */
+async function commitAndPin(dir: string, scratch: string): Promise<PinnedRepo> {
+  // One shell runs all three: each fork of an engine-sized process costs more than the git command itself.
+  // `--template=`: no sample hooks, nothing in a staged repo runs or reads them.
+  const stage = 'git "$@" init -q --template= && git "$@" add . && git "$@" commit -qm intake'
+  const env = { ...process.env, GIT_AUTHOR_DATE: GIT_AT, GIT_COMMITTER_DATE: GIT_AT }
+  const args = ['-C', dir, ...GIT_ID, '-c', 'maintenance.auto=false']
+  execFileSync('sh', ['-c', stage, 'sh', ...args], { stdio: 'ignore', env })
+  const pin = await pinRepoIntake(
+    dir,
+    scratch,
+    brandPhase2AbortSignal(new AbortController().signal),
+  )
+  if (pin.kind !== 'pinned') throw new G4FixtureError(`${dir}: ${pin.detail}`)
+  return pin.repo
+}
+
 /** Copy `apps/<app>` into `scratch`, commit it, and pin `HEAD` as the intake commit. */
 export async function stageAppRepo(
   app: string,
@@ -459,18 +479,39 @@ export async function stageAppRepo(
 ): Promise<PinnedRepo> {
   const dir = mkdtempSync(join(scratch, `${app}-`))
   cpSync(join(root, 'apps', app), dir, { recursive: true })
-  // One shell runs all three: each fork of an engine-sized process costs more than the git command itself.
-  // `--template=`: no sample hooks, nothing in a staged repo runs or reads them.
-  const stage = 'git "$@" init -q --template= && git "$@" add . && git "$@" commit -qm intake'
-  // One app stages to one commit sha whatever the clock reads: an acquittal key carries it from one close to the next.
-  const at = '2026-01-01T00:00:00Z'
-  const env = { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at }
-  execFileSync('sh', ['-c', stage, 'sh', '-C', dir, ...GIT_ID], { stdio: 'ignore', env })
-  const pin = await pinRepoIntake(
-    dir,
-    scratch,
-    brandPhase2AbortSignal(new AbortController().signal),
+  return commitAndPin(dir, scratch)
+}
+
+/**
+ * `stageAppRepo` for many apps that only read their commit: one repo holds them all and is pinned once, and each app's
+ * commit has its directory as the root tree, the same commit sha as a repo of its own. A dozen git processes, not a
+ * dozen per app: on a loaded host the wait of each for a core counts against the grader's time limit.
+ */
+export async function stageAppRepos(
+  apps: readonly string[],
+  scratch: string,
+  root: string = G4_FIXTURE_ROOT,
+): Promise<ReadonlyMap<string, PinnedRepo>> {
+  const dir = mkdtempSync(join(scratch, 'apps-'))
+  for (const app of apps) cpSync(join(root, 'apps', app), join(dir, app), { recursive: true })
+  const all = await commitAndPin(dir, scratch)
+  const git = (args: readonly string[], input = ''): string[] =>
+    execFileSync('git', ['--git-dir', all.gitDir, ...args], { input, encoding: 'utf8' })
+      .split('\n')
+      .filter(Boolean)
+  const trees = new Map(
+    git(['ls-tree', all.intakeHeadSha]).map(line => {
+      const [meta, name] = line.split('\t')
+      return [name!, meta!.split(' ')[2]!]
+    }),
   )
-  if (pin.kind !== 'pinned') throw new G4FixtureError(`${app}: ${pin.detail}`)
-  return pin.repo
+  const by = `g4 <g4@kovo.test> ${Date.parse(GIT_AT) / 1000} +0000`
+  const commits = apps.map((app, i) => {
+    const head = `commit refs/apps/${i}\nmark :${i + 1}\nauthor ${by}\ncommitter ${by}\n`
+    return `${head}data 7\nintake\nM 040000 ${trees.get(app)} ""\n\nget-mark :${i + 1}\n`
+  })
+  const shas = git(['fast-import', '--quiet'], `${commits.join('')}done\n`)
+  return new Map(
+    apps.map((app, i) => [app, { ...all, root: join(dir, app), intakeHeadSha: shas[i]! }]),
+  )
 }

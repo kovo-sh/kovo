@@ -529,6 +529,15 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       if (!res.headersSent) return reject(res, 413, 'Request body is too large.')
       return
     }
+    // "Saved", "deleted" or "stopped" is said only once a power cut cannot take it back.
+    if (!readOnly && storeHandle) {
+      try {
+        await storeHandle.forceToDisk()
+      } catch (err) {
+        console.error(`[kovo] ${method} ${path.pathname} is done, but the disk did not take it:`, err)
+        return reject(res, 500, 'The disk of the Kovo server did not confirm this change. Look at it again before you go on.')
+      }
+    }
     if (response.status >= 500 && isQaAnomaliesEnabled()) {
       recordQaAnomaly({
         kind: 'unexpected_ui_rpc_error',

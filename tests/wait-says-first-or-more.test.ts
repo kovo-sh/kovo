@@ -31,10 +31,10 @@ const ROOT = resolve(import.meta.dirname, '..')
 const NODES = ['kovo-test-node-a', 'kovo-test-node-b'] as const
 const CHECK = 'pre-enqueue-check'
 /**
- * An idle 256 GB node with 61.5 GB available: room for one container test (2.5 GB) and no second, however long the first
- * runs. Memory in use, not a lease: a lease's memory counts less as it ages, and a slow host would then fit a second.
+ * An idle 20 GB node with 9.2 GB available, 6 GB of it in reserve: room for one container test (2.5 GB) and no second,
+ * however long the first runs: a lease's memory counts half as it ages, and 3.2 GB less 1.25 GB still holds no second.
  */
-const ROOM_FOR_ONE_PROBE = `0.00 0.00 64 268435456 ${61.5 * 1024 * 1024} 1 1 1 0`
+const ROOM_FOR_ONE_PROBE = `0.00 0.00 64 ${20 * 1024 * 1024} ${9.2 * 1024 * 1024} 1 1 1 0`
 /** The clock stand-in: a refused suite asks again after 200 ms, not after 20 s (post-job-placement POST_JOB_WAIT_PROBE_MS). */
 const SHORT_SLEEPS = `data:text/javascript,${encodeURIComponent(
   'const wait = Atomics.wait; Atomics.wait = (a, i, v, ms) => wait(a, i, v, Math.min(ms, 200))',

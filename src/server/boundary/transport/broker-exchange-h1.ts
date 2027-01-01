@@ -59,6 +59,7 @@ import {
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
 import { carriedJarCookieCount, carriedLoginHeaders, loginRideOf } from './broker-token-alone.ts'
 import { atomOmissionRefusal, withheldAtomsOf, withoutOmittedQuery } from './broker-omit-atom.ts'
+import { cookieValueOmissionRefusal } from './broker-host-cookie-custody.ts'
 import { wireCredentialAtomsOf } from './wire-auth-atoms.ts'
 import { redeemedHeaderNamesOf } from './broker-redeemed-admission.ts'
 import { headerCI } from '../../core/http/header-read.ts'
@@ -107,6 +108,10 @@ interface H1HopState extends ExchangeHopState {
   redirectOutcome: RedirectOutcome
 }
 
+/** The host left some of the persona's own credentials or cookies off this hop. */
+const leavesCredentialsOut = (req: BrokerHttpRequest): boolean =>
+  req.hostOmitCredentialAtoms !== undefined || req.hostOmitCookieValues !== undefined
+
 /** HTTP/1.1 layer of `RequestBroker`. */
 export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
   /**
@@ -131,6 +136,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
       companionProof: options.companionProof ?? null,
       askedPathAndQuery: asked.pathAndQuery,
       livenessAblatedAtomHmac: null,
+      cookieOmission: null,
       isCrossOriginHop: false,
       isCrossSiteHop: false,
       redirectPaths: [],
@@ -292,7 +298,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
     return {
       'request-admission': () => {
         s.prepared = preparedInput ?? this.prepareHttpRequest(req, grant)
-        const why = atomOmissionRefusal(req, preparedInput !== null)
+        const isPrepared = preparedInput !== null
+        const why =
+          atomOmissionRefusal(req, isPrepared) ?? cookieValueOmissionRefusal(req, isPrepared)
         if (why === null) return
         s.url = s.prepared.url
         s.activeMethod = req.method
@@ -343,7 +351,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
         if (!isHostRead) await this.proveHopRenewal(s, req, grant)
 
         // Its own answer is the evidence: the page a redirect leads to is another request.
-        if (req.hostOmitCredentialAtoms !== undefined) s.followRedirects = false
+        if (leavesCredentialsOut(req)) s.followRedirects = false
         s.started = this.now()
         s.deadline = s.wireDeadline.arm(s.signal, s.timeoutMs)
         s.redirectOrigins = new Set<string>([s.url.origin])
@@ -796,7 +804,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
       },
       'session-refresh': async ctx => {
         // The refusal of a hop that left a credential out says nothing about the persona's own session.
-        if (req.hostOmitCredentialAtoms !== undefined) return
+        if (leavesCredentialsOut(req)) return
         // Before the session is blamed: the app may only refuse a credential it does not expect there.
         if (await this.askCredentialPlace(s, req, grant, options)) {
           const again = { ...s.prepared, secrets: this.collectRequestSecrets(req, grant) }

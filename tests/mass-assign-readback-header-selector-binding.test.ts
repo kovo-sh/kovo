@@ -325,6 +325,7 @@ function oobRound(direct: DirectShape, arms: Arms = BROKER_ARMS): OobCausalHostR
     targetScope: OOB_DIRECT_TARGET,
     boundary: cohostedBlind,
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
+    binaryCustody: () => null,
     hostOrder: id => {
       const i = facts.findIndex(f => f.exchangeId === id)
       return i < 0

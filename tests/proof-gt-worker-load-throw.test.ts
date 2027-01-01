@@ -15,6 +15,7 @@ const COPIED = [
   'proof-gt-replay-worker.mts',
   'proof-gt-cassette-stream.mts',
   'proof-gt-pair-accounting.mts',
+  'proof-gt-replay-delta.mts',
 ]
 
 async function replayWith(stub: string | null, records: number): Promise<unknown> {

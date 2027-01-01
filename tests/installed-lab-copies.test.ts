@@ -18,6 +18,7 @@ import {
   LAB_COPIES_LOST,
   LAB_COPIES_REFUSED,
 } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
+import { LAB_STANDS_STILL, LAB_STOOD_STILL } from '../src/server/runtime/lab/lab-copy-standstill.ts'
 import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { fakeLabCopyGate, plainAnswer } from './helpers/fake-lab-copy-gate.ts'
 import type { Answer } from './helpers/fake-lab-copy-gate.ts'
@@ -591,4 +592,53 @@ test('of two runs on one lab, the first to end takes nothing of the other', asyn
   assert.equal(await bodyAt(other.origin), '{"shop":"as seeded"}')
   await copies.disposeRun('run-b')
   assert.deepEqual(gate.held(), [])
+})
+
+test('a run hears that the lab stands still while it does, and when that is over, whatever comes of it', async t => {
+  serverLog(t)
+  for (const end of ['frozen', 'out_of_memory', 'killed'] as const) {
+    const heard: unknown[] = []
+    const first = Promise.withResolvers<void>()
+    const stop = recordRunForkLaunches(end, (kind, _text, detail) => {
+      if (kind !== LAB_STANDS_STILL && kind !== LAB_STOOD_STILL) return
+      heard.push([kind, detail])
+      first.resolve()
+    })
+    t.after(stop)
+    const { gate, copies } = await lab(t, plainAnswer, 300)
+    const freeze = gate.hold('freeze')
+    const asked = copies.portFor(end, gate.at).fork(never, FRESH)
+    await freeze.arrived
+    await first.promise
+    assert.deepEqual(heard, [[LAB_STANDS_STILL, {}]], 'nothing is over yet')
+    if (end === 'out_of_memory') gate.dies('freeze', end)
+    if (end === 'killed') await gate.stop()
+    freeze.go()
+    const out = await asked
+    const [, over] = heard as [string, { stoodMs: number | null }][]
+    assert.equal(heard.length, 2)
+    assert.equal(over?.[0], LAB_STOOD_STILL)
+    if (end !== 'killed') {
+      assert.ok(Number.isSafeInteger(over?.[1].stoodMs), JSON.stringify(heard))
+      assert.equal(out.kind === 'forked', end === 'frozen')
+      continue
+    }
+    // Nobody lets the lab go on: that is no end that Kovo knows of, and the run says what to do.
+    assert.equal(over?.[1].stoodMs, null)
+    assert.ok(out.kind === 'unavailable')
+    assert.equal(
+      out.detail,
+      'The helper that makes private copies of a lab ended while it worked on this lab, and did not start again. ' +
+        'The lab stands still since then: `kovo setup` lets it go on.',
+    )
+  }
+})
+
+test('a lab that is refused before it is paused never stood still', async t => {
+  const heard: string[] = []
+  t.after(recordRunForkLaunches('run-a', kind => void heard.push(kind)))
+  const { gate, copies } = await lab(t)
+  gate.refuse('freeze', 'too_little_memory')
+  await copies.portFor('run-a', gate.at).fork(never, FRESH)
+  assert.deepEqual(new Set(heard), new Set(['coverage.precondition_unmet']))
 })

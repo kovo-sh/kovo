@@ -52,7 +52,7 @@ export {
   recordPulledImage, renderLocalLabFile, renderPinFile, scratchVolumeName, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
 export {
-  ManagedEngineError, UsersDockerDownError, compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, engineHome, isOwnEngine,
+  ManagedEngineError, UsersDockerDownError, compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, dockerTime, engineHome, isOwnEngine,
   managedEngineError, nameStack, noUserSessionError, readContainerSessionToken, requireStack, resolveStackConfig, runCompose,
   runStackDocker, stackDockerSocket, stackRuntime,
   stoppedDistroError,

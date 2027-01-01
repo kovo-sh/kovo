@@ -14,6 +14,7 @@ import { createReadStream, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { childVerdict, closeExit, foldInfraVerdict } from './merge-infra-verdict.mts'
 import type { ChildExit } from './merge-infra-verdict.mts'
+import { publicHandle } from './proof-gt-bundle-pin.mts'
 import { cassetteFiles } from './proof-gt-cassette-stream.mts'
 import type { ProofGtRecordedStamp, ProofGtRowProvenance } from './proof-gt-cassette.mts'
 
@@ -190,10 +191,6 @@ export function staleness(p: BundleProvenance, nowMs: number, maxAgeHours: numbe
   const ageHours = bundleAgeHours(p.recorded, nowMs)
   return { stale: ageHours === null || ageHours > maxAgeHours, ageHours, maxAgeHours }
 }
-
-/** A stable public handle of a private identifier (case id, cohort): equal ids render equal, no name is spelled. */
-export const publicHandle = (prefix: string, id: string): string =>
-  `${prefix}-${createHash('sha256').update(id).digest('hex').slice(0, 12)}`
 
 const listOr = (xs: readonly string[]): string => (xs.length === 0 ? 'unstamped' : xs.join(', '))
 /** Commit ids verbatim, any other stamp by handle. */

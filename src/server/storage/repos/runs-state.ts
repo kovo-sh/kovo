@@ -381,6 +381,8 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
           Date.now(),
           outcome,
         )
+        // Once anybody can read that the run is over, a power cut must not take back the end, its report or what was found before.
+        this.session.dbContext.forceAtCommit()
       }
       return updated
     }

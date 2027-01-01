@@ -148,6 +148,7 @@ describe('the tactic loop: one ledger per candidate, read-only before mutating b
     NeedSecondMetamorphicPair: DECLINED,
     NeedFreshPersistenceRead: DECLINED,
     NeedUnauthPrivateWitness: DECLINED,
+    NeedCookieOmissionReplay: DECLINED,
     NeedSiblingGuardWitness: DECLINED,
   })
   /** The loop over candidates that never confirm, each opening the one goal its binding answers. */
@@ -230,6 +231,7 @@ describe('the tactic loop: one ledger per candidate, read-only before mutating b
       secondMetamorphicPair: never,
       freshPersistenceRead: never,
       unauthPrivateWitness: never,
+      cookieOmissionReplay: never,
       siblingGuard: never,
     }
     const phases = (mode: string) => {

@@ -111,12 +111,12 @@ function responseOf(
   gate: string,
   body: string,
   signal: AbortSignal,
-  begins: () => void,
+  interim: () => void,
 ): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const asked = request(gate, { method: 'POST', signal, agent: false }, resolve)
     asked.on('information', ({ statusCode }) => {
-      if (statusCode === 102) begins()
+      if (statusCode === 102) interim()
     })
     asked.on('error', reject)
     asked.end(body)
@@ -137,20 +137,21 @@ function answerIn(text: string): LabCopyAnswer {
 }
 
 /**
- * What the gate at `gate` answers; `begins` is called when the request has its turn there. What an answer has before its last
- * line goes to `lines`. Rejects with {@link LabCopyGateAway} when no whole answer came, with {@link LabCopyAnswerUnreadable}
- * when one came that is none, with what `lines` rejects with, and with the signal's reason when nobody waits any more.
+ * What the gate at `gate` answers; `interim` is called at each interim answer: the first says that the request has its
+ * turn there. What an answer has before its last line goes to `lines`. Rejects with {@link LabCopyGateAway} when no
+ * whole answer came, with {@link LabCopyAnswerUnreadable} when one came that is none, with what `lines` rejects with,
+ * and with the signal's reason when nobody waits any more.
  */
 export async function askLabCopyGate(
   gate: string,
   asked: LabCopyRequest,
   signal: AbortSignal,
-  begins: () => void,
+  interim: () => void,
   lines: AnswerLines = oneLine(),
 ): Promise<LabCopyAnswer> {
   signal.throwIfAborted()
   try {
-    const response = await responseOf(gate, JSON.stringify(asked), signal, begins)
+    const response = await responseOf(gate, JSON.stringify(asked), signal, interim)
     for await (const piece of response)
       await lines.take(piece as Buffer).catch((cause: unknown) => {
         throw new NotTaken('an answer of the gate was not taken', { cause })

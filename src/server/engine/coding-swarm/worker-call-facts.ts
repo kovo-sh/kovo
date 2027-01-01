@@ -39,6 +39,7 @@ function moveOf(before: BoardLeadRow | undefined, { lead, state }: BoardLeadRow)
       return same ? posted : [...posted, { kind: 'claimed', seq, route }]
     }
     case 'acquitted':
+    case 'reproduced_unadmitted':
     case 'routed':
       return [...posted, { kind: state.kind, seq, route }]
     case 'settled_confirmed':

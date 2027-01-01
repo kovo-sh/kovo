@@ -31,8 +31,8 @@ interface Round {
   /** What the probe does to row 7: `other` deletes row 8 in its place, `edit` renames row 8 beside the deletion. */
   readonly effect?: 'delete' | 'keep' | 'other' | 'edit'
   readonly status?: number
-  /** Each list answer carries a value of its own. */
-  readonly drifts?: boolean
+  /** Each list answer carries a value of its own: `beside` its rows, or `within` every one of them. */
+  readonly drifts?: 'beside' | 'within'
   readonly mode?: 'read' | 'write' | 'delete'
   readonly reads?: readonly string[]
   /** The owner creates row 7 first: with a `plain` value, or a planted one the create answers beside the id (`echoed`) or not. */
@@ -60,7 +60,9 @@ async function prove(t: TestContext, round: Round) {
   const list = () => {
     if (shape === 'ids') return [...rows.keys()]
     const items = [...rows].map(([id, state]) => ({ id, state }))
-    if (round.drifts === true) return { items, view: `v${++served}` }
+    const view = `v${++served}`
+    if (round.drifts === 'beside') return { items, view }
+    if (round.drifts === 'within') return { items: items.map(item => ({ ...item, view })) }
     return shape === 'counted' ? { items, total: items.length } : items
   }
   const origin = await startJsonFixture(t, personas, ({ actor, method, url, json }) => {
@@ -130,6 +132,7 @@ describe('a canary-less GET that deletes an integer-id row', { concurrency: true
     ['gone from a list of bare ids', { shape: 'ids' }, VANISHED.ids],
     ['gone from a list of rows', {}, VANISHED.rows],
     ['gone from a counted list', { shape: 'counted' }, VANISHED.counted],
+    ['gone from a list that stamps every answer', { drifts: 'beside' }, VANISHED.counted],
     ['gone from a peer of one tenant', { tenantB: 'tenant-a' }, VANISHED.rows],
     ['created in the round with a plain value', { create: 'plain', shape: 'ids' }, VANISHED.ids],
     ['probed as a write', { mode: 'write' }, VANISHED.rows],
@@ -151,7 +154,11 @@ describe('a canary-less GET that deletes an integer-id row', { concurrency: true
     ['the row persists behind a 404', { effect: 'keep' }],
     ['the row persists behind a 403', { effect: 'keep', status: 403 }],
     ['one read before the probe', { reads: [LIST] }],
-    ['a list no two reads agree on', { drifts: true }],
+    ['a list no two reads agree on', { drifts: 'within' }],
+    ['one read before the probe of a list that stamps', { drifts: 'beside', reads: [LIST] }],
+    ['the row persists in a list that stamps', { drifts: 'beside', effect: 'keep' }],
+    ['another entry gone from a list that stamps', { drifts: 'beside', effect: 'other' }],
+    ['another entry changed in a list that stamps', { drifts: 'beside', effect: 'edit' }],
     ['an entry the probe never named', { effect: 'other' }],
     ['another entry changed as well', { effect: 'edit' }],
     ['another write beside the probe', { beside: "await b.fetch('/api/jobs', {method:'POST'});" }],

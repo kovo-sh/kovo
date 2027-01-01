@@ -58,6 +58,9 @@ test('an engine that reports no CPU quota is a typed startup failure that stops 
 test('an engine that has the limits, does not report them, or answers too late leaves the failure as it was', async () => {
   assert.equal(await classify(engine(LIMITS_ON)), REFUSED)
   assert.equal(await classify(engine({ host: { security: {} } })), REFUSED)
+  const none = { CpuCfsQuota: false, MemoryLimit: false, PidsLimit: false }
+  const unreachable = { ...none, ServerVersion: '' }
+  assert.equal(await classify(engine(unreachable)), REFUSED, 'a client without an engine')
   assert.equal(await classify(engine(null), 20), REFUSED)
 })
 

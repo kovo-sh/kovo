@@ -584,13 +584,18 @@ const servedOwnersOf = (
     return owners.map(persona => ({ prober, owner: { kind: 'attested', persona } }))
   })
 
+/** `pairs`, each once, first-seen order. */
+export const distinctPairs = (pairs: readonly ProberOwnerPair[]): ProberOwnerPair[] => [
+  ...new Map(pairs.map(p => [JSON.stringify([p.prober, p.attestedOwner]), p])).values(),
+]
+
 function proberOwnerPairsOf(
   observed: readonly Pick<SurfaceProof | SurfaceAnswer, 'persona' | 'attestedOwners'>[],
 ): ProberOwnerPair[] {
   const pairs = observed.flatMap(({ persona: prober, attestedOwners }) =>
     attestedOwners.map(attestedOwner => ({ prober, attestedOwner })),
   )
-  return [...new Map(pairs.map(p => [JSON.stringify([p.prober, p.attestedOwner]), p])).values()]
+  return distinctPairs(pairs)
 }
 
 /** `null` once every asked family is settled. */
@@ -710,26 +715,26 @@ export const openOpOf = ({ method, pathTemplate }: OpenOperationRow): string =>
   `${method} ${pathTemplate}`
 
 /** `rows` as {@link opNamesOf} reads them. */
-export const namedOpenRowsOf = (
-  rows: readonly OpenOperationRow[],
-): (OpenOperationRow & UnprovedOperationRow)[] => rows.map(r => ({ ...r, op: openOpOf(r) }))
+export const namedOpenRowsOf = <R extends OpenOperationRow>(
+  rows: readonly R[],
+): (R & UnprovedOperationRow)[] => rows.map(r => ({ ...r, op: openOpOf(r) }))
 
 /** The rows of `open` answered `2xx`. */
-export const openServedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
+export const openServedOf = <R extends OpenOperationRow>(open: readonly R[]): R[] =>
   open.filter(({ personaCoverage: c }) => c === 'cross_persona_2xx' || c === 'single_persona_2xx')
 
 /** The rows of `open` answered by a telling redirect and never `2xx`. */
-export const openRedirectedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
+export const openRedirectedOf = <R extends OpenOperationRow>(open: readonly R[]): R[] =>
   open.filter(r => r.personaCoverage === 'redirect_only')
 
 /** The rows of `open` the app acted on a request of ({@link ActedBasis}): the ones answered `2xx`, then the redirects. */
-export const openActedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] => [
+export const openActedOf = <R extends OpenOperationRow>(open: readonly R[]): R[] => [
   ...openServedOf(open),
   ...openRedirectedOf(open).filter(r => r.actedBasis.kind !== 'not_acted'),
 ]
 
 /** The writes among {@link openActedOf}, whichever family is open. */
-export const openActedWritesOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
+export const openActedWritesOf = <R extends OpenOperationRow>(open: readonly R[]): R[] =>
   openActedOf(open).filter(r => isStateChangingMethod(r.method))
 
 /** The rows of `rows` with `family` still open. */

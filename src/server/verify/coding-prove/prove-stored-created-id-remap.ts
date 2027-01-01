@@ -83,7 +83,7 @@ export function remapCreatedIdUrl(rawUrl: string, swaps: readonly IdSwap[]): str
 export function createdIdSwapsOf(
   storeA: RecordedProveExchange,
   storeB: RecordedProveExchange,
-  evalA: RecordedProveExchange,
+  evalA: Pick<RecordedProveExchange, 'rawRequestUrl'>,
 ): readonly IdSwap[] {
   const leaves = new Map<string, Set<string>>()
   differingLeaves(createdDocumentOf(storeA), createdDocumentOf(storeB), leaves)
@@ -91,4 +91,29 @@ export function createdIdSwapsOf(
     .filter(([, tos]) => tos.size === 1)
     .map(([from, tos]): IdSwap => [from, [...tos][0]!])
     .filter(s => remapCreatedIdUrl(evalA.rawRequestUrl, [s]) !== evalA.rawRequestUrl)
+}
+
+/**
+ * Where the object `storeB` created is served, given the page `pageA` of `storeA`'s: the URL `storeB`'s answer holds at
+ * the pointer whose value in `storeA`'s answer is that page, else `pageA` with the created ids swapped (`pageA` itself when
+ * the stores named nothing that differs: an overwrite route). `null` = two answers for one pointer value, or a page on
+ * another origin.
+ */
+export function createdPageUrlOf(
+  storeA: RecordedProveExchange,
+  storeB: RecordedProveExchange,
+  pageA: string,
+): string | null {
+  const leaves = new Map<string, Set<string>>()
+  differingLeaves(createdDocumentOf(storeA), createdDocumentOf(storeB), leaves)
+  const page = new URL(pageA)
+  const urlOf = (leaf: string): string | null => URL.parse(leaf, storeA.origin)?.href ?? null
+  const named = new Set(
+    [...leaves].flatMap(([from, tos]) => (urlOf(from) === page.href ? [...tos].map(urlOf) : [])),
+  )
+  if (named.size > 1) return null
+  const [direct] = named
+  const swaps = createdIdSwapsOf(storeA, storeB, { rawRequestUrl: pageA })
+  const url = direct === undefined ? remapCreatedIdUrl(pageA, swaps) : direct
+  return url !== null && URL.parse(url)?.origin === page.origin ? url : null
 }

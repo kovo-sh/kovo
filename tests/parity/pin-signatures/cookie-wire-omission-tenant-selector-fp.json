@@ -1,0 +1,4 @@
+{
+  "id": "cookie-wire-omission-tenant-selector-fp",
+  "signature": "surviving_evaluator/field_scope_rls:canary_owned_by_low+intervening_grant+principal_not_distinct+privileged_not_observed+witness_no_canary+witness_not_2xx+witness_session_unobserved"
+}

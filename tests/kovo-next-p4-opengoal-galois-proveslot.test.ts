@@ -25,6 +25,7 @@ const HOST_TACTICS = [
   'NeedSecondMetamorphicPair',
   'NeedFreshPersistenceRead',
   'NeedUnauthPrivateWitness',
+  'NeedCookieOmissionReplay',
   'NeedSiblingGuardWitness',
 ] as const satisfies readonly DischargerTactic[]
 
@@ -196,6 +197,7 @@ test('the production table binds a broker by gate and persona pairing', () => {
     secondMetamorphicPair: idle,
     freshPersistenceRead: idle,
     unauthPrivateWitness: idle,
+    cookieOmissionReplay: idle,
     siblingGuard: idle,
   }
   const boundOf = (p: AutoArmerPlan) => {
@@ -211,6 +213,16 @@ test('the production table binds a broker by gate and persona pairing', () => {
     'NeedFreshRebracket',
     ...always,
   ])
+  // Only the prober's own masked reads show that it is still refused without the shared cookie.
+  assert.deepEqual(boundOf(plan('field_scope_rls', armed)), [
+    'NeedAnonControl',
+    'NeedFreshRebracket',
+    ...pair,
+    'NeedCookieOmissionReplay',
+    'NeedSiblingGuardWitness',
+  ])
+  const membership = { ...plan('field_scope_rls', armed), mode: 'membership' }
+  assert.ok(!boundOf(membership).includes('NeedCookieOmissionReplay'))
   // Its `read` mode judges only an anonymous probe.
   const anonRead = { ...plan('missing_authentication', armed), mode: 'read' }
   assert.deepEqual(boundOf(anonRead), [

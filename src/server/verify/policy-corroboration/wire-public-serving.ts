@@ -110,7 +110,8 @@ function armPlaneOf({ armIdentity: arm }: KisFact): SealedPlane {
  * Whether the host recorded a credential on the anonymous request `f`: a sealed atom (a forged header, a jar cookie bound
  * to no persona), a credential fingerprint or a credential header. A cookie any visitor is handed (a CSRF warm-up, a
  * consent or locale wall) is none, on condition that every sealed plane holds only such cookies. A plane an older capsule
- * never recorded shows nothing, so a fact without any of them keeps counting as sent without a credential.
+ * never recorded shows nothing. `true` proves a credential; `false` proves none absent, as an application may read one from
+ * any header or argument: {@link servesWithoutCredential} asks the wire for that.
  */
 function carriesWireCredential(f: KisFact): boolean {
   const planes = [wirePlaneOf(f), armPlaneOf(f)]
@@ -123,10 +124,15 @@ function carriesWireCredential(f: KisFact): boolean {
 
 /**
  * {@link servesAnonymously} for a caller nobody signed in and no credential vouched for: the only serve that makes an
- * object public. An anonymous label on a request that sent a cookie or a token shows what that credential opens.
+ * object public. An anonymous label on a request that sent a cookie or a token shows what that credential opens. So does
+ * one whose same request, with a header or an argument left out, was refused on authentication ({@link bareRefusalOf}):
+ * what it presented opened the door, whatever its name.
  */
 export const servesWithoutCredential = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
-  isAnonymousKisFact(snapshot, f) && servesAnonymously(f) && !carriesWireCredential(f)
+  isAnonymousKisFact(snapshot, f) &&
+  servesAnonymously(f) &&
+  !carriesWireCredential(f) &&
+  bareRefusalOf(snapshot, f) === null
 
 /**
  * Whether an anonymous 2xx refutes the capsule's claim: an access-control / tenancy one (an object served to anonymous is

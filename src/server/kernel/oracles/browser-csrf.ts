@@ -23,8 +23,9 @@
  *   - negative control `unauthTwin`: a distinct, host-attested unauthenticated context sends the identical cross-site
  *     request (same method, URL, request entity and cross-site provenance, no session cookie attached), host-ordered
  *     wholly before the principal_b window, its before digest equal to principal_b's before digest (the same pristine
- *     pre-state), and the protected state stays unchanged. A twin the server throttled (`429`) or failed (`5xx`) never
- *     reached the authority check, so it is no control. A missing twin fails closed.
+ *     pre-state), and the protected state stays unchanged. A twin the server throttled (`429`), timed out (`408`), saw
+ *     closed by the client (`499`) or failed (`5xx`) proves no authority decision, so it is no control. A missing twin
+ *     fails closed.
  */
 import {
   disjointBrowserContexts,
@@ -355,12 +356,18 @@ const chain = (
     { label: `${pre}afterReadback`, hostSpan: a.hostSpan },
   ] satisfies ChainLink[]
 
+/** `4xx` that refuse nothing: the server stopped waiting for the request (`408`) or the client hung up (a proxy's `499`). */
+const HTTP_REQUEST_TIMEOUT = 408
+const HTTP_CLIENT_CLOSED = 499
+
 /**
- * The server really decided the twin request. A `429`, a `5xx` or no readable final status leaves the state unchanged for
- * a reason unrelated to the missing session: a public endpoint that is merely rate limited or down reads the same way.
+ * The server really decided the twin request. A `408`, a `429`, a `499`, a `5xx` or no readable final status leaves the
+ * state unchanged for a reason unrelated to the missing session: a public endpoint that is merely slow, rate limited or
+ * down reads the same way.
  */
 function twinAnswered(status: unknown): boolean {
-  if (!isCount(status)) return false
+  if (!isCount(status) || status === HTTP_REQUEST_TIMEOUT || status === HTTP_CLIENT_CLOSED)
+    return false
   const outcome = foldStatus(status)
   if (outcome.kind === 'ambiguous') return outcome.band === 'client'
   return outcome.kind !== 'throttled' && outcome.kind !== 'error'
@@ -396,7 +403,7 @@ function twinIssue(input: BrowserCsrfInput, twin: CsrfUnauthTwin): string | null
   if (cookies === null || cookies.some(c => c.name === input.custody.sessionCookie.name))
     return 'twin request attached a session cookie (or its cookie list is truncated)'
   if (!twinAnswered(tx.status))
-    return 'twin request was throttled (429), failed (5xx) or has no final status (not an authorization refusal)'
+    return 'twin request timed out (408), was throttled (429) or aborted (499), failed (5xx) or has no final status (no refusal)'
   if (!readbackOk(twin.beforeReadback) || !readbackOk(twin.afterReadback))
     return 'twin readbacks are not lossless'
   const twinLinks = chain('twin ', twin.beforeReadback, tx, twin.afterReadback)

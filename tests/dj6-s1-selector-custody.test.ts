@@ -160,7 +160,7 @@ function formWrite(form: string, after: unknown, extra: readonly TenancyCanaryEx
 test('G1 form write: a cross-tenant `id=<pk>` form body landing on the owner record confirms; clean twins reject', () => {
   assert.equal(
     formWrite(`id=${MEMO}&title=${MUT}`, { memoId: MEMO, title: MUT }),
-    'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    'effect_policy_open: effect_policy_open: no_comparable_own_control',
   )
   // Clean twin (W3): the after-read record never carries M.
 

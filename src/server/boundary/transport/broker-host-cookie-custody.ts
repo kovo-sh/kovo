@@ -2,7 +2,10 @@
  * DJ-AFL S3b host cookie custody (host-only): the ONE map of a prove hop's `RuntimeHostCookieCustody` onto the broker's
  * host-only fields, for every prove send (live egress, Verify-Fix retest, Gate-6 retest).
  */
+import type { IncomingHttpHeaders } from 'node:http'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   RuntimeHostCookieCustody,
@@ -21,7 +24,9 @@ import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { buildPersonaHeader, type ResolvedPersona } from '../custody/vault.ts'
 import type { CredentialPlace } from '../custody/vault-types.ts'
 import { BrokerDenied } from './broker-errors.ts'
+import type { HopCookieBinding } from './broker-hop-cookie-merge.ts'
 import { selectEligibleJarCookies, type JarredCookie } from './broker-hop-cookies.ts'
+import { parseSetCookieHeaderEntries } from './broker-jar-cookies.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 import type { Grant } from './broker.ts'
@@ -35,6 +40,7 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
   readonly pinnedJarSnapshot?: RuntimeJarSnapshotHandle
   readonly hostOnlyVaultAtom?: RuntimeHostOnlyVaultAtom
   readonly hostOmitCredentialAtoms?: readonly RuntimeHostOmitCredentialAtom[]
+  readonly hostOmitCookieValues?: readonly WireBindingHmac[]
   readonly hostMadeUpTwinOf?: RuntimeMadeUpTwinSource
 } {
   if (custody === undefined) return {}
@@ -56,10 +62,89 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
         hostOmitCredentialAtoms: custody.omit,
         frozenForkFromJarId: roundSessionBrokerHandle(custody.frozenForkFromJarId),
       }
+    case 'omit_cookie_values':
+      return { hostOmitCookieValues: custody.values }
     case 'made_up_twin':
       return { hostMadeUpTwinOf: brokerMadeUpTwinSource(custody.source) }
     default:
       return assertNever(custody, 'RuntimeHostCookieCustody')
+  }
+}
+
+/** Why `req` may not leave out the cookie values it names (`null`: it may, or it names none). */
+export function cookieValueOmissionRefusal(
+  req: BrokerHttpRequest,
+  /** The caller prepared the exchange itself (a batch or a race burst). */
+  preAdmitted: boolean,
+): string | null {
+  const values = req.hostOmitCookieValues
+  if (values === undefined) return null
+  if (values.length === 0) return 'it names no cookie value'
+  if (!isReplaySafeReadMethod(req.method)) return 'the hop is no safe read'
+  if (req.personaHandle === undefined && req.persona === undefined) return 'the hop has no persona'
+  const isAltered =
+    req.authMutation ||
+    req.hostCookieSlotSwap ||
+    req.hostOnlyVaultAtom ||
+    req.hostOmitCredentialAtoms ||
+    req.hostTokenAlone ||
+    req.hostCrossSite ||
+    req.pinnedJarSnapshot
+  if (isAltered) return 'the hop changes its credentials in another way'
+  if (req.disableAutoReauth !== true) return 'the hop may sign in again'
+  return preAdmitted ? 'the hop was prepared elsewhere' : null
+}
+
+/** The cookies one hop leaves out by value (`hostOmitCookieValues`). */
+export interface CookieValueOmission {
+  /** What the hop still sends. */
+  readonly binding: HopCookieBinding
+  /** Names of the cookies left out. */
+  readonly names: ReadonlySet<string>
+  readonly isOmittedValue: (value: string) => boolean
+}
+
+/** Take every cookie whose value is one of `values` off a hop's merged cookies. Names decide nothing. */
+export function cookieValueOmissionOf(
+  values: readonly WireBindingHmac[],
+  whole: HopCookieBinding,
+  hmac: (value: string) => WireBindingHmac,
+): CookieValueOmission {
+  const omitted = new Set(values)
+  const isOmittedValue = (value: string): boolean => omitted.has(hmac(value.trim()))
+  const names = new Set(
+    [...whole.mergedCookies].flatMap(([name, value]) => (isOmittedValue(value) ? [name] : [])),
+  )
+  const rides = (name: string): boolean => !names.has(name)
+  return {
+    ...{ names, isOmittedValue },
+    binding: {
+      mergedCookies: new Map([...whole.mergedCookies].filter(([name]) => rides(name))),
+      jarCookieNames: whole.jarCookieNames.filter(rides),
+      vaultCookieNames: whole.vaultCookieNames.filter(rides),
+    },
+  }
+}
+
+/**
+ * The response headers whose cookies the jar may keep. An app that misses a cookie sets it anew: the jar holds it already,
+ * so a line for an omitted cookie, or with an omitted value, is dropped.
+ */
+export function splitOmittedSetCookies(
+  omission: CookieValueOmission,
+  headers: IncomingHttpHeaders,
+  url: URL,
+): { readonly stored: IncomingHttpHeaders; readonly refused: IncomingHttpHeaders } {
+  const lines = headers['set-cookie']
+  if (lines === undefined) return { stored: headers, refused: {} }
+  const isOmitted = (line: string): boolean =>
+    parseSetCookieHeaderEntries({ 'set-cookie': [line] }, url).some(
+      ({ entry: { cookie } }) =>
+        omission.names.has(cookie.name) || omission.isOmittedValue(cookie.value),
+    )
+  return {
+    stored: { ...headers, 'set-cookie': lines.filter(line => !isOmitted(line)) },
+    refused: { 'set-cookie': lines.filter(isOmitted) },
   }
 }
 

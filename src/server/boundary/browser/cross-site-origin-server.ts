@@ -528,7 +528,7 @@ export function attestedCrossSiteCookies(
 
 /** Open one isolated Mode 2 BrowserContext + wrapped live page on an open virtual cross-site origin. */
 export async function openCrossSiteOriginPage(deps: {
-  readonly browser: PlaywrightBrowser
+  readonly browser: Pick<PlaywrightBrowser, 'newContext'>
   readonly server: CrossSiteOriginServer
   readonly grant: Grant
   readonly persona: string | null

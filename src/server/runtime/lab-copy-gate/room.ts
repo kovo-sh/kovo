@@ -1,6 +1,6 @@
 /**
- * Whether the engine's machine has room for a copy (`layer: runtime`): asked before anything is copied, so a lab that does
- * not fit neither fills the disk nor stands still for nothing.
+ * Whether the engine's machine has room for a copy (`layer: runtime`): asked before the lab is paused, so a lab that does not
+ * fit neither fills the disk nor stands still for nothing, and again before each copy, since others may have taken the room.
  */
 import { isUnder } from './original.ts'
 import type { Original, OriginalMount } from './original.ts'
