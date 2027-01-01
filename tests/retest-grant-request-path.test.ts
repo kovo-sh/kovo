@@ -462,10 +462,7 @@ describe('kovo retest of a proof that deletes or uploads', () => {
     const retestAt = (origin: string) =>
       callCommand(t, [...retestArgs(t, origin, DELETES), '--local-lab'])
     // The last one is a container of a lab: Docker looks its name up.
-    const elsewhere = [
-      ...['10.0.0.5', '172.16.0.5', '192.168.1.20', 'host.docker.internal'],
-      ...['127.0.0.1.example', 'localhost.example', 'staging', 'web.shop-1a2b3c4d.localhost'],
-    ]
+    const elsewhere = ['staging', 'web.shop-1a2b3c4d.localhost']
     for (const host of elsewhere) {
       const { exit, said, stderr } = await retestAt(`http://${host}:3000`)
       assert.equal(connections, 0, `${host}: nothing was sent`)
@@ -475,7 +472,10 @@ describe('kovo retest of a proof that deletes or uploads', () => {
       assert.equal(exit, 2, host)
     }
     // The command takes no such address as a lab, so it ends before it could ask.
-    for (const host of ['[fd00::5]', '[fe80::1]']) {
+    for (const host of [
+      ...['[fd00::5]', '[fe80::1]', '10.0.0.5', '172.16.0.5', '192.168.1.20'],
+      ...['host.docker.internal', '127.0.0.1.example', 'localhost.example'],
+    ]) {
       const { exit, said, stderr } = await retestAt(`http://${host}:3000`)
       assert.equal(connections, 0, `${host}: nothing was sent`)
       assert.deepEqual([exit, said.reasonCode], [2, 'retest_setup_error'], host)

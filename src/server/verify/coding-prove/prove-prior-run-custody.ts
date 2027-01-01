@@ -117,6 +117,17 @@ function priorRunWireAuthCustodyPlane(
   return { kind: 'projected', custody: Object.freeze(custody) }
 }
 
+/**
+ * The broker attests that this hop carried no credential at all: no atom, no persona binding, nothing withheld, and no
+ * vault value on any carrier. A hop without custody is unknown, never credential-free.
+ */
+export const attestedBare = (custody: Readonly<HostWireAuthCustody> | null | undefined): boolean =>
+  custody != null &&
+  custody.hostPersonaBinding.kind === 'unbound' &&
+  custody.wireCredentialAtoms.length === 0 &&
+  custody.livenessAblatedAtomHmac === null &&
+  custody.vaultSecretAbsent === true
+
 /** A hop's broker-attested credential header names (`wireCredentialProvenance`), `null` when unrecorded. */
 export function attestedAuthHeadersOf(
   fact: Readonly<HostExchangeFact> | undefined,

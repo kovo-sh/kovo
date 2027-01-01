@@ -169,7 +169,7 @@ async function runToAbort(runScratchDir: string | null) {
 const coverageOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as RouteCoverageFacts
 
 const sentItems = (file: string): boolean =>
-  coverageOf(file).operations.some(o => o.op === 'GET /api/items/:id' && o.state === 'sent')
+  coverageOf(file).operations.some(o => o.op === 'GET /api/items/:id' && o.state !== 'unsent')
 
 describe('no-workspace runs', () => {
   test('no persistent scratch: only route-coverage.json survives, with every send', async () => {

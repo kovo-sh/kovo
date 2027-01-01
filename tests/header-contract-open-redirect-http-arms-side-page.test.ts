@@ -8,11 +8,11 @@ import { newRoundChoreographyState } from '../src/server/verify/coding-prove/cho
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { roundLiveEntry } from '../src/server/verify/coding-prove/prove-live-nav-arms.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { assertNoPageRendered, unenteredPage } from './helpers/real-prove-host-a.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const ORIGIN = 'https://qa-host.invalid'
@@ -48,7 +48,7 @@ const exchangeOf = (id: string, role: 'variant' | 'control', seq: number, next: 
 }
 
 /** A script page lease whose entry never commits (its traffic is outside the kernel's round transcript either way). */
-const uncommitted = { brokeredEntry: () => null } as unknown as LiveNavCustody
+const uncommitted = unenteredPage()
 
 async function settle(sidePages: number) {
   const state = {
@@ -68,18 +68,19 @@ async function settle(sidePages: number) {
     exchangeOf('redir-variant', 'variant', 1, `${canary}/x`),
     exchangeOf('redir-control', 'control', 2, '/home'),
   ]
-  const core = {
+  const counters: string[] = []
+  const core = testProveHostCore({
     runId: 'run-header-contract-http-arms-side-page',
     targetOrigin: ORIGIN,
-    evidence: { kind: 'unbound', reason: 'test' },
-    kernelSnapshots: { kind: 'unbound', reason: 'test' },
-    onCounter: () => undefined,
-  } as unknown as ProveHostCore
-  return settlePrepared(core, state, {
+    onCounter: c => void counters.push(c),
+  })
+  const r = await settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',
     script: '',
   })
+  assertNoPageRendered(counters)
+  return r
 }
 
 describe('header_contract open_redirect user.fetch arms fail closed on side script pages', () => {

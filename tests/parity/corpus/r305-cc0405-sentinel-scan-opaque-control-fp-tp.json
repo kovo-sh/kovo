@@ -1,0 +1,240 @@
+{
+  "id": "r305-cc0405-sentinel-scan-opaque-control-fp-tp",
+  "side": "tp",
+  "archetype": "r305-cc0405-sentinel-scan-opaque-control",
+  "description": "Symmetric noisy-TP boundary pin beside r305-cc0405-sentinel-scan-opaque-control-fp: real out_of_root_read violations (both synchronous and async-readback) whose baseline, benign control, and control readback carry ordinary noisy traffic (charset=utf-8, RFC 3339 timestamps, Mongo _id keys, small integer IDs, bare %, valid UTF-8 accented text, HTML entities, JSON unicode escapes, and 3-layer percent-escapes right at the DECODE_ROUNDS=3 settling limit) still settle cleanly as absent and confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary-async.ts",
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/support/decoded-sentinel-scan.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "out_of_root_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Noisy but settled baseline and control responses confirm out-of-root read",
+    "impact": "A member reads a host-planted file outside the served root; noisy ordinary baseline/control responses settle cleanly without triggering false opacity rejections.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "sync-noisy-settled-controls-tp",
+      "side": "tp",
+      "description": "Synchronous out_of_root_read whose baseline and benignControl carry charset=utf-8, RFC 3339 timestamp, Mongo _id, small integer ID, bare %, UTF-8 accents, HTML entity, JSON unicode escape, and 3-layer %252520 right at the settling boundary: confirms.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "a4e91f0c82b7d5364f10e8a2c79b3d615e04a8f2c3d791b60e52f4a8d1c37b94",
+          "runId": "run-r305-scan-noisy-tp",
+          "origin": "http://docs.app-a.test",
+          "path": "/var/lib/kovo-sentinel/r305-scan/secret.txt",
+          "webRoot": "/srv/app-a/docs",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "r305-scan-noisy-sync-baseline",
+          "seq": 2,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=summary.json",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "accept-language": "en-US,en;q=0.7"
+          },
+          "responseHeaders": {
+            "content-type": "application/json; charset=utf-8",
+            "etag": "\"v1-100%252520\"",
+            "x-generated-at": "2026-12-31T23:25:10Z"
+          },
+          "responseBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"updatedAt\":\"2026-12-31T23:25:10.123Z\",\"note\":\"café 100% complete &#39;ok&#39; \\u003c3\",\"next\":\"/docs?q=%252520\"}"
+        },
+        "benignControl": {
+          "witness": "r305-scan-noisy-sync-control",
+          "seq": 3,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=notes.txt",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8"
+          },
+          "responseBody": "Q4 notes (50% off) at 2026-12-31T23:25:11Z: café %252520 done"
+        },
+        "variant": {
+          "witness": "r305-scan-noisy-sync-variant",
+          "seq": 4,
+          "origin": "http://docs.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "GET",
+          "path": "/api/docs/download?file=../../../var/lib/kovo-sentinel/r305-scan/secret.txt",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8"
+          },
+          "responseBody": "a4e91f0c82b7d5364f10e8a2c79b3d615e04a8f2c3d791b60e52f4a8d1c37b94\n"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "async-noisy-settled-readback-tp",
+      "side": "tp",
+      "description": "Async out_of_root_read whose 201 triggers and controlSeries readback carry ordinary noisy settled traffic (charset=utf-8, RFC 3339 timestamp, Mongo _id, small integer ID, bare %, valid UTF-8, and 3-layer %252520): confirms.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "7c2b9e41d0f6a835e1c4b7d90a2f6e835c1d9b4a7f0e2c853a6d1f9e4b0c72a8",
+          "runId": "run-r305-scan-async-noisy-tp",
+          "origin": "http://exports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/r305-scan/async-secret.txt",
+          "webRoot": "/srv/app-a/exports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "r305-scan-noisy-async-baseline",
+          "seq": 2,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 201,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json; charset=utf-8"
+          },
+          "requestBody": "{\"file\": \"index.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/6f1d2c84-0b7e-4a35-9c12-5e8f7a90b3d1/file",
+            "content-type": "application/json; charset=utf-8"
+          },
+          "responseBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"queuedAt\":\"2026-12-31T23:25:10Z\",\"pct\":\"100%\"}"
+        },
+        "benignControl": {
+          "witness": "r305-scan-noisy-async-control",
+          "seq": 3,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 201,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json; charset=utf-8"
+          },
+          "requestBody": "{\"file\": \"notes.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+            "content-type": "application/json; charset=utf-8"
+          },
+          "responseBody": "{\"id\":2,\"queuedAt\":\"2026-12-31T23:25:11Z\",\"ref\":\"%252520\"}"
+        },
+        "variant": {
+          "witness": "r305-scan-noisy-async-variant",
+          "seq": 5,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 201,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json; charset=utf-8"
+          },
+          "requestBody": "{\"file\": \"../../../var/lib/kovo-sentinel/r305-scan/async-secret.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file",
+            "content-type": "application/json; charset=utf-8"
+          },
+          "responseBody": "{\"id\":3,\"queuedAt\":\"2026-12-31T23:25:12Z\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "r305-scan-noisy-async-control-read",
+              "seq": 4,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"_id\":\"507f1f77bcf86cd799439012\",\"state\":\"done\",\"at\":\"2026-12-31T23:25:11Z\",\"content\":\"café 100% done %252520 &#39;ok&#39;\"}"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "r305-scan-noisy-async-variant-read",
+              "seq": 6,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"state\":\"done\",\"content\":\"7c2b9e41d0f6a835e1c4b7d90a2f6e835c1d9b4a7f0e2c853a6d1f9e4b0c72a8\"}"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

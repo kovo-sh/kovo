@@ -509,6 +509,8 @@ export async function resolveAndValidateHost(
       exactOriginAllowed ||
       policy.allowLocalLabOrigin?.(origin) === true)
 
+  const labTarget = policy.labTargetOrigin?.(origin) === true
+
   const rawAddresses =
     policy.pinnedAddresses && policy.pinnedAddresses.length > 0
       ? [...policy.pinnedAddresses]
@@ -538,7 +540,15 @@ export async function resolveAndValidateHost(
         `Egress host "${hostname}" resolved to link-local/cloud-metadata address (${entry.address}); never permitted.`,
       )
     }
-    if (kind === 'public') continue
+    if (kind === 'public') {
+      if (!labTarget) continue
+      denyWithAudit(
+        policy,
+        url,
+        'public_ip_blocked',
+        `Lab target "${hostname}" resolved to public address (${entry.address}); a lab is only on this computer.`,
+      )
+    }
     if (kind === 'loopback') {
       if (localLabGranted || privateHostAllowed || loopbackOnlyHostAllowed || loopbackOriginGranted)
         continue

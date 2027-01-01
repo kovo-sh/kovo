@@ -6,7 +6,9 @@
  * a still-pending sign-in, unknown ids and anonymous all stay `unarmed` and record nothing (no restore fallback).
  */
 import assert from 'node:assert/strict'
+import { tmpdir } from 'node:os'
 import { describe, it } from 'node:test'
+import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { TYPED_STATE_DELTA_ENTROPY_BAR_BITS } from '../src/server/run-safety-budgets.ts'
 import {
   CANONICAL_DIAL,
@@ -14,7 +16,8 @@ import {
   newSharedRoundForkLedger,
   type RoundForkLedger,
 } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import {
   assertPasswordCanaryOnFork,
@@ -23,12 +26,12 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import type {
   HostPersonaRide,
-  HostPersonaSessions,
   HostPersonaSlot,
 } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import { MINT_CONTRACT } from '../src/server/verify/coding-prove/prove-mint-contract.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const SHARED = 'principal_a'
 const SIGNUP = 'auth-handshake:signup'
@@ -88,24 +91,24 @@ function registered(
   }
 }
 
-function fixture(fork?: RoundForkLedger) {
+function fixture(fork?: RoundForkLedger, host: Partial<CodingProveHostOptions> = {}) {
   const state = newRound(fork)
   const other = newRound()
-  const sessions: HostPersonaSessions = new Map([
+  const counters: string[] = []
+  const core = testProveHostCore({
+    runId: 'run-c104a-password-canary',
+    personas: [testProvePersona(SHARED, null)],
+    onCounter: c => counters.push(c),
+    ...host,
+  })
+  const slots: readonly (readonly [string, HostPersonaSlot])[] = [
     [SIGNUP, registered(state, 'anonymous_jar')],
     [GENERATION, registered(state, 'vault_persona')],
     [CARRIER, registered(state, 'carrier_isolated')],
     ['auth-handshake:peer', registered(other, 'anonymous_jar')],
     ['auth-handshake:pending', { kind: 'pending', owner: state, previous: null }],
-  ])
-  const counters: string[] = []
-  const core = {
-    runId: 'run-c104a-password-canary',
-    personaMap: new Map([[SHARED, { id: SHARED }]]),
-    hostPersonaSessions: sessions,
-    evidence: { kind: 'unbound', reason: 'test records no fact log' },
-    onCounter: (c: string) => counters.push(c),
-  } as unknown as ProveHostCore
+  ]
+  for (const [id, slot] of slots) core.hostPersonaSessions.set(id, slot)
   return { core, state, counters }
 }
 
@@ -229,5 +232,15 @@ describe('passwordCanary isolated-persona mint', () => {
         reason: 'shared_persona',
       },
     )
+  })
+
+  it('kovo.mint of an explore round asks for no lock on the shared sentinel mount', t => {
+    const mount = mintLabFsSentinel({ baseDir: tmpdir() })
+    t.after(() => removeLabFsSentinel(mount))
+    const { core, state } = fixture(undefined, {
+      fsSentinels: labFsSentinelPortOf(mount, 'the lab has one'),
+    })
+    roundMintApi(core, state, new Set(), 'out_of_root_write')
+    assert.equal(core.fsSentinelHolds.size, 0)
   })
 })

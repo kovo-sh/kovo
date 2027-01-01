@@ -1039,6 +1039,7 @@ describe('jwt_oauth_bypass: sole host-forged credential atom', () => {
     const e: JwtOauthBypassEvidence = {
       family: 'jwt_oauth_bypass',
       probe,
+      baseline: effect.kind === 'count_dose' ? effect.witness.baseline : probe,
       carrier: { kind: 'authorization_bearer' },
       forgery: {
         kind: 'host_forged',

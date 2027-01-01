@@ -27,7 +27,7 @@ import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 
-const ORIGIN_A = 'https://origin-a.r4-ws10.example.invalid'
+const ORIGIN_A = 'https://origin-a.r4-ws10.localhost'
 
 // ============================================================================
 // 3. R4-H-13: Exhaustive terminal parent status matrix + multi-trial

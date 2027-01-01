@@ -26,13 +26,9 @@ import type { SmallDomainTransitionEffect } from '../src/server/kernel/causal/ev
 import { mapTargetArms } from '../src/server/kernel/causal/linked-existence.ts'
 import { judgeRehomeMove } from '../src/server/kernel/causal/rehome-collection-value.ts'
 import type { RehomeMove } from '../src/server/kernel/causal/rehome-move.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import type { CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
 import type { SensitiveDisclosureCausalSpec } from '../src/server/verify/coding-prove/prove-causal-disclosure-producer.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -42,6 +38,8 @@ import {
   settleCanarylessCausalRead,
   settleSensitiveDisclosureCausal,
 } from './helpers/judged-settlement.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { ledgerRoleWitnesses } from './helpers/real-prove-host-a.ts'
 import {
   CONFIRMED,
   controlVerdict,
@@ -126,19 +124,11 @@ function recorded(s: Step, seq: number): RecordedProveExchange {
 }
 /** A loopback round: no replay port is ever reached (every control is already recorded). */
 function hostRound(steps: readonly Step[]) {
-  const core = {
-    personaMap: new Map(Object.keys(TENANT_OF).map(id => [id, persona(id)])),
-    evidence: { kind: 'unbound' },
-    roleWitnesses: { kind: 'bound', witnesses: () => [], dispatchOrderOf: () => null },
-    kernel: createKernel(),
-    kernelSnapshots: {
-      kind: 'bound',
-      onCausalProofEvaluated: () => undefined,
-      onScenarioOracleEvaluated: () => undefined,
-      onDirectKernelEvaluated: () => undefined,
-    },
-    onCounter: () => undefined,
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    personas: Object.keys(TENANT_OF).map(persona),
+    getRoleDenialWitnesses: ledgerRoleWitnesses(),
+    kernelSnapshots: boundKernelSnapshotTestPort({}),
+  })
   const state = {
     exchanges: steps.map((s, i) => recorded(s, i + 1)),
     canaries: [],

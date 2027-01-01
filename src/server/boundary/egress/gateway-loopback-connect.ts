@@ -140,6 +140,10 @@ export async function handleLoopbackConnect(
                 matchesOriginList(o, policy.allowedOrigins) ||
                 policy.allowLocalLabOrigin?.(o) === true,
             ),
+          labTargetOrigin: origin =>
+            [origin, plaintextTwinOrigin(new URL(origin))].some(
+              o => policy.labTargetOrigin?.(o) === true,
+            ),
           allowOrigin: (origin, method, url) => {
             const checkOne = (o: CanonicalOrigin): boolean => {
               // H10-egress: intersect allowedOrigins AND allowOrigin when both are set.

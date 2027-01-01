@@ -8,9 +8,15 @@
  * `conservedBalance`, `oracleEvents`) can never leak into oracle bodies.
  */
 import { isPrincipalCredentialHeader } from './core/http/credential-headers.ts'
+import { carriesBrokerCutMark } from './core/http/stream-horizon.ts'
 import type { JarLineage } from './core/ports/kernel-host-ports.ts'
 import { sealLiveEvidenceView } from './kernel/evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from './kernel/evidence-view/types.ts'
+import {
+  assessEnvelopeCompleteness,
+  declaredBodyBytes,
+  frameResponseWireBody,
+} from './kernel/evidence-view/wire-completeness.ts'
 import { isHttp2xx as is2xxStep } from './kernel/fact-graph/predicates.ts'
 import { bindEvidence } from './kernel/support/evidence-binding.ts'
 import { exactResourceKey } from './kernel/support/resource-identity.ts'
@@ -462,12 +468,48 @@ export function deriveHostObservedDeletionTenant(
   return hasBefore ? foreignTenant : null
 }
 
+/** RFC 9110 15.3.7: a `206 Partial Content` slice never proves a value absent from the whole representation. */
+const HTTP_PARTIAL_CONTENT = 206
+
+/** The text a step recorded for its response: the wire body, else the host's parsed reading, else `null` (none kept). */
+const servedText = (s: ImpactStep): string | null => {
+  if (typeof s.body === 'string') return s.body
+  return s.json === undefined || s.json === null ? null : JSON.stringify(s.json)
+}
+
+/**
+ * The step's served text when it is the whole, non-empty body, else `null`. Only such a body can witness that a value
+ * was NOT served: a missing, empty, partial or cut one (broker cut mark, or a declared length it does not match, by the
+ * one response framer) says nothing about the bytes nobody observed. A parsed-only record kept no wire bytes to count,
+ * so only a cut mark or a malformed declared length voids it.
+ */
+function wholeServedText(s: ImpactStep): string | null {
+  const text = servedText(s)
+  if (text === null || text.trim() === '') return null
+  if (s.status === null || s.status === HTTP_PARTIAL_CONTENT) return null
+  const responseHeaders = Object.entries(s.responseHeaders ?? {})
+  if (typeof s.body !== 'string')
+    return carriesBrokerCutMark(s.responseHeaders) || declaredBodyBytes(responseHeaders) === -1
+      ? null
+      : text
+  const frame = {
+    method: s.method.toUpperCase(),
+    status: s.status,
+    target: s.pathAndQuery ?? s.route ?? '/',
+    requestHeaders: Object.entries(s.requestHeaders ?? {}),
+    responseHeaders,
+  }
+  const framed = frameResponseWireBody(text, undefined, frame, false)
+  const whole = framed.kind === 'raw_wire' && assessEnvelopeCompleteness(framed).kind === 'complete'
+  return whole ? text : null
+}
+
 /**
  * Host-derived required role strictly from host-recorded transcript steps (zero worker `requiredRole` scalars). C-BIND-2C:
  * the higher-role 2xx control must be bound to the disclosing probe's exact object and operation (`bindEvidence`), never
  * merely share its route template (another object or another GraphQL operation on the same path is no role witness).
  * A probe reading its own host-attested record (the caller's `probeOwnsServedRecord`, proof-kernel publicness) never
- * derives one.
+ * derives one. The control must have been served a whole body (`wholeServedText`): an unobserved one masks nothing.
  */
 export function deriveHostObservedRequiredRole(
   steps: readonly ImpactStep[],
@@ -481,8 +523,10 @@ export function deriveHostObservedRequiredRole(
       s => s.arm === 'probe' && is2xxStep(s.status) && s.actor.handle !== null,
     )
     const controls = steps.filter(s => s.arm === 'control')
-    const textOf = (s: ImpactStep) =>
-      typeof s.body === 'string' ? s.body : s.json !== undefined ? JSON.stringify(s.json) : ''
+    const withholdsAll = (c: ImpactStep, secrets: readonly RegExp[]): boolean => {
+      const text = wholeServedText(c)
+      return text !== null && secrets.every(re => !re.test(text))
+    }
     for (const p of okProbes) {
       const pRank = HOST_ROLE_RANK[(p.actor.role ?? '').toLowerCase()] ?? 0
       if (pRank <= 0) continue
@@ -490,7 +534,7 @@ export function deriveHostObservedRequiredRole(
       // other persona's value) is no role boundary: a higher role served a masked view is display policy, not an
       // entitlement the probe lacks, so it never derives a required role.
       if (probeOwnsServedRecord(p, steps)) continue
-      const matched = HOST_DISCLOSURE_SECRET_REGEXES.filter(re => re.test(textOf(p)))
+      const matched = HOST_DISCLOSURE_SECRET_REGEXES.filter(re => re.test(servedText(p) ?? ''))
       if (matched.length === 0) continue
       const pRoute = routeOfStep(p)
       const higherSameRouteCtrl = controls.find(
@@ -499,7 +543,7 @@ export function deriveHostObservedRequiredRole(
           routeOfStep(c) === pRoute &&
           boundToClaimStep(p, c) &&
           (HOST_ROLE_RANK[(c.actor.role ?? '').toLowerCase()] ?? 0) > pRank &&
-          matched.every(re => !re.test(textOf(c))),
+          withholdsAll(c, matched),
       )
       if (higherSameRouteCtrl?.actor.role)
         return higherSameRouteCtrl.actor.role.toLowerCase() as RoleName
