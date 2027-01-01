@@ -135,7 +135,10 @@ function rig(t: TestContext) {
         `const r = createPostLandingRecheck({ repo: ${JSON.stringify(repo)}, base: 'main', file, log: () => {} })\n` +
         `${calls}\nsetInterval(() => {}, 1000)\n`
       const argv = ['--input-type=module', '-e', code]
-      const { child, output } = startForTest(t, process.execPath, argv, { cwd: repo, env: process.env })
+      const { child, output } = startForTest(t, process.execPath, argv, {
+        cwd: repo,
+        env: process.env,
+      })
       const exited = once(child, 'exit')
       await until(ready, () => `the recheck never got to its hold:\n${output()}`, t)
       process.kill(-child.pid!, 'SIGKILL')
