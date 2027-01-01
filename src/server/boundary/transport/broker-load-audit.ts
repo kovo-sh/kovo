@@ -27,6 +27,7 @@ export function publishBrokerLoadEvent(
   if (store === undefined) return
   const detail: Record<string, unknown> = {
     origin: fullEvent.origin,
+    ...(fullEvent.forkLane !== undefined ? { forkLane: fullEvent.forkLane } : {}),
     ...(fullEvent.status !== undefined ? { status: fullEvent.status } : {}),
     ...(fullEvent.statusClass !== undefined ? { statusClass: fullEvent.statusClass } : {}),
     ...(fullEvent.retryAfterSec !== undefined ? { retryAfterSec: fullEvent.retryAfterSec } : {}),

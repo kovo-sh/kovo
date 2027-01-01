@@ -239,9 +239,10 @@ export function buildCoverageGapReport(
     `Precondition unmet (${b.scope.precondition}) skipped ${b.scope.vulnClass} on ${b.scope.route} (${b.count} item(s))${extra}.`))
 
   // 6. host_skipped: broker tarpit quarantines, keyed per origin (a quarantine refuses every route and class).
+  //    A quarantined lab fork (`forkLane`) skipped nothing on the live origin.
   const hostSkipped = createGapBuckets(policy)
   for (const ev of runEvents) {
-    if (ev.kind !== 'broker.origin_quarantined') continue
+    if (ev.kind !== 'broker.origin_quarantined' || detailText(ev.detail, 'forkLane') !== undefined) continue
     const origin = eventOrigin(ev)
     if (!origin) continue
     hostSkipped.note(origin, { origin, route: '*', vulnClass: 'all' }, { count: 1, eventId: ev.id, reason: ev.message })
