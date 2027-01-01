@@ -7,6 +7,7 @@ import {
   isNumericSegment,
   isRedactedPlaceholderSegment,
   isUuidSegment,
+  uuidFileTemplateOf,
 } from './id-segment-shape.ts'
 
 export interface RouteTemplateOptions {
@@ -27,7 +28,7 @@ export interface RouteTemplateOptions {
   preserveColonParams?: boolean
   /**
    * Collapse concrete runtime ID segments (UUIDs, ULIDs, numeric IDs, hex/base64url opaque
-   * tokens, prefixed IDs) to `:id`. Default `true`.
+   * tokens, prefixed IDs) to `:id`, and a UUID-named file to `:id.<ext>`. Default `true`.
    */
   collapseConcreteIds?: boolean
   /**
@@ -453,7 +454,8 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
       return ':id'
     }
 
-    return preserveCase ? seg : seg.toLowerCase()
+    const template = (collapseConcreteIds ? uuidFileTemplateOf(decoded) : null) ?? seg
+    return preserveCase ? template : template.toLowerCase()
   })
 
   return segments.join('/') || '/'
