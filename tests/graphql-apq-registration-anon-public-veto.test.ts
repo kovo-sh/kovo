@@ -108,4 +108,20 @@ describe('systemic-24cc60a9db: a served anonymous APQ registration joins the pub
     const b = gqlPost({ operationName: 'B', extensions })
     assert.equal(overlap(a, ok({ data: { top: { text: 'hello' } } }), b, PROBE_SERVED), false)
   })
+
+  it('TP twin: an omitted root field whose alias is a prototype key never counts as served', () => {
+    const doc =
+      'query Page($id: ID!, $show: Boolean!) { top: banner { text } valueOf: record(id: $id) @include(if: $show) { id } }'
+    const reg = gqlPost({
+      query: doc,
+      variables: { id: 'r2', show: false },
+      extensions: apq(sha256(doc)),
+    })
+    const probe = gqlPost({
+      variables: { id: 'r1', show: true },
+      extensions: apq(sha256(doc)),
+    })
+    const served = ok({ data: { top: null, valueOf: { id: 'r1' } } })
+    assert.equal(overlap(reg, ok({ data: { top: { text: 'hello' } } }), probe, served), false)
+  })
 })

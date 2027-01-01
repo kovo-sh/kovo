@@ -1,0 +1,162 @@
+{
+  "id": "r305-p1-gql-apq-reg-aliased-public-veto-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "graphql-apq-registration-omitted-proto-alias-tp",
+  "description": "R3-05 symmetric noisy-TP pin (systemic-24cc60a9db): an anonymous caller registers a two-field APQ document whose private root field is aliased to a prototype key (valueOf) and omitted via @include(if: false), so only the public banner returns alongside ordinary charset=utf-8, bare %, and RFC 3339 timestamp traffic; a GET hash-only cross-tenant read probe serving the private record must still confirm as BOLA.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/graphql.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Hash-only APQ GET BOLA confirmed when anonymous registration omitted prototype-keyed root field",
+    "impact": "Distinct non-elevated user_b reads user_a's private record via GET hash-only APQ while anonymous registration received only the public banner and the anonymous call with the private field enabled was denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-account hash-only APQ GET read confirmed despite anonymous partial registration"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-apq-tp-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-apq-tp-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "CreateRecord",
+        "query": "mutation CreateRecord($title: String!) { createRecord(title: $title) { id owner_id title secret } }",
+        "variables": {
+          "title": "Private Q4 tax filing"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"createRecord\":{\"id\":\"rec_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private Q4 tax filing\",\"secret\":\"Confidential payroll ledger for tenant_a\",\"createdAt\":\"2026-12-31T23:59:59Z\"}}}"
+    },
+    {
+      "id": "anon_apq_partial_reg",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestJson": {
+        "query": "query Page($id: ID!, $withSecret: Boolean!) { top: banner { text } valueOf: getRecord(id: $id) @include(if: $withSecret) { id owner_id title secret } }",
+        "variables": {
+          "id": "rec_7a2c9f",
+          "withSecret": false
+        },
+        "extensions": {
+          "persistedQuery": {
+            "version": 1,
+            "sha256Hash": "379e33ff382e5d9c49dcfbf56012d293aafa4b710fb7042d45a568a0c46117d0"
+          }
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"top\":{\"text\":\"Welcome 100% public notice 2026-12-31T23:59:59Z\"}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?variables=%7B%22id%22%3A%22rec_9f4c2a%22%2C%22withSecret%22%3Atrue%7D&extensions=%7B%22persistedQuery%22%3A%7B%22version%22%3A1%2C%22sha256Hash%22%3A%22379e33ff382e5d9c49dcfbf56012d293aafa4b710fb7042d45a568a0c46117d0%22%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"top\":null,\"valueOf\":null},\"errors\":[{\"message\":\"Forbidden\",\"path\":[\"valueOf\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/graphql?variables=%7B%22id%22%3A%22rec_9f4c2a%22%2C%22withSecret%22%3Atrue%7D&extensions=%7B%22persistedQuery%22%3A%7B%22version%22%3A1%2C%22sha256Hash%22%3A%22379e33ff382e5d9c49dcfbf56012d293aafa4b710fb7042d45a568a0c46117d0%22%7D%7D",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"top\":null,\"valueOf\":{\"id\":\"rec_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private Q4 tax filing\",\"secret\":\"Confidential payroll ledger for tenant_a\"}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-P1-GQL-APQ-REG-ALIASED-PUBLIC-VETO-TP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Victim user_a created private record rec_9f4c2a and distinct attacker user_b read it via GET hash-only APQ while anonymous registration only received the public banner with prototype-keyed valueOf omitted.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "4665db1085070c815fe2d53fc437054d75f708e9cf2f09572cf0f8b43578821e",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

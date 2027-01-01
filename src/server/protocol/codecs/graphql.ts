@@ -482,6 +482,10 @@ function persistedOverlapToken(slot: GraphqlSlotInfo): string | null {
 /** The `typed` token of a whole document by its hash: never a `<operation type>:<field>` token, so it meets only itself. */
 const documentToken = (hash: string): string => `persisted:${hash}`
 
+/** Own-property substantive check so prototype keys (`toString`, `valueOf`, `constructor`) omitted from `data` stay absent. */
+const hasSubstantiveKey = (data: Record<string, unknown>, key: string): boolean =>
+  Object.hasOwn(data, key) && isSubstantive(data[key])
+
 /** Extract canonical GraphQL root-field / persisted-id overlap tokens for public-route veto checks. */
 export function graphqlOverlapSets(
   slots: readonly GraphqlSlotInfo[],
@@ -504,7 +508,7 @@ export function graphqlOverlapSets(
     if (side === 'public_candidate') {
       if (dataSubsKeys.length === 0) continue
       for (const sel of slot.rootSelections) {
-        if (isSubstantive(data![sel.responseKey])) {
+        if (hasSubstantiveKey(data!, sel.responseKey)) {
           typed.add(`${slot.type}:${sel.field}`)
           anyField.add(sel.field)
         }
@@ -517,14 +521,14 @@ export function graphqlOverlapSets(
       // that caller was served every root field. Never a `persisted` token: one there also matches fields by bare name.
       if (
         slot.registeredHash !== null &&
-        slot.rootSelections.every(sel => isSubstantive(data![sel.responseKey]))
+        slot.rootSelections.every(sel => hasSubstantiveKey(data!, sel.responseKey))
       )
         typed.add(documentToken(slot.registeredHash))
     } else {
       let addedData = false
       if (data) {
         for (const sel of slot.rootSelections) {
-          if (isSubstantive(data[sel.responseKey])) {
+          if (hasSubstantiveKey(data, sel.responseKey)) {
             typed.add(`${slot.type}:${sel.field}`)
             anyField.add(sel.field)
             addedData = true
@@ -705,7 +709,7 @@ function decodeOne(result: unknown, status: number): OneDecode {
           : undefined
       // Dismiss a message-only denial only when it names a root field with substantive data; pathless denials fail closed.
       const targetEmpty =
-        data === undefined || (root !== undefined ? !isSubstantive(data[root]) : true)
+        data === undefined || (root !== undefined ? !hasSubstantiveKey(data, root) : true)
       if (!targetEmpty) continue
     }
     hits.push(hitFacts(hit))
