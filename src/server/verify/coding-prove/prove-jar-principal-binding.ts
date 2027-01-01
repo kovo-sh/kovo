@@ -46,7 +46,7 @@ type AccountAnswer =
   | { readonly kind: 'served_unreadable' }
 
 /** The target decided the request; a throttle (`429`), a timeout (`408`) or a server error (`5xx`) decided nothing. */
-const isSettledStatus = (status: number): boolean => {
+export const isSettledStatus = (status: number): boolean => {
   const load = classifyTargetLoadStatus(status)
   return load === 'healthy' || (load === 'client_error' && status !== 408)
 }
