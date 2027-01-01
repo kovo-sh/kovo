@@ -1,10 +1,11 @@
 // @ts-check
-// Which of the AI models in the Kovo server is used. After a change of provider only the new one is: Kovo's server would else go on to
-// the next one that is switched on, at a provider the user no longer wants. The others stay there with their keys, switched off, so
-// going back needs no key.
+// Which of the AI models in the Kovo server is used. A new key takes the place of the one before, whose model is switched off: whoever
+// deletes that key at its provider would leave Kovo with a dead one. After a change of provider only the new model is used: Kovo's
+// server would else go on to the next one that is switched on, at a provider the user no longer wants. The others stay there with their
+// keys, switched off, so going back needs no key.
 import { redactText } from './fix-prompt.mjs'
 import {
-  modelProfile, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace, samePlace,
+  keyName, modelProfile, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace, samePlace,
 } from './model-providers.mjs'
 import { rpcCall } from './rpc.mjs'
 import { completed, failed, localConnection, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
@@ -41,13 +42,20 @@ export async function savedModels(ctx, home, deps) {
 }
 
 /**
+ * Is this the model that setup itself adds for a key of this provider, in whatever region?
+ * @param {SavedModel} model @param {ModelPlace} place
+ */
+const isOwn = (model, place) => placeOfModel(model)?.provider === place.provider && model.model === modelProfile(place).model
+
+/**
  * Go over to a model the server has at `place` already; null: it has none, so a key is needed.
  * @param {any} ctx @param {string} home @param {ModelPlace} place @param {ModelPorts} deps
  */
 export async function switchToSaved(ctx, home, place, deps) {
   const there = (await savedModels(ctx, home, deps)).filter(model => placeOfModel(model)?.provider === place.provider)
   // First the one that setup adds, and of those one that needs no new test call.
-  const own = there.filter(({ model }) => model === modelProfile(place).model)
+  // One that is switched on comes before the one whose place it took; of two that are off, the server names the one used last first.
+  const own = there.filter(model => isOwn(model, place)).sort((a, b) => Number(b.enabled) - Number(a.enabled))
   const inRegion = (/** @type {SavedModel} */ model) => placeOfModel(model)?.region === place.region
   const saved = own.find(inRegion) ?? own[0] ?? there.find(inRegion) ?? there[0]
   if (saved === undefined) return null
@@ -71,8 +79,8 @@ export async function switchToSaved(ctx, home, place, deps) {
 
 /**
  * After the key step has saved or found the model of `details`: when that was a change of provider, or the first one and the user asked
- * for it, switch every other model off and say so. A new key for the provider in use, which can be the one before a reinstall that
- * kept Kovo's data, changes nothing about the others: the user may have added them.
+ * for it, switch every other model off and say so. A new key for the provider in use, which can be the one before a reinstall or a
+ * reset that kept Kovo's data, switches off only the model that setup had added for a key before: the user may have added the others.
  * @param {any} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} before the state the step began with
  * @param {Record<string, unknown>} details @param {ModelPorts} deps @param {(text: string) => void} say
  */
@@ -80,14 +88,21 @@ export async function useOnly(ctx, home, before, details, deps, say) {
   const now = recordedPlace(details)
   const last = placeInUse(before)
   // Without a wish, a first key is of OpenRouter.
-  if (last === null ? before.modelProvider === undefined && samePlace(OPENROUTER_PLACE, now) : samePlace(last, now)) return
+  const isSame = last === null ? before.modelProvider === undefined && samePlace(OPENROUTER_PLACE, now) : samePlace(last, now)
+  // Without a new key nothing took the place of another.
+  if (isSame && details.source === 'saved_before') return
   const { name } = providerAt(now)
   if (last !== null && !samePlace(last, now)) say(`Kovo uses ${name}${now.region === 'us' ? ' in the United States' : ''} now.`)
+  const { model_key: step } = before.steps
+  const earlier = (step.status === 'done' ? step.details : before.keptKey)?.profileId
+  // The user can have given the one of the key before another model.
+  const isReplaced = (/** @type {SavedModel} */ model) =>
+    isOwn(model, now) || (model.id === earlier && placeOfModel(model)?.provider === now.provider)
   /** @type {string[]} */
   const off = []
   try {
     const others = (await savedModels(ctx, home, deps)).filter(({ id, enabled }) => enabled && id !== details.profileId)
-    for (const { id, name: other } of others) {
+    for (const { id, name: other } of isSame ? others.filter(isReplaced) : others) {
       await deps.enableModel(ctx, localConnection(ctx, home), id, false)
       off.push(`"${other}"`)
     }
@@ -97,6 +112,7 @@ export async function useOnly(ctx, home, before, details, deps, say) {
       'You can switch them off in the dashboard, under Settings, Models.')
   }
   if (off.length === 0) return
+  if (isSame) say(`The new ${keyName(now)} takes the place of the one before.`)
   const [stay, are] = off.length === 1 ? ['stays', 'it'] : ['stay', 'them']
   say(`${off.join(', ')} ${stay} in Kovo with the key, switched off. ` +
     `You can switch ${are} on again in the dashboard, under Settings, Models.`)

@@ -326,7 +326,8 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
         stop = null
         signIn = false
         const report = withCreditWarning(recordEmit, home, () => ctx.now())
-        const code = await runSetup(ctx, call, deps, home, surface.kind, { show, over: shown.over, addNews, askMeanwhile, keyCame }, report)
+        const lines = { show, over: shown.over, jobTook: shown.jobTook, addNews, askMeanwhile, keyCame, broughtCode: codeEnd !== null }
+        const code = await runSetup(ctx, call, deps, home, surface.kind, lines, report)
         call = nextCallFlags(flags)
         return code
       }
@@ -338,8 +339,8 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
         const open = signInNow(home, ctx.now())
         const asksCode = interactive && open?.kind === 'waiting' && open.way === 'code'
         const end = asksCode
-          ? await steps.pausedFor(() => askSignInCode(ctx, home, deps.promptCode))
-          : (await signInOver(ctx, home)) ? 'over' : 'link_ended'
+          ? await steps.userTurn(() => steps.pausedFor(() => askSignInCode(ctx, home, deps.promptCode)))
+          : (await steps.userTurn(() => signInOver(ctx, home))) ? 'over' : 'link_ended'
         // Saved only once Kovo runs, which can take minutes.
         if (asksCode && keyReceived(home)) {
           askedFor = null
@@ -377,13 +378,14 @@ function stepEndOf(status, data) {
 /**
  * @param {import('./setup-windows.mjs').SetupSurface['kind']} surface
  * @param {{ show: (step: import('./setup-state.mjs').SetupStep, print: boolean, source?: Parameters<typeof modelKeyProgress>[0]) => void,
- *   over: (step: import('./setup-state.mjs').SetupStep) => void,
+ *   over: (step: import('./setup-state.mjs').SetupStep) => void, jobTook: (ms: number) => void, broughtCode: boolean,
  *   addNews: (wrap: (emit: Function) => Function) => void, askMeanwhile: (ask: any) => void, keyCame: () => void }}
  *   lines the steps as the user sees them (`setup-shown-steps.mjs`);
  *   `addNews` wraps the next answer that is printed, which can be that of a later call; `askMeanwhile`, `keyCame`: for a person alone,
- *   who sees no answer while a job is at work
+ *   who sees no answer while a job is at work; `broughtCode`: this call came with a code, and the agent waits to hear what became of it
  */
-async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, askMeanwhile, keyCame }, recordEmit) {
+async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
+  const { show, over, addNews, askMeanwhile, keyCame } = lines
   const interactive = surface === 'terminal'
   let deadline = ctx.now() + JOB_WAIT_MS
   const dataOf = now => statusData(now, labReturn(ctx, home, now, ctx.now()))
@@ -474,6 +476,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
   let jobsMs = null
   const onJobEnded = tookMs => {
     jobsMs = (jobsMs ?? 0) + tookMs
+    lines.jobTook(jobsMs)
   }
   const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text), onJobEnded }
   /** @type {string[]} */
@@ -540,6 +543,10 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
   const reader = !agentDriven(state) ? 'person' : surface === 'resume_window' ? 'window' : 'agent'
   /** The start that follows the sandbox by itself: a call that reads the end of the sandbox job waits for it as for one of its own. */
   let onStart = onRunning(reader)
+  /** A call with a code says at once what became of it, and waits for no job. */
+  const isAtOnce = lines.broughtCode && reader === 'agent'
+  /** Until when this call waits for a job of its own. */
+  const jobDeadline = () => (isAtOnce ? ctx.now() : deadline)
   /**
    * Install the sandbox: a background job on Windows (UAC dialog, WSL install) and Linux (VM download and first boot), so
    * no call blocks for minutes.
@@ -549,13 +556,13 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
     const job = await installOrPoll()
     if (job.kind === 'finished' && job.result.kind === 'ready') {
       over('runtime')
-      onStart = 'wait'
+      if (!isAtOnce) onStart = 'wait'
     }
     return job
   }
   const installOrPoll = async () => {
     if (ctx.platform === 'win32' || ctx.platform === 'linux') {
-      const job = await installRuntimeJob(local, home, deps, deadline, reader)
+      const job = await installRuntimeJob(local, home, deps, jobDeadline(), reader)
       // "So Kovo uses Docker instead" is wrong when that cannot work; the refusal has the KVM reason too.
       if (job.kind === 'finished' && 'because' in job.result && job.result.because === 'no_systemd') note = null
       return job
@@ -603,12 +610,12 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
     const repo = folderOfApp(state)
     return labsOffWarnings(local, engineOf, home, [repo], isPassed(state.steps.lab_boot) ? null : repo)
   }
-  let live = await recover(await reviveStack(local, home, state, deps, deadline, announce, reader, tell))
+  let live = await recover(await reviveStack(local, home, state, deps, jobDeadline(), announce, reader, tell))
   if (live.kind === 'installing') return atWork('runtime', live.poll)
   if (live.kind === 'reopened') state = live.state
   // With the sandbox back, or its steps open again, this goes on like any other call.
   if (live.kind === 'reopened' || live.kind === 'repaired')
-    live = await reviveStack(local, home, state, deps, deadline, announce, reader, tell)
+    live = await reviveStack(local, home, state, deps, jobDeadline(), announce, reader, tell)
   if (live.kind !== 'live') return notStarted('start', live)
   if (isPassed(state.steps.start)) over('start')
   const notHeld = isPassed(state.steps.start) ? await holdLabs() : null
@@ -617,7 +624,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
     const limits = await limitsBeforeLab(local, home, deps, state, { deadline, reader, say })
     if (limits.kind === 'running') return atWork('runtime', limits.poll)
     if (limits.kind === 'issue') return emitRuntimeIssue(emit, state, 'runtime', limits.result)
-    if (limits.kind === 'restarted') live = await reviveStack(local, home, state, deps, deadline, announce, reader, tell)
+    if (limits.kind === 'restarted') live = await reviveStack(local, home, state, deps, jobDeadline(), announce, reader, tell)
     if (live.kind !== 'live') return notStarted('start', live)
   }
   if (isPassed(state.steps.start)) {
@@ -699,7 +706,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
     say,
     // The same recovery as after a computer restart: one background job for Kovo, which goes on with the lab.
     bringBack: async () => {
-      const started = await reviveStack(local, home, state, deps, deadline, announce, reader, tell)
+      const started = await reviveStack(local, home, state, deps, jobDeadline(), announce, reader, tell)
       if (started.kind !== 'live') return { kind: 'kovo_down', started }
       over('start')
       const back = await bringLabBack()
@@ -791,7 +798,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
       }
       case 'start': {
         // Starting Kovo can take minutes: it runs in a background job and this call reports progress.
-        const started = await recover(startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, onStart)))
+        const started = await recover(startRevival(await pollTask(local, home, { kind: 'start' }, deps, jobDeadline(), onStart)))
         if (started.kind === 'installing') return atWork('runtime', started.poll)
         if (started.kind === 'reopened') state = started.state
         // Nothing to record for this step: the loop goes on with the first open one.
@@ -845,7 +852,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
         if (task.kind === 'stopped' && (await mayStart(task))) task = await setupLabTask(local, home, state, repo, deps, left)
         const isJob = task.kind === 'lab_boot' || task.kind === 'lab_restore'
         const saidYes = task.kind === 'ask' && (await mayBoot(task))
-        const poll = saidYes ? await bootForPerson(repo) : isJob ? await pollLabTask(local, home, task, deps, deadline, reader) : null
+        const poll = saidYes ? await bootForPerson(repo) : isJob ? await pollLabTask(local, home, task, deps, jobDeadline(), reader) : null
         if (poll?.kind === 'crashed') task = (await labHeld(local, home, repo, deps)) ?? task
         if (task.kind === 'stopped') {
           outcome = labStopped(local, task)

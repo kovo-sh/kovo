@@ -49,7 +49,7 @@ const KEPT_LAB = 'Kovo kept the lab of this app with its data. Run setup to go o
 /** @param {object} overrides setup port overrides for hermetic tests */
 export const cmdSetupStatus = (ctx, flags, overrides = {}) =>
   onboardingCommand(ctx, flags, 'status', async emit => {
-    if (!flags.watch) return answerStatus(ctx, flags, overrides, withCodeLink(emit, ctx, resolveHome(ctx, flags.dir)))
+    if (!flags.watch) return answerStatus(ctx, flags, overrides, emit)
     ctx.out(await watchSetup(ctx, resolveHome(ctx, flags.dir), flags, overrides))
     return agentExitCode('status', 'ok')
   })
@@ -66,8 +66,9 @@ function stepsOver(ctx, home, state, bootId) {
 }
 
 /**
- * While Kovo waits for the code of a sign-in, every answer of `kovo status` has its link: a new session of the agent has no other place
- * to find it. The fix with the code leads where nothing but the user is waited for, because an agent that reads it there ends its turn.
+ * While Kovo waits for the code of a sign-in, every answer of `kovo status`, and of a `kovo wait` that ends with one, has its link: a
+ * new session of the agent has no other place to find it. The fix with the code leads where nothing but the user is waited for, because
+ * an agent that reads it there ends its turn.
  * @param {Function} emit @param {string} home
  */
 const withCodeLink = (emit, ctx, home) => (status, message, data = {}, fixes = [], ...rest) => {
@@ -87,8 +88,9 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const deps = { ...setupDeps, ...overrides }
   const home = resolveHome(ctx, flags.dir)
   const elsewhere = activeSetupRun(home) ? [] : await elsewhereWarnings(ctx, home)
+  const answer = withCodeLink(plainEmit, ctx, home)
   const plain = (status, message, data = {}, fixes = [], warnings = []) =>
-    plainEmit(status, message, data, fixes, [...warnings, ...elsewhere])
+    answer(status, message, data, fixes, [...warnings, ...elsewhere])
   const said = withKeptData(plain, await keptData(ctx))
   const emit = withCreditWarning(chosenAppEmit(withInstallBehind(withGuide(said), ctx), ctx, deps, home), home, () => ctx.now())
   const run = activeSetupRun(home)
