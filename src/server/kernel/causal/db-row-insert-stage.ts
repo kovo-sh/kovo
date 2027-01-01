@@ -506,8 +506,10 @@ interface Inserts {
   readonly domain: readonly [DomainInsert, ...DomainInsert[]]
   /** The ONE table both creates inserted exactly one row into, or `null`: its pair needs no multi-row rule. */
   readonly sole: string | null
-  /** Every row either create inserted into a non-noise table, durable or not (the multi-row rules). */
+  /** Every row either create inserted into any table, noise or not, durable or not (the multi-row rules). */
   readonly rows: Omit<DomainInsert, 'table'>
+  /** The tables that still hold a row of the anonymous create at the persistence read. */
+  readonly reached: ReadonlySet<string>
 }
 
 /** The non-noise domain tables both creates inserted durable rows into (module doc). */
@@ -520,7 +522,6 @@ function domainInserts(reads: readonly Read[]): Inserts | Code {
   const domain = shared.filter(t => !noise.has(t))
   if (domain.length === 0) return 'db_row_insert_noise_table'
   const keyOf = (r: DbRowObservation): string => rowKey(r.table, r.pk)
-  const isQuiet = (r: DbRowObservation): boolean => !noise.has(r.table)
   const unseenIn = (earlier: readonly Read[]) => (r: DbRowObservation) =>
     !earlier.some(x => x.has(keyOf(r)))
   const inserted = domain
@@ -547,12 +548,10 @@ function domainInserts(reads: readonly Read[]): Inserts | Code {
     .sort((x, y) => Number(y.table === sole) - Number(x.table === sole))
   if (first === undefined) return 'db_row_insert_not_durable'
   const insertedBy = (x: Read, y: Read): DbRowObservation[] =>
-    [...movedTables(x, y)].flatMap(table => insertedIn(x, y, table)).filter(isQuiet)
-  return {
-    domain: [first, ...rest],
-    sole,
-    rows: { auth: insertedBy(s0, s1), anon: insertedBy(s2, s3) },
-  }
+    [...movedTables(x, y)].flatMap(table => insertedIn(x, y, table))
+  const rows = { auth: insertedBy(s0, s1), anon: insertedBy(s2, s3) }
+  const reached = new Set(rows.anon.filter(r => s4.has(keyOf(r))).map(r => r.table))
+  return { domain: [first, ...rest], sole, rows, reached }
 }
 
 // ---- readback ----
@@ -650,16 +649,16 @@ const marksOf = (row: DbRowObservation, prior: readonly string[]): string[] =>
 /**
  * CL-17k (R3-05): a create of several rows also makes rows the owner's readback says nothing about (an open comment
  * beside its private moderation job), so a pair outside the `sole` table is credited only when:
- *  - the anonymous create reached every table the signed-in one did (two activity rows of a refused import never credit);
+ *  - the anonymous create left a row in every table the signed-in one did, a noisy table too (two activity rows of an
+ *    import refused outright, or staged and then purged, never credit);
  *  - every inserted row holds a mark a public page could show, and no credential-free answer but the probe's shows one.
  *    A mark both creates wrote counts: only an answer is read here, never the request that sent it.
  */
 function severalRowsUnfit(
   { p, arms: a, ledger }: DbRowInsertStageInput,
-  { rows }: Inserts,
+  { rows, reached }: Inserts,
   reads: readonly Read[],
 ): Code | null {
-  const reached = new Set(rows.anon.map(r => r.table))
   const prior = priorSpellings(reads.slice(0, 3))
   const marks = [...rows.auth, ...rows.anon].map(r => marksOf(r, prior))
   if (!rows.auth.every(r => reached.has(r.table)) || marks.some(m => m.length === 0))

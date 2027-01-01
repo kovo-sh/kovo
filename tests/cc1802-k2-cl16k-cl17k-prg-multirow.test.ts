@@ -606,6 +606,45 @@ describe('CL-17k (R3-05): what the other inserted rows say', () => {
     assert.equal(dbReason({ db }), 'db_row_insert_no_shared_domain_table')
   })
 
+  it('clean twin (R3-05): a refused import stages its media, then purges it and keeps two activity rows', () => {
+    const jobs = (pk: number, names: readonly string[]): Rows =>
+      names.map((name, i) => row('jobs', String(pk + i), name))
+    const staged = row('media', '3', JOBS[1])
+    const auth = [row('media', '2', JOBS[0]), ...jobs(1, AUTH)]
+    const anon = [staged, ...jobs(3, ANON)]
+    const persist = without(dbOf(auth, anon).probe, staged)
+    assert.equal(
+      dbReason({ db: dbOf(auth, anon, { persist }) }),
+      'db_row_insert_no_shared_domain_table',
+    )
+    assert.equal(dbReason({ db: dbOf(auth, anon) }), 'confirmed', 'TP: the media row stays')
+  })
+
+  it('clean twin (R3-05): the table the refused import never reached is a noisy one', () => {
+    const jobs = (pk: number, names: readonly string[]): Rows =>
+      names.map((name, i) => row('jobs', String(pk + i), name))
+    const auth = [row('media', '2', JOBS[0]), ...jobs(1, AUTH)]
+    const seen = [row('media', '9', '5f8c1d7b3e0a9246b8d3')]
+    assert.equal(
+      dbReason({ db: dbOf(auth, jobs(3, ANON), { neg: seen }) }),
+      'db_row_insert_no_shared_domain_table',
+    )
+    const reached = [row('media', '3', JOBS[1]), ...jobs(3, ANON)]
+    assert.equal(dbReason({ db: dbOf(auth, reached, { neg: seen }) }), 'confirmed', 'TP')
+  })
+
+  it('clean twin (R3-05): an open comment in a noisy table beside two private job rows', () => {
+    const jobs = (pk: number, names: readonly string[]): Rows =>
+      names.map((name, i) => row('jobs', String(pk + i), name))
+    const db = dbOf(
+      [row('media', '2', 'hello'), ...jobs(1, AUTH)],
+      [row('media', '3', 'nice post'), ...jobs(3, ANON)],
+      { neg: [row('media', '9', 'a viewed post')] },
+    )
+    const feed = seen(JSON.stringify([{ text: 'hello' }, { text: 'nice post' }]))
+    assert.equal(dbReason({ db, extra: [feed] }), 'db_row_insert_readback_public')
+  })
+
   it('TP: one row per create, its state word listed in a public API document', () => {
     const doc = seen('{"enum":["auto_approved","pending_review"]}')
     const auth = row('media', '2', AUTH[0], 'auto_approved')
