@@ -475,10 +475,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       reviewPlan: { status: 'pending', goalMessageId },
     })
     for (const assignment of this.workerList(run.id)) {
-      if (
-        assignment.goalRevision === run.goalRevision &&
-        assignment.phase !== 'discovery'
-      ) {
+      if (assignment.goalRevision === run.goalRevision && assignment.phase !== 'discovery') {
         // Work that had already ended keeps its end.
         this.sendWorker(assignment.id, OnWorker.Cancel(), {
           outcome: 'Superseded by a goal revision.',

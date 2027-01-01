@@ -263,7 +263,8 @@ test('the trial of a patch that an older Kovo stored as a Verify Fix ends at the
   writeOldDatabase(dir, 18)
   const old = new DatabaseSync(join(dir, 'kovo.sqlite'))
   old.exec("UPDATE runs SET status = 'complete', phase = 'complete'")
-  const insert = old.prepare(`INSERT INTO assignments (id, run_id, phase, status, lease, lease_expires_at, scope_revision,
+  const insert =
+    old.prepare(`INSERT INTO assignments (id, run_id, phase, status, lease, lease_expires_at, scope_revision,
       goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at)
     VALUES (?, 'run-1', 'retest', 'running', 'dead', 1, 1, 1, ?, '[]', '[]', ?, 'Obj', ${NOW})`)
   insert.run('trial', 'sess-2', 'Patch Gate 6 retest · Cross-tenant read')

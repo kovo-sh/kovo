@@ -38,10 +38,7 @@ export type RunDeletePrecondition = (live: {
 }) => void
 
 /** Everything of a worker but its state. */
-export type WorkerNotes = Omit<
-  Partial<Assignment>,
-  'phase' | 'status' | 'lease' | 'leaseExpiresAt'
->
+export type WorkerNotes = Omit<Partial<Assignment>, 'phase' | 'status' | 'lease' | 'leaseExpiresAt'>
 
 export abstract class RunsStateRepository extends RunsLifecycleRepository {
   protected approvedOriginsFor(run: Run): Set<string> {
