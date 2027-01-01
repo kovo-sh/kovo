@@ -15,6 +15,7 @@
  * Every replay blanks the round's minted secrets, and one that would present another principal's anti-forgery token is
  * never sent (its refusal could be the token's, not a missing principal's).
  */
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
@@ -22,7 +23,11 @@ import { exchangeNamesCreatedLocation } from '../../kernel/support/typed-outcome
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
 import { extractBaselineObjectIds } from '../inline/live-tenancy-baseline-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { type ForeignPeerReplayPort, isPeerDenialStatus } from './choreography/neg-controls.ts'
+import {
+  type ForeignPeerReplayPort,
+  isPeerDenialStatus,
+  peerReplayFailureText,
+} from './choreography/neg-controls.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
@@ -81,7 +86,9 @@ export async function brokerUnauthPrivateWitness(
   // The anonymous prober holds no tenant, so the owner's is the only one to exclude.
   const peer = thirdTenantPeerOf(personaMap, ownerTenant, ownerTenant, probe.actorPersona)
   if (peer === null) return 'no_foreign_tenant_persona'
-  const denied = await ports.peerReplay.replayAsPersona(peer, probe)
+  const replayed = await ports.peerReplay.replayAsPersona(peer, probe)
+  // No answer ends the broker's whole step list (`dischargers.ts` `hostSends`).
+  const denied = unwrapOrThrow(replayed, failure => new Error(peerReplayFailureText(failure)))
   if (!isPeerDenialStatus(denied.status)) return 'foreign_tenant_not_denied'
   const anon = await ports.replayAs(ANONYMOUS_PERSONA, setup)
   if (anon.kind === 'refused') return anon.reason

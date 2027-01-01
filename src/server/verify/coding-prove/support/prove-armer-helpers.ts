@@ -20,15 +20,16 @@ import {
   isBodilessReadMethod,
   isReplaySafeReadMethod,
 } from '../../../core/http/method-semantics.ts'
+import { err, isErr, ok, type Result } from '../../../core/fx/result.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
-import type { ForeignPeerReplayPort } from '../choreography/neg-controls.ts'
+import type { ForeignPeerReplayPort, PeerReplayFailure } from '../choreography/neg-controls.ts'
 import {
   credentialFingerprintOf,
   type CodingProvePersonaInfo,
   type ProveHostCore,
 } from '../prove-host-core.ts'
-import { dispatchExchange } from '../prove-host-dispatch.ts'
+import { dispatchExchange, sendExchange } from '../prove-host-dispatch.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from '../prove-request-targets.ts'
 import { hostReasonCodeOf, type RoundState } from '../prove-round-state.ts'
@@ -170,21 +171,21 @@ function roundForgeryPlanePort(
 
 /**
  * The peer arming's wire carriers, only on positive forgery-plane custody. Fail closed (H1): an `unattested` verbatim
- * replay's refusal may be the PROBER's token, never a peer denial, so it is never sent (thrown: `replay_failed`).
+ * replay's refusal may be the PROBER's token, never a peer denial, so it is never sent.
  */
 function attestedPeerArming(
   armed: PeerForgeryPlaneArming,
   onCounter: ArmerCounterSink,
-): Pick<PeerForgeryPlaneArming, 'headers' | 'body'> {
+): Result<Pick<PeerForgeryPlaneArming, 'headers' | 'body'>, PeerReplayFailure> {
   const { custody } = armed
   switch (custody.kind) {
     case 'form_submission':
     case 'session_capability':
       onCounter('coding_prove.forgery_plane.peer_armed')
-      return { headers: armed.headers, body: armed.body }
+      return ok({ headers: armed.headers, body: armed.body })
     case 'unattested':
       onCounter(`coding_prove.peer_replay.forgery_plane_unattested.${custody.reason}`)
-      throw new Error(`forgery_plane_unattested:${custody.reason}`)
+      return err({ kind: 'forgery_plane_unattested', reason: custody.reason })
     default:
       return assertNever(custody, 'ForgeryPlaneCustody')
   }
@@ -193,7 +194,7 @@ function attestedPeerArming(
 /**
  * Replays the probe's exact request as a third-tenant persona (credentials stripped; the broker injects the peer's),
  * its anti-forgery carriers re-armed on the peer's own custody (the broker cites a CONTROL_FIRST control first).
- * An unsafe replay whose custody is `unattested` is never sent: it throws, so the broker settles `replay_failed`.
+ * An unsafe replay whose custody is `unattested` is never sent: the broker settles `replay_failed`.
  */
 export function foreignPeerReplayPort(
   core: ProveHostCore,
@@ -221,8 +222,10 @@ export function foreignPeerReplayPort(
             { method, origin: probe.origin, operationKey, headers, body },
             { persona, credential: credentialFingerprintOf(core, persona) },
           )
-      const armed = plan === null ? { headers, body } : attestedPeerArming(plan, onCounter)
-      const sent = await dispatchExchange(core, state, persona, {
+      const arming = plan === null ? ok({ headers, body }) : attestedPeerArming(plan, onCounter)
+      if (isErr(arming)) return arming
+      const armed = arming.value
+      const sent = await sendExchange(core, state, persona, {
         method,
         url: `${probe.origin}${probe.pathAndQuery}`,
         headers: armed.headers,
@@ -230,11 +233,12 @@ export function foreignPeerReplayPort(
         ...(armed.body === undefined ? {} : { body: armed.body }),
         role: 'control',
       })
+      if (isErr(sent)) return sent
       // DJ-BL3: a peer hop whose wire kept an attested placeholder literal never was on the peer's own custody.
-      const settled = plan === null ? null : settlePeerHopCustody(plan.custody, sent)
+      const settled = plan === null ? null : settlePeerHopCustody(plan.custody, sent.value)
       if (settled?.kind === 'unattested') {
         onCounter(`coding_prove.peer_replay.forgery_plane_unattested.${settled.reason}`)
-        throw new Error(`forgery_plane_unattested:${settled.reason}`)
+        return err({ kind: 'forgery_plane_unattested', reason: settled.reason })
       }
       return sent
     },
@@ -250,9 +254,9 @@ export type HostSendOutcome<T> =
 export async function withHostSendFailure<T>(send: () => Promise<T>): Promise<HostSendOutcome<T>> {
   try {
     return { kind: 'done', value: await send() }
-  } catch (err) {
-    const code = hostReasonCodeOf(err)
-    if (code === undefined) throw err
+  } catch (cause) {
+    const code = hostReasonCodeOf(cause)
+    if (code === undefined) throw cause
     return { kind: 'failed', code }
   }
 }

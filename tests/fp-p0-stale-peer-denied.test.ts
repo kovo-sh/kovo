@@ -4,6 +4,7 @@
  * discharges `peer_denied`. Every layer is the real one: the control broker, the round's fact projection, the kernel and
  * the recorded kernel snapshots. Each rejection stands beside its untagged twin, which still confirms. Synthetic names.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
@@ -108,7 +109,7 @@ function arm(
   return armForeignTenantPeerControl(
     {
       personaMap: PERSONAS,
-      replayAsPersona: async () => replay ?? assert.fail('no replay expected'),
+      replayAsPersona: async () => ok(replay ?? assert.fail('no replay expected')),
     },
     {
       ownerTenantId: 't-a',

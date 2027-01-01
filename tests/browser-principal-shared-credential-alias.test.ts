@@ -9,6 +9,8 @@
  *
  * Defensive QA verification only: pure in-process host primitives, no network.
  */
+import { noAnswerError } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -67,10 +69,11 @@ function hostWith(cookies: { readonly alice: string; readonly bob: string }) {
     personas: PERSONAS,
     send: async () => ({ status: 200, headers: {}, body: '' }),
   })
-  const aliceWire = exchangeCredentialFingerprintOf(core, 'alice', {
-    kind: 'http',
-    attested: wireFingerprintOf('alice', cookies.alice),
-  })
+  const attested = wireFingerprintOf('alice', cookies.alice)
+  const aliceWire = unwrapOrThrow(
+    exchangeCredentialFingerprintOf(core, 'alice', { kind: 'http', attested }),
+    noAnswerError,
+  )
   exchangeCredentialFingerprintOf(core, 'bob', {
     kind: 'http',
     attested: wireFingerprintOf('bob', cookies.bob),
