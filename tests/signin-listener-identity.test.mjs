@@ -69,7 +69,14 @@ for (const [name, mark] of Object.entries(RECORDS))
     assert.match(waited.data.message, /The OpenRouter sign-in link ended before it was used\./)
 
     leave()
-    const coded = await h.cli(['setup', '--json', '--full', '--app-current', '--signin-code', 'c-1'])
+    const coded = await h.cli([
+      'setup',
+      '--json',
+      '--full',
+      '--app-current',
+      '--signin-code',
+      'c-1',
+    ])
     assert.match(coded.data.message, /^Kovo did not use that code: no sign-in waits for one\./)
     assert.match(coded.data.message, /This is a fresh link: the earlier one has ended\./)
     assert.ok(coded.data.signInUrl)
