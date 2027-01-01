@@ -294,7 +294,10 @@ async function syncLinkedReposUnguarded(
   // Bounded parallel fan-out (SPEEDUP-DYAD d): each repo is independent (own clone dir + repo
   // operation lock; the project disk-quota commit is serialized inside the GitHub sync), and
   // records/warnings are re-assembled in linked order so pinned output stays deterministic.
-  const settled = await runBoundedParallel(linked, concurrency, async (repo): Promise<{ record?: ScanStartRepoRecord; warning?: ScanStartSyncWarning }> => {
+  const settled = await runBoundedParallel(linked, concurrency, async (repo): Promise<{
+    record?: ScanStartRepoRecord
+    warning?: ScanStartSyncWarning
+  }> => {
     options.signal?.throwIfAborted()
     const before = await readCachedHead(repo.dir)
     const remaining = deadline - Date.now()

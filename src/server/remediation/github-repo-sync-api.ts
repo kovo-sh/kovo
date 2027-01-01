@@ -542,7 +542,11 @@ export function unlinkProjectMountedRepoUnlocked(
   // The staging and backup folders of this repo go first: without its checkout, a backup is kept as the last copy.
   for (const name of readdirSync(ownerDir)) {
     const orphanPath = join(ownerDir, name)
-    if ((name.startsWith('.tmp-') || name.startsWith('.old-')) && repoOfStagingDir(name) === repo && !activeStagingDirs.has(resolve(orphanPath))) {
+    if (
+      (name.startsWith('.tmp-') || name.startsWith('.old-')) &&
+      repoOfStagingDir(name) === repo &&
+      !activeStagingDirs.has(resolve(orphanPath))
+    ) {
       rmSync(orphanPath, { recursive: true, force: true })
     }
   }
