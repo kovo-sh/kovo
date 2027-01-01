@@ -17,12 +17,14 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { takeJob } from '../packages/cli/src/background-job.mjs'
+import { readJob, takeJob } from '../packages/cli/src/background-job.mjs'
+import { markStoppedByDown } from '../packages/cli/src/lab-folders.mjs'
 import { recordToldUser } from '../packages/cli/src/lab-clerk-events.mjs'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { foundInFiles } from '../packages/cli/src/lab-found-again.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
-import { labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
+import { jobDeps, labJobName, runJobTask, startStoppedLabs } from '../packages/cli/src/setup-jobs.mjs'
 import { cmdLabBoot } from '../packages/cli/src/setup-lab-commands.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -67,6 +69,7 @@ function appLab(t) {
         lab.states = { web: 'running', db: 'running', ...lab.helpers }
         lab.hangs = null
         lab.answers = true
+        lab.isHalf = false
       }
       if (args.includes('down') && !lab.stops) return failed('cannot stop container web1')
       if (args.at(-1) === 'stop') lab.states.db = 'exited 0'
@@ -109,10 +112,15 @@ function appLab(t) {
   const fakes = withEgressFakes(fake, { calls: [], buildLog: `${JSON.stringify(reached)}\n` })
   let now = Date.now()
   const clock = { now: () => now, sleep: async ms => void (now += ms), platform: 'linux' }
-  const docker = async (args, options) =>
-    lab.reachesHost && args.join(' ').startsWith('run --rm --network')
-      ? ok('{"gate":true,"open":["192.0.2.1"]}')
-      : fakes.docker(args, options)
+  const docker = async (args, options) => {
+    const cmd = args.join(' ')
+    if (lab.reachesHost && cmd.startsWith('run --rm --network'))
+      return ok('{"gate":true,"open":["192.0.2.1"]}')
+    // A restart of the computer starts the app again, and nothing that Kovo adds.
+    if (lab.isHalf && cmd.startsWith('ps --filter label=') && cmd.includes('.Label'))
+      return ok('web0 web\ndb0 db\n')
+    return fakes.docker(args, options)
+  }
   const engine = { ...fakes, docker }
   const answers = {
     workspaceData: { projects: [] },
@@ -124,6 +132,10 @@ function appLab(t) {
     labBoot: async (ctx, input) => {
       const rpc = async name => answers[name] ?? assert.fail(name)
       return labBoot(ctx, { ...input, rpc, fetch: fakeRegistry })
+    },
+    labRestore: async (ctx, input) => {
+      const rpc = async name => answers[name] ?? assert.fail(name)
+      return labRestore(ctx, { ...input, rpc, fetch: fakeRegistry })
     },
     labRpc: () => async name => answers[name] ?? assert.fail(name),
     labLive: (ctx, labEngine, home, repo) =>
@@ -274,7 +286,7 @@ test('the users that new data lacks are named again by later answers of boot and
 
 /** Every code that the types in `lab-boot-result.mjs` have for the warnings of a boot, but the one with a test of its own above. */
 const CODES = [
-  ...['committed_vendor_key', 'egress_log_unread', 'build_redirect_followed', 'old_better_auth'],
+  ...['lab_not_looked_at', 'committed_vendor_key', 'egress_log_unread', 'build_redirect_followed', 'old_better_auth'],
   ...['google_sends_no_roles', 'auth0_sends_no_roles', 'lab_data_refilled', 'short_shutdown'],
   ...['lab_stand_in_data_lost', 'lab_firestore_empty', 'lab_firestore_older', 'other_folder'],
   ...['lab_firestore_not_saved', 'lab_copies_not_ready', 'lab_address_added', 'lab_stopped'],
@@ -753,4 +765,92 @@ test('kovo wait, status and setup hold the answer of such a boot to the same rul
   const [{ message }] = done.warnings.filter(({ code }) => code === 'lab_runs_older_files')
   assert.match(message, OLDER)
   assert.match(message, /`kovo lab boot --repo \S+ --json` starts it with the changes\./)
+})
+
+// ---- What every start finds again ----
+
+const silent = {
+  ...{ env: {}, platform: 'linux', stdout: () => {}, stderr: () => {} },
+  runner: async command => assert.fail(`Unexpected process ${command}`),
+}
+const LIVE_KEY = ['sk', 'live', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('_')
+
+test('a boot warned of a live key in a committed file and nobody read it: each later start of the lab says it, until it is repaired', async t => {
+  const { boot, run, leave, lab, home, repo, project, cli, write, setup, setupDeps } = appLab(t)
+  write('.env', `GREETING=hi\nSTRIPE_SECRET_KEY=${LIVE_KEY}\n`)
+  const command = async (...args) => {
+    const { envelope, stdout } = await cli([...args, '--json'], { setup: setupDeps })
+    assert.ok(!stdout.includes(LIVE_KEY), 'the value is never shown')
+    assert.equal(envelope.status, 'ok', stdout)
+    return envelope.warnings.filter(({ code }) => code === 'committed_vendor_key')
+  }
+  await boot(...ENTRY)
+  await command('setup', '--app-current', '--skip-model-key')
+  const isDown = () => {
+    Object.assign(lab, { states: {}, answers: false })
+    markStoppedByDown(home, project, repo)
+  }
+  const isRestarted = () => Object.assign(lab, { isHalf: true })
+  const end = await leave(() => run('--force'))
+  await end()
+  const unread = readJob(home, labJobName(repo)).result.warnings
+  assert.deepEqual(unread.map(({ code }) => code), ['committed_vendor_key'])
+
+  /** What `kovo up` does for the labs once Kovo runs; setup is the next to read how it ended. */
+  const up = async () => {
+    const host = { ...silent, homedir: dirname(home), cwd: repo }
+    const deps = { ...jobDeps, ...setup, ...setupDeps }
+    await startStoppedLabs(createContext(host), home, deps, null, 'all')
+    assert.equal(readJob(home, labJobName(repo)).task.kind, 'lab_restore')
+    return command('setup')
+  }
+  const starts = [
+    ['kovo down, then kovo setup', isDown, () => command('setup')],
+    ['kovo down, then kovo up', isDown, up],
+    ['a restart of the computer', isRestarted, () => command('setup')],
+  ]
+  const said = async () => {
+    const all = []
+    for (const [what, stops, next] of starts) {
+      stops()
+      const { ups } = lab
+      const found = await next()
+      assert.equal(lab.ups, ups + 1, `${what} starts the lab once`)
+      all.push(found.map(({ message }) => message.split(' to a value')[0]))
+      assert.deepEqual(await command('setup'), [], `${what}: said once`)
+    }
+    return all
+  }
+  const named = ['.env:2 sets STRIPE_SECRET_KEY']
+  assert.deepEqual(await said(), [named, named, named])
+  write('.kovo/.env', 'STRIPE_SECRET_KEY=fake\n')
+  assert.deepEqual(await said(), [[], [], []], 'the lab has another value')
+  rmSync(join(repo, '.kovo/.env'))
+  write('.env', 'GREETING=hi\n')
+  assert.deepEqual(await said(), [[], [], []], 'the key is gone')
+})
+
+test("a restore finds the rest of what the app's files say as a boot does, and a git that fails is said and stops nothing", async t => {
+  const { boot, restore, write, home } = appLab(t)
+  write('yarn.lock', 'better-auth@^1.7.0:\n  version "1.7.12"\n')
+  const booted = await boot(...ENTRY)
+  const codes = ({ warnings }) => warnings.map(({ code }) => code)
+  assert.deepEqual(codes(booted), ['old_better_auth'])
+  assert.deepEqual(codes(await restore()), ['old_better_auth'])
+  write('yarn.lock', 'better-auth@^1.7.0:\n  version "1.7.16"\n')
+  assert.deepEqual(codes(await restore()), [])
+
+  const repo = join(home, 'git-app')
+  mkdirSync(join(repo, '.git'), { recursive: true })
+  const account = { email: 'ada@app-a.test', roles: ['admin'], groups: [], provider: null }
+  const signIn = { kind: 'on', providers: [{ kind: 'google' }], accounts: [account] }
+  const neon = { entry: { warnings: (_on, form) => [{ code: `neon_${form}` }] }, on: {} }
+  const found = await foundInFiles(async () => failed('detected dubious ownership'), {
+    ...{ repo, model: {}, names: {}, form: 'plain' },
+    ...{ signIn, signInServices: [neon] },
+  })
+  const [unread, ...rest] = found
+  assert.equal(unread.code, 'lab_not_looked_at')
+  assert.match(unread.message, /live key at this start of the lab: .*detected dubious ownership/)
+  assert.deepEqual(codes({ warnings: rest }), ['google_sends_no_roles', 'neon_plain'])
 })

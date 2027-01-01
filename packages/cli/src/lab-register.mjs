@@ -90,6 +90,10 @@ export function changedProjectWarnings(ctx, registered, listsAccounts) {
   return [{ code: PROJECT_CHANGED, message, past }]
 }
 
+/** Adds an address that the lab stands for. @param {LabRpc} rpc */
+const addByBoot = rpc => (/** @type {string} */ projectId, /** @type {string} */ asset) =>
+  rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin: asset, source: BY_BOOT, thirdParty: false })
+
 /**
  * Reuse the known project (adding the origin as an approved first-party asset when it changed), unless it has the lab's addresses in
  * the other form, else the project already seeded with the origin, else create a local-lab project seeded with the origin (seeds are
@@ -101,8 +105,7 @@ export function changedProjectWarnings(ctx, registered, listsAccounts) {
  * @returns {Promise<LabRegistration>}
  */
 export async function registerLabProject(rpc, knownId, origin, repoName, gateway, named = []) {
-  const own = (projectId, asset) =>
-    rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin: asset, source: BY_BOOT, thirdParty: false })
+  const own = addByBoot(rpc)
   try {
     const ws = await rpc('workspaceData', undefined)
     const projects = Array.isArray(ws?.projects) ? ws.projects : []
@@ -173,6 +176,21 @@ async function registerGateway(rpc, own, { projectId, assets, gateway, before })
   await register({ kind: 'none' })
   await withoutOldAddresses(rpc, projectId, (detail?.assets ?? []).filter(a => a?.origin === gateway.origin), [])
   return { taken: 'server_too_old', assets: assets.filter(a => a?.origin !== gateway.origin) }
+}
+
+/**
+ * For a restore, whose project a boot registered: whether the project has the lab's gateway with its rule about tokens. A server that was
+ * too old for the rule then may know it now, so a gateway that is not there is given to the project as a boot does it.
+ * @param {LabRpc} rpc @param {string} projectId @param {LabGateway} gateway
+ * @returns {Promise<{ oldGateway: OldGateway, taken: GatewayTaken }>}
+ */
+export async function gatewayAgain(rpc, projectId, gateway) {
+  const oldGateway = /** @type {const} */ ({ kind: 'none' })
+  if (gateway.kind === 'none' || gateway.tokens.kind === 'as_sent') return { oldGateway, taken: 'whole' }
+  const { assets = [], project } = (await rpc('projectData', { projectId })) ?? {}
+  const before = project?.labGateway
+  if (isDeepStrictEqual(before?.tokens, gateway.tokens)) return { oldGateway, taken: 'whole' }
+  return { oldGateway, taken: (await registerGateway(rpc, addByBoot(rpc), { projectId, assets, gateway, before })).taken }
 }
 
 /**
