@@ -165,14 +165,24 @@ export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefin
 export const paidCeilingInCents = (root: unknown): SettledOrderCeiling | undefined =>
   settledOrderCeiling(root, { equation: 'over_refund', keys: SETTLED_CEILING_KEYS })
 
+/** A float sum and the most its rounding can have moved it. */
+type NoisySum = { readonly sum: number; readonly noise: number }
+/** Each step rounds the new sum once, and may add a `v` that the cents conversion already rounded. */
+const addNoisy = (was: NoisySum | undefined, v: number, noise = 0): NoisySum => {
+  const sum = (was?.sum ?? 0) + v
+  return {
+    sum,
+    noise: (was?.noise ?? 0) + noise + Number.EPSILON * (Math.abs(sum) + Math.abs(v)),
+  }
+}
 /** One balance read, per account (a ledger: per unit): its currency label, money kind, amount in that kind, amount as listed. */
-type UnitTotals = Map<string, { label: string; kind: string; amount: number; listed: number }>
+type UnitTotals = Map<string, { label: string; kind: string; amount: NoisySum; listed: number }>
 /** A `_cents` field holds hundredths of the major unit every other money field holds; `credits` may hold points. */
 const addToUnit = (units: UnitTotals, label: string, key: string, v: number, acct?: string) => {
   const kind = key === 'credits' ? key : 'major',
     slot = acct ?? canonicalJson([label, kind]),
     was = units.get(slot)
-  const amount = (was?.amount ?? 0) + (isCents(key) ? v / 100 : v)
+  const amount = addNoisy(was?.amount, isCents(key) ? v / 100 : v)
   units.set(slot, { label, kind, amount, listed: (was?.listed ?? 0) + v })
 }
 /**
@@ -184,7 +194,7 @@ const addToUnit = (units: UnitTotals, label: string, key: string, v: number, acc
 function unitsCompare(baseRec: HRec | undefined, finRec: HRec | undefined): boolean {
   const before: UnitTotals = new Map(),
     after: UnitTotals = new Map(),
-    moved = new Map<string, number>()
+    moved = new Map<string, NoisySum>()
   extractBalanceMap(baseRec, [], before)
   extractBalanceMap(finRec, [], after)
   let listed = 0
@@ -194,13 +204,13 @@ function unitsCompare(baseRec: HRec | undefined, finRec: HRec | undefined): bool
   ] as const)
     for (const [slot, u] of read) {
       const unit = canonicalJson([u.label || (other.get(slot)?.label ?? ''), u.kind])
-      moved.set(unit, (moved.get(unit) ?? 0) + sign * u.amount)
+      moved.set(unit, addNoisy(moved.get(unit), sign * u.amount.sum, u.amount.noise))
       listed += sign * u.listed
     }
-  // 1e-9 / 1e-6: the rounding noise of a sum; a rise must also clear the noise of the cents conversion
+  // a fall must clear the rounding of its own sum, or untouched large balances read as a fall and hide a minted credit
   const ds = [...moved.values()],
-    rose = ds.some(d => d > 1e-6)
-  return rose ? !ds.some(d => d < -1e-9) : listed <= 1e-6
+    rose = ds.some(d => d.sum > 1e-6)
+  return rose ? !ds.some(d => d.sum < -1e-9 - d.noise) : listed <= 1e-6
 }
 export function extractBalanceMap(
   rec: HRec | undefined,

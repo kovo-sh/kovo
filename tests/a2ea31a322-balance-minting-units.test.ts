@@ -192,6 +192,20 @@ Object.assign(MINTED, {
       credit('w2', { amount_cents: 5000 }),
     ),
   ],
+  'untouched wallets whose fractional sum rounds below zero': [
+    wallets(
+      { balance: 98765432.17 },
+      { balance: 50, currency: 'JPY' },
+      { balance: 76543210.98 },
+      { balance: 65432109.87 },
+    ),
+    wallets(
+      { balance: 98765432.17 },
+      { balance: 100, currency: 'JPY' },
+      { balance: 76543210.98 },
+      { balance: 65432109.87 },
+    ),
+  ],
 } satisfies typeof MINTED)
 
 const CONSERVED: Record<string, [unknown, unknown]> = {
@@ -202,6 +216,20 @@ const CONSERVED: Record<string, [unknown, unknown]> = {
   'large fractional balances, a credit in cents': [
     wallets({ balance: 98765432.17 }, { balance_cents: 1234567891 }),
     wallets({ balance: 98765431.84 }, { balance_cents: 1234567924 }),
+  ],
+  'a cent out of large fractional balances, its worth into another currency': [
+    wallets(
+      { balance: 98765432.17 },
+      { balance: 1000, currency: 'JPY' },
+      { balance: 76543210.98 },
+      { balance: 65432109.87 },
+    ),
+    wallets(
+      { balance: 98765432.16 },
+      { balance: 1001.5, currency: 'JPY' },
+      { balance: 76543210.98 },
+      { balance: 65432109.87 },
+    ),
   ],
   'a conserved transfer that first names the currency': [
     { balances: { w1: 100, w2: 50 }, last_transfer: null },
