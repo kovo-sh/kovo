@@ -1,29 +1,26 @@
 // @ts-check
 // After a restart of the computer, or of Docker alone, Docker starts the containers of a lab that have a restart policy. What Kovo adds to
 // each lab has none on purpose, because a lab must not run before Kovo has looked at its folder: so the lab runs by halves, and its calls
-// to the stand-ins and to the allowed hosts fail. A lab without any policy is off as a whole.
+// to the stand-ins and to the allowed hosts fail. A lab of which nothing runs is none of this: nobody can tell a shutdown from a
+// `docker stop` or from a restart weeks ago, so it stays off, unless it is noted as one that has to come back.
 //
-//   every start of Kovo   notes each lab that ran before as one that has to come back, and `startStoppedLabs` (`setup-jobs.mjs`) restores
-//                         those, one after the other. One that Kovo may not start stops, when Docker started a part of it
-//                         ({@link settleRestarted})
+//   every start of Kovo   notes each lab that runs by halves as one that has to come back, and `startStoppedLabs` (`setup-jobs.mjs`) restores
+//                         those, one after the other. One that Kovo may not start stops ({@link settleRestarted})
 //   after each restore    a lab that did not come back whole stops ({@link stopHalfLab}), and when the memory was not enough for one, the
 //                         labs still waiting stay off ({@link leaveOthersOff})
 //   until then            `kovo status` and `kovo doctor` name a lab that runs by halves ({@link halfLabs})
-//
-// What Docker reports decides, and nothing else says that there was a restart: a lab that somebody stopped with `docker stop` looks the same
-// as one that a shutdown ended.
 import { publishJob, readJob, runningJobs, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, hasNoStartRecord, heldRestarts, isKeptByUninstall, isOwnFolder, isStoppedByDown, isStoppedByUser, markComesBack,
+  clearStoppedByDown, hasNoStartRecord, isKeptByUninstall, isOwnFolder, isStoppedByDown, isStoppedByUser, markComesBack,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { labRunning } from './lab-helpers.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { readLabRecord, recordedLabs } from './lab-record.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
-import { isOn, labContainers, labFolder, runningLabJobs, startsOnlyThroughKovo, stopAndHold } from './lab-stop.mjs'
+import { labFolder, runningLabJobs, stopAndHold } from './lab-stop.mjs'
 import { reasonOf, stopCommand } from './nested-labs.mjs'
 import { appRepo } from './setup-job-poll.mjs'
 import { loadSetupState } from './setup-state.mjs'
@@ -33,8 +30,8 @@ import { assertNever, CliError, isQuestion } from './util.mjs'
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string, labNews: import('./lab-news.mjs').LabNews[] }} Ctx
  * @typedef {{ kind: 'half', off: string[] } | { kind: 'off' } | { kind: 'nothing_to_do' } | { kind: 'unknown', reason: string }} Stand
- *   `half`: something of the lab runs, and these helpers of Kovo's do not; `off`: nothing of it runs, and nobody holds it;
- *   `nothing_to_do`: it is whole, its app ended by itself, Kovo holds it, or Docker has nothing of it
+ *   `half`: something of the lab runs, and these helpers of Kovo's do not; `off`: nothing of it runs;
+ *   `nothing_to_do`: it is whole, or its app ended by itself
  */
 
 /**
@@ -55,40 +52,26 @@ export function setupLabs(ctx, home) {
 const startedLabs = (home, skip) =>
   recordedLabs(home).filter(project => !project.includes('.') && (skip === null || project !== labProjectName(skip)))
 
-/**
- * @param {Pick<LabEngine, 'docker'>} engine @param {string} home @param {string} project
- * @returns {Promise<Exclude<Stand, { kind: 'off' }> | { kind: 'none_runs' }>}
- */
-async function runsOf(engine, home, project) {
-  const restore = readLabRecord(home, project)?.restore ?? null
-  // Nobody wrote down what the lab is made of.
-  if (restore === null) return { kind: 'nothing_to_do' }
-  const running = await labRunning(engine, project, restore)
-  switch (running.kind) {
-    case 'whole':
-      return { kind: 'nothing_to_do' }
-    case 'part_off':
-      return { kind: 'half', off: running.off }
-    case 'app_off':
-      if (running.ids.length === 0) return { kind: 'none_runs' }
-      return running.off.length === 0 ? { kind: 'nothing_to_do' } : { kind: 'half', off: running.off }
-    case 'unknown':
-      return running
-    default:
-      return assertNever(running, 'what runs of a lab')
-  }
-}
-
 /** @param {Pick<LabEngine, 'docker'>} engine @param {string} home @param {string} project @returns {Promise<Stand>} */
 async function standOf(engine, home, project) {
   try {
-    const runs = await runsOf(engine, home, project)
-    if (runs.kind !== 'none_runs') return runs
-    const containers = await labContainers(engine, project)
-    const policies = heldRestarts(home, project)
-    const isHeld = containers.some(one => startsOnlyThroughKovo(one) || Object.hasOwn(policies, one.id))
-    // One that has started since the first look is on its way.
-    return containers.length === 0 || isHeld || containers.some(isOn) ? { kind: 'nothing_to_do' } : { kind: 'off' }
+    const restore = readLabRecord(home, project)?.restore ?? null
+    // Nobody wrote down what the lab is made of.
+    if (restore === null) return { kind: 'nothing_to_do' }
+    const running = await labRunning(engine, project, restore)
+    switch (running.kind) {
+      case 'whole':
+        return { kind: 'nothing_to_do' }
+      case 'part_off':
+        return { kind: 'half', off: running.off }
+      case 'app_off':
+        if (running.ids.length === 0) return { kind: 'off' }
+        return running.off.length === 0 ? { kind: 'nothing_to_do' } : { kind: 'half', off: running.off }
+      case 'unknown':
+        return running
+      default:
+        return assertNever(running, 'what runs of a lab')
+    }
   } catch (error) {
     if (isQuestion(error)) throw error
     return { kind: 'unknown', reason: reasonOf(error) }
@@ -125,7 +108,7 @@ async function stopHalf(ctx, engine, home, project, off, next) {
 }
 
 /**
- * A start of Kovo: each lab that ran before, and does not run whole now, has to come back from here on (`labsComingBack`, which also says
+ * A start of Kovo: each lab that runs by halves has to come back from here on (`labsComingBack`, which also says
  * of which ones the folder is another one now). Not one that the user stopped or moved on from, and not one whose last start failed: of
  * those nothing stays on. The lab of `chosen` is brought back by the caller, and only stops here when Kovo may not start it.
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home
@@ -145,14 +128,14 @@ export async function settleRestarted(ctx, engineOf, home, { chosen, left }) {
     // Or it has to come back already, whatever runs of it.
     if (mayStart && (isChosen || isStoppedByDown(home, project))) continue
     const stand = await standOf(engine, home, project)
-    if (stand.kind === 'nothing_to_do') continue
+    if (stand.kind === 'nothing_to_do' || stand.kind === 'off') continue
     if (stand.kind === 'unknown') {
       const message = `Kovo could not check whether ${nameOf(repo, project)} runs as a whole: ${redactText(stand.reason)}.`
       tellLabNews(ctx, [{ code: 'lab_may_start', message }])
       continue
     }
     if (!staysOff && repo !== null && !isChosen) markComesBack(home, project, repo)
-    if (stand.kind === 'half' && !mayStart)
+    if (!mayStart)
       await stopHalf(ctx, engine, home, project, stand.off, staysOff || repo === null ? ` ${startText(ctx, repo, home)} starts it.` : '')
   }
 }

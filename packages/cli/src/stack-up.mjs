@@ -1,4 +1,4 @@
-// `kovo up`: start the stack, sign in, and bring back the labs that `kovo down` or a restart of the computer stopped.
+// `kovo up`: start the stack, sign in, and bring back the labs that `kovo down` stopped or that run by halves.
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
@@ -14,7 +14,7 @@ import { repairState } from './state-repair.mjs'
 import { CliError, isQuestion } from './util.mjs'
 
 /**
- * Start the restore of the labs that ran before, one after the other in the background.
+ * Start the restore of the labs that have to come back, one after the other in the background.
  * @returns {Promise<{ starting: string[], off: { repo: string, reason: string }[] }>} their app folders, and those of labs that stay off
  */
 async function bringLabsBack(ctx, home, overrides) {

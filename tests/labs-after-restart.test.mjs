@@ -1,8 +1,8 @@
 // @linux-only: the stand-in computers run Kovo's real host code, which reads /proc
 /**
  * After a restart of the computer Docker starts the apps with a restart policy again, and not what Kovo adds to each lab. So a lab of an
- * app that setup is not for ran by halves until somebody booted it. Each start of Kovo brings every lab back that ran before, setup's own
- * first, or stops what Docker has started of it; until then `kovo status` and `kovo doctor` name such a lab.
+ * app that setup is not for ran by halves until somebody booted it. Each start of Kovo brings every such lab back, setup's own first, or
+ * stops what Docker has started of it; until then `kovo status` and `kovo doctor` name it. A lab of which nothing runs stays off.
  * The real commands and the real jobs run on the stand-in computer of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
@@ -15,12 +15,11 @@ import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
 import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { labRunning } from '../packages/cli/src/lab-helpers.mjs'
 import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
-import { beginStart, labContainers, runningLabJobs } from '../packages/cli/src/lab-stop.mjs'
+import { beginStart, runningLabJobs } from '../packages/cli/src/lab-stop.mjs'
 import { jobDeps, labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
-import { NONE } from './helpers/lab-docker.mjs'
 import { atWork, withJobs } from './helpers/lab-jobs.mjs'
 import { contextOf } from './helpers/two-dockers.mjs'
 
@@ -33,7 +32,7 @@ const bootOf = repo => `\`kovo lab boot --repo ${repo} --json\``
  * Setup is finished for `shop`, and `zoo` and `app` (its path comes first) have labs too; all run, with Kovo's helpers. `jobs`: the labs
  * in the order of their starts.
  */
-async function computer(t, { hasPolicies = true } = {}) {
+async function computer(t) {
   const pc = await labComputer(t, SYSTEMS.Windows.make)
   pc.labs.remove(pc.deskProject)
   const [app, zoo] = ['app', 'zoo'].map(name => join(pc.homedir, name))
@@ -49,10 +48,6 @@ async function computer(t, { hasPolicies = true } = {}) {
     writeLabRecord(pc.home, project, { ...record, restore })
     pc.labs.helpers.set(project, HELPERS)
     pc.labs.up(project)
-    if (hasPolicies) continue
-    const ids = (await labContainers(pc.labs.engine, project)).map(({ id }) => id)
-    await pc.labs.engine.docker(['update', '--restart', 'no', ...ids])
-    assert.deepEqual(pc.labs.policies(project), { ...NONE, 'kovo-egress': 'no', 'kovo-ext': 'no' })
   }
   const state = loadSetupState(pc.home, 0)
   const { start: done } = state.steps
@@ -78,22 +73,48 @@ async function computer(t, { hasPolicies = true } = {}) {
 }
 const WHOLE = ['whole', 'whole', 'whole']
 
-for (const hasPolicies of [true, false])
-  for (const [name, run] of Object.entries({ 'kovo setup': setup, 'kovo up': up }))
-    test(`after a restart ${name} brings every lab back, setup's own first, ${hasPolicies ? 'with' : 'without'} restart policies`, async t => {
-      const pc = await computer(t, { hasPolicies })
-      pc.labs.restart()
-      const left = hasPolicies ? 'part_off' : 'off'
-      assert.deepEqual(await pc.stands(), [left, left, left])
-      const { envelope, said } = await run(pc)
-      assert.equal(envelope.status, 'ok', said)
-      assert.deepEqual(pc.restores(), [pc.shop, pc.app, pc.zoo])
-      assert.deepEqual(await pc.stands(), WHOLE)
-      if (run === up) assert.deepEqual(envelope.data.labs, [pc.shop, pc.app, pc.zoo])
-      // Once.
-      await run(pc)
-      assert.equal(pc.restores().length, 3)
-    })
+for (const [name, run] of Object.entries({ 'kovo setup': setup, 'kovo up': up })) {
+  test(`after a restart ${name} brings every lab back that runs by halves, setup's own first`, async t => {
+    const pc = await computer(t)
+    pc.labs.restart()
+    assert.deepEqual(await pc.stands(), ['part_off', 'part_off', 'part_off'])
+    const { envelope, said } = await run(pc)
+    assert.equal(envelope.status, 'ok', said)
+    assert.deepEqual(pc.restores(), [pc.shop, pc.app, pc.zoo])
+    assert.deepEqual(await pc.stands(), WHOLE)
+    if (run === up) assert.deepEqual(envelope.data.labs, [pc.shop, pc.app, pc.zoo])
+    // Once.
+    await run(pc)
+    assert.equal(pc.restores().length, 3)
+  })
+
+  test(`${name} leaves a lab off of which nothing runs, and brings back those that kovo down stopped`, async t => {
+    const pc = await computer(t)
+    pc.labs.restart()
+    // By hand, so no command of Kovo's knows of it.
+    pc.labs.stop(pc.project(pc.zoo))
+    const before = pc.labs.look(pc.project(pc.zoo))
+    assert.deepEqual(await pc.stands(), ['part_off', 'part_off', 'off'])
+    const isLeftAlone = async () => {
+      assert.deepEqual(await pc.stands(), ['whole', 'whole', 'off'])
+      assert.deepEqual(pc.labs.look(pc.project(pc.zoo)), before)
+      assert.equal(pc.isMarked(pc.zoo), false)
+      const status = await pc.cli('status', '--json')
+      assert.ok(!status.said.includes(pc.zoo), status.said)
+    }
+    const { envelope, said } = await run(pc)
+    assert.equal(envelope.status, 'ok', said)
+    assert.ok(!said.includes(pc.zoo), said)
+    assert.deepEqual(pc.restores(), [pc.shop, pc.app])
+    await isLeftAlone()
+
+    assert.equal((await pc.cli('down')).code, 0)
+    assert.deepEqual(await pc.stands(), ['off', 'off', 'off'])
+    await run(pc)
+    assert.deepEqual(pc.restores(), [pc.shop, pc.app, pc.shop, pc.app])
+    await isLeftAlone()
+  })
+}
 
 test('the job that starts Kovo brings the other labs back after the one of setup', async t => {
   const pc = await computer(t)
@@ -236,7 +257,7 @@ test('a restore that fails before it begins leaves no half of the lab on, and th
 })
 
 test('kovo down stops the restore too that another one has started at its end meanwhile, and the next start makes it', async t => {
-  const pc = await computer(t, { hasPolicies: false })
+  const pc = await computer(t)
   await pc.labs.engine.docker(['stop', ...pc.labs.look(pc.project(pc.zoo)).map(({ id }) => id)])
   let isStarted = false
   const { runner } = pc.world
