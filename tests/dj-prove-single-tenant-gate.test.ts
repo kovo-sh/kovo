@@ -2,7 +2,7 @@
  * DJ-PROVE S6 (Bug 1): a round whose every authenticated exchange acted from ONE named tenant admits no
  * `cross_tenant_*` universal candidate (no foreign-tenant owner or canary to settle against), so `intra_tenant_rbac`
  * owns the headline instead of a shadowing `cross_tenant_write: missing_host_victim_canary`. Two named tenants (or an
- * authenticated actor with no named tenant) keep them admitted; a declared `secondary_fk` witness keeps
+ * authenticated actor with no named tenant) keep them admitted; a named `fkLeafPath` keeps
  * `cross_tenant_write`. Candidate admission is pinned against the REAL generated index; the verdict is a REAL loopback
  * round through `settleRound` and the untouched kernel. Hermetic, `$0`, < 5s.
  */
