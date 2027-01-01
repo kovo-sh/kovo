@@ -3,11 +3,15 @@
  * which public base it keeps across a stop. Every listener is a real loopback one; only the moment a bind begins is held.
  */
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { Server } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 // Composition: storage registers the canary broker's OOB relay module port when it loads.
 import '../src/server/storage/oob-relay.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { hasActiveCanaryRelayBinding } from '../src/server/core/ports/canary-relay-binding.ts'
 
 const LOOPBACK = { host: '127.0.0.1', port: 0 }
 const NOT_BOUND = { kind: 'unavailable', reason: 'not_bound' }
@@ -122,9 +126,49 @@ test('two starts at once share one listener, and the stop leaves none', async t 
   ])
   assert.equal(one.port, two.port)
   await broker.stopListener()
-  assert.deepEqual(
-    binds.servers.filter(server => server.listening),
-    [],
+  // Words only: Node prints a whole server into the message of a failed check, and runs out of memory.
+  assert.equal(
+    binds.servers.some(server => server.listening),
+    false,
+  )
+})
+
+test('the relay socket is known before it is bound, and a close during the bind leaves none', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-relay-state-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const relaySocketPath = join(dir, 'relay.sock')
+  // Binds 1 to 5 are the external, its TLS, the internal, its TLS and the TCP sentinel listener.
+  const binds = holdBinds(t, 6)
+  const broker = brokerFor(t)
+  const starting = broker.startListener({ ...LOOPBACK, relaySocketPath })
+  await binds.reached(6)
+  assert.equal(hasActiveCanaryRelayBinding(), true)
+  assert.equal(existsSync(relaySocketPath), false)
+  await assert.rejects(
+    broker.startListener({ ...LOOPBACK, relaySocketPath: join(dir, 'other.sock') }),
+    /already bound to .*relay\.sock/,
+  )
+
+  broker.closeOob()
+  assert.equal(hasActiveCanaryRelayBinding(), false)
+  binds.release(6)
+  assert.equal((await starting).running, true, 'the other listeners stay up')
+  await broker.stopListener()
+  while (binds.servers[5]?.listening) await new Promise(setImmediate)
+  assert.equal(existsSync(relaySocketPath), false)
+})
+
+test('a stop while the TCP sentinel port binds leaves none', async t => {
+  const binds = holdBinds(t, 3)
+  const broker = brokerFor(t)
+  const starting = broker.startImdsListener(LOOPBACK)
+  await binds.reached(3)
+  await broker.stopImdsListener()
+  binds.release(3)
+  assert.equal((await starting).imdsRunning, false)
+  assert.equal(
+    binds.servers.some(server => server.listening),
+    false,
   )
 })
 

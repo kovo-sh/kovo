@@ -203,6 +203,10 @@ export class CanaryListeners {
     const now = this.#parts.read(part)
     return now.kind === 'Bound' ? now.listener : undefined
   }
+  /** Whether `listener` is still the one of `part`: a start that opened it goes on only then. */
+  isUp(part: ListenerPart, listener: CanaryListener): boolean {
+    return this.#bound(part) === listener
+  }
   callback(part: 'http' | 'https' | 'internal_tls'): BoundCallbackListener | undefined {
     const bound = this.#bound(part)
     return bound?.kind === 'callback' ? bound : undefined
@@ -235,9 +239,12 @@ export class CanaryListeners {
   }
 }
 
-/** A bind on a port whose every failure is the one its caller hears. */
-export const portBind = (open: (stop: AbortSignal) => Promise<CanaryListener>): ListenerBind => ({
-  at: { kind: 'port' },
+/** A bind whose every failure is the one its caller hears: on a port, or on the relay socket `at` names. */
+export const listenerBind = (
+  open: (stop: AbortSignal) => Promise<CanaryListener>,
+  at: ListenerBind['at'] = { kind: 'port' },
+): ListenerBind => ({
+  at,
   open: stop =>
     tryResultAsync(
       () => open(stop),

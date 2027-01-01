@@ -239,4 +239,13 @@ describe('startExecution() relay socket wiring', () => {
     assert.equal(late.broker.listenerInfo().running, false)
     assert.equal(late.schedulerStarted(), false)
   })
+
+  it('starts nothing when it is started after its stop', async t => {
+    process.env[KEY] = join(scratchDir(t), 'relay.sock')
+    const { lifecycle, listenerCalls, schedulerStarted } = lifecycleHarness(t)
+    await lifecycle.stop()
+    await lifecycle.start()
+    assert.deepEqual(listenerCalls, [])
+    assert.equal(schedulerStarted(), false)
+  })
 })
