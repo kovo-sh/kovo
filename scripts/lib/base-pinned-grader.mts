@@ -209,7 +209,7 @@ function clockedRun(r: SpawnSyncReturns<string>): PinnedGraderRun {
  * Run several pinned graders side by side over the one checkout `at.cwd`; the runs come back in the order of `gs`, each
  * bounded and read exactly as `runBasePinnedGrader` does. One bash starts them, so it is one spawn of the `at.spawn`
  * port: when that spawn itself ends badly, every run carries its end. bash is the parent of each own-clock-run, which
- * stops its grader when that parent dies.
+ * stops its grader when that parent dies; so bash ends, and removes its directory, as soon as its own caller is gone.
  */
 export function runBasePinnedGraders(
   gs: readonly BasePinnedGrader[],
@@ -222,11 +222,17 @@ export function runBasePinnedGraders(
   try {
     dir = mkdtempSync(join(resolveKovoTmpDir(at.env), 'kovo-pinned-graders-'))
     const program = [
+      `D=${shellQuote(dir)}; ST=0`,
+      `trap '${IGNORE_REPEATS}; rm -rf "$D"; exit 143' TERM`,
+      // Only the caller's death ends `tail` with 0; killed below, it signals nobody.
+      '{ tail --pid="$PPID" -s 0.5 -f /dev/null && kill -TERM $$; } >/dev/null 2>&1 &',
+      'WATCH=$!',
       ...gs.map((g, i) => {
         const argv = waitedGraderArgv(g, at).map(shellQuote).join(' ')
         return `${argv} >${to(i, 'out')} 2>${to(i, 'err')} 3>${to(i, 'report')} & P${i}=$!`
       }),
-      ...gs.map((_, i) => `wait "$P${i}"; echo "$?" >${to(i, 'status')}`),
+      ...gs.map((_, i) => `wait "$P${i}"; echo "$?" >${to(i, 'status')} || ST=1`),
+      'pkill -P "$WATCH"; exit "$ST"',
     ].join('\n')
     const r = spawn('bash', ['-c', program], {
       cwd: at.cwd,
