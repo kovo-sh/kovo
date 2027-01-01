@@ -220,6 +220,13 @@ function write(file: string, sql: string): void {
   db.close()
 }
 
+/** The app's own connection to `file`, open until the test ends. */
+function heldOpen(t: TestContext, file: string): void {
+  const db = new DatabaseSync(file)
+  t.after(() => db.close())
+  db.exec('SELECT count(*) FROM t')
+}
+
 const hostHas = (cmd: string, ...args: string[]): boolean => spawnSync(cmd, args).status === 0
 const python = hostHas('python3', '-I', '-c', 'import sqlite3')
 const RUNGS = [
@@ -233,6 +240,8 @@ describe('every SQLite client rung holds a real snapshot transaction', () => {
   for (const [client, available] of RUNGS)
     it(client, { skip: !available && `no host ${client}` }, async t => {
       const file = seeded()
+      // Apple's `sqlite3` opens a WAL database read-only only beside its `-wal` and `-shm`, which the app's open one keeps.
+      if (client === 'sqlite3' && process.platform === 'darwin') heldOpen(t, file)
       const lifetime = new AbortController()
       t.after(() => lifetime.abort(new Error('test over')))
       const opened = published(t, 'sqlite_tx_snapshots')

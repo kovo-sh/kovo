@@ -10,7 +10,6 @@ import {
   linkSync,
   mkdirSync,
   readFileSync,
-  readlinkSync,
   renameSync,
   rmSync,
   statSync,
@@ -186,13 +185,14 @@ describe('what a fence reads', () => {
   })
 
   test('the listener answers 204 and keeps the raw target and body, for every armed directory', async t => {
-    const { arm, fence, listening, noted } = await clone(t)
+    const { arm, fence, listening, noted, state } = await clone(t)
     await arm('w1')
     const port = await listening('WitnessSink')
     await arm('w2')
     const [entered, ...again] = noted('setns')
-    const network = readlinkSync(`/proc/${process.pid}/ns/net`)
-    assert.deepEqual([entered, again], [network, []], 'one listener a network')
+    const network = statSync(join(state, 'netns', String(process.pid))).ino
+    const CLONE_NEWNET = 0x40000000
+    assert.deepEqual([entered, again], [[network, CLONE_NEWNET], []], 'one listener a network')
     const ask = (head: string, body = '') =>
       new Promise<string>((resolve, reject) => {
         let got = ''

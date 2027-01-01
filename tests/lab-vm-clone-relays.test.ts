@@ -557,7 +557,7 @@ test('a rootless relay that cannot start, or would be started wrongly, leaves no
   assert.deepEqual(shim.logged(), [], 'none of them ran')
   const absent = join(socketBaseDir, 'absent')
   await assert.rejects(open({ podmanBinary: absent }), /ENOENT/)
-  await assert.rejects(open({ podmanBinary: '/bin/false' }), /the peer relay ended with 1/)
+  await assert.rejects(open({ podmanBinary: '/usr/bin/false' }), /the peer relay ended with 1/)
   assert.deepEqual(readdirSync(socketBaseDir), [])
   const { open: openBadPort, shim: unused } = await podmanRelays(t, [0])
   await assert.rejects(openBadPort(), /Bad peer port 0/)

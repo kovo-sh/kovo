@@ -230,7 +230,8 @@ test('blindness: later commits, the working tree, live scratch and board files n
     `kovo-graph build ${f.liveRepo}`,
     'kovo-board list; echo "exit=$?"',
     'kovo-run --prove bola <<\'EOF\'\nkovo.probe(() => {})\nEOF\necho "exit=$?"',
-    `grep -rlaF ${LEAK} /repos /kovo-shared; echo "exit=$?"`,
+    // The plane holds the relay's socket, which no `grep` can read: BSD's says so unless told to skip it.
+    `grep -rlaF -D skip ${LEAK} /repos /kovo-shared; echo "exit=$?"`,
     'ls /kovo-shared',
     'ls -d /kovo-scratch',
   ])

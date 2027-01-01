@@ -285,7 +285,7 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
   })
 
   it(
-    'a repo mount removal failure (EACCES under a 0555 dir) still releases the seam-owned listener',
+    'a repo mount removal failure (a file under a 0555 dir) still releases the seam-owned listener',
     {
       skip: process.getuid?.() === 0 ? 'root bypasses directory write permission' : false,
     },
@@ -305,11 +305,13 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
           const mount = c.seam.v9RepoDir
           assert.ok(mount, 'white-box cell mounts the repo clone')
           unlock.push(join(mount, 'locked'))
-          await assert.rejects(c.dispose(), { code: 'EACCES' })
+          // macOS reports the parent it could not empty, Linux the file it could not remove.
+          const code = process.platform === 'darwin' ? 'ENOTEMPTY' : 'EACCES'
+          await assert.rejects(c.dispose(), { code })
           assert.equal(
             canary.listenerInfo().running,
             false,
-            'listener released despite rmSync EACCES',
+            'listener released despite the failed rmSync',
           )
           assert.equal(serverHandles(), handlesBefore, 'no leaked listener socket')
         })
