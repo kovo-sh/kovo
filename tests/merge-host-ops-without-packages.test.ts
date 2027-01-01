@@ -53,8 +53,8 @@ const commit = (msg: string) => {
 
 /** `host`: this code, no packages. */
 function checkouts(): { base: string; head: string } {
-  // The scripts, the budget modules they load, and what the formatter pin and the parser options are read from.
-  const used = ['scripts', 'src/server/core/budgets', 'src/server/core/fx']
+  // The scripts, the modules of `src` they load, and what the formatter pin and the parser options are read from.
+  const used = ['scripts', 'src/server/core/budgets', 'src/server/core/fx', 'src/server/interlock']
   for (const f of [...used, 'package.json', '.oxfmtrc.json', 'tsconfig.json'])
     cpSync(join(REPO, f), join(host, f), { recursive: true })
   git(host, 'init', '-q', '-b', 'main')

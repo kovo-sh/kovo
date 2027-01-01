@@ -11,7 +11,7 @@
  *     only when it was last modified before the current boot started (`/proc/stat` btime), AND
  *   - no live process has its cwd inside it, AND
  *   - its result state is `none`. `resultState` types what a finished job left behind:
- *       `bundle`: `out.bundle` (a finished result awaiting pull-back: remote-stranded-bundles.mts collects it);
+ *       `bundle`: `out.bundle` (a finished result awaiting pull-back: remote-job-result.mts collects it);
  *       `kept`: `REMOTE_OUT_KEPT_FILE` (KEEP_OUT=1, REMOTE_JOB_KEPT: the bundle step failed, so the worktree and its
  *         `kovo-job-<runId>` branch are the only copy of the finished commits; the marker names that branch and
  *         `prune_stale_job_refs` keeps it too, pool-stale-job-refs.mts);

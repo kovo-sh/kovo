@@ -1,5 +1,5 @@
 /**
- * A claimed lead takes only its own operation out of the open work (Rung 1, hermetic, `$0`): the real board, command,
+ * A claimed lead holds only its own operation of the open work (Rung 1, hermetic, `$0`): the real board, command,
  * surface adapter and source sink. A sibling operation the claim does not name stays listed and claimable.
  */
 import assert from 'node:assert/strict'
@@ -41,19 +41,26 @@ function openBesideClaim(t: TestContext, route: string, declared: readonly strin
   )
   const run = (workerId: string, ...argv: string[]) =>
     runKovoBoardCommand(board, workerId, argv, undefined, sources, boardLeadHost())
-  const open = () =>
+  const inState = (wanted: string) =>
     run('w2', 'open')
       .text.split('\n')
       .flatMap(line => {
-        const [kind, name = ''] = line.split('\t')
-        return kind === 'OP' ? [name.replace(` @${ORIGIN}`, '')] : []
+        const [kind, name = '', state] = line.split('\t')
+        return kind === 'OP' && state === wanted ? [name.replace(` @${ORIGIN}`, '')] : []
       })
       .toSorted()
-  assert.deepEqual(open(), [...declared].toSorted(), 'every declared operation starts open')
+  assert.deepEqual(
+    inState('open'),
+    [...declared].toSorted(),
+    'every declared operation starts open',
+  )
   const posted = run('w1', 'lead', 'src', '--route', route, 'no owner check')
   assert.equal(posted.exitCode, 0, posted.text)
   assert.equal(run('w1', 'claim', '1').exitCode, 0)
-  return { open: open(), run }
+  const open = inState('open')
+  const rest = declared.filter(op => !open.includes(op)).toSorted()
+  assert.deepEqual(inState('held_by:w1'), rest, 'every other row is listed with its holder')
+  return { open, run }
 }
 
 describe('a claimed lead beside sibling operations', () => {

@@ -130,6 +130,7 @@ async function openLoopbackCrossSite() {
     onPageOpened: () => undefined,
     uncoveredOrigins: new Set(),
     sinkNonce: () => ({ kind: 'unarmed' }),
+    liveEntry: (_persona, _custody, op) => op(),
   }
   const api = await kovoCrossSiteApi(deps)()
   const get = (path: string) =>

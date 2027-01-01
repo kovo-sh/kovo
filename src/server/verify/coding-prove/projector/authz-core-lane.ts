@@ -404,8 +404,7 @@ const refusedReadHintOf = (r: RecordedRefusal): string =>
   `refused read in one follow-up round to confirm at Tier 1. There, have ${r.servedTo} plant a ` +
   "`kovo.mint('victimCanary')` in the object and send that same read in `kovo.control`, then pass `kovo.probe` the " +
   `options \`observe\` (${r.actor} sending the refused read), \`params: { objectId, fieldPath }\` (the object, and its ` +
-  "field holding the canary the probe discloses) and `witness: 'field_scope'`. " +
-  `Otherwise leave it ${REVIEW_STANDING} and move on to untested sibling parameters or routes.`
+  "field holding the canary the probe discloses) and `witness: 'field_scope'`."
 
 /** The prober's own earlier write is no reason to start over: the reviewer weighs it beside the probe. */
 export function formatSameActorChainHint(grantExchangeId: string): string {

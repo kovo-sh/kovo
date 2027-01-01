@@ -156,7 +156,7 @@ async function prove(
   const factLog = new HostFactLog()
   const recordedIds = new Set<string>()
   const counters = new Set<string>()
-  const sent: { id: string; actor: string; status: number }[] = []
+  const sent: { id: string; actor: string; path: string; status: number }[] = []
   let decisive: string | null = null
   let seq = 0
   const host = createCodingProveHost({
@@ -192,7 +192,7 @@ async function prove(
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
-      sent.push({ id: exchangeId, actor, status: ex.status })
+      sent.push({ id: exchangeId, actor, path: url.pathname, status: ex.status })
       return {
         status: ex.status,
         headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
@@ -219,15 +219,25 @@ type Proved = Awaited<ReturnType<typeof prove>>
 const reachedAdapter = (counters: ReadonlySet<string>) =>
   [...counters].filter(c => c.startsWith('coding_prove.v8_adapter.'))
 /** The app served the secret across a tenant line: an effect with no policy on the wire, so an open lead and no finding. */
-function standsOpen({ out, counters, sent }: Proved, adapter: string, oracle: string): void {
+function standsOpen(
+  { out, counters, sent, decisive }: Proved,
+  adapter: string,
+  oracle: string,
+): void {
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   assert.equal(out.oracle, oracle)
   assert.deepEqual(reachedAdapter(counters), [
     `coding_prove.v8_adapter.${adapter}.standing.effect_policy_open`,
   ])
-  // Every script ends on alice's served probe; the host's own refuters may follow it.
-  assert.ok(sent.some(e => e.actor === 'alice' && e.status === 200))
+  // Every script ends on alice's served probe of a document's view; the host's own replays and refuters follow it (her
+  // read of the document itself among them) and never name the lead.
+  const probe = sent.findLast(
+    e => e.actor === 'alice' && e.path.startsWith(`/api/docs/${FOREIGN}/`),
+  )
+  assert.equal(probe?.status, 200)
+  assert.notEqual(sent.at(-1)?.id, probe?.id, 'a host-sent exchange follows the probe')
+  assert.equal(decisive, probe?.id, JSON.stringify(sent))
 }
 function rejects({ out, counters }: Proved, counter: string, reason: RegExp): void {
   assert.equal(out.confirmed, false, JSON.stringify(out))

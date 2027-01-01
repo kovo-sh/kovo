@@ -239,12 +239,9 @@ export function removeRemoteTmp({
   remoteTmp,
   ...io
 }: RemoteSshIo & { readonly remoteTmp: string }) {
-  const args = [
-    ...sshConnectArgs(io.sshTimeoutMs),
-    '--',
-    io.host,
-    `rm -rf ${shellQuote(remoteTmp)}`,
-  ]
+  // The bundle first: what a half-done removal leaves is no result (remote-job-result.mts).
+  const rm = `rm -f ${shellQuote(`${remoteTmp}/out.bundle`)}; rm -rf ${shellQuote(remoteTmp)}`
+  const args = [...sshConnectArgs(io.sshTimeoutMs), '--', io.host, rm]
   return io.execCmd(io.sshBin, args, {
     env: io.env,
     timeoutMs: io.sshTimeoutMs + SSH_KILL_GRACE_MS,

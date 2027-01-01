@@ -137,7 +137,9 @@ function run(t: TestContext) {
     }
     root.bindWorkerEvents({
       peekEvents: () => batch,
-      ackEvents: () => {},
+      eventsShown: () => {},
+      eventsRead: () => {},
+      conversationOpened: () => {},
       parkUntilEvent: async () => {},
       hasActiveChildren: () => running.length > 0,
       hasUncollectedEvents: () => true,
