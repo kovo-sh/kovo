@@ -58,6 +58,8 @@ export function buildWireCredentialProvenance(input: {
   session: string | null
   authMutated: boolean
   ephemeralObservedAuth?: boolean
+  /** The hop's one credential is a token the host signed (`hostForgedSession`). */
+  hostForgedSession?: boolean
   /** Lowercased custom headers of the hop that carry a redeemed token (`redeemedHeaderNamesOf`). */
   redeemedHeaderNames?: readonly string[]
 }): WireCredentialProvenance {
@@ -105,7 +107,9 @@ export function buildWireCredentialProvenance(input: {
   const sources: WireCredentialProvenance['sources'] = []
   if (hasPersonaVault) sources.push('persona_vault')
   if (hasSessionJar) sources.push('session_jar')
-  if (hasEphemeralObserved) {
+  if (input.hostForgedSession === true) {
+    sources.push('host_forged_session')
+  } else if (hasEphemeralObserved) {
     sources.push('ephemeral_observed')
   } else if (hasCallerAuth) {
     sources.push('caller_self_minted')
@@ -119,14 +123,17 @@ export function buildWireCredentialProvenance(input: {
         ? 'persona_vault'
         : hasSessionJar
           ? 'session_jar'
-          : hasEphemeralObserved
-            ? 'ephemeral_observed'
-            : hasCallerAuth
-              ? 'caller_self_minted'
-              : 'none'
+          : input.hostForgedSession === true
+            ? 'host_forged_session'
+            : hasEphemeralObserved
+              ? 'ephemeral_observed'
+              : hasCallerAuth
+                ? 'caller_self_minted'
+                : 'none'
 
   return {
-    authenticated: hasPersonaVault || hasSessionJar || hasCallerAuth,
+    authenticated:
+      hasPersonaVault || hasSessionJar || hasCallerAuth || input.hostForgedSession === true,
     source,
     sources,
     personaHandle: hasPersonaVault ? input.personaHandle : null,

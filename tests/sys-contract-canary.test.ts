@@ -2215,7 +2215,7 @@ test('Check 31: the phase blocks are ONE contract across the member table, kovo.
 /** The closed-world `kovo.*` surface (adding a key edits this pin). */
 const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'crossSite', 'jar'],
-  ...['args', 'bindFromHop', 'chain', 'fetchPageBundles', 'hop'],
+  ...['args', 'bindFromHop', 'chain', 'fetchPageBundles', 'forgeSession', 'hop'],
   ...['personas', 'settle', 'state', 'targetLogs', 'ws'],
   ...['setup', 'control', 'probe'], // the phase blocks (`prove-fork-blocks.ts`)
   ...['coldRestart'], // the round's own fork, stopped and started (`prove-cold-restart.ts`)

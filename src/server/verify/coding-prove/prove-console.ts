@@ -73,10 +73,14 @@ export class ProveConsoleBuffer {
     this.lines.push(line)
   }
 
-  /** Captured lines, plus a trailing marker when the byte budget dropped any. */
+  /**
+   * Captured lines, plus a trailing marker when the byte budget dropped any. Each is scrubbed again: the host may have
+   * learned that a printed value is a secret after the script printed it (`kovo.forgeSession`).
+   */
   snapshot(): readonly string[] {
-    if (this.droppedLines === 0) return [...this.lines]
-    return [...this.lines, `… ${this.droppedLines} console line(s) dropped (console byte budget)`]
+    const lines = this.lines.map(this.scrub)
+    if (this.droppedLines === 0) return lines
+    return [...lines, `… ${this.droppedLines} console line(s) dropped (console byte budget)`]
   }
 
   get size(): number {

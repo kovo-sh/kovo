@@ -73,6 +73,7 @@ import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbo
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import type { RoundSettlementIntent } from './choreography/control-arm-builders.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
+import { newRoundForgedSessions, type RoundForgedSessions } from './prove-forge-session-ledger.ts'
 import { type CodingProveWsInput, ProveWsRequestError } from './prove-ws-external.ts'
 import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
 import type { SettleSeriesRecord } from './prove-settle-poll.ts'
@@ -351,6 +352,8 @@ export interface RoundState {
   readonly openWsSockets: Set<RoundSocketHandle>
   /** `kovo.chain` / `kovo.hop` / `kovo.bindFromHop` proof-chain ledger (round-scoped). */
   chain: RoundChainState
+  /** The sessions the host forged this round and the keys it signed them with (`kovo.forgeSession`). */
+  readonly forgedSessions: RoundForgedSessions
   /** Completed `kovo.probe` calls of the round (`prove-fork-blocks.ts`): the universal set settlement's witnesses. */
   readonly proveCalls: ProveCallRecord[]
   /** The phases of the round's proof and what its probe is anchored on (`prove-phase-ledger.ts`; never a sub-round's). */
@@ -533,6 +536,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'deltaMints'
   | 'openWsSockets'
   | 'chain'
+  | 'forgedSessions'
   | 'proveCalls'
   | 'phases'
   | 'settleSeries'
@@ -560,6 +564,7 @@ export const newRoundExecLedgers = (): Pick<
   deltaMints: new Map(),
   openWsSockets: new Set(),
   chain: { kind: 'undeclared' },
+  forgedSessions: newRoundForgedSessions(),
   proveCalls: [],
   phases: newRoundPhaseLedger(),
   settleSeries: [],
