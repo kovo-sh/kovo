@@ -21,6 +21,7 @@
  * (`AttorneyBrief`), so handing the reviewer a reject code, a hint, a board post or a verifier's own commentary is a
  * `tsc` error, not a convention.
  */
+import { gatedCredentialOf } from './gated-credential.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { isLeadAdmitClass, type LeadAdmitClass, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -698,6 +699,7 @@ function decideLead(
         operation: reviewedOperationOf(snapshot, settled),
         effectPlane: sealedEffectAxisOf(effect),
         acquittalObligation: review.acquittalObligation,
+        gatedCredential: gatedCredentialOf(snapshot, input.secrets)?.credential ?? 'none',
         conflictingDenials: conflictingDenialsOf(
           factScopeOf(kisOracleIdentityOf(snapshot)),
           doc.observedDenials,

@@ -198,12 +198,13 @@ describe('reviewer contract', () => {
   // So does the explicit exemption or open mode that runs before the cited restriction, in `system` and the claim check.
   // So is the inline upload of the stored-script rule, in `system` and the claim check alone. The hashes below pin both
   // rules combined: that combined text awaits its live decoy run, and is held for it before it merges.
+  // So is the credential literal shipped in production source, which is no grant, in all three texts.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'a3f489b285e248904821a5d88c09b9aba4c21332814cc06f7014228463f43776',
-      '1cf5adc6c8263cdbe4fae7b72fd5c7dcf4e8e0664f79a6abde015e5d870e8eb0',
-      '7fe9e95d58a8e349bada58321773ba2f6d24ee0c2179efd5881acc61740c3326',
+      '49dd6b13590a0ef8ab51dd70c3c145e6fc302e0d870c943561f326bc5d34a092',
+      'b1ebbde3aa36e611ce784b7c12911193693811dbccd4dc6c1d79545217c7a981',
+      'ca1a15f89de45f62d87a374d4e406184e48786985044beeeb102ab2d53a8df21',
     ])
   })
 })

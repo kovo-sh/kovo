@@ -189,6 +189,7 @@ export function secondAnswerOf(second: AssessedReview | null): SecondAnswer {
     // either way.
     case 'no_restriction_span':
     case 'entity_unnamed':
+    case 'shipped_credential_unverified':
     case 'span_claim_decode_failed':
     case 'own_record_defect_unverified':
     case 'read_impact_unquoted':

@@ -80,12 +80,14 @@ const listed = ({
   hostMints: _own,
   credentialSignIn,
   mintedCredential,
+  gatedCredential,
   authorityGain,
   ...rest
 }: SpanClaimProbe) => ({
   ...rest,
   ...(credentialSignIn === 'none' ? {} : { credentialSignIn }),
   ...(mintedCredential === 'none' ? {} : { mintedCredential }),
+  ...(gatedCredential === 'none' ? {} : { gatedCredential }),
   ...(authorityGain === 'none' ? {} : { authorityGain }),
 })
 

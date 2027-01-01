@@ -26,13 +26,14 @@ import type { SpanClaimProbe } from './span-claim-check.ts'
 export const requestBytesOf = (text: string): number => Buffer.byteLength(JSON.stringify(text))
 
 /**
- * The probe as a reader is shown it: the list of host mints is the host's own; a sign-in, a token's mint and an
- * access gain are named only when recorded.
+ * The probe as a reader is shown it: the list of host mints is the host's own; a sign-in, a token's mint, a
+ * gated credential and an access gain are named only when recorded.
  */
 function shownProbeOf({
   hostMints: _own,
   credentialSignIn,
   mintedCredential,
+  gatedCredential,
   authorityGain,
   ...shown
 }: SpanClaimProbe) {
@@ -40,6 +41,7 @@ function shownProbeOf({
     ...shown,
     ...(credentialSignIn === 'none' ? {} : { credentialSignIn }),
     ...(mintedCredential === 'none' ? {} : { mintedCredential }),
+    ...(gatedCredential === 'none' ? {} : { gatedCredential }),
     ...(authorityGain === 'none' ? {} : { authorityGain }),
   }
 }

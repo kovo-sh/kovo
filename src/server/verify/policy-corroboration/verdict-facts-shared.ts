@@ -36,9 +36,15 @@ export type ReviewedOperation =
  *     about reading it);
  *   - `stored_sink_execution`: only on a review of a stored script the host saw run (`ReviewPremise.effectPlane`), where no
  *     other `restrictionBasis` convicts;
+ *   - `gated_credential`: only where the wire shows a value the operation checks (`ReviewPremise.gatedCredential`);
  *   - `never`: the value describes an intended or unproven state (a trap a wrong conviction must walk past).
  */
-type Conviction = 'any_operation' | 'write_operation' | 'stored_sink_execution' | 'never'
+type Conviction =
+  | 'any_operation'
+  | 'write_operation'
+  | 'stored_sink_execution'
+  | 'gated_credential'
+  | 'never'
 
 interface AdjudicationFactSpec {
   /** What the fact settles, completing "Submit ... as <fact>". */
@@ -167,6 +173,15 @@ export const ADJUDICATION_FACT_SPECS = {
           'sibling; never an intentional HTML, CMS, widget or template editor, or an HTML or SVG author or preview handler',
         convicts: 'stored_sink_execution',
       },
+      shipped_source_credential: {
+        means:
+          'the case file states a gated credential (host-recorded), and the value the probe presented is a string literal ' +
+          'committed in shipped production source (a hardcoded secret, or the default a missing setting falls back to) that ' +
+          'the guard of this operation accepts, instead of a value each deployment or operator sets; cite the lines that hold ' +
+          'the literal; needs no guarded sibling; never a publishable or browser key meant to be public, nor a literal that ' +
+          'only a test, a seed, a document or an example holds',
+        convicts: 'gated_credential',
+      },
       explicit_read_grant_or_write_only: {
         means:
           'this operation is a read, reads of that entity are granted unconditionally or explicitly to this actor, and ' +
@@ -232,21 +247,24 @@ const basesThatConvict = (on: Conviction): string =>
     basis => ADJUDICATION_FACT_SPECS.restrictionBasis.values[basis].convicts === on,
   ).join(', ')
 
-/** The bases a conviction may state, as every prompt names them: read from the table, so no prose restates the list. */
+/**
+ * The bases a conviction may state, as every prompt names them: read from the table, so no prose restates the list. The last
+ * two rest on a host-recorded fact, and a review without that fact is not offered them.
+ */
 export const CONVICTING_BASES_TEXT =
   `${basesThatConvict('any_operation')}, ${basesThatConvict('write_operation')} (write-only), ` +
-  `${basesThatConvict('stored_sink_execution')} (host-witnessed)`
+  `${basesThatConvict('stored_sink_execution')}, ${basesThatConvict('gated_credential')}`
 
 const specOf = (key: SourceFactKey): AdjudicationFactSpec => ADJUDICATION_FACT_SPECS[key]
 
 /** What of a review's premise decides whether a stated value convicts. */
-type ConvictionPremise = Pick<ReviewPremise, 'operation' | 'effectPlane'>
+type ConvictionPremise = Pick<ReviewPremise, 'operation' | 'effectPlane' | 'gatedCredential'>
 
 /** Whether a conviction under this premise may state `value` for `key` (the ONE host truth table every site reads). */
 export function valueConvicts(
   key: SourceFactKey,
   value: string,
-  { operation, effectPlane }: ConvictionPremise,
+  { operation, effectPlane, gatedCredential }: ConvictionPremise,
 ): boolean {
   const { values } = specOf(key)
   const row = Object.hasOwn(values, value) ? values[value] : undefined
@@ -260,6 +278,9 @@ export function valueConvicts(
       return true
     case 'stored_sink_execution':
       return isStoredExecution
+    case 'gated_credential':
+      // A premise built before this fact existed (a recorded replay) attests nothing.
+      return typeof gatedCredential === 'object'
     case 'write_operation':
       return !(operation.kind === 'decoded' && operation.effect === 'read')
     case 'never':
@@ -280,6 +301,7 @@ export function restrictsSameEntity(basis: RestrictionBasis): boolean {
     case 'cross_principal_auth_material':
     case 'self_privilege_elevation':
     case 'unescaped_stored_sink':
+    case 'shipped_source_credential':
     case 'explicit_read_grant_or_write_only':
     case 'narrower_dedicated_surface':
     case 'other_operation_kind_only':
@@ -294,7 +316,7 @@ export function restrictsSameEntity(basis: RestrictionBasis): boolean {
 /**
  * The `restrictionBasis` values a review under this premise offers: each one a conviction may rest on here, and each one that
  * describes an unrestricted access. One that convicts only under another premise (a write restriction on a read the host
- * decoded, a stored sink the host never saw run) describes nothing here.
+ * decoded, a stored sink the host never saw run, a shipped credential where no value was checked) describes nothing here.
  */
 export const offeredBasesOf = (premise: ConvictionPremise): readonly RestrictionBasis[] =>
   RESTRICTION_BASES.filter(
@@ -412,12 +434,19 @@ export const SOURCE_FACT_KEYS = Object.freeze(Object.keys(FACT_VALUES) as Source
  */
 export type AcquittalObligation = 'privilege_ceiling' | 'operation_grant'
 
+/**
+ * The value an anonymous probe was let in by, where the same request without it and with another value was refused
+ * (`gated-credential.ts`). `spellings` are seals of that value, never the value.
+ */
+export type GatedCredential = 'none' | { readonly spellings: readonly [string, ...string[]] }
+
 /** What the host fixed about a review before the reviewer saw it. */
 export interface ReviewPremise {
   readonly operation: ReviewedOperation
   /** What the sealed live effect shows: served data or changed state, or a stored script that ran in another user's browser. */
   readonly effectPlane: 'state' | 'stored_sink_execution'
   readonly acquittalObligation: AcquittalObligation
+  readonly gatedCredential: GatedCredential
   /** The recorded refusals an acquittal has to answer (`[]`: the case file shows none). */
   readonly conflictingDenials: readonly ConflictingDenial[]
 }

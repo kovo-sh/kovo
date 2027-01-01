@@ -212,8 +212,10 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
       properties: Record<string, { enum?: readonly string[] }>
     }
   ).properties
-  // Every basis but the one of a stored script the host saw run, which this review has none of.
-  const offered = RESTRICTION_BASES.filter(b => b !== 'unescaped_stored_sink')
+  // Every basis but those of a stored script the host saw run and of a gated credential: this review has neither.
+  const offered = RESTRICTION_BASES.filter(
+    b => b !== 'unescaped_stored_sink' && b !== 'shipped_source_credential',
+  )
   assert.deepEqual(props.restrictionBasis!.enum, offered)
   assert.ok(EXECUTED_BRANCH_POLICIES.includes('authorized_by_role_or_scope'))
   assert.equal(decodeSubmitVerdict(conviction, offerOf(OFFERED)).kind, 'parsed')
@@ -226,7 +228,11 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
   })
   for (const basis of offered.filter(
     b =>
-      !basisConvicts(b, { operation: { kind: 'decoded', effect: 'write' }, effectPlane: 'state' }),
+      !basisConvicts(b, {
+        operation: { kind: 'decoded', effect: 'write' },
+        effectPlane: 'state',
+        gatedCredential: 'none',
+      }),
   )) {
     const r = decodeSubmitVerdict({ ...conviction, restrictionBasis: basis }, offerOf(OFFERED))
     assert.deepEqual(r, {
