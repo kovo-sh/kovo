@@ -8,6 +8,7 @@
  * `unread`, never guessed.
  */
 import ts from 'typescript-v6'
+import { unwrapExpression } from './ts-unwrap-expression.mts'
 
 /** One request as the script spells it: `path` is rooted, without its query; an unfixed part reads `:id`. */
 export interface ScriptOperation {
@@ -37,14 +38,6 @@ interface Bound {
   readonly env: Env
 }
 type Env = ReadonlyMap<string, Bound>
-
-function bare(node: ts.Expression): ts.Expression {
-  return ts.isParenthesizedExpression(node) ||
-    ts.isAsExpression(node) ||
-    ts.isNonNullExpression(node)
-    ? bare(node.expression)
-    : node
-}
 
 const isCallable = (node: ts.Node): node is Callable =>
   ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)
@@ -123,7 +116,7 @@ function returnedBy(fn: Callable): ts.Expression | null {
  * `open`: the expressions being followed, so a recursive helper ends.
  */
 function boundOf(node: ts.Expression, env: Env, open: ReadonlySet<ts.Node> = new Set()): Bound {
-  const at = bare(node)
+  const at = unwrapExpression(node)
   const stop: Bound = { node: at, env }
   if (open.has(at)) return stop
   const inside = new Set([...open, at])
@@ -145,7 +138,7 @@ function boundOf(node: ts.Expression, env: Env, open: ReadonlySet<ts.Node> = new
     return stop
   }
   if (!ts.isCallExpression(at)) return stop
-  const callee = bare(at.expression)
+  const callee = unwrapExpression(at.expression)
   const isSetup = kovoMember(callee) === 'setup'
   const called = isSetup ? at.arguments[0] : callee
   if (called === undefined || (!isSetup && ts.isPropertyAccessExpression(callee))) return stop
@@ -236,13 +229,17 @@ export function scriptOperationsOf(script: string): ScriptOperations {
   ): void => {
     // A named function sends its requests where it is called, not where it is declared.
     if (ts.isFunctionDeclaration(node)) return
-    if (ts.isVariableDeclaration(node) && node.initializer && isCallable(bare(node.initializer)))
+    if (
+      ts.isVariableDeclaration(node) &&
+      node.initializer &&
+      isCallable(unwrapExpression(node.initializer))
+    )
       return
     if (!ts.isCallExpression(node)) {
       ts.forEachChild(node, child => visit(child, env, inProbe, running))
       return
     }
-    const callee = bare(node.expression)
+    const callee = unwrapExpression(node.expression)
     const block = kovoMember(callee)
     mints ||= block === 'mint'
     const probing = inProbe || block === 'probe'
@@ -260,7 +257,7 @@ export function scriptOperationsOf(script: string): ScriptOperations {
       if (isCallable(fn.node)) enter(fn.node, fn.env, args)
     }
     for (const arg of node.arguments) {
-      const at = bare(arg)
+      const at = unwrapExpression(arg)
       const fn = ts.isIdentifier(at) || isCallable(at) ? boundOf(at, env) : null
       if (fn !== null && isCallable(fn.node))
         enter(fn.node, fn.env, block !== null && setup !== null ? [setup] : [])
