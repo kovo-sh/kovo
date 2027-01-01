@@ -562,8 +562,9 @@ export class LabRunner extends LabRunnerBase {
     const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })
     assertLabNamedVolumesUnshared([primaryService, ...sidecarServices])
     if (this.supervisor.hasActiveRun(params.runId)) {
-      await this.takeDown(params.runId, () => this.supervisor.stopRun(params.runId))
+      await this.takeDown(params.runId, () => this.supervisor.removeReplaced(params.runId))
     }
+    signal.throwIfAborted() // a stop that took the old lab gives nothing of this boot back: take nothing
     await this.attachForks.disposeRun(params.runId) // the booted lab replaces an attached target, proxy dir included
     undo.push(async () => {
       await closeLabEgress(profile)

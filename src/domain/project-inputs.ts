@@ -216,6 +216,16 @@ export function isScanTargetOrigin(origin: string): boolean {
   return parseLabOrigin(origin) !== null
 }
 
+/** Why work that sends requests to these origins may not start, in words for the user; null when all are scan targets. */
+export function scanTargetRefusal(origins: Iterable<string>): string | null {
+  const outside = [...new Set(origins)].filter(origin => !isScanTargetOrigin(origin))
+  if (outside.length === 0) return null
+  return (
+    `Not started: Kovo scans only an app on this computer or in a local lab, not ${outside.join(', ')}. ` +
+    'Start the app with `kovo lab boot` and scan that address.'
+  )
+}
+
 export const publicAssetOrigin = z
   .string()
   .trim()

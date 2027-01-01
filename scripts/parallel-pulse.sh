@@ -490,7 +490,7 @@ r310_json="$(node -e '
 # Autonomous lease (room-manager SKILL §6 "Autonomous Lease & Non-Parking Invariant"):
 # an active timed/goal-boxed lease with 0 live workers/jobs is an idle-parking violation.
 # Liveness (registry workers, job markers, live pool leases, local job procs incl. remote-only
-# kovo-dispatch / recall-feeder / remote-exec) + the CLUSTER-LB cluster bar: scripts/lib/pulse-cluster.mjs.
+# kovo-dispatch / remote-exec) + the CLUSTER-LB cluster bar: scripts/lib/pulse-cluster.mjs.
 PULSE_CLUSTER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/pulse-cluster.mjs"
 pulse_skip_proc=(); [[ "${KOVO_PULSE_SKIP_PROC_SCAN:-0}" == "1" ]] && pulse_skip_proc=(--skip-proc-scan)
 pulse_cluster_json="$(node "$PULSE_CLUSTER" pulse --state-dir "$LEASE_STATE_DIR" --now-epoch "$now_epoch" "${pulse_skip_proc[@]}" 2>/dev/null \
