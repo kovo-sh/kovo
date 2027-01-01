@@ -69,6 +69,7 @@ export const FILE_BOUNDARY_REJECT_CODES: OracleRejectCodes = {
     // file_boundary settlement (`projector/builders/file-boundary.ts`, `oracles/file-boundary/relay.obligation.ts`): missing arms,
     // fs sentinel or snapshots, an unknown mode, or a kernel relay without a machine code; never judged, never refuted.
     missing_file_boundary_arms: 'inconclusive',
+    file_boundary_read_missing_baseline: 'inconclusive',
     missing_fs_sentinel: 'inconclusive',
     missing_fs_snapshots: 'inconclusive',
     unknown_file_boundary_mode: 'inconclusive',

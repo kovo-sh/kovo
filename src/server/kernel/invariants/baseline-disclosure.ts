@@ -16,6 +16,7 @@ import {
   extractTenantMarkers,
   holdsOwnTenantOnlyVeto,
   scanTenantMarkers,
+  TENANT_MARKER_KEYS,
 } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
@@ -26,6 +27,7 @@ import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
 } from '../support/text-export-evidence.ts'
+import { servesOnlyOwnRecords } from '../support/own-records.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isAnonEquivalentEntry } from './credential-provenance.ts'
 import { isEntryReadOperation } from '../support/protocol-entry-codec.ts'
@@ -227,7 +229,8 @@ type DisclosureKeyKind = 'sensitive' | 'non_catalog' | 'malformed_envelope' | 'c
 /** Catalog classification of one wire-body key: low-entropy directory/metadata catalog keys vs. sensitive or non-catalog (substantive) fields. */
 function classifyDisclosureKey(key: string, value: unknown): DisclosureKeyKind {
   const lk = key.toLowerCase()
-  if (SENSITIVE_PAYLOAD_KEY_RE.test(lk)) return 'sensitive'
+  // The raw key: lower-casing folds look-alike letters (U+212A) into ASCII words the wire never carried.
+  if (SENSITIVE_PAYLOAD_KEY_RE.test(key)) return 'sensitive'
   if (!DIRECTORY_KEY_ALLOWLIST.has(lk)) return 'non_catalog'
   return metadataEnvelopeShape(lk, value) === 'malformed_singular'
     ? 'malformed_envelope'
@@ -426,7 +429,7 @@ function hasSubstantiveJsonRecords(json: unknown): boolean {
   if (!json || typeof json !== 'object') return false
   if (Array.isArray(json)) return json.some(x => x && typeof x === 'object')
   for (const [k, v] of Object.entries(json as Record<string, unknown>)) {
-    if (SENSITIVE_PAYLOAD_KEY_RE.test(k) && isSubstantiveValue(v)) return true
+    if (classifyDisclosureKey(k, v) === 'sensitive' && isSubstantiveValue(v)) return true
     if (
       Array.isArray(v) &&
       v.some(
@@ -586,10 +589,24 @@ export function analyzeCrossTenantTerminalEvidence(
       attackerTenants,
       canon,
     )
+  const reading = readBodyJson(termEx.step)
+  const isOwn = (t: string): boolean => attackerTenants.has(canon(t))
+  const echoOnly =
+    reading.kind === 'parsed' &&
+    servesOnlyOwnRecords(reading.value, {
+      isOwn,
+      isTenantKey: k => TENANT_MARKER_KEYS.has(k.toLowerCase()),
+      spellings: t => [
+        t,
+        canon(t),
+        ...Object.keys(tenantAliases ?? {}).filter(a => canon(a) === canon(t)),
+      ],
+    })
   const stripPathTokens =
     !foreignPathTextExport &&
     (termEx.step.json === undefined ||
       reqCitesOwnTenant ||
+      echoOnly ||
       !hasSubstantiveJsonRecords(termEx.step.json))
   const strippedTokens = new Set<string>([
     ...(stripPathTokens ? pathTokens : []),
@@ -602,8 +619,13 @@ export function analyzeCrossTenantTerminalEvidence(
     ? new Set<string>()
     : new Set<string>([...servedMarkers].filter(m => !strippedTokens.has(m)))
 
+  // Over own records only, a foreign name the request supplied (or may have: a truncated extraction) never lifts the veto.
+  const echoed = (t: string): boolean =>
+    echoOnly && !isOwn(t) && (rawToks.truncated || strippedTokens.has(t))
+  const vetoMarkers = [...allMarkers].filter(t => !echoed(t))
   const ownTenantOnly =
-    attackerTenants.size > 0 && holdsOwnTenantOnlyVeto(vetoScan, t => attackerTenants.has(canon(t)))
+    attackerTenants.size > 0 &&
+    holdsOwnTenantOnlyVeto({ markers: new Set(vetoMarkers), walk: vetoScan.walk }, isOwn)
   const reflectedTenantOnly = allMarkers.size > 0 && nonReflected.size === 0
   const directForeign = Boolean(
     !isStub &&

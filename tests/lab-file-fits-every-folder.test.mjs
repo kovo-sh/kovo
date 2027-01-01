@@ -576,7 +576,7 @@ test('a variable of no service, or of two, is refused in words', async t => {
   isReady(await mia.boot())
 })
 
-test("the user's own value of such a variable is not used, which a boot says once", async t => {
+test("the user's own value of such a variable is not used, which a boot and a restore say once", async t => {
   const { mia } = computer(t, {
     [LAB_COMPOSE_FILE]: lab(["URL: '${KOVO_APP_URL}'"]),
     '.env': 'KOVO_APP_URL=http://mine\n',
@@ -588,6 +588,12 @@ test("the user's own value of such a variable is not used, which a boot says onc
   const said = result.warnings.filter(({ code }) => code === 'kovo_variable_not_used')
   assert.equal(said.length, 1)
   assert.match(said[0].message, /KOVO_APP_URL in \.env, KOVO_APP_URL in \.kovo\/\.env/)
+  const restored = await mia.restore()
+  isReady(restored)
+  assert.deepEqual(
+    restored.warnings.filter(({ code }) => code === 'kovo_variable_not_used'),
+    said,
+  )
 })
 
 test("a sign-in that leads to another folder's lab blames the lab file, and any other second address the persona", () => {

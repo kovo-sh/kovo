@@ -104,7 +104,11 @@ export function useProjectRunActions(
     try {
       const preset = await getRunRerunPresetAction({ data: { runId: run.id } })
       const created = await createRun({ data: { requestId: crypto.randomUUID(), ...preset } })
-      await navigate({ to: '/runs/$runId', params: { runId: created.id } })
+      await navigate({
+        to: '/runs/$runId',
+        params: { runId: created.id },
+        state: { reviewError: created.reviewError },
+      })
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not start a re-run.')
       setRerunningRunId(null)

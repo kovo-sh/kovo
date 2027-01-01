@@ -245,6 +245,8 @@ test('SMTP and HTTP captures never cross clones or reach the run, and the run ne
     ...[a, b].map(({ clone }) => {
       const bound = extServices.planeCapturesForClone(RUN_ID, clone.containerId)
       assert.ok(bound.kind === 'bound')
+      const exec = bound.port.execObserver.status()
+      assert.ok(exec.kind === 'unavailable' && exec.reason === 'cgroup_unmapped', exec.kind)
       return { who: clone.forkId, port: bound.port }
     }),
     { who: 'run', port: { smtp: extHost.smtp, http: extHost.http, sensors: extHost.sensors } },

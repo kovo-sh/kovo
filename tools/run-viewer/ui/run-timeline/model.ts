@@ -170,6 +170,7 @@ const STOPS: Record<StopReason, string> = {
   budget_spent: 'stopped: budget spent',
   deadline_passed: 'stopped: deadline passed',
   stopped_by_root: 'stopped by the Root',
+  sibling_confirmed: 'stopped: a sibling proved its lead',
   empty_replies: 'stopped: empty replies',
 }
 
@@ -179,6 +180,7 @@ const ENDINGS: Record<StopReason, string> = {
   budget_spent: 'budget spent',
   deadline_passed: 'deadline',
   stopped_by_root: 'stopped by the Root',
+  sibling_confirmed: 'sibling proved its lead',
   empty_replies: 'empty replies',
 }
 

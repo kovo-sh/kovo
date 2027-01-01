@@ -13,6 +13,7 @@ import { chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { testExecObserver } from './helpers/lab-exec-observer.ts'
 import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
@@ -52,7 +53,7 @@ function mintPairs(template: string): readonly { expr: string; evaluated: string
           http: { exchanges: () => [], exchange: unread, telemetry: unread },
           oidc: { signedSnapshot: unread, read: unread },
           sensors: journal,
-          execObserver: { fence: async () => ({ kind: 'drained' }) },
+          execObserver: testExecObserver('streaming'),
         },
       },
     },

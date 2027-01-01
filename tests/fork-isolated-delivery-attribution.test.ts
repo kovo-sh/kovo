@@ -56,6 +56,7 @@ import {
   useAuthzLoopbackHost,
   type AppCopy,
 } from './helpers/authz-core-loopback.ts'
+import { testExecObserver } from './helpers/lab-exec-observer.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 
@@ -72,9 +73,7 @@ function lab() {
   const port: LabExtPlaneCapturePort = {
     ...{ smtp, http, sensors },
     oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
-    execObserver: {
-      fence: async () => ({ kind: 'unavailable', reason: 'bpf_daemon_absent', detail: 'test' }),
-    },
+    execObserver: testExecObserver('bpf_daemon_absent'),
   }
   const mail = (to: string, text: string): void => {
     const session = smtp.openSession('lab-mock-smtp', PEER)

@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -310,9 +310,8 @@ test('Markdown export renders store composites only for runtime-confirmed findin
   assert.deepEqual(bundleChains, ['chain-confirmed'], 'Markdown and signed bundle agree on chains')
 })
 
-test('SARIF export resolves structured composite_patch_retest artifacts for patchBrokeHopId', t => {
-  const storage = makeStore(t)
-  const ctx = makeRun(storage)
+/** A composite finding whose retest verdict and broken hop are only in a linked artifact. */
+function seedRetestedComposite(storage: Store, ctx: ReturnType<typeof makeRun>) {
   const seeded = seedComposite(storage, ctx, 'chain-retest', 'gamma')
   const artifact = storage.addArtifact(
     ctx.run,
@@ -328,10 +327,11 @@ test('SARIF export resolves structured composite_patch_retest artifacts for patc
     `composite-retest:${randomUUID()}`,
     [],
   )
+  const retestId = `rt-${randomUUID().slice(0, 8)}`
   storage.db
     .insert(retestRuns)
     .values({
-      id: `rt-${randomUUID().slice(0, 8)}`,
+      id: retestId,
       projectId: ctx.run.projectId,
       runId: ctx.run.id,
       findingId: seeded.finding.id,
@@ -344,6 +344,13 @@ test('SARIF export resolves structured composite_patch_retest artifacts for patc
       createdAt: Date.now(),
     })
     .run()
+  return { finding: seeded.finding, artifactId: artifact.id, retestId }
+}
+
+test('SARIF export resolves structured composite_patch_retest artifacts for patchBrokeHopId', t => {
+  const storage = makeStore(t)
+  const ctx = makeRun(storage)
+  const seeded = seedRetestedComposite(storage, ctx)
   const reportId = insertReport(storage, ctx, [seeded.finding])
 
   const sarif = exportReportSarif(storage, ctx.run.id, reportId).content
@@ -355,6 +362,48 @@ test('SARIF export resolves structured composite_patch_retest artifacts for patc
   const md = exportReportMarkdown(storage, ctx.run.id, reportId).content
   assert.match(md, /hop-2/, 'Markdown parity: the same artifact-backed hop is reported')
 })
+
+test(
+  'a retest artifact that cannot be read is named by all three exports; one of another kind is not',
+  { skip: process.getuid?.() === 0 && 'root ignores file modes' },
+  t => {
+    const storage = makeStore(t)
+    const ctx = makeRun(storage)
+    const { finding, artifactId, retestId } = seedRetestedComposite(storage, ctx)
+    const note = storage.addArtifact(ctx.run, ctx.worker, 'replay', 'note', 'plain text')
+    storage.db
+      .update(retestRuns)
+      .set({ evidenceIds: [note.id, artifactId] })
+      .where(eq(retestRuns.id, retestId))
+      .run()
+    storage.flushNow()
+    const reportId = insertReport(storage, ctx, [finding])
+    const read = () => ({
+      bundle: exportRunReceiptBundle(storage, ctx.run.id).payload,
+      md: exportReportMarkdown(storage, ctx.run.id, reportId).content,
+      notifications: sarifReading(storage, ctx.run.id, reportId).notifications,
+    })
+
+    const clean = read()
+    assert.equal(clean.bundle.compositeReceipts?.[0]?.compositeVerdict, 'fixed')
+    assert.equal('unreadableRetestArtifacts' in clean.bundle, false)
+    assert.doesNotMatch(clean.md, /Unreadable Retest Artifacts/)
+    assert.deepEqual(clean.notifications, [])
+
+    const bucket = createHash('sha256').update(artifactId).digest('hex').slice(0, 2)
+    const file = join(storage.directory, 'artifacts', ctx.run.id, bucket, `${artifactId}.txt`)
+    chmodSync(file, 0o000)
+    const locked = read()
+    const item = { findingId: finding.id, retestId, artifactId, code: 'EACCES' }
+    assert.deepEqual(locked.bundle.unreadableRetestArtifacts, [item])
+    const section = locked.md.split('## Unreadable Retest Artifacts')[1] ?? ''
+    assert.ok(section.includes(artifactId) && section.includes('EACCES'))
+    assert.deepEqual(
+      locked.notifications.map(n => n.properties),
+      [item],
+    )
+  },
+)
 
 type StoredProof = Record<string, unknown> & { compositeReceipt: Record<string, unknown> }
 

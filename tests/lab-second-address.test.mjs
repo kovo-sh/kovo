@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { labHost, labHosts } from '../packages/cli/src/lab-engine.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -164,27 +165,42 @@ async function appLab(t, form = 'plain') {
     assert.equal(code, env.exitCode)
     return { ...env, message: env.data.message, commands: env.remediation.map(r => r.command) }
   }
+  const host = {
+    ...{ cwd: repo, now: () => 0, sleep: async () => {}, platform: 'linux' },
+    runner: async () => assert.fail('a plain folder never runs git'),
+  }
+  const input = {
+    ...{ repo, home, engine, onProgress: () => {} },
+    labSource: async () => ({ kind: 'host', path: repo }),
+    rpc: async (name, data) => answer(name, data),
+    fetch: async () => assert.fail('no network'),
+  }
   const boot = () =>
-    labBoot(
-      {
-        ...{ cwd: repo, now: () => 0, sleep: async () => {}, platform: 'linux' },
-        runner: async () => assert.fail('a plain folder never runs git'),
-      },
-      {
-        ...{ repo, home, engine, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 },
-        ...{ knownProjectId: PROJECT, learnBuildHosts: false, onProgress: () => {} },
-        labSource: async () => ({ kind: 'host', path: repo }),
-        rpc: async (name, data) => answer(name, data),
-        enableLocalLab: async () => assert.fail('already enabled'),
-        fetch: async () => assert.fail('no network'),
-      },
-    )
+    labBoot(host, {
+      ...{ ...input, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 },
+      ...{ knownProjectId: PROJECT, learnBuildHosts: false },
+      enableLocalLab: async () => assert.fail('already enabled'),
+    })
+  const back = () => labRestore(host, input)
   writeFileSync(
     join(repo, '.kovo', 'lab.json'),
     JSON.stringify({ secureAddress: form === 'secure' }),
   )
   const origins = () => added.map(a => a.origin)
-  return { app, api, services, lab, added, origins, assets, cli, boot, writeRecord, repo }
+  return {
+    app,
+    api,
+    services,
+    lab,
+    added,
+    origins,
+    assets,
+    cli,
+    boot,
+    restore: back,
+    writeRecord,
+    repo,
+  }
 }
 
 const codes = result => result.warnings.map(w => w.code)
@@ -225,7 +241,7 @@ test('an address the user marked third-party stays so, at a boot and at lab addr
   assert.equal(lab.assets.find(a => a.origin === lab.api).thirdParty, true)
 })
 
-test('a second address that does not answer yet fails no boot, and the answer names the command', async t => {
+test('a second address that does not answer yet fails no start, and each start until it does names the command', async t => {
   const lab = await appLab(t)
   lab.lab.silent.add('api')
   const result = await lab.boot()
@@ -233,6 +249,23 @@ test('a second address that does not answer yet fails no boot, and the answer na
   assert.deepEqual(lab.origins(), [])
   const { message } = result.warnings.find(w => w.code === 'lab_address_not_added')
   assert.ok(message.includes(`kovo lab address ${lab.api} `), message)
+
+  const again = await lab.restore()
+  assert.equal(again.kind, 'ready', JSON.stringify(again))
+  assert.deepEqual(
+    again.warnings.filter(w => w.code === 'lab_address_not_added').map(w => w.message),
+    [message],
+    'the next start finds it again',
+  )
+  lab.lab.silent.clear()
+  assert.ok(codes(await lab.restore()).includes('lab_address_added'))
+  assert.deepEqual(lab.origins(), [lab.api])
+  // The project has it: one that is slower to start than the app is no news.
+  lab.lab.silent.add('api')
+  for (const start of [lab.restore, lab.boot]) {
+    const found = codes(await start())
+    assert.ok(!found.some(code => code.startsWith('lab_address_')), found.join())
+  }
 })
 
 test('an address an older Kovo stored under its plain name stays as the user has it, and no boot adds it twice', async t => {
@@ -280,22 +313,24 @@ test('with `secureAddress` boot and lab address add a second address under its s
   assert.match(off.message, /does not have that name yet/)
 })
 
-test('a boot whose log has the secure name of another service beside an error says which name to write', async t => {
+test('a start whose log has the secure name of another service beside an error says which name to write', async t => {
   const lab = await appLab(t, 'secure')
   const host = new URL(lab.api).hostname
-  const said = async (line, service = 'web') => {
+  const said = async (line, service = 'web', start = lab.boot) => {
     lab.lab.logs = { [service]: `${service}-1  | ${line}\n` }
-    const { kind, warnings } = await lab.boot()
+    const { kind, warnings } = await start()
     assert.equal(kind, 'ready')
     return warnings.filter(w => w.code === 'secure_name_between_containers').map(w => w.message)
   }
   const failed = `curl: (7) Failed to connect to ${host} port 3001 after 0 ms: Could not connect to server`
   // The wrong address may be a setting in the file whose values Kovo hides.
   writeFileSync(join(lab.repo, '.kovo', '.env'), `API_URL=${lab.api}\n`)
-  assert.deepEqual(await said(failed), [
-    `Between containers, write \`${API}\` instead of \`${host}\` (beside an error in the log of web): \`curl\` and PHP take ` +
-      'every name that ends in `.localhost` for their own container.',
-  ])
+  for (const start of [lab.boot, lab.restore])
+    assert.deepEqual(await said(failed, 'web', start), [
+      `Between containers, write \`${API}\` instead of \`${host}\` (beside an error in the log of web): \`curl\` and PHP take ` +
+        'every name that ends in `.localhost` for their own container.',
+    ])
+  assert.deepEqual(await said('GET / 200', 'web', lab.restore), [])
   assert.deepEqual(await said(failed, 'api'), [], 'its own name leads to its own container')
   assert.deepEqual(await said(`GET ${lab.api}/orders 200, 0 errors`), [])
   assert.deepEqual(await said(failed.replace(host, 'api')), [])

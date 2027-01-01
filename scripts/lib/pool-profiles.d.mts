@@ -31,7 +31,6 @@ export declare const NODE_GATE_RUNNING_REASON: 'node_gate_running'
 /** The live-lease counts of one node the role rule reads (pool-headroom `leaseInflight`). */
 export interface MergeCheckFold {
   readonly mergeGates?: number
-  readonly trainChecks?: number
 }
 export interface NodeRoleRefusal {
   readonly node: string

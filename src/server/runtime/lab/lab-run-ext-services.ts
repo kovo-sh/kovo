@@ -56,7 +56,7 @@ export interface LabExtPlaneCapturePort {
   >
   /** The mock IdP's issuance ledger: host-signed snapshots in host `seq` order, read back fail closed. */
   readonly oidc: IdpIssuanceLedgerPlane
-  /** The run's eBPF exec observer drain fence (`LabRunSensors.fence`): records land on `sensors`. */
+  /** The run's eBPF exec observer (`LabRunSensors.status` / `.fence`): records land on `sensors`. */
   readonly execObserver: LabExecObserverPort
 }
 
@@ -74,13 +74,15 @@ export type LabExtCloneCaptures =
   | { readonly kind: 'unbound'; readonly reason: 'vm_clone_not_bound' }
 
 /** The host's eBPF sensor watches host cgroups; nothing a clone executes is in one. */
+const CLONE_EXEC_UNOBSERVED = {
+  kind: 'unavailable',
+  reason: 'cgroup_unmapped',
+  detail: 'a VM clone runs outside every host cgroup',
+} as const
+
 const CLONE_EXEC_OBSERVER: LabExecObserverPort = {
-  fence: () =>
-    Promise.resolve({
-      kind: 'unavailable',
-      reason: 'cgroup_unmapped',
-      detail: 'a VM clone runs outside every host cgroup',
-    }),
+  status: () => CLONE_EXEC_UNOBSERVED,
+  fence: () => Promise.resolve(CLONE_EXEC_UNOBSERVED),
 }
 
 /** The one thing a clone's relays need of the ext host. */
@@ -160,6 +162,8 @@ export class LabRunExtServices {
       () => null, // the attach failure itself is rethrown below, after the binding is released
     )
     const execObserver: LabExecObserverPort = {
+      // Nothing is attached until the attach settles; a failed one releases the whole binding below.
+      status: () => live?.status() ?? { kind: 'detached' },
       fence: async signal => {
         const opened = await attached
         return opened === null

@@ -12,12 +12,14 @@ import { answersByBaseline } from '../../core/coverage/run-surface-ledger.ts'
 import {
   isServedAnswer,
   type ObservedMountFact,
+  carrierNamesOf,
+  type AnonymousCarrierFootprint,
   type SurfaceAnswer,
   type SurfaceOperationRecord,
   type SurfaceProof,
   type ProbedInput,
 } from '../../core/coverage/surface-ledger-types.ts'
-import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { authSinkPathKind } from '../../core/http/next-flight.ts'
 import {
@@ -138,6 +140,11 @@ export interface OpenOperationRow {
   readonly wireObservedServedIdParams: readonly string[]
   /** Every persona this run saw answered there and each distinct status it drew (`{}`: no request reached it). */
   readonly answeringPersonas: Readonly<Record<string, readonly number[]>>
+  /**
+   * Each distinct set of carriers an answered signed-out request presented (`[]`: none was answered, or no record says what
+   * it presented). Only a `bare` one shows what the app answers somebody who holds nothing.
+   */
+  readonly anonymousCarriers: readonly AnonymousCarrierFootprint[]
   /**
    * Read off the same answers, universes kept apart: `answeringPersonas` alone does not tell them apart, so two personas
    * served there never count as one state's coverage.
@@ -598,6 +605,16 @@ function proberOwnerPairsOf(
   return distinctPairs(pairs)
 }
 
+/** {@link OpenOperationRow.anonymousCarriers}, first-seen order. */
+const anonymousCarriersIn = (answers: readonly SurfaceAnswer[]): AnonymousCarrierFootprint[] => [
+  ...new Map(
+    answers
+      .filter(a => canonicalPersonaId(a.persona) === ANONYMOUS_PERSONA)
+      .flatMap(a => a.anonymousCarriers ?? [])
+      .map(f => [JSON.stringify(carrierNamesOf(f)), f] as const),
+  ).values(),
+]
+
 /** `null` once every asked family is settled. */
 function openRowOf(
   origin: CanonicalOrigin,
@@ -623,6 +640,7 @@ function openRowOf(
     origin,
     wireObservedServedIdParams: servedIdParamsOfVariant(variant),
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
+    anonymousCarriers: anonymousCarriersIn(answers),
     personaCoverage: personaCoverageOf(answers, template),
     ...(graphqlRefusedPersonas.length > 0 ? { graphqlRefusedPersonas } : {}),
     actedBasis: rowBasisOf(answers, { method, template }, observedMounts),

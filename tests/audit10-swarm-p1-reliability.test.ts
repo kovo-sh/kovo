@@ -32,6 +32,7 @@ import type {
   RuntimeTranscriptTurn,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { SPAWN_WORKER_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SharedReceiptCapsules } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import {
@@ -240,12 +241,32 @@ describe('A10-07: an attempt cancels only siblings whose lead it settled', () =>
     assert.deepEqual(stopping(), [undefined, undefined], 'another operation, another oracle')
 
     f.board.markConfirmed(confirmation('w1', 'r3', 'GET /api/items/:id'))
-    assert.deepEqual(stopping(), [2, 2], 'w2 and w3 follow the settled lead')
-    while (f.pool.busy > 2) await nextReports(f.pool, f.run.signal)
+    assert.deepEqual(
+      stopping(),
+      [2, undefined],
+      'the host stops w2 and w3; the Root asked for nothing',
+    )
+    const reports: { workerId: string; status: string; summary: string }[] = []
+    while (reports.length < 2) reports.push(...(await nextReports(f.pool, f.run.signal)))
+    assert.deepEqual(reports.map(r => [r.workerId, r.status]).sort(), [
+      ['w2', 'sibling_confirmed'],
+      ['w3', 'sibling_confirmed'],
+    ])
+    for (const { summary } of reports)
+      assert.match(
+        summary,
+        /^sibling_confirmed \(reason: attempt_group g1 confirmed by w1: bola on /,
+      )
+    assert.equal(f.c('worker.stop.sibling_confirmed'), 2)
+    assert.equal(f.c('worker.stop.stopped_by_root'), undefined)
     assert.deepEqual(
       f.pool.activeFacts().map(w => w.workerId),
       ['w1', 'w4'],
       'the confirming attempt and the sibling with no anchored lead keep going',
+    )
+    assert.match(
+      SPAWN_WORKER_PI_TOOL.description,
+      /stops each sibling whose own lead that proof settles/,
     )
     await f.close()
   })

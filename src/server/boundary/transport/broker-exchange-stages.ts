@@ -283,8 +283,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     if (req.probeClass === PERSONA_LIVENESS_PROBE_CLASS || personas === undefined) return
     const runKey = this.resolveScopeRunKey(req, grant)
     if (runKey === 'default') return
-    const x = { origin: s.initialOrigin, personas, from: req }
     const event = this.runEventOf(runKey, grant)
+    const x = { origin: s.initialOrigin, personas, from: req, event }
     const inputOf = (signal: AbortSignal): IdentityBaselineInput => ({
       ...x,
       ask: async read => {
@@ -308,7 +308,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         const ride = { jar, personaHandle, personaHeaders, persona, login: SHARED_LOGIN }
         await this.settleRenewals({ ...ride, origin: x.origin, signal }, page, grant, true)
       },
-      event,
     })
     await this.identityBaselines.ensure(runKey, x, inputOf, s.signal ?? s.deadline)
   }
