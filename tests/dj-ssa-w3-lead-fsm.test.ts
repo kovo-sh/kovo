@@ -21,6 +21,8 @@ import { BoardLeadLifecycle } from '../src/server/engine/coding-swarm/board-lead
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { recordBoardConfirmation } from '../src/server/engine/coding-swarm/host-confirmation-boarding.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
+import { OriginLivenessMonitor } from '../src/server/engine/coding-swarm/origin-liveness.ts'
+import type { ReportedDrop } from '../src/server/engine/coding-swarm/dropped-cases.ts'
 import {
   transitionLead,
   type BoardLeadState,
@@ -68,14 +70,15 @@ const REASONS = {
 
 /**
  * One proof of a foreign report over the real kernel: confirmed (`raw_path`, the vulnerable app), enforced by the target
- * (`decoded_path`, its clean twin), or left to the policy review (`none`: every member reads every report).
+ * (`decoded_path`, its clean twin), or left to the policy review (`none`: every member reads every report). It runs on lab
+ * copies unless `universe` says `live`.
  */
-const prove = async (guard: keyof typeof REASONS) => {
+const prove = async (guard: keyof typeof REASONS, universe: 'forks' | 'live' = 'forks') => {
   const raw = crossScript(guard !== 'none')
   const script = guard === 'raw_path' ? raw : raw.replaceAll('%72eports', 'reports')
   const { out, why } = await proveOnForks({
     ...{ oracle: ORACLE, tenants: TWO_WORKSPACES },
-    ...{ script, guard },
+    ...{ script, guard, universe },
   })
   assert.equal(out.confirmed, guard === 'raw_path', why)
   assert.equal(out.reasonCode, REASONS[guard], why)
@@ -177,6 +180,7 @@ describe('transitionLead', () => {
     released: { kind: 'released', workerId: 'w1', revision: 8 },
     proof_confirmed: { kind: 'proof_confirmed', receiptId: 'rcpt-1', oracle: 'idor' },
     proof_policy_sealed: { kind: 'proof_policy_sealed', roundId: 'w1:p1', oracle: 'idor' },
+    review_dropped: { kind: 'review_dropped', roundId: 'w1:p0', revision: 8 },
     acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire' },
     reproduced: { kind: 'reproduced', workerId: 'w1', roundId: 'w1:r1' },
     routed: { kind: 'routed', routedSeq: 3 },
@@ -211,7 +215,7 @@ describe('transitionLead', () => {
     },
     acquitted: { proof_confirmed: confirmed },
     reproduced_unadmitted: { proof_confirmed: confirmed },
-    settled_policy_sealed: { proof_confirmed: confirmed },
+    settled_policy_sealed: { proof_confirmed: confirmed, review_dropped: reopened },
     routed: {},
     settled_confirmed: {},
   }
@@ -225,6 +229,11 @@ describe('transitionLead', () => {
         else assert.deepEqual(next, move, event.kind)
       }
     })
+
+  it('a dropped review reopens only the lead its own proof settled', () => {
+    const other = { ...EVENTS.review_dropped, roundId: 'w1:p9' }
+    assert.equal(transitionLead(STATES.settled_policy_sealed, other), STATES.settled_policy_sealed)
+  })
 
   it('nobody but its holder gives up, rules out or takes over a claim', () => {
     const { claimed, released, acquitted, reproduced, worker_stopped } = EVENTS
@@ -278,6 +287,65 @@ describe('(a) a proof sealed for the policy review', () => {
   })
 })
 
+describe('(a2) a case the policy review dropped', () => {
+  const FORK = { kind: 'fork', forkId: 'fork-b' } as const
+  /** The review's word on the proof `out`, whose probe is the last request of its round. */
+  const drop = (
+    h: ReturnType<typeof harness>,
+    out: ProofScriptOutcome,
+    ranOn: ReportedDrop['ranOn'],
+  ) =>
+    h.board.leads.observeDroppedCase({
+      ...{ probeExchangeId: out.timeline!.at(-1)!.exchangeId, ranOn },
+      changedBy: ['PATCH /api/members/9 -> 200'],
+      announce: line => h.board.postNote('host', line),
+    })
+
+  for (const order of ['after the seal', 'before the seal'] as const)
+    it(`reopens its lead once, and says which requests changed the copy (${order})`, async t => {
+      const h = harness(t)
+      const [first, second] = [await prove('none'), await prove('none')]
+      h.ok('w1', ...onReport('a foreign report opens'))
+      h.ok('w2', 'claim', '1')
+      if (order === 'before the seal') drop(h, first, FORK)
+      const seen = h.board.head
+      h.board.leads.observeProof('w2', ['p1'], first)
+      if (order === 'after the seal') drop(h, first, FORK)
+      assert.deepEqual(h.states(), ['open'])
+      const { opened } = h.board.leads.openSnapshot({ delivered: seen, read: h.board.head })
+      assert.deepEqual(
+        opened.map(r => r.lead.seq),
+        [1],
+      )
+      const notes = h.board.readDeltaSince(seen).events.flatMap(e => ('text' in e ? [e.text] : []))
+      assert.deepEqual(notes, [
+        'lead #1 is open again: the policy review dropped proof w2:p1, because other writes had changed the copy it ' +
+          'ran on: PATCH /api/members/9 -> 200',
+      ])
+      // Every later pass of the review reports the same case again.
+      h.ok('w3', 'claim', '1')
+      drop(h, first, FORK)
+      h.board.leads.observeProof('w3', ['p1'], second)
+      drop(h, first, FORK)
+      assert.deepEqual(h.states(), ['settled_policy_sealed'], 'the new proof is another case')
+      assert.equal(h.counters.get('board.lead_reopened_review_dropped'), 1)
+      assert.equal(h.board.confirmedCount, 0)
+    })
+
+  for (const ranOn of [{ kind: 'canonical' }, { kind: 'unattested' }] as const)
+    it(`stays settled when its probe ran on no copy (${ranOn.kind})`, async t => {
+      const h = harness(t)
+      const out = await prove('none')
+      h.ok('w1', ...onReport('a foreign report opens'))
+      h.ok('w2', 'claim', '1')
+      h.board.leads.observeProof('w2', ['p1'], out)
+      const { head } = h.board
+      drop(h, out, ranOn)
+      assert.deepEqual(h.states(), ['settled_policy_sealed'])
+      assert.equal(h.board.head, head)
+    })
+})
+
 describe('(b) a proof whose control the target enforced', () => {
   it('rules its lead out by its own round; one of another worker, class or time does not', async t => {
     const h = harness(t)
@@ -318,6 +386,33 @@ describe('(b) a proof whose control the target enforced', () => {
     h.ok('w2', 'attach', '1', '--route', REPORT)
     h.ok('w2', ...acquit('2', 'p1'))
     assert.deepEqual(h.states(), ['routed', 'acquitted'])
+  })
+})
+
+describe('(b2) a proof round the host calls an outage', () => {
+  it('rules nothing out, and may still be proved again', async t => {
+    const h = harness(t)
+    const monitor = new OriginLivenessMonitor({
+      ...{ target: TARGET, onLost: () => {}, counter: () => {} },
+      awaitRecovery: () => new Promise(() => {}),
+    })
+    t.after(() => monitor.dispose())
+    // Only a round that used the live target can be explained by its outage.
+    const judged = await prove('decoded_path', 'live')
+    monitor.observe({
+      ...{ kind: 'broker.origin_breaker_open', runId: 'r', origin: TARGET, timestamp: 0 },
+      ...{ statusClass: 'origin_down', consecutiveOpens: 2, reason: 'resets' },
+      from: 'live_target',
+    })
+    const out = monitor.classifyProve(judged)
+    assert.equal(out.reasonCode, 'infra_unavailable')
+    h.ok('w1', ...onReport('a foreign report opens'))
+    h.ok('w2', 'claim', '1')
+    h.board.leads.observeProof('w2', ['p1'], out)
+    h.refused('w2', /recorded no exchange of your explore round p1/, ...acquit('1', 'p1'))
+    assert.deepEqual(h.states(), ['claimed'])
+    h.board.leads.observeProof('w2', ['p2'], judged)
+    h.ok('w2', ...acquit('1', 'p2'))
   })
 })
 

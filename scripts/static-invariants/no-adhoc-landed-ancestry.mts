@@ -228,6 +228,14 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('reviewed range: its head must descend from its base before a revert in it is ignored'),
   ],
   [
+    'scripts/lib/post-job-remote-session.mts#attachWorktree',
+    not('re-attach safety: a detached HEAD is left only when the job branch already holds it'),
+  ],
+  [
+    'scripts/lib/post-job-remote-session.mts#fastForwardPulled',
+    not('pull-back of a sha the job branch already holds is a no-op'),
+  ],
+  [
     'scripts/lib/pre-enqueue-merged-commit.mts#mergedCommit',
     not('merge preview: a tip already containing main is its own merged commit'),
   ],

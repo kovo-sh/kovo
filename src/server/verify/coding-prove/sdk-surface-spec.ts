@@ -169,11 +169,12 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       'Two expressions rendered from `template` with host-drawn operands, plus a host-minted inert `control` literal; ' +
       'send `control`, `exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send. ' +
       'The code writes its value into a NEW file under the fsSentinel `dir`: the three products of the 64-bit-safe ' +
-      'slots joined, e.g. `; echo $(( {a1} * {b1} ))$(( {a2} * {b2} ))$(( {a3} * {b3} )) > <dir>/k`, or the 96-bit ' +
+      'slots joined, e.g. `echo $(( {a1} * {b1} ))$(( {a2} * {b2} ))$(( {a3} * {b3} )) > <dir>/k`, or the 96-bit ' +
       '`{a}*{b}` where the math is arbitrary-precision (python3, bc, node BigInt; never `$((...))`). Mountless ' +
       '(no fsSentinel, lab exec observer): the `{a1}`..`{b3}` slots only, their joined products run ' +
       'as a command path (keep the slash: a slash-less name is a PATH lookup that never execs), e.g. ' +
-      '`; ./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))`.',
+      '`./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))`. (A field that is the whole command takes no leading ' +
+      'separator; prepend one, e.g. `; `, only when the field is appended to an existing command.)',
   },
   corsCanaryOrigin: {
     opts: NO_OPTS,
@@ -365,6 +366,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "returns a JSON token, name its leaf: `kovo.jar({ bearer: '/access_token' })` sends it as `Authorization: Bearer` on",
     'every later same-origin fetch of that jar. To act as a token another request minted (an API token user `a` created,',
     "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
+    "An `oob_custody` URL sent on it also needs the identical mint request sent once as `kovo.user('anonymous')` (only a 401 counts).",
   ),
   sync: member(
     'KovoSync',

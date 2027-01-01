@@ -26,6 +26,7 @@ import type { WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { isWholeOkStatus } from '../../protocol/wire-outcome.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import { assertNever } from '../../run-status.ts'
 import { wireAtomsFingerprint } from './prove-auth-jar-atom-algebra.ts'
 import {
   NO_MINTED_BEARER,
@@ -35,7 +36,7 @@ import {
 import { EXCHANGE_ID_HEADER } from './prove-exchange-views.ts'
 import { forkFreshStateOf } from './prove-fork-universe.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
-import { attributeHostPersonaHop } from './prove-host-persona-attribution.ts'
+import { attributeHostPersonaHop, factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import {
   reoccupiedIncarnationOf,
   slotAfterRelease,
@@ -44,6 +45,8 @@ import {
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { ANONYMOUS_PERSONA, jarAccountPersonaOf } from './persona-aliases.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { attestedBare } from './prove-prior-run-custody.ts'
+import { universeStampOf } from './prove-prior-run-grants.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { headerOf } from './prove-wire-diff.ts'
 
@@ -104,6 +107,54 @@ const sameRead = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =
   a.pathAndQuery === b.pathAndQuery &&
   (a.rawRequestBody ?? '') === (b.rawRequestBody ?? '') &&
   scriptHeadersText(a.rawRequestHeaders) === scriptHeadersText(b.rawRequestHeaders)
+
+/**
+ * Whether `log` shows the target needs its caller's credentials to answer the mint `mintExchangeId`: the same request,
+ * sent to the same copy of the target with no credential at all, was answered `401`, and never anything else. No other
+ * status counts, as for a jar's own account (module doc): a `403` may be about a missing anti-forgery cookie.
+ */
+export const mintRefusedAnonymouslyIn =
+  (log: HostFactLog) =>
+  (mintExchangeId: string): boolean => {
+    const mint = log.getExchange(mintExchangeId)
+    const copy = mint && copyOf(log, mint)
+    if (mint === undefined || copy === null) return false
+    const bare = log
+      .orderedExchanges()
+      .filter(
+        f =>
+          f.actor === null &&
+          factHostPersonaOf(f) === null &&
+          attestedBare(f.wireAuthCustody) &&
+          sameRequest(f, mint) &&
+          copyOf(log, f) === copy,
+      )
+    return bare.length > 0 && bare.every(f => f.status === 401)
+  }
+
+/** The one copy of the target `f` reached, or `null` when the host cannot tell. */
+function copyOf(log: HostFactLog, f: HostExchangeFact): string | null {
+  const { stateUniverse } = universeStampOf(log, f)
+  switch (stateUniverse.kind) {
+    case 'canonical':
+      return 'canonical'
+    case 'fork':
+      return `fork:${stateUniverse.forkId}`
+    case 'unattested':
+      return null
+    default:
+      return assertNever(stateUniverse, 'SightingUniverse')
+  }
+}
+
+const sameRequest = (a: HostExchangeFact, b: HostExchangeFact): boolean =>
+  a.method === b.method &&
+  a.origin === b.origin &&
+  a.pathAndQuery === b.pathAndQuery &&
+  (a.rawRequestBody ?? '') === (b.rawRequestBody ?? '') &&
+  a.requestHeaders !== null &&
+  b.requestHeaders !== null &&
+  scriptHeadersText(a.requestHeaders) === scriptHeadersText(b.requestHeaders)
 
 /** One jar's account custody (module doc); {@link JarAccountCustody.close} releases it with its jar at round end. */
 export class JarAccountCustody {

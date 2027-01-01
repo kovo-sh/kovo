@@ -10,6 +10,10 @@
  *   - The compared fork is given back, never handed to a round: it has been read.
  *   - It is made once per run, by the prewarm or by the first checkout, and everybody else waits for it. A fork that cannot
  *     be had is no comparison: its refusal is the caller's own, and the next caller tries again.
+ *   - Nor is a fork that answered no read while the live target did: that is `not_started`, and the next caller compares
+ *     another one.
+ *   - A fork that dials the live target is no clone that kept silent: it breaks the checkout's own `soundness` contract
+ *     ({@link refuseLiveDial}) before any read, and whoever waits for the comparison gets that breach.
  *   - The copies of an installed lab are each compared where they are made (`lab-fork-adapter-installed.ts`).
  */
 import { assertNever } from '../../shared/run-status.ts'
@@ -31,10 +35,16 @@ import type { VolatileSibling } from '../core/ports/target-forkability.ts'
 import type { LiveRunGraph } from '../engine/live-bootstrap.ts'
 import { KillSwitchTrippedError } from '../kill-switch.ts'
 import type { NamedSecret } from '../redact.ts'
-import { compareForkToLive, describeDifferences } from '../runtime/lab/lab-fork-parity.ts'
-import type { ForkParity, ParityAsk, ParityPage } from '../runtime/lab/lab-fork-parity.ts'
+import { compareForkToLive, describeDifferences, isAnswer } from '../runtime/lab/lab-fork-parity.ts'
+import type {
+  ForkParity,
+  ParityAsk,
+  ParityPage,
+  ParityUniverse,
+} from '../runtime/lab/lab-fork-parity.ts'
 import { forkRefusal } from '../runtime/lab/lab-s0-forkability.ts'
 import type { Run } from '../store.ts'
+import { refuseLiveDial } from '../verify/coding-prove/prove-fork-checkout.ts'
 import { forkHopDialOf } from '../verify/coding-prove/prove-fork-round-ledger.ts'
 import type { DbBoundForkPort, RunForkUniverse } from './run-fork-prewarm.ts'
 
@@ -184,6 +194,7 @@ export function withForkParity(universe: RunForkUniverse, run: ParityRun): RunFo
     const out = await port.fork(run.signal, 'explore', { kind: 'fresh_state' })
     if (out.kind !== 'forked') return out
     const { fork } = out
+    await refuseLiveDial(fork, run.origin)
     try {
       const reading = await port.forkability(run.signal)
       const attested =
@@ -191,13 +202,24 @@ export function withForkParity(universe: RunForkUniverse, run: ParityRun): RunFo
       const volatileSiblings: readonly VolatileSibling[] = attested?.volatileSiblings ?? []
       const dial = forkHopDialOf('probe', fork, run.origin, attested?.s0Epoch ?? null).fork
       const signal = AbortSignal.any([run.signal, fork.lifetime.signal])
-      const parity = await compareForkToLive(run.pages(), brokerAsk(run, dial, signal))
+      const ask = brokerAsk(run, dial, signal)
+      const answered = new Set<ParityUniverse>()
+      const parity = await compareForkToLive(run.pages(), async (at, path, persona) => {
+        const answer = await ask(at, path, persona)
+        if (isAnswer(answer)) answered.add(at)
+        return answer
+      })
       event('lab.fork.state_parity', `First fork against the live target: ${parity.kind}.`, {
         forkId: fork.forkId,
         ...parity,
         volatileSiblings,
       })
-      return { kind: 'compared', parity }
+      return answered.has('live') && !answered.has('clone')
+        ? forkRefusal(
+            'not_started',
+            'the live target answered its parity reads, and the clone none of them',
+          )
+        : { kind: 'compared', parity }
     } finally {
       // What it could not remove stays with the lab, whose teardown of the run tries again.
       await fork.dispose().catch((error: unknown) => {

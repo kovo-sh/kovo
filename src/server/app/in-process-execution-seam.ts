@@ -50,13 +50,14 @@ import { leaseLocalLabCanaryListener } from './local-lab-canary-listener.ts'
 import type { RuntimeWireTemplate } from '../core/ports/kovo-scan-runtime.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
 import type { V9Option7ExecutionSeam } from '../engine/index.ts'
-import { buildV9LiveSeam } from '../engine/live-adapters.ts'
+import { buildV9LiveSeam, type LiveSeamLlmBinding } from '../engine/live-adapters.ts'
 import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from '../engine/proxy-grid.ts'
 import { wireTemplateIdentity } from '../protocol/operation-key.ts'
 import { sealRunEgress } from '../orchestration/run-egress-seal.ts'
 import { openRunSession, type RunSession } from '../orchestration/run-session.ts'
 import {
   createLlmTurnSource,
+  createNullTurnSource,
   sessionSeamRunFields,
 } from '../orchestration/run-session-turn-sources.ts'
 import { releaseScopedBrowserForRun } from '../orchestration/browser-lifecycle.ts'
@@ -583,9 +584,13 @@ export async function releaseRunHostState(
   return { released, errors }
 }
 
-/** Build one engine cell's real execution seam over a freshly approved in-process run. */
+/**
+ * Build one engine cell's real execution seam over a freshly approved in-process run. `llm` is the seam's own port:
+ * `disabled_no_llm` binds none and asks for no model profile (the caller serves every turn itself).
+ */
 export async function createInProcessExecutionSeam(
   opts: InProcessExecutionSeamOptions,
+  llm: LiveSeamLlmBinding = { kind: 'live' },
 ): Promise<InProcessExecutionSeam> {
   const profiles = cellProfilePool(opts.storage, opts.profileFilter)
   const rate = cellMaxRpsPerOrigin(opts.maxRpsPerOrigin)
@@ -653,7 +658,7 @@ export async function createInProcessExecutionSeam(
       new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)).size,
     mountedRepos: () => listMountedRepos(projectReposDir(storage.directory, run.projectId)).length,
   }
-  const source = createLlmTurnSource(concurrency)
+  const source = llm.kind === 'live' ? createLlmTurnSource(concurrency) : createNullTurnSource()
   let session: RunSession | null = null
   try {
     session = openRunSession(graph, source.prepare(graph, run), source)
@@ -674,7 +679,7 @@ export async function createInProcessExecutionSeam(
       principals: { value: declared },
     }) as RunSession
     const live: V9Option7ExecutionSeam = {
-      ...buildV9LiveSeam(bound),
+      ...buildV9LiveSeam(bound, llm),
       ...sessionSeamRunFields(bound, concurrency),
     }
     const seam: V9Option7ExecutionSeam = {

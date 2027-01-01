@@ -19,6 +19,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import type { OobBoundaryEvidence } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
@@ -312,6 +313,7 @@ function storedRound(s: StoredShape): OobCausalHostRound {
     boundary: s.boundary,
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
     binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
     hostOrder: id => {
       const i = facts.findIndex(f => f.exchangeId === id)
       return i < 0
@@ -434,6 +436,7 @@ function directRound(
     boundary,
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
     binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
     hostOrder: id => {
       const i = facts.findIndex(f => f.exchangeId === id)
       return i < 0
