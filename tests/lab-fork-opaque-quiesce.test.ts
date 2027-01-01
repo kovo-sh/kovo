@@ -55,11 +55,9 @@ import { volumeReaderArgv } from '../src/server/runtime/lab/lab-volume-tar-strea
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { reapForkClones } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
-import {
-  ContainerSupervisor,
-  readLabRunRecord,
-} from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 

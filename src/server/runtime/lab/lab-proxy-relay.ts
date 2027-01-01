@@ -15,6 +15,8 @@ import {
 import type { DbPlantExecutor } from './db-plant.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { resolveMysqlFamilyBin } from './db-engine/mysql-mariadb.ts'
+import { err, isOk, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type { LoopbackBind } from '../../core/ports/universe-dial.ts'
 import { readyOrExit } from './lab-fork-ready.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
@@ -380,22 +382,56 @@ export function validateLabRunId(runId: string): string {
 
 /**
  * Remove a lab scratch directory only if it is a real directory named with one of our known
- * prefixes. Refuses symlinks and unexpected names so a corrupted/stale record can never delete an
- * arbitrary path.
+ * prefixes. `refused`: a symlink, a non-directory or an unexpected name, so a corrupted/stale record can never delete
+ * an arbitrary path. `failed`: the directory, or part of it, may still be there.
  */
 export function safeRemoveLabTempDir(
   dirPath: string | undefined,
   expectedPrefixes: readonly string[] = [LAB_PATHS.repoPrefix, LAB_PATHS.proxyPrefix],
-): boolean {
-  if (!dirPath || !isAbsolute(dirPath)) return false
+): Result<'removed' | 'absent', 'refused' | 'failed'> {
+  if (!dirPath) return ok('absent')
   const name = basename(dirPath)
-  if (!expectedPrefixes.some(prefix => name.startsWith(prefix))) return false
+  if (!isAbsolute(dirPath) || !expectedPrefixes.some(prefix => name.startsWith(prefix)))
+    return err('refused')
   try {
-    const st = lstatSync(dirPath)
-    if (st.isSymbolicLink() || !st.isDirectory()) return false
+    const st = lstatSync(dirPath, { throwIfNoEntry: false })
+    if (st === undefined) return ok('absent')
+    if (!st.isDirectory()) return err('refused')
     rmSync(dirPath, { recursive: true, force: true })
-    return true
-  } catch {
-    return false
+    return ok('removed')
+  } catch (error) {
+    console.warn(`[lab] scratch folder ${dirPath} not removed: ${String(error)}`)
+    return err('failed')
   }
+}
+
+/**
+ * {@link safeRemoveLabTempDir} over a run's scratch folders. `left` must stay named in the run's record; a refused path
+ * is no folder of ours, so no later pass could remove it either: it is reported and not kept.
+ */
+export function removeLabTempDirs(dirPaths: readonly (string | undefined)[]): {
+  removed: number
+  left: string[]
+} {
+  const left: string[] = []
+  let removed = 0
+  for (const dirPath of new Set(dirPaths)) {
+    if (!dirPath) continue
+    const removal = safeRemoveLabTempDir(dirPath)
+    if (isOk(removal)) {
+      if (removal.value === 'removed') removed += 1
+      continue
+    }
+    switch (removal.error) {
+      case 'failed':
+        left.push(dirPath)
+        break
+      case 'refused':
+        console.warn(`[lab] ${dirPath} is not a lab scratch folder; not removed`)
+        break
+      default:
+        assertNever(removal.error)
+    }
+  }
+  return { removed, left }
 }

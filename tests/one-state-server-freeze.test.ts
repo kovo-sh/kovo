@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
-import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
+import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { freezeServerS0, hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type {
   ClonedServerAdapter,
@@ -19,6 +19,7 @@ import type {
 } from '../src/server/runtime/lab/lab-fork-cloned-server-contracts.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const RUN = 'run-freeze'
 const SPEC: ClonedServerSpec = {
