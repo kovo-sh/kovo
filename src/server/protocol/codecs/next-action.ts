@@ -18,6 +18,7 @@ import { bodyJsonOf, PROTOCOL_DECODE_BUDGETS } from '../wire-payload.ts'
 import {
   assignArgs,
   flightReadDecode,
+  isOversizedMultipart,
   parseMultipartFields,
   setArg,
   slotsFromRecord,
@@ -82,7 +83,8 @@ export function decodeNextActionRequest(
     argSlots.push(...slotsFromRecord(bodyJson, 'body'))
     for (const [k, v] of Object.entries(bodyJson)) nestedArgSlots(v, k, argSlots)
   } else if (fields) {
-    for (const [k, v] of fields) {
+    // Past the parse bound the fields name the action only.
+    for (const [k, v] of isOversizedMultipart(req) ? [] : fields) {
       if (Object.hasOwn(args, k)) continue
       setArg(args, k, v)
       argSlots.push({ name: k, location: 'body', valueType: 'string' })

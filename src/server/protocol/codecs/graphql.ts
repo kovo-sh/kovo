@@ -39,6 +39,7 @@ import {
   jsonReadingsOf,
   jsonValueOf,
   lastQueryCopies,
+  parseBoundedWireJson,
   PROTOCOL_DECODE_BUDGETS,
   queryIsAmbiguous,
   type QueryPlane,
@@ -47,6 +48,7 @@ import {
 import {
   decodeFormFields,
   isSubstantive,
+  isOversizedMultipart,
   multipartJsonField,
   parseMultipartFields,
   slotsFromRecord,
@@ -367,7 +369,28 @@ const TRUNCATED_PAIR = {
   aliasFreeQuery: null,
 } as const
 
+/** The GraphQL reading of a request; a multipart upload past the parse bound has none (`carriesOversizedGraphql`). */
 export function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | null {
+  return isOversizedMultipart(req) ? null : parseGraphqlCarriers(req)
+}
+
+/**
+ * c60-2046d38526: a multipart upload past the parse bound that runs a GraphQL operation, or whose `operations` JSON is
+ * itself past it. Its operation is opaque, never the bare REST key every upload of the endpoint would share.
+ */
+export function carriesOversizedGraphql(req: ProtocolRequestView): boolean {
+  if (!isOversizedMultipart(req)) return false
+  const fields = parseMultipartFields(req)
+  const hasUnreadOperations =
+    fields !== null &&
+    fields.some(
+      ([name, text]) =>
+        name === UPLOAD_CARRIER_KEY && parseBoundedWireJson(text).kind === 'json_oversized',
+    )
+  return hasUnreadOperations || parseGraphqlCarriers(req) !== null
+}
+
+function parseGraphqlCarriers(req: ProtocolRequestView): ParsedGqlRequest | null {
   const ct = headerCI(req.headers, 'content-type').toLowerCase()
   const bodyJson = multipartJsonField(req, 'operations') ?? bodyJsonOf(req.body) // multipart upload
   const bodyText = bodyTextOf(req.body)

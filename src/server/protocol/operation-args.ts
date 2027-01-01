@@ -13,6 +13,7 @@ import {
   hasMediaType,
   headerCI,
   isRecord,
+  isOversizedMultipart,
   multipartJsonField,
   setArg,
 } from './codecs/rest.ts'
@@ -29,7 +30,6 @@ import {
   bodyTextOf,
   jsonValueOf,
   lastQueryCopies,
-  MAX_JSON_PARSE_CHARS,
   PROTOCOL_DECODE_BUDGETS,
   queryIsAmbiguous,
   queryPlaneOf,
@@ -118,12 +118,12 @@ function rawGqlEnvs(v: ProtocolRequestView): unknown[] | null {
 }
 /**
  * A REST `multipart/form-data` body decodes to the args `decodeRestRequest` reads only when its envelope is framed by the
- * header-declared boundary, within the parse bound, and carries >= 1 part, every one named, none repeated in the body or
- * shadowing a query arg (two readings, like a repeated form key). Anything else fails closed.
+ * header-declared boundary (the caller refuses one past the parse bound), and carries >= 1 part, every one named, none
+ * repeated in the body or shadowing a query arg (two readings, like a repeated form key). Anything else fails closed.
  */
 function multipartArgsDecodable(v: ProtocolRequestView): boolean {
   const body = bodyTextOf(v.body)
-  if (body === undefined || body.length > MAX_JSON_PARSE_CHARS) return false
+  if (body === undefined) return false
   const env = decodeMultipartEnvelope(headerCI(v.headers, 'content-type'), body)
   if (env?.boundarySource !== 'header' || env.parts.length === 0) return false
   const named = env.parts.flatMap(p => (p.name === null ? [] : [[p.name, p.rawBody]]))
@@ -144,6 +144,7 @@ export function decodeRequestArgsMeta(
     queryIsAmbiguous(v.query) ||
     v.body.kind === 'json_duplicate_key' ||
     v.body.kind === 'json_oversized' ||
+    isOversizedMultipart(v) ||
     BAD_PERCENT_RE.test(typeof req.path === 'string' ? req.path : '') ||
     (hasB && headerCI(v.headers, 'content-encoding').length > 0)
   )

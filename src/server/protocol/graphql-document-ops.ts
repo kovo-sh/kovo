@@ -3,7 +3,8 @@ import { hasMediaType } from '../core/http/header-read.ts'
 import { parseWireJsonText } from '../core/json/wire-json.ts'
 import { parseGraphqlDocument } from './codecs/graphql.ts'
 import { decodeProtocolRequest, inspectGraphqlRequestSlots } from './operation-ir.ts'
-import { lowerHeaders } from './operation-args.ts'
+import { decodeFormFields, isOversizedMultipart, parseMultipartFields } from './codecs/rest.ts'
+import { lowerHeaders, toRequestView } from './operation-args.ts'
 import type { ProtocolRequestInput, RequestStateEffect } from './operation-types.ts'
 import { isRecord } from './wire-error.ts'
 import { jsonReadingsOf, wireBodyOf } from './wire-payload.ts'
@@ -120,7 +121,13 @@ function oversizedPostEffect(wire: ProtocolRequestInput, text: string): RequestS
     decodedPostEffect({ ...wire, body: '""' }) === 'unknown'
   )
     return 'unknown'
-  const whole = parseWireJsonText(text.trim())
+  // A multipart upload is typed by the fields that carry its GraphQL: the sole `operations` part, or the form itself.
+  const view = toRequestView(wire)
+  const fields = isOversizedMultipart(view) ? parseMultipartFields(view) : null
+  const operations = fields === null ? [] : fields.filter(([name]) => name === 'operations')
+  if (fields !== null && operations.length !== 1)
+    return wholeValueEffect(wire, decodeFormFields(fields, null).fields)
+  const whole = parseWireJsonText((operations[0]?.[1] ?? text).trim())
   switch (whole.kind) {
     case 'unique':
       return wholeValueEffect(wire, whole.value)

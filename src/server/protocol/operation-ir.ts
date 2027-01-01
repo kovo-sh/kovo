@@ -16,6 +16,7 @@ import {
   type CanonicalOperationKey,
 } from './operation-key-serializer.ts'
 import {
+  carriesOversizedGraphql,
   decodeGraphqlRequest,
   decodeGraphqlResponse,
   graphqlOverlapSets,
@@ -213,7 +214,7 @@ function matchTransport(view: ProtocolRequestView): CodecRequestMatch {
     const { typeCandidates } = match.framing
     return { ...match, framing: { kind: 'graphql_ws', graphqlWs, typeCandidates } }
   }
-  if (view.body.kind === 'json_oversized')
+  if (view.body.kind === 'json_oversized' || carriesOversizedGraphql(view))
     return {
       transport: 'rest',
       bodyRead: { kind: 'unread', reason: 'oversized' },
