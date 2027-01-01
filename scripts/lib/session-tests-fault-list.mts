@@ -23,7 +23,7 @@ import {
   reportFault,
   runFaultFiles,
 } from './session-tests-fault.mts'
-import { copyTree, PLANTED_PREFIX, runPlanted } from './session-tests-planted.mts'
+import { copyTree, NO_RUNNER_ENV, PLANTED_PREFIX, runPlanted } from './session-tests-planted.mts'
 import { ranWhere, snapshotWorktree, topOf } from './session-tests-run.mts'
 
 interface Planted {
@@ -108,7 +108,7 @@ export async function runFaultList(list: string, io: FaultIo): Promise<number> {
     return runFaultFiles([...planted.keys()], {
       ...{ root: at.root, tree, scratch, out: told },
       ...{ unheardMs: io.unheardMs, waitMs: io.waitMs },
-      env: { ...env, TMPDIR: tmp },
+      env: { ...env, TMPDIR: tmp, [NO_RUNNER_ENV]: '1' },
       behind: [...planted.values()].map(p => p.file),
     })
   })

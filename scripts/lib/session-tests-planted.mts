@@ -86,7 +86,12 @@ async function inCopy<T>(use: (copy: string) => Promise<T>): Promise<T> {
   return result
 }
 
-/** The runner stops a file after 55 s (run-fast-tests.sh FILE_STUCK_MS). We stop first, as a stopped file is a red one. */
+/** Set by a session for the files it runs itself (session-tests-fault-list.mts): no runner stops them. */
+export const NO_RUNNER_ENV = 'KOVO_FAULT_LIST_NO_RUNNER'
+/**
+ * A machine's runner stops a file after 55 s (run-fast-tests.sh FILE_STUCK_MS), the copy and the patch included. We stop
+ * first, as a stopped file is a red one. Where no runner watches, the test file has the whole time for itself.
+ */
 const FILE_LIMIT_MS = 50_000 // kovo-cap: physical:FAST_TEST_FILE_STUCK_LIMIT
 /** Its outer wall stop (FILE_WALL_MS) and its limit for the output of a file. */
 const FILE_WALL_MS = 600_000 // kovo-cap: physical:FAST_TEST_FILE_WALL_LIMIT
@@ -102,13 +107,14 @@ async function runIn(copy: string, file: string): Promise<Outcome> {
       ...['--test-force-exit', `--test-reporter-destination=${tap}`],
     ])
     process.chdir(copy) // the child starts where we are
+    const spentMs = process.env[NO_RUNNER_ENV] ? 0 : performance.now()
     const { err, stuck } = await spawnTestChild(process.execPath, args, {
       env: buildHermeticTestEnv(sandbox, {
         extraEnv: { KOVO_FAST_TEST_JOBS: process.env.KOVO_FAST_TEST_JOBS },
       }),
       timeoutMs: FILE_WALL_MS,
       maxOutputBytes: FILE_OUTPUT_BYTES,
-      stuckMs: Math.max(1, Math.floor((FILE_LIMIT_MS - performance.now()) / 1000)) * 1000,
+      stuckMs: Math.max(1, Math.floor((FILE_LIMIT_MS - spentMs) / 1000)) * 1000,
     })
     if (err?.killed)
       return { kind: 'open', text: `still running at the ${stuck?.text ?? 'wall cap'}` }
