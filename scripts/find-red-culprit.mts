@@ -116,8 +116,8 @@ const NODE_FAILURE_RE = /^test at (tests\/[\w./-]+\.test\.[cm]?[jt]sx?):\d+:\d+$
 /**
  * What Node's own reporter says failed in a step: the file of each entry at the end, and how many cases failed. It indents every
  * message, and it ends the step (`bash -e`), so what a test printed of another test run comes before its last count. A test
- * that failed only by its subtests counts and has no entry: then the step leaves a failure unexplained, like one whose entry
- * names no test file.
+ * that failed only by its subtests counts and has no entry, and a hook of a suite has an entry and does not count: so the
+ * counts alone cannot tell that an entry names no test file (`unplaced`: a case in a helper, say).
  */
 function nodeFailures(log: readonly string[]) {
   const lines = log.map(stripVTControlCharacters)
@@ -126,13 +126,16 @@ function nodeFailures(log: readonly string[]) {
   const from = end.indexOf(NODE_FAILURES)
   const entries = from < 0 ? [] : end.slice(from)
   // A failing case marked `todo` has an entry too, with another sign: it fails nothing.
-  const files = entries.flatMap((l, i) =>
-    entries[i + 1]?.startsWith('✖ ') ? (NODE_FAILURE_RE.exec(l)?.[1] ?? []) : [],
+  const places = entries.flatMap((l, i) =>
+    l.startsWith('test at ') && entries[i + 1]?.startsWith('✖ ')
+      ? [NODE_FAILURE_RE.exec(l)?.[1] ?? null]
+      : [],
   )
+  const files = places.flatMap(f => (f === null || f.split('/').includes('..') ? [] : [f]))
   const failed = end
     .slice(0, from < 0 ? undefined : from)
     .reduce((n, l) => n + Number(NODE_COUNT_RE.exec(l)?.[1] ?? 0), 0)
-  return { files: files.filter(f => !f.split('/').includes('..')), failed }
+  return { files, unplaced: places.length - files.length, failed }
 }
 
 /** The failing test files of a run (`byNode`: from steps without the gate's runner), and its jobs with a failure beside theirs. */
@@ -168,6 +171,7 @@ function failuresOf(runId: string) {
       notSearched.push({ job, why: `browser tests run on GitHub only: ${inBrowser.join(', ')}` })
     const failed = log.reduce((n, m) => n + Number(GATE_SUMMARY_RE.exec(m)?.[1] ?? 0), 0)
     const unnamed = nodeSteps.find(s => s.files.length < s.failed)
+    const unplaced = nodeSteps.reduce((n, s) => n + s.unplaced, 0)
     const namingSteps = new Set([
       ...lines.filter(l => gateFailFile(l.msg)).map(l => l.step),
       ...nodeSteps.filter(s => s.files.length > 0).map(s => s.step),
@@ -184,9 +188,11 @@ function failuresOf(runId: string) {
               ? `names only ${named.size} of its ${failed} failed files`
               : unnamed
                 ? `names the file of only ${unnamed.files.length} of its ${unnamed.failed} failed tests`
-                : namingSteps.size < Math.max(1, failedSteps.length)
-                  ? `${failingTests.length > 0 ? 'has a failed step that ' : ''}names no test file`
-                  : null
+                : unplaced > 0
+                  ? `names no test file for ${unplaced} of its failures`
+                  : namingSteps.size < Math.max(1, failedSteps.length)
+                    ? `${failingTests.length > 0 ? 'has a failed step that ' : ''}names no test file`
+                    : null
     if (why !== null) notSearched.push({ job, why })
   }
   return { files, byNode, notSearched }

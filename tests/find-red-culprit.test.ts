@@ -609,6 +609,19 @@ describe('the landing that broke main', { concurrency: 4 }, () => {
     )
   })
 
+  // Node counts no failed case for a hook of a suite, but gives it an entry: here it fills up the count of the case beside it.
+  it('a failure in a helper is listed, also when the counts add up through a failed hook', async t => {
+    const sb = rig(t)
+    const green = sb.land('agents/adds-d', dockerSuite('d', PLAIN))
+    const d = sb.land('agents/breaks-d', BROKEN('d'))
+    const r = await sb.find(byNode([`${D}:12:1`, 'tests/helpers/cases.ts:40:3'], 1), green)
+    assert.deepEqual(named(r.json), [[D, ['agents/breaks-d'], d]], r.why)
+    assert.deepEqual(r.json.notSearched, [
+      { job: 'plain-docker-suites', why: 'names no test file for 1 of its failures' },
+    ])
+    assert.equal(r.code, 75, r.why)
+  })
+
   it('a Docker suite that passes on the red commit names nobody', async t => {
     const sb = rig(t)
     const green = sb.land('agents/adds-d', dockerSuite('d', PLAIN))
