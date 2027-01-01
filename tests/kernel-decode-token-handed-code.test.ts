@@ -204,4 +204,22 @@ describe('a value an earlier answer holds only beside a broken escape (@kernel)'
     assert.equal(linkShown('Qw7ErTyUiOp', link('', 'Qw7ErTyUiOp')), true)
     assert.equal(linkShown('Qw7ErTyUiOp'), false)
   })
+
+  /** Every page shows the same footer link. The prober saw it first, a role read shows it again, then `sent` goes out. */
+  const footerShown = (footer: string, sent: Partial<OracleExchangeLike>) =>
+    judge('doc_Hx5QwLpJd', [
+      hop('org_b_owner', 'org-b', 'page', [6, 7], shows('/api/home', { footer })),
+      hop('org_c_member', 'org-c', 'read', [10, 11], shows('/api/roles/1', { id: 1, footer })),
+      hop('org_b_owner', 'org-b', 'use', [14, 15], { ...shows(footer, { ok: true }), ...sent }),
+    ])
+
+  for (const footer of ['/news/50%off/summer%20menu', '/news/50%off/ic%3A8Rw2Lm4kQz'])
+    it(`TP twin: opening \`${footer}\`, held before the role read, vetoes nothing`, () => {
+      assert.equal(footerShown(footer, {}), true)
+    })
+
+  it('harmless: the code of a link held before is refused once a write may have redeemed it', () => {
+    const write = { path: '/api/welcome', method: 'POST', requestBody: { code: 'ic:8Rw2Lm4kQz' } }
+    assert.equal(footerShown('/news/50%off/ic%3A8Rw2Lm4kQz', write), false)
+  })
 })

@@ -66,7 +66,7 @@ const everyDecode: RunDecodes = run => {
 
 /**
  * Maximal wire-capability runs (`[A-Za-z0-9_.:+/=@%-]`) plus decoded and baseline sub-runs (zero regexes). Strict: a run
- * with a broken escape has no decoded reading. The only reader for a match that lifts a veto or clears a round
+ * with a broken escape has no decoded reading. The reader for a match that lifts a veto or clears a round
  * (`unattestedTargetCapability`, `heldBefore`); a match that only ever refuses reads `capabilityTokensLenient`.
  */
 export const capabilityTokens = (s: string): string[] => tokensUnder(s, strictDecode)
@@ -74,7 +74,7 @@ export const capabilityTokens = (s: string): string[] => tokensUnder(s, strictDe
 /**
  * Every `capabilityTokens` token plus those of each reading a server may give a run with a broken escape
  * (`/join/50%off/ic%3A8R` still shows the code `ic:8R`). These are guesses: only for a caller where one more token can
- * only add a veto, never where it shows that somebody already held or was served a value.
+ * only add a veto, or to show a value was held against one guessed the same way (`handsOverValue`'s second scan).
  */
 export const capabilityTokensLenient = (s: string): string[] => tokensUnder(s, everyDecode)
 
