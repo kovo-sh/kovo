@@ -159,6 +159,7 @@ const login = machineIn<Login, AnyOf<typeof OnLogin>>(
       ],
       Served: [
         { sentAt: 1, of: ['write', 'principal', 'cookie'] },
+        { sentAt: 0, of: ['write', 'principal', 'cookie'] },
         { sentAt: 2, of: ['write'] },
         { sentAt: 2, of: ['principal', 'cookie'] },
       ],
@@ -209,7 +210,8 @@ const login = machineIn<Login, AnyOf<typeof OnLogin>>(
           if (event.kind === 'RunOver') return to.kind === 'SigningIn'
           const [before, after] = [loginIn(from).generation, loginIn(to).generation]
           const isBack = from.kind === 'Ended' && to.kind !== 'Ended'
-          return event.kind === 'NewLogin' || isBack ? after > before : after === before
+          if (event.kind === 'NewLogin') return after === Math.max(before + 1, event.generation)
+          return after === before + (isBack ? 1 : 0)
         },
       ),
       everyStep(
@@ -224,6 +226,17 @@ const login = machineIn<Login, AnyOf<typeof OnLogin>>(
           return isServedSince
             ? !isCleared(to) && loginIn(to).staleBefore === event.at
             : isSame(from, to)
+        },
+      ),
+      everyStep(
+        'A login keeps the time it began, and is proven anew only by its own page',
+        ({ from, event, to }) => {
+          if (event.kind === 'NewLogin' || event.kind === 'RunOver') return true
+          const isProven = from.kind === 'Ended' && event.kind === 'PageServed'
+          return (
+            loginIn(to).began === loginIn(from).began &&
+            (isProven || loginIn(to).since === loginIn(from).since)
+          )
         },
       ),
       everyStep(
