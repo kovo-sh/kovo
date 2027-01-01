@@ -147,7 +147,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   )
   assert.doesNotMatch(next, /max_children/, 'any other unchanged count is not')
   assert.match(next, / live_routes=2 /)
-  const OPEN = '(authz,input_execution,header_contract)'
+  const OPEN = '(authz,input_execution,header_contract) untested=anonymous'
   assert.deepEqual(
     next.split('\n').slice(1),
     [
