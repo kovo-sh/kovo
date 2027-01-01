@@ -158,6 +158,7 @@ describe('WatchedRunSecret pre-redaction digest capture', () => {
 describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
   const BOUND = 64
   const NONCE = 'c'.repeat(BOUND)
+  const TREE_OPTS = { maxCanonicalExpectedBytes: BOUND, nonce: NONCE, inUserns: () => null }
 
   it('descends nested directories and refuses links without following them', t => {
     const root = scratch(t)
@@ -175,7 +176,7 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
     writeFileSync(join(drop, `${nonce}.name`), 'd'.repeat(BOUND + 1))
     writeFileSync(join(drop, 'bin'), Buffer.from([0xff, 0xfe, 0x00]))
     const before = Date.now()
-    const snap = snapshotFsSentinelTree(drop, { maxCanonicalExpectedBytes: BOUND, nonce: NONCE })
+    const snap = snapshotFsSentinelTree(drop, TREE_OPTS)
     assert.ok(snap.kind === 'complete')
     assert.ok(snap.atMs >= before && snap.atMs <= Date.now(), 'host ms instant the walk began')
     const withheld = (reason: string) => ({ kind: 'withheld', reason })
@@ -248,12 +249,9 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
     )
     const linkedRoot = join(root, 'linked-drop')
     symlinkSync(drop, linkedRoot)
-    assert.throws(
-      () => snapshotFsSentinelTree(linkedRoot, { maxCanonicalExpectedBytes: BOUND, nonce: NONCE }),
-      {
-        code: 'ENOTDIR',
-      },
-    )
+    assert.throws(() => snapshotFsSentinelTree(linkedRoot, TREE_OPTS), {
+      code: 'ENOTDIR',
+    })
   })
 
   it('refuses a writer-less nested FIFO without blocking the host walk', t => {
@@ -268,7 +266,7 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
         '--input-type=module',
         '--eval',
         `import { snapshotFsSentinelTree } from ${JSON.stringify(module.href)}
-         const snap = snapshotFsSentinelTree(process.argv[1], { maxCanonicalExpectedBytes: ${BOUND}, nonce: '${NONCE}' })
+         const snap = snapshotFsSentinelTree(process.argv[1], { maxCanonicalExpectedBytes: ${BOUND}, nonce: '${NONCE}', inUserns: () => null })
          console.log(JSON.stringify(snap))`,
         drop,
       ],
@@ -307,10 +305,7 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
     let path = deep
     for (let i = 0; i < 40; i++) path = join(path, 'd')
     mkdirSync(path, { recursive: true })
-    const depthSnap = snapshotFsSentinelTree(deep, {
-      maxCanonicalExpectedBytes: BOUND,
-      nonce: NONCE,
-    })
+    const depthSnap = snapshotFsSentinelTree(deep, TREE_OPTS)
     assert.equal(depthSnap.kind, 'inconclusive')
     assert.equal(depthSnap.reason, 'depth_ceiling_exceeded')
 
@@ -318,13 +313,10 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
     mkdirSync(join(wide, 'sub'))
     for (let i = 0; i < RUN_FS_BUDGETS.maxListPageEntries; i++)
       writeFileSync(join(wide, 'sub', String(i)), '')
-    assert.deepEqual(
-      snapshotFsSentinelTree(wide, { maxCanonicalExpectedBytes: BOUND, nonce: NONCE }),
-      {
-        kind: 'inconclusive',
-        reason: 'entry_ceiling_exceeded',
-        maxEntries: RUN_FS_BUDGETS.maxListPageEntries,
-      },
-    )
+    assert.deepEqual(snapshotFsSentinelTree(wide, TREE_OPTS), {
+      kind: 'inconclusive',
+      reason: 'entry_ceiling_exceeded',
+      maxEntries: RUN_FS_BUDGETS.maxListPageEntries,
+    })
   })
 })

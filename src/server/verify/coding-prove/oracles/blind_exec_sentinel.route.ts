@@ -17,7 +17,7 @@ export const spec: RouteRow = {
   summary:
     'Two host-minted operand products land as new files in the sentinel dir; the control does not.',
   note:
-    "kovo.mint('blindExecChallenge', { template }) renders your {a} / {b} code template per host pair; send " +
+    "kovo.mint('blindExecChallenge', { template }) renders your code template per host pair (shell: {a1}..{b3}, bignum: {a} / {b}); send " +
     ".control, .exprA, .exprB once each (same field and request), kovo.mint('fsSnapshot') before the " +
     'control and after every send.',
   modes: [
