@@ -18,6 +18,7 @@ import { boundSignal, requireWebsocketResult, websocketResponse } from './pipeli
 import type { ExchangeHooks, WebsocketWireResult } from './spi.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-helpers.ts'
+import { loadSourceOf } from './broker-fork-admission.ts'
 import { quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { openPersonaChannel } from './broker-jar-incarnation.ts'
 import type {
@@ -628,6 +629,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             signal,
             event: {
               kind: 'broker.quiesce.ws_gated',
+              from: loadSourceOf(initialOrigin, lane),
               reason,
               storage: grant.storage,
             },

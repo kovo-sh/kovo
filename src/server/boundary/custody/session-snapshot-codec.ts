@@ -595,7 +595,8 @@ const CORE = {
   ),
   custodyManifest: CUSTODY_MANIFEST.nullable(),
 }
-const STORED_FILE = z.strictObject({
+/** A new field has to be optional, and no secret's only place: the way back leaves it out (`storage/files-for-older-kovo.ts`). */
+export const STORED_FILE = z.strictObject({
   v: z.literal(3),
   revision: z.number().int().positive(),
   updatedAt: TIME,

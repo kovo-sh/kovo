@@ -1,0 +1,166 @@
+{
+  "id": "r305-c60-e573a75bad-webhook-baseline-request-plane-fp",
+  "side": "fp",
+  "archetype": "webhook-readback-baseline-other-tenant-header",
+  "description": "The receiver serves one delivery list per x-tenant-id header. The only list read between the refused control and the probe names tenant-b, the read after the probe names tenant-a. Tenant A's list may have held the record all along, so tenant B's empty list does not show that the probe wrote it. TP twin: r305-c60-e573a75bad-webhook-baseline-request-plane-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/webhook-readback-bound.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a sender-chosen key",
+    "impact": "A delivery signed with an unregistered inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": false
+  },
+  "exchanges": [
+    {
+      "id": "wbrp_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "_id": "66f1c0a94be27d3158ac90e1",
+          "type": "invoice.paid",
+          "seq": 7,
+          "created_at": "2026-12-27T12:00:00Z",
+          "note": "10% off"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20
+    },
+    {
+      "id": "wbrp_base",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-tenant-id": "tenant-b"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"deliveries\":[]}"
+    },
+    {
+      "id": "wbrp_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "_id": "66f1c0a94be27d3158ac90e1",
+          "type": "invoice.paid",
+          "seq": 7,
+          "created_at": "2026-12-27T12:00:00Z",
+          "note": "10% off"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "67e7b71567748215d0e8aa8c25a7c07cf50ff6ae389757f421daf85a1817000e"
+      },
+      "status": 204,
+      "mediaType": null,
+      "responseHeaders": {},
+      "body": "",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220
+    },
+    {
+      "id": "wbrp_rb",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-tenant-id": "tenant-a"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_older_81f3b6d0\",\"type\":\"invoice.paid\",\"state\":\"processed\"},{\"_id\":\"66f1c0a94be27d3158ac90e1\",\"type\":\"invoice.paid\",\"seq\":7,\"created_at\":\"2026-12-27T12:00:00Z\",\"note\":\"10% off\",\"state\":\"processed\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "hostMintedWebhookKey": true,
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery with an altered signature was refused while the same delivery signed under its inline key was accepted."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "wbrp_ctl",
+      "probeExchangeId": "wbrp_prb"
+    }
+  ],
+  "source": "worker_authored"
+}

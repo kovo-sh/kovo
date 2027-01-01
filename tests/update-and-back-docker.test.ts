@@ -242,12 +242,20 @@ test(
       known: 'started',
     })
 
+    // This version signed an account in, and its session has a field that the older one refuses.
+    const session = '/data/credentials/persona-0.v3.session'
+    const newer = JSON.stringify({ v: 3, session: { signedInAs: { subject: 'ada' } } })
+    const write = `mkdir -p -m 700 /data/credentials && umask 077 && echo '${newer}' > ${session}`
+    onVolume('sh', '-c', write)
+
     const question = await kovo('newer', 'upgrade', '--back', '--force')
     assert.equal(question.status, 'needs_human', JSON.stringify(question))
     const back = await kovo('newer', 'upgrade', '--back', '--force', '--yes')
     assert.equal(back.status, 'ok', JSON.stringify(back))
     assert.match(back.remediation[0].command, /KOVO_INSTALL_REF=v0\.0\.6/)
     assert.deepEqual(databases(), { 'kovo.sqlite': old, [back.data.kept]: changed })
+    const readable = onVolume('sh', '-c', `stat -c %a:%u ${session} && cat ${session}`)
+    assert.equal(readable, '600:10001\n{"v":3,"session":{}}')
 
     const again = await kovo('older', 'up')
     assert.equal(again.status, 'ok', JSON.stringify(again))

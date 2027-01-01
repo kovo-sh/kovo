@@ -16,6 +16,7 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { LabRunner, labRunRecordPath } from '../src/server/lab-runner.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
+import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -229,5 +230,40 @@ test('a Stop while a relaunch lets go of the copies of the old lab ends both, an
   assert.match(await starting, /cancelled by a stop request/)
   await answered
   assertAllGone(lab)
+  assertWholeLab(lab, await lab.start())
+})
+
+test('a Stop while a recovery removes only the containers also removes the copies, the sensors and the services', async t => {
+  const lab = await runningLab(t)
+  const closed: string[] = []
+  const endpoint = { socketPath: '/nonexistent.sock', loopback: null }
+  await lab.runner.bindExternalServices(
+    runId,
+    {
+      ...{ host: NO_CLONE_HOST, canonical: [], sensorJournal: testRunSensorJournal() },
+      endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
+      planeCaptures: {} as never, // nobody reads what they caught
+      close: async () => void closed.push('services'),
+    },
+    { kind: 'lab' },
+    t.signal,
+  )
+  const copying = lab.hold(() => true)
+  const copy = lab.runner.forkPortFor(runId, { kind: 'lab' }).prewarm(t.signal)
+  const answered = Promise.allSettled([copy])
+  const signal = await copying.reached
+  assert.ok(signal)
+  signal.addEventListener('abort', () => (closed.push('copies'), copying.release()))
+  const removal = lab.hold(removalOf(lab.app))
+  const recovered = lab.runner.supervisor.recover(runId)
+  await removal.reached
+  const stops = [lab.stop(), lab.stop()]
+  removal.release()
+  await settles(Promise.all(stops), 'the Stop')
+  assert.deepEqual(closed, ['copies', 'services'], 'each once, before the Stop is answered')
+  assert.ok(lab.calls.some(removalOf(lab.sinkhole)), 'the sensors are removed')
+  assert.equal(lab.calls.filter(removalOf(lab.app)).length, 1, 'the app container is removed once')
+  copying.release()
+  await settles(Promise.all([recovered, answered]), 'the recovery')
   assertWholeLab(lab, await lab.start())
 })

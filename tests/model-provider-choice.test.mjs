@@ -11,6 +11,7 @@ import { MODEL_PROVIDERS, OTHER_PROVIDERS } from '../packages/cli/src/model-prov
 import { promptOpenRouterKey } from '../packages/cli/src/openrouter-auth.mjs'
 import { pendingKeyFile, runDir } from '../packages/cli/src/openrouter-signin.mjs'
 import { resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
+import { CliError } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { DEFAULT_PROVIDER, knownProviders, regionsAt } from '../src/domain.ts'
 import { withCodeSignIn } from './helpers/code-sign-in.mjs'
@@ -32,6 +33,8 @@ const CREDIT = /credit|balance|openrouter/i
 function withProviders(t, h, more = {}) {
   /** @type {Record<string, any>[]} */
   const models = []
+  /** What is wrong with the key of a model, by its id. @type {Map<string, { state: string, error: string }>} */
+  const faults = new Map()
   /** When each was switched on or off last. */
   const changed = new Map()
   let at = 0
@@ -41,6 +44,7 @@ function withProviders(t, h, more = {}) {
   h.setup.prepareOpenRouter = undefined // The real ones.
   h.setup.saveOpenRouter = undefined
   h.setup.listSavedModels = undefined
+  h.setup.listSavedKeys = undefined
   const save = ({ key = '', ...data }) => {
     if (key === NO_SCOPE) throw new Error(SCOPE_SAYS)
     const known = models.find(({ id }) => id === data.id)
@@ -55,6 +59,11 @@ function withProviders(t, h, more = {}) {
       models
         .toSorted((a, b) => (changed.get(b.id) ?? 0) - (changed.get(a.id) ?? 0))
         .map(({ key: _, ...model }) => model),
+    listProviders: () =>
+      models.map(({ id, providerId, name }) => ({
+        ...{ id: providerId, name: name.split(' ')[0] },
+        keyHealth: faults.get(id) ?? { state: 'ok' },
+      })),
     saveModel: data => ({ ok: true, id: save(data).id }),
     toggleModelProfile: ({ profileId, enabled }) => {
       changed.set(profileId, (at += 1))
@@ -106,7 +115,7 @@ function withProviders(t, h, more = {}) {
   }
   const status = () => run(['status', '--json'])
   const state = () => JSON.parse(readFileSync(h.stateFile, 'utf8'))
-  return { ...h, run, agent, type, pipe, status, state, models, asked }
+  return { ...h, run, agent, type, pipe, status, state, models, faults, asked }
 }
 
 /** The real check with `key` on stdin. */
@@ -554,6 +563,172 @@ test('a scan says what the provider in use answered when the money is gone, and 
   assert.equal(await refusedCalls(ctx, conn), 'DeepInfra: The saved key is gone.')
   const older = { ...ctx, request: async () => ({ status: 404, headers: {}, text: 'no' }) }
   assert.equal(await refusedCalls(older, conn), '')
+})
+
+const GONE = {
+  state: 'unreadable',
+  error: 'The saved API key is gone, as after a power cut. Enter it again in Settings > Providers.',
+}
+const NOT_TAKEN = { state: 'rejected', error: 'HTTP 401: no such key', at: 1 }
+const commandsOf = ({ envelope }) => envelope.remediation.map(({ command }) => command)
+const warned = ({ envelope }) =>
+  envelope.warnings.filter(({ code }) => code === 'model_key_lost').map(({ message }) => message)
+
+/** Setup is finished with one key, or two, and the server says `fault` of the first. */
+async function finishedWith(t, fault, more = {}) {
+  const h = withProviders(t, harness(t), more)
+  const done = await h.pipe(KEY, '--app-current')
+  assert.equal(done.data.complete, true, done.stdout)
+  h.faults.set(h.models[0].id, fault)
+  return h
+}
+
+for (const [what, fault, said, stays] of [
+  ['gone', GONE, `OpenRouter: ${GONE.error}`, 'stays in Kovo, switched off.'],
+  [
+    'refused',
+    NOT_TAKEN,
+    `OpenRouter refused Kovo's last call to the AI model: ${NOT_TAKEN.error}.`,
+    'stays in Kovo with the key, switched off. You can switch it on again',
+  ],
+])
+  test(`a key that is ${what}: status names it, setup asks for a new one by itself, and says what became of the old model`, async t => {
+    const h = await finishedWith(t, fault)
+    const status = await h.status()
+    assert.equal(status.data.complete, false, status.stdout)
+    assert.ok(status.data.message.startsWith(`Setup is not complete. ${said} `), status.stdout)
+    assert.deepEqual(status.data.next, {
+      ...{ kind: 'run', step: 'model_key' },
+      command: 'kovo setup --json',
+    })
+    assert.deepEqual(status.data.modelKey, { kind: 'missing' })
+    const [signIn, typed] = commandsOf(status)
+    assert.equal(signIn, 'kovo setup --json')
+    assert.match(typed, /kovo setup --key-prompt$/)
+    assert.deepEqual(warned(status), [])
+
+    const asked = await h.agent()
+    assert.equal(asked.envelope.status, 'needs_human', asked.stdout)
+    assert.ok(asked.data.message.includes(said), asked.stdout)
+    assert.deepEqual([asked.data.complete, asked.data.next.step], [false, 'model_key'])
+    assert.equal(asked.data.modelKey.kind, 'missing')
+
+    const done = await h.pipe(SECOND)
+    assert.equal(done.data.complete, true, done.stdout)
+    assert.ok(done.data.message.includes(`"OpenRouter DeepSeek V4.1 Flash" ${stays}`), done.stdout)
+    assert.equal(done.data.message.includes('You can switch'), fault !== GONE)
+    assert.deepEqual(
+      h.models.map(({ enabled }) => enabled),
+      [false, true],
+    )
+    for (const out of [await h.status(), await h.agent()]) {
+      assert.equal(out.data.complete, true, out.stdout)
+      assert.ok(
+        !out.stdout.includes(fault.error),
+        'of a model that is switched off nothing is said',
+      )
+    }
+  })
+
+test('a lost key: a person reads how to type a new one, "later" is heard, and one in the environment is taken again', async t => {
+  const h = await finishedWith(t, GONE)
+  const read = (await h.run(['status'])).stdout
+  assert.match(read, /\(kovo setup --json\)\n {2}Or the user .*kovo setup --key-prompt\)/)
+  const later = await h.agent('--skip-model-key')
+  assert.equal(later.data.complete, true, later.stdout)
+  for (const out of [later, await h.status()]) {
+    assert.equal(out.data.complete, true, out.stdout)
+    assert.match(warned(out)[0], /is gone.* For a new key: `kovo setup --json --model-key`\.$/)
+  }
+
+  const env = { OPENROUTER_API_KEY: KEY }
+  for (const [fault, count] of [
+    [GONE, 2],
+    [NOT_TAKEN, 1],
+  ]) {
+    const own = withProviders(t, harness(t), { env })
+    assert.equal((await own.agent('--app-current')).data.complete, true)
+    own.faults.set(own.models[0].id, fault)
+    assert.equal((await own.agent()).data.complete, count === 2)
+    assert.equal(own.models.length, count)
+  }
+})
+
+test('one of two keys is lost: while the other is in use setup stays complete, and only a model that is switched on is named', async t => {
+  for (const fault of [GONE, NOT_TAKEN]) {
+    const h = await finishedWith(t, fault)
+    const other = { name: 'Mine', endpoint: 'https://models.example.test/v1', model: 'mine' }
+    h.models.push({ id: 'own', providerId: 'p-own', enabled: true, ...other })
+    for (const out of [await h.status(), await h.agent()]) {
+      assert.equal(out.data.complete, true, out.stdout)
+      const [named, ...more] = warned(out)
+      assert.match(named, /^OpenRouter.* Kovo goes on with its other AI model\. For a new key: `/)
+      assert.deepEqual([out.data.modelKey.kind, more], ['saved', []])
+    }
+    assert.equal((await h.agent('--model-key')).envelope.status, 'needs_human')
+
+    // The other way round: the one that the user added. Only the dashboard can change that.
+    h.faults.clear()
+    h.faults.set('own', fault)
+    assert.match(
+      warned(await h.status())[0],
+      /^Mine.* in the dashboard, under Settings, Providers\.$/,
+    )
+    h.models.at(-1).enabled = false
+    assert.deepEqual(warned(await h.status()), [])
+  }
+})
+
+test('a browser sign-in after a lost key is taken up by the next plain call, which switches the old model off', async t => {
+  const h = await finishedWith(t, GONE)
+  const { profileName: name, model } = h.model
+  const endpoint = 'https://openrouter.ai/api/v1'
+  h.models.push({ id: 'profile', providerId: 'p-new', name, model, endpoint, enabled: true })
+  const { kind: _, ...profile } = h.model
+  const report = { kind: 'saved', pid: process.pid, sink: 'save', profile }
+  mkdirSync(runDir(h.home), { recursive: true })
+  writeFileSync(join(runDir(h.home), 'openrouter-signin.json'), JSON.stringify(report))
+  h.setup.browserSignIn = async () => h.model
+  const out = await h.agent()
+  assert.equal(out.data.complete, true, out.stdout)
+  assert.match(out.data.message, /stays in Kovo, switched off\./)
+  assert.deepEqual(warned(out), [])
+  assert.deepEqual(
+    h.models.map(({ enabled }) => enabled),
+    [false, true],
+  )
+})
+
+test('no money left, and a server that does not say how its keys are, leave status and setup as they were', async t => {
+  const h = await finishedWith(t, { state: 'no_credit', error: POOR_SAYS, at: 1 })
+  const silent = async () => {
+    throw new CliError('Cannot reach Kovo.')
+  }
+  const complete = async () => {
+    for (const out of [await h.status(), await h.agent()]) {
+      assert.equal(out.data.complete, true, out.stdout)
+      assert.deepEqual([warned(out), out.data.modelKey.kind], [[], 'saved'])
+      assert.ok(!out.stdout.includes(POOR_SAYS))
+    }
+  }
+  await complete()
+  h.faults.set(h.models[0].id, GONE)
+  h.setup.listSavedKeys = silent
+  await complete()
+})
+
+test('a key of before that is lost is not gone back to, after a reinstall or a change of provider', async t => {
+  const h = await finishedWith(t, GONE)
+  await h.pipe(SECOND, '--model-provider', 'deepinfra')
+  const back = await h.agent('--model-provider', 'openrouter')
+  assert.equal(back.envelope.status, 'needs_human', back.stdout)
+  assert.deepEqual(inUse(h), ['https://api.deepinfra.com/v1/openai'])
+
+  const again = await finishedWith(t, GONE)
+  resetKeepingAnswers(again.home, Date.now(), false)
+  const asked = await again.agent()
+  assert.equal(asked.envelope.status, 'needs_human', asked.stdout)
+  assert.doesNotMatch(asked.data.message, /Kovo uses the OpenRouter key/)
 })
 
 test('the hidden prompt names the provider, and no background process gets a key', async () => {

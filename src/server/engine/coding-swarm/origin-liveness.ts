@@ -7,7 +7,8 @@
  * and connection resets / refusals / timeouts against its registered `circuit5xxThreshold`, and resets
  * `consecutiveOpens` on any healthy response. A breaker that re-opens on `origin_down` after its own half-open probe
  * (`consecutiveOpens > 1`, no healthy response in between) makes the origin SUSPECT; a `throttled` (429-storm) open is
- * pacing, never liveness. The breaker's first backoff (1s) is shorter than a container restart (5-15s), so a suspect
+ * pacing, never liveness, and an open of one lab copy (`from`) says nothing about the target.
+ * The breaker's first backoff (1s) is shorter than a container restart (5-15s), so a suspect
  * origin is then actively probed (`awaitOriginRecovery`: anonymous `GET` of the target's declared health path, `/`
  * when no lab health check recorded one) for the registered restart grace (`resolveOriginRestartGraceMs`, scaled by
  * the target's measured cold boot): any non-5xx answer clears the suspicion (`origin.liveness_recovered`); no answer
@@ -130,6 +131,7 @@ export class OriginLivenessMonitor {
   observe(event: BrokerLoadEvent): void {
     if (this.runLost || this.disposal.signal.aborted) return
     if (event.kind !== 'broker.origin_breaker_open' || event.statusClass !== 'origin_down') return
+    if (event.from !== 'live_target') return // one lab copy is down, not the target
     const origin = toCanonicalOrigin(event.origin)
     if (origin === null || this.states.get(origin)?.kind !== 'live' || this.probing.has(origin))
       return
@@ -193,10 +195,12 @@ export class OriginLivenessMonitor {
 
   /**
    * A non-confirmed verdict settled while the run's only reachable origins are suspect or lost is infra, never a
-   * target refutation. While any approved origin is live and not being probed, verdicts are untouched.
+   * target refutation. Untouched: a round that ran on lab copies alone, and any verdict while an approved origin is live
+   * and not being probed.
    */
   classifyProve(outcome: ProofScriptOutcome): ProofScriptOutcome {
-    if (outcome.confirmed || outcome.preflightRefused === true) return outcome
+    if (outcome.confirmed || outcome.preflightRefused === true || outcome.copiesOnly === true)
+      return outcome
     let lost: OriginLivenessLoss | null = null
     let suspect: OriginLivenessLoss | null = null
     for (const [origin, state] of this.states) {

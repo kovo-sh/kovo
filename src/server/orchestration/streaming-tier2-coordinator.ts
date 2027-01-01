@@ -293,7 +293,7 @@ export function createStreamingTier2Coordinator(
     expireWallIfDue: () => undefined,
   }
   /** What every reading of the scan took in, until the close takes it over. */
-  let history = createRunEvidenceHistory()
+  let history = createRunEvidenceHistory(session.secrets)
 
   const fault = (step: string, error: unknown): void => reportReviewFault(session, step, error)
   /** Leads whose own step threw: no pass reads them again, and the close settles them. */
@@ -527,7 +527,7 @@ export function createStreamingTier2Coordinator(
   /** What the scan read, for one owner: the stream holds none of it any more. */
   const takeHistory = (): RunEvidenceHistory => {
     const taken = history
-    history = createRunEvidenceHistory()
+    history = createRunEvidenceHistory(session.secrets)
     return taken
   }
 

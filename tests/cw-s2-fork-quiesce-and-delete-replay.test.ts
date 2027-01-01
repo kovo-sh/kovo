@@ -23,6 +23,7 @@ import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/o
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   type OriginDispatch,
@@ -109,7 +110,7 @@ function runOf(t: TestContext) {
     }
     const w = roundQuiesceWindowOf(
       core,
-      { exchanges: [...round], session },
+      { choreography: newRoundChoreographyState(), exchanges: [...round], session },
       round,
       'delete',
       'rbac',

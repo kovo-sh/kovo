@@ -8,8 +8,8 @@ import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthent
 import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
 import { answersByBaseline, answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import {
+  carrierNamesOf,
   isServedAnswer,
-  presentsFewerCarriers,
   type SurfaceAnswer,
   type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
@@ -29,6 +29,7 @@ import { wasSent } from './method-sibling-frontier.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 import type { SignInMountReader } from '../../core/http/prg-write-redirect.ts'
 import { actedBasisOf } from './acted-basis.ts'
+import { anonymousCarrierSplitsOf } from './anonymous-carrier-split.ts'
 
 export type WireAnomalyKind =
   | StatusSplitKind
@@ -187,9 +188,6 @@ interface AnomalyState {
 /** A handed-off anomaly no settled verdict retired, as `kovo-board open` lists it. */
 export type OpenWireAnomaly = PlacedOperation & Pick<WireAnomaly, 'kind' | 'exchangeIds'>
 
-/** Whether an answer refused its request on who sent it. */
-const isAccessRefusal = ({ status }: SurfaceAnswer): boolean => status === 401 || status === 403
-
 /**
  * Whether a read was served to somebody signed out for what they asked, not for what they presented: no signed-out request
  * that left a carrier of the served one out was refused in the same universe. An unknown footprint shows nothing left out.
@@ -197,15 +195,7 @@ const isAccessRefusal = ({ status }: SurfaceAnswer): boolean => status === 401 |
 function isPublicRead({ identity, answers }: SurfaceOperationRecord): boolean {
   if (isStateChangingMethod(identity.operation.method)) return false
   const anonymous = answers.filter(a => !a.authenticated)
-  const refusedWithLess = new Set(
-    [...answersByUniverse(anonymous).values()].flatMap(drawn => {
-      const refused = drawn.filter(isAccessRefusal).flatMap(a => a.anonymousCarriers ?? [])
-      return drawn.filter(
-        ({ anonymousCarriers: sent }) =>
-          sent !== undefined && refused.some(less => presentsFewerCarriers(less, sent)),
-      )
-    }),
-  )
+  const refusedWithLess = new Set(anonymousCarrierSplitsOf(anonymous).map(s => s.servedBy))
   return anonymous.some(a => isServedAnswer(a) && !refusedWithLess.has(a))
 }
 
@@ -361,9 +351,14 @@ export function differentialsOf(
   return [...splits, ...writes, ...anonymousWrites]
 }
 
-/** `persona:auth|unauth status worker:round ex=<id>`: one sighting with its attested auth tag. */
+/**
+ * `persona:auth|unauth[(carriers)] status worker:round ex=<id>`: one sighting with its attested auth tag, and the names of
+ * what a signed-out one presented: without them a refused bare request and a served keyed one read alike.
+ */
 export function renderSighting(s: SurfaceAnswer): string {
-  const auth = s.authenticated ? 'auth' : 'unauth'
+  const sent = s.anonymousCarriers === undefined ? [] : carrierNamesOf(s.anonymousCarriers)
+  const presented = sent.length === 0 ? '' : `(${sent.join('+')})`
+  const auth = s.authenticated ? 'auth' : `unauth${presented}`
   const to = s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`
   const errors = s.graphqlErrors?.kind === 'refused' ? '(graphql_errors)' : ''
   return `${s.persona}:${auth} ${s.status}${errors}${to} ${s.workerId}:${s.roundId} ex=${s.exchangeId}`

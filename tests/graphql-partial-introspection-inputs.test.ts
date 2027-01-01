@@ -174,7 +174,7 @@ describe('a worker asked for the schema without its arguments', () => {
     assert.deepEqual(r.declared(), ['id', 'input', 'input.title', 'input.ownerId'])
     assert.deepEqual(r.contract(), { kind: 'authoritative_schema', read: 'whole' })
     assert.equal(r.isOpenAfterTesting('id', 'input.title'), true)
-    assert.equal(r.isOpenAfterTesting('input.ownerId'), false)
+    assert.equal(r.isOpenAfterTesting('input.ownerId'), true, 'each was tested for one sink alone')
   })
 
   it('TP: when the host is refused, the operation is not one that takes no input', async t => {

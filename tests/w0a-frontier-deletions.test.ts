@@ -19,6 +19,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-rows.ts'
 import { routeHopOf } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { rootCaller } from './helpers/route-hops.ts'
 
@@ -282,8 +283,7 @@ test('clean twin reports refusals and attachment headers as coverage and clears 
       persona: 'owner',
       attestedOwners: [],
       wireObservedServedIdParams: [],
-      verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
-      reasonCode: 'public_operation_veto',
+      ...closingVerdictOf(oracle),
     })
     assert.equal(result.kind, 'recorded')
   }

@@ -347,6 +347,7 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
       kind: 'broker.origin_breaker_open',
       runId: 'cf08',
       origin: ORIGIN,
+      from: 'live_target',
       statusClass: 'origin_down',
       consecutiveOpens: 2,
       reason: 'refused',

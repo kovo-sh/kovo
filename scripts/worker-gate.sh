@@ -78,7 +78,7 @@ KOVO_TMPDIR="${KOVO_TMPDIR:-$HOME/.cache/kovo/tmp}"
 mkdir -p "$KOVO_TMPDIR" || { echo "worker-gate: cannot create KOVO_TMPDIR=$KOVO_TMPDIR" >&2; exit 2; }
 TMPDIR="$KOVO_TMPDIR"
 export KOVO_TMPDIR TMPDIR
-# One V8 bytecode cache for tsc, the static lanes, and every gate child (warm across stable gate-slot paths).
+# One V8 bytecode cache for tsc, the static lanes, and every gate child: the checkout's own folder on a pool machine, else the shared one.
 export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$HOME/.cache/kovo/node-compile-cache}"
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

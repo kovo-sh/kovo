@@ -59,18 +59,21 @@ const UNNAMED: readonly (readonly [string, string])[] = [
 ]
 
 test('dispatch: a bounce with an unnamed failure goes to repair, not to a flake re-merge', () => {
-  const reason = (log: string) =>
+  // The re-merge needs flake evidence other than a timeout, which the gate's own cross-host retry settles.
+  const PASSED_ALONE = `FLAKY_PASS: ${X} — failed under concurrency=2, passed its isolated retry\n`
+  const reason = (log: string, evidence = PASSED_ALONE) =>
     classifyMergeResult(
       {
         exit: 1,
         status: 'GATE_FAILED',
         line: 'merge-train: GATE_FAILED agents/s',
-        summary: extractMergeErrorSummary(log),
+        summary: extractMergeErrorSummary(`${evidence}${log}`),
       },
       { touchesKernel: false },
       () => ({ kind: 'known', files: ['scripts/widget.mts'] }),
     ).reason
   assert.equal(reason(NAMED), 'unrelated_gate_flake')
+  assert.equal(reason(NAMED, ''), 'fast-test')
   // Both hosts of a sharded gate timed out on the file: an excerpt does not separate the runs, and counts it once.
   assert.equal(reason(`${NAMED}${NAMED.replaceAll('(30s)', '(31s)')}`), 'unrelated_gate_flake')
   for (const [what, log] of UNNAMED) assert.equal(reason(log), 'fast-test', what)
