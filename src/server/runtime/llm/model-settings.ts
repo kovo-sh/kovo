@@ -10,8 +10,10 @@ import {
 } from '../../../domain.ts'
 import type { ModelSaveInput, ProviderSettings, PublicModelProfile, RoleAffinity } from '../../../domain.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { isErr, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { preserveExistingContextWindow, resolveProfilePricing } from '../../provider-runtime-policy.ts'
-import { classifyProviderFailure, ProviderFailureError, QuotaExhaustedError, testProvider } from './provider.ts'
+import { type ConnectionFailure, connectionErrorOf } from './provider-core-pool.ts'
+import { classifyProviderFailure, testProvider } from './provider.ts'
 import { discoverContextWindow } from './discover-context-window.ts'
 import { decideProfileCooldown } from './failure-policy.ts'
 import type { ProviderFailureCallbackMeta } from './provider-core-options.ts'
@@ -447,23 +449,28 @@ function prepareModelSave(
   return { plan, normalizedInput, settings: providerSettings.parse(normalizedInput) }
 }
 
-async function runConnectionTest(storage: Store, prepared: PreparedModelSave, now: () => number): Promise<void> {
+async function runConnectionTest(
+  storage: Store,
+  prepared: PreparedModelSave,
+  now: () => number,
+): Promise<Result<void, ConnectionFailure>> {
   const { settings, plan } = prepared
   const digest = hash(settings)
   const attempt = ++latestTestAttempt
   if (lastTest?.digest === digest) lastTest = undefined
-  try {
-    await testProvider(settings)
-  } catch (error) {
+  const tested = await testProvider(settings)
+  if (isErr(tested)) {
+    const { error } = tested
     // A `use` plan tests the provider's stored key: a 401/403/402 is key health, shown on the provider row.
-    if (plan.kind === 'use' && error instanceof ProviderFailureError)
-      recordProviderKeyFailureOn(storage, plan.provider.id, error.kind, error.message)
-    throw error
+    if (plan.kind === 'use' && error.kind === 'provider_failed')
+      recordProviderKeyFailureOn(storage, plan.provider.id, error.failure.kind, error.failure.message)
+    return tested
   }
   // The same the other way round: a stored key that works is not refused any more.
   if (plan.kind === 'use')
     recordProviderKeyCheck(storage, plan.provider.id, plan.provider.credentialId, { kind: 'ok' })
   if (attempt === latestTestAttempt) lastTest = { digest, expires: now() + 5 * 60_000 }
+  return tested
 }
 
 /** The model already runs on this provider with its stored key: nothing about its connection changes. */
@@ -485,7 +492,7 @@ export async function checkModelConnection(
 ): Promise<{ ok: true }> {
   const existing = typeof input.id === 'string' ? storage.modelProfileRows.find(input.id) : undefined
   const prepared = prepareModelSave(storage, input, existing, undefined)
-  await runConnectionTest(storage, prepared, now)
+  unwrapOrThrow(await runConnectionTest(storage, prepared, now), connectionErrorOf)
   if (sameConnection(existing, prepared)) recordProfileSuccess(existing.id, storage)
   return { ok: true as const }
 }
@@ -519,13 +526,11 @@ export async function saveModelProfile(
     !sameConnection(existing, prepared) &&
     (refusedSince || !lastTest || lastTest.expires < now() || lastTest.digest !== hash(settings))
   ) {
-    try {
-      await runConnectionTest(storage, prepared, now)
-    } catch (error) {
-      // HTTP 402: the provider accepted the credential but the account or key has no credit. Keep the key so the
-      // user adds credit instead of signing in again; the run's own quota failure still stops any scan.
-      if (!(error instanceof QuotaExhaustedError)) throw error
-    }
+    const tested = await runConnectionTest(storage, prepared, now)
+    // HTTP 402: the provider accepted the credential but the account or key has no credit. Keep the key so the
+    // user adds credit instead of signing in again; the run's own quota failure still stops any scan.
+    if (isErr(tested) && !(tested.error.kind === 'provider_failed' && tested.error.failure.kind === 'quota'))
+      throw connectionErrorOf(tested.error)
   }
   if (typeof normalizedInput.contextWindow !== 'number') {
     // Unset window (and no same-model stored window): persist the real one. The live `/models` probe runs only when

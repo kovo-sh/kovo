@@ -16,6 +16,7 @@ import type {
   JudgingConversation,
   LlmCallAsk,
   LlmCallHold,
+  LlmCallOverBudget,
   LlmCharge,
   LlmListedHosts,
   LlmPriceList,
@@ -26,7 +27,7 @@ import type {
   ProviderCallPurpose,
 } from '../core/ports/llm-spend.ts'
 import { OUTPUT_CEILING_LOWERED_EVENT, PRICE_LOOKUP_FAILED_EVENT } from '../core/ports/llm-spend.ts'
-import { LlmCallOverBudgetError } from '../runtime/llm/provider.ts'
+import { err, ok, type Err } from '../core/fx/result.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { Store, StorePart } from '../store.ts'
 import { JudgingMoney, type JudgingAnswer, type JudgingPrices } from './judging-money.ts'
@@ -158,12 +159,14 @@ const overBudget = (
   maxUsd: number,
   keepUsd: number,
   at: LlmReservation & { kind: 'over_budget' },
-): Error =>
-  new LlmCallOverBudgetError(
-    `The next model call may cost up to $${maxUsd.toFixed(4)}, and the run has ` +
+): Err<LlmCallOverBudget> =>
+  err({
+    kind: 'over_budget',
+    message:
+      `The next model call may cost up to $${maxUsd.toFixed(4)}, and the run has ` +
       `$${Math.max(0, unclaimedUsd(at)).toFixed(4)} left` +
       (keepUsd > 0 ? `, $${keepUsd.toFixed(4)} of it kept back to judge the findings.` : '.'),
-  )
+  })
 
 /** Every change of what is left wakes the waiting calls, and answers the cases that ask to be judged. */
 function moneyChanged(storage: StorePart<'run'>, runId: string, holds: RunHolds): void {
@@ -360,15 +363,16 @@ export function runSpendMeter(
       outputTokens,
       resize(maxUsd) {
         const growUsd = maxUsd - heldUsd
-        if (state !== 'held' && state !== 'sent') return
+        if (state !== 'held' && state !== 'sent') return ok(undefined)
         if (growUsd > 0) {
           const keep = keepUsd()
           const answer = storage.reserveLlmSpend(runId, growUsd, keep)
-          if (answer.kind === 'over_budget') throw overBudget(maxUsd, keep, answer)
+          if (answer.kind === 'over_budget') return overBudget(maxUsd, keep, answer)
         } else if (growUsd < 0) write({ ...NOTHING, releaseUsd: -growUsd })
         heldUsd = maxUsd
         underWay(growUsd)
         if (growUsd < 0) wake()
+        return ok(undefined)
       },
       sent() {
         if (state === 'held') state = 'sent'
@@ -410,7 +414,7 @@ export function runSpendMeter(
         signal?.throwIfAborted()
         const keep = keepUsd()
         const answer = storage.reserveLlmSpend(runId, maxUsd, keep)
-        if (answer.kind === 'reserved') return holdOf(ask, ask.outputTokens)
+        if (answer.kind === 'reserved') return ok(holdOf(ask, ask.outputTokens))
         const { spentUsd, reservedUsd, budgetUsd } = answer
         const settledUsd = spentUsd + reservedUsd - holds.underWayUsd
         const leastKeepUsd = isMain ? judging.leastUsd() : 0
@@ -421,7 +425,7 @@ export function runSpendMeter(
         if (!mayFit(maxUsd)) {
           // With its full ceiling this call never fits: what is left decides how much it may answer.
           const least = leastOutputOf(ask.purpose)
-          if (least === null || least >= ask.outputTokens) throw overBudget(maxUsd, keep, answer)
+          if (least === null || least >= ask.outputTokens) return overBudget(maxUsd, keep, answer)
           const leftUsd = unclaimedUsd(answer) - keep
           // One token less than the money pays for, so that no rounding of the sum refuses it.
           const paid = Math.floor((leftUsd - ask.inputUsd) / ask.usdPerOutputToken) - 1
@@ -430,10 +434,10 @@ export function runSpendMeter(
             const { kind } = storage.reserveLlmSpend(runId, costOf(ask, outputTokens), keep)
             if (kind === 'over_budget') continue // another process took some of it meanwhile
             traceLowered(ask, outputTokens)
-            return holdOf(ask, outputTokens)
+            return ok(holdOf(ask, outputTokens))
           }
           const leastUsd = costOf(ask, least)
-          if (!mayFit(leastUsd)) throw overBudget(leastUsd, keep, answer)
+          if (!mayFit(leastUsd)) return overBudget(leastUsd, keep, answer)
         }
         await nextSettlement(holds, signal)
       }

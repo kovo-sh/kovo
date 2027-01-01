@@ -5,8 +5,8 @@
  * `evaluateTier3Approval` integration:
  *   1. HTTP 429 with `Retry-After` (seconds & HTTP-date) -> typed `ProviderFailureError`
  *      (`kind: 'rate_limited'`, `retryAfterMs`, `emitted: false`, `retryable: true`).
- *   2. HTTP 402 & HTTP 429 quota-body -> throws typed `QuotaExhaustedError`
- *      (`instanceof ProviderFailureError`, `kind: 'quota'`, `status: 402`, `hard: true`).
+ *   2. HTTP 402 & HTTP 429 quota-body -> throws typed `ProviderFailureError`
+ *      (`kind: 'quota'`, `status: 402`, `hard: true`).
  *   3. HTTP 401 / 403 -> throws typed `ProviderFailureError` (`kind: 'auth'`, `hard: true`).
  *   4. HTTP 5xx (500/502/503/504) -> typed `ProviderFailureError` (`kind: 'server'`, `retryable: true`).
  *   5. HTTP 400 context overflow -> typed `ProviderFailureError` (`kind: 'context_overflow'`).
@@ -23,7 +23,6 @@ import { test } from 'node:test'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
   ProviderFailureError,
-  QuotaExhaustedError,
   classifyProviderFailure,
   providerPool,
   type ProviderOptions,
@@ -181,10 +180,10 @@ test('R2-13.1: 429 with Retry-After throws typed ProviderFailureError and respec
   assert.equal(result.stopReason, 'stop')
 })
 
-test('R2-13.2: 402 and 429-quota-body actually throw QuotaExhaustedError; 401/403 throw hard auth error; 5xx & overflow typed', async () => {
+test('R2-13.2: 402 and 429-quota-body actually throw the quota failure; 401/403 throw hard auth error; 5xx & overflow typed', async () => {
   const profile = makeProfile()
 
-  // (a) HTTP 402 -> QuotaExhaustedError (extends ProviderFailureError)
+  // (a) HTTP 402 -> quota
   let err402: unknown
   let calls402 = 0
   try {
@@ -203,7 +202,6 @@ test('R2-13.2: 402 and 429-quota-body actually throw QuotaExhaustedError; 401/40
     err402 = err
   }
   assert.equal(calls402, 1, '402 quota exhaustion must never be retried')
-  assert.ok(err402 instanceof QuotaExhaustedError, '402 must throw QuotaExhaustedError')
   assert.ok(err402 instanceof ProviderFailureError)
   assert.equal(err402.kind, 'quota')
   assert.equal(err402.status, 402)
@@ -211,7 +209,7 @@ test('R2-13.2: 402 and 429-quota-body actually throw QuotaExhaustedError; 401/40
   assert.equal(err402.retryable, false)
   assert.equal(err402.hard, true)
 
-  // (b) HTTP 429 with quota body -> reclassified as 402 QuotaExhaustedError
+  // (b) HTTP 429 with quota body -> reclassified as 402 quota
   let err429Quota: unknown
   try {
     await drainPoolStream([profile], async () => new Response(
@@ -221,8 +219,9 @@ test('R2-13.2: 402 and 429-quota-body actually throw QuotaExhaustedError; 401/40
   } catch (err) {
     err429Quota = err
   }
-  assert.ok(err429Quota instanceof QuotaExhaustedError)
+  assert.ok(err429Quota instanceof ProviderFailureError)
   assert.equal(err429Quota.kind, 'quota')
+  assert.equal(err429Quota.status, 402)
   assert.equal(err429Quota.hard, true)
 
   // (c) HTTP 401 & 403 -> hard auth ProviderFailureError (zero retries)
@@ -406,7 +405,7 @@ test('R2-13.3: mid-stream drop and stream silence/stall produce typed ProviderFa
 // ============================================================================
 
 test('R2-13.4: one typed classifier tells a failure of the provider from every other error', () => {
-  assert.notEqual(classifyProviderFailure(new QuotaExhaustedError('quota gone')), null)
+  assert.notEqual(classifyProviderFailure(new ProviderFailureError('quota gone', { kind: 'quota', status: 402 })), null)
   assert.notEqual(classifyProviderFailure(new ProviderFailureError('429', { kind: 'rate_limited', status: 429 })), null)
   assert.notEqual(classifyProviderFailure(new ProviderFailureError('drop', { kind: 'stream_drop', emitted: true })), null)
   // Structured signals only: SDK `status`, DOM `TimeoutError`, undici/fetch transport codes; prose never classifies.
@@ -419,8 +418,9 @@ test('R2-13.4: one typed classifier tells a failure of the provider from every o
   assert.equal(classifyProviderFailure(Object.assign(new Error('sandbox exec'), { code: 'EPIPE' })), null)
 
   const quotaClassified = classifyProviderFailure('The provider quota or credit balance was exhausted.')
-  assert.ok(quotaClassified instanceof QuotaExhaustedError)
+  assert.ok(quotaClassified instanceof ProviderFailureError)
   assert.equal(quotaClassified.kind, 'quota')
+  assert.equal(quotaClassified.status, 402)
   assert.equal(quotaClassified.hard, true)
 
   const authClassified = classifyProviderFailure('The provider rejected the API key.')

@@ -14,8 +14,10 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Api, AssistantMessage, Context, Model } from '@earendil-works/pi-ai'
 import type { ProviderRouting } from '../../src/domain/provider.ts'
 import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../src/server/core/budgets/run-safety-budgets-llm.ts'
+import { err, ok, type Err, type Result } from '../../src/server/core/fx/result.ts'
 import type {
   LlmCallHold,
+  LlmCallOverBudget,
   LlmCharge,
   LlmSpendMeter,
 } from '../../src/server/core/ports/llm-spend.ts'
@@ -24,7 +26,6 @@ import { noProviderTestSeams } from '../../src/server/runtime/llm/provider-core-
 import { resolveOpenRouterGenerationMeta } from '../../src/server/runtime/llm/provider-routing.ts'
 import { providerWireFetch } from '../../src/server/runtime/llm/provider-wire-fetch.ts'
 import {
-  LlmCallOverBudgetError,
   provider,
   type ProviderFailureKind,
   type ProviderTestSeams,
@@ -291,10 +292,10 @@ class CallMeter implements LlmSpendMeter {
   async reserve(
     ask: Parameters<LlmSpendMeter['reserve']>[0],
     signal: AbortSignal | undefined,
-  ): Promise<LlmCallHold> {
+  ): Promise<Result<LlmCallHold, LlmCallOverBudget>> {
     let maxUsd = ask.inputUsd + ask.outputTokens * ask.usdPerOutputToken
     const hold = await this.#ceiling.hold(maxUsd)
-    if (hold === null) throw this.#refusal(maxUsd)
+    if (hold === null) return this.#refusal(maxUsd)
     if (signal?.aborted) {
       hold.settle(0)
       throw signal.reason
@@ -308,12 +309,13 @@ class CallMeter implements LlmSpendMeter {
       hold.settle(this.#costOf(charge, maxUsd))
       ended.resolve()
     }
-    return {
+    return ok({
       outputTokens: ask.outputTokens,
       resize: exactMaxUsd => {
-        if (state === 'settled') return
-        if (!hold.resize(exactMaxUsd)) throw this.#refusal(exactMaxUsd)
+        if (state === 'settled') return ok(undefined)
+        if (!hold.resize(exactMaxUsd)) return this.#refusal(exactMaxUsd)
         maxUsd = exactMaxUsd
+        return ok(undefined)
       },
       sent: () => {
         if (state === 'held') state = 'sent'
@@ -322,7 +324,7 @@ class CallMeter implements LlmSpendMeter {
       release: () => {
         if (state === 'held') settle({ kind: 'not_charged' })
       },
-    }
+    })
   }
 
   /** The provider reports an attempt's usage right after its hold was settled. */
@@ -359,10 +361,10 @@ class CallMeter implements LlmSpendMeter {
     }
   }
 
-  #refusal(maxUsd: number): LlmCallOverBudgetError {
+  #refusal(maxUsd: number): Err<LlmCallOverBudget> {
     const { budgetUsd } = this.#ceiling
     this.overBudget = `the call may cost up to ${EXACT_USD.format(maxUsd)}, more than is left of ${EXACT_USD.format(budgetUsd)}`
-    return new LlmCallOverBudgetError(this.overBudget)
+    return err({ kind: 'over_budget', message: this.overBudget })
   }
 }
 

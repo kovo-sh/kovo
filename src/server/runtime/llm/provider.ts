@@ -9,6 +9,7 @@ import {
   resolveProfileContextWindow,
   resolveProfilePricing,
 } from '../../provider-runtime-policy.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
 import {
   noProviderTestSeams,
@@ -18,6 +19,7 @@ import {
   type ProviderTestSeams,
 } from './provider-core-options.ts'
 import {
+  type ConnectionFailure,
   openProviderPool,
   testProviderConnection,
   withTypedPoolFailures,
@@ -34,7 +36,6 @@ export {
   BudgetExceededError,
   LlmCallOverBudgetError,
   ProviderFailureError,
-  QuotaExhaustedError,
 } from './provider-core-errors.ts'
 export {
   defaultFirstEventTimeoutMs,
@@ -115,6 +116,6 @@ export async function testProvider(
   settings: ProviderConfig,
   record?: CallRecorder,
   testSeams: ProviderTestSeams = noProviderTestSeams,
-): Promise<{ ok: true }> {
+): Promise<Result<void, ConnectionFailure>> {
   return testProviderConnection(soloProfile(settings), record, testSeams)
 }

@@ -1,11 +1,12 @@
 /**
- * Inbound provider stream helpers: the single SSE frame codec (`DecodedSseFrame`), typed local stream
- * faults (`StreamFault`), cross-frame delta fragment preparation, and
+ * Inbound provider stream helpers: the single SSE frame codec (`DecodedSseFrame`), the named faults of a
+ * broken answer (`StreamFault`), cross-frame delta fragment preparation, and
  * the content-only delta / response / error sanitizers behind `sanitizeProviderValue` (R4-H-17, H-25).
  */
 import type { ProviderSettings } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { redactSecrets } from '../../boundary/egress/sanitizer.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
 import {
   chatCompletionsFinishReason,
   classifyLlmResponseSignals,
@@ -62,27 +63,22 @@ export type DecodedSseFrame =
       readonly terminal: boolean
     }
 
-export type StreamFaultCode =
-  | 'response_limit'
-  | 'invalid_frame'
-  | 'event_mismatch'
-  | 'integrity_violation'
-  | 'frame_observer_failed'
+/** Why one SSE frame cannot be read. */
+export interface FrameFault {
+  readonly kind: 'invalid_frame' | 'event_mismatch'
+  readonly message: string
+}
 
 /**
- * A stream Kovo itself refused (size limit, undecodable frame, sanitizer integrity, a frame its observer threw on).
+ * Why Kovo itself refused a stream (an undecodable frame, size limit, sanitizer integrity, a frame its observer threw on).
  * It is not a transport drop: re-sending the same request would pay for the same refusal, so it is never retried.
  */
-export class StreamFault extends Error {
-  readonly retryable = false
-  readonly code: StreamFaultCode
-
-  constructor(code: StreamFaultCode, message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = 'StreamFault'
-    this.code = code
-  }
-}
+export type StreamFault =
+  | FrameFault
+  | {
+      readonly kind: 'response_limit' | 'integrity_violation' | 'frame_observer_failed'
+      readonly message: string
+    }
 
 export const replacement = '[redacted]'
 const rawCookieField = /^(?:cookie|set-cookie)$/i
@@ -719,23 +715,24 @@ export function isData(line: string): boolean {
   return line === 'data' || line.startsWith('data:')
 }
 
-/** Decodes one SSE frame (the text between blank lines); throws a `StreamFault` on an undecodable data payload. */
+/** Decodes one SSE frame (the text between blank lines). */
 export function decodeSseFrame(
   text: string,
   protocol: ProviderSettings['protocol'],
-): DecodedSseFrame {
+): Result<DecodedSseFrame, FrameFault> {
   const lines = text.split('\n')
   const values = lines.filter(isData).map(line => line.slice(5).replace(/^ /, ''))
-  if (!values.length) return { kind: 'control', lines }
+  if (!values.length) return ok({ kind: 'control', lines })
   const raw = values.join('\n')
-  if (raw === '[DONE]') return { kind: 'done', lines }
+  if (raw === '[DONE]') return ok({ kind: 'done', lines })
   let data: Fields | undefined
   try {
     data = fields(JSON.parse(raw))
   } catch {
     /* Keep the provider's body out of parse errors. */
   }
-  if (!data) throw new StreamFault('invalid_frame', 'The model returned invalid streaming data.')
+  if (!data)
+    return err({ kind: 'invalid_frame', message: 'The model returned invalid streaming data.' })
   if (protocol === 'messages') {
     const event =
       lines
@@ -743,9 +740,9 @@ export function decodeSseFrame(
         ?.slice(6)
         .replace(/^ /, '') ?? ''
     if ((isMessagesEvent(event) || isMessagesEvent(String(data.type))) && data.type !== event) {
-      throw new StreamFault('event_mismatch', 'The model returned a mismatched Messages event.')
+      return err({ kind: 'event_mismatch', message: 'The model returned a mismatched Messages event.' })
     }
   }
   const terminal = isTerminalEventType(data.type)
-  return { kind: 'event', lines, data, deltas: decodeSseDeltas(data), terminal }
+  return ok({ kind: 'event', lines, data, deltas: decodeSseDeltas(data), terminal })
 }

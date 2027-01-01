@@ -4,6 +4,7 @@
 import { isPrivacySwitchOn } from '../../../domain/env-switch.ts'
 import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import { type HostTimer, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import type { LlmStallPhase } from '../../core/ports/llm-telemetry.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -11,9 +12,7 @@ import { assertNever } from '../../run-status.ts'
 import { resolveStatusFailureRule } from './failure-policy.ts'
 import { chargeOfStream, neverConnected } from './provider-attempt-charge.ts'
 import {
-  LlmCallOverBudgetError,
   ProviderFailureError,
-  ProviderRequestMutationError,
   diagnoseLocalMutation400,
   extractConciseProviderErrorDetail,
   failureFromFrame,
@@ -61,7 +60,7 @@ import { classifyStreamEnd, isDoneSentinel } from './provider-stream-end.ts'
 import {
   SseResponseSignalTracker,
   sseFrameProgress,
-  StreamFault,
+  type StreamFault,
 } from './provider-stream-inbound.ts'
 import { runProviderResponseCooldownHooks } from './provider-transport-hooks.ts'
 import {
@@ -125,12 +124,11 @@ export function makeFetch(
     const inputTokens = input.mostSent(
       wirePartsOf(settings, wire.payload, Buffer.byteLength(wire.body, 'utf8')),
     )
-    try {
-      attempt.budget.hold.resize(maxCallCostUsd(settings, inputTokens, outputTokens, listed))
-    } catch (error) {
-      if (error instanceof LlmCallOverBudgetError) attempt.overBudget = error
-      throw error
-    }
+    const most = maxCallCostUsd(settings, inputTokens, outputTokens, listed)
+    const held = attempt.budget.hold.resize(most)
+    if (!isErr(held)) return
+    attempt.overBudget = held.error
+    throw new Error(held.error.message) // ends `fetch`; the caller reads the refusal off the attempt
   }
 
   /** Later calls count on the provider's count of a finished call, unless it was charged for more than it counted. */
@@ -200,7 +198,7 @@ export function makeFetch(
     const scrubbedPayload = scrubOutboundProviderRequest(payload, settings.key, currentSecrets)
     const integrityViolation = verifyOutboundProviderRequestIntegrity(payload, scrubbedPayload)
     if (integrityViolation) {
-      throw new ProviderRequestMutationError(
+      throw new Error(
         `Local provider request integrity check failed: protected protocol field "${integrityViolation}" was corrupted before egress.`,
       )
     }
@@ -250,7 +248,7 @@ export function makeFetch(
         })
       let firstEventCleared = false
       let firstEventTimer: HostTimer | undefined
-      let onFirstEventTimeout: ((err: Error) => void) | undefined
+      let onFirstEventTimeout: ((err: ProviderFailureError) => void) | undefined
       let onTotalAbortHook: (() => void) | undefined
       const clearFirstEventTimer = () => {
         if (firstEventCleared) return
@@ -568,10 +566,9 @@ export function makeFetch(
         }
 
         onFirstEventTimeout = err => {
-          const typed = err instanceof ProviderFailureError ? err : firstEventTimeoutError()
-          attempt.failure = typed
+          attempt.failure = err
           stalled = 'first_event'
-          failStream(typed)
+          failStream(err)
         }
         onTotalAbortHook = () => {
           const reason = totalSignal.reason
@@ -602,9 +599,13 @@ export function makeFetch(
           failStream(err)
         }
 
+        let fault: StreamFault | null = null
         const sanitized = sanitizeProviderStream(response.body, settings.key, settings.protocol, {
           secrets: getSecrets,
           responseLimit,
+          onFault: refused => {
+            fault = refused
+          },
           onFrame: data => {
             sawDone ||= isDoneSentinel(data)
             const progress = sseFrameProgress(data)
@@ -695,10 +696,10 @@ export function makeFetch(
           .pipeTo(monitor.writable, { preventAbort: true }) // source errors become a typed drop via failStream
           .catch((pipeErr: unknown) => {
             if (!errored && !stalled && !streamAborted) {
-              if (pipeErr instanceof StreamFault) {
-                // local refusal: untyped, so never re-sent
+              if (fault !== null) {
+                // local refusal: no provider failure, so never re-sent
                 recordedParts.push('') // the HTTP exchange happened: record its status, body withheld
-                return failStream(pipeErr)
+                return failStream(new Error(fault.message))
               }
               const dropErr =
                 pipeErr instanceof ProviderFailureError
