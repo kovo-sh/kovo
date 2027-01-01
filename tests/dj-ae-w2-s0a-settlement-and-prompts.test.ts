@@ -111,9 +111,11 @@ function surface() {
         ...{ attestedOwners: [], wireObservedServedIdParams: servedIdParams, probedInput },
         verdict: confirmed
           ? { kind: 'confirmed', receiptId: 'rc' }
-          : { kind: 'policy_sealed', outcome: 'open' },
+          : {
+              ...{ kind: 'policy_sealed', outcome: 'open', rounds: [] },
+              sealed: { kind: 'named', claims: ['intra_tenant_rbac'] },
+            },
         reasonCode: confirmed ? 'confirmed' : 'effect_policy_open',
-        ...(confirmed ? {} : { sealedClaims: ['intra_tenant_rbac'] }),
       })
       assert.equal(out.kind, 'recorded')
     },

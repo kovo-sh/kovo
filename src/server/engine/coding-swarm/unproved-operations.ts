@@ -348,7 +348,9 @@ function accessStandingsOf(
   isJudged: (subject: AccessSubject) => boolean,
   { gradeOf, refusedPersonas }: AccessOrder,
 ): { readonly accessOpen: readonly AccessOpenFact[]; readonly covered: ReadonlySet<string> } {
-  const sealing = proofs.filter(p => p.verdict.kind === 'policy_sealed' && sealsAccess(p))
+  const sealing = proofs.filter(
+    ({ verdict }) => verdict.kind === 'policy_sealed' && sealsAccess(verdict.sealed),
+  )
   const isSealed = accessJudgeOf(
     sealing.map(p => ({
       subject: accessSubjectOf(p),
