@@ -7,7 +7,10 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { type AskReviewer, opusReviewer } from '../scripts/lib/post-merge-review-absence-proof-review.mts'
+import {
+  type AskReviewer,
+  opusReviewer,
+} from '../scripts/lib/post-merge-review-absence-proof-review.mts'
 import { sha256 } from '../scripts/lib/post-merge-review-absence-proof-trees.mts'
 import { readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
 import {
@@ -232,7 +235,12 @@ say({ type: 'result', subtype: 'success', is_error: false, result })`,
   const valueOf = (flag: string) => args[args.indexOf(flag) + 1]
   assert.deepEqual([valueOf('--model'), valueOf('--tools')], [OPUS, 'Read,Grep,Glob'])
   assert.ok(args.includes('--no-session-persistence'))
-  for (const flag of ['--resume', '--continue', '--permission-mode', '--dangerously-skip-permissions'])
+  for (const flag of [
+    '--resume',
+    '--continue',
+    '--permission-mode',
+    '--dangerously-skip-permissions',
+  ])
     assert.ok(!args.includes(flag), flag)
 
   const [proof] = readLedger(f.ledger).absenceProofs

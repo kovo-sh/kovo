@@ -141,7 +141,11 @@ test('Opus reviews every kernel change; what Neon signed before stays valid', ()
   assert.deepEqual(selectKernelReviewer('opus'), { model: opus, reason: 'explicit_opus' })
   for (const signed of [opus, 'gemini-4-neon-high'])
     assert.equal(attestedReviewerModel([signed]), signed)
-  assert.equal(attestedReviewerModel(['gemini-4-neon-high'], opus), null, 'not in a review of today')
+  assert.equal(
+    attestedReviewerModel(['gemini-4-neon-high'], opus),
+    null,
+    'not in a review of today',
+  )
 })
 
 test('the reviewer brief states the three blocking criteria and the default repair', () => {

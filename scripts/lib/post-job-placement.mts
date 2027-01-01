@@ -483,8 +483,7 @@ function nextPick(
   const at = c.clock.now()
   const reason = turn.kind === 'answered' ? 'shared_probe' : turn.reason
   c.say(placeWakeLine(job.stream, reason, at - t0))
-  if (turn.kind === 'answered')
-    return { r: { status: null }, d: turn.decision, mark: turn.mark }
+  if (turn.kind === 'answered') return { r: { status: null }, d: turn.decision, mark: turn.mark }
   const pick = again()
   if (pick.d?.action !== 'place') line.refused(pick.mark, at, pick.d)
   return pick

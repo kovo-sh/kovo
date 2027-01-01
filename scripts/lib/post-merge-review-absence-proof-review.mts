@@ -13,7 +13,11 @@ import { runPlacedSession } from './kovo-dispatch-kernel-review-session.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import type { FoldedFinding } from './post-merge-review-ledger.mts'
 import type { TreeRun } from './post-merge-review-absence-proof-run.mts'
-import { type ProofTrees, REVIEW_DIR, reviewCommit } from './post-merge-review-absence-proof-trees.mts'
+import {
+  type ProofTrees,
+  REVIEW_DIR,
+  reviewCommit,
+} from './post-merge-review-absence-proof-trees.mts'
 import { git } from './worktree-snapshot.mts'
 
 export interface ReviewQuestion {

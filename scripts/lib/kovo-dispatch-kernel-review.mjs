@@ -83,9 +83,7 @@ export {
 } from './kovo-dispatch-repair-brief.mts'
 // The kernel-lane rule (one definition, shared with the pre-enqueue kernel guard).
 export { KERNEL_DIR_PREFIX, KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneFilesTouched }
-export {
-  KERNEL_REVIEW_MODEL,
-} from './kernel-review-spillover-fallback.mts'
+export { KERNEL_REVIEW_MODEL } from './kernel-review-spillover-fallback.mts'
 export {
   attestedReviewerModel,
   buildKernelReviewPrompt,

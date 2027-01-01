@@ -178,14 +178,18 @@ function review(t: TestContext, opus: readonly Reply[]) {
   return { failure, ran, deps, log: lines.join('\n') }
 }
 
-test('a review that memory ended without a verdict is run again, and that rejection stands', LINUX, t => {
-  const rejects = { status: 0, stdout: 'KERNEL_REVIEW_REJECT\na clean twin confirms' }
-  const r = review(t, [{ status: 137 }, rejects])
-  assert.equal(r.ran, 2, r.log)
-  assert.match(r.log, /KERNEL_REVIEW_OOM_RERUN .*reason=session_oom detail="exit-137;/)
-  assert.equal(r.deps.reviewer.model, OPUS)
-  assert.match(r.failure?.detail ?? '', /^reviewer rejected/)
-})
+test(
+  'a review that memory ended without a verdict is run again, and that rejection stands',
+  LINUX,
+  t => {
+    const rejects = { status: 0, stdout: 'KERNEL_REVIEW_REJECT\na clean twin confirms' }
+    const r = review(t, [{ status: 137 }, rejects])
+    assert.equal(r.ran, 2, r.log)
+    assert.match(r.log, /KERNEL_REVIEW_OOM_RERUN .*reason=session_oom detail="exit-137;/)
+    assert.equal(r.deps.reviewer.model, OPUS)
+    assert.match(r.failure?.detail ?? '', /^reviewer rejected/)
+  },
+)
 
 test('a rejection of a session that lost a child to the cap is never reviewed away', LINUX, t => {
   const line = `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: 'reject', bypassCaseId: 'c', summary: 'no' })}`

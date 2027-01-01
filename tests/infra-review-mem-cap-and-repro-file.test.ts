@@ -377,18 +377,13 @@ test('a remote session on a node without scopes keeps the heap cap and warns', L
 function localSession(h: ReturnType<typeof host>, wt: string, env: NodeJS.ProcessEnv = h.env) {
   const pool = JSON.stringify({ nodes: ['local', 'n1'] })
   const at = { ...env, KOVO_POOL_OFF: '1', KOVO_COMPUTE_POOL: pool }
-  return runPlacedSession(
-    { stream: 's', branch: 'agents/s', localWorktree: wt },
-    'p',
-    'kovo-x-',
-    {
-      repoRoot: wt,
-      env: at,
-      say: () => {},
-      spawnSync,
-      opts: { cwd: wt, env: at, encoding: 'utf8', maxBuffer: 64 << 20 },
-    },
-  )
+  return runPlacedSession({ stream: 's', branch: 'agents/s', localWorktree: wt }, 'p', 'kovo-x-', {
+    repoRoot: wt,
+    env: at,
+    say: () => {},
+    spawnSync,
+    opts: { cwd: wt, env: at, encoding: 'utf8', maxBuffer: 64 << 20 },
+  })
 }
 
 test('a session on this host is capped when the launcher it starts caps nothing', LINUX, t => {

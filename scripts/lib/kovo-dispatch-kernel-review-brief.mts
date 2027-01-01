@@ -77,10 +77,7 @@ export function attestedReviewerModel(
 }
 
 /** The `KERNEL_REVIEW_MODEL_SELECTED` telemetry line of one chain's reviewer. */
-export function kernelReviewerLine(
-  stream: string,
-  r: KernelReviewer,
-): string {
+export function kernelReviewerLine(stream: string, r: KernelReviewer): string {
   return `[kovo-dispatch] KERNEL_REVIEW_MODEL_SELECTED model=${r.model} reason=${r.reason} job=${stream}`
 }
 
