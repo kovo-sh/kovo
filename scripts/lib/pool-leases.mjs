@@ -77,7 +77,7 @@ export function isLedgerUnavailable(err) {
   return typeof err?.code === 'string'
 }
 
-function leasesPath(env = process.env) {
+export function leasesPath(env = process.env) {
   if (env.KOVO_POOL_LEASES_PATH) return env.KOVO_POOL_LEASES_PATH
   return join(resolveLocalPath('state', { node: null, env }), 'pool-leases.json')
 }
@@ -161,16 +161,19 @@ function upgradeLease(l) {
   }
 }
 
+function ledgerOf(raw) {
+  if (!raw || typeof raw !== 'object') return emptyLedger()
+  return {
+    version: LEASES_VERSION,
+    leases: Array.isArray(raw.leases) ? raw.leases.map(upgradeLease).filter(Boolean) : [],
+    lastPlacedAt: parseLastPlacedAt(raw.lastPlacedAt),
+    gateDemand: parseGateDemand(raw.gateDemand),
+  }
+}
+
 function parseLedger(text) {
   try {
-    const raw = JSON.parse(text)
-    if (!raw || typeof raw !== 'object') return emptyLedger()
-    return {
-      version: LEASES_VERSION,
-      leases: Array.isArray(raw.leases) ? raw.leases.map(upgradeLease).filter(Boolean) : [],
-      lastPlacedAt: parseLastPlacedAt(raw.lastPlacedAt),
-      gateDemand: parseGateDemand(raw.gateDemand),
-    }
+    return ledgerOf(JSON.parse(text))
   } catch (err) {
     // Corrupt / partial legacy file: start a fresh ledger (leases are advisory, TTL-bounded), but
     // never silently: surface the reset so a recurring writer bug stays visible.
@@ -182,9 +185,9 @@ function parseLedger(text) {
   }
 }
 
-function readLedgerFile(path) {
+function readLedgerFile(path, parse = parseLedger) {
   try {
-    return parseLedger(readFileSync(path, 'utf8'))
+    return parse(readFileSync(path, 'utf8'))
   } catch (err) {
     if (err?.code === 'ENOENT') return emptyLedger()
     throw err
@@ -249,6 +252,18 @@ export function readLeaseSnapshot(opts = {}) {
       gateDemand: freshGateDemand(ledger.gateDemand, o.now),
     },
   }))
+}
+
+/**
+ * One mark per node of `nodes` without a live lease; the node's next placement (a later millisecond) changes it. For a waiter that looks on
+ * every change of the ledger (tests-only-wake.mts): it takes no lock and writes nothing, and the file is always whole
+ * (written by rename). It decides no placement. Throws when the file cannot be read or is damaged.
+ */
+export function freeNodeMarks(nodes, { env = process.env, now = Date.now() } = {}) {
+  const ledger = readLedgerFile(leasesPath(env), text => ledgerOf(JSON.parse(text)))
+  const theirs = ledger.leases.filter(l => nodes.includes(l.node))
+  const leased = new Set(pruneLeases(theirs, now).map(l => l.node))
+  return nodes.filter(n => !leased.has(n)).map(n => `${n}@${ledger.lastPlacedAt[n] ?? 0}`)
 }
 
 /**

@@ -27,6 +27,13 @@ export interface PlacementLeaseSpec {
 export declare function createMemoryLeaseStore(): MemoryLeaseStore
 export declare function underTestRunner(env?: Env, execArgv?: readonly string[]): boolean
 export declare function leasesDisabled(env?: Env, execArgv?: readonly string[]): boolean
+/** The ledger file of `env`. */
+export declare function leasesPath(env?: Env): string
+/** One mark per node without a live lease, changed by its next placement; no lock, no write. Throws: unreadable. */
+export declare function freeNodeMarks(
+  nodes: readonly string[],
+  opts?: { readonly env?: Env; readonly now?: number },
+): string[]
 /** The part of a job's wait (pool-critical-waiter.mts `JobWait`) the ledger reads and keeps. */
 export interface WaitStart {
   readonly id: string

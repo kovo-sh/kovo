@@ -31,6 +31,7 @@ import {
   snapshotWorktree,
 } from '../scripts/lib/session-tests-run.mts'
 import { ensureInfoExcludes, SESSION_TESTS_DIR } from '../scripts/lib/worker-inbox.mts'
+import { holdMachine, NO_POLL, refusals } from './helpers/held-machine.ts'
 import { macGateRig } from './helpers/mac-gate-rig.ts'
 import { IDLE_PROBE } from './helpers/pool-probe-fixture.ts'
 import { spawnAsync, startForTest, UNTIL_THE_TEST_ENDS } from './helpers/spawn-async.ts'
@@ -505,6 +506,24 @@ describe('a session and its tests on a tests-only machine', { concurrency: 4 }, 
       rig.here(),
       MANY.filter(f => f === FIRST || !there.includes(f)),
     )
+  })
+
+  test('a machine is given back while the session alone waits on a long timer: it has it at once', async t => {
+    const rig = rigOf(t)
+    Object.assign(rig.env, NO_POLL)
+    rig.machine({})
+    const giveBack = holdMachine(rig.env, MAC)
+    rig.job()
+    rig.serve()
+    const run = rig.session()
+    await until('a look in vain', () => refusals(rig.dir) > 0, t)
+    assert.deepEqual(rig.rows(), [])
+    giveBack()
+    await rig.taken()
+    rig.go()
+    const r = await run
+    assert.equal(last(r.stdout), `session-tests: 24 file(s), 0 failed; ran 1 here, 23 on ${MAC}`)
+    await rig.gone()
   })
 
   test('a merge gate that gets no machine stands where a session looks, until it is over', async t => {
