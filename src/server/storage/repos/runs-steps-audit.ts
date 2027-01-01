@@ -28,7 +28,16 @@ import {
 } from '../store-session.ts'
 import { decodeRows, isRow, sqlNullable, sqlNumber, sqlText, type RowCodec } from './decode-row.ts'
 import { own } from '../../interlock/owner.ts'
-import { eventFor, loadRun, type On, Phase, run, Run as RunState, saveRun, statusOf } from '../run-machine.ts'
+import {
+  eventFor,
+  loadRun,
+  type On,
+  Phase,
+  run,
+  Run as RunState,
+  saveRun,
+  statusOf,
+} from '../run-machine.ts'
 import { RunsEventsRepository } from './runs-events.ts'
 import { SQLITE_CONSTRAINT_UNIQUE } from '../store-facade-migrations.ts'
 
@@ -352,7 +361,8 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
         {
           client: this.session.client,
           event: (runId, kind, message, detail) => this.session.event(runId, kind, message, detail),
-          refreshReadyChainSteps: (runId, goalRevision) => this.refreshReadyChainSteps(runId, goalRevision),
+          refreshReadyChainSteps: (runId, goalRevision) =>
+            this.refreshReadyChainSteps(runId, goalRevision),
         },
         { id, status: statusOf(from), goalRevision: this.run(id).goalRevision },
         statusOf(to),

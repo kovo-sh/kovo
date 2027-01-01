@@ -1,5 +1,20 @@
 import type { Result } from '../../src/server/core/fx/result.ts'
-import { type AnyOf, cause, count, events, failures, ignore, jobsOf, machine, nothing, type Of, oneOf, states, text, words } from '../../src/server/interlock/machine.ts'
+import {
+  type AnyOf,
+  cause,
+  count,
+  events,
+  failures,
+  ignore,
+  jobsOf,
+  machine,
+  nothing,
+  type Of,
+  oneOf,
+  states,
+  text,
+  words,
+} from '../../src/server/interlock/machine.ts'
 
 // ── 1. What can go wrong with Docker. Anything else it throws is a bug in our code.
 export const Fail = failures({
@@ -11,7 +26,10 @@ type Fail<K extends AnyOf<typeof Fail>['kind']> = Of<typeof Fail, K>
 
 // Each tool says which failures it can have. Starting can fail in three ways, removing in one.
 export interface Docker {
-  boot(generation: string, stop: AbortSignal): Promise<Result<void, Fail<'ImageMissing' | 'PortTaken' | 'DockerDown'>>>
+  boot(
+    generation: string,
+    stop: AbortSignal,
+  ): Promise<Result<void, Fail<'ImageMissing' | 'PortTaken' | 'DockerDown'>>>
   remove(generation: string): Promise<Result<void, Fail<'DockerDown'>>>
 }
 
@@ -51,7 +69,10 @@ export type No = (typeof No)[keyof typeof No]
 
 // ── 5. The rules
 type Has = { readonly generation: string }
-const stopBecause = (last: Parameters<typeof Ended.say>[0]) => ({ generation }: Has) => Lab.Stopping({ generation, last })
+const stopBecause =
+  (last: Parameters<typeof Ended.say>[0]) =>
+  ({ generation }: Has) =>
+    Lab.Stopping({ generation, last })
 const job = jobsOf<Lab, Docker>()
 
 export const lab = machine<typeof Lab, typeof On, No, Docker>(Lab, On, {
@@ -95,10 +116,15 @@ export const lab = machine<typeof Lab, typeof On, No, Docker>(Lab, On, {
 // ── 6. What the user sees. A new state without a line here does not compile.
 export const describe = (s: Lab): string => {
   switch (s.kind) {
-    case 'Idle': return Ended.say(s.last)
-    case 'Booting': return 'The lab is starting.'
-    case 'Active': return 'The lab is running.'
-    case 'Stopping': return 'The lab is stopping.'
-    case 'Stuck': return 'The lab could not be cleaned up. Stop it again.'
+    case 'Idle':
+      return Ended.say(s.last)
+    case 'Booting':
+      return 'The lab is starting.'
+    case 'Active':
+      return 'The lab is running.'
+    case 'Stopping':
+      return 'The lab is stopping.'
+    case 'Stuck':
+      return 'The lab could not be cleaned up. Stop it again.'
   }
 }

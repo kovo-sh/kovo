@@ -75,8 +75,11 @@ export function realRunStore(
     .run()
   /** A new run waits for consent, as in the product; its own events then bring it into the state the test names. */
   const addRun = (seed: string | SeededRun): void => {
-    const { status = 'running', phase = 'investigation', ...run } =
-      typeof seed === 'string' ? { id: seed } : seed
+    const {
+      status = 'running',
+      phase = 'investigation',
+      ...run
+    } = typeof seed === 'string' ? { id: seed } : seed
     store.db
       .insert(runs)
       .values({

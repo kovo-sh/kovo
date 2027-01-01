@@ -169,10 +169,22 @@ async function seedMainWorkspace(dataDir: string): Promise<SeedIds> {
 
     const db = s.client
     const now = Date.now()
-    placeRun(s, stress.id, { status: 'complete', phase: 'complete', spentUsd: 1234.56, spentRequests: 999_999, turnsUsed: 9_999, createdAt: now - 3_600_000 })
-    placeRun(s, paused.id, { status: 'paused', phase: 'investigation', spentUsd: 2.5, spentRequests: 120, turnsUsed: 14, createdAt: now - 120_000 })
-    placeRun(s, waiting.id, { status: 'waiting', phase: 'verification', spentUsd: 1.25, spentRequests: 80, turnsUsed: 9, createdAt: now - 60_000 })
-    placeRun(s, stopped.id, { status: 'stopped', phase: 'investigation', spentUsd: 0.5, spentRequests: 10, turnsUsed: 3, createdAt: now - 30_000 })
+    placeRun(s, stress.id, {
+      status: 'complete', phase: 'complete', spentUsd: 1234.56, spentRequests: 999_999,
+      turnsUsed: 9_999, createdAt: now - 3_600_000,
+    })
+    placeRun(s, paused.id, {
+      status: 'paused', phase: 'investigation', spentUsd: 2.5, spentRequests: 120,
+      turnsUsed: 14, createdAt: now - 120_000,
+    })
+    placeRun(s, waiting.id, {
+      status: 'waiting', phase: 'verification', spentUsd: 1.25, spentRequests: 80,
+      turnsUsed: 9, createdAt: now - 60_000,
+    })
+    placeRun(s, stopped.id, {
+      status: 'stopped', phase: 'investigation', spentUsd: 0.5, spentRequests: 10,
+      turnsUsed: 3, createdAt: now - 30_000,
+    })
     const addAsset = db.prepare('INSERT INTO project_assets (id, project_id, origin, source, third_party, include_subdomains) VALUES (?, ?, ?, ?, 0, 0)')
     db.exec('BEGIN')
     addAsset.run(randomUUID(), workbench.id, 'https://extra-31.dyad.sh', 'Manual entry')
