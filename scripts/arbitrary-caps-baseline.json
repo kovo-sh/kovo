@@ -88,10 +88,6 @@
     "src/server/core/url/static-route-literal.ts": { "COUNT-CAP-CONST": 3 },
     "src/server/coverage-category.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/discovery/graph/world-graph-openapi.ts": { "COUNT-CAP-CONST": 1 },
-    "src/server/discovery/surface/subdomain-discovery.ts": {
-      "COUNT-CAP-CONST": 1,
-      "ALIASED-CAP-CONST": 1
-    },
     "src/server/discovery/workspace-file-budget.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/engine/deep-entity-ids.ts": { "COUNT-CAP-CONST": 3 },
     "src/server/engine/live-bootstrap.ts": { "COUNT-CAP-CONST": 1 },

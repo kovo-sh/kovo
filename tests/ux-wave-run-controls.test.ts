@@ -7,11 +7,6 @@ import test from 'node:test'
 import ts from 'typescript-v6'
 import { newRun, runCommand } from '../src/domain.ts'
 import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
-import {
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
-  rankScopeAssets,
-} from '../src/server/discovery/surface/subdomain-discovery.ts'
 import { Store } from '../src/server/store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -270,8 +265,6 @@ test('defaultScopeAssetIds lets project defaultScope override !thirdParty so app
     computeServerScopeRanking(
       pendingRun,
       { seeds: ['https://app.example.test'], defaultScope },
-      [],
-      { rankScopeAssets, autoAdmitAnchorForOrigin, matchesAutoAdmitAnchor },
     ).recommendedScopeAssetIds
 
   // Saved project defaultScope includes a third-party host -> MUST stay checked!

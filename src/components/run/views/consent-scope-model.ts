@@ -82,7 +82,7 @@ export interface Draft {
 
 /**
  * Resolve default checked candidate IDs for scope review: the approved scope once a revision
- * exists, else the server-authoritative ranking (`computeServerScopeRanking`, full PSL) filtered
+ * exists, else the server-authoritative ranking (`computeServerScopeRanking`) filtered
  * to live candidates.
  */
 export function defaultScopeAssetIds(
@@ -104,10 +104,10 @@ export function useScopeModel() {
   const r = detail.run
   const p = detail.project
   const serverRecommendedIds = detail.recommendedScopeAssetIds
-  const rankedAssets = detail.rankedAssets
+  const rankedIds = detail.rankedScopeAssetIds
   return useMemo(() => {
     const discovery = r.phase === 'consent'
-    const rankedById = new Map(rankedAssets.map(a => [a.id, a]))
+    const rankOf = new Map(rankedIds.map((id, rank) => [id, rank]))
     const hosts = discovery
       ? p.seeds.map(s => ({
           id: s,
@@ -116,20 +116,18 @@ export function useScopeModel() {
           source: 'Project seed',
           externalCname: null as string | null,
           dnsSource: null as unknown,
-          sameApexOutsideAnchor: false,
         }))
-      : r.candidates.map(c => ({
+      : r.candidates.toSorted((a, b) => (rankOf.get(a.id) ?? 0) - (rankOf.get(b.id) ?? 0)).map(c => ({
           id: c.id,
           origin: c.origin,
           thirdParty: c.thirdParty,
           source: c.source,
           externalCname: c.dnsSource?.externalAliases?.[0] ?? null,
           dnsSource: c.dnsSource ?? null,
-          sameApexOutsideAnchor: rankedById.get(c.id)?.sameApexOutsideAnchor ?? false,
         }))
     const defaults = defaultScopeAssetIds(r, serverRecommendedIds)
     return { discovery, hosts, defaults }
-  }, [r, p, serverRecommendedIds, rankedAssets])
+  }, [r, p, serverRecommendedIds, rankedIds])
 }
 
 export function initialDraft(
@@ -171,27 +169,4 @@ export function scopeCommand(
           maxRpsPerOrigin: d.maxRpsPerOrigin,
         }),
   }
-}
-
-/**
- * Determine whether background subdomain discovery is currently in flight for a run in review.
- * Combines the `runData` snapshot flag (`initialPending`) with live SSE events so the banner
- * shows immediately on instant navigation and clears as soon as `discovery.subdomains_discovered` arrives.
- */
-export function isSubdomainDiscoveryActive(
-  phase: string,
-  initialPending: boolean | undefined,
-  events: readonly { id: number; kind: string }[],
-): boolean {
-  if (phase !== 'review') return false
-  let liveStartedId = -1
-  let liveDiscoveredId = -1
-  for (const ev of events) {
-    if (ev.kind === 'discovery.subdomains_started' && ev.id > liveStartedId) liveStartedId = ev.id
-    if (ev.kind === 'discovery.subdomains_discovered' && ev.id > liveDiscoveredId)
-      liveDiscoveredId = ev.id
-  }
-  if (liveDiscoveredId > liveStartedId) return false
-  if (liveStartedId > liveDiscoveredId) return true
-  return Boolean(initialPending)
 }
