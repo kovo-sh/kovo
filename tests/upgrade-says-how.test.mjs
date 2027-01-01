@@ -11,11 +11,13 @@
 import assert from 'node:assert/strict'
 import {
   cpSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -83,6 +85,11 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
     /** Does the server's container run? One that is off changes nothing any more. */
     on: false,
     stopFails: false,
+    /** Docker does not say how the server's container is, or runs no program on the database. */
+    silent: false,
+    lookFails: false,
+    /** Docker's own port is open while the container runs, and hangs up when nobody listens in it. */
+    hangsUp: false,
     /** How often Docker started the server again by itself since the last `up`. */
     restarts: 0,
     /** For each look at the database: did the server's container run then? */
@@ -108,7 +115,8 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
   const runner = async (_command, args) => {
     const last = docker.log.at(-1)
     if (args.includes('{{json .State}}')) {
-      if (last === undefined) return { code: 1, stdout: '', stderr: 'No such container' }
+      if (last === undefined || docker.silent)
+        return { code: 1, stdout: '', stderr: 'No such container' }
       const ended = last.says !== null && waited >= last.endsAt
       return ok(
         JSON.stringify({ Running: docker.on, Restarting: docker.on && ended, StartedAt: last.at }),
@@ -137,6 +145,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       const tag = /:(v[^:]+)$/.exec(args.at(-1))?.[1] ?? readState(home).tag
       return ok(JSON.stringify({ 'org.opencontainers.image.version': tag }))
     }
+    if (args.includes('run') && docker.lookFails) return { code: 1, stdout: '', stderr: 'no space' }
     if (args.includes('run') && docker.data !== null)
       return ok(`${JSON.stringify(onDatabase(args.at(-1)))}\n`)
     if (args.includes('stop')) {
@@ -173,7 +182,8 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       },
       request: async url => {
         assert.ok(String(url).startsWith(URL_HERE), `asked ${url}`)
-        if (!docker.serverUp) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+        const code = docker.on && docker.hangsUp ? 'ECONNRESET' : 'ECONNREFUSED'
+        if (!docker.serverUp) throw Object.assign(new Error(code), { code })
         return { status: 200, headers: {}, text: 'ok' }
       },
       readTextFile: path => {
@@ -854,6 +864,187 @@ test('--back stops a server that is still at work on the database before it says
     }
     assert.match(back.data.message, /so Kovo only stopped its server\. The version before can open/)
   }
+})
+
+test('a server that dies in the change each time, and that Docker starts again each time, is a failed update', async t => {
+  const pc = await updated(t)
+  const says = { stdout: '', stderr: wordsOf(t).slice(0, 2).join('') }
+  Object.assign(pc.docker, { sick: true, changes: false, after: Infinity, hangsUp: true, says })
+  const onWait = waited => {
+    if (waited % 20_000 !== 0) return
+    pc.docker.restarts += 1
+    const at = new Date(Date.UTC(2026, 11, 31, 1) + waited).toISOString()
+    pc.docker.log.push({ at, says, endsAt: Infinity })
+  }
+  const answer = await pc.json({}, { onWait })
+  assert.ok(pc.docker.restarts > 5)
+  assert.doesNotMatch(answer.data.message, /Nothing has failed/)
+  assert.ok(commands(answer).length > 0, 'the user is told how to get back')
+})
+
+const LONG_AGO = new Date('2026-01-02T03:04:00Z')
+/** An update to `form`, long before the one of the test, left its copy. Much was done in Kovo since. */
+function olderCopy(t, pc, form) {
+  const path = join(pc.docker.data, 'kovo.sqlite')
+  pc.sql(`UPDATE workspaces SET name = 'long ago'; PRAGMA user_version = ${form - 1}`)
+  const client = openSqliteDatabase(path)
+  const said = t.mock.method(console, 'error', () => {})
+  changeStoreForm(client, path, [{ version: form, name: 'x', up() {} }])
+  said.mock.restore()
+  client.close()
+  utimesSync(`${path}.form-${form - 1}`, LONG_AGO, LONG_AGO)
+  pc.sql("UPDATE workspaces SET name = 'work of 0.0.6'")
+}
+
+test('the way back that a failed update names does not take back the update before it too', async t => {
+  const pc = await updated(t)
+  olderCopy(t, pc, STORE_SCHEMA_VERSION - 1)
+  // The new server never gets to the database, and Docker does not get it stopped the first time.
+  Object.assign(pc.docker, { sick: true, changes: false, stopFails: true })
+  const named = commands(await pc.json())
+  pc.docker.stopFails = false
+  if (named.some(line => line.includes('--back'))) {
+    const question = await pc.json({ back: true })
+    assert.equal(question.status, 'needs_human')
+    await pc.json({ back: true, yes: true })
+  }
+  assert.equal(pc.name(), 'work of 0.0.6', `after following: ${named.join(' ; ')}`)
+  assert.equal(named[0]?.replace(/ --json$/, ''), EARLIER)
+
+  // Who goes back all the same gets the same answer, and the old copy stays where it is.
+  const back = await pc.json({ back: true, yes: true })
+  assert.match(
+    back.data.message,
+    /the one of 2026-01-02 03:04 UTC is from an update before it, so Kovo only stopped its server\. The version before can open/,
+  )
+  assert.equal(pc.name(), 'work of 0.0.6')
+})
+
+test('whoever follows each line that a failed update names, word for word, keeps all work from before the update', async t => {
+  const pc = await updated(t)
+  const [home, data] = [pc.home, pc.docker.data]
+  const form = STORE_SCHEMA_VERSION - 1
+  const backLine = `kovo upgrade --back --dir ${home}`
+  /** `--back`, and the line of its question after a yes. What it names then is the version before. */
+  const goesBack = async () => {
+    let answer = await pc.json({ back: true })
+    if (answer.status === 'needs_human') {
+      assert.deepEqual(commands(answer), [`kovo upgrade --back --yes --dir ${home} --json`])
+      answer = await pc.json({ back: true, yes: true })
+      assert.equal(answer.status, 'ok', answer.data.message)
+    }
+    assert.ok(answer.data.message.includes(EARLIER), answer.data.message)
+  }
+  const change = () => new Store(data).close()
+  // The look before the update still worked.
+  const lookBreaks = { onStart: () => void (pc.docker.lookFails = true) }
+  /** What goes wrong in the update, and what the server that nobody stopped does after the answer. */
+  const failures = {
+    'it did not touch the database': {},
+    'it changed the database': { changes: true },
+    'it cannot be stopped': { stopFails: true },
+    'it cannot be stopped, and changes the database later': { stopFails: true, later: change },
+    'it changed the database and cannot be stopped': { changes: true, stopFails: true },
+    'it changes the database right before it ends': { onStop: change },
+    'Docker does not say how it is': { silent: true },
+    'Docker does not say how it is, and it changes the database later': {
+      ...{ silent: true, later: change },
+    },
+    'nobody can look at the database': lookBreaks,
+    'nobody can look at the database, which it changed': { ...lookBreaks, changes: true },
+    'the wait was cut off': { cutOff: true, hangsUp: true },
+    'the wait was cut off, and it changed the database': { cutOff: true, changes: true },
+  }
+  const well = { sick: false, changes: false, stopFails: false, silent: false, lookFails: false }
+  const calm = { ...well, hangsUp: false, onStart: () => {}, onStop: () => {}, on: false, log: [] }
+  const keep = [home, data].map(folder => [folder, `${folder}-kept`])
+  t.after(() => keep.forEach(([, kept]) => rmSync(kept, { recursive: true, force: true })))
+  for (const hasOlder of [false, true]) {
+    if (hasOlder) olderCopy(t, pc, form)
+    else pc.sql("UPDATE workspaces SET name = 'work of 0.0.6'")
+    for (const [from, to] of keep) cpSync(from, to, { recursive: true, preserveTimestamps: true })
+    for (const [why, { later, cutOff = false, ...failure }] of Object.entries(failures)) {
+      const about = `${why}${hasOlder ? ', and there is a copy from the update before' : ''}`
+      Object.assign(pc.docker, calm, { sick: true }, failure)
+      if (cutOff) Object.assign(pc.docker, { after: Infinity })
+      const answer = await pc.json(cutOff ? { wait: false } : {})
+      const { message } = answer.data
+      const named = cutOff ? [backLine] : commands(answer).map(line => line.replace(/ --json$/, ''))
+      later?.()
+      // Docker is well again, and the server as it was.
+      Object.assign(pc.docker, { stopFails: false, silent: false, lookFails: false })
+      if (named[0] === backLine) await goesBack()
+      else assert.deepEqual(named, [EARLIER, `kovo up --dir ${home}`], about)
+      if (lookAtStore(data, form).refusal !== null) {
+        assert.ok(message.includes(`cannot open the database, run \`${backLine}\``), about)
+        await goesBack()
+      }
+      assert.equal(lookAtStore(data, form).refusal, null, `the version before opens it: ${about}`)
+      assert.equal(pc.name(), 'work of 0.0.6', about)
+      for (const [to, from] of keep) {
+        rmSync(to, { recursive: true, force: true })
+        cpSync(from, to, { recursive: true, preserveTimestamps: true })
+      }
+      Object.assign(pc.docker, { after: 0 })
+    }
+  }
+})
+
+test('--back names the time of a copy from before the last update, what is lost, and the version that needs no copy', async t => {
+  const pc = await updated(t)
+  olderCopy(t, pc, STORE_SCHEMA_VERSION)
+  assert.equal((await pc.json()).data.kind, 'upgraded')
+  const question = await pc.json({ back: true })
+  assert.equal(question.status, 'needs_human')
+  assert.match(
+    question.data.message,
+    /as it was on 2026-01-02 03:04 UTC, .* is lost .* Kovo v0\.0\.6 can open the database as it is, with nothing lost\./,
+  )
+  assert.equal(pc.name(), 'work of 0.0.6')
+  const back = await pc.json({ back: true, yes: true })
+  assert.match(back.data.message, /is as it was on 2026-01-02 03:04 UTC, before the update/)
+})
+
+test('a changed database without a copy for the version before: nobody is sent to --back, and --back says why', async t => {
+  const pc = await updated(t)
+  Object.assign(pc.docker, { sick: true, changes: true })
+  pc.docker.onStop = () => {
+    const copy = join(pc.docker.data, `kovo.sqlite.form-${STORE_SCHEMA_VERSION - 1}`)
+    if (existsSync(copy)) rmSync(copy)
+  }
+  const failed = await pc.json()
+  const back = await pc.json({ back: true })
+  for (const { status: how, data } of [failed, back]) {
+    assert.equal(how, 'error')
+    assert.match(data.message, /cannot open it, and there is no copy from before the update/)
+    assert.doesNotMatch(data.message, /--back|To install|as it is/)
+  }
+  assert.deepEqual(commands(failed), [])
+})
+
+test('--back after an update that was cut off in its wait, with a server that hangs, names the version before', async t => {
+  const pc = await updated(t)
+  Object.assign(pc.docker, { sick: true, changes: false, after: Infinity, hangsUp: true })
+  // As after Ctrl-C in the wait: the server was started, and nobody saw it healthy.
+  await pc.json({ wait: false })
+  const answer = await pc.json({ back: true })
+  assert.match(answer.data.message, /The version before can open the database as it is/)
+  assert.ok(answer.data.message.includes(EARLIER))
+})
+
+test('--back does not say that it changed nothing once it has stopped the server', async t => {
+  const pc = await updated(t)
+  const says = { stdout: '', stderr: wordsOf(t).slice(0, 2).join('') }
+  Object.assign(pc.docker, { sick: true, changes: false, after: Infinity, says })
+  await pc.json({ wait: false })
+  // The change is done between the look and the stop.
+  pc.docker.onStop = () => new Store(pc.docker.data).close()
+  const said = await pc.upgrade({ back: true }, { interactive: true, ask: async () => 'no' }).then(
+    ({ stdout }) => stdout,
+    error => error.message,
+  )
+  assert.ok(pc.docker.on || !/changed nothing/.test(said), `server stopped, and it says: ${said}`)
+  assert.match(said, /^Kovo stopped its server, which had changed the database by then\. To start/)
 })
 
 test('a start from before this command, which Docker still repeats, is not taken for the new one', async t => {
