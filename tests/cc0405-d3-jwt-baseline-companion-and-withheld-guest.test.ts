@@ -238,6 +238,19 @@ const drawnAs = (value: string) => (r: D3Round) => {
 }
 const unauth = (body: string) => edit('unauth', a => void (a.body = body))
 
+/** The same owner write, listed by the request among the arms it says were refused the canary. */
+const withheldWrite = (request: Json, at: string, side: 'after' | 'before'): Json => {
+  const r = ownerWrite(request, at, side)
+  const effect = r['effect'] as Json
+  const withheld = [...(effect['withheld'] as string[]), 'owner-write']
+  return { ...r, effect: { ...effect, withheld } }
+}
+/** A prefixed draw with seven letters and digits among its separators: too few for one whole piece. */
+const SPARSE = 'kovo_tc_a_b-c_d-e_f-g_-_-_-_-_-'
+/** 15 characters (60 bits) of the canary body, off every encoding boundary, as an app re-encodes a preview of it. */
+const PREVIEW = TAIL.slice(4, 19)
+const ENCODED = { base64url: b64u(PREVIEW), hex: Buffer.from(PREVIEW).toString('hex') }
+
 /** The shared rounds (a cookie beside the token now always refused) and every audited sibling of their boundaries. */
 function corpusPins() {
   const fp = (id: string, rejectedBy: string, request: Json) => {
@@ -396,6 +409,110 @@ function corpusPins() {
         return { ...r, effect: { ...(r['effect'] as Json), withheld: ['control'] } }
       })(),
     ),
+    // R3-05 round 2: an owner write the request lists as withheld still breaks the quiet windows
+    fp(
+      'withheld-owner-write-before-controls',
+      'causal_boundary_uncontrolled:control_state_stale',
+      withheldWrite(d3Request(guestHtml, late), 'probe', 'after'),
+    ),
+    fp(
+      'withheld-owner-write-before-probe',
+      'causal_boundary_uncontrolled:control_state_stale',
+      withheldWrite(d3Request(guestHtml), 'unauth', 'after'),
+    ),
+    // a draw too sparse for any whole piece witnesses nothing
+    fp(
+      'canary-sparse-split-in-token',
+      GAP('canary_sent_by_probe'),
+      d3Request(
+        html,
+        drawnAs(SPARSE),
+        greeting(JSON.stringify({ first: SPARSE.slice(0, 13), last: SPARSE.slice(13) })),
+      ),
+    ),
+    fp(
+      'canary-sparse-shortened-in-guest-view',
+      SERVED,
+      d3Request(guestHtml, drawnAs(SPARSE), unauth(page(`<p>${SPARSE.slice(0, -11)}</p>`))),
+    ),
+    // a short preview of the canary, encoded
+    ...Object.entries(ENCODED).flatMap(([how, shown]) => [
+      fp(
+        `canary-preview-${how}-in-guest-json`,
+        SERVED,
+        d3Request(guest, unauth(JSON.stringify({ user: null, ref: shown }))),
+      ),
+      fp(
+        `canary-preview-${how}-in-invalid-control`,
+        GAP('canary_not_withheld'),
+        d3Request(
+          guest,
+          edit('control', a => void (a.body = JSON.stringify({ error: 'invalid', ref: shown }))),
+        ),
+      ),
+    ]),
+    ...(['base64url', 'hex'] as const).map(how =>
+      fp(
+        `canary-echoed-from-token-split-${how}`,
+        GAP('canary_sent_by_probe'),
+        d3Request(
+          guestHtml,
+          greeting(
+            JSON.stringify({
+              a: Buffer.from(CANARY.slice(0, 23)).toString(how).slice(-20),
+              b: Buffer.from(CANARY.slice(23, 38)).toString(how),
+            }),
+          ),
+        ),
+      ),
+    ),
+    // a page that shows a guest nothing
+    fp(
+      'guest-view-script-only',
+      SERVED,
+      d3Request(guestHtml, unauth(page('<script>boot("account")</script><style>p{}</style>'))),
+    ),
+    fp(
+      'guest-view-template-only',
+      SERVED,
+      d3Request(guestHtml, unauth(page('<template><p>Welcome, guest</p></template>'))),
+    ),
+    fp('canary-word-not-host-drawn', GAP('canary_not_host_drawn'), d3Request(html, drawnAs('About'))),
+    fp(
+      'baseline-status-206',
+      'causal_boundary_uncontrolled:baseline_not_genuine',
+      d3Request(
+        html,
+        edit('baseline', a => void (a.status = 206)),
+      ),
+    ),
+    // TP twins: a guest view that ends in a newline, and one whose text sits beside a script and a template
+    ...Object.entries({
+      'guest-view-json-trailing-newline': d3Request(
+        guest,
+        unauth('{\n  "user": null,\n  "plans": ["free", "team"]\n}\n'),
+      ),
+      'guest-view-text-trailing-newline': d3Request(
+        guestHtml,
+        r => {
+          for (const a of Object.values(r.arms)) a.responseHeaders = { 'content-type': 'text/plain' }
+        },
+        edit('baseline', a => void (a.body = `About ${CANARY}\n`)),
+        edit('probe', a => void (a.body = `About ${CANARY}\n`)),
+        unauth('Welcome, guest\n'),
+      ),
+      'guest-view-html-beside-script': d3Request(
+        guestHtml,
+        unauth(
+          `${page('<script>boot()</script><h1>Welcome, guest</h1><template><p>row</p></template>')}\n`,
+        ),
+      ),
+    }).map(([id, request]) => ({
+      id: `${id}-tp`,
+      side: 'tp' as const,
+      request,
+      expected: { confirmed: true },
+    })),
     // TP twin: the same late controls with no write between
     {
       id: 'controls-after-probe-tp',
@@ -429,6 +546,15 @@ describe('corpus cc0405-d3-jwt-baseline-companion-withheld-fp', () => {
       )
       assert.equal(replayed?.reasonCode, live.ok ? null : live.rejectCode)
     })
+
+  it('0 FP: a canary that is no string is refused, never thrown on or read as no canary', () => {
+    const numeric = (r: D3Round) => void (r.canary = 7 as never)
+    for (const [shape, why] of [
+      [guest, 'causal_boundary_uncontrolled:control_not_denied:not_denied'],
+      [html, 'causal_effect_unwitnessed:canary_not_host_drawn'],
+    ] as const)
+      assert.equal(jwtCausalVerdict(d3Request(shape, numeric)).rejectedBy, why)
+  })
 
   it('a write capsule recorded before D3 replays on the owner read its own effect cites', async () => {
     const write = d3CorpusPins().find(p => p.id === 'write-genuine-baseline-tp')!

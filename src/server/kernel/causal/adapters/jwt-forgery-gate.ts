@@ -116,7 +116,7 @@ function tokenInCarrier(c: HeaderJwtCarrier, value: string): string | null {
 /**
  * CC0405-D3: the round's baseline is a genuine credential's served request on the probe's origin: the broker attached a
  * persona's credential, or the server minted the one it carries. Any whole `2xx` serves (a bodiless write has no payload);
- * a partial one (`207`, data beside errors) does not.
+ * a partial one (`206`, `207`, data beside errors) does not.
  */
 export function baselineGenuine(
   p: FactEvidenceProjection,
@@ -131,7 +131,8 @@ export function baselineGenuine(
     baseline.fact.origin === probe.fact.origin &&
     (custody === 'host_issued' || custody === 'server_minted') &&
     served.kind === 'ok' &&
-    served.payload !== 'partial'
+    served.payload !== 'partial' &&
+    baseline.fact.status !== 206
   )
 }
 

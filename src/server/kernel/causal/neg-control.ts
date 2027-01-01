@@ -32,6 +32,8 @@
  * IR's `neg_control` leaf.
  */
 import type { Claimed } from '../../../shared/brands.ts'
+import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
+import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
 import { isPlainOkStatus } from '../../protocol/wire-outcome.ts'
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
@@ -259,27 +261,40 @@ function boundDenial(
   return premiseMiss(assessBoundDenialControl(p, ctrl, probe, null, acceptance))
 }
 
-const isAlnum = (c: string): boolean => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
-const alnumOf = (text: string): string => [...text.toLowerCase()].filter(isAlnum).join('')
+const isAlnum = (c: string): boolean =>
+  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+const alnumOf = (text: string): string => [...text].filter(isAlnum).join('')
 
 /** Canary-body characters in a row (32 random bits of a hex draw) that are a piece of the canary, never a coincidence. */
 const CANARY_PIECE_CHARS = 8
 
+/** Every stretch of `body` that holds exactly {@link CANARY_PIECE_CHARS} letters and digits, the separators between them kept. */
+function canaryPieces(body: string): string[] {
+  const at = [...body].flatMap((c, i) => (isAlnum(c) ? [i] : []))
+  return at.slice(CANARY_PIECE_CHARS - 1).map((end, i) => body.slice(at[i], end + 1))
+}
+
 /**
  * CC0405-D3: none of `planes` carries the host canary or any {@link CANARY_PIECE_CHARS}-character piece of its random body,
  * in any decoded view (`planesWitnessAbsence`: escapes and nested base64 / hex, so a JWS's claims too), case-folded and
- * with every separator dropped. A plane too deep or too large to decode whole witnesses nothing (fail closed).
+ * with every separator dropped. R3-05: that decoder skips a base64 / hex run too short for a whole secret, so each piece is
+ * also sought in its own encoded forms (`canaryByteForms`), as drawn, in either case, and with its separators dropped.
+ * A body too short for one side of any single cut to keep a whole piece (so one with no piece at all), and a plane too
+ * deep or too large to decode whole, witness nothing (fail closed).
  */
 export function canaryAbsent(planes: readonly string[], canary: string): boolean {
-  const body = alnumOf(canary.split('_').slice(2).join(''))
-  const pieces = Array.from({ length: body.length - CANARY_PIECE_CHARS + 1 }, (_, i) =>
-    body.slice(i, i + CANARY_PIECE_CHARS),
-  )
-  const forms = canaryByteForms(canary)
+  const body = canary.split('_').slice(2).join('_')
+  const pieces = canaryPieces(body)
+  if (pieces.length < CANARY_PIECE_CHARS) return false
+  const spelled = [...pieces, ...pieces.map(alnumOf)].flatMap(v => [
+    v,
+    v.toLowerCase(),
+    v.toUpperCase(),
+  ])
+  const needles = [...new Set([...new Set(spelled)].flatMap(canaryByteForms).map(alnumOf))]
   return planesWitnessAbsence(planes, plane => {
-    const view = canaryByteView(plane)
-    const text = alnumOf(view)
-    return forms.some(f => view.includes(f)) || pieces.some(piece => text.includes(piece))
+    const text = alnumOf(canaryByteView(plane))
+    return needles.some(n => text.includes(n))
   })
 }
 
@@ -298,9 +313,17 @@ export function withholdsCanary(
   return canaryAbsent([body, htmlVetoText(body), ...headers], canary)
 }
 
-/** A body a caller can read: some text beside its markup (`htmlVetoText`'s last line is the document's own text). */
-const showsText = (body: string): boolean =>
-  (htmlVetoText(body) || body).split('\n').at(-1)!.trim() !== ''
+/**
+ * A body a caller can read. R3-05: a markup document shows only its rendered text runs: never a script, style, title or
+ * other raw-text element, a comment, or an inert `<template>`. Any other body shows its own text.
+ */
+function showsText(body: string, media: string): boolean {
+  const text = body.trim()
+  if (media !== 'text/html' && !text.startsWith('<')) return text !== ''
+  return htmlDomTokens(text).tokens.some(
+    t => t.kind === 'text' && !t.inTemplate && decodeHtmlWireCharRefs(t.raw).trim() !== '',
+  )
+}
 
 /**
  * CC0405-D3: an optional-auth route's guest view: a whole, substantive `200` in the probe's own media type (never a partial
@@ -319,7 +342,7 @@ export function guestWithheld(
     outcomeAdmits(foldSealedOutcome(p.view, ctrl.ref), 'ok', 'credit') &&
     media !== null &&
     media === responseMediaType(p, probe) &&
-    showsText(sealedBodyText(p.view, ctrl.ref, 'response') ?? '') &&
+    showsText(sealedBodyText(p.view, ctrl.ref, 'response') ?? '', media) &&
     withholdsCanary(p, ctrl, canary)
   )
 }

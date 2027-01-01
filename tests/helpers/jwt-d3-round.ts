@@ -342,7 +342,7 @@ export function d3CorpusPins() {
     ),
     fp(
       'canary-not-host-drawn',
-      GAP('canary_not_host_drawn'),
+      SERVED, // too short to witness that the guest view withholds it
       d3Request(guestHtml, r => void (r.canary = 'About')),
     ),
     fp(
