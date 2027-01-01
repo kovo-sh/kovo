@@ -77,8 +77,7 @@ export function changeLinks(
       const topCounts = possible && dataFileRoute(file)?.mode !== 'referrers'
       for (let i = file.lastIndexOf('/'); i > 0; i = file.lastIndexOf('/', i - 1)) {
         const dir = file.slice(0, i)
-        out.push(...(graph.preciseDirRefs.get(dir) ?? []))
-        if (topCounts || dir.includes('/'))
+                if (topCounts || dir.includes('/'))
           for (const refs of [graph.dirRefs, graph.runtimeDirRefs])
             out.push(...[...(refs.get(dir) ?? [])].filter(counts))
       }
