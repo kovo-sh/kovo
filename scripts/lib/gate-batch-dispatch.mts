@@ -19,9 +19,10 @@
  *   - `protocol_violation` (out-of-order or unsafe WANT, a DONE it never claimed, STARVED: it gave up waiting for a
  *     batch): lost at once. `poll` returns it, the caller cancels it, and whatever it printed is no verdict.
  *   - `delivery_failed`: often only the symptom of a shard that failed a test, closed its inbox and is exiting, so it
- *     is never cancelled for it. It runs to its own end (bounded by the runner's batch wait and the gate's wall cap)
+ *     is not cancelled for it. It runs to its own end (bounded by the runner's batch wait and the gate's wall cap)
  *     and its own conclusive failure stands; a pass, a kill or no verdict is inconclusive. It gets no further batch (a
- *     later WANT is answered END) and the undelivered batch stays claimed, a DONE for it included.
+ *     later WANT is answered END) and the undelivered batch stays claimed, a DONE for it included. Only a shard that
+ *     was told to wait for that batch is cancelled at once, unless it said END: it closed its inbox and is exiting.
  * At the end, the caller proves heads + done batches are an exact disjoint cover of the selection; a claimed batch
  * without DONE, or a batch still queued, is never treated as having passed.
  * A shard that ended on timeouts alone is `retire`d instead (sharded-gate-cross-host-retry.mts `timedOutShard`): its
@@ -33,8 +34,9 @@
  * queue. Such a machine has a dispatch of its own (its `source` is `takeLongest`), so a slow answer to it never delays a pool shard's.
  * Beside them a rule (`handOutBy`; the pre-queue check has none) says what a pool shard gets: some queued files, the next
  * batch, or nothing yet. Then its WANT stays open and every poll asks the rule again, until it gets files or, once the
- * queue is empty, END. A shard gives up a wait nobody answers (STARVED), so it is told once that it is waited for: an
- * empty list, which the delivery writes as `<inbox>/<n>.hold`.
+ * queue is empty, END. A shard gives up a wait nobody answers (STARVED after BATCH_WAIT_MS), so it is told that its batch
+ * is not forgotten: an empty list, which the delivery writes as `<inbox>/<n>.hold`. The shard removes it and its wait
+ * starts anew; the polls renew it every HOLD_RENEW_MS. An undelivered one loses nothing: the next one is due in time.
  *
  * A run started with `--batch-receipts` (fast-test-batch-receipts.mts; only a coding session's) also prints a RECEIPT per
  * finished list. The ledger keeps its text; the runner of that machine judges it (tests-only-gate.mts `runOnMachine`).
@@ -79,6 +81,10 @@ export const LOCAL_SHARD_HOST = 'local'
 export const GATE_BATCH_TOKEN_RE = /^[A-Za-z0-9-]{1,64}$/
 /** Coordinator poll period over the shard logs (WANT -> delivery latency is about this plus one ssh round trip). */
 export const BATCH_POLL_MS = 50
+/** Longest wait of a shard for its next batch without a sign of life (a batch is delivered within seconds). */
+export const BATCH_WAIT_MS = 600_000
+/** Several renewals fall into one wait: a failed or slow one does not end it. */
+const HOLD_RENEW_MS = BATCH_WAIT_MS / 4
 const DELIVERY_TIMEOUT_MS = 10_000
 const MARKER_RE = /^\[gate-batch\] (WANT|DONE|END|STARVED|RECEIPT) (\S+) (\d+)(?: (\S+))?/
 const INBOX_PATH_RE = /^\/[A-Za-z0-9._/@+-]+$/
@@ -88,7 +94,7 @@ export function gateBatchInbox(root: string, token: string): string {
   return join(root, '.kovo', 'gate-batches', token)
 }
 
-/** While it exists, the coordinator has not forgotten the batch at `path`: the shard waits on. */
+/** The coordinator's sign of life to a shard that waits for the batch at `path`; the shard removes it. */
 export const batchHoldPath = (path: string) => `${path}.hold`
 
 export interface BatchClaim {
@@ -165,13 +171,21 @@ interface ShardLedger {
   lost: ShardLoss | null
   want: number
   /** Its open WANT: the rule has nothing for it yet. */
-  waiting: { readonly n: number; readonly inbox: string; readonly since: number } | null
+  waiting: {
+    readonly n: number
+    readonly inbox: string
+    readonly since: number
+    /** When it was last told that its batch is not forgotten. */
+    readonly toldAt: number
+  } | null
   /** How long its earlier WANTs stayed open. */
   waitedMs: number
   offset: number
   partial: string
   /** Its last WANT was answered END: it never pulls another batch. */
   ended: boolean
+  /** It said END: it reads its inbox no more. */
+  closed: boolean
   /** The shard is over and its files are accounted for by the caller (`retire`): its markers are ignored. */
   retired: boolean
 }
@@ -179,7 +193,8 @@ interface ShardLedger {
 export interface BatchDispatch {
   /**
    * Read every shard log's new markers and answer them; returns the indexes of shards to cancel: those that broke the
-   * protocol in this poll. A failed delivery only sets the ledger's `lost`: that shard ends on its own.
+   * protocol in this poll, or had waited for a batch whose delivery failed in it. Any other failed delivery only sets
+   * the ledger's `lost`: that shard ends on its own.
    */
   poll(): Promise<number[]>
   /** Stop answering WANTs (fail-fast: the gate already failed). */
@@ -276,12 +291,15 @@ export function createBatchDispatch(
     offset: 0,
     partial: '',
     ended: false,
+    closed: false,
     retired: false,
   })
   const ledgers: ShardLedger[] = members.map(ledger)
   let stopped = false
   let draining = false
   const inflight: Promise<void>[] = []
+  /** Shards that waited for a batch whose delivery failed. */
+  const stranded = new Set<number>()
   const broken = (l: ShardLedger) => l.lost?.kind === 'protocol_violation'
   const lose = (l: ShardLedger, why: string) =>
     void (l.lost = {
@@ -306,7 +324,12 @@ export function createBatchDispatch(
       if (!l.receipts.has(n)) l.receipts.set(n, extra)
       return
     }
-    if (kind !== 'WANT' || n < l.want || stopped) return // END, or a relayed duplicate
+    if (kind === 'END') {
+      l.closed = l.ended = true
+      l.waiting = null
+      return
+    }
+    if (kind !== 'WANT' || n < l.want || stopped) return // a relayed duplicate
     if (n > l.want) return lose(l, `WANT ${n} out of order (next ${l.want})`)
     if (!INBOX_PATH_RE.test(extra) || extra.split('/').includes('..'))
       return lose(l, `WANT ${n} with an unsafe inbox ${JSON.stringify(extra)}`)
@@ -322,9 +345,10 @@ export function createBatchDispatch(
     const s = members[i]
     const next = draining || l.lost ? null : nextBatch()
     const t0 = performance.now()
+    const held = l.waiting !== null
     if (next === 'wait') {
-      if (l.waiting) return
-      l.waiting = { n, inbox, since: t0 }
+      if (l.waiting && t0 - l.waiting.toldAt < HOLD_RENEW_MS) return
+      l.waiting = { n, inbox, since: l.waiting?.since ?? t0, toldAt: t0 }
     } else {
       if (l.waiting) l.waitedMs += t0 - l.waiting.since
       l.waiting = null
@@ -333,8 +357,10 @@ export function createBatchDispatch(
     }
     inflight.push(
       deliver(s, inbox, n, next === 'wait' ? [] : next).then(ok => {
-        if (!ok) return void (l.lost ??= { kind: 'delivery_failed', n, host: s.host })
-        if (next !== 'wait') l.deliveries.push({ n, ms: Math.round(performance.now() - t0) })
+        if (next === 'wait') return
+        if (ok) return void l.deliveries.push({ n, ms: Math.round(performance.now() - t0) })
+        l.lost ??= { kind: 'delivery_failed', n, host: s.host }
+        if (held) stranded.add(i)
       }),
     )
   }
@@ -357,6 +383,17 @@ export function createBatchDispatch(
       return buf.subarray(0, got).toString('utf8')
     } finally {
       closeSync(fd)
+    }
+  }
+
+  function readMarkers(i: number): void {
+    const l = ledgers[i]
+    if (l.retired) return
+    const lines = (l.partial + readNew(i)).split('\n')
+    l.partial = lines.pop() ?? ''
+    for (const line of lines) {
+      const m = MARKER_RE.exec(line)
+      if (m && m[2] === members[i].token && !broken(l)) onMarker(i, m[1], Number(m[3]), m[4] ?? '')
     }
   }
 
@@ -402,22 +439,18 @@ export function createBatchDispatch(
     retire: i => void (ledgers[i].retired = true),
     async poll() {
       const before = ledgers.map(broken)
-      for (const [i, l] of ledgers.entries()) {
-        if (l.retired) continue
-        const text = l.partial + readNew(i)
-        const lines = text.split('\n')
-        l.partial = lines.pop() ?? ''
-        for (const line of lines) {
-          const m = MARKER_RE.exec(line)
-          if (m && m[2] === members[i].token && !broken(l))
-            onMarker(i, m[1], Number(m[3]), m[4] ?? '')
-        }
-      }
+      for (const i of ledgers.keys()) readMarkers(i)
       for (const [i, { waiting, retired }] of ledgers.entries())
         if (waiting && !retired && !stopped && !broken(ledgers[i]))
           answer(i, waiting.n, waiting.inbox)
       await Promise.all(inflight.splice(0))
-      return ledgers.flatMap((l, i) => (broken(l) && !before[i] ? [i] : []))
+      const left = [...stranded]
+      stranded.clear()
+      left.forEach(readMarkers) // it may have closed its inbox meanwhile: then its own end decides
+      return ledgers.flatMap((l, i) => {
+        const strands = left.includes(i) && !l.closed && !l.retired
+        return strands || (broken(l) && !before[i]) ? [i] : []
+      })
     },
   }
 }
