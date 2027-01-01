@@ -33,6 +33,7 @@ import {
   MAIN_PART_STOPPED_AT_BUDGET_EVENT,
   PRICE_LOOKUP_FAILED_EVENT,
 } from '../../core/ports/llm-spend.ts'
+import { WHITE_BOX_REPO_UNREADABLE_EVENT } from '../../core/fs/white-box-repo-root.ts'
 import { restrictAccessVerification } from './runs-access-verification.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import type { RunsRepository } from './runs.ts'
@@ -389,8 +390,8 @@ export function selectReportFindings(
     })
 }
 
-/** What the budget kept the run from doing, as it recorded it: the last word of each kind, in the order of the run. */
-export function budgetGapsOf(session: RunsFacadeHost['session'], runId: string): string[] {
+/** What the run itself recorded that it could not do: the last word of each kind, in the order of the run. */
+export function recordedGapsOf(session: RunsFacadeHost['session'], runId: string): string[] {
   const last = new Map<string, string>()
   const rows = session.db
     .select({ kind: tables.events.kind, message: tables.events.message })
@@ -402,6 +403,7 @@ export function budgetGapsOf(session: RunsFacadeHost['session'], runId: string):
           PRICE_LOOKUP_FAILED_EVENT,
           MAIN_PART_STOPPED_AT_BUDGET_EVENT,
           JUDGING_SHORT_OF_MONEY_EVENT,
+          WHITE_BOX_REPO_UNREADABLE_EVENT,
         ]),
       ),
     )

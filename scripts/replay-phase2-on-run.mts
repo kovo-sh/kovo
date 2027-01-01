@@ -43,6 +43,7 @@ import { readTier2AttorneyConfig } from '../src/server/core/config/index.ts'
 import { kovoCredentialsDir } from '../src/server/core/config/kovo-paths.ts'
 import { resolveWhiteBoxRepoRoot } from '../src/server/core/fs/white-box-repo-root.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { bootstrapV9Routes } from '../src/server/engine/live-bootstrap.ts'
 import { approvedOriginsSet } from '../src/server/orchestration/execution-grants.ts'
@@ -291,7 +292,7 @@ const maxDurationMsOf = (storage: Store, run: Run): number =>
   new RunWallClockBudgets({
     storage,
     approvedHostCount: r => approvedOriginsSet(r).size,
-    mountedRepoCount: () => 1,
+    mountedRepoCount: () => ok(1),
     event: (id, kind, message, detail) => void storage.event(id, kind, message, detail),
   }).resolve(run)
 

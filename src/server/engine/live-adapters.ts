@@ -98,7 +98,6 @@ import type { NonProbeArm, Option7RunResult } from './engine-contracts.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
 import { projectReposDir } from '../remediation/github-connector.ts'
-import { resolveV9RepoDir } from './multirepo-layout.ts'
 import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool.ts'
 import { resolveSwarmContextBudget } from './swarm-worker.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
@@ -126,7 +125,6 @@ export {
   effectiveV9DurationMs,
   executeV9BrokerWebSocket,
   projectV9Principals,
-  resolveV9RepoDir,
   toBrokerRequest,
 }
 export type {
@@ -547,10 +545,10 @@ export function buildV9LiveSeam(
         factLog,
         secrets,
       }),
-      mountedRepos: phase0MountedRepos(
-        projectReposDir(host.storage.directory, run.projectId),
-        undefined,
-      ),
+      mountedRepos:
+        v9RepoDir === null
+          ? []
+          : phase0MountedRepos(projectReposDir(host.storage.directory, run.projectId), undefined),
     },
     principals,
     signal: host.signal,
