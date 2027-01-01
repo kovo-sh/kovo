@@ -51,11 +51,6 @@ export type ExecutionContext = Pick<
   | 'disposingRuns'
   | 'livenessEmittedByRun'
   | 'maintenanceTasks'
-  | 'stagingTaggedMutations'
-  | 'stagingUntaggedSkipped'
-  | 'stagingCleaned'
-  | 'stagingCreatedEntities'
-  | 'stagingGrants'
   | 'capabilityVaults'
   // Scheduler lifecycle state
   | 'startup'

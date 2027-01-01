@@ -513,6 +513,7 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
       severity: calibration.severity,
       cvssScore: calibration.cvssScore,
       primitive: calibration.primitive,
+      mutation: provedMutationOf(input),
     }
     // A sibling reading this capsule sees which confirmed primitives are still footholds below Critical.
     const footholds = unescalatedFootholds(this.confirmed)

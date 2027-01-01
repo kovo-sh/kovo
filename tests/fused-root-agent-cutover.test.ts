@@ -377,8 +377,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const [first, ...facts] = progressOf(1)
     assert.ok(first!.endsWith('/route-coverage.json'))
     assert.deepEqual(facts, [
-      '[host facts] unproved_served_claims=1 [GET /api/items/:id (authz,input_execution,header_contract)]',
-      `${UNSENT}3 (rows: .unsent_source_reads in route-coverage.json)`,
+      '[host facts] unproved_served_claims=1 [GET /api/items/:id (authz,input_execution,header_contract) untested=anonymous]',
+      `${UNSENT}3 [GET /api/a; GET /api/b; GET /api/c]`,
     ])
     // After a session's first footer only the runway, the worker counts, the coverage file pointer and
     // changed facts ride the line (delta footer).
@@ -388,7 +388,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       / · left=\S+ \(\d+%\) \/ \S+ active_children=0 idle_worker_slots=0 route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 open_work\(/,
     )
     const [line, ...changed] = progressOf(2)
-    assert.deepEqual(changed, [`${UNSENT}4 +1 -0`])
+    assert.deepEqual(changed, [`${UNSENT}4 +[GET /api/d]`])
     const coverage = line!.slice(line!.indexOf(`${openWork(4)} route_coverage=`))
     assert.match(coverage, /^open_work\(.*\) route_coverage=\S+\/route-coverage\.json$/)
     assertRootKvPrefix(seen)
@@ -440,7 +440,7 @@ function orchestrator(f: {
       deadlineMs: NOW + (f.secondsLeft ?? 500) * 1000,
       concurrencyTopology: { explicitOverride: 1 },
     },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     host,
     rootId: ROOT,
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),

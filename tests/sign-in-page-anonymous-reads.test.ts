@@ -3,7 +3,12 @@
  * the browser holds nothing of the account's the page may, and never after. The first part is the production driver, CDP
  * gate and block recorder over a loopback app, with a scripted single-page app for a browser; the rest is the gate alone.
  */
-import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type {
+  AuthBrowserContext,
+  AuthBrowserDriver,
+  AuthBrowserLocator,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -20,7 +25,8 @@ import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-sur
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { ACCOUNT, SESSION, signInAt } from './helpers/form-login-driver.ts'
-import { inFormField } from './helpers/auth-browser-driver-fake.ts'
+import { inFormField, type FakeField } from './helpers/auth-browser-driver-fake.ts'
+import { cdpSessionStandIn, standInEvents } from './helpers/sign-in-browser-stand-in.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -35,14 +41,9 @@ interface SpaOptions {
 
 /** A browser on a page that shows its form once its two POST reads were answered, and tells CDP of every request. */
 function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}) {
-  type Listener = (value: unknown) => void
   const events = () => {
-    const listeners = new Map<string, Listener[]>()
-    return {
-      on: (event: string, listener: Listener) =>
-        void listeners.set(event, [...(listeners.get(event) ?? []), listener]),
-      emit: (event: string, value: unknown) => listeners.get(event)?.forEach(on => on(value)),
-    }
+    const { on, tell: emit } = standInEvents()
+    return { on, emit }
   }
   const [pageEvents, contextEvents, cdp, own] = [events(), events(), events(), events()]
   const jar = new Map(held.map(value => ['sid', value]))
@@ -118,11 +119,11 @@ function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}
   const locator = (selector: string) => {
     const field = ['password', 'email'].find(name => selector.includes(`type="${name}"`))
     const shown = () => field !== undefined && shows && !signedIn
-    const self = {
+    const self: AuthBrowserLocator & FakeField = {
       ...{ first: () => self, and: () => self, filter: () => self },
       count: async () => (shown() ? 1 : 0),
       isVisible: async () => shown(),
-      waitFor: ({ state, timeout }: { state: string; timeout: number }) =>
+      waitFor: ({ state, timeout }) =>
         new Promise<void>((done, fail) => {
           const look = () => {
             if (shown() !== (state === 'visible')) return
@@ -136,42 +137,43 @@ function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}
           look()
         }),
       ...inFormField,
-      fill: async (value: string) => void typed.set(field ?? '', value),
+      fill: async value => void typed.set(field ?? '', value),
       ...{ click: submit, press: submit },
     }
     return self
   }
-  const page = {
+  const page: AuthBrowserPage = {
     ...{ on: pageEvents.on, locator, url: () => `${origin}/${signedIn ? 'home' : 'login'}` },
     goto: async () => (void load(), null),
     ...{ waitForTimeout: async () => {}, waitForLoadState: async () => {} },
     ...{ getByRole: () => fakeRoleButtons(), mainFrame: () => null, frames: () => [] },
-    ...{ evaluate: async () => [], close: async () => {} },
+    ...{ evaluate: async (): Promise<any> => [], close: async () => {} },
   }
-  const send = async (method: string, { requestId = '' }: { requestId?: string } = {}) => {
+  const send = (method: string, params: unknown) => {
+    const { requestId = '' } = (params ?? {}) as { requestId?: string }
     if (method.startsWith('Fetch.continue')) paused.get(requestId)?.(true)
     if (method === 'Fetch.failRequest') paused.get(requestId)?.(false)
     return method === 'Target.getTargetInfo' ? { targetInfo: { targetId: 'main' } } : {}
   }
-  const context = {
+  const context: AuthBrowserContext = {
     ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
     ...{ on: contextEvents.on, newPage: async () => page, close: async () => {} },
     browser: () => ({
-      newBrowserCDPSession: async () => ({ send, on: cdp.on, detach: async () => {} }),
+      newBrowserCDPSession: async () =>
+        cdpSessionStandIn({ send, on: cdp.on, detach: async () => {} }),
     }),
-    newCDPSession: async () => ({ send, on: own.on }),
+    newCDPSession: async () => cdpSessionStandIn({ send, on: own.on }),
     storageState: async () => ({ cookies: [], origins: [] }),
     cookies: async () =>
       [...jar].map(([name, value]) => ({
         ...{ name, value, domain: new URL(origin).hostname, path: '/', expires: -1 },
-        ...{ httpOnly: true, secure: false, sameSite: 'Lax' },
+        ...{ httpOnly: true, secure: false, sameSite: 'Lax' as const },
       })),
   }
-  return async () =>
-    ({
-      newContext: async () => context,
-      close: async () => {},
-    }) as unknown as AuthBrowserDriver
+  return async (): Promise<AuthBrowserDriver> => ({
+    newContext: async () => context,
+    close: async () => {},
+  })
 }
 
 /** Every quiet window is over at once: the page above answers its driver only when it is done. */
@@ -365,8 +367,8 @@ test('a refused write stays listed after the control it came from led nowhere, a
   const blocks = createSignInBlockRecorder()
   const announce = { url: () => 'http://app-a:3000/api/start', resourceType: () => 'fetch' }
   blocks.attach({
-    on: (_event: string, listener: (request: unknown) => void) => listener(announce),
-  } as unknown as Parameters<typeof blocks.attach>[0])
+    on: (_event, listener) => listener(announce),
+  })
   const refuse = (query: string, lostSignIn: boolean) =>
     blocks.onRefusedWrite({
       ...{ kind: 'write', method: 'POST' },
@@ -441,20 +443,18 @@ test('only a page the sign-in went on to is one that asks its own address, and o
   const APP = 'http://app-a:3000'
   const heldBackAt = (path: string, resourceType: string, goesOn: boolean) => {
     const blocks = createSignInBlockRecorder()
-    const listeners = new Map<string, (event: unknown) => void>()
-    const on = (event: string, listener: (event: unknown) => void) => listeners.set(event, listener)
-    blocks.attachWindows({ on } as unknown as Parameters<typeof blocks.attachWindows>[0])
+    const { on, tell } = standInEvents()
+    blocks.attachWindows({ on })
     const url = `${APP}${path}`
     blocks.attach({
-      on: (_event: string, listener: (request: unknown) => void) =>
-        listener({ url: () => url, resourceType: () => resourceType }),
-    } as unknown as Parameters<typeof blocks.attach>[0])
+      on: (_event, listener) => listener({ url: () => url, resourceType: () => resourceType }),
+    })
     const opens = (to: string) => {
       const frame = () => ({ parentFrame: () => null })
       const request = { url: () => APP + to, isNavigationRequest: () => true, frame }
-      listeners.get('request')?.(request)
+      tell('request', request)
       const answer = { request: () => request, url: request.url, headers: () => ({}) }
-      listeners.get('response')?.({ ...answer, status: () => 200 })
+      tell('response', { ...answer, status: () => 200 })
     }
     const opened = blocks.openPage()
     opens('/login')

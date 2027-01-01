@@ -75,6 +75,8 @@ export type RunArtifact =
   | { readonly kind: 'volume'; readonly name: string; readonly scope: string }
   | { readonly kind: 'fork_network'; readonly name: string; readonly scope: string }
   | { readonly kind: 'proxy_dir'; readonly path: string; readonly scope: string }
+  /** A scratch folder of an earlier stack or proxy whose removal failed. */
+  | { readonly kind: 'left_dir'; readonly path: string; readonly scope: string }
   /** An image committed for the run. The engine copies the source container's labels onto it, so no label names the run. */
   | { readonly kind: 'image'; readonly name: string; readonly scope: string }
   /**
@@ -155,6 +157,8 @@ export interface LabRunRecord {
   vmClones?: readonly LabVmCloneRecord[]
   sanitizedRepoDir?: string
   proxyDir?: string
+  /** Scratch folders whose removal failed: nothing else names them. Absent when there are none. */
+  leftDirs?: string[]
   startedAt: number
   updatedAt: number
   pid: number
@@ -188,6 +192,8 @@ export interface LabResidualCounts {
   /** VM custody still held; absent when the pass left none. */
   vmTemplates?: number
   vmClones?: number
+  /** Scratch folders whose removal failed; absent when the pass left none. */
+  leftDirs?: number
 }
 
 /** Outcome of `cleanupDockerArtifacts`: `cleanup_pending` lists exactly what the engine still holds. */
@@ -208,6 +214,8 @@ export interface LabRunResidual {
   /** VM custody whose processes were not proven gone, or whose dirs could not be removed. */
   vmTemplates: readonly LabVmTemplateRecord[]
   vmClones: readonly LabVmCloneRecord[]
+  /** Scratch folders whose removal failed. */
+  leftDirs: string[]
   /** A label listing / registry read failed, so completion is unprovable: the record is retained even if empty. */
   listingIncomplete: boolean
 }

@@ -92,6 +92,7 @@ import {
   type CausalSlotRefusal,
   type CausalSlotResolution,
 } from './prove-causal-slot-resolver.ts'
+import type { requestSurfaceOf } from '../../boundary/browser/wire-tap-resource-types.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import type { ProveSlotMap } from './prove-explicit-binding-keys.ts'
 import {
@@ -151,6 +152,7 @@ interface DiffPageHop {
   readonly recorded: RecordedProveExchange
   /** Round exchange id of the hop Chromium redirected this one from (`null`: none). */
   readonly redirectedFrom: string | null
+  readonly surface: ReturnType<typeof requestSurfaceOf>
 }
 
 /** The active phase of the calling async context: its pages, claimable hop count and page ledger hops. */
@@ -239,11 +241,8 @@ export function enrolDiffArmCrossSitePage(page: KovoPage, record: CrossSitePageR
 }
 
 /** A page hop the round committed, in the async context of the phase that opened its page (no-op outside one). */
-export function recordDiffArmPageHop(
-  recorded: RecordedProveExchange,
-  redirectedFrom: string | null,
-): void {
-  diffArmStore.getStore()?.pageHops.push({ recorded, redirectedFrom })
+export function recordDiffArmPageHop(hop: DiffPageHop): void {
+  diffArmStore.getStore()?.pageHops.push(hop)
 }
 
 /** A page hop of the calling phase has no ledger row: attribution judges it by its cause (no-op outside a phase). */
@@ -342,6 +341,8 @@ const misuse = (problem: string): ProveSandboxApiMisuseError =>
 interface DiffPhaseRun extends PhaseRun {
   /** Page hop exchange id -> the exchange id Chromium redirected it from. */
   readonly redirects: ReadonlyMap<string, string>
+  /** Images and media its pages loaded: background, unless the phase returned one or sent nothing else. */
+  readonly mediaHopIds: ReadonlySet<string>
   readonly unrecordedPageHops: readonly UnrecordedPageHop[]
 }
 
@@ -434,13 +435,16 @@ function attributionOf(
       cur = prev
     }
   }
-  const units = run.recorded.filter(e => headOf(e) === e)
+  const id = roundExchangeIdOfResponse(run.value)
+  const hit = typeof id === 'string' ? byId.get(id) : undefined
+  const returned = hit && headOf(hit)
+  const heads = run.recorded.filter(e => headOf(e) === e)
+  const named = heads.filter(e => e === returned || !run.mediaHopIds.has(e.exchangeId))
+  const units = named.length > 0 ? named : heads
   if (units.length === 0 && unanswered.length > 0)
     throw noLedgerRow(label, 'sent only page requests that got no broker answer')
   const resolved = recordedSlotOf(units, unanswered, isSinkHandle)
-  const id = roundExchangeIdOfResponse(run.value)
   if (id !== undefined) {
-    const hit = id === null ? undefined : byId.get(id)
     if (hit === undefined)
       throw misuse(
         `${label} returned a response this phase has no ledger row for: return a response of a request the ` +
@@ -540,6 +544,11 @@ async function runDiffPhase(
       (a, b) => a.seq - b.seq,
     ),
     redirects,
+    mediaHopIds: new Set(
+      arm.pageHops
+        .filter(h => h.surface.kind === 'unanswered_media')
+        .map(h => h.recorded.exchangeId),
+    ),
     pageHopIds: new Set(arm.pageHops.map(h => h.recorded.exchangeId)),
     unrecordedPageHops: arm.unrecordedPageHops,
     crossSitePages: arm.crossSitePages,

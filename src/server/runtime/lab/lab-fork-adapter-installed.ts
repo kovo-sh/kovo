@@ -40,6 +40,7 @@ import { differingRead, isComingUp, readAnswers } from './lab-copy-answers.ts'
 import type { AppAddress, AppAnswers } from './lab-copy-answers.ts'
 import { askLabCopyGate, LabCopyGateAway } from './lab-copy-gate-client.ts'
 import { LabCopyLedger } from './lab-copy-ledger.ts'
+import { LabStandstill } from './lab-copy-standstill.ts'
 import type { LabCopyReading } from './lab-copy-rows.ts'
 import { LabCopySpool } from './lab-copy-spool.ts'
 import type { LabForkOutcome, LabForkPort, LaunchedForkUniverse } from './lab-fork-coordinator.ts'
@@ -100,6 +101,14 @@ const refusalIn = (answer: LabCopyAnswer): string =>
   'reason' in answer
     ? answer.reason
     : `The gate answered ${answer.kind}, which is no answer to this.`
+
+/** The gate went away over a lab and does not come back: nothing lets the lab go on that it had paused. */
+function endedOver(standstill: LabStandstill, cause: unknown): Error {
+  const ended =
+    'The helper that makes private copies of a lab ended while it worked on this lab, and did not start again.'
+  const still = ' The lab stands still since then: `kovo setup` lets it go on.'
+  return new Error(standstill.isStill ? `${ended}${still}` : ended, { cause })
+}
 
 /** One freeze of the lab for one run, and every copy made from it. */
 class FrozenLab {
@@ -171,23 +180,25 @@ class FrozenLab {
     })
   }
 
-  /** `begins`: called when the gate has come to this request. */
+  /** `interim`: called when the gate has come to this request, and at what else it says before its answer. */
   #ask(
     request: LabCopyRequest,
     signal: AbortSignal,
-    begins: () => void = () => {},
+    interim: () => void = () => {},
   ): Promise<LabCopyAnswer> {
-    return askLabCopyGate(this.#at.gate, request, signal, begins)
+    return askLabCopyGate(this.#at.gate, request, signal, interim)
   }
 
   /**
    * The answer to a request that has the gate work on the lab, sent by `ask`, which calls `begun` when the gate has come to it. When
    * the gate was lost over it, or has lost what an earlier one held, the gate that runs now is asked why. A run that has copies also
    * asks a gate that did not answer at all: one that starts again within the time of every fork has the next answer.
+   * `standstill` is the freeze's own; no other request pauses the lab.
    */
   async #worked(
     signal: AbortSignal,
     ask: (begun: () => void) => Promise<LabCopyAnswer>,
+    standstill = new LabStandstill(this.#runId),
   ): Promise<LabCopyAnswer> {
     if (this.#ranOut !== null) return this.#ranOut
     let begun = false
@@ -197,9 +208,16 @@ class FrozenLab {
       settled.status === 'fulfilled'
         ? settled.value.kind === 'unknown_frozen' || settled.value.kind === 'unknown_copy'
         : (begun || this.#hasCopies) && settled.reason instanceof LabCopyGateAway
+    if (settled.status === 'rejected' && settled.reason instanceof LabCopyGateAway)
+      standstill.gateAway()
     if (!isLost || this.over !== null) return asked
     const why = await this.#whyLost(signal)
-    if (why === null && settled.status === 'rejected') this.#losesAll(errDetail(settled.reason))
+    if (why !== null) standstill.gateBack()
+    if (why === null && settled.status === 'rejected') {
+      const gone = begun ? endedOver(standstill, settled.reason) : settled.reason
+      this.#losesAll(errDetail(gone))
+      throw gone
+    }
     if (why?.kind !== 'out_of_memory') return asked
     this.#ranOut = why
     this.#losesAll(why.reason)
@@ -247,7 +265,7 @@ class FrozenLab {
 
   async #readOriginal(signal: AbortSignal): Promise<AppAnswers> {
     const { origin, reads } = this.#at
-    const policy = { allowLocalLab: true, allowedOrigins: [origin] }
+    const policy = { allowLocalLab: true, allowedOrigins: [origin], labTargetOrigin: () => true }
     try {
       const found = await untilAborted(resolveAndValidateHost(origin, policy), signal)
       const addresses = found.addresses.map(({ address }) => address)
@@ -310,9 +328,7 @@ class FrozenLab {
 
   async #freeze(signal: AbortSignal): Promise<MadeCopy> {
     const before = await this.#readOriginal(signal)
-    const answer = await this.#worked(signal, begun =>
-      this.#ask({ kind: 'freeze', lab: this.#at.lab }, signal, begun),
-    )
+    const answer = await this.#frozenBy(signal)
     if (answer.kind === 'data_locked') return { kind: 'locked', reason: answer.reason }
     if (answer.kind !== 'frozen') return { kind: 'refused', reason: refusalIn(answer) }
     this.#frozen = answer.frozen
@@ -341,6 +357,21 @@ class FrozenLab {
       )
     this.#originals = [before, await this.#readOriginal(signal)]
     return this.#make(answer.frozen, signal)
+  }
+
+  /** The gate's answer to `freeze`, with what the run hears of the lab standing still. */
+  async #frozenBy(signal: AbortSignal): Promise<LabCopyAnswer> {
+    const standstill = new LabStandstill(this.#runId)
+    const ask = (begun: () => void): Promise<LabCopyAnswer> =>
+      this.#ask({ kind: 'freeze', lab: this.#at.lab }, signal, () => {
+        begun()
+        standstill.interim()
+      })
+    try {
+      return await this.#worked(signal, ask, standstill)
+    } finally {
+      standstill.over()
+    }
   }
 
   // ---- Copies ----

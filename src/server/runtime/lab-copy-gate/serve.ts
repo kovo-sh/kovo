@@ -15,7 +15,7 @@ const gate = new LabCopyGate(setup)
 async function answered(
   request: IncomingMessage,
   gone: AbortSignal,
-  begins: () => void,
+  interim: () => void,
   send: Send,
 ): Promise<Buffer> {
   if (request.method !== 'POST' || request.url !== '/')
@@ -24,7 +24,7 @@ async function answered(
     )
   const chunks: Buffer[] = []
   for await (const chunk of request) chunks.push(chunk as Buffer)
-  return gate.answer(Buffer.concat(chunks).toString('utf8'), gone, begins, send)
+  return gate.answer(Buffer.concat(chunks).toString('utf8'), gone, interim, send)
 }
 
 async function serve(request: IncomingMessage, response: ServerResponse): Promise<void> {

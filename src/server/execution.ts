@@ -2,7 +2,8 @@
 import 'typescript-v6'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import { getAppRuntime, type AppRuntime, type KillSwitchState } from './app-runtime.ts'
+import { getAppRuntime, storeRecoveryError, type AppRuntime, type KillSwitchState } from './app-runtime.ts'
+import { unwrapOrThrow } from './core/fx/result.ts'
 import {
   maxWorkerConcurrency,
   type CheckCoverage,
@@ -15,10 +16,6 @@ import {
   type Grant,
 } from './boundary/transport/broker.ts'
 import type { CanaryBroker, SecondOrderStore } from './boundary/transport/canary-broker.ts'
-import { defaultMaxBodyBytes } from './boundary/transport/broker-types.ts'
-import { request as httpRequest } from 'node:http'
-import { exchangeHttp1 } from './boundary/egress/gateway-http1.ts'
-import { wireAbortReason } from './boundary/egress/wire-stream.ts'
 import { getOrCreatePrincipalCustodyStore, mergeRunSecretsWithCustody } from './boundary/custody/principal.ts'
 import { deferRunCleanup, disposeRunScope, type RunScopeDisposeResult } from './run-disposers.ts'
 import { clearRunLivenessState } from './orchestration/execution-liveness.ts'
@@ -45,6 +42,7 @@ import { runRunSession } from './orchestration/run-session.ts'
 import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
+import { mapResult, unwrapOr } from './core/fx/result.ts'
 import type { KovoEngine } from './core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from './engine/coding-swarm/coordinator-engine.ts'
 import { openV9RunWorldState, releaseV9RunWorldState } from './engine/run-world-state.ts'
@@ -112,6 +110,7 @@ import {
   grantStateChangeApprover,
   permitted,
   projectReposMount,
+  readReposMount,
 } from './orchestration/execution-grants.ts'
 import { drainPendingOob, driveVerification, scheduleFinalReport } from './orchestration/execution-scheduling.ts'
 import { wakeExecution } from './orchestration/execution-wake.ts'
@@ -144,44 +143,12 @@ export function createBroker(options: {
   canaryBroker: CanaryBroker
   runtime: HostRuntime
 }) {
-  const target = process.env.KOVO_NETWORK_FIXTURE
-  const sharedOpts = { // shared by all three production brokers: `{}` = default run-scoped pre-dial wire budget + tarpit quarantine (C14)
+  const sharedOpts = { // shared by both production brokers: `{}` = default run-scoped pre-dial wire budget + tarpit quarantine (C14)
     originBudgetBreaker: {}, storage: options.storage, canaryBroker: options.canaryBroker, runtime: options.runtime,
   }
-  if (!target) {
-    return isPrivacySwitchOn(process.env.KOVO_OFFLINE)
-      ? new RequestBroker({ resolve: async () => [], ...sharedOpts })
-      : new RequestBroker(sharedOpts)
-  }
-  const fixture = new URL(target)
-  if (fixture.origin !== target || fixture.hostname !== '127.0.0.1' || fixture.protocol !== 'http:' || !fixture.port) {
-    throw new Error('KOVO_NETWORK_FIXTURE must identify a loopback HTTP origin.')
-  }
-  return new RequestBroker({
-    ...sharedOpts,
-    source: 'fixture response',
-    resolve: async host => host.endsWith('.private-fixture.example')
-      ? [{ address: '127.0.0.1', family: 4 }]
-      : [{ address: '93.184.216.34', family: 4 }],
-    transport: async (url, _address, signal, options) => {
-      const headers: Record<string, string> = Object.fromEntries(
-        Object.entries(options?.headers ?? {}).filter(([k]) => k.toLowerCase() !== 'content-length'),
-      )
-      headers['x-kovo-fixture-target'] = url.href
-      if (options?.body !== undefined) headers['content-length'] = String(Buffer.byteLength(options.body))
-      const method = (options?.method ?? 'GET').toUpperCase()
-      return exchangeHttp1({
-        open: onResponse => httpRequest(fixture, { method, headers, signal, agent: false }, onResponse),
-        method, body: options?.body, signal, abortReason: wireAbortReason, tlsOf: null, pinned: null, label: 'Fixture HTTP/1.1 response',
-        read: options?.readBody === false
-          ? { kind: 'skip' }
-          : {
-              kind: 'capture', cap: options?.maxBodyBytes ?? defaultMaxBodyBytes,
-              wholeBodyMaxBytes: options?.wholeBodyMaxBytes ?? null,
-            },
-      })
-    },
-  })
+  return isPrivacySwitchOn(process.env.KOVO_OFFLINE)
+    ? new RequestBroker({ resolve: async () => [], ...sharedOpts })
+    : new RequestBroker(sharedOpts)
 }
 
 export interface ExecutionOptions extends ExecutionWallClockOptions {
@@ -291,11 +258,6 @@ export class Execution {
   private readonly engine: KovoEngine
   /** Outer abort-timer hard stops armed by the run's driver (the CLI poll loop), consumed by the run's session. */
   private readonly runHardStops = new Map<string, RunHardStop>()
-  readonly stagingTaggedMutations = this.runState.mapView('stagingTaggedMutations')
-  readonly stagingUntaggedSkipped = this.runState.mapView('stagingUntaggedSkipped')
-  readonly stagingCleaned = this.runState.mapView('stagingCleaned')
-  readonly stagingCreatedEntities = this.runState.mapView('stagingCreatedEntities')
-  readonly stagingGrants = this.runState.mapView('stagingGrant')
   readonly claimRegistry = new AssignmentClaimRegistry()
   readonly board: RunBoardPoster
   readonly verifier: ExecVerifier
@@ -321,7 +283,7 @@ export class Execution {
     this.engine = options.engine ?? codingSwarmEngine
     this.wallClock = new RunWallClockBudgets({
       storage, approvedHostCount: run => approvedOriginsSet(run).size,
-      mountedRepoCount: projectId => this.projectReposMount(projectId).mountedRepos.length,
+      mountedRepoCount: projectId => mapResult(readReposMount(this, projectId), mount => mount.mountedRepos.length),
       event: (id, k, m, d) => this.safeEvent(id, k, m, d),
     }, options.maxDurationMs, options.requestedMaxDurationMs)
     if (options.turnTimeouts) this.turnTimeouts = { ...options.turnTimeouts }
@@ -380,7 +342,7 @@ export class Execution {
     })
     this.reconPlanner = new ExecReconPlanner({
       ...core, active: this.active, coordinator: this.coordinator,
-      buildGrant, projectReposMount: reposMount, completeWorker,
+      buildGrant, readReposMount: projectId => readReposMount(this, projectId), completeWorker,
       authorize: job => authorize(this, job),
       currentCoordinator: (runId, task) => currentCoordinator(this, runId, task),
       spawnRunTask: (runId, label, fn, opts) => this.spawnRunTask(runId, label, fn, opts),
@@ -625,7 +587,8 @@ export class Execution {
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
         const concurrency = {
           approvedHosts: () => approvedOriginsSet(run).size,
-          mountedRepos: () => this.projectReposMount(run.projectId).mountedRepos.length,
+          // A folder that cannot be read adds no work: the session says so and goes on without source.
+          mountedRepos: () => unwrapOr(readReposMount(this, run.projectId), { mountedRepos: [] }).mountedRepos.length,
           explicitOverride: this.workerConcurrencyOverride,
         }
         // ONE composition root per run (`RunGraph`) + ONE shared `RunSession`; the mode is only the `TurnSource`.
@@ -706,11 +669,13 @@ export function productionTurnTimeouts(): V9TurnTimeoutOverrides {
   return resolveLlmTurnTimeoutBudgets(readEngineRunConfig())
 }
 
+/** The server's engine. It wakes on any request, so there is none over a store whose crash recovery failed. */
 export function execution(): Execution {
   const key = resolve(dataDirectory())
   const reg = getExecutionRegistry()
   let existing = reg.get(key)
   if (!existing) {
+    unwrapOrThrow(getAppRuntime().recoverStore(), storeRecoveryError)
     existing = new Execution(store(), { turnTimeouts: productionTurnTimeouts() })
     reg.set(key, existing)
   }

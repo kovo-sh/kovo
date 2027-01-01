@@ -32,7 +32,7 @@ interface PickOutcome {
   readonly job: string
   readonly ownerPid: number
   readonly decision: { readonly action: string }
-  readonly nodes: readonly { readonly name: string }[]
+  readonly nodes: readonly { readonly name: string; readonly gateDisabled?: unknown }[]
   /** The first refusal of this wait. */
   readonly since: number
 }
@@ -95,8 +95,10 @@ export function openToGate<N extends { readonly name: string }>(
 
 /**
  * One pick's outcome on the board: a wait (re)posts the waiter on every candidate node; any other decision drops it,
- * unless another open wait of this process still stands behind the same entry.
+ * unless another open wait of this process still stands behind the same entry. A waiting check claims no `gateDisabled`
+ * node, the last one it would take: coding sessions (half a core each) go on starting there while it waits for 8 cores.
  */
+const CHECK = 'pre-enqueue-check'
 export function postCriticalWait(
   board: WaiterBoard,
   { job, ownerPid, decision, nodes, since }: PickOutcome,
@@ -112,7 +114,7 @@ export function postCriticalWait(
     job,
     priority: 'critical',
     since,
-    nodes: nodes.map(n => n.name),
+    nodes: nodes.filter(n => !(job === CHECK && n.gateDisabled === true)).map(n => n.name),
   }
   try {
     board.put(key, entry)

@@ -12,7 +12,11 @@
  * boot) per origin; the run's restart grace and recovery probe read them back (`originBootFactsOf`).
  */
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
-import { type CanonicalOrigin, toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import {
+  type CanonicalOrigin,
+  isLocalLabAutoApprovalOrigin,
+  toCanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import { ORIGIN_RECOVERY_PROBE_BUDGETS } from '../../run-safety-budgets.ts'
 import { egressFetchStream } from '../egress/gateway.ts'
 
@@ -29,7 +33,10 @@ export async function awaitOriginRecovery(
   runtime: HostRuntime = liveHostRuntime,
 ): Promise<OriginRecoveryOutcome> {
   const { attemptTimeoutMs, pollIntervalMs } = ORIGIN_RECOVERY_PROBE_BUDGETS
-  const policy = { allowLocalLab: true, allowedOrigins: [url], timeoutMs: attemptTimeoutMs }
+  const policy = {
+    ...{ allowLocalLab: true, allowedOrigins: [url], timeoutMs: attemptTimeoutMs },
+    labTargetOrigin: isLocalLabAutoApprovalOrigin,
+  }
   const deadline = runtime.monotonicNow() + windowMs
   let lastError = 'No response received'
   let attempts = 0

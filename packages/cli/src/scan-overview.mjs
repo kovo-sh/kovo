@@ -2,7 +2,8 @@
 // Where a scan stands, as a few lines of text, drawn like the overview of setup: its parts with the time each took, the money of the
 // budget, the requests, and how many findings there are. An agent copies them into its chat (`data.overview`), and a terminal redraws
 // them. The server measures all of it (`progress` of `runData`); what an older one does not say is left out. They hold numbers only,
-// and nothing of the app or of a finding. When a scan lost its private copies of the lab, one sentence below says so, and why. How much of the work is done nobody knows, so there is no percentage of it.
+// and nothing of the app or of a finding. How much of the work is done nobody knows, so there is no percentage of it.
+// One sentence below says when a scan lost its private copies of the lab, and why; another one, while the lab stands still for them.
 import { join } from 'node:path'
 import { activeRuns } from './active-scans.mjs'
 import { isListedFinding, isReportableFinding } from './fix-prompt.mjs'
@@ -29,7 +30,8 @@ const PART_TITLES = Object.freeze({
  *   `asks`: tells one question from another
  * @typedef {{ id: string, standing: ScanStanding, parts: Record<Part, PartProgress> | null, spentUsd: number | null,
  *   budgetUsd: number | null, requests: { sent: number, limit: number } | null, verified: number | null, seenLive: number | null,
- *   toJudge: number | null, lostCopies: { used: number, reason: string } | null }} ScanOverview null: this server does not say it, or it does not hold now
+ *   toJudge: number | null, lostCopies: { used: number, reason: string } | null, standsStill: boolean }} ScanOverview
+ *   null: this server does not say it, or it does not hold now
  * @typedef {{ columns: number, marks: import('./terminal-progress.mjs').Marks }} View
  */
 
@@ -61,11 +63,12 @@ const lostCopiesOf = labCopies =>
 export function scanOverview(home, data) {
   const { run, progress } = data
   const findings = Array.isArray(data.findings) ? data.findings : []
+  const standing = standingOf(home, data)
   const isPlaced = findings.every((/** @type {any} */ finding) => finding?.projection)
   const [sent, limit] = [count(run.spentRequests), count(run.budgetRequests)]
   return {
     id: run.id,
-    standing: standingOf(home, data),
+    standing,
     parts: progress?.parts ?? null,
     ...{ spentUsd: count(run.spentUsd), budgetUsd: count(run.budgetUsd) },
     // A limit of 0 is none.
@@ -73,6 +76,8 @@ export function scanOverview(home, data) {
     verified: isPlaced ? findings.filter(f => isListedFinding(f) && isReportableFinding(f)).length : null,
     ...{ seenLive: count(data.reviewedLeads?.judged), toJudge: count(progress?.toJudge) },
     lostCopies: lostCopiesOf(data.labCopies),
+    // A scan that is not at work has nobody who would write down that the lab goes on.
+    standsStill: standing.kind === 'working' && data.labStandstill?.kind === 'now',
   }
 }
 
@@ -123,9 +128,15 @@ function partNote(part, isNext, standing, marks) {
 const usd = (/** @type {number} */ amount) => `$${amount.toFixed(2)}`
 const whole = (/** @type {number} */ amount) => amount.toLocaleString('en-US')
 
+const STANDS_STILL = "Kovo copies the lab's data; the app in the lab stands still until that is done."
+
+/** @param {NonNullable<ScanOverview['lostCopies']>} lost */
+const lostText = ({ used, reason }) =>
+  `Tests ran in ${used === 1 ? '1 private copy' : `${used} private copies`} of the lab, and later ones on the lab itself. ${reason}.`
+
 /** The lines, each shorter than `columns` and than a chat is wide. @param {ScanOverview} overview @param {View} view @returns {string[]} */
 export function scanLines(overview, { columns, marks }) {
-  const { id, standing, parts, spentUsd, budgetUsd, requests, verified, seenLive, toJudge, lostCopies } = overview
+  const { id, standing, parts, spentUsd, budgetUsd, requests, verified, seenLive, toJudge, lostCopies, standsStill } = overview
   const { width, rowBar } = blockRoom(columns)
   /** @type {import('./overview-block.mjs').Row[]} */
   const rows = []
@@ -144,10 +155,8 @@ export function scanLines(overview, { columns, marks }) {
   if (seenLive) add('Seen live and judged', whole(seenLive))
   if (toJudge !== null) add('Waiting for judgement', whole(toJudge))
   const block = blockLines(`Kovo scan ${id.slice(0, 8)}  ${headOf(standing)}`, rows, marks, width)
-  if (lostCopies === null) return block
-  const { used, reason } = lostCopies
-  const copies = used === 1 ? '1 private copy' : `${used} private copies`
-  return [...block, '', ...wrapWords(`Tests ran in ${copies} of the lab, and later ones on the lab itself. ${reason}.`, width)]
+  const sentences = [...(standsStill ? [STANDS_STILL] : []), ...(lostCopies === null ? [] : [lostText(lostCopies)])]
+  return [...block, ...sentences.flatMap(text => ['', ...wrapWords(text, width)])]
 }
 
 /** What the last answer with an overview said of each scan. */
@@ -155,16 +164,18 @@ const shownFile = (/** @type {string} */ home) => join(home, 'run', 'scan-overvi
 
 /**
  * Whether an agent has to show this overview: it is the first one of this scan, or since the last one a part has ended, the first
- * finding came, the scan lost its private copies, there is a new question for the user, or the scan is over. This answer is the last one from here on.
+ * finding came, the lab began to stand still, the scan lost its private copies, there is a new question for the user,
+ * or the scan is over. This answer is the last one from here on.
  * @param {string} home @param {ScanOverview} overview
  */
-function isNewScanOverview(home, { id, standing, parts, verified, seenLive, lostCopies }) {
+function isNewScanOverview(home, { id, standing, parts, verified, seenLive, lostCopies, standsStill }) {
   const now = {
     ended: Object.entries(parts ?? {}).flatMap(([name, { kind }]) => (kind === 'ended' || kind === 'skipped' ? [name] : [])),
     found: Boolean(verified || seenLive),
     asks: standing.kind === 'person' ? standing.asks : null,
     over: standing.kind === 'over',
     lostCopies: lostCopies !== null,
+    standsStill,
   }
   const all = lastShown(shownFile(home)) ?? {}
   /** @type {typeof now | undefined} */
@@ -173,7 +184,9 @@ function isNewScanOverview(home, { id, standing, parts, verified, seenLive, lost
   keepShown(shownFile(home), { ...all, [id]: now })
   if (last === undefined) return true
   const isAsked = now.asks !== null && now.asks !== last.asks
-  return now.ended.some(name => !last.ended.includes(name)) || (now.found && !last.found) || isAsked || (now.over && !last.over) || (now.lostCopies && !last.lostCopies)
+  const began = (/** @type {'found' | 'over' | 'lostCopies' | 'standsStill'} */ what) => now[what] && !last[what]
+  return now.ended.some(name => !last.ended.includes(name)) || isAsked ||
+    began('found') || began('over') || began('lostCopies') || began('standsStill')
 }
 
 /**

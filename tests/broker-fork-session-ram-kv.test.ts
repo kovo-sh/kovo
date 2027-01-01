@@ -297,7 +297,7 @@ describe('a clone that lost the session and answers signed-out pages', () => {
       },
     })
     const alerts: string[] = []
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const post = board.postSystemAlert.bind(board)
     board.postSystemAlert = (author, text) => {
       alerts.push(text)

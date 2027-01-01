@@ -198,7 +198,8 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
       sizing: testForkSizing(),
       launch: async () => {
         const at = ++count.launches
-        if (at === 1) await gate.promise
+        // The warming standby and the boot the claim adds, settled in launch order.
+        if (at <= 2) await gate.promise
         if (at <= failures) throw new Error(`launch ${at}: container start failed`)
         return pooledLaunch(
           {
@@ -225,7 +226,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
     while (h.count.launches === 0) await settle()
     const claimed = h.state.fork(RUN, SIGNAL(), FRESH_STATE)
     await settle()
-    assert.equal(h.count.launches, 1, 'the caller claimed the warming standby')
+    assert.equal(h.count.launches, 2, 'the warming standby, and one boot since the caller asked')
     h.gate.resolve()
     return { prewarmed, claimed }
   }
@@ -235,7 +236,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
     const { claimed, prewarmed } = await claimWarming(h)
     assert.equal((await claimed).kind, 'forked')
     await prewarmed
-    assert.equal(h.count.launches, 3, 'failed standby, cold retry, re-enabled refill')
+    assert.equal(h.count.launches, 3, 'failed standby, the boot since, re-enabled refill')
     assert.deepEqual(await h.state.prewarm(RUN, new AbortController().signal), { kind: 'ready' })
   })
 

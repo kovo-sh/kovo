@@ -4,22 +4,18 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker-types.ts'
 import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
-import {
-  createSeamSend,
-  type SeamBridgeState,
-} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
+import { createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
 describe('createSeamSend: a worker round cancel aborts an origin-recovery wait', () => {
-  it('the explore send settles at once on the caller signal while the run signal stays live', async () => {
+  it('the explore send settles at once on the caller signal while the run signal stays live', async t => {
     let calls = 0
-    const counters = new Map<string, number>()
     const caller = new AbortController()
     const transport = async (): Promise<never> => {
       calls += 1
@@ -27,18 +23,8 @@ describe('createSeamSend: a worker round cancel aborts an origin-recovery wait',
       queueMicrotask(() => caller.abort())
       throw new BrokerCircuitOpen(ORIGIN, 'Observed 5 HTTP 502 responses within 30s.', 'unsent')
     }
-    const st: SeamBridgeState = {
-      runId: 'run-qa-9d39-d',
-      seam: {
-        hostRuntime: liveHostRuntime,
-        v9Transport: transport,
-        signal: new AbortController().signal,
-      } as unknown as V9Option7ExecutionSeam,
-      counters,
-      refusals: new Map(),
-      visited: new Set(),
-      bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-    }
+    const { seam, run } = realScanSeam(t, { origins: [ORIGIN] })
+    const st = createTestSeamBridgeState(run.id, { ...seam, v9Transport: transport })
     const restore = withEnv({ KOVO_ORIGIN_RESTART_GRACE_MS: '3000' })
     let sends: ReturnType<typeof createSeamSend>
     try {

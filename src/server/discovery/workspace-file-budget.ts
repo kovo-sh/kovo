@@ -69,15 +69,11 @@ const PACKAGE_MANIFEST_NAMES: Readonly<Record<string, true>> = {
 }
 
 function isUnderRoot(rootReal: string, candidate: string): boolean {
-  try {
-    const rel = relative(rootReal, realpathSync(candidate))
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-  } catch {
-    return false
-  }
+  const rel = relative(rootReal, realpathSync(candidate))
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
-const fsErrorCode = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? 'unknown'
+export const fsErrorCode = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? 'unknown'
 
 type GitignoreRead = { kind: 'rules'; rules: IgnoreScope['rules'] } | { kind: 'unreadable'; cause: string }
 
@@ -149,7 +145,13 @@ export function enumerateWorkspaceFiles(rootReal: string, options: EnumerateWork
       if (st.isDirectory()) {
         const depth = current.depth + 1
         if (options.includeDir && !options.includeDir(name, depth, rel)) continue
-        if (isIgnored(scopes, rel, true) || !isUnderRoot(rootReal, full)) continue
+        if (isIgnored(scopes, rel, true)) continue
+        try {
+          if (!isUnderRoot(rootReal, full)) continue
+        } catch (error) {
+          noteUnreadable(`realpath_${fsErrorCode(error)}`)
+          continue
+        }
         subdirs.push({ dir: full, depth, lane, scopes })
         continue
       }

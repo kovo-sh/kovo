@@ -22,7 +22,7 @@ import type {
 import { hostOnlyPlaneOf } from '../../src/server/engine/coding-swarm/run-artifacts.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 
-export const ORIGIN = 'http://app-a.test'
+export const ORIGIN = 'http://app-a.localhost'
 const RBAC = 'intra_tenant_rbac'
 
 /** The reject code that shows the target safe only on the object the owner was seen to hold ({@link ownerSighted}). */
@@ -106,7 +106,7 @@ export async function postedLeads(t: TestContext, routes: readonly string[]) {
   const postSourceLead = bindSwarmLeadPersistence(store, store.run(runId), [])
   const emitter = new SourceLeadEmitter({
     rt: { kernel: { postSourceLead } } as unknown as MinimalSwarmRuntime,
-    board: new SwarmBoard(() => assert.fail('nothing is cut')),
+    board: new SwarmBoard(),
     workerId: 'w1',
     area: 'src',
     role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },

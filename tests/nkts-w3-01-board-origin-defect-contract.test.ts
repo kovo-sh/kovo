@@ -35,9 +35,9 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { post } from './helpers/wire-veto-intake.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
-const A = requireCanonicalOrigin('http://app-a.test')
-const B = requireCanonicalOrigin('http://app-b.test')
-const C = requireCanonicalOrigin('http://app-c.test')
+const A = requireCanonicalOrigin('http://app-a.localhost')
+const B = requireCanonicalOrigin('http://app-b.localhost')
+const C = requireCanonicalOrigin('http://app-c.localhost')
 const OP = 'GET /api/docs/:id'
 const RBAC = 'intra_tenant_rbac'
 
@@ -157,7 +157,7 @@ describe('the origin of a lead survives its hand-off', () => {
       ...{ workerId: 'w1', mode: 'child', area: 'src' },
       ...{ targetArea: null, attachedFrom: null, routePath: null, oracle: RBAC, text: 'claim' },
     } as const
-    const origins = [B, null, requireCanonicalOrigin('http://synthetic-host-7f3a.test')]
+    const origins = [B, null, requireCanonicalOrigin('http://synthetic-host-7f3a.localhost')]
     for (const [i, origin] of origins.entries())
       persist({ ...base, origin, route: OP, boardSeq: i + 1 })
     persist({ ...base, origin: null, route: null, boardSeq: 4 })

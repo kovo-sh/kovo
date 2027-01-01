@@ -75,6 +75,7 @@
     "src/server/kernel/causal/adapters/browser-message-parity.ts",
     "src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts",
     "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+    "src/server/kernel/causal/adapters/cited-causal-effect.ts",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts",
     "src/server/kernel/causal/adapters/disclosure-grant-provenance.ts",
     "src/server/kernel/causal/adapters/exported-artifact-causal-adapter.ts",
@@ -306,6 +307,7 @@
     "src/server/kernel/support/attested-actor.ts",
     "src/server/kernel/support/auth-refusal.ts",
     "src/server/kernel/support/auth-state-machine-readback.ts",
+    "src/server/kernel/support/auth-state-machine-request-sig.ts",
     "src/server/kernel/support/bare-object-action-get.ts",
     "src/server/kernel/support/batch-control-binding.ts",
     "src/server/kernel/support/binding-ledger-types.ts",
@@ -332,6 +334,7 @@
     "src/server/kernel/support/conversion-guards.ts",
     "src/server/kernel/support/created-location-id.ts",
     "src/server/kernel/support/credential-redemption-own-value.ts",
+    "src/server/kernel/support/credit-reading.ts",
     "src/server/kernel/support/csrf-browser-delivery.ts",
     "src/server/kernel/support/custody-channels.ts",
     "src/server/kernel/support/custody-reject-map.ts",
@@ -339,6 +342,7 @@
     "src/server/kernel/support/custody-view.ts",
     "src/server/kernel/support/declared-policy-binding.ts",
     "src/server/kernel/support/decoded-request-plane.ts",
+    "src/server/kernel/support/decoded-sentinel-scan.ts",
     "src/server/kernel/support/delete-held.ts",
     "src/server/kernel/support/econ-binding.ts",
     "src/server/kernel/support/entity-handle.ts",
@@ -1991,6 +1995,14 @@
       "reachableFrom": [
         "src/server/kernel/index.ts::re-export"
       ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/cited-causal-effect.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts",
@@ -4743,6 +4755,14 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/support/auth-state-machine-request-sig.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/support/bare-object-action-get.ts",
       "reasons": [
         "call_graph_reachable"
@@ -5066,6 +5086,14 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/credit-reading.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/support/csrf-browser-delivery.ts",
       "reasons": [
         "call_graph_reachable"
@@ -5138,6 +5166,14 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/decoded-sentinel-scan.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/delete-held.ts",

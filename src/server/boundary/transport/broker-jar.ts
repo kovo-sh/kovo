@@ -177,6 +177,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
         this.ephemeralTokenDigestsByRun.clear()
         this.redeemedTokens.clear()
         this.retiredCredentials.clear()
+        this.appShippedValues.clear()
         return
       case 'run':
         this.ephemeralTokenDigestsByRun.delete(scope.runId)

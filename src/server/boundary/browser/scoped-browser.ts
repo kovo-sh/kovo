@@ -275,6 +275,7 @@ export class ScopedBrowser {
       allowLoopbackOrigin: origin => isGrantedLoopbackOrigin(origin, o => grant.canRead(o)),
       // B5 rebind guard: only granted target origins (never asset/third-party names) may resolve non-public.
       allowLocalLabOrigin: origin => grant.canRead(origin),
+      labTargetOrigin: origin => allowLocalLab && grant.canRead(origin),
       ...(grant.scopePolicy ? { scopePolicy: grant.scopePolicy } : {}),
       allowConnectPort: (port, hostname) =>
         isBrowserConnectPortAllowed({

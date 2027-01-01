@@ -368,8 +368,10 @@ function sanitizeOriginPattern(raw: unknown): string | null {
   }
 }
 
+/** Throws when rules were given but none is readable: a bundle without rules is sent to every allowlisted origin. */
 function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
-  if (!Array.isArray(input)) return []
+  if (input === undefined || input === null) return []
+  if (!Array.isArray(input)) throw new Error('Persona session origin rules are not a list.')
   const out: PersonaOriginAttachment[] = []
   const seen = new Set<string>()
   for (const entry of input) {
@@ -378,19 +380,15 @@ function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
     const origin = sanitizeOriginPattern(rec.origin)
     if (!origin || seen.has(origin)) continue
     seen.add(origin)
-    const cookies = Array.isArray(rec.cookies)
-      ? [
-          ...new Set(
-            rec.cookies.filter(
-              (name): name is string => typeof name === 'string' && isCustodyCookieName(name),
-            ),
-          ),
-        ]
-      : undefined
+    // A declared limit stays one: without a usable name it admits no cookie.
+    const named: unknown[] = Array.isArray(rec.cookies) ? rec.cookies : []
+    const cookies = named.filter(
+      (name): name is string => typeof name === 'string' && isCustodyCookieName(name),
+    )
     const headers = sanitizeHeaders(rec.headers)
     out.push({
       origin,
-      ...(cookies && cookies.length ? { cookies } : {}),
+      ...(rec.cookies === undefined ? {} : { cookies: [...new Set(cookies)] }),
       ...(Object.keys(headers).length ? { headers } : {}),
       ...(rec.storage === 'local' ||
       rec.storage === 'session' ||
@@ -400,6 +398,8 @@ function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
         : {}),
     })
   }
+  if (input.length > 0 && out.length === 0)
+    throw new Error('Persona session origin rules name no readable origin.')
   return out
 }
 

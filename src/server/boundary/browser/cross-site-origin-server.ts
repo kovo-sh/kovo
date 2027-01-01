@@ -273,6 +273,25 @@ export async function openCrossSiteOriginServer(
   }
 }
 
+/** The calls that the wrapped page makes on a page of the browser. */
+type WrappedPage = Parameters<typeof livePageLocators>[0] &
+  Parameters<typeof livePageStandard>[0] &
+  Parameters<typeof liveWaitForRequest>[0] &
+  Pick<
+    Page,
+    | 'goto'
+    | 'reload'
+    | 'url'
+    | 'content'
+    | 'waitForURL'
+    | 'waitForLoadState'
+    | 'waitForResponse'
+    | 'waitForEvent'
+    | 'keyboard'
+    | 'isClosed'
+    | 'close'
+  >
+
 /**
  * Wrap a Mode 2 cross-site Playwright `Page` (or popup) as a {@link ScopedLivePage}:
  * - egress text is scrubbed of the custody union read at scrub time (never frozen at wrap time): persona needles, the
@@ -285,13 +304,13 @@ export async function openCrossSiteOriginServer(
  * - every input verb (locator inputs, `keyboardPress`) on the page or a popup calls `onInput` before it dispatches.
  */
 export function wrapCrossSiteLivePage(deps: {
-  readonly page: Page
+  readonly page: WrappedPage
   readonly root: boolean
   readonly crossSiteOrigin: CanonicalOrigin
   readonly grant: Grant
   readonly onPopup: (popup: Page) => Promise<void>
   readonly closeRoot: () => Promise<void>
-  readonly observers: WeakMap<Page, PassiveDialogObserver>
+  readonly observers: WeakMap<WrappedPage, PassiveDialogObserver>
   readonly latch: LiveFailureLatch
   readonly click: LocatorClickDispatch
   readonly onInput: () => void
@@ -309,7 +328,7 @@ export function wrapCrossSiteLivePage(deps: {
     const secrets = wsRedactionSecrets(grant, undefined, registeredSecrets())
     return secrets.length > 0 ? redact(text, secrets) : text
   }
-  const observe = (p: Page): PassiveDialogObserver => {
+  const observe = (p: WrappedPage): PassiveDialogObserver => {
     let existing = observers.get(p)
     if (existing === undefined) {
       existing = attachPassiveDialogObserver(p, {

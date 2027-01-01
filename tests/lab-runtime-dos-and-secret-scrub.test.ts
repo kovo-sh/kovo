@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { maxHeaderSize } from 'node:http'
 import { connect } from 'node:net'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -211,6 +212,32 @@ describe('sinkhole: bounded SMTP DATA and RFC 8446 TLS record rules', () => {
     assert.deepEqual(
       witnesses.map(w => w.event),
       [{ kind: 'decode_failed', detail: 'TLS: zero-length handshake fragment' }],
+    )
+  })
+
+  it('a ClientHello still incomplete past the HTTP header ceiling is decided and closed, not buffered', async t => {
+    const hello = Buffer.alloc(maxHeaderSize + 1)
+    const fragment = 2 ** 14
+    for (let at = 0; at + 5 <= hello.length; at += 5 + fragment) {
+      hello.set([0x16, 0x03, 0x01], at)
+      hello.writeUInt16BE(fragment, at + 3)
+    }
+    // Handshake type client_hello, declaring a 2^24 - 1 byte body that never arrives.
+    hello.set([0x01, 0xff, 0xff, 0xff], 5)
+    const witnesses = await withSinkhole(t, async open => {
+      const tls = open(443)
+      const closed = replies(tls)
+      tls.write(hello)
+      await closed
+    })
+    assert.deepEqual(
+      witnesses.map(w => w.event),
+      [
+        {
+          kind: 'decode_failed',
+          detail: `TLS: ClientHello incomplete after ${hello.length} bytes`,
+        },
+      ],
     )
   })
 })

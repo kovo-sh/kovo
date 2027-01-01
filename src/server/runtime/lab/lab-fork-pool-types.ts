@@ -200,10 +200,10 @@ export type BootGate =
 export type BootFault = ForkCheckoutRefusal | { readonly kind: 'failed'; readonly error: unknown }
 
 /**
- * How long the run's fastest boot of each grade took (absent: none finished yet): the window that grade's checkout
- * arrivals are counted over. A clone's milliseconds say nothing of an independent boot's seconds.
+ * How long each finished boot of the run took, by grade (absent: none finished yet): that grade's checkout arrivals are
+ * counted over their p90. A clone's milliseconds say nothing of an independent boot's seconds.
  */
-export type FastestBootMs = Map<ForkEntropyGrade, number>
+export type FinishedBootMs = Map<ForkEntropyGrade, number[]>
 
 /** `ready`: stock. `checking`: in a hand-over. `active`: its caller's. `reaping`: in a teardown attempt. */
 export interface BootedFork<K extends ForkTemplateKey, F extends PooledUniverse> {
@@ -303,8 +303,8 @@ export interface ReadyRun<
   readonly failures: unknown[]
   /** The `S_0` attestation in flight, shared by every caller. */
   attesting: Promise<S0Reading> | null
-  readonly fastestBootMs: FastestBootMs
-  /** When the checkouts within the latest fastest-boot window of their grade arrived. */
+  readonly finishedBootMs: FinishedBootMs
+  /** When the checkouts of the run arrived, as far back as its slowest finished boot; all of a grade with none. */
   arrivals: { readonly at: number; readonly grade: ForkEntropyGrade }[]
   /** Forks handed to a caller so far. */
   delivered: number

@@ -5,7 +5,7 @@
  * finalize-time per-origin coverage facts, and pure-v9 Report/UI parity (OWASP coverage cells via a
  * host callback, seeded chain-step settlement, threat-model entries, Wave-2 round telemetry).
  */
-import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
+import { isLocalLabAutoApprovalOrigin, type CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import { projectLabGateway } from '../boundary/custody/lab-gateway.ts'
 import { projectLabVendorRoutes } from '../boundary/custody/lab-vendor-routes.ts'
@@ -96,7 +96,7 @@ function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: 
     ? disposableTargetOf(disposableObjects, origin, pathAndQuery) : NOT_DISPOSABLE_TARGET
   const verdict = authorizeStateChange({
     runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision,
-    context: c ? { ...c, disposableTarget } : null, localLabAutoApproval: true,
+    context: c ? { ...c, disposableTarget } : null, localLabAutoApproval: isLocalLabAutoApprovalOrigin(origin),
   })
   if (verdict.approved && !verdict.refusal && disposableTarget.kind === 'disposable_run_created') {
     const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)

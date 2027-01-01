@@ -43,6 +43,7 @@ import {
   type ProveOutcomeEvidence,
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   parseVariantOperationKey,
   type CanonicalOperationKey,
@@ -66,6 +67,7 @@ import {
 } from './lead-wire-answer.ts'
 import { leadsSealedBy } from './policy-sealed-leads.ts'
 import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
+import type { PolicySealedFootholdRow } from './root-open-work-lines.ts'
 import { RevisionedMap } from './revisioned-map.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
@@ -174,7 +176,9 @@ type LeadReleaseResult =
   | { readonly kind: 'refused'; readonly reason: string }
 
 /** One settled proof, as the leads read it. */
-export type ObservedProof = ProveOutcomeEvidence & AttestedProofWire
+export type ObservedProof = ProveOutcomeEvidence &
+  AttestedProofWire &
+  Pick<ProofScriptOutcome, 'sealedEscalation'>
 
 /** An enforced-control proof round, and the leads its prover held when it settled: it rules out no lead claimed later. */
 interface EnforcedProof extends EnforcedControlWire {
@@ -309,6 +313,8 @@ export class BoardLeadLifecycle {
   private readonly enforcedRounds = new Map<string, EnforcedProof>()
   /** The anomalies in which the wire served what a lead may claim: one entry per kind and operation, never a board post. */
   private readonly anomalies: WireAnomaly[] = []
+  /** Every proof sealed for the policy review, in settling order, whether or not it settled a lead. */
+  readonly sealedFootholds: PolicySealedFootholdRow[] = []
   private readonly count: (name: string) => void
   /** Reads the run's surface ledger once the coordinator binds it; a board without one knows of no variant and no mount. */
   private readonly routes = new LeadRouteReader()
@@ -420,6 +426,9 @@ export class BoardLeadLifecycle {
   private settlePolicySealed(workerId: string, roundId: string, outcome: ObservedProof): void {
     const operationKey = attestedOperationOf(outcome)
     if (operationKey === null) return this.count('board.policy_sealed_unattested')
+    const { mutation = null, bindingLeafPaths = [] } = outcome.sealedEscalation ?? {}
+    const operation = operationKey
+    this.sealedFootholds.push({ roundId, workerId, operation, mutation, bindingLeafPaths })
     const sent = { origin: attestedOriginOf(outcome), operationKey }
     const oracle = outcome.oracle ?? null
     const onRoute = this.rows().filter(({ lead }) => this.routes.isOnRoute(lead, sent))
@@ -612,6 +621,7 @@ export class BoardLeadLifecycle {
     this.rejectedRounds.clear()
     this.enforcedRounds.clear()
     this.anomalies.length = 0
+    this.sealedFootholds.length = 0
     this.routes.clear()
   }
 

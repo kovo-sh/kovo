@@ -51,11 +51,17 @@ import {
   readPlaneValue,
   type ChainPlaneBindPorts,
 } from './prove-chain-plane-capture.ts'
-import type { ChainValueHandle, ChainValueSource } from './prove-chain-types.ts'
+import {
+  chainScalarOf,
+  MAX_CHAIN_HOPS,
+  type ChainValueHandle,
+  type ChainValueSource,
+} from './prove-chain-types.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isPlainObject } from './prove-round-params.ts'
 import {
   navigatedUrlsOf,
   type BrowserAttestationRecord,
@@ -65,9 +71,6 @@ import {
 } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
-// kovo-cap: physical:COMPOSITE_RECEIPT_HOPS — the kernel composite receipt schema bound (`hops .max(8)`).
-const CHAIN_HOP_CEILING = 8
-
 /** Live counter: a round declared a proof chain. */
 const CHAIN_DECLARED_COUNTER = 'coding_prove.chain_declared'
 
@@ -75,7 +78,7 @@ const KOVO_CHAIN_USAGE =
   'kovo.chain() — declares the round proof chain once, before its first kovo.hop'
 const KOVO_HOP_USAGE =
   `kovo.hop(exchangeIdOrResponse) -> { step, edges } — appends a recorded exchange of this round as the chain's ` +
-  `next step (host order; at most ${CHAIN_HOP_CEILING} hops)`
+  `next step (host order; at most ${MAX_CHAIN_HOPS} hops)`
 
 /** Bind-time refusal codes of `kovo.bindFromHop` (named in the misuse message, never a raw value). */
 type ChainBindRefusalCode =
@@ -99,9 +102,6 @@ const misuse = (problem: string, usage: string) => new ProveSandboxApiMisuseErro
 
 const refusal = (code: ChainBindRefusalCode, detail: string) =>
   misuse(`kovo.bindFromHop: ${code}: ${detail}`, KOVO_BIND_FROM_HOP_USAGE)
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** The host's only `ChainValueHandle` minter: a fresh opaque mint handle length-matched to the chain value. */
 const mintChainValueHandle = (value: string): ChainValueHandle =>
@@ -165,7 +165,7 @@ export function declareRoundChain(
  * `kovo.hop(res)`: append a recorded exchange as the chain's next step. Hops follow causal host order
  * (`strictlyBeforeByHostOrder` on the round's host send / done stamps: the previous hop's response landed before this
  * hop was sent); a repeated exchange, an out-of-order, overlapping or straddling hop, a hop without a host span, or a
- * hop past {@link CHAIN_HOP_CEILING} fails fast. Every chain value handle the hop's request carried records a declared
+ * hop past {@link MAX_CHAIN_HOPS} fails fast. Every chain value handle the hop's request carried records a declared
  * edge.
  */
 export function appendChainHop(
@@ -174,9 +174,9 @@ export function appendChainHop(
 ): { readonly step: number; readonly edges: number } {
   const chain = declaredChainOf(state, 'kovo.hop', KOVO_HOP_USAGE)
   const { ex, id } = recordedExchangeOf(state.exchanges, raw, 'kovo.hop', KOVO_HOP_USAGE)
-  if (chain.hops.length >= CHAIN_HOP_CEILING) {
+  if (chain.hops.length >= MAX_CHAIN_HOPS) {
     throw misuse(
-      `kovo.hop: chain_hop_ceiling — a proof chain holds at most ${CHAIN_HOP_CEILING} hops (the kernel composite ` +
+      `kovo.hop: chain_hop_ceiling — a proof chain holds at most ${MAX_CHAIN_HOPS} hops (the kernel composite ` +
         `receipt bound); hop ${chain.hops.length + 1} refused`,
       KOVO_HOP_USAGE,
     )
@@ -252,12 +252,7 @@ function httpResponseValueOf(
     if (!(err instanceof TypeError)) throw err
     throw misuse(`kovo.bindFromHop: ${err.message}`, KOVO_BIND_FROM_HOP_USAGE)
   }
-  const leaf = getJsonAtPath(doc, segs)
-  return typeof leaf === 'string'
-    ? leaf
-    : typeof leaf === 'number' && Number.isFinite(leaf)
-      ? String(leaf)
-      : ''
+  return chainScalarOf(getJsonAtPath(doc, segs))
 }
 
 /**

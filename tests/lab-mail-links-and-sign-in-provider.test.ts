@@ -5,10 +5,7 @@
  *   - roles given to an account that can only use Google are reported, because Google never sends them;
  *   - each boot check of Google's `tokeninfo` says which parameter it tried.
  */
-import type {
-  AuthBrowserLocator,
-  AuthBrowserPage,
-} from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type { AuthBrowserLocator } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { elementOf } from './helpers/auth-browser-driver-fake.ts'
 import { resolve } from 'node:path'
@@ -34,6 +31,7 @@ import {
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { labIdpCli, labRepo } from './helpers/lab-idp-lab.ts'
+import { locatorStandIn, pageStandIn } from './helpers/sign-in-browser-stand-in.ts'
 import { SignInPageActivity } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import { LISTENS_NOWHERE } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -136,35 +134,33 @@ function buttonTab(targets: readonly string[], clicked: string[]): SignInTab {
   const locator = (selector: string): AuthBrowserLocator => {
     const isButtons = selector.startsWith('button:enabled')
     const nth = Number(selector.split(' >> nth=')[1] ?? 0)
-    const self = {
-      first: () => self,
+    const click = async () => {
+      const target = targets[nth] ?? assert.fail(selector)
+      clicked.push(target)
+      const request = {
+        ...{ url: () => target, method: () => 'GET', redirectedFrom: () => null },
+        ...{ isNavigationRequest: () => true, frame: () => frame },
+      }
+      listeners.get('request')?.(request)
+      at = target
+      listeners.get('requestfinished')?.(request)
+    }
+    return locatorStandIn({
       count: async () => (isButtons ? targets.length : 0),
       waitFor: async () => undefined,
-      elementHandle: async () => elementOf(self),
-      click: async () => {
-        const target = targets[nth] ?? assert.fail(selector)
-        clicked.push(target)
-        const request = {
-          ...{ url: () => target, method: () => 'GET', redirectedFrom: () => null },
-          ...{ isNavigationRequest: () => true, frame: () => frame },
-        }
-        listeners.get('request')?.(request)
-        at = target
-        listeners.get('requestfinished')?.(request)
-      },
-    }
-    return self as unknown as AuthBrowserLocator
+      elementHandle: async () => elementOf({ click }),
+    })
   }
-  const page = {
-    goto: async (url: string) => void (at = url),
-    waitForTimeout: (ms: number) => new Promise<void>(done => setTimeout(done, ms)),
+  const page = pageStandIn({
+    goto: async url => void (at = url),
+    waitForTimeout: ms => new Promise<void>(done => setTimeout(done, ms)),
     waitForLoadState: async () => undefined,
     url: () => at,
     locator,
-    evaluate: async () => ({}),
+    evaluate: async (): Promise<any> => ({}),
     mainFrame: () => frame,
-    on: (event: string, listener: (raw: unknown) => void) => void listeners.set(event, listener),
-  } as unknown as AuthBrowserPage
+    on: (event, listener) => void listeners.set(event, listener),
+  })
   const context = { storageState: async () => ({ cookies: [], origins: [] }) }
   const activity = new SignInPageActivity(liveHostRuntime, LISTENS_NOWHERE)
   return { page, context, activity, isApp: origin => origin === APP }

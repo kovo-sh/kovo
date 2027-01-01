@@ -19,6 +19,7 @@ import { recordOriginBootFacts } from '../../src/server/boundary/transport/origi
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import type { ReportBody } from '../../src/domain.ts'
 import type { TriagedFinding } from '../../src/server/core/dedup/finding-codec.ts'
 import { Store } from '../../src/server/store.ts'
 import { storeScratchDir } from '../helpers/store-scratch-root.ts'
@@ -102,9 +103,12 @@ export interface SimScanOptions {
   readonly app?: { readonly app: FaultApp; readonly schedule: FaultSchedule }
   /** What a worker says on its `turn`-th turn (default: {@link proveThenReport}, or the fault app's own proof). */
   readonly worker?: SimWorker
-  /** `hasty`: the Root asks to finish without waiting first, and waits only once refused (default: it waits). */
-  readonly root?: 'patient' | 'hasty'
-  /** Attach the scan to a loopback lab whose forks behave like this (default: a remote target nothing forks). */
+  /**
+   * `hasty`: the Root asks to finish without waiting first, and waits only once refused (default: it waits). `silent`: the
+   * model answers the Root with nothing, every time.
+   */
+  readonly root?: 'patient' | 'hasty' | 'silent'
+  /** Attach the scan to a loopback lab whose forks behave like this (default: a lab container nothing forks). */
   readonly fork?: SimForkBehavior
   /** The operator's stop, or with `keepDir` the instant the process of a crashed scan ends. */
   readonly signal?: AbortSignal
@@ -155,7 +159,7 @@ export interface SimEvent {
   readonly detail: Readonly<Record<string, unknown>>
 }
 
-/** One stored exchange (`broker_exchanges`), with the universe its response headers name (`null`: a remote target). */
+/** One stored exchange (`broker_exchanges`), with the universe its response headers name (`null`: a target without forks). */
 export interface SimExchange {
   readonly id: string
   /** `<METHOD> <path and query>`. */
@@ -182,6 +186,13 @@ export interface SimPersisted {
     readonly json: string
   }[]
   readonly confirmed: readonly SimConfirmed[]
+  /** Every saved report, oldest first. */
+  readonly reports: readonly {
+    readonly partial: boolean
+    readonly gaps: readonly string[]
+    /** `coverageSummary.stopReason`. */
+    readonly stopReason: string | undefined
+  }[]
 }
 
 /** One confirmed finding and whether everything its confirm commits with it is there. */
@@ -204,7 +215,7 @@ export interface SimScan {
   readonly persisted: SimPersisted
   /** What a restarted scan found in the dead process's store (`null`: no restart). */
   readonly recovered: SimPersisted | null
-  /** `null`: the scan had a remote target. */
+  /** `null`: the scan's target had no forks. */
   readonly forks: SimForks | null
   readonly runtime: SimRuntime
   readonly events: readonly SimEvent[]
@@ -264,6 +275,7 @@ function brain(
 ): PlannedSynthReply {
   const turn = view.conversationTurn
   if (view.toolNames.includes('spawn_worker')) {
+    if (root === 'silent') return { kind: 'text', label: 'silence', text: '' }
     const area = areas[turn]
     if (area !== undefined)
       return toolCall('spawn', 'spawn_worker', { duty: 'prover', area, brief: `verify ${area}` })
@@ -346,8 +358,15 @@ function readPersisted(storage: Store, runId: string): SimPersisted {
   const confirmed = storage.queryFindings(runId, {
     status: 'confirmed',
   }) as readonly (TriagedFinding & { readonly method?: string; readonly endpoint?: string })[]
+  const reports = storage.client
+    .prepare('SELECT partial, body FROM reports WHERE run_id = ? ORDER BY version')
+    .all(runId) as { partial: number; body: string }[]
   return {
     runStatus: storage.run(runId).status,
+    reports: reports.map(({ partial, body }) => {
+      const { gaps, coverageSummary } = JSON.parse(body) as ReportBody
+      return { partial: partial !== 0, gaps, stopReason: coverageSummary?.stopReason }
+    }),
     exchanges: exchanges.map(e => ({
       id: String(e['id']),
       request: `${e['method']} ${e['path_and_query']}`,
@@ -465,7 +484,7 @@ function resumeRun(
 export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
   const { seed, restart, tapes = createSimTapes(seed), root = 'patient' } = options
   if (options.app !== undefined && options.fork !== undefined)
-    throw new Error('a fault app is a remote target: nothing forks it')
+    throw new Error('a fault app has no lab copies: nothing forks it')
   const dir = options.keepDir ?? storeScratchDir('kovo-sim-scan-')
   // A restart recovers on the run's own clock, below.
   const storage =

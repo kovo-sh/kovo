@@ -96,17 +96,17 @@ export function checkCoverage(
 /**
  * Remove local 0600 persona credential files and all their sidecars for one or more credential IDs.
  * Intended to run after a project-deletion transaction commits so credential files are never
- * orphaned on disk and a rolled-back transaction never loses credentials.
+ * orphaned on disk and a rolled-back transaction never loses credentials. Returns the files that are still on disk.
  */
 export function deletePersonaCredentialFiles(
   dataDirectory: string,
   credentialIds: readonly string[],
-): number {
-  let removed = 0
+): string[] {
+  const leftOnDisk: string[] = []
   const credDir = kovoCredentialsDir(dataDirectory)
   for (const credentialId of credentialIds) {
     if (!credentialId || credentialId.includes('..') || /[\\/\0]/.test(credentialId)) continue
-    removed += discardCredentialFiles(join(credDir, credentialId))
+    leftOnDisk.push(...discardCredentialFiles(join(credDir, credentialId)))
   }
-  return removed
+  return leftOnDisk
 }

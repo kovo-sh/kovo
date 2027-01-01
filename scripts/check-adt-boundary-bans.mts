@@ -641,7 +641,6 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/boundary/transport/broker-exchange-h1.ts": 1,
     "src/server/boundary/transport/broker-http.ts": 1,
     "src/server/boundary/transport/broker-session-liveness.ts": 1,
-    "src/server/discovery/detectors/deterministic-engine.ts": 1,
     "src/server/engine/live-browser-visit-recorder.ts": 1,
     "src/server/engine/live-egress.ts": 4,
     "src/server/kernel/fact-graph/builder.ts": 2,

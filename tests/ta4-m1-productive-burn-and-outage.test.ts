@@ -187,7 +187,7 @@ function outagePool(failures: readonly unknown[], deadlineInMs: number, children
     },
   })
   const run = new AbortController()
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const failed: unknown[] = []
   const stalls = { begun: 0, ended: 0 }
   const deadline = clock.wallNow() + deadlineInMs

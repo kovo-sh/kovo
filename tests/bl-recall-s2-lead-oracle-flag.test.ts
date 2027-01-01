@@ -35,7 +35,7 @@ const ORACLES = [
 
 /** An open lead, through the real board. */
 function postedLead(oracle: string | null) {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const route = parseSourceOperationKey('POST /items')
   board.postLead(
     'w9',

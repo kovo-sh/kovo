@@ -4,12 +4,21 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { giveMacAnswer } from '../scripts/lib/mac-docker-answer.mts'
 import { plainDockerSuites } from '../scripts/lib/mac-docker-suites.mts'
+import { INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
 import { loadPoolConfig, PoolConfigError } from '../scripts/lib/pool-registry.mts'
 import { fakeTool } from './helpers/fake-tool.ts'
@@ -25,6 +34,7 @@ import {
   VM,
   WORKER,
 } from './helpers/mac-docker-rig.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 type Decision = { action: string; node?: string; reason?: string; rejected?: unknown[] }
 const { pickWithLeases } = (await import('../scripts/pool-scheduler.mjs' as string)) as {
@@ -83,7 +93,7 @@ describe('a group on a Mac', { concurrency: 6 }, () => {
       assert.equal(group.length, 1, stderr)
       assert.match(
         group[0]!,
-        /node=mac-a suites=2 seconds=\d+ passed=2 failed_to_linux=0 no_result_to_linux=0$/,
+        /node=mac-a suites=2 waited=0 seconds=\d+ passed=2 failed_to_linux=0 no_result_to_linux=0$/,
       )
       r.assertClean()
       assert.deepEqual(r.leases(), [])
@@ -131,6 +141,38 @@ describe('a group on a Mac', { concurrency: 6 }, () => {
     }
   })
 
+  for (const [what, cmd, said] of [
+    [
+      'the worker has no verdict',
+      `exit ${INFRA_FAULT_EXIT}`,
+      / outcome=no_verdict decides=no_verdict /,
+    ],
+    [
+      'it ran out of time there',
+      `exit ${SUITE_TIMED_OUT_EXIT}`,
+      / outcome=suite_timed_out decides=no_verdict$/m,
+    ],
+  ] as const)
+    test(`rule 3: a failure there that no Linux worker confirms is no verdict: ${what}`, async t => {
+      const r = macRig(t, { [A]: FAILS })
+      const answers = mkdtempSync(r.at('answers-'))
+      giveMacAnswer(answers, A, { kind: 'failed', node: MAC, why: 'broken here', output: '' })
+      const args = ['--lane', 'landing', '--root', r.local, '--images', 'x:1', '--test', A]
+      const mac = ['--mac-answers', answers, '--mac-group', String(process.pid)]
+      const script = join(ROOT, 'scripts/lib/merge-docker-suite.mts')
+      const got = await spawnAsync(t, process.execPath, [script, ...args, ...mac], {
+        cwd: r.local,
+        env: {
+          ...r.env,
+          KOVO_MERGE_DOCKER_SUITE_CMD: JSON.stringify(['sh', '-c', cmd]),
+        },
+        signal: t.signal,
+      })
+      assert.equal(got.status, INFRA_FAULT_EXIT, got.stderr)
+      assert.match(got.stderr, said)
+      assert.match(got.stderr, /^merge-docker-suite: \S+ no verdict: failed on mac-a only, /m)
+    })
+
   for (const [what, name, why] of [
     [
       'a VM that does not start',
@@ -157,7 +199,10 @@ describe('a group on a Mac', { concurrency: 6 }, () => {
     const offline = JSON.stringify({ ...JSON.parse(r.env.KOVO_POOL_PROBE_FIXTURE!), [MAC]: null })
     const end = await r.lane('landing', 'exit 0', { KOVO_POOL_PROBE_FIXTURE: offline }).end
     assert.deepEqual([end.status, end.onLinux], [0, 1], end.stderr)
-    assert.match(end.group[0]!, /node=none suites=1: no Mac is free/)
+    assert.match(
+      end.group[0]!,
+      /node=none suites=1 waited=0: no Mac is free, none of them can take it soon$/,
+    )
     assert.equal(r.read('mac-ssh'), '')
     const other = macRig(t, { [A]: PASSES }, { mac: { dockerVm: 'not-there' } })
     const second = await other.lane('landing').end
@@ -220,22 +265,33 @@ describe('a group on a Mac', { concurrency: 6 }, () => {
     await until(t, () => r.linesOf('vm/at-once').length === 4)
     const [lease, ...more] = r.leases()
     assert.deepEqual([lease?.node, lease?.alone, more.length], [MAC, true, 0])
-    // A second check finds no Mac meanwhile, and does not wait for this one.
-    const second = await r.lane('landing').end
-    assert.deepEqual([second.status, second.onLinux], [0, 6], second.stderr)
-    assert.match(second.group[0]!, /no Mac is free/)
+    // A second check finds no Mac meanwhile, and waits for this one without a lease.
+    const next = r.lane('landing')
+    const line = r.at('state/pool-shard-line')
+    await until(t, () => existsSync(line) && readdirSync(line).length === 1)
+    assert.deepEqual([r.leases().length, r.leases()[0]?.id], [1, lease?.id])
     assert.equal(r.linesOf('vm/at-once').length, 4, 'never a fifth beside them')
     writeFileSync(r.at('vm/go'), '')
     const end = await lane.end
     assert.match(end.group[0]!, /passed=6 /, end.stderr)
+    const second = await next.end
+    assert.deepEqual([second.status, second.onLinux], [0, 0], second.stderr)
+    assert.match(second.group[0]!, /node=mac-a suites=6 waited=\d+ seconds=\d+ passed=6 /)
+    assert.deepEqual(readdirSync(line), [])
     const events = r
       .linesOf('state/pool-events.jsonl')
       .map(l => JSON.parse(l) as { type: string; node?: string })
-    assert.equal(events.filter(e => e.type === 'release' && e.node === MAC).length, 1)
+    assert.equal(events.filter(e => e.type === 'release' && e.node === MAC).length, 2)
   })
 
-  test('rule 5: a pre-queue group gives way to a landing and gives the Mac back clean', async t => {
-    const r = macRig(t, { [A]: HANGS })
+  test('rule 5: a pre-queue group gives way to a landing, which gets the Mac once it is clean', async t => {
+    // It hangs in the first group only.
+    const once = HANGS.replace(
+      "test('hangs'",
+      `if (!sh('ls "$HOME"').includes('running')) test('hangs'`,
+    )
+    assert.notEqual(once, HANGS)
+    const r = macRig(t, { [A]: once })
     const check = r.lane('pre-queue')
     await until(t, () => r.linesOf('vm/running').length === 1)
     const landing = r.lane('landing')
@@ -244,7 +300,8 @@ describe('a group on a Mac', { concurrency: 6 }, () => {
     assert.match(gone.stderr, /a landing's Docker suites go first; no verdict/)
     assert.equal(gone.onLinux, 0)
     const landed = await landing.end
-    assert.deepEqual([landed.status, landed.onLinux], [0, 1], landed.stderr)
+    assert.deepEqual([landed.status, landed.onLinux], [0, 0], landed.stderr)
+    assert.match(landed.group[0]!, /node=mac-a .* passed=1 /)
     r.assertClean()
     assert.deepEqual(r.leases(), [])
   })
@@ -338,6 +395,24 @@ describe('a group on a Mac', { concurrency: 6 }, () => {
       'the containers went before the VM was stopped',
     )
     await lane.end
+  })
+
+  test('rule 8: a check that is stopped while it waits for a Mac ends at once and leaves nothing', async t => {
+    const r = macRig(t, { [A]: HANGS })
+    const holder = r.lane('landing')
+    await until(t, () => r.linesOf('vm/running').length === 1)
+    const waits = r.lane('landing')
+    const line = r.at('state/pool-shard-line')
+    await until(t, () => existsSync(line) && readdirSync(line).length === 1)
+    process.kill(-waits.pgid(), 'SIGTERM')
+    const end = await waits.end
+    assert.match(end.stderr, /MAC_DOCKER_GROUP node=none suites=1 waited=\d+: stopped$/m)
+    assert.deepEqual([end.onLinux, readdirSync(line)], [0, []])
+    assert.deepEqual(readdirSync(r.at('state/pool-admission-waiters')), [])
+    assert.equal(r.leases().length, 1, 'the lease of the group that runs')
+    process.kill(-holder.pgid(), 'SIGTERM')
+    await until(t, () => r.leases().length === 0)
+    await holder.end
   })
 
   test('rule 8: a check that was killed hard is cleaned up by the Mac itself', async t => {

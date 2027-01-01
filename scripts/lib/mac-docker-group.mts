@@ -5,15 +5,17 @@
  *
  *   - passed: the suite's pass, for a landing of any branch;
  *   - failed, or out of time: the suite runs once more on a Linux worker, and the two-machine rule decides;
- *   - linux: no result. The suite runs there at once, as without a Mac. It is the answer to every suite when no Mac is free,
- *     the VM does not start, the commit or its packages do not get in or its Node is not the pinned one, and to a suite
+ *   - linux: no result. The suite runs there at once, as without a Mac. It is the answer to every suite when the group gets
+ *     no Mac, the VM does not start, the commit or its packages do not get in or its Node is not the pinned one, and to a suite
  *     whose image is missing (none is ever pulled). Once the Mac is lost, it is the answer to all that have not started.
  *
  * Which Macs: those with `dockerVm` in the compute pool (pool-registry.mts); none of them, and nothing here starts. A landing
  * takes none that is `gateDisabled`. The group has its Mac to itself (pool-scheduler `alone`) under one lease, renewed while
- * it runs and given back once the VM is clean and stopped (mac-docker-vm.mts). No check ever waits for a Mac. A landing
- * goes first as on the workers: while one of its suites stands (docker-landing-stand.mts), the lane stops a pre-queue check,
- * this process included.
+ * it runs and given back once the VM is clean and stopped (mac-docker-vm.mts). When none is free, the group waits up to
+ * MAC_GROUP_WAIT_MS for the next one that is given back, and not at all when every Mac is gone (mac-docker-wait.mts). The
+ * suites' runners wait with it: their own time starts on the machine that runs them. A released Mac goes to a landing
+ * before a pre-queue check, and a landing goes first as on the workers: while one of its suites stands
+ * (docker-landing-stand.mts), the lane stops a pre-queue check, this process included.
  *
  *   node scripts/lib/mac-docker-group.mts --lane <landing|pre-queue> --repo <dir> --base <sha> --tip <sha> --answers <dir> <suite>...
  *   node scripts/lib/mac-docker-group.mts --try <node> [--vm <name>] [<suite>...]
@@ -29,13 +31,17 @@ import { MAC_DOCKER_GROUP_TAG } from './docker-landing-lane.mts'
 import { redact } from './log-redact.mts'
 import { giveMacAnswer, type MacAnswer } from './mac-docker-answer.mts'
 import { plainDockerSuites } from './mac-docker-suites.mts'
+import { macForGroup, REAL_CLOCK } from './mac-docker-wait.mts'
 import { type Commit, type MacVm, openVm, type VmSuite } from './mac-docker-vm.mts'
 import { type DockerLane, isLane, LANE_PRIORITY } from './merge-docker-suite.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig, type PoolNodeConfig } from './pool-registry.mts'
-import { holdShardLease, pickAlone, preEnqueuePoolLibs } from './pre-enqueue-shard-run.mts'
+import { withPlacementLane } from './pool-scheduler-priority.mts'
+import { joinShardLine, shardLineBoard } from './pre-enqueue-shard-line.mts'
+import { holdShardLease, preEnqueuePoolLibs } from './pre-enqueue-shard-run.mts'
 import { quoteUntrustedLines, visibleText } from './tests-only-trust.mts'
+import { openMachineWake } from './tests-only-wake.mts'
 
 /** Measured 2026-12-31 on one M6 Mac: 39 suites in 207 to 216 s at four at once, in a VM of 7 GB. */
 const AT_ONCE = 4
@@ -117,11 +123,25 @@ async function runSuites(g: Group, node: string, vm: MacVm): Promise<string> {
 async function runGroup(g: Group): Promise<void> {
   const rows = g.macs.map(({ node }) => node)
   const lib = await preEnqueuePoolLibs()
-  // One look: no check waits for a Mac.
-  const pick = await pickAlone(lib, rows, LANE_PRIORITY[g.lane])
-  const mac = g.macs.find(m => m.node.name === pick?.node)
-  if (!pick || !mac)
-    return say(`${MAC_DOCKER_GROUP_TAG} node=none suites=${g.suites.size}: no Mac is free`)
+  const { env } = process
+  const got = await macForGroup({
+    ...{ lib, rows, lane: g.lane, clock: REAL_CLOCK, stop: g.stop },
+    line: joinShardLine(shardLineBoard(env), withPlacementLane(env, LANE_PRIORITY[g.lane]), say),
+    wake: openMachineWake({ nodes: rows.map(n => n.name), env, say }),
+    pollMs: lib.placementTunables().pollSec * 1000,
+  })
+  const about = `suites=${g.suites.size} waited=${got.waitedSec}`
+  if (got.kind === 'stopped') return say(`${MAC_DOCKER_GROUP_TAG} node=none ${about}: stopped`)
+  const toLinux = () => {
+    for (const suite of g.suites.keys()) g.answer(suite, { kind: 'linux' })
+  }
+  if (got.kind === 'none') {
+    toLinux()
+    return say(`${MAC_DOCKER_GROUP_TAG} node=none ${about}: no Mac is free, ${got.why}`)
+  }
+  const { pick } = got
+  const mac = g.macs.find(m => m.node.name === pick.node)
+  if (!mac) throw new Error(`the pool picked ${pick.node}, which is no Mac of this group`)
   const { name, host = name } = mac.node
   const began = performance.now()
   const work = async (): Promise<string> => {
@@ -130,7 +150,7 @@ async function runGroup(g: Group): Promise<void> {
       const why = (await vm.ready) ?? (await vm.sendTree(g.commit))
       if (why === null) return await runSuites(g, name, vm)
       // Before the VM is stopped: nobody waits for that.
-      if (!g.stop.aborted) for (const suite of g.suites.keys()) g.answer(suite, { kind: 'linux' })
+      if (!g.stop.aborted) toLinux()
       return `not_used: ${quoteUntrustedLines(why)}`
     } finally {
       await vm.close()
@@ -138,7 +158,7 @@ async function runGroup(g: Group): Promise<void> {
   }
   const end = await holdShardLease(pick.leaseId, work, say)
   const seconds = Math.round((performance.now() - began) / 1000)
-  say(`${MAC_DOCKER_GROUP_TAG} node=${name} suites=${g.suites.size} seconds=${seconds} ${end}`)
+  say(`${MAC_DOCKER_GROUP_TAG} node=${name} ${about} seconds=${seconds} ${end}`)
 }
 
 /** What `argv` asks for; null: nothing to do (no Mac is set up for it, or no suite is plain). Every other suite goes to Linux. */

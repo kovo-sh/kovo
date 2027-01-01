@@ -14,13 +14,12 @@
  * classification), `sandbox-exit-hooks.ts` (signal/exit reaping), and the class
  * chain `-registry` -> `-reaper` -> `ContainerSupervisor` (option resolution, label scans, recovery).
  */
-import { existsSync } from 'node:fs'
 import { resolveKovoPaths } from '../../core/config/kovo-paths.ts'
+import { isOk } from '../../core/fx/result.ts'
 import {
   LAB_LABELS,
-  LAB_PATHS,
+  removeLabTempDirs,
   runDocker,
-  safeRemoveLabTempDir,
   validateLabRunId,
 } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
@@ -43,9 +42,7 @@ import { errorText } from './container-supervisor-registry.ts'
 import { dockerArgvBatches, labContainerRmArgs } from './sandbox-exit-hooks.ts'
 import { currentPidNamespace, isOwnerPidAlive, isOwnerReapable, readProcStartTicks } from './worker-backend-owner.ts'
 import {
-  labRunRecordPath,
   readLabRunRecord,
-  readTrustedLabRunRecordText,
   scanTrustedLabRunRecords,
 } from './container-supervisor-records.ts'
 
@@ -189,12 +186,13 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     if (this.active.has(runId)) {
       await this.stopRun(runId)
     }
-    const record = readLabRunRecord(this.stateDir, runId)
+    const read = readLabRunRecord(this.stateDir, runId)
+    const record = isOk(read) ? read.value : null
     // Every claim is named in the record read above, so this pass reaps it; one made later stays the claimer's.
     const claims = this.ownedArtifacts(runId)
     // A record file that exists but cannot be loaded (oversize, untrusted, corrupt) may name resources
     // this pass never sees: it is never deleted or overwritten here.
-    const recordRefused = record === null && existsSync(labRunRecordPath(this.stateDir, runId))
+    const recordRefused = !isOk(read) && read.error === 'refused'
     const result: LabRecoveryResult = {
       runId,
       containersRemoved: 0,
@@ -275,8 +273,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       vmClones: record?.vmClones ?? [],
     })
     result.tempDirsRemoved += vms.dirsRemoved
-    if (safeRemoveLabTempDir(record?.sanitizedRepoDir, [LAB_PATHS.repoPrefix])) result.tempDirsRemoved += 1
-    if (safeRemoveLabTempDir(record?.proxyDir, [LAB_PATHS.proxyPrefix])) result.tempDirsRemoved += 1
+    const dirs = removeLabTempDirs([record?.sanitizedRepoDir, record?.proxyDir, ...(record?.leftDirs ?? [])])
+    result.tempDirsRemoved += dirs.removed
 
     if (recordRefused) {
       console.warn(`[container-supervisor] lab run ${runId} recovery record unreadable or untrusted; left in place`)
@@ -295,9 +293,10 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         pausedContainers,
         vmTemplates: vms.vmTemplates,
         vmClones: vms.vmClones,
+        leftDirs: dirs.left,
         listingIncomplete,
       },
-      record ?? { startedAt: Date.now() },
+      record?.startedAt ?? Date.now(),
     )
     return result
   }
@@ -362,42 +361,30 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
         `[container-supervisor] refused ${recordScan.refused.length} untrusted lab state record path(s): ${[...new Set(recordScan.refused.map(r => r.reason))].join(',')}`,
       )
     }
-    try {
-      for (const { text } of recordScan.records) {
-        try {
-          const parsed = JSON.parse(text) as {
-            runId?: unknown
-            pid?: unknown
-            pidNs?: unknown
-            pidStartTime?: unknown
-            updatedAt?: unknown
-            startedAt?: unknown
-          }
-          const pid = typeof parsed.pid === 'number' ? parsed.pid : 0
-          const createdAtMs = typeof parsed.updatedAt === 'number'
-            ? parsed.updatedAt
-            : (typeof parsed.startedAt === 'number' ? parsed.startedAt : null)
-          if (
-            !options.includeLiveOwners
-            && this.isOwnerLiveOrProtected({
-              pid,
-              pidNs: typeof parsed.pidNs === 'string' ? parsed.pidNs : null,
-              startTime: typeof parsed.pidStartTime === 'string' ? parsed.pidStartTime : null,
-              createdAtMs,
-            })
-          ) {
-            if (typeof parsed.runId === 'string') liveOwnerRunIds.add(parsed.runId)
-            continue
-          }
-          if (typeof parsed.runId === 'string' && LAB_RUN_ID_RE.test(parsed.runId)) {
-            if (!isProtectedRun(parsed.runId)) runIds.add(parsed.runId)
-          }
-        } catch {
-          // Ignore unreadable/corrupt records; the label scan below still finds live orphans.
-        }
+    for (const { entry, text } of recordScan.records) {
+      let parsed: Record<string, unknown> | null = null
+      let why = 'it names no run'
+      try {
+        parsed = JSON.parse(text) as Record<string, unknown> | null
+      } catch (err) {
+        why = errorText(err)
       }
-    } catch {
-      // No state dir yet.
+      const runId = parsed?.runId
+      if (!parsed || typeof runId !== 'string' || !LAB_RUN_ID_RE.test(runId)) {
+        // The label scan below still finds its live orphans.
+        console.warn(`[container-supervisor] corrupt lab state record ${entry} skipped and left in place: ${why}`)
+        continue
+      }
+      const { pid, pidNs, pidStartTime, updatedAt, startedAt } = parsed
+      const createdAtMs = [updatedAt, startedAt].find(at => typeof at === 'number') ?? null
+      const isLive = !options.includeLiveOwners && this.isOwnerLiveOrProtected({
+        pid: typeof pid === 'number' ? pid : 0,
+        pidNs: typeof pidNs === 'string' ? pidNs : null,
+        startTime: typeof pidStartTime === 'string' ? pidStartTime : null,
+        createdAtMs,
+      })
+      if (isLive) liveOwnerRunIds.add(runId)
+      else if (!isProtectedRun(runId)) runIds.add(runId)
     }
 
     // 2. Store orphaned / stale rows (M-6): inspect active/orphaned rows BEFORE deletion

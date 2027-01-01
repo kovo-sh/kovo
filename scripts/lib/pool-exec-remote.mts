@@ -58,7 +58,12 @@ import {
   validateSha,
 } from './pool-remote-script.mts'
 import type { ReadyPreflight } from './pool-remote-script.mts'
-import { REMOTE_UNREACHABLE_EXIT_CODE, SSH_KEEPALIVE_OPTS } from './pool-remote-ship.mts'
+import {
+  REMOTE_UNREACHABLE_EXIT_CODE,
+  SSH_KEEPALIVE_OPTS,
+  bundleCacheLine,
+  remoteHeadPrerequisite,
+} from './pool-remote-ship.mts'
 import { runTagEnv } from './pool-run-tag.mts'
 
 const REMOTE_TMP_RE = /^\/[A-Za-z0-9._/@+-]+(?:\/[A-Za-z0-9._/@+-]+)*$/
@@ -250,6 +255,7 @@ type ShippedBundle =
   | {
       readonly hasBundle: boolean
       readonly bundleMode: 'none' | 'incremental' | 'full'
+      readonly bundleCache?: { readonly status: 'per_run'; readonly pruned: readonly string[] }
       readonly error?: undefined
     }
   | { readonly error: 'bundle_failed' | 'scp_failed'; readonly detail: string | undefined }
@@ -274,22 +280,13 @@ async function shipBundleIfNeeded({
     const upd = await execCmd('git', ['-C', repoDir, 'update-ref', transferRef, sha], { env })
     if (upd.code !== 0) return { error: 'bundle_failed', detail: upd.stderr || upd.error }
     refCreated = true
-    let prereq = null
-    if (preflight.remoteHead && preflight.remoteHead !== sha) {
-      const hasLocal = await execCmd(
-        'git',
-        ['-C', repoDir, 'cat-file', '-e', `${preflight.remoteHead}^{commit}`],
-        { env },
-      )
-      if (hasLocal.code === 0) {
-        const anc = await execCmd(
-          'git',
-          ['-C', repoDir, 'merge-base', '--is-ancestor', preflight.remoteHead, sha],
-          { env },
-        )
-        if (anc.code === 0) prereq = preflight.remoteHead
-      }
-    }
+    const prereq = await remoteHeadPrerequisite({
+      repoDir,
+      remoteHead: preflight.remoteHead,
+      tips: [sha],
+      execCmd,
+      env,
+    })
     const bundleArgs = ['-C', repoDir, 'bundle', 'create', bundlePath]
     if (prereq) bundleArgs.push(`^${prereq}`)
     bundleArgs.push(transferRef)
@@ -310,7 +307,11 @@ async function shipBundleIfNeeded({
       { env },
     )
     if (scpRes.code !== 0) return { error: 'scp_failed', detail: scpRes.stderr || scpRes.error }
-    return { hasBundle: true, bundleMode: prereq ? 'incremental' : 'full' }
+    return {
+      hasBundle: true,
+      bundleMode: prereq ? 'incremental' : 'full',
+      bundleCache: { status: 'per_run', pruned: [] },
+    }
   } finally {
     if (refCreated) {
       await execCmd('git', ['-C', repoDir, 'update-ref', '-d', transferRef], { env })
@@ -480,6 +481,7 @@ export async function runRemoteCommand({
         error: shipped.detail,
       })
     }
+    stderr?.write?.(bundleCacheLine(host, shipped))
 
     let hasDirtyPatch = false
     if (shipDirty) {

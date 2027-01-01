@@ -18,15 +18,14 @@ import { after, describe, it } from 'node:test'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import { buildSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
 import { bumpSurfaceTopology } from '../src/server/engine/coding-swarm/seam-surface.ts'
-import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
-import type { Run } from '../src/server/store.ts'
 import {
   DEFAULT_ROUTE_IR_BUDGET,
   readRouteIRPaths,
   selectRouteIRFiles,
   walkRouteIRFiles,
 } from '../src/server/discovery/route-ir/walker.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const roots: string[] = []
 after(() => {
@@ -149,23 +148,19 @@ describe('route-ir walk coverage reaches production run output', () => {
     assert.equal(counters['surface.openapi_routes.empty.no_eligible_files'], 1)
   })
 
-  it('session.static_surface.built reports routeIrCoverage', () => {
-    const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-    const storage = {
-      event: (_runId: string, kind: string, _message: string, detail: Record<string, unknown>) => {
-        events.push({ kind, detail })
-      },
-    }
-    const graph = { signal: new AbortController().signal, storage } as unknown as LiveRunGraph
+  it('session.static_surface.built reports routeIrCoverage', t => {
+    const { graph, run, assignmentId, stored } = realGrant(t, {
+      ...{ origins: ['https://app-a.example'], environment: 'public' },
+    })
     buildSessionStaticSurface({
       graph,
-      run: { id: 'run_route_ir_coverage' } as Run,
-      assignmentId: 'asg_route_ir_coverage',
+      run,
+      assignmentId,
       repoDir: repo(NO_SOURCE),
       mountedRepos: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
-    const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
+    const built = stored.events('session.static_surface.built')[0]?.detail
     assert.ok(built, 'session.static_surface.built emitted')
     assert.deepEqual(built.routeIrCoverage, {
       eligibleFiles: 0,

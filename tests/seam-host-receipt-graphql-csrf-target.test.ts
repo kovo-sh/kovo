@@ -32,7 +32,7 @@ import { losslessWire } from './helpers/cross-site-session-fake.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
-const ORIGIN = 'https://app-a.example'
+const ORIGIN = 'https://app-a.localhost'
 const CANARY = 'https://canary.example'
 const READBACK = 'readback'
 

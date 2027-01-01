@@ -33,6 +33,7 @@ import {
   type VirtualClock,
 } from './stateful-sim.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
+import { withEnv } from '../helpers/with-env.ts'
 
 const STALL_MS = 15
 const HTTP_FAULTS: { readonly [K in HttpFault['kind']]: Extract<HttpFault, { kind: K }> } = {
@@ -332,6 +333,7 @@ describe('virtual timers', () => {
 
 describe('sim-transport', () => {
   const peerRead = async (mode: 'vulnerable' | 'hardened') => {
+    using _lab = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     const target = createSimTarget(mode, 1)
     const broker = new SealedRunBroker({ resolve: target.resolve, transport: target.transport })
     const runId = `run-sim-transport-${mode}`
@@ -356,6 +358,7 @@ describe('sim-transport', () => {
       origin: target.origin,
       tier: 3,
       maxRpsPerOrigin: 50,
+      allowLocalLab: true,
       canRead: origin => origin === target.origin,
       isStateChangeApproved: () => STATE_CHANGE_APPROVED,
       personas,

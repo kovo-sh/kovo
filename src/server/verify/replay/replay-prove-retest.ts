@@ -320,6 +320,7 @@ export async function retestPersistedProveArtifact(
     factLog,
     brokerProveSend(params, factLog, tenantOf, exchanges, exchangeIds),
   )
+  const sourceRepo = replaySourceRepo(params.reposDir)
   // The retest owns a fresh fact log + kernel; RBAC settles on the persisted role premise; the broker drops its jars per round.
   const endListing = listSignIns(loaded.runId, params.grant, factLog)
   // The scan of the run may still be going on: its requests stand on the retest's ordered list too.
@@ -332,7 +333,7 @@ export async function retestPersistedProveArtifact(
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     kernel: createProveHostKernel(),
     endSession: brokerRetestSessionEnd(params.broker, loaded.runId),
-    sourceRepo: replaySourceRepo(params.reposDir),
+    sourceRepo,
     sendWebsocket: recording.websocket(
       brokerRetestWebsocketPort({
         ...{ runId: loaded.runId, broker: params.broker, grant: params.grant },

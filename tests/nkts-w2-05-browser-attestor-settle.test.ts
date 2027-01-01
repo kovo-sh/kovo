@@ -7,22 +7,25 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { crossSiteHostNow } from '../src/server/boundary/browser/browser-witness-wire-ledger.ts'
-import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-origin-server.ts'
-import { createHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
 import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
-import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import type { AttestedCalls } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { buildCrossSiteMessageDelivery } from '../src/server/verify/coding-prove/prove-browser-exec-message-delivery.ts'
 import { inertMintOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
-import type { BrowserExecCausalPort } from '../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
 import {
   recordCrossSitePage,
-  type CrossSitePageRecord,
+  type CrossSiteReplayOrigin,
 } from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestorHelper, leasePage } from './helpers/live-witness-round.ts'
-import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
 import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
+import {
+  armedEmbedder,
+  browserPageStandIn,
+  crossSitePageOver,
+  pageSessionStandIn,
+  witnessStandIn,
+} from './helpers/real-browser-ports.ts'
 
 const NONCE = 'kovo-nonce-0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const INERT = inertMintOf(NONCE)
@@ -36,18 +39,8 @@ const NEVER = new AbortController().signal
 const callOf = (nonce: string) => `__kovoAttestExecution(${JSON.stringify(nonce)})`
 
 /** The real attestor on an embedder page framing the target; `page.execute(nonce)` is the frame calling the binding. */
-async function armedPage(origin: string) {
-  const fake = new FakeCdpBrowserPage({ url: `${origin}/`, securityOrigin: origin })
-  fake.addFrame({ id: FRAME, parentId: 'main', url: EMBED, securityOrigin: TARGET })
-  const attestor = createHostExecutionAttestor({
-    nonce: NONCE,
-    expectedOrigin: TARGET,
-    priorNonces: NO_PRIOR_NONCES,
-    now: crossSiteHostNow,
-  })
-  assert.deepEqual(await attestor.attachToPage(fake.page()), { kind: 'attached' })
-  return { fake, attestor, execute: (nonce: string) => void fake.run(FRAME, callOf(nonce)) }
-}
+const armedPage = (origin: string) =>
+  armedEmbedder({ nonce: NONCE, origin, embed: EMBED, frame: FRAME })
 type ArmedPage = Awaited<ReturnType<typeof armedPage>>
 
 /** Each way the exact armed nonce executes without attesting. */
@@ -133,22 +126,28 @@ function sessionOver(page: ArmedPage, origin: string, data: string, run: () => v
   const at = crossSiteHostNow()
   const message = {
     ...{ isTrusted: true, origin, frameUrl: EMBED, dataType: 'string', receivedAt: at },
-    data: { kind: 'text', text: data },
-    target: 'page',
+    data: { kind: 'text', text: data } as const,
+    target: 'page' as const,
     receiver: { frameId: FRAME, securityOrigin: TARGET, selfOrigin: TARGET, windowName: '' },
   }
-  return {
+  const goto = async () => {
+    run()
+    return null
+  }
+  return pageSessionStandIn({
     browserContextId: `ctx-${origin}`,
     attestation: { kind: 'armed', attestor: page.attestor },
-    page: { goto: async () => run() },
+    page: crossSitePageOver(origin, browserPageStandIn({ url: () => `${origin}/`, goto })),
     drain: async () => ({ kind: 'settled' }),
     close: async () => undefined,
     wireLog: losslessWire([documentLoad(`${origin}/`, 'F-0', at), documentLoad(EMBED, FRAME, at)]),
-    witnesses: rootWitness({
-      omitted: () => 0,
-      messageLog: () => ({ kind: 'complete', messages: [message] }),
-    }),
-  } as unknown as CrossSiteOriginPageSession
+    witnesses: rootWitness(
+      witnessStandIn({
+        omitted: () => 0,
+        messageLog: () => ({ kind: 'complete', messages: [message] }),
+      }),
+    ),
+  })
 }
 
 /** The delivery of a round whose probe page ran `onProbe` and whose replay twin runs `onTwin`. */
@@ -160,7 +159,7 @@ async function deliveryOf(
   const [probe, twin] = [await armedPage(ORIGIN), await armedPage(TWIN_ORIGIN)]
   const session = sessionOver(probe, ORIGIN, NONCE, () => undefined)
   onProbe(probe)
-  const replayPort = {
+  const replayPort: CrossSiteReplayOrigin = {
     origin: TWIN_ORIGIN,
     setRoutes: () => undefined,
     newPage: async () => sessionOver(twin, TWIN_ORIGIN, INERT, () => onTwin(twin)),
@@ -169,14 +168,10 @@ async function deliveryOf(
     ...{ browserExecNonces: [{ nonce: NONCE }], signal, deferred: [] },
   } as unknown as RoundState
   recordCrossSitePage(state, {
-    ...{ origin: ORIGIN, targetOrigin: TARGET, session },
-    twinReplay: {
-      routes: new Map(),
-      replay: (_: AbortSignal, run: (r: typeof replayPort) => unknown) => run(replayPort),
-    },
-  } as unknown as CrossSitePageRecord)
-  const causal = { ledgerOf: () => [] } as unknown as BrowserExecCausalPort
-  return buildCrossSiteMessageDelivery(state, causal)
+    ...{ origin: ORIGIN, targetOrigin: TARGET, dial: CANONICAL_DIAL, session, actions: () => [] },
+    twinReplay: { routes: new Map(), replay: (_signal, run) => run(replayPort) },
+  })
+  return buildCrossSiteMessageDelivery(state, { ledgerOf: () => [] })
 }
 
 const executes = (p: ArmedPage) => p.execute(NONCE)

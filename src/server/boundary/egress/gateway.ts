@@ -142,6 +142,11 @@ export interface EgressPolicy {
    * resolve to public addresses, so a rebinding name can never reach localhost/LAN ports. IP literals are unaffected.
    */
   allowLocalLabOrigin?: (origin: CanonicalOrigin) => boolean
+  /**
+   * `true` for a scan target of a local lab: one public address among its answers refuses the dial. Every caller that
+   * dials such a target sets it; the LLM provider, repository clones, a real sign-in provider and page parts are none.
+   */
+  labTargetOrigin?: (origin: CanonicalOrigin) => boolean
   /** Explicit denylist of hostnames or wildcard suffixes (`*.internal.example`). */
   deniedHosts?: readonly string[]
   /** Manual redirect following (default `false` — fail closed / return 3xx directly). */
@@ -202,8 +207,10 @@ export interface EgressRawHttp1Options<TTls = unknown> {
 export interface LoopbackProxyPolicy
   extends Omit<
     EgressPolicy,
-    'allowLocalLab' | 'allowOrigin' | 'allowedOrigins' | 'maxResponseBytes' | 'connectTimeoutMs'
+    'allowLocalLab' | 'allowOrigin' | 'allowedOrigins' | 'labTargetOrigin' | 'maxResponseBytes' | 'connectTimeoutMs'
   > {
+  /** {@link EgressPolicy.labTargetOrigin}, required: a proxy that dials no lab target says so with `() => false`. */
+  readonly labTargetOrigin: (origin: CanonicalOrigin) => boolean
   /**
    * Which copy of the target the proxy's sockets reach (`gateway-target-dial.ts`), fixed for its life. Every check reads
    * the canonical URL first; a fork's dial refuses each destination but its canonical origin and `virtualUpstreams`.
@@ -337,6 +344,7 @@ function resolveDynamicLoopbackPolicy(state: LoopbackProxyPolicy): {
       ...(state.allowedLoopbackOnlyHosts ? { allowedLoopbackOnlyHosts: state.allowedLoopbackOnlyHosts } : {}),
       ...(state.allowLoopbackOrigin ? { allowLoopbackOrigin: state.allowLoopbackOrigin } : {}),
       allowLocalLabOrigin: origin => isLoopbackPolicyLocalLabGrant(state.allowLocalLabOrigin, scopePolicy, origin),
+      labTargetOrigin: state.labTargetOrigin,
       ...(state.deniedHosts ? { deniedHosts: state.deniedHosts } : {}),
       ...(state.timeoutMs !== undefined ? { timeoutMs: state.timeoutMs } : {}),
       ...(state.rejectUnauthorized !== undefined ? { rejectUnauthorized: state.rejectUnauthorized } : {}),

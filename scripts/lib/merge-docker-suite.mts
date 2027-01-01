@@ -30,8 +30,10 @@
  * deferred. Each routing line of the suite ends with `caller=<lane> suite=<file>`.
  *
  * `--mac-answers <dir> --mac-group <pid>`: a group of suites runs on a Mac (mac-docker-group.mts), and this one waits for its
- * answer first. A pass there is the suite's pass. A failure or a timeout is a first run as any other, so a Linux worker runs
- * the suite once more and the rule above decides. Without a result from the Mac all goes as if there were none.
+ * answer first, for as long as the group lives: the group may itself wait for a Mac (mac-docker-wait.mts). None of that
+ * counts as the suite's time, which starts on the node that runs it. A pass there is the suite's pass. After a failure or a
+ * timeout a Linux worker runs the suite once more and the rule above decides, but a failure never stands on the Mac's word alone (tests-only-trust.mts): without a pass or a failure
+ * on Linux it is no verdict. Without a result from the Mac all goes as if there were none.
  *
  * `--require-kvm` (the suite's header carries `@landing-requires-kvm`, read by the caller): it boots real guests, so it runs
  * with `KOVO_REQUIRE_KVM_TESTS=1`, and a node without a usable `/dev/kvm` is no verdict (its cases would skip and pass).
@@ -318,8 +320,11 @@ function settleLost(first: Lost, second: SuiteRun): readonly [Decides, SuiteRun]
   }
 }
 
-/** What the two runs say together. A failure without a second result stands; a timeout without one is no verdict. */
-function settle(first: Unsettled, second: SuiteRun): readonly [Decides, SuiteRun] {
+/** Where the first run was: a pool node, whose failure may stand alone, or a tests-only Mac, whose failure never does. */
+type FirstOn = 'pool' | 'tests_only'
+
+/** What the two runs say together. A pool node's failure without a second result stands; a timeout without one is no verdict. */
+function settle(first: Unsettled, on: FirstOn, second: SuiteRun): readonly [Decides, SuiteRun] {
   if (first.kind === 'no_verdict') return settleLost(first, second)
   switch (second.kind) {
     case 'passed':
@@ -330,6 +335,10 @@ function settle(first: Unsettled, second: SuiteRun): readonly [Decides, SuiteRun
     }
     case 'suite_timed_out':
     case 'no_verdict':
+      if (first.kind === 'failed' && on === 'tests_only') {
+        const why = `failed on ${first.node} only, ${second.node ?? 'no Linux worker'}: ${second.why}`
+        return ['no_verdict', { kind: 'no_verdict', lost: false, node: second.node, why }]
+      }
       if (first.kind === 'failed') {
         const why = `on ${first.node}, no result from a second worker: ${first.why}`
         return ['first_failure', { ...first, why }]
@@ -348,6 +357,7 @@ function settle(first: Unsettled, second: SuiteRun): readonly [Decides, SuiteRun
  */
 export function runSuiteOnTwoNodes(
   suite: string,
+  firstOn: FirstOn,
   run: (avoid: string | null) => RowToolOutcome,
   log: (line: string) => void,
 ): SuiteRun {
@@ -355,7 +365,7 @@ export function runSuiteOnTwoNodes(
   if (first.kind === 'passed' || first.node === null) return first
   if (first.kind === 'no_verdict' && !first.lost) return first
   const second = suiteRun(run(first.node))
-  const [decides, got] = settle(first, second)
+  const [decides, got] = settle(first, firstOn, second)
   const from = `suite=${suite} from=${first.node}`
   const why = first.kind === 'no_verdict' ? ` first_reason=${JSON.stringify(first.why)}` : ''
   if (second.kind === 'no_verdict' && second.node === null) {
@@ -429,7 +439,7 @@ function main(argv: readonly string[]): number {
   const { 'mac-answers': answers, 'mac-group': group } = values
   const mac = answers && group ? macRun(awaitMacAnswer(answers, test, Number(group))) : null
   // Its reason may quote the suite's output.
-  const got = runSuiteOnTwoNodes(test, run, line => log(redact(line)))
+  const got = runSuiteOnTwoNodes(test, mac ? 'tests_only' : 'pool', run, line => log(redact(line)))
   leave?.()
   switch (got.kind) {
     case 'passed':

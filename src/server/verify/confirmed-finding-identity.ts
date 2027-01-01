@@ -5,7 +5,8 @@
  * (`POST /graphql#gql:mutation:x`, Server Action, JSON-RPC method) keys identically on both paths and distinct
  * operations sharing one URL never collapse into one fingerprint / dedup bucket. REST opIds are dropped, so REST
  * fingerprints stay byte-identical to the legacy `(origin, cwe, category, endpoint, method)` key, extended only by a
- * host-attested mutated input ({@link MutationIdentity}), so two injectable parameters of one route stay two findings.
+ * host-attested mutated input ({@link MutationIdentity}), so two injectable parameters of one route stay two findings,
+ * and by the pairs that chose the handler (`confirmedDispatchOf`), so two actions of one script do too.
  */
 import {
   computeFindingFingerprint,
@@ -48,6 +49,8 @@ export interface ConfirmedFindingIdentityInput {
   readonly method: string | null
   /** Resolved protocol opId ({@link resolveConfirmedOpId}); `''` for REST. */
   readonly opId: string
+  /** The pairs that chose the handler (`confirmedDispatchOf`); `''`: none. */
+  readonly dispatch: string
   /** What the proof mutated; every arm but `input` hashes to the operation-wide key. */
   readonly mutation: MutationIdentity
 }
@@ -73,6 +76,7 @@ export function confirmedFindingFingerprint(input: ConfirmedFindingIdentityInput
     endpoint: input.endpoint,
     method: input.method,
     ...(input.opId ? { opId: input.opId } : {}),
+    dispatch: input.dispatch,
     mutated: mutatedInputOf(input.mutation),
   }).hash
 }

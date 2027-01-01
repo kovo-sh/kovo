@@ -96,7 +96,10 @@ function GithubConnectionBand({ initialStatus }: { initialStatus: GithubStatusDa
       setError('')
       setStatus(result.accountStatus)
       const who = result.login ? ` · @${result.login}` : ''
-      setNotice(`Connected to GitHub${who}. Found ${result.repoCount} accessible ${result.repoCount === 1 ? 'repository' : 'repositories'}.`)
+      const found = result.repoCount === null
+        ? 'The repository list could not be loaded yet.'
+        : `Found ${result.repoCount} accessible ${result.repoCount === 1 ? 'repository' : 'repositories'}.`
+      setNotice(`Connected to GitHub${who}. ${found}`)
       await router.invalidate()
     },
   })
@@ -344,6 +347,11 @@ function GithubConnectionBand({ initialStatus }: { initialStatus: GithubStatusDa
           />
         )}
 
+        {status.unreadableFiles.map(file => (
+          <div key={file} role="alert" className="min-w-0 border-t border-line bg-danger-soft px-4 py-[9px] text-[12px] text-danger">
+            Kovo cannot read its saved file credentials/{file}. Check that its content is valid and that only you can read it (mode 0600).
+          </div>
+        ))}
         {displayError && (
           <div role="alert" className="min-w-0 border-t border-line bg-danger-soft px-4 py-[9px] text-[12px] text-danger [overflow-wrap:anywhere]">
             {displayError}

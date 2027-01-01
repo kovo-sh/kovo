@@ -67,7 +67,7 @@ function harness(o: { active: number }) {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 2, deadlineMs: NOW + 600_000, concurrencyTopology: { explicitOverride: 3 } },
-    board: new SwarmBoard(() => assert.fail('no truncation expected')),
+    board: new SwarmBoard(),
     host,
     rootId: 'root',
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
@@ -116,11 +116,11 @@ describe('child prose-only reply', () => {
 
   it('the Turn-0 prompt head is byte-identical and carries no per-session counts', async t => {
     const { rt } = await realSwarmRuntime(t, {
-      target: 'http://a.test',
+      target: 'http://a.localhost',
       personas: { pa: account('t', 'r') },
     })
-    const before = buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_prover')
-    assert.equal(buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_prover'), before)
+    const before = buildWorkerSystemPrompt(rt, 'http://a.localhost/', 'child_prover')
+    assert.equal(buildWorkerSystemPrompt(rt, 'http://a.localhost/', 'child_prover'), before)
     assert.equal(before.includes('prove_calls=0'), false)
   })
 })

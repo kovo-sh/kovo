@@ -90,6 +90,17 @@ function issuedInRun(
   return replaysRoundIssuedCredential(run, carried, { presented: [`carried:${token}`] })
 }
 
+/** CC0405-D3: the canaries registered to the baseline's persona: this round's mints it owns and its grant-attested seeds. */
+function ownerCanariesOf(
+  core: ProveHostCore,
+  state: RoundState,
+  baseline: RecordedRoundExchange,
+): readonly string[] {
+  const owner = baseline.actorPersona
+  const minted = state.canaries.filter(c => c.ownerPersona === owner).map(c => c.plaintext)
+  return [...minted, ...(core.personaMap.get(owner)?.seedMarkers ?? [])]
+}
+
 /**
  * c55 M2 wire-token custody of a `jwt_oauth_bypass` round: the broker wire-custody primitive (`attestWireCustody`)
  * over each recorded exchange. The probe's JWS is the single distinct one its headers (S3-D: of any non-shaping name),
@@ -99,9 +110,11 @@ function issuedInRun(
  */
 function jwtTokenCustodyOf(
   core: ProveHostCore,
-  round: readonly RecordedRoundExchange[],
+  state: RoundState,
+  baseline: RecordedRoundExchange,
   probe: RecordedRoundExchange,
 ): JwtCausalCustody {
+  const round = state.exchanges
   const attest = (ex: RecordedRoundExchange) => {
     const { fact, creds } = armCustodyOf(core, ex)
     const presentedNames = creds.presented.map(c => c.slice(0, c.indexOf(':')))
@@ -124,6 +137,7 @@ function jwtTokenCustodyOf(
     probeJwsSha256,
     probeJwsHeader: wireJwt?.headerName ?? null,
     servedJwsDigests: [...served].sort(),
+    ownerCanaries: ownerCanariesOf(core, state, baseline),
   }
 }
 
@@ -162,7 +176,7 @@ export const variant: ProtocolVariant = {
     })
     if (forgedUnproven)
       return forgedGap({ gap: 'credential_unbound', persona: forgedUnproven.actorPersona })
-    const custody = jwtTokenCustodyOf(core, state.exchanges, probe)
+    const custody = jwtTokenCustodyOf(core, state, baseline, probe)
     // BH109: a probe replaying an in-run issued credential is genuine auth, whether it rides a header, the query or
     // the body. The causal kernel already refuses a target-served probe JWS (`probe_token_target_served`, named
     // precisely); the host gap covers every other carrier.

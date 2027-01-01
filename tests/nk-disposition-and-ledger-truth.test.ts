@@ -40,7 +40,10 @@ describe('(a) a single-oracle not_applicable leaves the other oracles open', () 
   test('a not_applicable retires nothing; a confirmation retires the raw differential', () => {
     const counters: string[] = []
     const s = new RouteLedgerSettlement(TARGET, name => void counters.push(name))
-    assert.equal(s.admit('principal_split', { origin: TARGET, route: operationKey(OP) }), true)
+    assert.equal(
+      s.admit('principal_split', { origin: TARGET, route: operationKey(OP) }, ['x1']),
+      true,
+    )
 
     s.settle(inapplicable(RBAC))
     assert.equal(counters.length, 0, 'a single-oracle not_applicable retires nothing')
@@ -53,7 +56,7 @@ describe('(a) a single-oracle not_applicable leaves the other oracles open', () 
     const counters: string[] = []
     const s = new RouteLedgerSettlement(TARGET, name => void counters.push(name))
     const route = operationKey(OP)
-    s.admit('principal_split', { origin: OTHER, route })
+    s.admit('principal_split', { origin: OTHER, route }, ['x1'])
     s.settle(confirmed(RBAC)) // attests no origin: the bare --op names the target
     s.settle({ ...confirmed(RBAC), origin: TARGET })
     assert.deepEqual(counters, [])
@@ -75,7 +78,7 @@ describe('(a2) only an access-control confirmation answers a difference between 
       for (const kind of SPLITS) {
         const { counters, s } = settlement()
         s.settle(confirmed(oracle))
-        assert.equal(s.admit(kind, at), true, `${oracle} ${kind}`)
+        assert.equal(s.admit(kind, at, ['x1']), true, `${oracle} ${kind}`)
         s.settle(confirmed(`${oracle}`))
         s.settle({ ...confirmed(oracle), oracle: 'compute_expr' })
         assert.deepEqual(counters, [], `${oracle} ${kind}`)
@@ -86,13 +89,13 @@ describe('(a2) only an access-control confirmation answers a difference between 
     for (const oracle of [RBAC, TENANCY, 'missing_authentication'])
       for (const kind of SPLITS) {
         const { counters, s } = settlement()
-        s.admit(kind, at)
+        s.admit(kind, at, ['x1'])
         s.settle(confirmed('query_differential'))
         s.settle(confirmed(oracle))
         assert.deepEqual(counters, [`wire_lead.retired.${kind}`])
         const later = settlement()
         later.s.settle(confirmed(oracle))
-        assert.equal(later.s.admit(kind, at), false)
+        assert.equal(later.s.admit(kind, at, ['x1']), false)
         assert.deepEqual(later.counters, ['wire_lead.settled_before_post'])
       }
   })
@@ -116,12 +119,12 @@ describe('(a2) only an access-control confirmation answers a difference between 
     for (const oracle of OTHER_DEFECTS)
       for (const kind of SPLITS) {
         const posted = settlement()
-        posted.s.admit(kind, at)
+        posted.s.admit(kind, at, ['x1'])
         posted.s.settle(confirmed(oracle))
         assert.deepEqual(posted.counters, [], `${oracle} ${kind}`)
         const later = settlement()
         later.s.settle(confirmed(oracle))
-        assert.equal(later.s.admit(kind, at), true, `${oracle} ${kind}`)
+        assert.equal(later.s.admit(kind, at, ['x1']), true, `${oracle} ${kind}`)
       }
   })
 
@@ -129,7 +132,7 @@ describe('(a2) only an access-control confirmation answers a difference between 
     const answering = authzRoutes.filter(r => {
       const { s } = settlement()
       s.settle(confirmed(r.canonical))
-      return !s.admit('principal_split', at)
+      return !s.admit('principal_split', at, ['x1'])
     })
     assert.deepEqual(
       answering.map(r => r.canonical),
@@ -140,9 +143,9 @@ describe('(a2) only an access-control confirmation answers a difference between 
 
   test('any confirmation answers an unexplored template; none answers a crossed canary', () => {
     const { counters, s } = settlement()
-    s.admit('unexplored_template', at)
+    s.admit('unexplored_template', at, ['x1'])
     for (const kind of ['foreign_canary', 'redirect_canary', 'vertical_canary'] as const)
-      s.admit(kind, at)
+      s.admit(kind, at, ['x1'])
     s.settle(confirmed('query_differential'))
     s.settle(confirmed(RBAC))
     assert.deepEqual(counters, ['wire_lead.retired.unexplored_template'])

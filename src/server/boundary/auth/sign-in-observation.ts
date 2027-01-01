@@ -112,7 +112,7 @@ export interface SeenPage extends Pick<SignInObservation, 'url' | 'inputs'> {
 
 /** Read the page's current sign-in state for a failure at `step` (`inputs: null` when the page cannot be read). */
 export async function observeSignInPage(
-  page: AuthBrowserPage,
+  page: Pick<AuthBrowserPage, 'url' | 'locator'>,
   step: SignInStep,
   selectors: SignInSelectors,
   hidden: readonly string[],
