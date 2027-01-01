@@ -9,7 +9,8 @@
  * The list is one fault tree (session-tests-fault.mts): a copy of the worktree with a generated test file per fault and test
  * file (session-tests-planted.mts). It is asked for, leased, batched, judged and run again like any test files; only what
  * such a file says is read by `unpackOutcome`, and the request names the test file behind each generated one, so that a
- * machine gets no fault whose test file it may not run.
+ * machine gets no fault whose test file it may not run. Without a machine for about a minute the faults start here, first one
+ * first; the machines take them from the other end.
  */
 import { isUtf8 } from 'node:buffer'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -23,7 +24,7 @@ import {
   runFaultFiles,
 } from './session-tests-fault.mts'
 import { copyTree, PLANTED_PREFIX, runPlanted } from './session-tests-planted.mts'
-import { snapshotWorktree, topOf } from './session-tests-run.mts'
+import { ranWhere, snapshotWorktree, topOf } from './session-tests-run.mts'
 
 interface Planted {
   /** The patch as the list names it. */
@@ -105,7 +106,8 @@ export async function runFaultList(list: string, io: FaultIo): Promise<number> {
         }),
       )
     return runFaultFiles([...planted.keys()], {
-      ...{ root: at.root, tree, scratch, out: told, unheardMs: io.unheardMs },
+      ...{ root: at.root, tree, scratch, out: told },
+      ...{ unheardMs: io.unheardMs, waitMs: io.waitMs },
       env: { ...env, TMPDIR: tmp },
       behind: [...planted.values()].map(p => p.file),
     })
@@ -118,6 +120,9 @@ export async function runFaultList(list: string, io: FaultIo): Promise<number> {
   const exits = [...byFault].map(([f, rows]) => reportFault(`fault ${f.name}`, rows, out))
   const count = (exit: number) => exits.filter(e => e === exit).length
   const open = count(FAULT_EXIT.noVerdict)
+  const there = verdicts.filter(v => v.where !== 'here')
+  const here = { size: verdicts.length - there.length }
+  out(`session-tests: ${ranWhere({ here, proven: new Map(there.map(v => [v.file, v.where])) })}`)
   out(
     `session-tests: ${faults.length} fault(s): ${count(FAULT_EXIT.caught)} caught, ` +
       `${count(FAULT_EXIT.notCaught)} NOT caught, ${open} without a verdict`,

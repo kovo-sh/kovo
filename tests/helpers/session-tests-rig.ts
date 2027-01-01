@@ -3,6 +3,7 @@
  * placement, lease ledger and `remote-gate` of tests-only-fanout-rig.ts. Only ssh and what runs on the machine are stand-ins.
  */
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -145,6 +146,31 @@ export function rigOf(
     release: () =>
       appendFileSync(rig.runsLog, `${JSON.stringify({ node: 'test', kind: 'go', files: [] })}\n`),
     taken: () => until('the machine', () => rows().some(r => r.node === MAC), t),
+    /** A gate process that wants one more machine until its stdin ends. */
+    gate: async () => {
+      const program = `
+        import { openTestsOnlySide } from ${JSON.stringify(moduleUrl('lib/tests-only-gate.mts'))}
+        const range = { repo: ${JSON.stringify(rig.local)}, baseSha: '${rig.main}', tipSha: '${rig.tip()}', baseRef: 'main' }
+        const side = await openTestsOnlySide(range, { files: [] }, console.error)
+        side.waits(true)
+        console.log('waits')
+        process.stdin.resume().once('close', () => { side.waits(false); process.exit() })`
+      const run = startForTest(t, process.execPath, ['--input-type=module', '-e', program], {
+        ...{ cwd: rig.local, env: rig.env, stdin: 'pipe' },
+      })
+      await until('the gate', () => run.output().includes('waits'), t)
+      return async () => {
+        const exit = once(run.child, 'exit')
+        run.child.stdin?.end()
+        await exit
+      }
+    },
+    /** Ends the wait of a machine that holds for `gate:waits`. */
+    gateIsHere: () =>
+      appendFileSync(
+        rig.runsLog,
+        `${JSON.stringify({ node: 'gate', kind: 'waits', files: [] })}\n`,
+      ),
     /** Every trace of a run is gone: its ref, its lease and its request. */
     gone: async () => {
       const ledger = join(rig.dir, 'leases.json')

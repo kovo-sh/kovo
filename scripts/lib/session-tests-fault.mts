@@ -1,8 +1,8 @@
 /**
  * `session-tests.mts --fault-tree <dir> <test files...>`: does a test notice the fault planted in `<dir>`? The files run on a
  * tests-only machine from a snapshot of that tree (session-tests-run.mts `runTestFiles`, `fault`). A test that failed there is
- * the answer and never runs again. This node runs, in `<dir>`, only the files the machine gave no answer for, or all
- * of them when there is no machine to ask.
+ * the answer and never runs again. This node runs, in `<dir>`, the files the machine gave no answer for, and those no machine
+ * has taken after about a minute (`MACHINE_WAIT_MS`), or at once when there is none to ask.
  *
  * A file that failed before any of its cases could (a syntax error, a missing module, a throw at the top level) did not
  * load: that is no answer, for a fault that breaks the build says nothing about a test. Both runners name such a failure
@@ -157,15 +157,18 @@ export const FAULT_EXIT = { notCaught: 0, caught: 1, usage: 2, noVerdict: 3 } as
 
 /**
  * How long a request may go unheard before its files start here. The coordinator opens the answer as soon as it has read
- * the request, so this bounds only a coordinator that is gone; whoever is heard waits for a machine as long as it takes.
+ * the request, so this bounds only a coordinator that is gone.
  */
 const UNHEARD_MS = 30_000
+/** How long the files wait for a machine before they start here. One that comes later still takes what has not started. */
+const MACHINE_WAIT_MS = 60_000
 
 export interface FaultIo {
   readonly cwd: string
   readonly env: NodeJS.ProcessEnv
   readonly out: (line: string) => void
   readonly unheardMs?: number
+  readonly waitMs?: number
 }
 
 /** `use` with a folder that goes afterwards, whatever ends it. */
@@ -187,7 +190,7 @@ export async function inScratch<T>(
 /** Run `files` of `tree` for the session in `root`. */
 export async function runFaultFiles(
   files: readonly string[],
-  o: Pick<FaultIo, 'env' | 'out' | 'unheardMs'> & {
+  o: Pick<FaultIo, 'env' | 'out' | 'unheardMs' | 'waitMs'> & {
     readonly root: string
     readonly tree: string
     readonly scratch: string
@@ -199,7 +202,10 @@ export async function runFaultFiles(
   const ran = await runTestFiles(files, {
     ...{ root, env, out, budget: null, showPassed: false },
     jobs: Number(env.KOVO_FAST_TEST_JOBS) || Math.max(1, availableParallelism() - 1),
-    fault: { tree, scratch, behind, unheardMs: o.unheardMs ?? UNHEARD_MS },
+    fault: {
+      ...{ tree, scratch, behind },
+      ...{ unheardMs: o.unheardMs ?? UNHEARD_MS, waitMs: o.waitMs ?? MACHINE_WAIT_MS },
+    },
   })
   return verdictsOf(files, ran, behind ? outcomeOfPlanted : outcomeOfTap)
 }
@@ -254,7 +260,8 @@ export async function runFaultTree(
   }
   const verdicts = await inScratch(env, scratch =>
     runFaultFiles(files, {
-      ...{ root, env, out, tree: top, scratch, behind: null, unheardMs: io.unheardMs },
+      ...{ root, env, out, tree: top, scratch, behind: null },
+      ...{ unheardMs: io.unheardMs, waitMs: io.waitMs },
     }),
   )
   return reportFault('fault', verdicts, out)

@@ -352,26 +352,7 @@ describe('a session and its tests on a tests-only machine', { concurrency: 4 }, 
   test('a waiting gate gets the machine after the current batch; before it, no session does', async t => {
     const rig = rigOf(t)
     rig.machine({ [MAC]: { holdFor: 'gate:waits' } })
-    /** A gate process that wants one more machine until its stdin ends. */
-    const gate = async () => {
-      const program = `
-        import { openTestsOnlySide } from ${JSON.stringify(moduleUrl('lib/tests-only-gate.mts'))}
-        const range = { repo: ${JSON.stringify(rig.local)}, baseSha: '${rig.main}', tipSha: '${rig.tip()}', baseRef: 'main' }
-        const side = await openTestsOnlySide(range, { files: [] }, console.error)
-        side.waits(true)
-        console.log('waits')
-        process.stdin.resume().once('close', () => { side.waits(false); process.exit() })`
-      const run = startForTest(t, process.execPath, ['--input-type=module', '-e', program], {
-        ...{ cwd: rig.local, env: rig.env, stdin: 'pipe' },
-      })
-      await until('the gate', () => run.output().includes('waits'), t)
-      return async () => {
-        const exit = once(run.child, 'exit')
-        run.child.stdin?.end()
-        await exit
-      }
-    }
-    const first = await gate()
+    const first = await rig.gate()
     rig.job()
     rig.serve()
     const run = rig.session()
@@ -380,8 +361,8 @@ describe('a session and its tests on a tests-only machine', { concurrency: 4 }, 
     assert.deepEqual(rig.rows(), [], 'the machine is left to the gate')
     await first()
     await rig.taken()
-    const second = await gate()
-    appendFileSync(rig.runsLog, `${JSON.stringify({ node: 'gate', kind: 'waits', files: [] })}\n`)
+    const second = await rig.gate()
+    rig.gateIsHere()
     await rig.gone() // the lease is free while the gate still waits
     const end = rig.rows().find(r => r.node === MAC && r.phase === 'end')
     const there = end?.files ?? []

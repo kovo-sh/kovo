@@ -4,12 +4,22 @@
  * the real fast-test runner makes of a generated file.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { packOutcome, redOfPlanted } from '../scripts/lib/session-tests-fault.mts'
+import { runFaultList } from '../scripts/lib/session-tests-fault-list.mts'
+import { type AnswerLine, answerPath } from '../scripts/lib/session-tests-run.mts'
 import { openFiles, reportSuiteCases } from '../scripts/lib/tests-only-failures.mts'
+import { holdMachine, NO_POLL, refusals } from './helpers/held-machine.ts'
 import {
   last,
   lines,
@@ -57,22 +67,65 @@ function listRig(t: TestContext, moreMacs: readonly string[] = []) {
   const put = (rel: string, text: string) => writeFileSync(join(rig.wt, rel), text)
   const dir = join(rig.dir, 'list')
   mkdirSync(dir)
+  const write = (faults: readonly (readonly [string, readonly string[]])[]) => {
+    const rows = faults.map(([patch, files], n) => {
+      writeFileSync(join(dir, `${n}.patch`), patch)
+      return `${JSON.stringify({ patch: `${n}.patch`, files })}\n`
+    })
+    writeFileSync(join(dir, 'faults.jsonl'), rows.join(''))
+    return join(dir, 'faults.jsonl')
+  }
+  const notes = join(rig.dir, 'noted')
   return {
     ...rig,
     put,
+    /** The faults that ran here, by number, in order. */
+    noted: () =>
+      existsSync(notes) ? readFileSync(notes, 'utf8').split('\n').filter(Boolean).map(Number) : [],
+    /** The generated files that the machine ran to their end. */
+    there: () => rig.rows().flatMap(r => (r.node === MAC && r.phase === 'end' ? r.files : [])),
+    /**
+     * `count` faults, of which the test notices `caught`, run by the command's own code with a short wait for a machine.
+     * Fault 0 ends here only after `go`.
+     */
+    short: async (count: number, caught: readonly number[], jobs = 1) => {
+      put(
+        A,
+        `import assert from 'node:assert/strict'
+import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+test('sees', async () => {
+  const fault = readdirSync('.').find(f => f.startsWith('fault-'))
+  appendFileSync(${JSON.stringify(notes)}, fault.slice(6) + '\\n')
+  if (fault === 'fault-0') while (!existsSync(${JSON.stringify(join(rig.dir, 'go'))})) await delay(20)
+  assert.equal(readFileSync(fault, 'utf8'), 'quiet\\n')
+})\n`,
+      )
+      const faults = upTo(count).map(
+        n => [adds(`fault-${n}`, caught.includes(n) ? 'loud' : 'quiet'), [A]] as const,
+      )
+      const out: string[] = []
+      const env = { ...rig.env, KOVO_FAST_TEST_JOBS: String(jobs) }
+      const io = { cwd: rig.wt, env, out: (l: string) => void out.push(l), waitMs: 300 }
+      const status = await runFaultList(write(faults), io)
+      const text = out.join('\n')
+      assert.equal(status, 0, text)
+      const verdicts = out.filter(l => /^(passed|failed|no answer) /.test(l))
+      assert.equal(verdicts.length, count, text)
+      const failed = upTo(count).filter(n => verdicts[n]?.startsWith('failed '))
+      assert.deepEqual(failed, caught, text)
+      return { out, ran: out.at(-2), where: verdicts.map(l => /\(([^)]+)\)/.exec(l)?.[1]) }
+    },
     /** Run the list of `faults`: a patch and its test files each. */
     list: (faults: readonly (readonly [string, readonly string[]])[]) => {
-      const rows = faults.map(([patch, files], n) => {
-        writeFileSync(join(dir, `${n}.patch`), patch)
-        return `${JSON.stringify({ patch: `${n}.patch`, files })}\n`
-      })
-      writeFileSync(join(dir, 'faults.jsonl'), rows.join(''))
-      const args = [script('session-tests.mts'), '--fault-list', join(dir, 'faults.jsonl')]
+      const args = [script('session-tests.mts'), '--fault-list', write(faults)]
       const at = { cwd: rig.wt, env: rig.env, signal: t.signal }
       return spawnAsync(t, process.execPath, args, at)
     },
   }
 }
+const upTo = (count: number) => Array.from({ length: count }, (_, n) => n)
 /** How many faults the output says `node` answered. A machine's last answer may come before its run has ended. */
 const answeredBy = (r: { readonly stdout: string }, node: string) =>
   lines(r).filter(l => /^(passed|failed|no answer) /.test(l) && l.includes(` (${node})`)).length
@@ -236,6 +289,120 @@ test('sees', t => {
       'no fault runs here',
     )
     await rig.gone()
+  })
+
+  test('no machine ever comes: every fault gets its verdict here', async t => {
+    const rig = listRig(t)
+    Object.assign(rig.env, NO_POLL)
+    const giveBack = holdMachine(rig.env, MAC)
+    rig.job()
+    rig.serve()
+    rig.go()
+    const t0 = performance.now()
+    const r = await rig.short(10, [0, 7], 2)
+    t.diagnostic(`10 faults, two at a time: ${Math.round(performance.now() - t0)} ms`)
+    assert.ok(r.out.includes('session-tests: no machine is free yet; the files run here'))
+    const noted = rig.noted().sort((a, b) => a - b)
+    assert.deepEqual(noted, upTo(10))
+    assert.equal(r.ran, 'session-tests: ran 10 here')
+    assert.deepEqual(rig.rows(), [])
+    giveBack()
+    await rig.gone()
+  })
+
+  test('a machine comes late: it takes only what has not started, from the other end', async t => {
+    const rig = listRig(t)
+    Object.assign(rig.env, NO_POLL)
+    rig.machine({ [MAC]: { rows: said({ [made(11)]: { kind: 'failed', text: 'sees — loud' } }) } })
+    const giveBack = holdMachine(rig.env, MAC)
+    rig.job()
+    rig.serve()
+    const run = rig.short(12, [0, 11])
+    const log = `${rig.logOf(process.pid)}.session-tests`
+    const told = () =>
+      existsSync(log) && readFileSync(log, 'utf8').includes(`the session started ${made(0)}\n`)
+    await until('the broker to hear of the first fault', told, t)
+    await until('a look in vain', () => refusals(rig.dir) > 0, t)
+    giveBack()
+    await until('the machine', () => rig.there().length >= 11, t)
+    await rig.gone() // the machine is given back while the first fault still runs here
+    rig.go()
+    const r = await run
+    assert.deepEqual(rig.noted(), [0])
+    const others = upTo(12).slice(1)
+    assert.deepEqual(rig.there().sort(), others.map(made).sort())
+    assert.deepEqual(r.where, ['here', ...others.map(() => MAC)])
+    assert.equal(r.ran, `session-tests: ran 1 here, 11 on ${MAC}`)
+  })
+
+  test('a machine is given back after one batch, and none comes again: the rest finishes here', async t => {
+    const rig = listRig(t)
+    const count = 14
+    const rows = said({ [made(count - 1)]: { kind: 'failed', text: 'sees — loud' } })
+    rig.machine({ [MAC]: { holdFor: 'gate:waits', rows } })
+    rig.job()
+    rig.serve()
+    const run = rig.short(count, [0, count - 1])
+    await rig.taken() // at most the first fault has started here by now
+    rig.go()
+    const gateGoes = await rig.gate() // it waits to the end
+    rig.gateIsHere()
+    const r = await run
+    const there = rig.there()
+    assert.ok(there.length > 0 && there.length < count, `one batch: ${there.length}`)
+    const here = upTo(count - there.length)
+    assert.deepEqual(rig.noted(), here, 'from the first one on, and none twice')
+    assert.deepEqual(there.sort(), upTo(count).slice(here.length).map(made).sort())
+    assert.deepEqual(
+      r.where,
+      upTo(count).map(n => (n < here.length ? 'here' : MAC)),
+    )
+    assert.equal(r.ran, `session-tests: ran ${here.length} here, ${there.length} on ${MAC}`)
+    await gateGoes()
+    await rig.gone()
+  })
+
+  test('the coordinator ends while the list waits for a machine: the list runs here', async t => {
+    const rig = listRig(t)
+    Object.assign(rig.env, NO_POLL)
+    holdMachine(rig.env, MAC)
+    rig.job()
+    const stop = rig.serve()
+    const run = rig.list([[adds('fault-0', 'x'), [A]]]) // with the real wait
+    await until('a look in vain', () => refusals(rig.dir) > 0, t)
+    assert.deepEqual(rig.here(), [])
+    stop()
+    const r = await run
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(!r.stdout.includes('the files run here'), 'it did not wait out its minute')
+    assert.deepEqual(rig.here(), [A])
+  })
+
+  test('a file gets one verdict: of the run that had it first', async t => {
+    const rig = listRig(t)
+    rig.job()
+    const run = rig.short(4, [0, 3])
+    await until('the first fault', () => rig.noted().length > 0, t)
+    const [asked] = rig.notices
+    assert.ok(asked?.state === 'asked')
+    const [a, b, c, d] = [made(0), made(1), made(2), made(3)]
+    const red = { kind: 'failed', text: 'sees' } as const
+    const answer: AnswerLine[] = [
+      { kind: 'taken', node: 'm', files: [a, b, c, d] },
+      { kind: 'proven', files: [a] }, // it runs here
+      { kind: 'open', files: [{ file: d, reason: '', red }] },
+      { kind: 'proven', files: [d] },
+      { kind: 'waits', files: [b, c] },
+      { kind: 'taken', node: 'n', files: [c] }, // no machine will run `b` any more
+      { kind: 'proven', files: [b, c] },
+      { kind: 'end' },
+    ]
+    const text = answer.map(l => `${JSON.stringify(l)}\n`).join('')
+    writeFileSync(answerPath(rig.wt, asked.request.id), text)
+    rig.go()
+    const r = await run
+    assert.deepEqual(r.where, ['here', 'here', 'n', 'm'])
+    assert.deepEqual(rig.noted(), [0, 1])
   })
 
   test('a wrong list is told apart from a verdict', async t => {

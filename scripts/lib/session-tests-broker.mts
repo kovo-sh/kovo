@@ -16,14 +16,15 @@
  *   4. tell the session what `openFiles` proves, and what it does not: of each batch as soon as it is done, by its own
  *      receipt, and at the end of the files no such receipt settled. A file gets one verdict, the first.
  *
- * A planted-fault request (`kind: 'fault'`, session-tests-fault.mts) differs in two ways: its session runs nothing until it
- * hears from here, so the answer is open from the start; and it lets the ordinary requests and the earlier fault requests
- * go first (session-tests-line.mts). Each request has a process and a machine of its own, however many a session has open.
+ * A planted-fault request (`kind: 'fault'`, session-tests-fault.mts) differs in three ways: its session waits for a machine for
+ * a while before it starts anything, so the answer is open from the start; what the session then starts comes in on stdin and
+ * leaves the queue; and it lets the ordinary requests and the earlier fault requests go first (session-tests-line.mts). Each
+ * request has a process and a machine of its own, however many a session has open.
  *
  * A fault list (`behind`, session-tests-fault-list.mts) may have every machine: they take their batches from one queue. After
  * each machine it goes to the end of the line for the next. A machine that has to give way leaves the queue as it is, and
- * the list waits for one again. One that ended without a result for a file gets no more of this list. What is left
- * once no machine may join goes back to the session.
+ * the list waits for one again; the session hears when none has it (`waits`). One that ended without a result for a file gets
+ * no more of this list. What is left once no machine may join goes back to the session.
  *
  * Trust: the machine gets what a pre-queue shard gets, a commit and a file list, and its text passes `untrustedText` and
  * `quoteUntrusted` before a word of it reaches the session. The job log is a worker's word, so a request names its node
@@ -81,7 +82,7 @@ type Env = NodeJS.ProcessEnv
 type Say = (line: string) => void
 const errText = (err: unknown) => String((err as Error)?.message ?? err).split('\n')[0]
 
-/** What the run's process reads from its stdin. */
+/** The first line the run's process reads from its stdin. Each later one is a list of files that the session started. */
 interface BrokerJob {
   readonly repo: string
   /** ssh host of the worker; null: the worktree is on this node. */
@@ -131,8 +132,8 @@ export function serveSessionTests(o: {
   readonly hostOf: (node: string) => string | null
   readonly say: Say
 }): () => void {
-  /** Requests -> what ends their run. */
-  const runs = new Map<string, () => void>()
+  /** Requests -> the stdin of their run; its end ends the run. */
+  const runs = new Map<string, Socket>()
   const fault = (stream: string, err: unknown) =>
     o.say(
       `[kovo-dispatch] SESSION_TESTS_FAILED job=${stream} reason=${JSON.stringify(errText(err))}`,
@@ -167,7 +168,7 @@ export function serveSessionTests(o: {
       stdin.write(`${JSON.stringify(job)}\n`)
       child.unref()
       stdin.unref()
-      runs.set(request.id, () => stdin.end())
+      runs.set(request.id, stdin)
     } finally {
       closeSync(log)
     }
@@ -179,8 +180,9 @@ export function serveSessionTests(o: {
     for (const line of newLines(t)) {
       const n = parseSessionTestsNotice(line)
       if (n?.stream !== t.stream) continue
-      if (n.state === 'over') runs.get(n.id)?.()
-      else start(n, t.path as string)
+      if (n.state === 'asked') start(n, t.path as string)
+      else if (n.state === 'over') runs.get(n.id)?.end()
+      else runs.get(n.id)?.write(`${JSON.stringify(n.files)}\n`)
     }
   }
 
@@ -216,11 +218,27 @@ export function serveSessionTests(o: {
   return () => {
     clearInterval(look)
     clearInterval(read)
-    for (const end of runs.values()) end()
+    for (const stdin of runs.values()) stdin.end()
   }
 }
 
 // --- one request ----------------------------------------------------------------------------------------------
+
+/** The files of a request that neither a machine nor the session has started, the next one for a machine last. */
+function openQueue() {
+  const files: string[] = []
+  const started = new Set<string>()
+  return {
+    files,
+    fill: (asked: readonly string[]) =>
+      void files.push(...asked.filter(f => !started.has(f)).reverse()),
+    /** The session started these. */
+    drop: (names: readonly string[]) => {
+      for (const f of names) started.add(f)
+      files.splice(0, files.length, ...files.filter(f => !started.has(f)))
+    },
+  }
+}
 
 const SSH_CONNECT_MS = 15_000
 const LINE_POLL_MS = 250
@@ -418,23 +436,21 @@ async function runThere(
   }
 }
 
-/** Run a fault list on `first` and on every machine that comes while the list has work that no machine has. */
-async function shareList(
-  first: TestsOnlyNode,
-  o: {
-    readonly line: SessionLine
-    readonly machines: number
-    left(): number
-    run(node: TestsOnlyNode, line: SessionLine): Promise<{ readonly lost: boolean }>
-    /** One machine outside `taken`; null: `over` came first. */
-    place(
-      taken: readonly string[],
-      over: AbortSignal,
-    ): Promise<{ readonly node: TestsOnlyNode; readonly line: SessionLine } | null>
-    readonly stop: AbortSignal
-    readonly say: Say
-  },
-): Promise<void> {
+/** Run a fault list on every machine that comes while the list has work that nobody has started. */
+async function shareList(o: {
+  readonly machines: number
+  left(): number
+  run(node: TestsOnlyNode, line: SessionLine): Promise<{ readonly lost: boolean }>
+  /** One machine outside `taken`; null: `over` came first. */
+  place(
+    taken: readonly string[],
+    over: AbortSignal,
+  ): Promise<{ readonly node: TestsOnlyNode; readonly line: SessionLine } | null>
+  /** The last machine is gone, and the list has work left. */
+  alone(): void
+  readonly stop: AbortSignal
+  readonly say: Say
+}): Promise<void> {
   const busy = new Map<string, Promise<void>>()
   const lost = new Set<string>()
   /** Ends the wait for a machine: one of ours is done, or the work is gone. */
@@ -451,11 +467,11 @@ async function shareList(
       )
       .finally(() => {
         busy.delete(node.name)
+        if (busy.size === 0 && o.left() > 0 && !o.stop.aborted) o.alone()
         look.abort()
       })
     busy.set(node.name, run)
   }
-  start(first, o.line)
   const drained = setInterval(() => void (o.left() === 0 && look.abort()), LINE_POLL_MS)
   try {
     while (o.left() > 0 && !o.stop.aborted && lost.size < o.machines) {
@@ -473,6 +489,7 @@ async function shareList(
 
 async function serveRequest(
   job: BrokerJob,
+  work: ReturnType<typeof openQueue>,
   env: Env,
   withdrawn: AbortSignal,
   say: Say,
@@ -493,23 +510,33 @@ async function serveRequest(
     const may = (f: string | undefined) => f !== undefined && isTest(f) && side?.may(f) === true
     const files = request.files.filter(f => may(f) && may(behind.get(f)))
     if (!side || files.length === 0) return say('no machine may run any of these files')
-    const first = await placeOne(side, line, [], env, stop)
-    line.leave()
-    if (!first) return say('withdrawn before a machine was free')
-    const to = (answer ??= openAnswer(job, env))
-    const queue = [...files].reverse()
-    const run = (node: TestsOnlyNode, at: SessionLine) =>
+    work.fill(files)
+    const queue = work.files
+    const run = (to: Answer) => (node: TestsOnlyNode, at: SessionLine) =>
       runThere(job, to, at, side, node, queue, env, stop, say)
-    if (request.behind === null) return void (await run(first, line))
-    await shareList(first, {
-      ...{ machines: side.machines, left: () => queue.length, run, stop, say },
+    if (request.behind === null || answer === null) {
+      const node = await placeOne(side, line, [], env, stop)
+      line.leave()
+      if (!node) return say('withdrawn before a machine was free')
+      if (queue.length > 0) return void (await run((answer ??= openAnswer(job, env)))(node, line))
+      await node.release()
+      return say('the session started every file before a machine was free')
+    }
+    const to = answer
+    let joined = true // by the dispatcher
+    await shareList({
+      ...{ machines: side.machines, left: () => queue.length, run: run(to), stop, say },
+      alone: () => to.say({ kind: 'waits', files: queue }),
       place: async (taken, over) => {
-        joinSessionLine(env, request, { pid: process.pid, since: Date.now() })
-        const mine = (line = sessionLine(env, request))
+        if (!joined) {
+          joinSessionLine(env, request, { pid: process.pid, since: Date.now() })
+          line = sessionLine(env, request)
+        }
+        joined = false
+        const mine = line
         const node = await placeOne(side, mine, taken, env, over).finally(() => mine.leave())
         return node && { node, line: mine }
       },
-      line,
     })
     if (queue.length > 0 && !stop.aborted) to.say({ kind: 'back', files: queue })
   } finally {
@@ -526,14 +553,22 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => over.abort())
   const input = createInterface({ input: process.stdin })
   input.once('close', () => over.abort())
+  const work = openQueue()
   const first = new Promise<string | null>(resolve => {
-    input.once('line', resolve)
+    input.once('line', line => {
+      resolve(line)
+      input.on('line', more => {
+        const files = JSON.parse(more) as string[]
+        work.drop(files)
+        say(`the session started ${files.join(' ')}`)
+      })
+    })
     input.once('close', () => resolve(null))
   })
   const text = await first
   if (text === null) return
   try {
-    await serveRequest(JSON.parse(text) as BrokerJob, process.env, over.signal, say)
+    await serveRequest(JSON.parse(text) as BrokerJob, work, process.env, over.signal, say)
   } finally {
     input.close()
     process.stdin.destroy()

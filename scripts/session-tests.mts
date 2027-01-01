@@ -5,16 +5,19 @@
  * Exit: 0 every file passed, 1 a file failed, 2 usage, 128 + n ended by a signal.
  *
  * `node scripts/session-tests.mts --fault-tree <dir> <test files...>`, from the session's own worktree: do these tests notice
- * the fault planted in `<dir>`, another worktree or copy of this repository? They run on a tests-only machine, and wait for
- * one; a failure there is the answer and does not run again here (scripts/lib/session-tests-fault.mts). One line per file:
+ * the fault planted in `<dir>`, another worktree or copy of this repository? They wait about a minute for a tests-only machine,
+ * then start here; a machine that comes later takes what has not started. A failure there is the answer and does not run
+ * again here (scripts/lib/session-tests-fault.mts). One line per file:
  * `passed`, `failed` with the first failed case, or `no answer` with the reason. Several may run at once.
  * Exit: 0 every file passed (the fault was NOT caught), 1 a test failed (caught), 2 usage, 3 no verdict (a file has no
  * answer, or the tree does not load), 128 + n ended by a signal.
  *
- * `node scripts/session-tests.mts --fault-list <list>`: many faults in one call, on every tests-only machine that comes free.
+ * `node scripts/session-tests.mts --fault-list <list>`: many faults in one call, on every tests-only machine that comes free,
+ * and here, a few at a time, whenever none has had the list for about a minute.
  * One line per fault, `{"patch":"1.patch","files":["tests/a.test.ts"]}`: a `git diff` against this worktree as it is now, its
  * path from the folder of the list, and the test files to run on it (scripts/lib/session-tests-fault-list.mts). The same
- * lines per fault as above, then the counts. Everything is printed at the end.
+ * lines per fault as above, then how many files ran here and on which machine, and the counts. The verdicts are printed at the
+ * end.
  * Exit: 0 every fault has a verdict (caught or NOT caught: read the lines), 2 usage, 3 a fault has none, 128 + n as above.
  */
 import { parseArgs } from 'node:util'
