@@ -1,6 +1,7 @@
 /**
  * What `kovo runs export` says of the app's code: a patch is code that somebody applies, so the copy in the user's repo is
  * byte-identical to the one the server verified. A cited line is named by its place and never quoted: it can hold a password.
+ * The fingerprints a tool compares findings by are the server's own, and a list of places that is cut says so.
  * Real server SARIF builder -> real CLI export into a temp dir.
  */
 import assert from 'node:assert/strict'
@@ -127,6 +128,51 @@ test('a credential in the prose of the exported SARIF is still masked', async t 
   const log: any = serverSarif('  owner: await getOwner(req),')
   log.runs[0].results[0].message.text = `Cookie: sid=${HEADER_SECRET}`
   assert.ok(!(await exportedSarif(t, JSON.stringify(log))).includes(HEADER_SECRET))
+})
+
+test('findings.sarif keeps the fingerprints of a result, and masks a 64-digit hex number in every other field', async t => {
+  const log: any = serverSarif('  owner: 1,')
+  const [result] = log.runs[0].results
+  assert.match(result.partialFingerprints['kovo/v3/fingerprint'], /^[0-9a-f]{64}$/)
+  const session = '0a1b2c3d'.repeat(8)
+  result.fingerprints = { 'kovo/v3': 'b'.repeat(64) }
+  const kept = structuredClone([result.partialFingerprints, result.fingerprints])
+  // The same field names elsewhere, and a value there that is more than a hash, are no fingerprint.
+  result.partialFingerprints.text = `sent ${session}`
+  result.message.text = `sent ${session}`
+  result.properties.partialFingerprints = { a: session }
+  result.properties.kovo.seen = session
+  log.runs[0].properties = { fingerprints: { a: session }, seen: [session] }
+  const text = await exportedSarif(t, JSON.stringify(log))
+  assert.ok(!text.includes(session), text)
+  const [written] = JSON.parse(text).runs[0].results
+  const { text: masked, ...partial } = written.partialFingerprints
+  assert.deepEqual([partial, written.fingerprints], kept)
+  assert.equal(masked, 'sent [redacted]')
+})
+
+test('report.md says how many places of a finding it leaves out, as the fix brief does, and nothing when it has all', async t => {
+  for (const [places, sentence] of [
+    [12, '- … 2 more source location(s) omitted'],
+    [10, null],
+  ] as const) {
+    const codeLocations = Array.from({ length: places }, (_, i) => ({
+      ...{ repo: 'app-b', file: `src/${i}.ts`, startLine: 1, endLine: 2 },
+    }))
+    const found = { ...finding, codeLocations }
+    const report = (await exported(t, JSON.stringify(serverSarif('  owner: 1,', found)), found))(
+      'report.md',
+    )
+    const brief: string = formatFixPrompt(
+      findingDetail({ ...found, projection: PROJECTION }, {}, RUN_ID),
+    )
+    assert.equal(report.match(/^- \*\*Source:\*\* /gm)?.length, 10)
+    if (sentence === null) assert.doesNotMatch(report + brief, /omitted/)
+    else {
+      assert.ok(report.includes(`\`src/9.ts:1\`\n${sentence}\n- **Severity:**`), report)
+      assert.ok(brief.includes(`\n${sentence}\n`), brief)
+    }
+  }
 })
 
 // Assembled at run time, so no secret scanner sees a credential in this file.

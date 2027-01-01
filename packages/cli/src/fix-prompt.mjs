@@ -627,6 +627,11 @@ function replayLine(replay) {
   return `Last replay verdict: ${replay.verdict}; control ${controlLabel(replay.controlPassed)}${steps}`
 }
 
+/** What a finding says when its list of places is cut, as a list item; `null` when it has them all. @returns {string | null} */
+export function omittedPlacesLine(detail) {
+  return detail.omitted?.codeLocations ? `- … ${detail.omitted.codeLocations} more source location(s) omitted` : null
+}
+
 function bullet(lines) {
   return lines.filter(Boolean).map(line => `- ${line}`).join('\n')
 }
@@ -671,10 +676,11 @@ export function formatFixPrompt(detail) {
   addProse(`${observedHeading}\n\n${observed.filter(Boolean).join('\n\n')}`)
 
   if (detail.codeLocations?.length) {
+    const omitted = omittedPlacesLine(detail)
     addProse(`## Source locations\n\nOpen these lines in the source; this brief does not quote them.\n\n${detail.codeLocations.map(loc => {
       const lines = `${loc.startLine}${loc.endLine && loc.endLine !== loc.startLine ? `-${loc.endLine}` : ''}`
       return `- ${code(`${loc.file}:${lines}`)}${loc.repo ? ` (${loc.repo})` : ''}${loc.label ? ` — ${loc.label}` : ''}`
-    }).join('\n')}${detail.omitted?.codeLocations ? `\n- … ${detail.omitted.codeLocations} more source location(s) omitted` : ''}`)
+    }).join('\n')}${omitted === null ? '' : `\n${omitted}`}`)
   }
 
   const proof = detail.proof ?? {}
