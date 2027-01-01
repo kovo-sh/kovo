@@ -96,6 +96,7 @@ import {
 } from './setup-recovery.mjs'
 import { LAB_FILE_GONE, notCoveredNote } from './lab-boot-result.mjs'
 import { olderFiles } from './lab-standing.mjs'
+import { endStandstill } from './lab-standstill.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { goneLabFileBoot, LAB_BOOT, labJobResult, setupRunsText } from './setup-job-report.mjs'
 import {
@@ -618,6 +619,8 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     live = await reviveStack(local, home, state, deps, jobDeadline(), announce, reader, tell)
   if (live.kind !== 'live') return notStarted('start', live)
   if (isPassed(state.steps.start)) over('start')
+  // Before anything looks at a lab: one that stands still answers nobody.
+  if (isPassed(state.steps.start)) (await endStandstill(local, engineOf, home)).forEach(say)
   const notHeld = isPassed(state.steps.start) ? await holdLabs() : null
   if (notHeld !== null) return notHeld
   if (live.lab === 'unproven' && isPassed(state.steps.start)) {

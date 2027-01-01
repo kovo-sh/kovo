@@ -69,9 +69,13 @@ const [persona, runControl, runs, target] = [
   () => import('./persona.mjs'), () => import('./run-control.mjs'), () => import('./runs.mjs'), () => import('./live-target.mjs'),
 ]
 
+/** Only where this Kovo makes private copies of labs. */
+const NO_COPIES = 'With KOVO_LAB_COPIES=0 in the environment, Kovo starts without private copies of labs and removes those there are.'
+
 /**
  * `load` imports all the code of a command, and `run` gets it first. An upgrade can replace the installed files while the command
- * works, so nothing is imported later (`tests/kovo-cli.test.ts`). `offline`: it never asks the Kovo server.
+ * works, so nothing is imported later (`tests/kovo-cli.test.ts`). `offline`: it never asks the Kovo server. `helpHere`: what its help says
+ * only on some computers.
  */
 const COMMANDS = {
   guide: {
@@ -103,6 +107,10 @@ Options:
   --no-wait         Return right after \`docker compose up -d\`
   --timeout <sec>   Health wait timeout (default 180)
   --json            Machine-readable output`,
+    helpHere: async (ctx, flags) => {
+      const [{ hasCopyGate }, { resolveHome }] = await Promise.all([import('./lab-copy-gate.mjs'), import('./rpc.mjs')])
+      return hasCopyGate(resolveHome(ctx, flags.dir)) ? `\n\n${NO_COPIES}` : ''
+    },
   },
   upgrade: {
     options: { ...DIR, port: str, bind: str, tag: str, url: str, force: bool, back: bool, yes: bool, 'no-wait': bool, timeout: str, json: bool },
@@ -754,7 +762,7 @@ export async function runCli(argv, overrides = {}) {
     const typed = command === 'setup' ? withSignInCodeValue(rest) : rest
     const { values, positionals } = parse(typed, spec.options, maxPositionals > 0)
     if (values.help) {
-      help(spec.help)
+      help(`${spec.help}${(await spec.helpHere?.(plain, values)) ?? ''}`)
       return 0
     }
     if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)

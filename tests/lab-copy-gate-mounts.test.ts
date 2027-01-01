@@ -1,6 +1,6 @@
 /**
- * What the lab copy gate makes of the mounts of a lab, without an engine: which volume counts as the folder of the app, what is
- * refused, and how the container that measures them gets them. The same on a real engine:
+ * What the lab copy gate makes of a lab before it pauses it, without an engine: which volume counts as the folder of the app, what
+ * is refused, also for want of memory, and how the container that measures the mounts gets them. The same on a real engine:
  * `lab-copy-gate-app-folder-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
@@ -43,6 +43,7 @@ async function measured(
   t: TestContext,
   mounts: readonly Mount[],
   volumes: Readonly<Record<string, object>>,
+  freeMemory = Infinity,
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'copy-gate-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -67,10 +68,11 @@ async function measured(
     fromTest(t),
     (request, response) => {
       const [, , kind, name = '', verb] = (request.url ?? '').split(/[/?]/)
+      assert.notEqual(verb, 'pause')
       if (kind === 'volumes')
         return response.end(JSON.stringify({ Driver: 'local', Options: volumes[name] }))
       if (name === 'json') return response.end('[]')
-      if (verb === 'stats') return response.end('{"memory_stats":{"usage":1}}')
+      if (verb === 'stats') return response.end('{"memory_stats":{"usage":2097152}}')
       if (name !== 'create') return response.end(JSON.stringify(container))
       let body = ''
       request.on('data', chunk => (body += String(chunk)))
@@ -84,13 +86,27 @@ async function measured(
   const identity = { gate: 'reach', helperImage: 'helper', log: () => {}, stopping: never }
   const shop = new Workshop(new Engine(socketPath), new Journal(dir), identity)
   const recorded = { lab, app: { container: APP, port: 3000 }, services: [], kovo: [] } as never
-  const room = { freeMemory: () => Infinity, freeDisk: () => Infinity }
-  const err = await freeze(shop, recorded, id as never, room, never).catch((err: unknown) => err)
-  if (err instanceof Refused) return err.refusal
+  const room = { freeMemory: () => freeMemory, freeDisk: () => Infinity }
+  const still = (): void => assert.fail('the lab stands still')
+  const freezing = freeze(shop, recorded, id as never, room, never, still)
+  const err = await freezing.catch((err: unknown) => err)
+  if (err instanceof Refused) {
+    assert.equal(made, null)
+    return err.refusal
+  }
   assert.match(String(err), /that is enough/)
   assert.ok(made !== null)
   return { kind: 'measured', host: (made as { HostConfig: Record<string, unknown> }).HostConfig }
 }
+
+test('a lab whose copy would find too little memory is refused before it stands still, and before its data is measured', async t => {
+  const mounts = [{ volume: 'data', target: '/data', writable: true }]
+  assert.deepEqual(await measured(t, mounts, {}, 2 ** 21 - 1), {
+    kind: 'too_little_memory',
+    reason: 'A copy needs about 2 MiB of memory, and that much is not free.',
+  })
+  assert.equal((await measured(t, mounts, {}, 2 ** 21)).kind, 'measured')
+})
 
 test('the gate and the command call the volume of the app folder by the same name', () => {
   assert.equal(appFolderVolumeOf(lab), `${lab}_${APP_FOLDER_VOLUME}`)
