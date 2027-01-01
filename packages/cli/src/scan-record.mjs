@@ -12,7 +12,8 @@ import { INSTALL_DIR } from './version.mjs'
  * @typedef {{ failOn: string, projectId: string | null, budget: { kind: 'preset' | 'custom', preset: string | null, usd: number },
  *   target: object | null, personas: object | null, sarif: string | null, markdown: string | null }} ScanAsked what the answer needs of
  *   the call; `sarif`, `markdown`: the files it was to write, by their full path
- * @typedef {import('./setup-lock.mjs').LockRecord & { url: string, asked: ScanAsked }} ScanRecord the process of that `kovo scan`
+ * @typedef {import('./setup-lock.mjs').LockRecord & { url: string, asked: ScanAsked, answered?: boolean }} ScanRecord the process of that
+ *   `kovo scan`; `answered`: only in the record of a Kovo from before `told.mjs`, which noted there whether the end was told
  */
 
 const folder = home => join(home, 'scans')
@@ -70,13 +71,17 @@ export const lostScan = runId => ({ thing: scanThing(runId), mark: 'server_gone'
 const installedAt = () => statSync(join(INSTALL_DIR, 'package.json')).ctimeMs
 
 /**
- * Whether the end of a run that is over is no news: an answer has told it, or it is older than this Kovo, and then nobody recorded
- * whether one has. The server gives no time of an end, but it writes the last report there. A run without one counts as news.
+ * Whether the end of a run that is over is no news: an answer has told it. Of a run that `kovo scan` recorded, Kovo knows that, also after
+ * an update. Of any other run without a mark nobody may have recorded it, so one that is older than this Kovo is no news either. The
+ * server gives no time of an end, but it writes the last report there. A run without one counts as news.
  * @param {string} home @param {string} runId @param {any} data its `runData`
  */
 export function isOldEnd(home, runId, data) {
+  if (isTold(home, scanEnd(runId, data))) return true
+  const record = readScan(home, runId)
+  if (record !== null) return record.answered === true
   const reportedAt = data.reports?.[0]?.createdAt
-  return isTold(home, scanEnd(runId, data)) || (Number.isFinite(reportedAt) && reportedAt < installedAt())
+  return Number.isFinite(reportedAt) && reportedAt < installedAt()
 }
 
 /**
