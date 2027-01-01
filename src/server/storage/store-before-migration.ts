@@ -76,6 +76,8 @@ export interface StoreCopy {
 
 /**
  * `copy`: the newest one of an older form; `older`: the newest one before that.
+ * `reads`: the form of this server's own, to which it changes an older one. `workedAt`: when the newest work in Kovo that is still known was
+ * saved, in milliseconds since 1970 by the clock of the computer on which Docker runs, as `madeAt` of a copy; null when none is known.
  * `refusal`: the sentence with which a server of this version would refuse to start on the database; null when it opens it.
  */
 export type StoreLook =
@@ -83,6 +85,8 @@ export type StoreLook =
   | {
       readonly kind: 'database'
       readonly form: number
+      readonly reads: number
+      readonly workedAt: number | null
       readonly copy: StoreCopy | null
       readonly older: StoreCopy | null
       readonly refusal: string | null
@@ -301,16 +305,21 @@ function readForm(path: string): number {
 }
 
 /**
- * Was work saved after `at`? An app and a scan stay; a plain action is forgotten after some days (`pruneOperations`). No start of a server
- * writes into these tables. A database with a copy beside it has them: a Kovo that saves copies brought it to its form.
+ * When the newest work was saved. An app and a scan stay; a plain action is forgotten after some days (`pruneOperations`). No start of a
+ * server writes into these tables. A database with a copy beside it has them: a Kovo that saves copies brought it to its form.
  */
-const hasWorkSince = (client: DatabaseSync, at: number): boolean =>
-  client
+function lastWorkAt(client: DatabaseSync): number | null {
+  const row = client
     .prepare(
-      `SELECT 1 FROM (SELECT created_at FROM operations UNION ALL SELECT created_at FROM projects
-        UNION ALL SELECT created_at FROM runs) WHERE created_at > ?`,
+      `SELECT max(created_at) AS at FROM (SELECT created_at FROM operations UNION ALL SELECT created_at FROM projects
+        UNION ALL SELECT created_at FROM runs)`,
     )
-    .get(at) !== undefined
+    .get()
+  return typeof row?.at === 'number' ? row.at : null
+}
+
+/** Was work saved after `at`? */
+const hasWorkSince = (client: DatabaseSync, at: number): boolean => (lastWorkAt(client) ?? 0) > at
 
 /** The copies of an older form than the database has, the newest first. */
 function olderCopies(client: DatabaseSync, path: string, serveState: string): readonly StoreCopy[] {
@@ -477,7 +486,17 @@ export function lookAtStore(
     const form = pragma(client, 'user_version')
     const refusal = refusalOf(client, path, form, reads, freeBytes)
     const [copy = null, older = null] = olderCopies(client, path, serveState)
-    return { kind: 'database', form, copy, older, refusal: refusal?.message ?? null }
+    // A database from before the copies may not have these tables. One with a copy does: see {@link lastWorkAt}.
+    const workedAt = copyNames(path).length === 0 ? null : lastWorkAt(client)
+    return {
+      kind: 'database',
+      form,
+      reads,
+      workedAt,
+      copy,
+      older,
+      refusal: refusal?.message ?? null,
+    }
   } finally {
     client.close()
   }

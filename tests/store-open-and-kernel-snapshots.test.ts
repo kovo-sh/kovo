@@ -232,6 +232,10 @@ test('what a server writes anyway tells what came after a copy, and a copy stays
   assert.deepEqual(since()[0], [second, 'work'])
   change(third + 1)
   assert.deepEqual(since(), [[third, 'work'], null], 'the version that did that work worked')
+  const look = lookAtStore(dir, third + 2, undefined, serve.instanceStateDir)
+  assert.ok(look.kind === 'database' && look.copy !== null)
+  assert.ok(look.workedAt !== null && look.workedAt > look.copy.madeAt)
+  assert.equal(look.reads, third + 2)
 })
 
 test('a crash after the copy or in the middle of the change leaves the old form, and the next start opens it', t => {
