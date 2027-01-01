@@ -24,7 +24,7 @@
  *
  * For a planted fault (`FaultRun`, session-tests-fault.mts) the snapshot is of another tree, and the request is of kind
  * `fault`. The coordinator then opens the answer at once, so that `end` comes even if no machine does. The files wait for a
- * machine first: they start here once none has had them for `waitMs`, or as soon as none will. A machine that comes later
+ * machine first: they start here after `waitMs`, or as soon as none will have them. A machine that comes later
  * takes what has not started, as in any other run; the session says what it starts (`<id>.started.json`), so that no machine
  * gets or is leased for that. An `open` row with a `red` is an answer, not a file to run again. In any other run `red` is not
  * read.
