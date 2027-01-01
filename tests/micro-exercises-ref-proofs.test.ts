@@ -448,7 +448,8 @@ async function runPendingTwin(
   })
 }
 
-before(async () => {
+/** Boots every twin and settles every proof at once; returns what failed. */
+async function runBatch(): Promise<PromiseRejectedResult[]> {
   harness = await createRefProofHarness()
   drainWindowObservedMs.push(PROVE_OOB_DRAIN_WINDOW.ms)
   const settled = await Promise.allSettled([
@@ -474,8 +475,15 @@ before(async () => {
   ])
   drainWindowObservedMs.push(PROVE_OOB_DRAIN_WINDOW.ms)
   twinConcurrency = harness.twinConcurrency()
-  const failed = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
-  if (failed.length > 0) throw failed[0]!.reason
+  return settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+}
+
+// At module level, not in a hook: `node:test` on Node 26.12 and 26.13 enables promise hooks inside hooks and tests, and the
+// prove host refuses every round of a process that has them (`host_promise_hooks_active`).
+const batchFailures = await runBatch()
+
+before(() => {
+  if (batchFailures.length > 0) throw batchFailures[0]!.reason
 })
 
 after(async () => {
