@@ -6,7 +6,7 @@
  * fake scope execs its command like the real one and marks it with FAKE_SCOPE=<unit>.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import {
   chmodSync,
@@ -26,6 +26,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { resolveDispatchMemCapConfig } from '../scripts/lib/dispatch-worker-options.mts'
 import { buildRemoteExecScript } from '../scripts/lib/pool-exec-remote.mts'
 import { buildRemoteGateScript, buildRemoteJobScript } from '../scripts/lib/pool-remote-script.mts'
+import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const LINUX = { skip: process.platform !== 'linux' && 'systemd scopes are Linux only' }
@@ -117,19 +118,17 @@ function rig(t: TestContext, mode: Scope, result = 'success') {
       ? buildRemoteExecScript({ ...common, sha, commandShell: cmd, poolEnv })
       : buildRemoteJobScript({ ...common, baseSha: sha, cmd, hasBundle: false, poolEnv })
   }
-  const start = (text: string) => {
-    const child = spawn('/bin/sh', ['-c', text], { env, stdio: ['ignore', 'pipe', 'pipe'] })
-    const out = { stdout: '', stderr: '' }
-    child.stdout.on('data', c => (out.stdout += String(c)))
-    child.stderr.on('data', c => (out.stderr += String(c)))
-    const done = once(child, 'close').then(([code]) => ({ code: code as number | null, ...out }))
-    return { child, done }
+  const run = async (text: string) => {
+    const opts = { cwd: root, env, signal: t.signal }
+    const { status, stdout, stderr } = await spawnAsync(t, '/bin/sh', ['-c', text], opts)
+    return { code: status, stdout, stderr }
   }
+  const start = (text: string) => startForTest(t, '/bin/sh', ['-c', text], { cwd: root, env })
   const scopes = () =>
     existsSync(at('systemd-run.log'))
       ? readFileSync(at('systemd-run.log'), 'utf8').trim().split('\n')
       : []
-  return { at, env, git, script, scopes, run: (text: string) => start(text).done, start }
+  return { at, env, git, script, scopes, run, start }
 }
 
 const SHOW = `printf '%s|' "$FAKE_SCOPE" "$PWD" "$DBUS_SESSION_BUS_ADDRESS" '\${HOME} $$ %h'`
@@ -174,28 +173,33 @@ for (const path of ['pool-exec', 'remote-exec'] as const) {
     }
   })
 
-  test(`${path}: without a usable scope the command runs once, with one warning`, LINUX, async t => {
-    for (const [mode, why] of [
-      ['missing', /systemd-run:ENOENT/],
-      ['no-bus', /systemctl-user-bus:exit-1/],
-      ['scope-refused', /systemd-run-scope:exit-1/],
-    ] as const) {
-      const r = rig(t, mode)
-      const res = await r.run(r.script(path, `echo "ran:$FAKE_SCOPE"; exit 3`))
-      assert.equal(res.code, 3, res.stderr)
-      assert.equal(res.stdout, 'ran:\n')
-      const warnings = [...res.stderr.matchAll(UNCAPPED)]
-      assert.equal(warnings.length, 1, res.stderr)
-      assert.match(warnings[0]?.[1] ?? '', why)
-    }
-  })
+  test(
+    `${path}: without a usable scope the command runs once, with one warning`,
+    LINUX,
+    async t => {
+      for (const [mode, why] of [
+        ['missing', /systemd-run:ENOENT/],
+        ['no-bus', /systemctl-user-bus:exit-1/],
+        ['scope-refused', /systemd-run-scope:exit-1/],
+      ] as const) {
+        const r = rig(t, mode)
+        const res = await r.run(r.script(path, `echo "ran:$FAKE_SCOPE"; exit 3`))
+        assert.equal(res.code, 3, res.stderr)
+        assert.equal(res.stdout, 'ran:\n')
+        const warnings = [...res.stderr.matchAll(UNCAPPED)]
+        assert.equal(warnings.length, 1, res.stderr)
+        assert.match(warnings[0]?.[1] ?? '', why)
+      }
+    },
+  )
 
   test(`${path}: SIGTERM ends the whole command group and removes the checkout`, LINUX, async t => {
     const r = rig(t, 'works')
     const pids = r.at('pids')
     const cmd = `sleep 300 & echo "$$ $! $(ps -o pgid= -p $!) $FAKE_SCOPE" > ${pids}.new; mv ${pids}.new ${pids}; wait`
-    const { child, done } = r.start(r.script(path, cmd))
-    const ended = done.then(() => true)
+    const { child, output } = r.start(r.script(path, cmd))
+    const closed = once(child, 'close')
+    const ended = closed.then(() => true)
     while (!existsSync(pids) && !(await Promise.race([ended, delay(20, false)])));
     assert.ok(existsSync(pids), 'the command started')
     const [leader, sleeper, group, scope] = readFileSync(pids, 'utf8').trim().split(/\s+/)
@@ -211,8 +215,8 @@ for (const path of ['pool-exec', 'remote-exec'] as const) {
     const recorded = readFileSync(r.at('run/cmd.pid'), 'utf8').trim()
     assert.deepEqual([leader, group], [recorded, recorded])
     child.kill('SIGTERM')
-    const res = await done
-    assert.equal(res.code, 143, res.stderr)
+    const [code] = await closed
+    assert.equal(code, 143, output())
     for (const pid of [leader, sleeper])
       assert.throws(() => process.kill(Number(pid), 0), { code: 'ESRCH' })
     assert.equal(existsSync(r.at('run')), false)
@@ -220,29 +224,37 @@ for (const path of ['pool-exec', 'remote-exec'] as const) {
   })
 }
 
-test('a job that runs without the session bus: only systemd-run gets the address', LINUX, async t => {
-  const r = rig(t, 'works')
-  const res = await r.run(r.script('pool-exec', SHOW, 'tsc'))
-  assert.equal(res.code, 0, res.stderr)
-  assert.equal(res.stdout.split('|')[2], 'disabled:')
-  assert.equal(r.scopes().length, 2)
-  for (const line of r.scopes()) assert.match(line, /^bus=unix:path=\/fake\/bus /)
-})
-
-test('a gate job kind is left to place itself, on both paths and in remote-gate', LINUX, async t => {
-  for (const path of ['pool-exec', 'remote-exec'] as const) {
+test(
+  'a job that runs without the session bus: only systemd-run gets the address',
+  LINUX,
+  async t => {
     const r = rig(t, 'works')
-    const res = await r.run(r.script(path, 'echo "scope=$FAKE_SCOPE"; exit 3', 'worker-gate'))
-    assert.equal(res.code, 3, res.stderr)
-    assert.equal(res.stdout, 'scope=\n')
-    assert.deepEqual(r.scopes(), [])
-    assert.doesNotMatch(res.stderr, /memory limit/)
-  }
-  const gate = buildRemoteGateScript({
-    remoteTmp: '/tmp/x',
-    runId: 'g1',
-    sha: 'a'.repeat(40),
-    nodeName: 'kovo-worker-1',
-  })
-  assert.doesNotMatch(gate, /hand-scope/)
-})
+    const res = await r.run(r.script('pool-exec', SHOW, 'tsc'))
+    assert.equal(res.code, 0, res.stderr)
+    assert.equal(res.stdout.split('|')[2], 'disabled:')
+    assert.equal(r.scopes().length, 2)
+    for (const line of r.scopes()) assert.match(line, /^bus=unix:path=\/fake\/bus /)
+  },
+)
+
+test(
+  'a gate job kind is left to place itself, on both paths and in remote-gate',
+  LINUX,
+  async t => {
+    for (const path of ['pool-exec', 'remote-exec'] as const) {
+      const r = rig(t, 'works')
+      const res = await r.run(r.script(path, 'echo "scope=$FAKE_SCOPE"; exit 3', 'worker-gate'))
+      assert.equal(res.code, 3, res.stderr)
+      assert.equal(res.stdout, 'scope=\n')
+      assert.deepEqual(r.scopes(), [])
+      assert.doesNotMatch(res.stderr, /memory limit/)
+    }
+    const gate = buildRemoteGateScript({
+      remoteTmp: '/tmp/x',
+      runId: 'g1',
+      sha: 'a'.repeat(40),
+      nodeName: 'kovo-worker-1',
+    })
+    assert.doesNotMatch(gate, /hand-scope/)
+  },
+)
