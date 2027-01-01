@@ -1149,7 +1149,11 @@ test('the region of the next model, for each region before, at its provider, off
         /^The AI model is not limited to hosts in the .+ any more, as you asked\.$/,
       )
     if (provider === US)
-      assert.deepEqual(next('us', { isAsked: true }), { region: 'us', said: null, lifted: null }, what)
+      assert.deepEqual(
+        next('us', { isAsked: true }),
+        { region: 'us', said: null, lifted: null },
+        what,
+      )
   }
 })
 
