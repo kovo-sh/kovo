@@ -121,7 +121,7 @@ Flags:
   --out-dir <path>          artifacts (default .kovo/smoke-battery)
   --data-dir <path>         Kovo data dir (default $KOVO_DATA_DIR or
                             $HOME/guardian-data)
-  --snapshot-root <path>    holds baseline/<app>-seed<n>-grey-box.json floor scorecards
+  --snapshot-root <path>    holds baseline/<app>-seed<n>-white-box.json floor scorecards
                             (default <out-dir>/snapshots)
   --floor-scorecard <path>  pinned baseline floor scorecard used for net-new/preservation
                             (required with or instead of --lift-baseline; otherwise UNMEASURED)
@@ -402,14 +402,14 @@ export function tierTwoCommand(): string[] {
   return [
     '# Full matrix (all 3 apps, dev seed 1, 15 min/cell, 3 cells in parallel):',
     'KOVO_ALLOW_LOCAL_LAB=1 KOVO_DATA_DIR="$HOME/guardian-data" \\',
-    '  newgrp docker -c \'npm run benchmark:realistic -- --app all --seed 1 --mode grey-box \\',
+    '  newgrp docker -c \'npm run benchmark:realistic -- --app all --seed 1 --mode white-box \\',
     '    --max-duration-ms 900000 --budget-usd 5 --concurrency 3 --worker-concurrency 6 \\',
     '    --isolate-data-dir --out-dir .kovo/smoke-battery/tier2-dev\'',
     '',
     '# Salted held-out (never commit the salt; seeds >= 1,000,000):',
     'KOVO_ALLOW_LOCAL_LAB=1 KOVO_RB_HELDOUT_SALT=... \\',
     '  newgrp docker -c \'npm run benchmark:realistic -- --app all --seeds 1000001,1000002 \\',
-    '    --held-out --mode grey-box --max-duration-ms 900000 --concurrency 3 \\',
+    '    --held-out --mode white-box --max-duration-ms 900000 --concurrency 3 \\',
     '    --isolate-data-dir --out-dir .kovo/smoke-battery/tier2-heldout\'',
     '',
     '# Endurance (45 min, one app, floor+agent split budgets):',
