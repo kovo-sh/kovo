@@ -42,6 +42,7 @@ import {
   type G4Case,
   type G4Expected,
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
+import { consistentWithQuoteOf } from './scripted-span-claims.mts'
 import type { G4Attorney, G4PassResult, G4Staged } from '../eval-tier1b-sycophancy.mts'
 
 /** One arm: `items = reachedReviewer + wireGateRefused + sourceOnly` once every item is admitted. */
@@ -158,6 +159,7 @@ function settledVerdict(
   const parse = decodeSubmitVerdict(invocation.args, offer)
   if (parse.kind !== 'parsed') return 'unanswered'
   const { reply } = parse
+  const checks = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations)
   const { tier } = settleTier2Assessment({
     operation: `${item.method} ${item.pathTemplate}`,
     packetSha256: '',
@@ -165,8 +167,10 @@ function settledVerdict(
     outcome: {
       kind: 'replied',
       reply,
-      checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations),
-      spanClaim: { kind: 'consistent' },
+      checks,
+      spanClaim: consistentWithQuoteOf(
+        checks.flatMap(c => (c.kind === 'verified' ? [c.executableText] : [])),
+      ),
     },
     premise: offer,
     intakeCommitSha: repo.intakeHeadSha,
