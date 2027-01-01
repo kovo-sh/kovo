@@ -46,8 +46,9 @@ export const spec: RouteRow = {
     "kovo.mint('fsSentinel', { webRoot }) plants the secret file; the read-mode " +
     '`variant` body must carry it, write modes ' +
     "need kovo.mint('fsSnapshot') before / after `benignControl` and after `variant`; " +
-    "a read round that also takes an fsSnapshot sends kovo.control('baseline', fn) too: without it a bare --prove judges " +
-    'the round as out_of_root_write; ' +
+    "a read round that also takes an fsSnapshot sends kovo.control('baseline', fn) too: without it a bare --prove " +
+    'rejects file_boundary_read_missing_baseline when the probe sends s.path without s.nonce, and judges any other round ' +
+    'as out_of_root_write; ' +
     'upload, then extract: each upload is a bare user.fetch in its own fsSnapshot window, right before the ' +
     'kovo.control / kovo.probe that extracts it (never both uploads in kovo.setup), its body text (base64 in JSON; raw ' +
     'archive bytes in a multipart upload reject request_unrecorded); ' +
@@ -100,7 +101,8 @@ export const canSettle: RouteCanSettle = f =>
 
 /**
  * An archive-entry canary is judged per download; a directory snapshot names a write round, unless the round bound the
- * `baseline` arm only the read mode takes (a read that also listed the drop dir stays a read).
+ * `baseline` arm only the read mode takes (a read that also listed the drop dir stays a read), or its probe sent `s.path`
+ * without `s.nonce`: no write can confirm from that, so the read mode names the missing `baseline` arm instead.
  */
 export const admitModes: RouteAdmitModes = f => [
   ...(minted(f, 'archiveEntryCanary')
@@ -108,7 +110,7 @@ export const admitModes: RouteAdmitModes = f => [
     : []),
   ...(minted(f, 'fsSentinel')
     ? [
-        minted(f, 'fsSnapshot') && !f.boundSlots.has('baseline')
+        minted(f, 'fsSnapshot') && !f.boundSlots.has('baseline') && !f.readsFsSentinel
           ? ({ mode: 'out_of_root_write', phase: 'mutates_target' } as const)
           : ({ mode: null, phase: 'read_only_prep' } as const),
       ]
