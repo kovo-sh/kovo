@@ -105,6 +105,8 @@ export async function advisoryRun(
   t: TestContext,
   seeds: readonly FindingSeed[],
   files: Readonly<Record<string, string>> = FILES,
+  /** `running`: the test ends the run itself. */
+  left: 'stopped' | 'running' = 'stopped',
 ): Promise<AdvisoryFixture> {
   const dir = storeScratchDir('kovo-advisory-')
   const store = openPrimedStore(join(dir, 'data'))
@@ -156,7 +158,7 @@ export async function advisoryRun(
     store.db.update(findings).set(located).where(eq(findings.id, findingId)).run()
     return findingId
   })
-  placeRun(store, runId, { status: 'stopped' })
+  placeRun(store, runId, { status: left })
   return { dir, store, runId, repoDir, outDir: join(dir, 'out'), ids, release }
 }
 

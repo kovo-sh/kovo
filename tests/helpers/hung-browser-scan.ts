@@ -121,7 +121,7 @@ export async function assertHungCloseCostsNoFile(
   openBrowser: (engine: Execution, signal: AbortSignal) => Promise<void>,
   hang: (pid: number) => void,
 ): Promise<void> {
-  const fixture = await advisoryRun(t, [SEARCH])
+  const fixture = await advisoryRun(t, [SEARCH], undefined, 'running')
   const { store, runId, outDir } = fixture
   const engine = new Execution(store)
   t.after(async () => {
