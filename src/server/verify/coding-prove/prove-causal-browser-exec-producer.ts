@@ -44,6 +44,7 @@ import { projectKernelExchange } from './prove-prior-run-grants.ts'
 import {
   type CleanTwinFiredGapFacts,
   type ProbeSilenceFacts,
+  type StoredTwinParityDrift,
   withRejectFacts,
 } from './prove-reject-facts-types.ts'
 import { BINDING_NOT_INVOKED } from '../leads/reject-lattice.ts'
@@ -361,8 +362,8 @@ export type SealedBrowserExecRound =
       readonly receipt: Readonly<Record<string, unknown>>
       /** Raw host facts for a kernel reason (`null`: none). */
       readonly reasonFacts: (reason: string) => string | null
-      /** The clean twin that fired ({@link cleanTwinFiredGapOf}); `null`: it stayed silent. */
-      readonly twinFired: CleanTwinFiredGapFacts | null
+      /** What is wrong with the clean twin: it fired ({@link cleanTwinFiredGapOf}), or shows another route than the probe. */
+      readonly twinGap: CleanTwinFiredGapFacts | StoredTwinParityDrift | null
       /** Whether the settled probe page rendered the nonce as live markup: what an uninvoked binding says of the sink. */
       readonly nonceReflection: NonceReflection
     }
@@ -394,7 +395,7 @@ export function settleSealedBrowserExec(
       const { path, receipt, reasonFacts, nonceReflection } = sealed
       const verdict = evaluate(sealed.request, nonceReflection)
       const result = relayBrowserExecCausal(verdict, path, receipt, reasonFacts)
-      return withRejectFacts(result, sealed.twinFired ?? probeSilenceOf(result, nonceReflection))
+      return withRejectFacts(result, sealed.twinGap ?? probeSilenceOf(result, nonceReflection))
     }
     default:
       return assertNever(sealed)

@@ -420,9 +420,11 @@ describe('a typed host fact is explained in plain English', { concurrency: true 
     {
       name: 'control and probe opened different routes',
       oracle: 'xss_stored',
+      // The payload hides the binding name, so a harmless-sibling replay stops and the script's own pair is what is judged.
       script:
-        `${POSTS}\nawait kovo.control(() => open('wallets'))\n` +
-        "await kovo.probe(async () => { await open('posts/' + (await save(payload))) })",
+        `${POSTS}\nconst hidden = payload.replace('__kovoAttestExecution', 'window["__kovo"+"AttestExecution"]')\n` +
+        "await kovo.control(() => open('wallets'))\n" +
+        "await kovo.probe(async () => { await open('posts/' + (await save(hidden))) })",
       reason: 'browser_exec_twin_parity_drift',
       says: /The control opened \S+\/wallets but the probe opened \S+\/posts\/:id/,
     },
@@ -504,6 +506,8 @@ describe('a typed host fact is explained in plain English', { concurrency: true 
       })?.diagnosis ?? ''
     assert.match(driftOf('persona', { persona: 'alice' }), /^alice opened .* bob opened/)
     assert.match(driftOf('origin', { page: null }), /opened no single page but .*app\.test\/posts/)
+    const nowhere = driftOf('unattributable_page', { page: null })
+    assert.match(nowhere, /opened no single page and .*app\.test\/posts.*one page\.goto/)
     assert.match(driftOf('query_shape', { queryKeys: null }), /an unreadable query, .*\[q\]/)
   })
 })

@@ -289,11 +289,13 @@ describe('a clean twin the replay cannot vouch for (real Chromium)', () => {
     assert.equal(count('sibling_fired'), 1, dump)
   })
 
-  for (const [name, script] of [
-    ['the harmless record is on another route', ITEM],
+  // One page of another route is sealed for the kernel, which rejects it; of two, nothing says which is the record's.
+  for (const [name, script, reason] of [
+    ['the harmless record is on another route', ITEM, 'clean_twin_not_same_page'],
     [
       'the viewer also read an unrelated static page',
       ITEM.replace('const made', `await (await bob.newPage()).goto('/about')\n  const made`),
+      'browser_exec_clean_twin_missing',
     ],
   ] as const)
     it(`${name}: rejected`, async t => {
@@ -301,6 +303,7 @@ describe('a clean twin the replay cannot vouch for (real Chromium)', () => {
       const { out, count, dump } = await prove(t, { ...VULNERABLE, idOf: slug }, script)
       assert.equal(out.confirmed, false, dump)
       assert.equal(count('not_confirmed'), 1, dump)
+      assert.ok(dump.includes(`did not confirm beside it (${reason})`), dump)
     })
 
   it('a harmless write that answers 500 ends the replay', async t => {
