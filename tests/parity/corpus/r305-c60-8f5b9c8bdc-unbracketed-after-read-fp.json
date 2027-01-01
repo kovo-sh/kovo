@@ -75,7 +75,10 @@
       "requestJson": {
         "memo": ""
       },
-      "hostSeq": 1
+      "hostSeq": 1,
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 12,
+      "durationMs": 12
     },
     {
       "id": "mint",
@@ -93,7 +96,10 @@
       "requestJson": {
         "memo": ""
       },
-      "hostSeq": 2
+      "hostSeq": 2,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 112,
+      "durationMs": 12
     },
     {
       "id": "peer",
@@ -111,7 +117,10 @@
       "requestJson": {
         "memo": "confirm-ref-77aa 50% paid"
       },
-      "hostSeq": 3
+      "hostSeq": 3,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 212,
+      "durationMs": 12
     },
     {
       "id": "before",
@@ -126,7 +135,10 @@
         "content-type": "application/json; charset=utf-8"
       },
       "body": "{\"id\":42,\"memo\":\"\",\"createdAt\":\"2026-12-01T00:00:00Z\"}",
-      "hostSeq": 4
+      "hostSeq": 4,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 312,
+      "durationMs": 12
     },
     {
       "id": "prb",
@@ -144,7 +156,10 @@
       "requestJson": {
         "memo": "confirm-ref-77aa 50% paid"
       },
-      "hostSeq": 5
+      "hostSeq": 5,
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 412,
+      "durationMs": 12
     },
     {
       "id": "after",
@@ -159,7 +174,10 @@
         "content-type": "application/json; charset=utf-8"
       },
       "body": "{\"id\":42,\"memo\":\"confirm-ref-77aa 50% paid\",\"createdAt\":\"2026-12-01T00:00:00Z\"}",
-      "hostSeq": 5
+      "hostSeq": 5,
+      "startedAtOffsetMs": 405,
+      "endedAtOffsetMs": 417,
+      "durationMs": 12
     }
   ]
 }
