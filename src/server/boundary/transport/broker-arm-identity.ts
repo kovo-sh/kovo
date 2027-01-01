@@ -203,7 +203,7 @@ function wireAuthJarOf(
     credentialsWithheld:
       req.hostOnlyVaultAtom !== undefined ||
       req.hostOmitCredentialAtoms !== undefined ||
-      (request.kind === 'companion_proof' && request.rides === 'steady'),
+      (request.kind === 'companion_proof' && request.rides !== 'renewed'),
     request,
     status: s.response.status,
     sessionVerifiedAlive: s.sessionVerifiedAlive,
