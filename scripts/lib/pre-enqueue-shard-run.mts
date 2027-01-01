@@ -16,7 +16,8 @@
  *   - run (`runStreamedShards`): every shard runs its head, then pulls tail batches through the merge gate's tail queue
  *     (`createBatchDispatch`: WANT / DONE / END markers in the shard log, side-ssh delivery); while batches are queued
  *     and a joiner's head would not become the tail, a late-join probe, at once and then every placement poll, attaches
- *     every free node the queue pays for.
+ *     every free node the queue pays for. In between it looks at the tests-only machines alone, whenever one is given
+ *     back (tests-only-wake.mts).
  *     A conclusive failing-suite shard drains the queue (siblings finish their in-flight work and END, so every
  *     shard's failing files are reported); any other conclusive failure cancels the siblings. Each settled shard attests
  *     exactly head + finished batches (a lost shard without a failure of its own, `settleLostShard`, or one that
@@ -54,6 +55,7 @@ import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import { refusalPasses } from './pre-enqueue-mac-wait.mts'
 import { drainsSiblings } from './pre-enqueue-shard-failures.mts'
 import type { ShardLine } from './pre-enqueue-shard-line.mts'
+import type { MachineWake } from './tests-only-wake.mts'
 import { countCleanHeldShards, logFloorStragglerChecks } from './sharded-gate-floor-straggler.mts'
 
 type GateLibs = Awaited<ReturnType<typeof import('./remote-sharded-gate.mts').poolLibs>>
@@ -320,6 +322,7 @@ function floorPick(
  * until its caller leaves it. A node an older check waits for is passed over. A throw drops every lease taken.
  * `soon`: some node of `pool` takes the check, or may once a refusal that passes is over (`refusalPasses`).
  * `wait`: the caller's wait for one more machine, kept across its calls.
+ * `besides`: nodes outside `pool` the check still wants; it stays posted on them too. `wanted`: those of `pool` it wants.
  */
 export async function placePreEnqueuePeers(
   lib: PreEnqueuePoolLibs,
@@ -329,7 +332,13 @@ export async function placePreEnqueuePeers(
   line: ShardLine,
   say: (line: string) => void,
   wait: JobWait,
-): Promise<{ readonly picks: PeerPick[]; readonly unplaced: number; readonly soon: boolean }> {
+  besides: readonly string[] = [],
+): Promise<{
+  readonly picks: PeerPick[]
+  readonly unplaced: number
+  readonly soon: boolean
+  readonly wanted: readonly string[]
+}> {
   // Peers are the nodes whose role could ever admit the check: one held back only by a running gate (merge_checks_first)
   // stays a late-join slot, and each pick below applies the role rule to the live leases it sees.
   const { nodes: probed } = await lib.probePool({ nodes: [...pool] })
@@ -343,6 +352,7 @@ export async function placePreEnqueuePeers(
     .some(n => refusalPasses(n, admissionRefusal(n, lib.JOB_PROFILES[JOB])))
   const picks: PeerPick[] = []
   const leased: string[] = []
+  let wanted: string[] = []
   const left = () =>
     online.filter(n => !picks.some(p => p.node === n.name || p.host === (n.host ?? n.name)))
   const open = () => (picks.length < limit ? line.open(left()) : [])
@@ -367,13 +377,15 @@ export async function placePreEnqueuePeers(
     const passed = picks.length < limit ? left().length - open().length : 0
     if (passed) say(`pre-enqueue shard pick: ${passed} node(s) left to an older waiting check`)
     // A node this check skips as a straggler (it may hold enough shards already) is never kept from a younger one.
-    const wanted = left().filter(n => lib.shardFloorStragglerCheck(n).verdict !== 'skip')
-    line.wait(wanted.map(n => n.name))
+    wanted = left()
+      .filter(n => lib.shardFloorStragglerCheck(n).verdict !== 'skip')
+      .map(n => n.name)
+    line.wait([...wanted, ...besides])
   } catch (err) {
     await Promise.all(leased.map(id => holdShardLease(id, async () => undefined, say)))
     throw err
   }
-  return { picks, unplaced: left().length, soon }
+  return { picks, unplaced: left().length, soon, wanted }
 }
 
 /**
@@ -439,13 +451,19 @@ interface SettledShard {
   /** The run on another node that decides for this shard (`StreamRun.secondRun`); `result` is then no verdict. */
   readonly second: Promise<ShardResult> | null
 }
+/** All nodes, or the tests-only machines alone: one of them was given back. */
+export type LookAt = 'every' | 'machines'
 export interface LateJoin {
   readonly slots: number
+  /** Between two looks at all nodes. */
   readonly pollMs: number
-  /** One look at the pool: leased picks beside the `held` nodes, up to `limit`, in the order they join. */
+  /** Ends the wait for the next look once a tests-only machine is given back; closed with the last one. */
+  readonly wake: MachineWake
+  /** One look at the nodes of `among`: leased picks beside the `held` ones, up to `limit`, in the order they join. */
   probe(
     held: readonly string[],
     limit: number,
+    among: LookAt,
   ): Promise<readonly { readonly node: ShardNodeRef; readonly leaseId: string }[]>
   release(leaseId: string): void
   /** No further probe will run: the check stops waiting for nodes. */
@@ -576,9 +594,16 @@ export async function runStreamedShards(run: StreamRun): Promise<{
   const attach = async (late: LateJoin): Promise<number> => {
     let joined = 0
     const places = () => Math.min(late.slots - joined, room())
+    const timer = () =>
+      delay(late.pollMs, undefined, { signal: ended.signal }).catch((err: unknown) => {
+        if (!ended.signal.aborted) throw err
+      })
+    let among: LookAt = 'every'
+    let due: Promise<void> | null = null
+    late.wake.looks()
     while (places() > 0) {
       const held = shards.map(s => s.node.node)
-      const picks = await late.probe(held, places())
+      const picks = await late.probe(held, places(), among)
       for (const [i, pick] of picks.entries()) {
         const k = shards.length + 1
         const token = streamToken(run.gate, k)
@@ -595,10 +620,10 @@ export async function runStreamedShards(run: StreamRun): Promise<{
         joined++
         run.say(`PRE_ENQUEUE_LATE_JOIN shard=${k}@${pick.node.node} head=${head.length}`)
       }
-      if (places() > 0)
-        await delay(late.pollMs, undefined, { signal: ended.signal }).catch((err: unknown) => {
-          if (!ended.signal.aborted) throw err
-        })
+      if (places() === 0) break
+      due ??= timer()
+      among = (await late.wake.wait(due)) === 'due' ? 'every' : 'machines'
+      if (among === 'every') due = null
     }
     return joined
   }
@@ -618,13 +643,14 @@ export async function runStreamedShards(run: StreamRun): Promise<{
       run.say(`PRE_ENQUEUE_PRIMARY_JOIN shard=${k}@${at.node} head=${head.length}`)
     })
   const primaryJoin = run.primary ? joinPrimary(run.primary) : null
-  const attaching = run.late
-    ? attach(run.late)
+  const { late } = run
+  const attaching = late
+    ? attach(late)
         .catch((err: unknown) => {
           run.say(`pre-enqueue late-join probe failed: ${String(err)}`)
           return 0
         })
-        .finally(run.late.done)
+        .finally(() => (late.wake.close(), late.done()))
     : Promise.resolve(0)
   try {
     while (wanted() || settled.some(s => s === null)) {

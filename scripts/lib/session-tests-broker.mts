@@ -8,7 +8,8 @@
  *
  * Run (`serveRequest`):
  *   1. fetch the snapshot commit from the worker's worktree into a ref of its own, deleted at the end;
- *   2. lease one tests-only machine, once no merge gate and no pre-queue check waits for one (`machinesWanted`);
+ *   2. lease one tests-only machine, once no merge gate and no pre-queue check waits for one (`machinesWanted`). It looks
+ *      again when one is given back (tests-only-wake.mts), and on a timer;
  *   3. run the files there as the pre-queue check's test-only shard (tests-only-gate.mts `runOnMachine`), one batch of as
  *      many files as the machine has free cores after the other, last file first: the session starts with the first one.
  *      When a gate or a check waits by the next batch, the rest goes back to the session;
@@ -279,15 +280,28 @@ async function placeOne(
   stop: AbortSignal,
 ): Promise<TestsOnlyNode | null> {
   const pollMs = (await preEnqueuePoolLibs()).placementTunables().pollSec * 1000
-  while (!stop.aborted) {
-    const [node] = machinesWanted(env) ? [] : await side.place([], 'one')
-    if (node && !stop.aborted) return node
-    await node?.release()
-    await delay(pollMs, undefined, { signal: stop }).catch((err: unknown) => {
-      if (!stop.aborted) throw err
+  const placed = new AbortController()
+  const over = AbortSignal.any([stop, placed.signal])
+  const timer = () =>
+    delay(pollMs, undefined, { signal: over }).catch((err: unknown) => {
+      if (!over.aborted) throw err
     })
+  const wake = side.wake()
+  let due: Promise<void> | null = null
+  try {
+    wake.looks()
+    while (!stop.aborted) {
+      const [node] = machinesWanted(env) ? [] : await side.place([], 'one')
+      if (node && !stop.aborted) return node
+      await node?.release()
+      due ??= timer()
+      if ((await wake.wait(due)) === 'due') due = null
+    }
+    return null
+  } finally {
+    placed.abort()
+    wake.close()
   }
-  return null
 }
 
 async function runThere(

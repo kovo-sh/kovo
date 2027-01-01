@@ -4,9 +4,12 @@
  * runs nowhere else; every other file it was handed is decided by a pool node; nothing it does fails a gate.
  */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { createBatchDispatch } from '../scripts/lib/gate-batch-dispatch.mts'
 import { gateLogHostRuns } from '../scripts/lib/gate-worker-health-evidence.mts'
 import { harvestShardFlakeRows } from '../scripts/lib/flake-ledger-sink.mts'
@@ -18,6 +21,7 @@ import {
   testsOnlyRules,
 } from '../scripts/lib/tests-only-failures.mts'
 import { RESULT_MARKER } from '../scripts/lib/tests-only-trust.mts'
+import { gateWaits, holdMachine, NO_POLL, refusals } from './helpers/held-machine.ts'
 import {
   BATCHES,
   type GateNodeScript,
@@ -26,6 +30,7 @@ import {
   macGateRig,
   SECONDS,
 } from './helpers/mac-gate-rig.ts'
+import { startForTest } from './helpers/spawn-async.ts'
 import { MAC2, onMacs, rigFor as checkRig, TESTS } from './helpers/placed-check-rig.ts'
 import {
   FILES,
@@ -381,6 +386,38 @@ describe('who joins', { concurrency: 4 }, () => {
     assert.match(g.log, /SHARD_GATE_DEMAND nodes=1/)
     green(g)
     assert.ok(share(g).proven > 0)
+  })
+
+  test('a machine is given back while a gate and a session wait on a long timer: the gate has it at once', async t => {
+    const rig = macGateRig(t)
+    Object.assign(rig.env, NO_POLL)
+    const until = async (what: string, ready: () => boolean) => {
+      for (; !ready(); await delay(20)) assert.ok(!t.signal.aborted, `gave up waiting for ${what}`)
+    }
+    const giveBack = holdMachine(rig.env, MAC)
+    const broker = new URL('../scripts/lib/session-tests-broker.mts', import.meta.url)
+    const session = startForTest(t, process.execPath, [fileURLToPath(broker)], {
+      ...{ cwd: rig.local, env: rig.env, stdin: 'pipe' },
+    })
+    const ended = once(session.child, 'close')
+    const request = { id: 'a'.repeat(24), sha: rig.tip(), base: rig.main, files: [FILES[0]] }
+    const job = { repo: rig.local, host: null, worktree: rig.local, request }
+    session.child.stdin?.write(`${JSON.stringify(job)}\n`)
+    await until('a look of the session', () => refusals(rig.dir) > 0)
+    // The pool nodes pull nothing before the machine has started, and it ends nothing before the session is gone.
+    const gate = rig.gate({ ...pool('mac-started'), [MAC]: { holdFor: 'session:over' } })
+    await until('the gate', () => gateWaits(rig.dir))
+    giveBack()
+    await until('the machine', () => readFileSync(rig.runsLog, 'utf8').includes(`"${MAC}"`))
+    session.child.stdin?.end()
+    assert.deepEqual(await ended, [0, null], session.output())
+    assert.match(session.output(), /withdrawn before a machine was free/)
+    const over = { kind: 'over', node: 'session', files: [], phase: 'end' }
+    appendFileSync(rig.runsLog, `${JSON.stringify(over)}\n`)
+    const g = await gate
+    green(g)
+    const [first] = g.runs.filter(r => r.node === MAC && r.phase === 'start')
+    assert.deepEqual(first?.files, MAC_HEAD)
   })
 
   const macRuns = (g: Gate) =>

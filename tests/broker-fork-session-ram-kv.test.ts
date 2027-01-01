@@ -408,12 +408,12 @@ describe('a clone that lost the session and answers signed-out pages', () => {
       assert.deepEqual([held.evidenceInvalid, next.carries()], [undefined, ['carried']])
     })
 
-  it('lost, no sign-in page known: a refusal nobody else is spared voids a static persona', async t => {
+  it('no sign-in page known: a refusal nobody else is spared is session doubt, and no loss', async t => {
     const { send, carries, alerts } = await openRun(t, { login: 'static' })
     const denied = await send('fork-1', await startSoft(t, []), '/api/items')
-    assert.deepEqual([denied.status, denied.evidenceInvalid], [401, 'stale_generation'])
-    assert.deepEqual(carries(), ['lost:unisolatable_static_persona'])
-    assert.equal(alerts.length, 1)
+    assert.deepEqual([denied.status, denied.sessionDoubt], [401, true])
+    assert.equal(readsAsSessionLoss(denied), true, 'it denies no role')
+    assert.deepEqual([carries(), alerts], [['undecided'], []])
   })
 
   it('lost, login down: tagged as a failed fork login', async t => {
@@ -475,7 +475,7 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     ['a write refused 403', '/forbidden'],
   ] as const)
     it(`clean twin: after ${name}, a 401 on a clone without the session is lost for its siblings`, async t => {
-      const { send, carries, alerts } = await openRun(t, { login: 'static', loginPath: '/login' })
+      const { send, carries, alerts } = await openRun(t, { login: 'static', verifyPath: '/home' })
       const fork = await startSoft(t, [])
       if (refused) await send('fork-1', fork, refused, { method: 'POST', body: 'x=1' })
       const denied = await send('fork-1', fork, '/api/items')
@@ -681,14 +681,17 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     assert.deepEqual(carries(), ['undecided', 'carried'], 'the page visited before proves it')
   })
 
-  it('TP twin: a page that proves the session overturns a loss read off one refusal', async t => {
+  it('TP twin: a page that proves the session ends the doubt one refusal left', async t => {
     const { send, carries, alerts } = await openRun(t, { login: 'static' })
     const fork = await startSoft(t, [ALICE])
-    assert.equal((await send('fork-1', fork, '/admin')).evidenceInvalid, 'stale_generation')
-    assert.equal((await send('fork-1', fork, '/home')).evidenceInvalid, undefined)
-    assert.equal((await send('fork-1', fork, '/admin')).evidenceInvalid, undefined)
-    assert.deepEqual(carries(), ['lost:unisolatable_static_persona', 'carried'])
-    assert.match(alerts.at(-1)!, /status=carried/)
+    const sessionTags = async (path: string) => {
+      const { evidenceInvalid, sessionDoubt } = await send('fork-1', fork, path)
+      return [evidenceInvalid, sessionDoubt]
+    }
+    assert.deepEqual(await sessionTags('/admin'), [undefined, true])
+    assert.deepEqual(await sessionTags('/home'), [undefined, undefined])
+    assert.deepEqual(await sessionTags('/admin'), [undefined, undefined])
+    assert.deepEqual([carries(), alerts], [['undecided', 'carried'], []])
   })
 
   for (const [name, probe] of [
