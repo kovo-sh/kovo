@@ -171,6 +171,7 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
       unarmed,
       roundEphemeralJarSessionKey('r1:7', 'closure'),
       absent,
+      roundEphemeralJarSessionKey('r1:7', 'guest'),
       readback,
     ])
     // The frozen readback jar key is its own broker handle (disposal and sends resolve the same jar).

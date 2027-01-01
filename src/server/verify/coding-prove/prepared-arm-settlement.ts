@@ -37,8 +37,8 @@ const publicServeRefutes = (oracle: string, route: ClaimRoute): boolean =>
       publicServeBearingOf(route.spec.sealedAs ?? route.canonical) === 'refutes'
 
 /**
- * The unjudged end of a claim a public page would refute, when the host asked for the page with made-up credentials and
- * got no usable answer: nobody knows whether any cookie opens it. `null`: nothing is missing, so the arm settles.
+ * The unjudged end of a claim a public page would refute, when the host asked for the page with made-up credentials, or as
+ * a guest, and got no usable answer: nobody knows whether any visitor can open it. `null`: nothing is missing, so the arm settles.
  */
 function unobservedMadeUpTwinRejection(
   { state, input }: ProjectorSettlementContext,
@@ -48,8 +48,8 @@ function unobservedMadeUpTwinRejection(
   for (const twin of state.choreography.madeUpTwins.values()) {
     if (twin.kind === 'settled') continue
     const hint =
-      `the host re-sent the probed read ${twin.probeExchangeId} with made-up credentials and got no usable answer ` +
-      `(${twin.reason}), so the page may be open to any cookie: the claim is unjudged, prove it again once the target answers`
+      `the host re-sent the probed read ${twin.probeExchangeId} with no account's credentials and got no usable answer ` +
+      `(${twin.reason}), so the page may be open to any visitor: the claim is unjudged, prove it again once the target answers`
     return rejectedSettlement(inferPathTemplate(input, state), 'refuter_unsent', hint, input.oracle)
   }
   return null

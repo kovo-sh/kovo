@@ -5,6 +5,8 @@
  * credentials after the cookie-less control was refused, so neither `field_scope_rls` nor `universal` may claim a leak.
  * When that read gets no usable answer (`429`, `5xx`, a dropped connection), nobody knows whether any cookie opens the
  * page: the claim ends `refuter_unsent` and no verdict that claims a leak is stored.
+ * An empty list for the cookie-less visitor settles nothing, so the made-up read still goes out; and a page that refuses
+ * made-up cookies but opens to the guest session the start page hands everybody is public as well.
  * The TP twins: a board only a real sign-in opens stays a leak.
  *
  * Real host path (`createSeamScanRuntime` -> `RequestBroker` -> `HostFactLog` -> kernel) against a 127.0.0.1 `app-a`.
@@ -265,6 +267,145 @@ describe('a board that needs no cookie', () => {
       assert.ok(bare.some(w => w.status === 200))
       assert.equal(madeUp.length, 0)
     })
+})
+
+describe('a board that answers a visitor without a cookie with an empty list', () => {
+  const listing = (board: AppOptions['board']) =>
+    boardApp({ renews: false, clears: false, board, ends: 'never', isEmptySignedOut: true })
+  const statuses = (reads: readonly { readonly status: number }[]) => reads.map(w => w.status)
+  for (const { name, run, leak } of PROOFS) {
+    it(`clean twin: any cookie fills it (${name})`, async t => {
+      const app = listing('public')
+      const rt = await rig(t, app, 'both')
+      const out = await rt.kernel.runProofScript(run)
+      assert.equal(out.confirmed, false, why(out))
+      assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
+      assert.deepEqual(rt.leakClaims(), [], 'no stored verdict claims a leak')
+      const { bare, madeUp } = boardReads(app)
+      assert.ok(bare.length > 0 && statuses(bare).every(s => s === 200))
+      assert.equal(madeUp.length, bare.length)
+      assert.ok((rt.counters()[TWIN_SENT] ?? 0) > 0)
+    })
+    it(`TP twin: only a real sign-in fills it (${name})`, async t => {
+      const app = listing('members')
+      const rt = await rig(t, app, 'both')
+      const out = await rt.kernel.runProofScript(run)
+      if (leak === 'confirmed') assert.equal(out.confirmed, true, why(out))
+      else assert.equal(out.reasonCode, leak, why(out))
+      assert.ok(rt.leakClaims().length > 0, 'the verdict that claims the leak is stored')
+      assert.ok(boardReads(app).madeUp.length > 0, 'a made-up read was sent')
+    })
+  }
+})
+
+interface GuestAppOptions {
+  /** The cookies the start page hands a visitor who has none (`none`: it sets no cookie; `missing`: there is no page). */
+  readonly start: 'none' | 'missing' | readonly string[]
+  /** What a guest is answered on the board. */
+  readonly guests: 'served' | 'refused' | 'empty' | 'unavailable'
+}
+
+/** A board whose start page signs every visitor in as a guest; it knows the cookies it issued from made-up ones. */
+function guestApp({ start, guests }: GuestAppOptions) {
+  const isEmptySignedOut = guests === 'empty'
+  const fixed = { renews: false, clears: false, ends: 'never', isEmptySignedOut } as const
+  const app = boardApp({ ...fixed, board: guests === 'served' ? 'public' : 'members' })
+  const visits: { path: string; cookies: string; isGuest: boolean }[] = []
+  const issued: (readonly string[])[] = []
+  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    const cookies = req.headers.cookie ?? ''
+    const isGuest = issued.some(set => set.every(pair => cookies.includes(pair)))
+    const isMember = REAL_SIDS.some(sid => cookies.includes(sid))
+    const reply = (status: number, body: object, headers = {}): void =>
+      void res
+        .writeHead(status, { 'content-type': 'application/json', ...headers })
+        .end(JSON.stringify(body))
+    if (!isMember) visits.push({ path: req.url ?? '', cookies, isGuest })
+    if (req.url === '/') {
+      if (start === 'missing') return reply(404, { error: 'not_found' })
+      if (start === 'none') return reply(200, { ok: true })
+      const pairs = start.map(name => `${name}=guest-${issued.length + 1}-${name}-5d20c7e1b8`)
+      issued.push(pairs)
+      return reply(200, { ok: true }, { 'set-cookie': pairs.map(p => `${p}; Path=/; HttpOnly`) })
+    }
+    if (req.url === '/board' && !isMember) {
+      if (isGuest && guests === 'unavailable') return reply(429, { error: 'slow_down' })
+      if (!isGuest && guests === 'served') return reply(401, { error: 'unauthorized' })
+    }
+    app.handler(req, res)
+  }
+  return { ...app, handler, visits }
+}
+
+const GUEST_SENT = 'coding_prove.anon_control.guest_visit.sent'
+const NO_GUESTS = 'coding_prove.anon_control.guest_visit.no_guests'
+const GUEST_COOKIES = [['sid'], ['sid', 'device']] as const
+
+/** The guest read the board with what the start page set, all of it and nothing else. */
+function assertGuestReads(
+  app: ReturnType<typeof guestApp>,
+  names: readonly string[],
+  visits: number | undefined,
+): void {
+  const starts = app.visits.filter(v => v.path === '/')
+  assert.ok(starts.length > 0 && starts.every(v => v.cookies === ''), 'each visit starts empty')
+  const reads = app.visits.filter(v => v.path === '/board' && v.isGuest)
+  assert.ok(reads.length > 0)
+  assert.equal(reads.length, visits, 'one guest read per visit')
+  assert.equal(new Set(reads.map(v => v.cookies)).size, reads.length, 'each visit is a new guest')
+  for (const { cookies } of reads) {
+    const sent = cookies.split(';').map(pair => pair.trim())
+    assert.deepEqual(sent.map(pair => pair.split('=')[0]).toSorted(), [...names].toSorted())
+    assert.ok(sent.every(pair => pair.includes('=guest-')))
+  }
+}
+
+describe('an app that hands every visitor a guest session on its start page', () => {
+  for (const start of GUEST_COOKIES)
+    for (const { name, run, leak } of PROOFS) {
+      const label = `${start.length} cookie(s), ${name}`
+      it(`clean twin: the board opens to guests (${label})`, async t => {
+        const app = guestApp({ start, guests: 'served' })
+        const rt = await rig(t, app, 'both')
+        const out = await rt.kernel.runProofScript(run)
+        assert.equal(out.confirmed, false, why(out))
+        assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
+        if (run.oracle === 'field_scope_rls')
+          assert.equal(out.reasonCode, 'anon_public_veto', why(out))
+        assert.deepEqual(rt.leakClaims(), [], 'no stored verdict claims a leak')
+        assertGuestReads(app, start, rt.counters()[GUEST_SENT])
+      })
+      for (const guests of ['refused', 'empty'] as const)
+        it(`TP twin: a guest is ${guests} there (${label})`, async t => {
+          const app = guestApp({ start, guests })
+          const rt = await rig(t, app, 'both')
+          const out = await rt.kernel.runProofScript(run)
+          if (leak === 'confirmed') assert.equal(out.confirmed, true, why(out))
+          else assert.equal(out.reasonCode, leak, why(out))
+          assert.ok(rt.leakClaims().length > 0, 'the verdict that claims the leak is stored')
+          assertGuestReads(app, start, rt.counters()[GUEST_SENT])
+        })
+    }
+  for (const { name, run, leak } of PROOFS) {
+    for (const start of ['missing', 'none'] as const)
+      it(`TP twin: no guests, the start page is ${start === 'none' ? 'cookie-less' : start} (${name})`, async t => {
+        const app = guestApp({ start, guests: 'refused' })
+        const rt = await rig(t, app, 'both')
+        const out = await rt.kernel.runProofScript(run)
+        if (leak === 'confirmed') assert.equal(out.confirmed, true, why(out))
+        else assert.equal(out.reasonCode, leak, why(out))
+        assert.ok((rt.counters()[NO_GUESTS] ?? 0) > 0)
+        assert.equal(rt.counters()[GUEST_SENT] ?? 0, 0)
+        assert.equal(rt.counters()[TWIN_UNOBSERVED] ?? 0, 0)
+      })
+    it(`unjudged: guests exist, but the board throttled this one (${name})`, async t => {
+      const app = guestApp({ start: ['sid'], guests: 'unavailable' })
+      const rt = await rig(t, app, 'both')
+      const out = await rt.kernel.runProofScript(run)
+      assert.equal(out.reasonCode, 'refuter_unsent', why(out))
+      assert.deepEqual(rt.leakClaims(), [])
+    })
+  }
 })
 
 describe('the made-up twin of a request', () => {

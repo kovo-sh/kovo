@@ -45,16 +45,18 @@ function roundJarIdOf(roundKey: string): string {
  * Class of a round's ephemeral anonymous jar: `control` (the anonymous control's anti-forgery surface, warmed before the
  * round's window opens), `unarmed` (the anonymous control's jar once its origin's warm-up armed no anti-forgery pair:
  * no warm-up hop ever rode it, so none of the cookies that warm-up collected ride the control), `closure` (a
- * credential-free redirect closure: only the cookies its `Location` hop sets) and `absent` (one absent-object control:
- * released right after its send, so the next one starts with no cookie at all).
+ * credential-free redirect closure: only the cookies its `Location` hop sets), `absent` (one absent-object control:
+ * released right after its send, so the next one starts with no cookie at all) and `guest` (one signed-out visit: only the
+ * cookies the start page hands every visitor, released once the probed page was read with them).
  */
-export type RoundEphemeralJarClass = 'control' | 'unarmed' | 'closure' | 'absent'
+export type RoundEphemeralJarClass = 'control' | 'unarmed' | 'closure' | 'absent' | 'guest'
 
 export const ROUND_EPHEMERAL_JAR_CLASSES: readonly RoundEphemeralJarClass[] = [
   'control',
   'unarmed',
   'closure',
   'absent',
+  'guest',
 ]
 
 /**

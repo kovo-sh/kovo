@@ -16,7 +16,7 @@
  *   - absent-object controls: an anonymous read answered `2xx` with an error beside other members is re-asked for two
  *     freshly drawn ids ({@link sendAbsentObjectControls}); the kernel decides whether it was a refusal.
  *   - made-up twin: a read the cookie-less control was refused is asked once more with made-up credentials
- *     ({@link sendMadeUpTwin}), since a page any cookie opens is public too.
+ *     ({@link sendMadeUpTwin}), since a page any cookie opens is public too, then as a guest of the start page.
  */
 import { randomInt, randomUUID } from 'node:crypto'
 import {
@@ -49,6 +49,7 @@ import {
   anonReplayBodyOf,
   type AnonControlPlan,
 } from './control-arm-builders.ts'
+import { guestVisitOf, markStandIn, standInOf, type VisitorAsk } from './guest-visit.ts'
 import {
   madeUpTwinLaneOf,
   noteUnobservedTwin,
@@ -290,12 +291,6 @@ export type AnonControlSend = (
   lane: AnonControlLane,
 ) => Promise<RecordedRoundExchange>
 
-/** Marks a made-up twin's answer on its own record (every copy keeps it, no serializer sees it). */
-const MADE_UP_TWIN: unique symbol = Symbol('kovo.madeUpTwin')
-
-const isMadeUpTwin = (e: RecordedRoundExchange & { readonly [MADE_UP_TWIN]?: true }): boolean =>
-  e[MADE_UP_TWIN] === true
-
 const occurrencesOf = (text: string, needle: string): number =>
   needle === '' ? 0 : text.split(needle).length - 1
 
@@ -355,7 +350,8 @@ function anonCallsOf(
  * answers for every candidate of the round; one that was refused by the broker, lost, throttled or answered `5xx` is
  * recorded `unobserved`, never asked again, and ends each claim it could refute unjudged (`prepared-arm-settlement.ts`). Only a read that shows the
  * owner's planted value is asked again: no other claim turns on who else is served it, and a revocation or CORS proof
- * counts the anonymous reads of its surface.
+ * counts the anonymous reads of its surface. An app may refuse cookies it never issued and still serve every visitor, so a
+ * page the made-up read did not open is read once more as a guest ({@link guestVisitOf}).
  */
 async function sendMadeUpTwin(
   core: ProveHostCore,
@@ -376,32 +372,46 @@ async function sendMadeUpTwin(
   const planted = [...minted, ...plan.keepSecrets]
   if (!planted.some(value => responseShows(probe, value))) return
   const calls = anonCallsOf(state, probe, plan).filter(e => e.origin === probe.origin)
+  const isOpen = (e: RecordedRoundExchange): boolean =>
+    is2xx(e) && planted.some(value => responseShows(e, value))
+  // A cookie-less `2xx` without the planted value (an empty list) does not say what a cookie opens.
   const answers = (e: RecordedRoundExchange): boolean =>
-    (isMadeUpTwin(e) && isSettledStatus(e.status)) || is2xx(e)
+    (standInOf(e) === 'made_up' && isSettledStatus(e.status)) || isOpen(e)
   if (calls.length === 0 || calls.some(answers)) return
   const unobserved = (reason: string): void => noteUnobservedTwin(core, state, probe, reason)
   const lane = madeUpTwinLaneOf(core, probe)
   if (lane === null) return unobserved(SESSION_ENDED)
-  const url = `${probe.origin}${probe.pathAndQuery}`
-  let failure = 'send_failed'
-  const twin = await sendCounted(
-    core,
-    () => {
-      const { headers } = probeAnonReplayHeaders(core, probe)
-      return send({ method: probe.method.toUpperCase(), url, headers }, lane)
-    },
-    err => {
-      if (err instanceof ProveHttpTransportError) failure = err.reasonCode
-    },
-  )
-  if (twin === null) return unobserved(failure)
-  state.choreography.transcript.rewrite(state, e =>
-    e.exchangeId === twin.exchangeId ? { ...e, [MADE_UP_TWIN]: true } : e,
-  )
+  const ask: VisitorAsk = async (path, on) => {
+    let reason = 'send_failed'
+    const exchange = await sendCounted(
+      core,
+      () => {
+        const url = `${probe.origin}${path}`
+        if (path !== probe.pathAndQuery) return send({ method: 'GET', url, headers: {} }, on)
+        const { headers } = probeAnonReplayHeaders(core, probe)
+        return send({ method: probe.method.toUpperCase(), url, headers }, on)
+      },
+      err => {
+        if (err instanceof ProveHttpTransportError) reason = err.reasonCode
+      },
+    )
+    return exchange === null ? { kind: 'failed', reason } : { kind: 'answered', exchange }
+  }
+  const made = await ask(probe.pathAndQuery, lane)
+  if (made.kind === 'failed') return unobserved(made.reason)
+  const twin = made.exchange
+  markStandIn(state, twin, 'made_up')
   if (!isSettledStatus(twin.status)) return unobserved(`http_${twin.status}`)
-  const isPublic = is2xx(twin) && planted.some(value => responseShows(twin, value))
-  madeUpTwins.set(probe.exchangeId, { kind: 'settled', exchangeId: twin.exchangeId, isPublic })
   core.onCounter?.('coding_prove.anon_control.made_up_twin_sent')
+  const settle = ({ exchangeId }: RecordedRoundExchange, isPublic: boolean): void =>
+    void madeUpTwins.set(probe.exchangeId, { kind: 'settled', exchangeId, isPublic })
+  if (isOpen(twin)) return settle(twin, true)
+  const guest = await guestVisitOf(core, state, probe, ask, () =>
+    sendAbsentObjectControls(core, state, probe, send),
+  )
+  if (guest.kind === 'unobserved') return unobserved(guest.reason)
+  if (guest.kind === 'read' && isOpen(guest.exchange)) return settle(guest.exchange, true)
+  settle(twin, false)
 }
 
 async function sendIsolatedControl(
@@ -440,7 +450,7 @@ async function sendIsolatedControl(
         ).body
   // Only a control on the plan's side of the probe counts: a script's earlier anon call never stands in for a
   // post-probe one, nor a post-probe call for a delete's pre-probe one.
-  const sameOp = anonCallsOf(state, probe, plan).filter(e => !isMadeUpTwin(e))
+  const sameOp = anonCallsOf(state, probe, plan).filter(e => standInOf(e) === null)
   // A post-probe swapped control is host-fresh (`V` never sat on the wire): a script's `M`-bearing call never stands in.
   const parityStandsIn = writeCanary === null || plan.placement === 'before_probe'
   // W0-NEG: a script anon call stands in only on the probe's own proactive negotiation plane (a one-sided or differing
@@ -559,10 +569,10 @@ async function sendAbsentObjectControls(
       continue
     }
     const { headers } = probeAnonReplayHeaders(core, anon)
-    // The three replies are compared, so a made-up twin's controls carry made-up credentials as well.
-    const lane: AnonControlLane | null = isMadeUpTwin(anon)
-      ? madeUpTwinLaneOf(core, probe)
-      : 'absent'
+    // The three replies are compared, so the controls of a made-up twin or a guest's read carry its cookies as well.
+    const standIn = standInOf(anon)
+    const lane: AnonControlLane | null =
+      standIn === 'made_up' ? madeUpTwinLaneOf(core, probe) : (standIn ?? 'absent')
     if (lane === null) {
       noteUnobservedTwin(core, state, probe, SESSION_ENDED)
       continue

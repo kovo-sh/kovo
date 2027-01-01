@@ -8,9 +8,10 @@ import type { CsrfSurfaceOutcome } from './csrf-surface-custody.ts'
 import { CandidateTranscriptOverlay } from './transcript-overlay.ts'
 
 /**
- * What the round learned from asking for a probe's page with made-up credentials. `settled`: the target answered, and
- * `isPublic` when it served the owner's planted value, so any cookie opens the page. `unobserved`: the send failed, or the
- * target answered it `429` / `5xx`, so whether any cookie opens the page is unknown (`reason`: why).
+ * What the round learned from asking for a probe's page with made-up credentials, then as a guest of the start page
+ * (`guest-visit.ts`). `settled`: the target answered, and `isPublic` when either read was served the owner's planted value,
+ * so any visitor can open the page. `unobserved`: a send failed, or the target answered it `429` / `5xx`, so whether any
+ * visitor can open the page is unknown (`reason`: why).
  */
 export type MadeUpTwinOutcome =
   | { readonly kind: 'settled'; readonly exchangeId: string; readonly isPublic: boolean }
