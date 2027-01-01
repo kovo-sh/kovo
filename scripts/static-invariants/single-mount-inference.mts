@@ -95,7 +95,8 @@ const splitLoop = (name: string): string =>
 
 export const invariant: RepoInvariant = {
   id: 'single-mount-inference',
-  description: 'the coding swarm infers where an app is mounted in mounted-source-spelling.ts alone',
+  description:
+    'the coding swarm infers where an app is mounted in mounted-source-spelling.ts alone',
   check,
   fixtures: {
     clean: {
