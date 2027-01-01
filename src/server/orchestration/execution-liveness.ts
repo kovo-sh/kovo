@@ -3,6 +3,7 @@
  * `Execution` scheduler wake loop. Hosted in `orchestration` (re-exported by `src/server/lifecycle.ts`)
  * so the scheduler never imports the `app` composition layer.
  */
+import { isFixTrial } from '../../domain.ts'
 import type { Run } from '../storage/store-session.ts'
 import { recordQaAnomaly } from '../qa-anomalies.ts'
 import { isTerminalRunStatus } from '../run-status.ts'
@@ -81,7 +82,7 @@ function collectTerminalRunViolations(
   violations: RunLivenessViolation[],
 ): void {
   for (const a of assignments) {
-    if (run.status === 'complete' && a.phase === 'retest') continue
+    if (run.status === 'complete' && isFixTrial(a.phase)) continue
     if (
       a.status === 'running' ||
       a.status === 'paused' ||

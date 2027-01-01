@@ -4,7 +4,7 @@ import { ownWitnessRefOf, type StoredLeadWitnesses, type StoredWitnessRef } from
 import { createSeamTrace } from '../../src/server/core/ports/run-graph.ts'
 import { readRunEvidence, type RunEvidence } from '../../src/server/orchestration/run-evidence.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
-import { assignments, brokerExchanges } from '../../src/server/storage/schema.ts'
+import { brokerExchanges } from '../../src/server/storage/schema.ts'
 import type { Store } from '../../src/server/store.ts'
 import { hydrateWireFact } from '../../src/server/verify/leads/run-wire-rows.ts'
 import {
@@ -21,6 +21,7 @@ import type {
   LeadWitnesses,
 } from '../../src/server/verify/policy-corroboration/unified-intake.ts'
 import { realRunStore } from './real-run-store.ts'
+import { insertWorker } from './place-worker.ts'
 
 /** `snapshot` as the witness `kisSnapshotId` of `lead`, under the lead's own provenance. */
 export const leadWitness = (
@@ -83,14 +84,11 @@ export function reviewedAmong(hits: readonly RunHit[], sealed: KernelInputSnapsh
   const { store } = realRunStore(fn => teardown.defer(fn), { runs: [runId] })
   const common = { runId, scopeRevision: 0, createdAt: Date.now() }
   const assignmentId = 'explore'
-  store.db
-    .insert(assignments)
-    .values({
-      ...common,
-      ...{ id: assignmentId, phase: 'investigation', status: 'running', goalRevision: 0 },
-      ...{ sessionId: 's', parentFactIds: [], sourceOrigins: [], title: 't', objective: 'o' },
-    })
-    .run()
+  insertWorker(store, {
+    ...common,
+    ...{ id: assignmentId, phase: 'investigation', status: 'running', goalRevision: 0 },
+    ...{ sessionId: 's', parentFactIds: [], sourceOrigins: [], title: 't', objective: 'o' },
+  })
   for (const { who, path, origin, forkId = null, body = '', ...hit } of hits)
     store.db
       .insert(brokerExchanges)

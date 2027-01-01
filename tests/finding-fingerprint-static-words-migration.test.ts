@@ -4,13 +4,14 @@
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { newProject, newRun } from '../src/domain.ts'
 import type { Finding } from '../src/domain.ts'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
+import { artifactShardFile } from '../src/server/storage/store-session-files.ts'
 import { Store } from '../src/server/store.ts'
 import { confirmedFindingFingerprint } from '../src/server/verify/confirmed-finding-identity.ts'
 
@@ -123,7 +124,7 @@ test('v16 re-keys folded fingerprints from recorded exchanges, once and only whe
   store = new Store(dir)
   assert.deepEqual(
     store.migrationReport.applied.map(a => a.version),
-    [16, 17, 18],
+    [16, 17, 18, 19],
   )
   const read = (id: string) => ({
     ...store.client
@@ -248,6 +249,14 @@ test('a store already stamped v16 re-keys protocol operations on open, and a sec
     action('/account_settings', realAction),
   ])
 
+  // A stored request that a power cut left with other bytes names no operation: its row keeps its key.
+  const dropTeam = JSON.stringify({ query: 'mutation { dropTeam(id: "1") { id } }' })
+  const damaged = exchange('/graphql_gateways', json, JSON.stringify({ query: '{ teams { id } }' }))
+  const damagedKey = formerKey('gql:mutation:dropTeam')
+  const damagedId = seed('/:id', damagedKey, [damaged])
+  const { reqBodyArtifactId } = store.getExchange(run.id, damaged)
+  writeFileSync(artifactShardFile(dir, run.id, reqBodyArtifactId!, 'blobs'), dropTeam)
+
   const snapshot = () =>
     store.client
       .prepare('SELECT id, fingerprint_hash AS hash, finding FROM findings ORDER BY id')
@@ -262,6 +271,7 @@ test('a store already stamped v16 re-keys protocol operations on open, and a sec
   const hashes = new Map(snapshot().map(r => [r.id, r.hash]))
   for (const r of rows) assert.equal(hashes.get(r.id), keyOf(r.path, r.opId), r.opId)
   assert.equal(hashes.get(realId), realKey)
+  assert.equal(hashes.get(damagedId), damagedKey)
   const once = snapshot()
   reopen()
   assert.deepEqual(snapshot(), once)

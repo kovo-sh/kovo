@@ -27,8 +27,8 @@ import {
   ContainerSupervisor,
   labRunRecordPath,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import type { SupervisedTargetState } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { clearBooting, markBooting, putUp, type PlainStack } from './helpers/lab-states.ts'
 
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href
@@ -109,7 +109,7 @@ function harness(t: TestContext) {
   return { ...fake, root, stateDir, supervisor, record, crashed }
 }
 
-function liveState(): SupervisedTargetState {
+function liveState(): PlainStack {
   const forwarder = new EventEmitter() as unknown as Server
   Object.assign(forwarder, { close: (cb: () => void) => cb() })
   return {
@@ -198,18 +198,18 @@ describe('VM custody in the run ledger and record', () => {
   test('a failed boot disowns a base VM; a relaunch folds it in and its stop reaps it', async t => {
     const h = harness(t)
     const [clone, template] = [cloneIn(h.root, 'a', 'base'), templateIn(h.root, 'base')]
-    h.crashed.markBooting(RUN)
+    markBooting(h.crashed, RUN)
     h.crashed.claimArtifact(RUN, template)
     h.crashed.claimArtifact(RUN, clone)
-    h.crashed.clearBooting(RUN)
+    await clearBooting(h.crashed, RUN)
     assert.deepEqual([h.record()?.pid, h.record()?.vmClones], [0, [recorded(clone)]])
     await h.crashed.stopRun(RUN)
     assert.ok(h.record(), 'a stray stop keeps the only name of the VM')
 
     h.run(500, `qemu -name ${clone.vmToken}`)
     const next = h.supervisor(12)
-    next.markBooting(RUN)
-    next.registerActiveRun(RUN, liveState())
+    markBooting(next, RUN)
+    putUp(next, RUN, liveState())
     assert.deepEqual(h.record()?.vmClones, [recorded(clone)], 'the live rewrite keeps it')
     await next.stopRun(RUN)
     assert.deepEqual(h.killed, [500])

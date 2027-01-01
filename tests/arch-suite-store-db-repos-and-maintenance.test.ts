@@ -9,7 +9,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   copyFileSync,
@@ -919,7 +919,7 @@ describe('S1+S2 store database contracts', () => {
       assert.equal(existsSync(sharedPathB), true, 'Tenant B blob must remain untouched')
       assert.equal(store.readBlob(exSharedB.bodyArtifactId!, undefined, 'tenant-b'), sharedBody)
       // Legacy flat path migration fallback still works for default tenant when not owned by another tenant.
-      const legacyId = 'blob-' + 'a'.repeat(64)
+      const legacyId = 'blob-' + createHash('sha256').update('legacy-flat-content').digest('hex')
       writeFileSync(join(dir, 'artifacts', `${legacyId}.txt`), 'legacy-flat-content', { mode: 0o600 })
       assert.equal(store.readBlob(legacyId), 'legacy-flat-content')
     }))

@@ -2,7 +2,8 @@
  * The one way the server writes a file it cannot do without (the session, the keys, the kill switch): a power cut leaves the
  * old file or the whole new one, never an empty or a cut-off one. The bytes go into a new file beside it and are forced to the
  * disk before the name points at them; then the folder is forced, so that the name itself lasts. `packages/cli/src/durable-write.mjs`
- * does the same for the command line. {@link forceFileSync} and {@link forceToDisk} force what was written, made or removed another way.
+ * does the same for the command line. {@link forceFileSync} and {@link forceToDisk} force what was written, made or removed another way,
+ * {@link forceTreeSync} and {@link forceTreeToDisk} many files at once with the folders that name them.
  */
 import { randomUUID } from 'node:crypto'
 import {
@@ -18,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { dirname, relative, resolve } from 'node:path'
 
 const OWNER_ONLY = 0o600
 
@@ -99,13 +100,43 @@ export async function forceToDisk(path: string, kind: 'file' | 'folder'): Promis
     await using handle = await open(path, kind === 'file' ? 'r+' : 'r')
     await handle.sync()
   } catch (error) {
-    if (!isCode(error, kind === 'file' ? ['ENOENT'] : ['ENOENT', ...CANNOT_FORCE_FOLDER]))
-      throw error
+    if (!isCode(error, kind === 'file' ? ['ENOENT'] : NOTHING_TO_FORCE_IN_FOLDER)) throw error
   }
 }
 
-/** Some platforms and network file systems cannot force a folder; a rename there is as lasting as it gets. */
-const CANNOT_FORCE_FOLDER = ['EISDIR', 'EINVAL', 'EPERM'] as const
+/** `files` below `root` are on the disk when this returns, and so are their names: every folder up to `root` is forced too. */
+export function forceTreeSync(files: Iterable<string>, root: string): void {
+  const all = [...files]
+  for (const file of all) forceFileSync(file)
+  for (const folder of foldersOf(all, root)) syncDirectory(folder)
+}
+
+/** {@link forceTreeSync} that lets the rest of the server go on. Folders go side by side, the files of one folder one by one. */
+export async function forceTreeToDisk(files: readonly string[], root: string): Promise<void> {
+  const byFolder = Map.groupBy(files, file => dirname(file))
+  await Promise.all(
+    [...byFolder.values()].map(async inOne => {
+      for (const file of inOne) await forceToDisk(file, 'file')
+    }),
+  )
+  for (const folder of foldersOf(files, root)) await forceToDisk(folder, 'folder')
+}
+
+/** Every folder on the way from `root` to one of `files`, `root` itself included. */
+function foldersOf(files: readonly string[], root: string): ReadonlySet<string> {
+  const folders = new Set<string>()
+  for (const file of files) {
+    let folder = dirname(file)
+    while (!folders.has(folder) && !relative(root, folder).startsWith('..')) {
+      folders.add(folder)
+      folder = dirname(folder)
+    }
+  }
+  return folders
+}
+
+/** Some platforms and network file systems cannot force a folder; a rename there is as lasting as it gets. One that is gone holds none. */
+const NOTHING_TO_FORCE_IN_FOLDER = ['ENOENT', 'EISDIR', 'EINVAL', 'EPERM'] as const
 
 function syncDirectory(path: string): void {
   let fd: number | null = null
@@ -113,7 +144,7 @@ function syncDirectory(path: string): void {
     fd = openSync(path, 'r')
     fsyncSync(fd)
   } catch (error) {
-    if (!isCode(error, CANNOT_FORCE_FOLDER)) throw error
+    if (!isCode(error, NOTHING_TO_FORCE_IN_FOLDER)) throw error
   } finally {
     if (fd !== null) closeSync(fd)
   }

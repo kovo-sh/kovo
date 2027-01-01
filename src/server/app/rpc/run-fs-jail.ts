@@ -26,17 +26,18 @@ import {
   statSync,
 } from 'node:fs'
 import type { Stats } from 'node:fs'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import {
   RUN_FS_BUDGETS,
   resolveRunFsListPageEntries,
   resolveRunFsSliceBytes,
 } from '../../core/budgets/run-safety-budgets-run-fs.ts'
 import { mintScopedArtifactPath, mintScopedScratchPath } from '../../core/fs/scoped-path.ts'
-import { parseRunId } from '../../core/ids/custody-ids.ts'
+import { parseBlobRef, parseRunId } from '../../core/ids/custody-ids.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { resolveRunScratchRoot } from '../../runtime/sandbox/worker-backend-mounts.ts'
+import { isWholeBlob } from '../../storage/store-session-files.ts'
 import { scrubText } from '../export/receipt-export-common.ts'
 
 export const RUN_FS_ROOTS = ['scratch', 'artifacts'] as const
@@ -338,6 +339,9 @@ export function readRunFileSlice(
       `file grew past the scrub ceiling (${RUN_FS_BUDGETS.maxScrubFileBytes} bytes)`,
     )
   }
+  const name = basename(abs, '.txt')
+  if (dir.root === 'artifacts' && parseBlobRef(name) !== null && !isWholeBlob(name, raw))
+    reject('RUN_FS_NOT_FOUND', 'this stored answer is damaged, as after a power cut')
   const path = relPosix(rootReal, abs)
   counters['rpc.run_fs.slices_served'] += 1
   if (raw.includes(0)) {

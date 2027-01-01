@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { err, ok, type Result } from '../core/fx/result.ts'
+import type { Result } from '../core/fx/result.ts'
 import {
   type Name,
   type Names,
@@ -7,7 +7,7 @@ import {
   type Row,
   type Value,
 } from '../storage/repos/owned-rows.ts'
-import { ignore, type Kind, type Machine, type Step } from './machine.ts'
+import { type Kind, type Machine, type Step, take } from './machine.ts'
 
 export interface Host<S extends Kind, T extends string, C extends readonly string[]> {
   /** The store's own transactions: a change can be part of a larger one. */
@@ -20,8 +20,8 @@ export interface Host<S extends Kind, T extends string, C extends readonly strin
   readonly columns: Names<C>
   readonly save: (state: S) => { readonly [K in keyof C]: Value }
   readonly load: (row: Row) => unknown
-  /** The state of a new row, and of an id without a row. */
-  readonly born: S
+  /** The states a new row can have. The first one is also the state of an id without a row. */
+  readonly born: readonly [S, ...S[]]
   readonly deletable: readonly S['kind'][]
   /** The rows of other tables that must change with the state. In the same transaction, so both happen or neither does. */
   readonly together: (id: string, from: S, to: S) => void
@@ -41,23 +41,20 @@ export function own<
   const load = (row: Row): S => m.read(host.load(row))
   const read = (id: string): S => {
     const row = rows.read(id)
-    return row === undefined ? born : load(row)
+    return row === undefined ? born[0] : load(row)
   }
 
   /** Read, decide, store, check what was stored, change the rows that go with it: all or nothing. */
   const change = (id: string, next: (now: S) => Step<S, No>): Result<S, No> =>
     store.transaction(
       () => {
-        const from = read(id),
-          step = next(from)
-        if (step === ignore) return ok(from)
-        if ('no' in step) return err(step.no)
-        const { to } = step
-        rows.write(id, save(to))
-        if (JSON.stringify(read(id)) !== JSON.stringify(to))
-          throw new Error(`${table}: ${to.kind} did not survive storing`)
-        together(id, from, to)
-        return ok(to)
+        const from = read(id)
+        return take(from, next(from), to => {
+          rows.write(id, save(to))
+          if (JSON.stringify(read(id)) !== JSON.stringify(to))
+            throw new Error(`${table}: ${to.kind} did not survive storing`)
+          together(id, from, to)
+        })
       },
       { behavior: 'immediate' },
     )
@@ -66,7 +63,7 @@ export function own<
   if (store.client.isTransaction) throw new Error(`${table}: take ownership outside a transaction`)
   store.transaction(
     () => {
-      rows.guard(save(born), row => deletable.includes(load(row).kind))
+      rows.guard(born.map(save), row => deletable.includes(load(row).kind))
       for (const id of rows.ids()) change(id, m.restarted)
     },
     { behavior: 'immediate' },

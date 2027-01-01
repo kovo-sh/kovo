@@ -14,9 +14,10 @@ import { runProjectionRpc } from '../src/server/app/rpc/run-projection.ts'
 import { runsRpc } from '../src/server/app/rpc/runs.ts'
 import { getGithubAuthStatus } from '../src/server/github-auth.ts'
 import { listModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
-import { assignments, brokerExchanges, findings } from '../src/server/storage/schema.ts'
+import { brokerExchanges, findings } from '../src/server/storage/schema.ts'
 import { newRun, type Finding } from '../src/domain.ts'
 import { closeScan } from './helpers/close-scan.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
 
@@ -42,13 +43,10 @@ async function scanned(t: TestContext) {
   const assignmentId = randomUUID()
   const exchangeId = randomUUID()
   const findingId = randomUUID()
-  storage.db
-    .insert(assignments)
-    .values({
-      ...{ ...at, id: assignmentId, phase: 'investigation', status: 'complete', goalRevision: 0 },
-      ...{ sessionId: 's', parentFactIds: [], sourceOrigins: [], title: 't', objective: 'o' },
-    })
-    .run()
+  insertWorker(storage, {
+    ...{ ...at, id: assignmentId, phase: 'investigation', status: 'complete', goalRevision: 0 },
+    ...{ sessionId: 's', parentFactIds: [], sourceOrigins: [], title: 't', objective: 'o' },
+  })
   storage.db
     .insert(brokerExchanges)
     .values({

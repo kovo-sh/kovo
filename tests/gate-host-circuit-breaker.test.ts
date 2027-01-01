@@ -102,6 +102,17 @@ test('computeBreaker: a passing merge-batch gate_run is no event (its remote-gat
   assert.equal(b.a.tripped, true)
 })
 
+test('computeBreaker: the failing parts of one merge gate are one event; the same host failing three gates trips', () => {
+  // Recorded 2027-01-01: one overloaded gate left four failing parts and kept a worker off every check for 30 minutes.
+  const gate = (node: string, minutesAgo: number) =>
+    ['tests/w.test.ts', 'tests/x.test.ts', 'tests/y.test.ts', 'tests/z.test.ts'].map(f =>
+      run(node, minutesAgo, [f]),
+    )
+  const b = byNode([pass('a', 20), ...gate('a', 5), ...[9, 6, 3].flatMap(m => gate('b', m))])
+  assert.deepEqual([b.a.events, b.a.failures, b.a.consecutive, b.a.tripped], [2, 1, 1, false])
+  assert.deepEqual([b.b.events, b.b.failures, b.b.consecutive, b.b.tripped], [3, 3, 3, true])
+})
+
 test('selectQuarantined: the tripped remote is quarantined; every remote tripped fails open to the healthiest', () => {
   const tripA = computeBreaker([infra('a', 3), infra('a', 2), infra('a', 1)], NOW)
   const one = selectQuarantined([remote('a'), remote('b')], tripA)

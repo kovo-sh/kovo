@@ -16,6 +16,7 @@ import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { placeRun } from '../helpers/place-run.ts'
 import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
+import { placeWorker } from '../helpers/place-worker.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const CI_TIMEOUT_MULT = process.env.CI ? 2 : 1
@@ -201,20 +202,20 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       try {
         const asset = run.candidates[0]!
         const runningCodeAudit = store.makeWorker(run, 'threat_model', asset, 'Source-First Code Audit', 'Audit routes')
-        store.updateWorker(runningCodeAudit.id, {
+        placeWorker(store, runningCodeAudit.id, {
           status: 'running',
           lease: randomUUID(),
           leaseExpiresAt: Date.now() + 60_000,
         })
         const queuedRound0 = store.makeWorker(run, 'threat_model', asset, 'Round-0 Threat Model', 'Rank hosts')
         const pausedWorker = store.makeWorker(run, 'investigation', asset, 'Paused check', 'Check auth')
-        store.updateWorker(pausedWorker.id, { status: 'paused', outcome: 'Paused mid-check' })
+        placeWorker(store, pausedWorker.id, { status: 'paused', outcome: 'Paused mid-check' })
         const waitingApproval = store.makeWorker(run, 'investigation', asset, 'Approval waiter', 'Tier 3 probe')
-        store.updateWorker(waitingApproval.id, { status: 'waiting_approval', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
+        placeWorker(store, waitingApproval.id, { status: 'waiting_approval', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
         const doneWorker = store.makeWorker(run, 'investigation', asset, 'Completed probe', 'Done')
-        store.updateWorker(doneWorker.id, { status: 'complete', outcome: 'Confirmed clean.' })
+        placeWorker(store, doneWorker.id, { status: 'complete', outcome: 'Confirmed clean.' })
         const failedWorker = store.makeWorker(run, 'verification', asset, 'Failed probe', 'Err')
-        store.updateWorker(failedWorker.id, { status: 'failed', outcome: 'Timed out.' })
+        placeWorker(store, failedWorker.id, { status: 'failed', outcome: 'Timed out.' })
 
         assert.equal(store.isRunActive(run.id), true)
         placeRun(store, run.id, { phase: 'complete', status: 'complete' })
@@ -240,10 +241,13 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
         )
         assert.equal(store.isRunActive(run.id), false)
 
-        // Legacy DB safety net in runDetail: even if an older DB already had a stuck running assignment on a completed run,
+        // Even if an older DB already had a stuck running assignment on a completed run, the recovery at start ends it, so
         // runDetail never surfaces it as running/queued (while preserving an explicit Verify Fix retest worker).
-        store.updateWorker(runningCodeAudit.id, { status: 'running', lease: 'stale-lease', outcome: null })
+        const older = new DatabaseSync(join(store.directory, 'kovo.sqlite'))
+        older.prepare("UPDATE assignments SET status = 'running', lease = 'stale-lease', outcome = NULL WHERE id = ?").run(runningCodeAudit.id)
+        older.close()
         const retest = store.makeWorker(store.run(run.id), 'retest', asset, 'Verify Fix · SQLi', 'Retest fix')
+        store.recover()
         const detail = store.runDetail(run.id)
         const detailById = new Map(detail.assignments.map(w => [w.id, w]))
         assert.equal(detailById.get(runningCodeAudit.id)!.status, 'canceled')
@@ -261,7 +265,7 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       try {
         const asset = run.candidates[0]!
         const active = store.makeWorker(run, 'investigation', asset, 'Active probe', 'Run probe')
-        store.updateWorker(active.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
+        placeWorker(store, active.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
         const queued = store.makeWorker(run, 'investigation', asset, 'Queued probe', 'Queued')
 
         store.command(runCommand.parse({ requestId: randomUUID(), runId: run.id, action: 'stop' }))
@@ -281,9 +285,9 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       try {
         const asset = run.candidates[0]!
         const active = store.makeWorker(run, 'investigation', asset, 'Running before failure', 'Run probe')
-        store.updateWorker(active.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
+        placeWorker(store, active.id, { status: 'running', lease: randomUUID(), leaseExpiresAt: Date.now() + 60_000 })
         const paused = store.makeWorker(run, 'investigation', asset, 'Paused before failure', 'Paused')
-        store.updateWorker(paused.id, { status: 'paused' })
+        placeWorker(store, paused.id, { status: 'paused' })
 
         store.setStatus(store.run(run.id), 'failed')
 

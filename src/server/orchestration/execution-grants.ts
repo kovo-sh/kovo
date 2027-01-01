@@ -5,6 +5,7 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { scanTargetRefusal } from '../../domain/project-inputs.ts'
+import { isFixTrial } from '../../domain.ts'
 import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { AssignmentNotFoundError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
@@ -184,7 +185,7 @@ export function authorize(ctx: ExecutionContext, job: Active): boolean {
   }
   if (current.lease !== job.assignment.lease) return false
   if (!['running', 'waiting_approval'].includes(current.status)) return false
-  if (current.phase === 'retest') {
+  if (isFixTrial(current.phase)) {
     return [...job.origins].every(origin => permitted(run, origin))
   }
   return (

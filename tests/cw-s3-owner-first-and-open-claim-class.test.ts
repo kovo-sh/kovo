@@ -219,11 +219,12 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     assert.deepEqual(row?.untriedProofFamilies, ['authz', 'header_contract'], 'it was tried')
     judge('POST /uploads', 'alice', 'cors', 'public_operation_veto')
     // Nothing declares the upload's inputs, so one tested input does not close them.
-    assert.equal(await claims(), '1 [POST /uploads (authz,input_execution) untested=anonymous]')
+    const REACH = 'coverage=single_persona_2xx served=alice untested=anonymous,bob'
+    assert.equal(await claims(), `1 [POST /uploads (authz,input_execution) ${REACH} proves=2]`)
     judge('POST /uploads', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
     assert.equal(
       await claims(),
-      '1 [POST /uploads (input_execution) untested=anonymous]',
+      `1 [POST /uploads (input_execution) ${REACH} proves=3]`,
       'an access verdict clears that claim alone',
     )
   })
@@ -234,11 +235,13 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     answer('GET /drafts/7', 'bob', 200, ['alice'])
     answer('GET /profile', 'alice', 200)
     const FAMILIES = '(authz,input_execution,header_contract)'
-    const ALL = `${FAMILIES} untested=anonymous`
-    const OWNED = `${FAMILIES} servedOwners=(bob,alice) untested=anonymous`
+    const BOTH = 'coverage=cross_persona_2xx served=alice,bob untested=anonymous'
+    const BOB = 'coverage=single_persona_2xx served=bob untested=anonymous,alice'
+    const PROFILE = `GET /profile ${FAMILIES} coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0`
     assert.equal(
       await claims(),
-      `3 [GET /orders/:id ${ALL}; GET /drafts/:id ${OWNED}; GET /profile ${ALL}]`,
+      `3 [GET /orders/:id ${FAMILIES} ${BOTH} proves=0; ` +
+        `GET /drafts/:id ${FAMILIES} servedOwners=(bob,alice) ${BOB} proves=0; ${PROFILE}]`,
     )
     judge('GET /orders/7', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
     assert.match(
@@ -247,18 +250,18 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
       'one persona settles nothing for the other',
     )
     judge('GET /orders/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
-    const LEFT = '(input_execution,header_contract) untested=anonymous'
+    const LEFT = '(input_execution,header_contract)'
     judge('GET /drafts/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
     assert.equal(
       await claims(),
-      `3 [GET /orders/:id ${LEFT}; GET /drafts/:id ${LEFT}; GET /profile ${ALL}]`,
+      `3 [GET /orders/:id ${LEFT} ${BOTH} proves=2; GET /drafts/:id ${LEFT} ${BOB} proves=1; ${PROFILE}]`,
     )
     judge('GET /orders/7', 'bob', 'cors', 'public_operation_veto')
     declareClosedSchema(ledger, ORIGIN, 'GET /orders/7')
     judge('GET /orders/7', 'bob', 'xss_stored', 'public_operation_veto')
     assert.equal(
       await claims(),
-      `2 [GET /drafts/:id ${LEFT}; GET /profile ${ALL}]`,
+      `2 [GET /drafts/:id ${LEFT} ${BOB} proves=1; ${PROFILE}]`,
       'its last verdict clears the row',
     )
   })
@@ -272,7 +275,8 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     assert.equal(read?.personaCoverage, 'single_persona_2xx')
     assert.equal(
       await claims(),
-      '1 [GET /orders/:id (authz,input_execution,header_contract) untested=anonymous]',
+      '1 [GET /orders/:id (authz,input_execution,header_contract) ' +
+        'coverage=single_persona_2xx served=alice untested=anonymous proves=0]',
       'the read is named for the persona it served, the refused write for none',
     )
   })

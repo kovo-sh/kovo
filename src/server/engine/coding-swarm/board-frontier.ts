@@ -11,7 +11,6 @@
  */
 import { namesDispatch } from '../../core/coverage/operation-identity.ts'
 import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
-import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   operationPartsOf,
@@ -33,7 +32,6 @@ import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { GetOnlyPathRow, UnsentAllowedRow, UnsentFormRow } from './method-sibling-frontier.ts'
 import {
   answeredOf,
-  isAskedBare,
   isGraphqlRefusal,
   openOperationOf,
   ownerCellsOf,
@@ -76,8 +74,6 @@ export type FrontierItem =
       readonly kind: 'operation'
       readonly op: FrontierOperation
       readonly row: OpenWorkRow
-      /** The run's personas no request of this one was answered as; the signed-out one until a bare request was. */
-      readonly untestedPersonas: readonly string[]
       /** The `GET` of a path no state-changing method was sent to. */
       readonly isGetOnly: boolean
       /** The served owners there whose declared rank is above the persona's that was served (`rankOf`). */
@@ -182,8 +178,6 @@ export function frontierItemsOf(f: {
   readonly tracedSinks: readonly TracedSink[]
   /** What is declared on an operation nothing else named. */
   readonly paramsOf: (op: FrontierOperation) => ParamKnowledge
-  /** Every persona id of the run. */
-  readonly personas: readonly string[]
   /** A persona's host-declared rank; `null` (none declared) orders no pair. */
   readonly rankOf: (persona: string) => number | null
 }): FrontierItem[] {
@@ -202,10 +196,6 @@ export function frontierItemsOf(f: {
     const named = openOperationOf(row)
     if (named === null) return []
     const { op, at } = named
-    const answered = new Set(Object.keys(row.answeringPersonas).map(canonicalPersonaId))
-    // A key it presented may be what was answered: only a bare request shows what signed out means there.
-    if (!isAskedBare(row)) answered.delete(ANONYMOUS_PERSONA)
-    const untestedPersonas = f.personas.filter(p => !answered.has(canonicalPersonaId(p)))
     const isGetOnly = at.method === 'GET' && getOnlyPlaces.has(placeOf(op))
     const crossRankServed = row.servedOwners
       .flatMap(({ prober, owner }) =>
@@ -214,8 +204,7 @@ export function frontierItemsOf(f: {
       .filter(isOutranked)
     const tracedSinks = tracedSinksOn(op, f.tracedSinks)
     const facts = {
-      ...{ untestedPersonas, isGetOnly },
-      ...{ crossRankServed, tracedSinks, wireAnomalies: anomaliesOn(op) },
+      ...{ isGetOnly, crossRankServed, tracedSinks, wireAnomalies: anomaliesOn(op) },
       unsentFormExchangeId: formOf.get(`${op.origin} ${op.route}`) ?? null,
     }
     return [{ kind: 'operation', op, row, ...facts }]
@@ -366,7 +355,7 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
   const name = claimNameOf(claimOf(item))
   switch (item.kind) {
     case 'operation': {
-      const { answeringPersonas, personaCoverage, redirectLocations } = item.row
+      const { answeringPersonas, personaCoverage, redirectLocations, untestedPersonas } = item.row
       const { proveAttempts, proberOwnerPairs, outstandingProofFamilies, sibling2xxPersonas } =
         item.row
       const refused = refusedPersonasOf(item.row)
@@ -379,9 +368,7 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
             ]),
         // Whom it refused, and who has not been tried: one persona's refusal is no answer for another.
         ...(refused.length > 0 ? [`refusedPersonas=${answeredOf(item.row, refused)}`] : []),
-        ...(item.untestedPersonas.length > 0
-          ? [`untestedPersonas=${item.untestedPersonas.join(',')}`]
-          : []),
+        ...(untestedPersonas.length > 0 ? [`untestedPersonas=${untestedPersonas.join(',')}`] : []),
         `coverage=${personaCoverage}`,
         `proveAttempts=${proveAttempts}`,
         // Whose object the host recorded in each prober's rounds and answers; a round's does not say the probe reached it.

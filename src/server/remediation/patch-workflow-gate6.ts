@@ -73,7 +73,8 @@ interface Gate6Workspace {
   sanitizedRepoDir: string | undefined
   scratchDir: string | null
   backupDir: string | null
-  rebuildSucceeded: boolean
+  /** The app container before the trial: another one in its place is the patched app. */
+  appBefore: string | undefined
   touchedPaths: RepoRelPath[]
 }
 
@@ -164,7 +165,7 @@ export async function runGate6LabTrial(
     sanitizedRepoDir,
     scratchDir: null,
     backupDir: null,
-    rebuildSucceeded: false,
+    appBefore: lr.labRunner.getTarget(lr.runId)?.containerName,
     touchedPaths: [],
   }
   const trial: Gate6Trial = {
@@ -261,7 +262,6 @@ async function applyPatchToLab(trial: Gate6Trial): Promise<void> {
     authorOutput.diff,
     retestSignal(trial, params.signal),
   )
-  ws.rebuildSucceeded = true
 }
 
 /** The retest job's own signal, joined with the caller's signal or the stage's time limit. */
@@ -494,11 +494,14 @@ function applyGate6Decision(
  */
 async function rollbackGate6Trial(trial: Gate6Trial): Promise<boolean> {
   const { lr, st, ws } = trial
-  let rollbackError = ws.rebuildSucceeded
-    ? await revertLabContainer(trial)
-    : restoreHostWorkspace(ws)
+  const appNow = lr.labRunner.getTarget(lr.runId)?.containerName
+  const patched = appNow !== undefined && appNow !== ws.appBefore
+  let rollbackError: string | null
+  if (patched) rollbackError = await revertLabContainer(trial)
+  else if (appNow === ws.appBefore) rollbackError = restoreHostWorkspace(ws)
+  else rollbackError = 'the lab was stopped during the trial' // and its sources went with it
   if (rollbackError) {
-    if (ws.rebuildSucceeded) rollbackError += await quarantineDesyncedLab(lr, rollbackError)
+    if (patched) rollbackError += await quarantineDesyncedLab(lr, rollbackError)
     st.dynamicRetestVerdict = 'skipped'
     st.finalStatus = 'withheld'
     st.reasonCode = 'rollback_desync'

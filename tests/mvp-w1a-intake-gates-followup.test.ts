@@ -22,6 +22,7 @@ import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.
 import { Store } from '../src/server/store.ts'
 import { testPersonaAuth } from '../src/server/worker-session-reader.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -120,7 +121,7 @@ function counted(t: TestContext, store: Store) {
   const execution = new Execution(store, { deterministicOnly: true })
   execution.verifier.runRetestJob = async job => {
     started.push('retest')
-    store.updateWorker(job.assignment.id, { status: 'complete' })
+    placeWorker(store, job.assignment.id, { status: 'complete' })
   }
   execution.driveVerification = () => void started.push('verification')
   t.after(() => execution.stop())

@@ -359,7 +359,8 @@ const drainLine = (h: NodeHealth) =>
  * Host circuit breaker (DEVEX-FRICTION-FIX a): a sliding window over the same ledger. A gate event is a `gate_pass`
  * row (passing), a `gate_infra` row (failing) or a `gate_run` row with host-specific files (failing). A `gate_run`
  * without them is no event: the same remote run already wrote its `gate_pass` (or no verdict), so counting it again
- * would weigh merge-batch passes double. Passing probes are no event.
+ * would weigh merge-batch passes double. One merge gate runs in many parts and writes a `gate_run` row per part, all with
+ * the gate's `at`: a host's failing parts of one gate are one event, never a streak. Passing probes are no event.
  * A host trips when its window holds >= BREAKER_TRIP_FAILURES failing events AND either its trailing failure streak
  * is that long or they are >= BREAKER_TRIP_RATE of its events. The cooldown is the window itself: a quarantined host
  * returns at the latest BREAKER_WINDOW_MS after its last failing event.
@@ -387,6 +388,7 @@ export interface BreakerHealth {
 /** Per-host breaker state over rows within BREAKER_WINDOW_MS of `now` (rows with an unparseable `at` skipped). Pure. */
 export function computeBreaker(rows: readonly HealthRow[], now: number): BreakerHealth[] {
   const events = new Map<string, { at: number; failed: boolean }[]>()
+  const failedGates = new Set<string>()
   for (const r of rows) {
     const at = Date.parse(r.at)
     if (!inBreakerWindow(at, now)) continue
@@ -402,7 +404,8 @@ export function computeBreaker(rows: readonly HealthRow[], now: number): Breaker
         failed = false
         break
       case 'gate_run':
-        if (!r.hostSpecific.length) continue
+        if (!r.hostSpecific.length || failedGates.has(`${r.node} ${r.at}`)) continue
+        failedGates.add(`${r.node} ${r.at}`)
         failed = true
         break
       default:

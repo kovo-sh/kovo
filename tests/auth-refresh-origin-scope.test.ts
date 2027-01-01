@@ -25,8 +25,9 @@ import {
   isRunMutationExchange,
   type RunWriteExchangeRow,
 } from '../src/server/boundary/auth/run-modified-paths.ts'
-import { assignments, brokerExchanges } from '../src/server/storage/schema.ts'
+import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 
 const ORIGIN_A = 'https://app.alpha.example'
 const ORIGIN_B = 'https://api.beta.example'
@@ -158,12 +159,12 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
       'staging_isolated',
     )
     const assignmentId = randomUUID()
-    store.db.insert(assignments).values({
+    insertWorker(store, {
       id: assignmentId, runId: run.id, phase: 'investigation', status: 'running',
       scopeRevision: run.scopeRevision, goalRevision: run.goalRevision, sessionId: 'sess-c7b',
       attempt: 1, maxTurns: 5, turnsUsed: 1, requestsUsed: 1, parentFactIds: [],
       sourceOrigins: [ORIGIN_A, ORIGIN_B], title: 'Multi-origin writes', objective: 'Test', createdAt: Date.now(),
-    }).run()
+    })
     const insertExchange = (origin: string, finalOrigin: string, method: string, pathAndQuery: string, status: number) => {
       store.db.insert(brokerExchanges).values({
         id: randomUUID(), runId: run.id, assignmentId, scopeRevision: run.scopeRevision,
