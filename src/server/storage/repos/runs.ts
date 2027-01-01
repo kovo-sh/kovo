@@ -30,6 +30,7 @@ import {
   type FindingProvenanceFields, type ReportProvenanceSurface,
 } from '../../../report-summary.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
+import { NO_ATTEMPTS } from '../../../shared/unfinished-checks.ts'
 import * as tables from '../schema.ts'
 import { claimAssignment as claimAssignmentHandle, type ClaimAssignmentInput, type ClaimHandle } from './runs-claim.ts'
 import { normalizeScopeOrigin, provenanceOriginsFor } from '../../core/scope/policy.ts'
@@ -351,6 +352,7 @@ export class RunsRepository extends RunsScopeRepository {
         spentTokens: 0,
         spentRequests: 0,
         turnsUsed: 0,
+        proofAttempts: NO_ATTEMPTS,
         maxRpsPerOrigin: input.maxRpsPerOrigin ?? defaultMaxRpsPerOrigin,
         workerConcurrency: input.workerConcurrency ?? defaultWorkerConcurrency,
         workerMaxTurns: input.workerMaxTurns ?? defaultWorkerMaxTurns,

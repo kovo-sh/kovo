@@ -175,6 +175,7 @@ kovo uninstall && npx @kovo-sh/cli@<X.Y.Z> setup        # when Kovo is in ~/.kov
 If the newer Kovo changed the form of the database, an older server refuses to open it. Run `kovo upgrade --back` first:
 Kovo saved a copy before it changed the database, and this puts the copy back and names the line that installs the
 version before. What you did in Kovo since the update is not in the copy.
+When that version will not find the key of your AI model, Kovo says so first, and afterwards where to give it again.
 
 In text mode, `kovo doctor` and `kovo status` print a one-line hint when a newer release exists. The
 check is one anonymous GitHub API request with a 1.5 s limit. It never changes the exit code and

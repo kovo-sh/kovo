@@ -39,7 +39,7 @@ export function placeRun(
       store.send(id, On.Fail())
       break
     case 'complete':
-      store.send(id, On.Finish())
+      store.send(id, On.Finish({ unfinished: { kind: 'none' } }))
       break
   }
   return store.run(id)

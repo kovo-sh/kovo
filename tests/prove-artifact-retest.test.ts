@@ -221,6 +221,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         storage: {
           event() {},
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {

@@ -145,6 +145,7 @@ test('a causal capsule, whose arms live outside its facts, is stored under its p
       return { ...insert, id: 'kis-1', attemptIndex: 0, createdAt: '' }
     },
     event: () => {},
+    recordProofAttempt: () => {},
     run: (id: string) => ({ id, approvedPersonaIds: [] }),
   })
   const swarmRuntime = {

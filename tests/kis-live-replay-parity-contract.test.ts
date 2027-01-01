@@ -82,6 +82,7 @@ function seamOver(
       return dropBodies ? null : store.readKisExchange(id, sha256)
     },
     event: (_runId: string | null, kind: string) => void events.push(kind),
+    recordProofAttempt: () => {},
     run: (id: string) => store.run(id),
   }
   const seam = createTestExecutionSeam({

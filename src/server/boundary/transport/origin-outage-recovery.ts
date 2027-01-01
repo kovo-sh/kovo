@@ -23,8 +23,8 @@
  *   - an origin open the broker tripped on a connect refusal carries that refusal as its `cause`: a single-hop
  *     request re-admits it like the bare refusal (zero bytes of its only hop left), even though the exchange pipeline
  *     stamps every open it propagates from a dispatched hop `sent`.
- *   - bounded, ONE shared window: while the run's origin-liveness monitor holds the origin SUSPECT (its
- *     `OriginRecoveryGate`), every waiting send waits on that one recovery window (re-sent the moment it recovers,
+ *   - bounded, ONE shared window: while the run's origin-liveness monitor holds the live target SUSPECT (its
+ *     `OriginRecoveryGate`), every send waiting for it waits on that one recovery window (re-sent the moment it recovers,
  *     failing fast once it is lost) instead of racing its own deadline; otherwise the waits share the registered
  *     origin restart grace (`resolveOriginRestartGraceMs`), polled at the breaker's first backoff. The caller's abort
  *     signal (the round deadline / the run stop) ends a wait at once. Past the window the last refusal propagates
@@ -32,6 +32,7 @@
  *
  * A pre-wire or connect refusal wrote nothing and consumed no custody stamp, so re-admitting the same request is exact.
  */
+import { quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { BrokerCircuitOpen, BrokerThrottled } from './broker-types.ts'
 import { HostQuarantinedError } from './origin-budget-breaker.ts'
 import { originRecoveryGates, type OriginRecoveryPhase } from './run-keyed-feed.ts'
@@ -50,28 +51,33 @@ export interface OriginRecoveryPolicy {
   readonly now: () => number
   /** Injectable poll wait (rejects on `signal` abort); default: the live runtime's. */
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>
-  /** The send origin's phase on its run's shared recovery gate; absent: no run-scoped liveness monitor to follow. */
+  /** The live target's phase on its run's shared recovery gate; absent: a lab copy's send, or no monitor to follow. */
   readonly phase?: () => OriginRecoveryPhase
 }
 
 const LIVE: OriginRecoveryPhase = { kind: 'live' }
 
+/** Where a send goes: `origin` itself, or (`forkDial`) the lab copy that serves it. */
+type RecoveringHop = Parameters<typeof quiesceLaneOf>[0]
+
 /**
- * Run `runId`'s registered policy per send origin (resolved once, now): the origin restart grace, polled at the
- * breaker's first backoff, coordinated through the run's shared origin recovery gate (whose monitor window is the one
- * scaled by the target's measured cold boot).
+ * Run `runId`'s registered policy per send (resolved once, now): the origin restart grace, polled at the breaker's first
+ * backoff. A send to the live target follows the run's shared origin recovery gate (whose monitor window is the one scaled
+ * by the target's measured cold boot); a lab copy's send never does, since the gate knows nothing of the copy.
  */
 export function resolveOriginRecoveryPolicies(
   runId: string,
   runtime: HostRuntime,
-): (origin: string) => OriginRecoveryPolicy {
+): (hop: RecoveringHop) => OriginRecoveryPolicy {
   const graceMs = resolveOriginRestartGraceMs()
-  return origin => ({
+  return hop => ({
     graceMs,
     pollMs: TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffBaseMs,
     now: runtime.monotonicNow,
     sleep: runtime.sleep,
-    phase: () => originRecoveryGates.get(runId)?.phase(origin) ?? LIVE,
+    ...(quiesceLaneOf(hop) === hop.origin
+      ? { phase: () => originRecoveryGates.get(runId)?.phase(hop.origin) ?? LIVE }
+      : {}),
   })
 }
 

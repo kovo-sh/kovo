@@ -31,6 +31,7 @@ const FILES: RouteScope = { template: '/api/files', method: 'GET' }
 class EndpointBroker extends RequestBroker {
   status(route: RouteScope, status: number, headers?: Record<string, string>): void {
     this.recordStatus(ORIGIN, status, audit, {
+      lane: ORIGIN,
       routeTemplate: route,
       configuredRps: 10,
       ...(headers ? { headers } : {}),

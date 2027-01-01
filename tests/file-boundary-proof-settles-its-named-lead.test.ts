@@ -112,7 +112,11 @@ async function proveBesideLead(t: TestContext, twin: 'vulnerable' | 'clean', par
         v9ForkUniverse: unavailable('no_lab_fork'),
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture_web_root' },
         onEvent: () => {},
-        storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
+        storage: {
+          event: () => {},
+          recordProofAttempt: () => {},
+          run: id => ({ id, approvedPersonaIds: [] }),
+        },
         swarmRuntime: {
           persistSwarmLead: () => {},
           factLog,

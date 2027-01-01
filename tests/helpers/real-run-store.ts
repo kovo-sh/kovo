@@ -11,6 +11,7 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { asc } from 'drizzle-orm'
 import { events, projects, runs, secondOrderCanaries } from '../../src/server/storage/schema.ts'
+import { NO_ATTEMPTS } from '../../src/shared/unfinished-checks.ts'
 import type { Store } from '../../src/server/store.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 import { placeRun } from './place-run.ts'
@@ -86,6 +87,7 @@ export function realRunStore(
         ...{ originalGoal: 'seeded', goal: 'seeded', goalRevision: 0, scopeRevision: 0 },
         ...{ coordinatorId: randomUUID(), phase: 'consent', status: 'waiting' },
         ...{ approvedPersonaIds: [], candidates: [], approved: [], createdAt: Date.now() },
+        proofAttempts: NO_ATTEMPTS,
         ...run,
         ...{ projectId, workspaceId },
       })

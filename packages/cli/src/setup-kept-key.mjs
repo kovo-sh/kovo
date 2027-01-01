@@ -10,14 +10,14 @@ import { findModelKey, keyEnding, keyMark } from './found-model-key.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { noteKeyLine, noteKeyRefused } from './key-line.mjs'
 import { creditWarning } from './model-credit.mjs'
-import { savedModels, switchToSaved, useOnly } from './model-in-use.mjs'
+import { hasLostKey, lostKeys, lostKeysOfAll, savedModels, switchToSaved, useOnly } from './model-in-use.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import {
   aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace,
   untestedNote, wantedPlace,
 } from './model-providers.mjs'
-import { typedKeyRequest } from './openrouter-auth.mjs'
-import { dropPendingKey, pendingKeyPlace, pendingKeyRecord, readSignInState } from './openrouter-signin.mjs'
+import { keyPromptCommand, typedKeyRequest } from './openrouter-auth.mjs'
+import { dropPendingKey, pendingKeyPlace, pendingKeyRecord, readSignInState, signInNow } from './openrouter-signin.mjs'
 import { askedLater, settleReport, SIGN_IN } from './reports.mjs'
 import { confirm } from './setup-host.mjs'
 import { emitRunning, runningJobData, runningText } from './setup-job-report.mjs'
@@ -55,15 +55,17 @@ export async function keepGivenKey(ctx, home, state, flags, deps) {
 }
 
 /**
- * The key step's outcome when the server still has the key an earlier install saved; null when it is gone (the data was deleted, or
- * the user removed the key).
+ * The key step's outcome when the server still has the key an earlier install saved; null when it is gone (the data was deleted, the
+ * user removed the key, or a power cut took it) or its provider refuses it.
  * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
- * @param {Pick<import('./model-in-use.mjs').ModelPorts, 'listSavedModels'>} deps @param {(text: string) => void} say
+ * @param {import('./model-in-use.mjs').ModelPorts} deps @param {(text: string) => void} say
  */
 export async function keptKeyOutcome(ctx, home, state, deps, say) {
   if (state.keptKey === undefined) return null
   // One at an address the user named in the dashboard is not setup's to judge.
-  const usable = (await savedModels(ctx, home, deps)).filter(model => model.enabled && placeOfModel(model) !== null)
+  const lost = await lostKeysOfAll(ctx, home, deps)
+  const usable = (await savedModels(ctx, home, deps))
+    .filter(model => model.enabled && placeOfModel(model) !== null && !hasLostKey(lost, model))
   const same = usable.some(({ id }) => id === state.keptKey?.profileId)
   const wanted = recordedPlace(state.keptKey).provider
   const other = usable.find(model => placeOfModel(model)?.provider === wanted) ?? usable[0]
@@ -77,6 +79,56 @@ export async function keptKeyOutcome(ctx, home, state, deps, say) {
   say(usesKey(recordedPlace(details), 'that an earlier install saved', details.credit))
   return completed({ ...details, source: 'kept' })
 }
+
+/**
+ * @typedef {{ said: string, isGone: boolean, fixes: ReturnType<typeof remediation>[] }} LostKey `isGone`: the server has lost the key that
+ *   setup saved; `fixes`: the browser sign-in, then the line to type; empty: only the dashboard can change that key
+ * @typedef {{ kind: 'fine' } | ({ kind: 'open' } & LostKey) | ({ kind: 'named', works: boolean } & LostKey)} KeyStanding what the server
+ *   says now of the keys in use, whatever setup has on record. `fine` also when it does not say; `open`: no model works, so the key step
+ *   that had passed is open again; `named`: the user hears of it and setup goes on, because another model `works`, or they add the key
+ *   themselves
+ */
+
+/**
+ * @param {any} ctx @param {any} conn @param {import('./setup-state.mjs').SetupState} state
+ * @param {import('./model-in-use.mjs').KeyPorts} deps @returns {Promise<KeyStanding>}
+ */
+export async function keyStanding(ctx, conn, state, deps) {
+  const keys = await lostKeys(ctx, conn, deps)
+  if (keys.kind === 'none') return { kind: 'fine' }
+  const { model_key: step } = state.steps
+  const said = keys.lost.map(fault => (/[.!?]$/.test(fault.said) ? fault.said : `${fault.said}.`)).join(' ')
+  const isOpen = keys.kind === 'all' && step.status === 'done' && state.modelKeyChoice !== 'skip'
+  const place = wantedPlace(state)
+  const signIn = isOpenRouter(place) ? 'Sign in to OpenRouter for a new key' : `Give Kovo a new ${keyName(place)}`
+  const fixes = [
+    remediation(signIn, isOpen ? STEP_COMMAND_RESUME : FINISH_MODEL_KEY),
+    remediation('Or the user (not the agent) types a new key in their own terminal', keyPromptCommand(ctx, place)),
+  ]
+  const own = step.status === 'done' ? keys.models.find(({ id }) => id === step.details.profileId) : undefined
+  const isGone = own?.isGone === true
+  if (isOpen) return { kind: 'open', said, isGone, fixes }
+  return { kind: 'named', works: keys.kind === 'some', said, isGone, fixes: own === undefined ? [] : fixes }
+}
+
+/** The warning of {@link lostKeyWarnings}. */
+export const KEY_LOST = 'model_key_lost'
+/** Where the user changes a key that is not setup's. */
+export const KEY_IN_DASHBOARD = 'You can give Kovo another key in the dashboard, under Settings, Providers.'
+
+/** What an answer that is about something else says of the lost keys. @param {KeyStanding} keys */
+export function lostKeyWarnings(keys) {
+  if (keys.kind === 'fine') return []
+  const works = keys.kind === 'named' && keys.works
+  const next = keys.fixes.length === 0 ? KEY_IN_DASHBOARD : `For a new key: \`${keys.fixes[0].command}\`.`
+  return [{ code: KEY_LOST, message: `${keys.said}${works ? ' Kovo goes on with its other AI model.' : ''} ${next}` }]
+}
+
+/**
+ * Where the key stands while its step is open again: the record of the step says `saved`.
+ * @param {{ now: () => number }} ctx @param {string} home
+ */
+export const openKeyState = (ctx, home) => ({ kind: signInNow(home, ctx.now())?.kind === 'waiting' ? 'waiting' : 'missing' })
 
 const USE_IT = 'kovo setup --json --found-key yes'
 const ANOTHER = 'kovo setup --json --found-key no'
@@ -117,11 +169,12 @@ const passedAfterYes = ({ passedKeys = [], askedKey }) => (askedKey === undefine
 /**
  * The first key that is there and that Kovo has not saved already.
  * @param {object} ctx @param {import('./setup-state.mjs').SetupState} state @param {typeof import('./setup-deps.mjs').setupDeps} deps
- * @param {Pick<Parameters<typeof findModelKey>[1], 'passed' | 'kept' | 'asks'>} look
+ * @param {Pick<Parameters<typeof findModelKey>[1], 'passed' | 'kept' | 'asks'> & { isGone?: boolean }} look `isGone`: the server has lost
+ *   the saved one, so that in the environment counts again
  */
-const keyThere = (ctx, state, deps, { passed, ...look }) => findModelKey(ctx, {
+const keyThere = (ctx, state, deps, { passed, isGone = false, ...look }) => findModelKey(ctx, {
   ...look,
-  passed: [...passed, ...savedKeys(state)],
+  passed: [...passed, ...(isGone && ENVIRONMENT.includes(String(state.steps.model_key.details?.source)) ? [] : savedKeys(state))],
   place: wantedPlace(state),
   // With a saved key the user has a provider.
   chosen: state.modelProvider !== undefined || state.steps.model_key.status === 'done',
@@ -155,7 +208,8 @@ const savedBySignIn = async (ctx, home, state, deps, sink) =>
 /**
  * After the key step has passed: does this call want another key than the one that counts now? A skipped one, one of another provider,
  * one without credit (a new sign-in can pick a higher per-key limit), one that was there already, or any when there is a new one to
- * take. That of another provider and one that was there also go on once their sign-in is finished.
+ * take. That of another provider and one that was there also go on once their sign-in is finished. One that the server has lost, or that
+ * was refused, by itself when nothing else works (`keyStanding`).
  * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
  * @param {Record<string, unknown>} flags @param {typeof import('./setup-deps.mjs').setupDeps} deps
  */
@@ -164,6 +218,11 @@ export async function wantsOtherKey(ctx, home, state, flags, deps) {
   if (step.status === 'skipped') return Boolean(flags['model-key'] || flags['found-key'] || flags['model-provider'])
   if (step.status !== 'done') return false
   const declined = flags['found-key'] === 'no'
+  const keys = await keyStanding(ctx, localConnection(ctx, home), state, deps)
+  if (keys.kind === 'open') return true
+  // The sign-in has saved another one, which is used beside it until the step has run.
+  if (keys.kind === 'named' && keys.fixes.length > 0 && (declined || flags['model-key'] || (await hasSavedKey(ctx, home, deps, 'save'))))
+    return true
   if (changesPlace(state)) {
     const asks = ['model-provider', 'model-region', 'model-key', 'found-key'].some(flag => flags[flag] !== undefined)
     return asks || (await savedBySignIn(ctx, home, state, deps, 'save'))
@@ -226,9 +285,17 @@ const sameKey = (a, b) => a.provider === b.provider && a.from === b.from && a.ma
  *   final message says besides, and nothing before it
  */
 export async function modelKeyStep(ctx, home, state, flags, deps, how) {
-  const taken = await takeModelKey(ctx, home, state, flags, deps, how)
+  // Only a server with data of before can have lost a key, and one that waits to be saved is newer.
+  const asks = how.sink === 'save' && state.steps.model_key.status === 'done' && !keyReceived(home)
+  const keys = asks ? await keyStanding(ctx, localConnection(ctx, home), state, deps) : { kind: /** @type {const} */ ('fine') }
+  if (keys.kind === 'open') how.say(keys.said)
+  const taken = await takeModelKey(ctx, home, state, flags, deps, { ...how, isGone: keys.kind !== 'fine' && keys.isGone })
   if (!('outcome' in taken)) return taken
-  if (taken.kind !== 'outcome' || taken.outcome.kind !== 'done') return { ...taken, note: null }
+  if (taken.kind !== 'outcome' || taken.outcome.kind !== 'done') {
+    const { outcome } = taken
+    const stands = keys.kind === 'open' ? { data: { ...outcome.data, modelKey: openKeyState(ctx, home) } } : {}
+    return { ...taken, outcome: { ...outcome, ...stands }, note: null }
+  }
   const { details } = taken.outcome
   if (details.source === 'kept') return { ...taken, note: null }
   // A new key in the environment shows that the user has changed it. Else an older one can still be there, and is not taken again.
@@ -240,7 +307,7 @@ export async function modelKeyStep(ctx, home, state, flags, deps, how) {
 }
 
 /** The key of {@link modelKeyStep}; `mark`: of the key it has saved, when Kovo has seen that one. */
-async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inChat, ask, show, say }) {
+async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inChat, ask, show, say, isGone }) {
   const place = wantedPlace(state)
   const ends = (result, at = place) => ({
     kind: /** @type {const} */ ('outcome'),
@@ -269,7 +336,7 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   const look = async () => {
     if (signedIn) return { kind: 'none' }
     const { passedKeys: passed = [] } = loadSetupState(home, ctx.now())
-    return keyThere(ctx, state, deps, { passed, kept, asks: !inChat })
+    return keyThere(ctx, state, deps, { passed, kept, asks: !inChat, isGone })
   }
   // The key a `--found-key yes` is about: the one of the last question, else the first that needs a yes. Never a second one.
   let agreed = loadSetupState(home, ctx.now()).askedKey
@@ -365,7 +432,7 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   if ('way' in signed && signed.way === 'code') return { ...ends(signed), kind: 'question' }
   if (signed.kind !== 'staged') return ends(signed)
   // The link was from before the server ran, and the user has just used it.
-  if (sink === 'save') return takeModelKey(ctx, home, state, flags, deps, { sink, command, inChat, ask, show, say })
+  if (sink === 'save') return takeModelKey(ctx, home, state, flags, deps, { sink, command, inChat, ask, show, say, isGone })
   return { kind: 'staged' }
 }
 

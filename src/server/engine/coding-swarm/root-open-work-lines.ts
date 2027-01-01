@@ -8,7 +8,9 @@
  */
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { carrierNamesOf } from '../../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { CarrierAnswer } from './anonymous-carrier-split.ts'
 import type { TracedSink } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
 import type { UnsentOperationRow } from './method-sibling-frontier.ts'
@@ -139,7 +141,28 @@ const untestedOf = (row: OpenWorkRow): string => {
   return `untested=${listOf([...(isAskedBare(row) ? [] : [ANONYMOUS_PERSONA]), ...signedIn])}`
 }
 
-/** `coverage=single_persona_2xx served=ada untested=anonymous,bob proves=0`: the row's raw coverage, zeros included. */
+/** `bare:401`, `x-service-token:200`: what a signed-out request presented, and the status it drew. */
+const carrierAnswerText = ({ carriers, status }: CarrierAnswer): string =>
+  `${
+    carrierNamesOf(carriers)
+      .map(name => inertText(name, ''))
+      .join('+') || 'bare'
+  }:${status}`
+
+/** `anon_split=(bare:401,x-service-token:200)`: each refusal a further carrier turned into a serve (`[]`: none). */
+const anonymousSplitCells = ({ anonymousSplits }: OpenWorkRow): string[] =>
+  anonymousSplits.length === 0
+    ? []
+    : [
+        `anon_split=${anonymousSplits
+          .map(s => `(${carrierAnswerText(s.refused)},${carrierAnswerText(s.served)})`)
+          .join(',')}`,
+      ]
+
+/**
+ * `coverage=single_persona_2xx served=ada untested=anonymous,bob proves=0`: the row's raw coverage, zeros included, and its
+ * signed-out splits when it has any.
+ */
 function coverageFactsOf(row: OpenWorkRow): string {
   const served = Object.entries(row.answeringPersonas).flatMap(([persona, statuses]) =>
     statuses.some(s => is2xx(s) && !isGraphqlRefusal(row, persona, s)) ? [persona] : [],
@@ -149,6 +172,7 @@ function coverageFactsOf(row: OpenWorkRow): string {
     `served=${listOf(served)}`,
     untestedOf(row),
     `proves=${row.proveAttempts}`,
+    ...anonymousSplitCells(row),
   ].join(' ')
 }
 

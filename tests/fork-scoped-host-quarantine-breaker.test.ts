@@ -26,6 +26,8 @@ import {
   createV9BrokerTransport,
   createV9BrokerWebSocketTransport,
 } from '../src/server/engine/live-egress.ts'
+import { bindOriginLiveness } from '../src/server/engine/coding-swarm/origin-liveness.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
@@ -199,8 +201,8 @@ describe('request broker (wire permits): broker.origin_quarantined is per fork',
     const h = await harness(t)
     await hangStreak(() => h.get('/hang', h.forkA))
     assert.deepEqual(
-      h.quarantines().map(e => [e.origin, e.forkLane]),
-      [[h.origin, h.a.origin]],
+      h.quarantines().map(e => [e.origin, e.from]),
+      [[h.origin, { forkLane: h.a.origin }]],
     )
     await h.refused(h.get('/ok', h.forkA))
     assert.equal(h.a.hits.length, STREAK)
@@ -218,13 +220,76 @@ describe('request broker (wire permits): broker.origin_quarantined is per fork',
     const h = await harness(t)
     await hangStreak(() => h.get('/hang', null))
     assert.deepEqual(
-      h.quarantines().map(e => [e.origin, e.forkLane]),
-      [[h.origin, undefined]],
+      h.quarantines().map(e => [e.origin, e.from]),
+      [[h.origin, 'live_target']],
     )
     await h.refused(h.get('/ok', null))
     assert.equal(h.live.hits.length, STREAK)
     assert.equal(await h.get('/ok', h.forkA), 200)
     assert.equal(resolveRunOriginBudgetBreaker(h.runId)?.isQuarantined(h.origin), true)
+  })
+})
+
+describe('origin circuit: an outage is of the live target or of one copy', () => {
+  /** Re-opens the circuit (five refused connects, then the failed half-open probe) and returns what liveness counted. */
+  async function outage(t: TestContext, live: string, forkDial: RuntimeForkDial | null) {
+    const runId = `outage-${randomUUID()}`
+    const counted: string[] = []
+    const { unbind } = bindOriginLiveness({
+      ...{ runId, target: live, board: new SwarmBoard(), hostId: 'host' },
+      ...{ stop: () => {}, fail: () => {}, counter: name => void counted.push(name) },
+    })
+    t.after(unbind)
+    const events: BrokerLoadEvent[] = []
+    const broker = new SealedRunBroker({
+      ...{ circuitBackoffBaseMs: 20, originBudgetBreaker: {} },
+      onLoadEvent: e => void events.push(e),
+    })
+    t.after(() => broker.closeTransport())
+    const grant: Grant = {
+      ...{ origin: live, tier: 2, maxRpsPerOrigin: 200, allowLocalLab: true },
+      ...{ canRead: o => o === live, audit: () => undefined },
+    }
+    const send = () =>
+      broker.executeHttp(
+        {
+          ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
+          ...{ origin: live, method: 'GET', pathAndQuery: '/', runId },
+          ...(forkDial ? { forkDial } : {}),
+        },
+        grant,
+        AbortSignal.timeout(4_000),
+      )
+    for (let i = 0; i < 5; i += 1) await assert.rejects(send())
+    await new Promise(r => setTimeout(r, 60))
+    await assert.rejects(send())
+    const opens = events.filter(e => e.kind === 'broker.origin_breaker_open')
+    assert.deepEqual(
+      opens.map(e => [e.origin, e.consecutiveOpens]),
+      [
+        [live, 1],
+        [live, 2],
+      ],
+    )
+    return { counted, from: opens.map(e => e.from) }
+  }
+  const DEAD = 'http://127.0.0.1:1'
+
+  it('a dead copy never makes the live target suspect', async t => {
+    const live = await startCopy(t)
+    const dead: RuntimeForkDial = {
+      ...{ forkId: 'dead', loopbackOrigin: DEAD, canonicalOrigin: live.origin },
+      ...{ s0Epoch: null, templateId: null },
+    }
+    const { counted, from } = await outage(t, live.origin, dead)
+    assert.deepEqual(counted, [])
+    assert.deepEqual(from, [{ forkLane: DEAD }, { forkLane: DEAD }])
+  })
+
+  it('a dead live target is still suspected', async t => {
+    const { counted, from } = await outage(t, DEAD, null)
+    assert.deepEqual(counted, ['origin.restart_suspected'])
+    assert.deepEqual(from, ['live_target', 'live_target'])
   })
 })
 

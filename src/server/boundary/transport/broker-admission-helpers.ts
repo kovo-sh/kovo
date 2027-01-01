@@ -18,6 +18,7 @@ import {
   type OriginBudgetEvent,
   recordOriginWireFailure,
 } from './origin-budget-breaker.ts'
+import { loadSourceOf, type LoadSource } from './broker-fork-admission.ts'
 import { BrokerJarBase } from './broker-jar.ts'
 import { type OriginQuiesceHop, releaseHopLease } from './origin-quiesce-barrier.ts'
 import { BrokerOriginQuiesce } from './broker-origin-quiesce.ts'
@@ -123,6 +124,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     /** Load event emitted once per entered origin (`waitMs` = barrier wait; reason names the lease owner). */
     readonly event: {
       readonly kind: 'broker.quiesce.race_exclusive_grants' | 'broker.quiesce.ws_gated'
+      readonly from: LoadSource
       readonly reason: string
       readonly storage: SecondOrderStore | undefined
     }
@@ -155,13 +157,14 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         }
         const { lockWaitMs } = barrier.snapshotLease(leaseToken)
         entered.push({ origin, leaseToken, ownLease, hop, lockWaitMs })
-        const { kind, reason, storage } = input.event
+        const { kind, from, reason, storage } = input.event
         const runId = input.runKey === 'default' ? null : input.runKey
         const owner = ownLease ? 'broker lease' : 'caller lease'
         const event = {
           kind,
           runId,
           origin,
+          from,
           waitMs: Math.round(lockWaitMs),
         }
         this.emitLoadEvent({ ...event, reason: `${reason} (${owner})` }, storage)
@@ -438,6 +441,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     meta: {
       runId?: string | null
       storage?: SecondOrderStore | undefined
+      lane: string
     },
     why: (cooldownSec: number) => string,
   ): never {
@@ -454,6 +458,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         kind: 'broker.route_breaker_open',
         runId: meta.runId ?? null,
         origin,
+        from: loadSourceOf(requireCanonicalOrigin(origin), meta.lane),
         status,
         statusClass: classifyTargetLoadStatus(status),
         routeTemplate,
@@ -494,6 +499,8 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       storage?: SecondOrderStore | undefined
       status?: number
       retryAfterSec?: number
+      /** The admission lane `state` belongs to. */
+      lane: string
       /** The tripping transport failure (absent for a status trip). */
       err?: unknown
     },
@@ -516,6 +523,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         kind: 'broker.origin_breaker_open',
         runId: meta.runId ?? null,
         origin,
+        from: loadSourceOf(requireCanonicalOrigin(origin), meta.lane),
         ...(meta.status !== undefined
           ? { status: meta.status, statusClass: classifyTargetLoadStatus(meta.status) }
           : { statusClass: 'origin_down' as const }),
@@ -581,16 +589,16 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       storage?: SecondOrderStore | undefined
       err?: unknown
       /** The admission lane that failed (`ForkAdmissionLanes`): a fork hop's own, else the origin itself. */
-      lane?: string
-    } = {},
+      lane: string
+    },
   ) {
     recordOriginWireFailure(
       meta.runId,
-      breakerScopeOf(requireCanonicalOrigin(origin), meta.lane ?? origin),
+      breakerScopeOf(requireCanonicalOrigin(origin), meta.lane),
       meta.err,
       this.originBudgetEmitter(origin, meta.runId ?? null, meta.storage),
     )
-    const state = this.health(meta.lane ?? origin)
+    const state = this.health(meta.lane)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs
     const threshold =

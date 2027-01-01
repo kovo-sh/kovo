@@ -33,7 +33,7 @@ import {
   type ProviderPlan,
   type ProviderResolution,
 } from './model-providers.ts'
-import { assertSafeCredentialId } from './model-settings-credentials.ts'
+import { assertSafeCredentialId } from '../../core/fs/credential-file.ts'
 import { normalizeModelProfilePricingInput } from './model-settings-pricing.ts'
 import { parseProviderRouting, serializeProviderRouting } from './provider-routing.ts'
 import type { Store } from '../../store.ts'

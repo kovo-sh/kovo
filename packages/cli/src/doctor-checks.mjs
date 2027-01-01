@@ -6,14 +6,17 @@ import { check, engineHost, FAIL, firstLine, isProbeFailure, LIMITS_TITLE, PASS,
 import { inspectGate } from './lab-copy-gate.mjs'
 import { labsStandingStill } from './lab-standstill.mjs'
 import { labFaults } from './lab-now.mjs'
-import { resolveHome } from './rpc.mjs'
+import { listSavedKeys, listSavedModels } from './model-in-use.mjs'
+import { resolveConnection, resolveHome } from './rpc.mjs'
 import { checkBuildx, updateDockerTool } from './runtime/docker-tools.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
 import { engineInUse, reusedDockerNote } from './runtime/reused-docker.mjs'
 import { KEEPER_BY_HAND, keepWslUp } from './runtime/wsl-guest.mjs'
 import { checkServer, describePin, describeRunning, nearestImageWarning, runningFromLabels, serverFixCommand } from './server-pin.mjs'
 import { setupLogFile } from './setup-log.mjs'
-import { selectedLinuxEngine } from './setup-state.mjs'
+import { KEY_IN_DASHBOARD, keyStanding } from './setup-kept-key.mjs'
+import { personFix } from './setup-person.mjs'
+import { loadSetupState, selectedLinuxEngine } from './setup-state.mjs'
 import { BUNDLED_COMPOSE, BUNDLED_SECCOMP, MIN_DOCKER_API_VERSION } from './stack.mjs'
 import { compareVersions, MIN_NODE_VERSION, nodeRuntimeLabel } from './version.mjs'
 
@@ -38,6 +41,33 @@ export function parseJson(text) {
   } catch {
     return undefined
   }
+}
+
+/**
+ * The keys in use that the server has lost or that their provider refuses; no row when there is none, or the server does not say.
+ * @param {object} ctx @param {string} home @param {{ json?: boolean, url?: string }} flags @param {{ ok: boolean }} health
+ */
+export async function lostKeyCheck(ctx, home, flags, health) {
+  if (!health.ok) return []
+  let conn
+  let keys
+  try {
+    conn = resolveConnection(ctx, { url: flags.url, home })
+    keys = await keyStanding(ctx, conn, loadSetupState(home, ctx.now()), { listSavedModels, listSavedKeys })
+  } catch (error) {
+    // The row of the scan worker says why that server cannot be asked.
+    if (!isProbeFailure(error)) throw error
+    return []
+  }
+  if (keys.kind === 'fine') return []
+  const works = keys.kind === 'named' && keys.works
+  // `kovo setup` is about the Kovo in its own folder only.
+  const isOfSetup = conn.setupHome !== null && conn.setupHome === resolveHome(ctx)
+  const fixes = isOfSetup ? keys.fixes : []
+  const ways = flags.json ? fixes : fixes.map(personFix).toReversed()
+  const hint = ways.length === 0 ? KEY_IN_DASHBOARD : `${ways.map(({ text, command }) => `${text}: \`${command}\``).join('. ')}.`
+  const row = check('model-key', 'Key of the AI model', !works, works ? WARN : FAIL, keys.said, hint)
+  return [{ ...row, ...(ways.length === 0 ? {} : { remediation: [ways[0]] }) }]
 }
 
 /** @param {object} ctx */

@@ -1,8 +1,8 @@
 /**
  * How far the run got on each request parameter the app declares on an operation ({@link ParamCoverageState}): a spec's
- * `paramSlots`, a GraphQL schema's arguments and the fields of an answered page's forms, against the names the run sent and
- * the ones its settling verdicts tested. Raw facts: nothing here ranks or gates work (Harness Law 3). The run's surface
- * ledger holds every side, so this keeps no copy of any.
+ * `paramSlots`, a GraphQL schema's arguments, the fields of an answered page's forms and the inputs a worker read in
+ * source, against the names the run sent and the ones its settling verdicts tested. Raw facts: nothing here ranks or
+ * gates work (Harness Law 3). The run's surface ledger holds every side, so this keeps no copy of any.
  *
  * Only declared names ever leave this module. A sent name may be data (a JSON map keyed by e-mail), so it is only ever
  * taken away. Query, body and GraphQL names stay apart: sending a body `sortBy` says nothing of `?sortBy=`.
@@ -66,8 +66,8 @@ export interface TestedParam extends DeclaredParam {
 /**
  * What the run knows of one row's parameters. `undeclared`: no spec, schema or form the host could read names one or says
  * there is none, so the handler may read any. `declared`: how far the run got on the ones declared; every list empty means
- * a spec or schema declares none beside path ids and credentials. Where only a form declares them, the
- * handler may still read others ({@link ParamContract}).
+ * a spec or schema declares none beside path ids and credentials. Where only a form or a
+ * worker's source reading declares them, the handler may still read others ({@link ParamContract}).
  */
 export type ParamKnowledge =
   | { readonly kind: 'undeclared' }
@@ -83,7 +83,7 @@ export type ParamKnowledge =
  * What the declarations on one operation say of the inputs its handler takes:
  * - `authoritative_schema`: a spec or typed schema lists them (or says there are none). `partly_unread`: a spec may declare
  *   one the host could not read, or a schema answer one its query did not ask for, so the list is no bound.
- * - `ui_affordance`: only a page's form names some. It shows what that page submits, never all the handler reads.
+ * - `ui_affordance`: only a page's form, or a worker that read the handler, names some. Neither lists all it reads.
  * - `undeclared`: nothing declares any.
  */
 export type ParamContract =
@@ -102,6 +102,8 @@ function schemaReadOf(source: ParamDeclarationSource): 'whole' | 'partly_unread'
     case 'graphql_partial':
       return 'partly_unread'
     case 'html_form':
+    // One input a worker read in the handler, never the list of them.
+    case 'source_read_input':
       return 'none'
     default:
       return assertNever(source, 'ParamDeclarationSource')
@@ -165,7 +167,10 @@ export class ParamFrontier {
     this.ledger = ledger
   }
 
-  /** Names a GraphQL schema or a page's form declares on an operation (a spec's slots are read off its record). */
+  /**
+   * Names a GraphQL schema, a page's form or a worker's source reading declares on an operation (a spec's slots are read
+   * off its record).
+   */
   declare(
     key: ScopedOperationKey,
     names: readonly ParamName[],
@@ -174,7 +179,7 @@ export class ParamFrontier {
     this.ledger.recordDeclaredParams(key, names, sources)
   }
 
-  /** The {@link ParamContract} `records` (every spelling of one operation) attest; a schema outranks a form beside it. */
+  /** The {@link ParamContract} `records` (every spelling of one operation) attest; a schema outranks any other naming beside it. */
   contractOf(records: readonly SurfaceOperationRecord[]): ParamContract {
     const reads = new Set(
       records.flatMap(o => o.declaredParams.flatMap(p => p.sources.map(schemaReadOf))),
@@ -187,8 +192,8 @@ export class ParamFrontier {
       const isPartial = !isListed || records.some(o => this.ledger.hasUnreadParams(o.identity.key))
       return { kind: 'authoritative_schema', read: isPartial ? 'partly_unread' : 'whole' }
     }
-    const hasForm = records.some(o => o.declaredParams.length > 0)
-    return { kind: hasForm ? 'ui_affordance' : 'undeclared' }
+    const isNamed = records.some(o => o.declaredParams.length > 0)
+    return { kind: isNamed ? 'ui_affordance' : 'undeclared' }
   }
 
   /** What one request sent an operation (`explored`: `SentParam.explored`). */

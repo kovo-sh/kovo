@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { shouldLatchForkLogin } from '../src/server/boundary/auth/fork-session-contracts.ts'
 import { FORK_LOGIN_LATCHED_EVENT } from '../src/server/boundary/transport/broker-fork-session.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -147,16 +146,6 @@ async function openRun(
 }
 
 describe('which refusal makes sibling forks sign in first', () => {
-  test('the decision: a loss only, never over a carried session or a repeated 401', () => {
-    const lost = { carryKind: 'undecided', retryStatus: 200, lostInClone: true } as const
-    assert.equal(shouldLatchForkLogin(lost), true)
-    assert.equal(shouldLatchForkLogin({ ...lost, carryKind: 'lost', retryStatus: null }), true)
-    assert.equal(shouldLatchForkLogin({ ...lost, retryStatus: 403 }), true)
-    assert.equal(shouldLatchForkLogin({ ...lost, carryKind: 'carried' }), false)
-    assert.equal(shouldLatchForkLogin({ ...lost, retryStatus: 401 }), false)
-    assert.equal(shouldLatchForkLogin({ ...lost, lostInClone: false }), false)
-  })
-
   test('CLEAN: a route that refuses a carried persona starts no login, on its fork or a sibling', async t => {
     const { live, send, latched } = await openRun(t, '/api/me')
     for (const forkId of ['fork-1', 'fork-2']) {

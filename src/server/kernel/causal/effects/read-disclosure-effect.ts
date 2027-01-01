@@ -705,7 +705,7 @@ function sameScalar(a: CodecLeaf, b: CodecLeaf): boolean {
 }
 
 /** The secret's honest entropy: `floor(log2(|alphabet|^length))` when the value is a draw of that domain, else `null`. */
-function secretBits(mint: HostSecretMint): number | null {
+export function secretBits(mint: HostSecretMint): number | null {
   const points = [...mint.alphabet]
   const sorted = [...points].sort()
   if (points.length < 2 || sorted.some((c, i) => i > 0 && sorted[i - 1] === c)) return null
@@ -718,28 +718,46 @@ function secretBits(mint: HostSecretMint): number | null {
 export type CanaryCustodyMiss =
   | 'canary_custody_unsealed'
   | 'canary_echoed'
+  | 'canary_request_unread'
   | 'canary_seen_before_plant'
+/** Whether a request carries a needle: `unread` (a cut, binary or undecidable plane) neither shows nor rules it out. */
+type RequestCarryReading = 'present' | 'absent' | 'unread'
+const carryReading = (hit: boolean | null): RequestCarryReading => {
+  if (hit === null) return 'unread'
+  return hit ? 'present' : 'absent'
+}
+const CARRY_MISS = {
+  present: 'canary_echoed',
+  unread: 'canary_request_unread',
+  absent: null,
+} as const satisfies Record<RequestCarryReading, CanaryCustodyMiss | null>
 /**
- * No sealed exchange but the plant (and the `replays` of it, refused elsewhere) sends the canary; none not sealed
- * strictly after the plant shows it.
+ * No sealed exchange but the plant (and the `replays` of it, refused elsewhere) sends the canary or may have; none not
+ * sealed strictly after the plant shows it. Every miss in ledger order (empty: held).
  */
-export function canaryCustody(
+export function canaryCustodyMisses(
   p: FactEvidenceProjection,
   plant: CustodyArm,
   replays: readonly CustodyArm[],
   canary: string,
-): CanaryCustodyMiss | null {
+): readonly CanaryCustodyMiss[] {
+  const misses: CanaryCustodyMiss[] = []
   const exempt = new Set(replays.map(a => a.fact.exchangeId))
   for (const fact of p.facts) {
     const arm = p.arm(fact)
-    if (arm === null) return 'canary_custody_unsealed'
+    if (arm === null) {
+      misses.push('canary_custody_unsealed')
+      continue
+    }
     if (fact.exchangeId === plant.fact.exchangeId) continue
-    if (!exempt.has(fact.exchangeId) && requestCarries(p, arm, canary) !== false)
-      return 'canary_echoed'
+    const sent = exempt.has(fact.exchangeId)
+      ? null
+      : CARRY_MISS[carryReading(requestCarries(p, arm, canary))]
+    if (sent !== null) misses.push(sent)
     if (p.view.order(plant.ref, arm.ref) !== 'before' && responseShows(p, arm, canary))
-      return 'canary_seen_before_plant'
+      misses.push('canary_seen_before_plant')
   }
-  return null
+  return misses
 }
 
 type SecretMintEffect = Extract<ReadDisclosureEffect, { readonly kind: 'secret_mint' }>
@@ -995,7 +1013,7 @@ function viewerBaselineMiss(
     case 'created_by_plant':
       return (
         plantedEntityMiss(p, e, b.entityPath) ??
-        canaryCustody(p, e.plant, [], e.mint.value) ??
+        canaryCustodyMisses(p, e.plant, [], e.mint.value)[0] ??
         (plantNamesViewer(p, e, b.entityPath) ? 'plant_names_viewer' : null)
       )
     default:
@@ -1065,7 +1083,7 @@ function viewerMayOwn(p: FactEvidenceProjection, exposure: CustodyArm, arm: Cust
   return !('kind' in who && who.fact.kind === 'contradicted' && who.dimension === 'principal')
 }
 
-/** Invariant (3): a served baseline shows the secret. A record the plant created has none (`canaryCustody` ruled). */
+/** Invariant (3): a served baseline shows the secret. A record the plant created has none (`canaryCustodyMisses` ruled). */
 function baselineShows(p: FactEvidenceProjection, b: ViewerBaseline, secret: string): boolean {
   switch (b.kind) {
     case 'observed':
