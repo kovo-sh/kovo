@@ -540,6 +540,31 @@ describe('P26: a retained fork teardown never voids a drained explore round', ()
     )
   })
 
+  it('a kovo.fork scope keeps its answer, or its own error, when the teardown fails', async t => {
+    const warn = t.mock.method(console, 'warn', () => {})
+    const inFork = (body: string) => `return await kovo.fork(async () => { ${body} })`
+    const read = `const { status } = await kovo.user('prove_p1').fetch('/api/v1/notes/1')`
+    const served = labOf(t, 'dispose_retained')
+    const out = await served.host.runExploreScript({
+      script: inFork(`${read}; return status`),
+      timeoutMs: 4_000,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
+    assert.equal(out.returnValue, 200)
+    const threw = labOf(t, 'dispose_retained')
+    const failed = await threw.host.runExploreScript({
+      script: inFork(`${read}; throw new Error('script saw ' + status)`),
+      timeoutMs: 4_000,
+    })
+    assert.equal(failed.ok, false)
+    assert.match(failed.error?.message ?? '', /script saw 200/)
+    for (const lab of [served, threw]) {
+      assert.deepEqual(lab.forks.disposed, lab.forks.checkedOut, 'teardown was attempted once')
+      assert.ok(lab.counters.includes('coding_prove.fork.dispose_retained'))
+    }
+    assert.equal(warn.mock.callCount(), 2, 'each retained fork is named')
+  })
+
   it('a clean teardown emits no dispose_retained counter', async t => {
     const lab = labOf(t, 'forkable')
     await explore(lab, `return (await kovo.user('prove_p1').fetch('/api/v1/notes/1')).status`)
