@@ -35,7 +35,7 @@ function app() {
       const out = ledger.recordDiscovery({ source: 'source_attested', ...spelling })
       assert.equal(out.kind, 'recorded')
       if (handler !== null)
-        assert.equal(ledger.recordSourceHandler(spelling, handler).kind, 'recorded')
+        assert.equal(ledger.recordSourceHandler(spelling, handler, '').kind, 'recorded')
     },
     send: (op: string, status: number) => {
       const id = `x${++exchanges}`

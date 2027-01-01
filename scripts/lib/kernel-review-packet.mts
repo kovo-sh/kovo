@@ -26,6 +26,7 @@ import {
   PACKET_HEADER,
   unavailablePacket,
 } from './kernel-review-packet-text.mts'
+import { KERNEL_MANIFEST_REL } from './kernel-lane.mts'
 import { poolOpMain } from './pool-op-main.mts'
 import { unwrapExpression } from './ts-unwrap-expression.mts'
 
@@ -277,8 +278,9 @@ export function isIdRoutedCaseId(id: string): boolean {
   return routesById(repoIdRouting(), id)
 }
 
-/** The 2-line scaffolder hint + closest FP bases for the reviewer's rejecting pin. */
-function scaffoldHint(closest: readonly CorpusPinSummary[], files: readonly string[]): string[] {
+/** The 2-line scaffolder hint + closest FP bases for the reviewer's rejecting pin. No pin covers the generated manifest. */
+function scaffoldHint(closest: readonly CorpusPinSummary[], changed: readonly string[]): string[] {
+  const files = changed.filter(f => f !== KERNEL_MANIFEST_REL)
   const base = closest[0]?.id ?? '<closest-fp-pin>'
   return [
     '### Scaffold your rejecting FP corpus pin',

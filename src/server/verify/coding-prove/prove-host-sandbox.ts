@@ -151,6 +151,8 @@ import { coldRestartRound } from './prove-cold-restart.ts'
 import { settlesTemporalSameSurface } from './prove-temporal-revocation-settlement.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
+import { maskForgedSessionSecrets } from './prove-forge-session-ledger.ts'
+import { openHostForgedSession, resolveParentOutOfRootReadbacks } from './prove-forge-session.ts'
 
 const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
 
@@ -254,7 +256,7 @@ export function openRoundSandbox(
   sessionSeq: number,
   round: 0 | 1 | 2,
   /** Proof rounds pass their `oracle` (explore rounds have none): it decides `kovo.settle` lease yielding. */
-  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller'> &
+  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller' | 'parentReceiptIds'> &
     Partial<Pick<ProofScriptInput, 'oracle'>>,
   usedPlaintexts: Set<string>,
   notes: Map<string, ProveScriptNote>,
@@ -303,7 +305,10 @@ export function openRoundSandbox(
     signal: cancel ? AbortSignal.any([roundAbort.signal, cancel]) : roundAbort.signal,
     clock: new ProveRoundClock(core.runtime),
     notes,
-    console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), core.onCounter),
+    console: new ProveConsoleBuffer(
+      t => maskForgedSessionSecrets(scrubMintedSecretsFromBody(t, state), state.forgedSessions),
+      core.onCounter,
+    ),
     session: plan.session,
     personaSessionOf: personaSessions.sessionOf,
     caller: input.caller ?? RUN_SESSION_CALLER,
@@ -671,6 +676,14 @@ export function openRoundSandbox(
     // One roster: `kovo.personas === kovo.users.all` (an entry's methods stay out of its keys and JSON).
     personas: users.all,
     jar,
+    forgeSession: (opts: unknown) =>
+      openHostForgedSession(
+        {
+          ...{ core, state, scriptFile, frameAt, gate: op => callGate(op) },
+          parentReadbacks: resolveParentOutOfRootReadbacks(core, input.parentReceiptIds ?? []),
+        },
+        opts,
+      ),
     // Live page + same-origin script assets over the round's brokered GET: the method is pinned, so a
     // `'METHOD /path'` pagePath (or asset url) naming any other method fails closed as `method given twice`.
     fetchPageBundles: kovoFetchPageBundles(

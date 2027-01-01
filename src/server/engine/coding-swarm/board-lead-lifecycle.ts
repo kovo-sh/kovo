@@ -270,7 +270,7 @@ export function settleClaimedOracleAgnosticLead(
 export class BoardLeadLifecycle {
   private readonly leads = new RevisionedMap<number, BoardLeadRow>()
   private readonly frontier = new ActiveFrontier()
-  private readonly confirmations: ConfirmedEvent[] = []
+  readonly confirmations: ConfirmedEvent[] = []
   /** `<worker>:<round>` of every round whose proof the kernel judged and left open. */
   private readonly rejectedRounds = new Set<string>()
   /** `<worker>:p<N>` of every proof round whose control the target enforced. */
@@ -583,9 +583,8 @@ export class BoardLeadLifecycle {
       return { kind: 'reproduced', state: reproduced }
     }
     const { basis } = checked
-    this.apply(row, { kind: 'acquitted', workerId, basis: basis.kind })
-    const scope = 'board_local'
-    const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, scope }
+    this.apply(row, { kind: 'acquitted', workerId, basis: basis.kind, reason: basis.summary })
+    const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, scope: 'board_local' }
     this.count(`board.lead_acquitted_${basis.kind}`)
     host.recordAcquittal(acquittal)
     return { kind: 'acquitted', acquittal }

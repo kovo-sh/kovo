@@ -418,6 +418,7 @@ export const OOB_CUSTODY_GRACE_MAX_MS = 60_000
 export const DECLARED_READBACK_REPLY_BUDGETS = Object.freeze({
   maxBodyBytes: 4096, // kovo-cap: physical: declared callback reply body ceiling (one DTD / XML document)
   maxContentTypeBytes: 256, // kovo-cap: physical: declared callback reply content-type header ceiling
+  maxContentDispositionBytes: 1024, // kovo-cap: physical: declared callback reply content-disposition header ceiling
 })
 /**
  * Pause between two settle-poll reads (ms). The read count is derived (`floor(budget / interval) + 1`, budget clamped
