@@ -223,7 +223,10 @@ describe('claim is one compare-and-swap', () => {
 
     h.ok('w2', 'acquit', '1', ...onWire('r1'))
     assert.match(openFor('w2'), /^\[open\] #2 lead [^\n]*$/, 'a settled lead leaves the list')
-    assert.match(h.ok('w2', 'leads'), /^\[acquitted by w2 \(wire\): the other org is refused\] #1 lead /)
+    assert.match(
+      h.ok('w2', 'leads'),
+      /^\[acquitted by w2 \(wire\): the other org is refused\] #1 lead /,
+    )
   })
 
   it("a stopped worker's claims reopen; its settled leads do not", async t => {

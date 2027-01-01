@@ -101,7 +101,15 @@ async function harness(t: TestContext) {
 describe('an acquitted lead keeps the reason it was closed for', () => {
   const acquitWith = async (t: TestContext, reason: string) => {
     const h = await harness(t)
-    h.run('lead', 'src', '--route', 'POST /api/keys/:id/rotate', '--oracle', 'bola', 'no owner check')
+    h.run(
+      'lead',
+      'src',
+      '--route',
+      'POST /api/keys/:id/rotate',
+      '--oracle',
+      'bola',
+      'no owner check',
+    )
     h.run('claim', '1')
     h.refusedOnce()
     h.run('acquit', '1', '--basis', 'wire', '--round', 'r1', reason)
@@ -192,7 +200,12 @@ describe('the confirmations a next step may build on', () => {
       capsules.dispose()
       board.dispose()
     })
-    const confirm = (receiptId: string, oracle: string, op: string, severity: 'high' | 'critical') => {
+    const confirm = (
+      receiptId: string,
+      oracle: string,
+      op: string,
+      severity: 'high' | 'critical',
+    ) => {
       const mutation = { kind: 'whole_operation' } as const
       const proof = hostProofOf(receiptId, mutation).takeHostProof()
       const calibration = { ...proof.calibration, severity }
@@ -276,7 +289,10 @@ describe('the chain the Script API teaches', () => {
       "const a = await (await kovo.users.anon.fetch('/api/share/status')).json()",
       "await kovo.probe(() => kovo.user('bob').fetch('/api/statements/export?token=' + a.token))",
     ].join('\n')
-    const unmarked = TAUGHT.replace(/await kovo\.probe\(async \(\) => \{ (.*?); return r \}\)/, '$1')
+    const unmarked = TAUGHT.replace(
+      /await kovo\.probe\(async \(\) => \{ (.*?); return r \}\)/,
+      '$1',
+    )
     assert.doesNotMatch(unmarked, /kovo\.probe/)
     for (const [code, reason] of [
       [byHand, 'effect_policy_open'],

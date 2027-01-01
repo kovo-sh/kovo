@@ -335,7 +335,8 @@ export function loopbackProveHost(
   personas: readonly LoopbackPersona[],
   ports: LoopbackProveHostPorts = {},
 ) {
-  const { browserPort, sendWebsocket, redirects, hopSpacing, hostStamps, sessions, ...bound } = ports
+  const { browserPort, sendWebsocket, redirects, hopSpacing, hostStamps, sessions, ...bound } =
+    ports
   const factLog = hostStamps === 'recorded' ? new StampedFactLog() : new HostFactLog()
   const also = [...(ports.allowedOrigins ?? [])].filter(o => o !== origin)
   const wireSend = loopbackBrokerSend(t, origin, personas, factLog, redirects, also, sessions)
