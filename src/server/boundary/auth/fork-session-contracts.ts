@@ -5,7 +5,8 @@
  * there, every fork of one frozen `S_0` answers the canonical cookie with a login bounce. {@link ForkLoginLatches}
  * remembers that per `(run, S_0, persona)`, so a sibling fork signs the persona in before its first hop.
  *
- * It is learned only from a bounce the host healed by a login on the fork itself, and never signs in for a hop whose
+ * It is learned only from a bounce a login on the fork itself healed: the retried request was let in where the shared
+ * session was not. A route that refuses the new login too denies the role. It never signs in for a hop whose
  * rejection is the probe's own evidence ({@link expectsSessionEnd}). A failed login releases it: that hop rides the
  * clone's copy of the shared session, exactly as if nothing had been learned.
  *
@@ -62,6 +63,18 @@ export interface ForkVisitedPage {
   readonly pathAndQuery: string
 }
 
+/** A request of the shared session its fork turned away, and the login that replaced the session there. */
+export interface ForkBounceKey extends ForkCarryKey {
+  readonly method: string
+  readonly pathAndQuery: string
+}
+
+/** What that request was turned away with, until its retry under the new login is answered. */
+export interface ForkBounce {
+  readonly status: number
+  readonly reason: SessionExpirySignal['reason']
+}
+
 interface HeldCarry {
   status: ForkSessionCarryStatus | null
   /** The pages already compared: each is asked once. */
@@ -96,6 +109,7 @@ export const expectsSessionEnd = (req: SessionIntent): boolean =>
 export class ForkLoginLatches {
   readonly #byRun = new Map<string, Set<string>>()
   readonly #carryByRun = new Map<string, Map<string, HeldCarry>>()
+  readonly #bouncesByRun = new Map<string, Map<string, ForkBounce>>()
 
   carryOf(key: ForkCarryKey): ForkSessionCarryStatus {
     return this.#carryByRun.get(key.runId)?.get(carryId(key))?.status ?? { kind: 'undecided' }
@@ -179,6 +193,20 @@ export class ForkLoginLatches {
     return held
   }
 
+  /** A login on the key's fork healed `bounce`; the answer to the retried request says what that proves. */
+  noteBounce(key: ForkBounceKey, bounce: ForkBounce): void {
+    const held = this.#bouncesByRun.get(key.runId) ?? new Map<string, ForkBounce>()
+    this.#bouncesByRun.set(key.runId, held.set(bounceId(key), bounce))
+  }
+
+  /** The bounce the key's request is the retry of (`null`: none); each is taken once. */
+  takeBounce(key: ForkBounceKey): ForkBounce | null {
+    const held = this.#bouncesByRun.get(key.runId)
+    const bounce = held?.get(bounceId(key)) ?? null
+    held?.delete(bounceId(key))
+    return bounce
+  }
+
   /** Learn that the key's forks need a login of their own; `true` when that is new. */
   latch(key: ForkLoginKey): boolean {
     if (key.s0Epoch === null) return false
@@ -205,6 +233,7 @@ export class ForkLoginLatches {
   disposeRun(runId: string): void {
     this.#byRun.delete(runId)
     this.#carryByRun.delete(runId)
+    this.#bouncesByRun.delete(runId)
   }
 }
 
@@ -224,6 +253,9 @@ const latchId = (s0Epoch: string, personaHandle: string): string =>
 const carryId = ({ s0Epoch, forkId, personaHandle }: ForkCarryKey): string =>
   JSON.stringify([s0Epoch === null ? ['fork', forkId] : ['s0', s0Epoch], personaHandle])
 
+const bounceId = ({ s0Epoch, forkId, personaHandle, method, pathAndQuery }: ForkBounceKey) =>
+  JSON.stringify([s0Epoch, forkId, personaHandle, method, pathAndQuery])
+
 /** Check one settled fork login: `latched` when the latch asked for it, else a bounce with its `status` did. */
 export function noteForkLogin(login: {
   readonly healed: boolean
@@ -242,3 +274,17 @@ export function noteForkLogin(login: {
 /** Whether the expiry says the clone never held the session: one the fork's own wire ended was there to end. */
 export const lostInClone = (signal: SessionExpirySignal): boolean =>
   signal.expired && signal.reason !== 'session_end_wire'
+
+/**
+ * Whether the siblings of a fork sign a persona in before its first hop: only while the clones may lack its session (a
+ * latch set before a page proved otherwise no longer counts).
+ * `retryStatus`: the answer to the bounced request under the fork's own login (`null`: no request was retried). A `401`
+ * there is the route's refusal of the role, and a session the clones are proven to carry is never replaced.
+ */
+export function shouldLatchForkLogin(input: {
+  readonly carryKind: ForkSessionCarryStatus['kind']
+  readonly retryStatus: number | null
+  readonly lostInClone: boolean
+}): boolean {
+  return input.lostInClone && input.carryKind !== 'carried' && input.retryStatus !== 401
+}
