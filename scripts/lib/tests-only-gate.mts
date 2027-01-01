@@ -450,8 +450,6 @@ const shardRuns = () => import('./pre-enqueue-shard-run.mts')
 const rowsOf = (entries: ReturnType<typeof gateMachines>) =>
   entries.map(n => ({ ...n, gateDisabled: true }))
 
-
-
 /** Where gates stand that want one more of these machines. Pre-queue checks never read it. */
 function gatesBoard(env: NodeJS.ProcessEnv): WaiterBoard {
   const dir = admissionBoardDir(env)

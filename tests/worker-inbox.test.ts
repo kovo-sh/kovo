@@ -227,7 +227,7 @@ describe('info/exclude', () => {
     assert.deepEqual(ensureInfoExcludes(wt), [])
     assert.equal(
       readFileSync(join(common, 'info', 'exclude'), 'utf8'),
-      '/node_modules\n/.kovo-inbox.jsonl*\n',
+      '/node_modules\n/.kovo-inbox.jsonl*\n/.kovo-session-tests/\n',
     )
   })
 })

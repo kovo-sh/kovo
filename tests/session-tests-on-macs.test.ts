@@ -131,10 +131,12 @@ function rigOf(t: TestContext, files: readonly string[] = MANY, apart = false) {
     /** Every trace of a run is gone: its ref, its lease and its request. */
     gone: async () => {
       const ledger = join(rig.dir, 'leases.json')
-      const leases = () =>
+      const all = () =>
         existsSync(ledger)
-          ? (JSON.parse(readFileSync(ledger, 'utf8')) as { leases: unknown[] }).leases
+          ? (JSON.parse(readFileSync(ledger, 'utf8')) as { leases: { caller?: string }[] }).leases
           : []
+      // A dispatcher keeps its own node on a cooldown lease after a job; that is no lease of the run.
+      const leases = () => all().filter(l => l.caller !== 'kovo-dispatch:cooldown')
       const refs = () => rig.git('for-each-ref', 'refs/kovo/')
       await until('the lease and the ref to go', () => !leases().length && refs() === '', t)
     },
