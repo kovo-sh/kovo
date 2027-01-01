@@ -33,6 +33,7 @@ import {
 import {
   REMOTE_GATE_SLOT_RELEASE_LINES,
   REMOTE_WORKTREE_DEPS_LINES,
+  commandMemory,
   remoteGateCacheLines,
   remoteProcessGroupRunLines,
   remoteWorktreeCleanupLines,
@@ -476,7 +477,11 @@ export function buildRemoteJobScript(
     // BH7-08 process group; C29 S1: the local SIGTERM rescue signals the recorded CMD_PID, then pulls back a moved HEAD.
     ...job.lines,
     REMOTE_COMPILE_CACHE,
-    ...remoteProcessGroupRunLines(job.launch, REMOTE_CMD_PID_LINE),
+    ...remoteProcessGroupRunLines(
+      job.launch,
+      REMOTE_CMD_PID_LINE,
+      commandMemory(poolEnv.KOVO_POOL_JOB_KIND),
+    ),
     'set -e',
     'OUT_SHA=""',
     'HEAD_SHA=$(git -C "$WT" rev-parse HEAD 2>/dev/null || true)',
