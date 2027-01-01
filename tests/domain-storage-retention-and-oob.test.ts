@@ -36,6 +36,7 @@ import {
 } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { canaryRelayCounters } from './helpers/broker-run-state.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 describe('store scale and data integrity (formerly v6-store-scale)', () => {
   /**
@@ -264,7 +265,7 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     store.recordLabContainer({ runId, containerName: 'kovo-lab-orphan', status: 'orphaned' })
 
     // Simulate a process killed mid-run (createRun leaves the run in its pre-execution phase).
-    store.updateRun(runId, { status: 'running' })
+    placeRun(store, runId, { status: 'running' })
     const report = store.recover()
     assert.equal(report.pausedRuns, 1)
     assert.ok(report.requeuedAssignments >= 2, 'running + waiting_approval assignments are re-queued')
@@ -610,8 +611,8 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
   test('v6 store.prune applies per-run retentionDays and emits aggregated counts', t => {
     const { store, projectId, runId, workerId } = makeStore(t, 'retention')
     const second = createRun(store, projectId, 'Second retained run.')
-    store.updateRun(runId, { status: 'complete' })
-    store.updateRun(second.runId, { status: 'complete' })
+    placeRun(store, runId, { status: 'complete' })
+    placeRun(store, second.runId, { status: 'complete' })
     const oldA = store.recordExchange(exchangeInput(runId, workerId, '{"run":"a","age":"old"}'))
     const newA = store.recordExchange(exchangeInput(runId, workerId, '{"run":"a","age":"new"}'))
     const oldB = store.recordExchange(exchangeInput(second.runId, second.workerId, '{"run":"b","age":"old"}'))
@@ -646,11 +647,11 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
   test('v6 store.prune skips actively running runs unless asked to include them', t => {
     const { store, projectId, runId, workerId } = makeStore(t, 'active')
     const idle = createRun(store, projectId, 'Idle run.')
-    store.updateRun(idle.runId, { status: 'complete' })
+    placeRun(store, idle.runId, { status: 'complete' })
     const active = store.recordExchange(exchangeInput(runId, workerId, '{"active":true}'))
     const idleOld = store.recordExchange(exchangeInput(idle.runId, idle.workerId, '{"idle":true}'))
     backdate(store, [active.id, idleOld.id], Date.now() - 20 * 24 * HOUR_MS)
-    store.updateRun(runId, { status: 'running' })
+    placeRun(store, runId, { status: 'running' })
     const skipped = store.prune({ retentionDays: 14 })
     assert.equal(skipped.runs, 1)
     assert.equal(skipped.exchanges, 1)

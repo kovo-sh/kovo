@@ -14,6 +14,7 @@ import { newRun } from '../src/domain.ts'
 import { Store } from '../src/server/store.ts'
 import { runNode } from './helpers/drainer-fixture.ts'
 import { HARDENED_NODE_FLAGS, spawnKovoServer } from './helpers/kovo-server.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -43,7 +44,7 @@ async function crashed(t: TestContext, recovery: 'works' | 'fails') {
       capabilityTier: 1,
     }),
   )
-  store.updateRun(runId, { phase: 'threat_model', status: 'running' })
+  placeRun(store, runId, { phase: 'threat_model', status: 'running' })
   if (recovery === 'fails') store.client.exec(REFUSE)
   store.close()
   const env = {

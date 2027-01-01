@@ -60,6 +60,7 @@ import { testPersonaAuth } from '../src/server/worker-session-reader.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { expiredAt, PERIODIC, reauthSucceeded } from './helpers/refresh-trigger.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** Await an event-driven promise, failing with `message` (instead of hanging) after `ms`. */
 async function raceDeadline<T>(promise: Promise<T>, message: string, ms = 5_000): Promise<T> {
@@ -134,7 +135,7 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
       capabilityTier: 3,
       approvalPolicy: 'auto_review',
     }))
-    store.updateRun(discovered.id, { phase: 'investigation', status: 'running' })
+    placeRun(store, discovered.id, { phase: 'investigation', status: 'running' })
     const approvedRun = store.run(discovered.id)
     const worker = store.makeWorker(
       approvedRun,

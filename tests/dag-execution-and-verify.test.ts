@@ -27,6 +27,7 @@ import * as verifyExchange from '../src/server/verify/inline/exec-verify-exchang
 import { ExecVerifierReplay } from '../src/server/verify/inline/exec-verify-replay.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 describe('moved modules re-export one authoritative binding', () => {
   test('lifecycle.ts re-exports the orchestration liveness checker', () => {
@@ -179,7 +180,7 @@ describe('an aborted Verify Fix retest is canceled, never failed', () => {
       consent: true,
       capabilityTier: 2,
     })
-    store.updateRun(runId, { status: 'complete', phase: 'complete' })
+    placeRun(store, runId, { status: 'complete', phase: 'complete' })
     const run = store.run(runId)
     const author = store.makeWorker(run, 'investigation', asset, 'Author', 'Author the spec')
     store.updateWorker(author.id, { status: 'canceled' })

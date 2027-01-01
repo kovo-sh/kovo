@@ -18,6 +18,7 @@ import {
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -73,7 +74,7 @@ function createRunWithLoginPersona(store: Store, label: string): string {
       approvedPersonaIds: [persona.id],
     }),
   )
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   return runId
 }
 

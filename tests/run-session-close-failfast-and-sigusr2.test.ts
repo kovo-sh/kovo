@@ -22,6 +22,7 @@ import { Store } from '../src/server/store.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** node:sqlite's real lock shape: `ERR_SQLITE_ERROR` with primary result code 5 (`SQLITE_BUSY`). */
 const sqliteBusy = (): Error =>
@@ -72,7 +73,7 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
     tier: 2,
     budgetRequests: 10,
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   t.after(() => {
     disposeRunScope(runId)
     storage.close()

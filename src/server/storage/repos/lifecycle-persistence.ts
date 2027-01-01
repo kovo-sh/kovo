@@ -19,6 +19,13 @@ import type { Run } from '../store-session.ts'
 // Co-Transitions on Persisted Run Status Changes
 // ============================================================================
 
+/** What a worker says when its run ended before it did. */
+export function terminalAssignmentOutcome(status: RunStatus): string {
+  if (status === 'complete') return 'Stopped when run completed.'
+  if (status === 'stopped') return 'Stopped when run ended.'
+  return 'Interrupted before run finished.'
+}
+
 export interface RunCoTransitionContext {
   client: DatabaseSync
   event: (runId: string | null, kind: string, message: string, detail?: Record<string, unknown>) => void
@@ -216,7 +223,7 @@ export function applyRunStatusCoTransitions(
     case 'stopped':
     case 'failed':
     case 'complete':
-      return settleTerminalRunEntitiesSql(ctx.client, run.id, nextStatus, now, `Run ended (${nextStatus}).`)
+      return settleTerminalRunEntitiesSql(ctx.client, run.id, nextStatus, now, terminalAssignmentOutcome(nextStatus))
     default:
       return assertNever(nextStatus, 'Unhandled RunStatus in applyRunStatusCoTransitions')
   }
@@ -240,6 +247,7 @@ export interface CrashRecoveryReport {
 
 export interface CrashRecoveryContext {
   client: DatabaseSync
+  pause: (runId: string) => void
   workspaceId: string
   event: (runId: string | null, kind: string, message: string, detail?: Record<string, unknown>) => void
 }
@@ -281,25 +289,10 @@ function recoverSingleRunRow(
 
   const status: RunStatus = row.status
   switch (status) {
-    case 'running': {
-      ctx.client.prepare('UPDATE runs SET status = ? WHERE id = ?').run('paused', row.id)
-      const steps = ctx.client.prepare(
-        `UPDATE chain_steps
-         SET status = 'ready', assigned_worker_id = NULL, updated_at = ?
-         WHERE run_id = ? AND status = 'running'
-           AND NOT EXISTS (
-             SELECT 1 FROM assignments a
-             WHERE a.id = chain_steps.assigned_worker_id
-               AND a.status = 'waiting_approval'
-               AND a.approval_parked_at IS NOT NULL
-           )`,
-      ).run(now, row.id)
-      report.requeuedSteps += Number((steps as { changes?: number }).changes ?? 0)
+    case 'running':
       report.pausedRuns += 1
       buckets.interruptedRunIds.push(row.id)
-      buckets.nonTerminalRunIds.push(row.id)
-      break
-    }
+      // falls through: the same repair, then `reconcilePersistedCrashRecovery` pauses it
     case 'paused':
     case 'budget_paused': {
       const steps = ctx.client.prepare(
@@ -420,6 +413,13 @@ export function reconcilePersistedCrashRecovery(
        WHERE run_id IN (${placeholders}) AND state = 'working'`,
     ).run(now, ...waitingRunIds) as { changes?: number }
     report.resetBoardMembers += Number(resetWaitingMembers.changes ?? 0)
+  }
+
+  // Last, so the report counts the crash repair: the pause itself puts only the queued workers on hold, and they go on waiting here.
+  const requeueHeld = ctx.client.prepare("UPDATE assignments SET status = 'queued' WHERE run_id = ? AND status = 'paused'")
+  for (const runId of interruptedRunIds) {
+    ctx.pause(runId)
+    requeueHeld.run(runId)
   }
 
   const expiredApprovals = ctx.client.prepare(

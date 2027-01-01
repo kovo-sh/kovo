@@ -14,6 +14,7 @@ import { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
+import { placeRun } from '../helpers/place-run.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const CI_TIMEOUT_MULT = process.env.CI ? 2 : 1
@@ -215,7 +216,7 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
         store.updateWorker(failedWorker.id, { status: 'failed', outcome: 'Timed out.' })
 
         assert.equal(store.isRunActive(run.id), true)
-        store.updateRun(run.id, { phase: 'complete', status: 'complete' })
+        placeRun(store, run.id, { phase: 'complete', status: 'complete' })
 
         const workers = store.workerList(run.id)
         const byId = new Map(workers.map(w => [w.id, w]))

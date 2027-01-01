@@ -26,6 +26,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
   JarLineage,
+  WireBindingHmac,
   WireCredentialProvenance,
   WireCredentialSource,
   WireCsrfBinding,
@@ -179,6 +180,13 @@ export interface BrokerHttpRequest {
    * `disableAutoReauth` and follows no redirect. A hop that lacks one of them is denied, and nothing is sent.
    */
   readonly hostOmitCredentialAtoms?: readonly HostOmitCredentialAtom[]
+  /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this persona read is sent without
+   * every cookie whose value has one of these run HMACs, from its vault and its jar alike
+   * (`cookieValueOmissionOf`). Unlike `hostOmitCredentialAtoms` it stays the persona's own hop: what is left still
+   * names the persona, and no atom is reported as ablated. A header or query value is never left out.
+   */
+  readonly hostOmitCookieValues?: readonly WireBindingHmac[]
   /**
    * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this anonymous read is sent with the
    * credentials of that persona or signed-in jar, their values made up (`madeUpTwinExchangeOf`). It speaks for nobody.

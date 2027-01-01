@@ -24,7 +24,7 @@ import { PROJECT_CHANGED } from './lab-register.mjs'
 import { savedLabEntry, saveLabEntry, standingFile } from './lab-state.mjs'
 import { serviceStates } from './lab-up-failure.mjs'
 import { serverOutdated } from './server-pin.mjs'
-import { dropOutdatedReady, labJobName } from './setup-job-poll.mjs'
+import { labJobName } from './setup-job-poll.mjs'
 import { CLI_VERSION, installSource } from './version.mjs'
 
 /**
@@ -131,16 +131,15 @@ export const olderFiles = (ctx, home, repo) =>
   (['changed_meanwhile', 'changed_since'].includes(filesSince(ctx, home, repo)) ? OLDER_FILES : null)
 
 /**
- * Before the "ready" of a boot that nobody has read is given out: forget it when the lab is made of something else by now, so the caller
- * boots the app as it is. Not when only files changed that changed while that boot ran, too: a lab that writes into the app folder would
- * never get its answer. That one is given, with {@link olderFiles}. A failure stays: whoever wrote the lab file has to learn why.
- * @param {import('./setup-jobs.mjs').JobCtx} ctx @param {string} home @param {string} repo @returns {boolean} whether it is forgotten
+ * Before the "ready" of a boot that nobody has read is given out: is the lab made of something else by now? Then the caller boots the app as
+ * it is. Not when only files changed that changed while that boot ran, too: a lab that writes into the app folder would never get its
+ * answer. That one is given, with {@link olderFiles}.
+ * @param {import('./setup-jobs.mjs').JobCtx} ctx @param {string} home @param {string} repo @returns {boolean}
  */
-export function dropReadyOfOlderFiles(ctx, home, repo) {
+export function isReadyOfOlderFiles(ctx, home, repo) {
   const job = readJob(home, labJobName(repo))
   if (job?.kind !== 'finished' || job.task.kind !== 'lab_boot' || job.result.kind !== 'ready') return false
-  if (!['changed_since', 'not_known'].includes(filesSince(ctx, home, repo))) return false
-  return dropOutdatedReady(ctx, home, labJobName(repo)) !== null
+  return ['changed_since', 'not_known'].includes(filesSince(ctx, home, repo))
 }
 
 /**

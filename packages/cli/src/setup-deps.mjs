@@ -27,7 +27,7 @@ import * as windows from './runtime/windows.mjs'
 import { askApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { scanWorkerRemembered } from './scan-worker.mjs'
 import { runtimeChoiceDeps } from './setup-runtime.mjs'
-import { ask, bootId } from './setup-host.mjs'
+import { ask } from './setup-host.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { jobDeps } from './setup-jobs.mjs'
 import { realPath } from './setup-windows.mjs'
@@ -143,7 +143,6 @@ export const setupDeps = {
   stopLabJob,
   restLab,
   askLabVendors: (repo, git) => askLabVendors(repo, process.stderr, git),
-  bootId,
   ask,
   restartNow: ctx => windows.restartNow(runtimeCommandContext(ctx), { consent: true }),
   stopSignInListener,

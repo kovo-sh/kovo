@@ -16,6 +16,7 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { computeApprovalHeadersDigest } from '../src/server/approval-pattern.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
@@ -82,7 +83,7 @@ function approveScopeForRun(
     consent: true,
     ...overrides,
   }))
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   return storage.run(runId)
 }
 

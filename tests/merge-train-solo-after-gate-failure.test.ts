@@ -23,6 +23,8 @@ import {
   firstTryPassRate,
   isolateUnverified,
 } from '../scripts/lib/merge-train-batch-size.mts'
+import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
+import { recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -48,6 +50,9 @@ const q = {
 const NOW = Date.parse('2026-12-24T19:40:00Z')
 const sha = (i: number) => i.toString(16).padStart(40, 'd')
 const VERIFIED = { kind: 'verified' }
+const PASS: PreEnqueueResult = {
+  ...{ ok: true, tsc: 'ok', elapsedMs: 0, selected: 0, deferredBuild: 0, selection: 'test' },
+}
 
 /** One enqueue-time requeue row (merge-train-first-enqueue.mts `carryFirstEnqueue`) over a failed earlier head. */
 const enqueueRow = (cause: string, prevStatus = 'GATE_FAILED') => ({
@@ -303,7 +308,10 @@ test('the real enqueue -> gate failure -> repair re-enqueue records the standing
   }
   failGate()
   enq(sha(10)) // the repair loop's new head
-  assert.equal(gatesSolo(entryX()), false, 'one red gate keeps it grouping')
+  assert.equal(gatesSolo(entryX()), false, 'one red gate keeps a head grouping whose check passed')
+  assert.equal(entryX().preEnqueue.kind, 'unverified', 'but nothing has checked this one')
+  enq(sha(14)) // pushed over it while it waits
+  assert.equal(entryX().preEnqueue.kind, 'unverified')
   failGate()
   enq(sha(12))
   assert.equal(entryX().state, 'queued')
@@ -315,6 +323,34 @@ test('the real enqueue -> gate failure -> repair re-enqueue records the standing
   })
   enq(sha(13)) // the landed branch re-used for new work starts clean
   assert.equal(gatesSolo(entryX()), false, 'passing a gate clears it')
+})
+
+test('a repaired head that nothing checked never rides in a batch; one whose check passed does', t => {
+  const claimedWith = (checked: boolean): readonly string[] => {
+    const f = queueOf(t, [])
+    const at = { file: f.file, env: f.env }
+    const enq = (branch: string, s: string) =>
+      q.enqueueBranch({ branch, sha: s, nonKernel: true }, at)
+    const passed = (branch: string, s: string) =>
+      recordPreEnqueueVerdict(f.dir, {
+        ...{ branch, sha: s },
+        result: PASS,
+      })
+    enq('agents/x', sha(11))
+    const first = q.dequeueReadyBatch({ ...at, soloSlots: 4 })
+    const failed = [{ branch: 'agents/x', status: 'GATE_FAILED' }]
+    q.applyBatchResults(first, failed, { file: f.file, mainSha: sha(50) })
+    for (const [branch, s] of [
+      ['agents/v1', sha(31)],
+      ['agents/v2', sha(32)],
+    ] as const)
+      enq(branch, s)
+    if (checked) passed('agents/x', sha(12))
+    enq('agents/x', sha(12))
+    return claim(f).branches
+  }
+  assert.deepEqual(claimedWith(false), ['agents/v1', 'agents/v2'])
+  assert.deepEqual(claimedWith(true), ['agents/v1', 'agents/v2', 'agents/x'])
 })
 
 /** The real queue + speculative pipeline over [re-armed head, v1, v2]; the head gate stays in flight a while. */

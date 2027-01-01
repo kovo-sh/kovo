@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -113,6 +114,23 @@ test("the base's grader runs against the candidate's subject and cwd data; a rew
   assert.match(r.stdout, /^grader=base subject=bad cwd-data=candidate-data$/m)
   assert.doesNotMatch(r.stdout, /grader=candidate/)
   assert.deepEqual(readdirSync(scratch), [])
+})
+
+test("the base's copy of the subject is never unpacked, only the candidate's is there", () => {
+  const bin = mkdtempSync(join(tmpdir(), 'pinned-grader-tar-'))
+  try {
+    const list = join(bin, 'list')
+    const tar = spawnSync('sh', ['-c', 'command -v tar'], { encoding: 'utf8' }).stdout.trim()
+    writeFileSync(join(bin, 'tar'), `#!/bin/sh\n'${tar}' -tf "$2" >'${list}'\nexec '${tar}' "$@"\n`)
+    chmodSync(join(bin, 'tar'), 0o755)
+    const r = run({}, { PATH: `${bin}:${process.env.PATH}` })
+    assert.match(r.stdout, /grader=base subject=bad/)
+    const unpacked = readFileSync(list, 'utf8').split('\n')
+    assert.ok(unpacked.includes('scripts/grade.mts'))
+    assert.ok(!unpacked.includes('src/subject.txt'))
+  } finally {
+    rmSync(bin, { recursive: true, force: true })
+  }
 })
 
 test('clean twin: a candidate whose subject is good passes the base grader', () => {

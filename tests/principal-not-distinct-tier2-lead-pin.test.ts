@@ -1,6 +1,7 @@
 /**
  * Two host-attested personas with their own session cookies can still share a cookie that is no credential
- * (`theme=light`). Tier 1 cannot tell that value from a shared session, so `field_scope_rls` refuses the round as
+ * (`theme=light`). The host sends the masked reads again without it, and the leak confirms. Where the app needs the shared
+ * cookie, Tier 1 cannot tell it from a shared session, so `field_scope_rls` refuses the round as
  * `principal_not_distinct`. This pins what must happen next: the leak stays open as an advisory Tier 2 lead.
  * Real prove host -> broker -> 127.0.0.1 app -> kernel -> stored snapshot -> lead selection; `$0`, no model calls.
  */
@@ -23,8 +24,11 @@ type Jar = Readonly<Record<string, string>>
 interface App {
   /** `leaky`: the activity feed shows the owner's `notes` to anyone signed in; `clean`: to the owner only. */
   readonly feed: 'leaky' | 'clean'
-  /** `app_set`: any response to a request without a `theme` cookie sets `theme=light`. */
-  readonly theme: 'app_set' | 'not_set'
+  /**
+   * `app_set`: any response to a request without a `theme` cookie sets `theme=light`. `needed`: a request without one is
+   * turned away.
+   */
+  readonly theme: 'app_set' | 'not_set' | 'needed'
 }
 
 interface Round {
@@ -54,7 +58,8 @@ async function startApp(app: App) {
       const user = (Object.keys(SESSIONS) as User[]).find(u =>
         cookies.includes(`sid=${SESSIONS[u]}`),
       )
-      if (user === undefined) return answer(401, { error: 'unauthorized' })
+      const isTurnedAway = app.theme === 'needed' && !cookies.some(c => c.startsWith('theme='))
+      if (user === undefined || isTurnedAway) return answer(401, { error: 'unauthorized' })
       if (req.method === 'POST' && req.url === '/docs') {
         const { notes } = JSON.parse(raw) as { notes: string }
         const id = `doc-${docs.length + 1}`
@@ -171,14 +176,28 @@ const SHARED: readonly (Round & { readonly name: string })[] = [
   },
 ]
 
-describe('a shared steady cookie: Tier 1 refuses, and a Tier 2 lead survives', () => {
-  for (const { name, ...round } of SHARED) {
+const NEEDED: Round & { readonly name: string } = {
+  name: 'the app turns away a session without theme',
+  app: { feed: 'leaky', theme: 'needed' },
+  jars: { ada: { theme: 'light' }, bob: { theme: 'light' } },
+}
+
+describe('a shared steady cookie the app does not need: Tier 1 confirms without it', () => {
+  for (const { name, ...round } of SHARED)
     it(`field_scope_rls: ${name}`, async () => {
-      const { out, leakLeads, detail } = await prove('field_scope_rls', round)
-      assert.equal(out.confirmed, false, detail)
-      assert.equal(out.reasonCode, 'principal_not_distinct', detail)
-      assert.ok(leakLeads.length >= 1, detail)
+      const { out, detail } = await prove('field_scope_rls', round)
+      assert.equal(out.confirmed, true, detail)
     })
+})
+
+describe('a shared steady cookie: a Tier 2 lead survives what Tier 1 refuses', () => {
+  it(`field_scope_rls: ${NEEDED.name}`, async () => {
+    const { out, leakLeads, detail } = await prove('field_scope_rls', NEEDED)
+    assert.equal(out.confirmed, false, detail)
+    assert.equal(out.reasonCode, 'principal_not_distinct', detail)
+    assert.ok(leakLeads.length >= 1, detail)
+  })
+  for (const { name, ...round } of [...SHARED, NEEDED]) {
     it(`universal: ${name}`, async () => {
       const { leakLeads, detail } = await prove('universal', round)
       assert.ok(leakLeads.length >= 1, detail)

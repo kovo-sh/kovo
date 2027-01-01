@@ -246,6 +246,8 @@ async function writeRound(t: TestContext, twin: WriteTwin, shadow = false) {
     anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(testProveHostCore(), state),
     replayAs: async () => assert.fail('not this goal'),
+    sendWithoutCookies: async () => assert.fail('not this goal'),
+    cookieOmissionFacts: () => assert.fail('not this goal'),
     onCounter: () => {},
   }
   /**
@@ -360,6 +362,7 @@ describe('(2) only a 0-confirmation pass discharges a broker', () => {
         secondMetamorphicPair: refuse,
         freshPersistenceRead: refuse,
         unauthPrivateWitness: refuse,
+        cookieOmissionReplay: refuse,
         siblingGuard: refuse,
       },
       WRITE_PLAN,
