@@ -819,8 +819,8 @@ describe('S1+S2 store database contracts', () => {
         'INSERT INTO workspaces (id, name, actor_id, created_at) VALUES (?, ?, ?, ?)',
       ).run(foreignWsId, 'Foreign WS', randomUUID(), Date.now())
       store.client.prepare(
-        `INSERT INTO projects (id, workspace_id, tenant_id, name, environment, seeds, default_scope, sandbox_write_allowlist, created_at)
-       VALUES (?, ?, ?, 'Foreign Proj', 'public', '["https://foreign.example.test"]', '["https://foreign.example.test"]', '[]', ?)`,
+        `INSERT INTO projects (id, workspace_id, tenant_id, name, seeds, default_scope, sandbox_write_allowlist, created_at)
+       VALUES (?, ?, ?, 'Foreign Proj', '["https://foreign.example.test"]', '["https://foreign.example.test"]', '[]', ?)`,
       ).run(foreignProjId, foreignWsId, 'tenant-beta', Date.now())
       assert.throws(() => store.getProjectTenant(foreignProjId), /Unknown project/)
       assert.deepEqual(store.listProjectsForTenant('tenant-beta').map(p => p.id), [alphaProj.id])
@@ -1852,6 +1852,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
       fingerprint TEXT NOT NULL,
       result TEXT NOT NULL
     );
+    ALTER TABLE projects ADD COLUMN environment TEXT NOT NULL DEFAULT 'local-lab';
     PRAGMA user_version = 0;
   `)
     const wsId = (raw.prepare('SELECT id FROM workspaces LIMIT 1').get() as { id: string }).id

@@ -420,8 +420,10 @@ test('a change that meets a full disk names the disk and the room it may need, a
   const cutOff = store.steps(() => {
     const log = statSync(`${store.path}-wal`).size
     assert.ok(log > MIB, 'the change is in the log')
+    // The log and its index take their room from the disk.
+    const index = statSync(`${store.path}-shm`).size
     assert.equal(
-      store.refusal(() => little() - log),
+      store.refusal(() => little() - log - index),
       said,
       'also while a server tries',
     )

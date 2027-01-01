@@ -122,6 +122,7 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
     // Simulate a pre-v6 database: no collection_path column and the old 4-column unique index.
     const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
     raw.exec(`
+    ALTER TABLE projects ADD COLUMN environment TEXT NOT NULL DEFAULT 'local-lab';
     PRAGMA user_version = 0;
     DROP INDEX IF EXISTS resource_samples_key;
     DROP TABLE resource_samples;
