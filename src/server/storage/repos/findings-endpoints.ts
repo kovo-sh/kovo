@@ -154,37 +154,33 @@ export function noteEndpointProbeWith(
   input: NoteEndpointProbeInput,
 ): EndpointRow | null {
   if (RESOURCE_STATIC_ASSET_RE.test(input.pathAndQuery)) return null
-  try {
-    host.assertTenantRun(input.runId)
-    const method = input.method.trim().toUpperCase()
-    // Endpoint rows are replayed as live request routes (matrix sweep base routes): case-sensitive segments
-    // (mixed-case RPC procedure / resource names) must survive.
-    const pathTemplate = normalizeEndpointTemplate(input.pathAndQuery.split('?')[0] || '/', {
-      preserveCase: true,
-    })
-    const existing = host.session.db
-      .select({ id: tables.endpoints.id })
-      .from(tables.endpoints)
-      .where(
-        and(
-          eq(tables.endpoints.runId, input.runId),
-          eq(tables.endpoints.origin, input.origin),
-          eq(tables.endpoints.method, method),
-          eq(tables.endpoints.pathTemplate, pathTemplate),
-        ),
-      )
-      .get()
-    if (!existing && input.status === 404) return null
-    return host.upsertEndpoint({
-      runId: input.runId,
-      origin: input.origin,
-      method,
-      pathTemplate,
-      source: input.source ?? 'surface_probe',
-      testedClasses: [input.testedClass],
-      ...(typeof input.scopeRevision === 'number' ? { scopeRevision: input.scopeRevision } : {}),
-    })
-  } catch {
-    return null
-  }
+  host.assertTenantRun(input.runId)
+  const method = input.method.trim().toUpperCase()
+  // Endpoint rows are replayed as live request routes (matrix sweep base routes): case-sensitive segments
+  // (mixed-case RPC procedure / resource names) must survive.
+  const pathTemplate = normalizeEndpointTemplate(input.pathAndQuery.split('?')[0] || '/', {
+    preserveCase: true,
+  })
+  const existing = host.session.db
+    .select({ id: tables.endpoints.id })
+    .from(tables.endpoints)
+    .where(
+      and(
+        eq(tables.endpoints.runId, input.runId),
+        eq(tables.endpoints.origin, input.origin),
+        eq(tables.endpoints.method, method),
+        eq(tables.endpoints.pathTemplate, pathTemplate),
+      ),
+    )
+    .get()
+  if (!existing && input.status === 404) return null
+  return host.upsertEndpoint({
+    runId: input.runId,
+    origin: input.origin,
+    method,
+    pathTemplate,
+    source: input.source ?? 'surface_probe',
+    testedClasses: [input.testedClass],
+    ...(typeof input.scopeRevision === 'number' ? { scopeRevision: input.scopeRevision } : {}),
+  })
 }

@@ -266,7 +266,7 @@ describe('asking the app whose cookie it is', () => {
   }
   const atom = (name: string, valueHmac: string, carrier: 'cookie' | 'header' = 'cookie') => ({
     ...{ carrier, name, valueHmac: valueHmac as WireBindingHmac },
-    ...({ vaultOrigin: 'in_run_jar', jarOrigin: 'other' } as const),
+    ...({ jwsCustody: 'non_jws', vaultOrigin: 'in_run_jar', jarOrigin: 'other' } as const),
   })
   async function settle(over: Partial<RenewalProofInput>) {
     const log: string[] = []

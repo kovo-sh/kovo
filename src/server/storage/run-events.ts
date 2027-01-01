@@ -51,6 +51,8 @@ export class RunEventSink {
   private readonly context: DbContext
   private readonly emitter: EventEmitter
   private readonly beforeStatement: () => void
+  /** Refused events by run: a report may be written long after the run ended, so only its deletion drops them. */
+  private readonly refused = new Map<string, number>()
   private insertStatement: ReturnType<typeof prepareEventInsert> | undefined
 
   constructor(config: RunEventSinkConfig) {
@@ -63,15 +65,31 @@ export class RunEventSink {
 
   /** Persist one (redacted) run event and publish it after commit. */
   append(runId: string | null, kind: string, message: string, detail: Record<string, unknown> = {}): EventRow {
-    const inserted = withBusyRetry(() => {
-      this.insertStatement ??= prepareEventInsert(this.db, this.workspaceId)
-      this.beforeStatement()
-      return this.insertStatement.get({
-        runId, kind, message: redact(message), detail: redactJsonValue(detail), createdAt: Date.now(),
+    let inserted: EventRow
+    try {
+      inserted = withBusyRetry(() => {
+        this.insertStatement ??= prepareEventInsert(this.db, this.workspaceId)
+        this.beforeStatement()
+        return this.insertStatement.get({
+          runId, kind, message: redact(message), detail: redactJsonValue(detail), createdAt: Date.now(),
+        })
       })
-    })
+    } catch (error) {
+      if (runId !== null) this.refused.set(runId, this.unstored(runId) + 1)
+      throw error
+    }
     this.publish([inserted])
     return inserted
+  }
+
+  /** How often an event of `runId` could not be stored since this store was opened. */
+  unstored(runId: string): number {
+    return this.refused.get(runId) ?? 0
+  }
+
+  /** `runId` was deleted. */
+  forget(runId: string): void {
+    this.refused.delete(runId)
   }
 
   /** Persist pre-redacted event drafts in one statement (exchange batches) and publish after commit. */

@@ -21,6 +21,7 @@ import {
   parseRunId,
   parseSessionId,
 } from '../core/ids/custody-ids.ts'
+import { isPermissionError } from './artifact-ttl.ts'
 import type { GcLivenessSnapshot } from './repos/evidence-pins.ts'
 import { emptyOrphanSweepReport } from './storage-maintenance-reports.ts'
 import type { OrphanSweepReport } from './storage-maintenance-reports.ts'
@@ -124,10 +125,9 @@ function isProtectedByActiveRunName(name: string, activeRunIds: ReadonlySet<RunI
   return false
 }
 
-/** A permission refusal (e.g. a non-root host facing a worker-owned `0o700` tree): counted, never silently skipped. */
-function isPermissionError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | null)?.code
-  return code === 'EACCES' || code === 'EPERM'
+/** Counts a refusal in the report. Anything else, such as an entry that is already gone, needs no count. */
+function noteRefusal(report: OrphanSweepReport, error: unknown): void {
+  if (isPermissionError(error)) report.scratchEacces += 1
 }
 
 /**
@@ -387,7 +387,8 @@ function sweepArtifactsDir(
     const stat = lstatSync(artifactsRoot)
     if (stat.isSymbolicLink() || !stat.isDirectory()) return
     entries = readdirSync(artifactsRoot, { withFileTypes: true })
-  } catch {
+  } catch (error) {
+    noteRefusal(report, error)
     return
   }
 
@@ -403,7 +404,8 @@ function sweepArtifactsDir(
     let info
     try {
       info = lstatSync(full)
-    } catch {
+    } catch (error) {
+      noteRefusal(report, error)
       continue
     }
     if (info.isSymbolicLink()) {
@@ -501,7 +503,8 @@ function sweepUnreferencedArtifactSubtree<T>(
     if (!stat.isDirectory()) return false
     initialDirMtimeMs = stat.mtimeMs
     entries = readdirSync(dir, { withFileTypes: true })
-  } catch {
+  } catch (error) {
+    noteRefusal(report, error)
     return false
   }
 
@@ -512,7 +515,8 @@ function sweepUnreferencedArtifactSubtree<T>(
     let info
     try {
       info = lstatSync(full)
-    } catch {
+    } catch (error) {
+      noteRefusal(report, error)
       continue
     }
     if (info.isSymbolicLink()) {
@@ -554,7 +558,8 @@ function sweepUnreferencedArtifactSubtree<T>(
         report.artifactDirsRemoved += 1
         return true
       }
-    } catch {
+    } catch (error) {
+      noteRefusal(report, error)
       return false
     }
   }
@@ -577,7 +582,8 @@ function sweepAgentSessionsDir(
     const stat = lstatSync(sessionsRoot)
     if (stat.isSymbolicLink() || !stat.isDirectory()) return
     entries = readdirSync(sessionsRoot, { withFileTypes: true })
-  } catch {
+  } catch (error) {
+    noteRefusal(report, error)
     return
   }
 
@@ -593,7 +599,8 @@ function sweepAgentSessionsDir(
     let info
     try {
       info = lstatSync(full)
-    } catch {
+    } catch (error) {
+      noteRefusal(report, error)
       continue
     }
     if (info.isSymbolicLink()) {

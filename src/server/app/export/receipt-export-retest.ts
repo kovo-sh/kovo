@@ -23,36 +23,49 @@ import type {
   PortablePatchRetestProof,
   StoredCompositeProof,
   UndecodableCompositeProof,
+  UnreadableRetestArtifact,
 } from './receipt-export-types.ts'
 
 // Pure resolver lives in `src/shared/` so the UI DAG summary obeys the same fail-closed rules.
 export { isKnownCompositeVerdict, mapCompositeVerdictToRetestVerdict }
 
+/** The `composite_patch_retest` artifacts of these retests by ID, and every cited artifact that could not be read. */
 export function loadRetestCompositeArtifacts(
   storage: Store,
   runId: string,
   retestRows: ReadonlyArray<typeof retestRuns.$inferSelect>,
-): Map<string, Record<string, unknown>> {
-  const retestArtifactsById = new Map<string, Record<string, unknown>>()
+): { byId: Map<string, Record<string, unknown>>; unreadable: UnreadableRetestArtifact[] } {
+  const byId = new Map<string, Record<string, unknown>>()
+  const unreadable: UnreadableRetestArtifact[] = []
+  const ownsEvidence = storage.client.prepare('SELECT 1 FROM evidence WHERE id = ? AND run_id = ?')
   for (const rt of retestRows) {
-    for (const evId of rt.evidenceIds ?? []) {
-      if (retestArtifactsById.has(evId)) continue
+    for (const artifactId of rt.evidenceIds ?? []) {
+      if (byId.has(artifactId) || !ownsEvidence.get(artifactId, runId)) continue
+      let content: string | null
       try {
-        const art = storage.artifact(runId, evId)
-        const parsed = JSON.parse(art.content) as unknown
-        if (
-          parsed &&
-          typeof parsed === 'object' &&
-          (parsed as Record<string, unknown>).kind === 'composite_patch_retest'
-        ) {
-          retestArtifactsById.set(evId, parsed as Record<string, unknown>)
-        }
-      } catch {
-        /* non-JSON or missing artifact */
+        content = storage.session.readArtifactFile(runId, artifactId)
+      } catch (error) {
+        const { code, syscall } = error as NodeJS.ErrnoException
+        if (code === undefined || syscall === undefined) throw error
+        unreadable.push({ findingId: rt.findingId, retestId: rt.id, artifactId, code })
+        continue
       }
+      const parsed = content === null ? null : parseJsonObject(content)
+      if (parsed?.kind === 'composite_patch_retest') byId.set(artifactId, parsed)
     }
   }
-  return retestArtifactsById
+  return { byId, unreadable }
+}
+
+/** The JSON object in `content`; `null` for the text of an artifact of another kind. */
+function parseJsonObject(content: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(content)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    throw error
+  }
 }
 
 /** Exhaustive over the edge union: a new kind is a compile error here until listed. */

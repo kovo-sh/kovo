@@ -445,8 +445,12 @@ export function sanitizeProviderStream(
   function push(frame: DecodedSseFrame, controller: Output) {
     frames.push(frame)
     if (frame.kind !== 'control') {
-      if (onFrame) {
-        try { onFrame(frame.kind === 'done' ? '[DONE]' : frame.data) } catch { /* frame observer must never break the stream */ }
+      try {
+        onFrame?.(frame.kind === 'done' ? '[DONE]' : frame.data)
+      } catch (cause) {
+        // Typed, so the transport never takes our own error for a dropped connection and pays for the turn again.
+        const name = cause instanceof Error ? cause.name : typeof cause
+        throw new StreamFault('frame_observer_failed', `Kovo could not read a model stream frame (${name}).`, { cause })
       }
     }
     if (frame.kind === 'done' || (frame.kind === 'event' && frame.terminal)) {

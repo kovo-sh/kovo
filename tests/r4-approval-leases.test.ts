@@ -511,3 +511,42 @@ test('R4-H-1: stored patterns persist explicit source and missing/legacy source 
   assert.equal(routePat?.source, 'card_path', 'stored route pattern must persist explicit source=card_path')
   assert.equal(prefixPat?.source, 'operator_explicit', 'stored prefix pattern must persist explicit source=operator_explicit')
 })
+
+test('an approval never leases a route the operator did not name: no scope is refused, approve-all approves once', t => {
+  const store = makeStore(t)
+  const { runId, run, worker } = setupTier3Run(store)
+  const card = (pathAndQuery: string) =>
+    store.createApprovalRequest(run, worker, {
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery,
+      rationale: 'Lease-eligible medium-risk write',
+      requestPreview: '{}',
+      riskLevel: 'medium',
+    })
+  const send = (body: object) =>
+    store.command(runCommand.parse({ requestId: randomUUID(), runId, ...body }))
+  const leases = () => store.listApprovalLeases(runId, 'active').length
+
+  const named = card('/api/notes')
+  const decide = { action: 'decide_approval', approvalId: named.id }
+  assert.throws(() => send({ ...decide, decision: 'approved' }), /scope/)
+  assert.equal(store.getApprovalRequest(runId, named.id).status, 'pending')
+
+  const listed = [card('/api/items'), card('/api/orders')]
+  send({ action: 'approve_all_pending', approvalIds: listed.map(({ id }) => id) })
+  for (const { id } of listed)
+    assert.equal(store.getApprovalRequest(runId, id).status, 'approved')
+  assert.equal(leases(), 0, 'approve-all grants no lease')
+  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/items'), false)
+
+  // A denial needs no scope: it covers its one card and leases nothing.
+  const denied = card('/api/drafts')
+  send({ action: 'decide_approval', approvalId: denied.id, decision: 'denied' })
+  assert.equal(store.getApprovalRequest(runId, denied.id).status, 'denied')
+
+  // The same card, with the route named, still gets its lease.
+  send({ ...decide, decision: 'approved', scope: 'route' })
+  assert.equal(leases(), 1)
+  assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'POST', '/api/notes'), true)
+})

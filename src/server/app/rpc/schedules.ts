@@ -60,7 +60,9 @@ async function launchScheduledScan(
     requestId: randomUUID(),
     approvalPolicy: preset.approvalPolicy === 'yolo' ? 'auto_review' : preset.approvalPolicy,
   })
-  const { id: runId } = await runsRpc.createRun(ctx, input)
+  const { id: runId, reviewError } = await runsRpc.createRun(ctx, input)
+  if (reviewError !== null)
+    throw new Error(`Run ${runId} did not reach scope review: ${reviewError}`)
   const run = db.run(runId)
   const approved = new Set(defaultScope)
   await runsRpc.commandRun(ctx, {

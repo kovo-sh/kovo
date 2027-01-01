@@ -10,7 +10,8 @@
  *     full Script API (`kovo-run` probes and proves).
  *   - Each child runs on its OWN signal, `AbortSignal.any([runSignal, child.controller.signal])`: the Root's
  *     `stop_worker` (`stop()`) aborts that one child (status `stopped_by_root`, its reason in the report summary),
- *     never a sibling nor the run; it settles through the same path as any other exit (attempt slot freed, the board
+ *     never a sibling nor the run. An attempt sibling whose own lead another attempt proved is aborted the same way by
+ *     the host (status `sibling_confirmed`, never counted as the Root's). Either settles through the same path as any other exit (attempt slot freed, the board
  *     leads it still claims reopened, report queued).
  *   - Root messages are targeted board notes (`SwarmBoard.postMessage`); a child reads them through its O(N) scoped
  *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical). One no turn of
@@ -70,9 +71,10 @@ import { runMinimalCodingWorker } from './worker-loop.ts'
 import { startWorkerTimeline, type WorkerTimeline } from './worker-timeline.ts'
 import { withWorkerIdentity } from './seam-worker-identity.ts'
 import {
+  requestedStopSummary,
   sessionStopCause,
-  stoppedByRootSummary,
   workerStatusOf,
+  WorkerStopRequest,
   type WorkerStopCause,
 } from './worker-stop-cause.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from './worker-loop.ts'
@@ -151,13 +153,13 @@ interface PoolWorker {
   readonly startedMs: number
   endedMs: number | null
   turns: number
-  /** This child's own abort (the Root's `stop_worker`); its session runs on `signal`. */
+  /** This child's own abort (a `WorkerStopRequest`); its session runs on `signal`. */
   readonly controller: AbortController
   /** `AbortSignal.any([runSignal, controller.signal])`. */
   readonly signal: AbortSignal
-  /** The Root's `stop_worker` reason (`null`: never stopped by the Root). */
-  stopReason: string | null
-  /** Defers a Root stop landing mid prove round until the round settles (bounded by the run deadline). */
+  /** The first stop asked of it alone (`null`: none). */
+  stopRequest: WorkerStopRequest | null
+  /** Defers a requested stop landing mid prove round until the round settles (bounded by the run deadline). */
   readonly grace: WorkerSettlementGrace
   wireHops: number
   proves: number
@@ -242,7 +244,8 @@ export class SwarmWorkerPool {
     if (group !== null)
       this.forks.join(group, spec.workerId, {
         isSettledBy: c => this.o.board.leads.isSettledBy(spec.lead, c),
-        cancel: reason => void this.stop(spec.workerId, reason),
+        cancel: reason =>
+          void this.requestStop(spec.workerId, new WorkerStopRequest('sibling_confirmed', reason)),
       })
     const controller = new AbortController()
     const signal = AbortSignal.any([this.o.signal, controller.signal])
@@ -255,7 +258,7 @@ export class SwarmWorkerPool {
       turns: 0,
       controller,
       signal,
-      stopReason: null,
+      stopRequest: null,
       grace: new WorkerSettlementGrace(counter, this.runtime),
       wireHops: 0,
       proves: 0,
@@ -278,13 +281,18 @@ export class SwarmWorkerPool {
    * mid prove round aborts once that round settles, never past the run deadline (`WorkerSettlementGrace`).
    */
   stop(workerId: string, reason: string): RootStopWorkerOutcome {
+    const outcome = this.requestStop(workerId, new WorkerStopRequest('stopped_by_root', reason))
+    if (outcome === 'stop_requested') this.o.counter('worker.stop_requested_by_root')
+    return outcome
+  }
+
+  /** Abort one running child for `request`; the first request names the cause. */
+  private requestStop(workerId: string, request: WorkerStopRequest): RootStopWorkerOutcome {
     const w = this.workers.get(workerId)
     if (w === undefined || !this.running.has(w)) return 'not_running'
-    if (w.stopReason !== null) return 'already_stopping'
-    w.stopReason = reason
-    this.o.counter('worker.stop_requested_by_root')
-    const abort = (): void => w.controller.abort(new Error(`stop_worker: ${reason}`))
-    w.grace.requestStop(abort, this.o.deadlineMs())
+    if (w.stopRequest !== null) return 'already_stopping'
+    w.stopRequest = request
+    w.grace.requestStop(() => w.controller.abort(request), this.o.deadlineMs())
     return 'stop_requested'
   }
 
@@ -398,7 +406,7 @@ export class SwarmWorkerPool {
       w.summary = describeFailure(err)
       const disposition = childFailureDisposition(err)
       if (w.signal.aborted && disposition.kind !== 'fatal_contract') {
-        // A throw after the run's (or the Root's) abort, e.g. an aborted workspace open, is the stop itself.
+        // A throw after the run's (or its own) abort, e.g. an aborted workspace open, is the stop itself.
         cause = this.abortCause(w)
         o.counter('worker.throw_after_abort')
         return
@@ -441,8 +449,8 @@ export class SwarmWorkerPool {
         o.counter('worker.workspace_release_failed')
         w.summary ||= errorSummary(err)
       }
-      if (cause.kind === 'stopped_by_root' && w.stopReason !== null)
-        w.summary = stoppedByRootSummary(w.stopReason, w.summary)
+      if (w.stopRequest !== null && cause.kind === w.stopRequest.kind)
+        w.summary = requestedStopSummary(w.stopRequest, w.summary)
       if (!this.disposed) this.settle(w, cause)
     }
   }
@@ -451,10 +459,10 @@ export class SwarmWorkerPool {
     return `${this.o.sessionPrefix}:${workerId}`
   }
 
-  /** An aborted child: `stopped_by_root` when only the Root's `stop_worker` fired, else the run's `aborted`. */
+  /** An aborted child: who asked for its stop when only that fired, else the run's `aborted`. */
   private abortCause(w: PoolWorker): WorkerStopCause {
-    return w.stopReason !== null && !this.o.signal.aborted
-      ? { kind: 'stopped_by_root' }
+    return w.stopRequest !== null && !this.o.signal.aborted
+      ? { kind: w.stopRequest.kind }
       : { kind: 'run_stopped', status: 'aborted' }
   }
 

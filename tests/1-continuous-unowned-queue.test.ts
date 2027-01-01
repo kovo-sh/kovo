@@ -130,6 +130,7 @@ describe('the open operations', () => {
       origin: at,
       wireObservedServedIdParams: [],
       answeringPersonas: { mia: [302] },
+      anonymousCarriers: [],
       personaCoverage: 'redirect_only',
       actedBasis: { kind: 'prg_write_3xx' },
       redirectLocations: ['/orders/:id'],

@@ -230,7 +230,7 @@ describe('(c) kovo-board open', () => {
     assert.doesNotMatch(h.row('POST /exports'), /wireAnomalies/)
   })
 
-  it('CLEAN: never names an anomaly of a public read', t => {
+  it('CLEAN: never names a status split of a public read; a canary redirect stays named', t => {
     const h = harness(t)
     h.send('GET /news', 'ada', 200)
     h.send('GET /news', 'bob', 500)
@@ -243,7 +243,7 @@ describe('(c) kovo-board open', () => {
     const off = { location: 'https://canary.test/landing' }
     const canary = { redirectCanaryOrigin: 'https://canary.test' }
     h.send('GET /go', 'anonymous', 302, off, canary)
-    assert.doesNotMatch(h.command('open').text, /redirect_canary/)
+    assert.match(h.row('GET /go'), /\twireAnomalies=redirect_canary\(x\d+\)/)
     h.browserFrame('GET', '/exports')
     assert.doesNotMatch(h.command('open').text, /unexplored_template/)
   })

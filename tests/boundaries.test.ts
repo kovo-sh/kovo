@@ -299,7 +299,7 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
     origin: northstar, method: 'POST', pathAndQuery: '/other', rationale: 'Second probe', requestPreview: 'POST /other',
   })
   assert.equal(storage.listApprovalRequests(runId, 'pending').length, 2)
-  storage.command({ requestId: randomUUID(), runId, action: 'decide_approval', approvalId: req1.id, decision: 'approved' })
+  storage.command({ requestId: randomUUID(), runId, action: 'decide_approval', approvalId: req1.id, decision: 'approved', scope: 'once' })
   storage.command({ requestId: randomUUID(), runId, action: 'decide_approval', approvalId: req2.id, decision: 'denied' })
   assert.equal(storage.getApprovalRequest(runId, req1.id).status, 'approved')
   assert.equal(storage.getApprovalRequest(runId, req2.id).status, 'denied')

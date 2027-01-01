@@ -444,6 +444,10 @@ export interface DbSession {
     message: string,
     detail?: Record<string, unknown>,
   ): typeof tables.events.$inferSelect
+  /** How often an event of the run could not be stored since this store was opened. */
+  unstoredEvents(runId: string): number
+  /** The run was deleted: nobody asks for its count again. */
+  forgetUnstoredEvents(runId: string): void
   message(
     runId: string,
     threadId: string,
