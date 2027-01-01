@@ -24,11 +24,13 @@ import { test, type TestContext } from 'node:test'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { createFileDurable, writeFileDurable } from '../src/server/core/fs/durable-file.ts'
 import { createPersona, updatePersona } from '../src/domain.ts'
-import { createActionContext, type ActionContext } from '../src/server/app/action-context.ts'
 import { loadOrCreateReceiptSigningKeyPair } from '../src/server/app/export/receipt-export-signing.ts'
-import { personasRpc } from '../src/server/app/rpc/personas.ts'
 import { runsRpc } from '../src/server/app/rpc/runs.ts'
-import { createProjectPersona, updateProjectPersona } from '../src/server/boundary/custody/vault.ts'
+import {
+  createProjectPersona,
+  deleteProjectPersona,
+  updateProjectPersona,
+} from '../src/server/boundary/custody/vault.ts'
 import { OobDrainCoordinator } from '../src/server/core/ports/oob-drain.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { commitFinalReport } from '../src/server/orchestration/assignments/report-finalizer.ts'
@@ -613,18 +615,14 @@ test('a call that changes something is answered once all it did is on the disk',
   const profileId = storage.modelProfileRows.listByProvider(provider.id)[0]!.id
   const accountFile = `credentials/${storage.boundaryRows.findProjectPersona(projectId, persona.id)!.credentialId}`
   const keyFile = `credentials/${provider.credentialId}`
-  const ctx = createActionContext({
-    store: () => storage,
-    execution: () => ({ wake: () => {} }) as ReturnType<ActionContext['execution']>,
-  })
   const calls: Record<string, () => unknown> = {
     budget: () =>
-      runsRpc.commandRun(ctx, {
+      storage.command({
         ...{ action: 'raise_budget', runId, requestId: crypto.randomUUID() },
         ...{ budgetUsd: 77, resume: false },
       }),
     account: () =>
-      personasRpc.removePersona(ctx, {
+      deleteProjectPersona(storage, {
         ...{ requestId: crypto.randomUUID(), projectId, personaId: persona.id },
       }),
     key: () => deleteModelProfile(profileId, storage),
