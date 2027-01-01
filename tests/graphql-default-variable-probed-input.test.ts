@@ -135,9 +135,9 @@ describe('a GraphQL argument whose variable has a default in the document', () =
     assert.deepEqual(changedBy(WITH_DEFAULTS, {}, { search: 'payload' }), ['graphql_arg:search'])
   })
 
-  it('closes input_execution once each declared argument was tested', () => {
+  it('leaves no argument untested once each was, and its other sinks open', () => {
     const row = rowAfter(WITH_DEFAULTS, [BASE, SEARCH_CHANGED], [BASE, FIRST_CHANGED])
-    assert.deepEqual(row, { untested: [], owesInput: false })
+    assert.deepEqual(row, { untested: [], owesInput: true })
   })
 
   it('is not credited when the round sent the same value', () => {
@@ -148,12 +148,12 @@ describe('a GraphQL argument whose variable has a default in the document', () =
 })
 
 describe('the same GraphQL document without defaults', () => {
-  it('names the changed argument and closes once each was tested', () => {
+  it('names the changed argument until each was tested', () => {
     assert.deepEqual(changedBy(WITHOUT_DEFAULTS, BASE, SEARCH_CHANGED), ['graphql_arg:search'])
     const one = rowAfter(WITHOUT_DEFAULTS, [BASE, SEARCH_CHANGED])
     assert.deepEqual(one, { untested: ['first'], owesInput: true })
     const both = rowAfter(WITHOUT_DEFAULTS, [BASE, SEARCH_CHANGED], [BASE, FIRST_CHANGED])
-    assert.deepEqual(both, { untested: [], owesInput: false })
+    assert.deepEqual(both, { untested: [], owesInput: true })
   })
 
   it('never credits an argument the document writes as a literal', () => {

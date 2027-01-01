@@ -1,4 +1,4 @@
-/** A spec that bounds an operation's inputs, for tests of what a verdict closes once they are known. */
+/** A spec that bounds an operation's inputs, for tests of what stays owed once they are known. */
 import assert from 'node:assert/strict'
 import type { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 

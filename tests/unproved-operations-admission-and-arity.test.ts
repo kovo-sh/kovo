@@ -105,20 +105,20 @@ describe('refuting one field of an operation', () => {
     assert.equal(owes(s), true, 'tags, body or metadataUrl may still be read')
   })
 
-  it('clean twin: closes it under a schema of that one field, and never under one of two', () => {
+  it('leaves it open under a schema too, however many of its fields were refuted', () => {
     const one = surface()
     one.declare(OP, 'name')
     one.send(OP, 'member', 201, { fields: { name: 'v' } })
     assert.equal(owes(one), true)
     one.refute(OP, 'name')
-    assert.equal(owes(one), false)
+    assert.equal(owes(one), true, 'its other sinks are untried')
     const two = surface()
     two.declare(OP, 'name', 'metadataUrl')
     two.send(OP, 'member', 201, { fields: { name: 'v' } })
     two.refute(OP, 'name')
     assert.equal(owes(two), true)
     two.refute(OP, 'metadataUrl')
-    assert.equal(owes(two), false, 'each declared field was tested')
+    assert.equal(owes(two), true, 'each declared field was tested, for one sink')
   })
 })
 

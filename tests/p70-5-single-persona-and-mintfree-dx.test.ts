@@ -16,6 +16,7 @@ import { rejectHintOf } from '../src/server/engine/coding-swarm/kovo-run-prove-t
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { claimOf, type FrontierItem } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import type { ProveRejectionFacts } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import {
@@ -79,8 +80,7 @@ function surface() {
       assert.equal(ledger.recordExchange({ ...spelled(op), ...by, ...round }).kind, 'recorded')
     },
     judge: (op: string, persona: string, oracle: string) => {
-      const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-      const proof = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
+      const proof = { oracle, persona, ...closingVerdictOf(oracle) }
       assert.equal(
         ledger.recordProve({
           attestedOwners: [],

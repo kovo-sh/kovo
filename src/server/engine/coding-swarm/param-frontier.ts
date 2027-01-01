@@ -2,8 +2,7 @@
  * How far the run got on each request parameter the app declares on an operation ({@link ParamCoverageState}): a spec's
  * `paramSlots`, a GraphQL schema's arguments and the fields of an answered page's forms, against the names the run sent and
  * the ones its settling verdicts tested. Raw facts: nothing here ranks or gates work (Harness Law 3). The run's surface
- * ledger holds every side, so this keeps no copy of any. {@link inputsLeftOf} counts the inputs still owed a verdict: the
- * declared ones, the undeclared ones sent, and the undeclared ones an earlier session sent, of which only a count is kept.
+ * ledger holds every side, so this keeps no copy of any.
  *
  * Only declared names ever leave this module. A sent name may be data (a JSON map keyed by e-mail), so it is only ever
  * taken away. Query, body and GraphQL names stay apart: sending a body `sortBy` says nothing of `?sortBy=`.
@@ -43,23 +42,31 @@ export interface UnsentParams {
 /**
  * How far this run got on one declared parameter. `unsent`: no request that sent it was served, whatever refused it
  * (`400`, `401`, `403`, `422`). `explored_only`: a request outside a prove round sent it and was answered `2xx` / `3xx`.
- * `proved`: a settling verdict tested it, for each family that verdict answers.
+ * `proved`: a settling verdict tested it; each such verdict's oracle and the families it answers.
  */
 export type ParamCoverageState =
   | { readonly kind: 'unsent' }
   | { readonly kind: 'explored_only' }
-  | { readonly kind: 'proved'; readonly families: readonly ProofFamily[] }
+  | { readonly kind: 'proved'; readonly verdicts: readonly Omit<ProvedParam, 'param'>[] }
 
 /** One parameter a settling verdict tested, for one family it answers. */
 export interface ProvedParam {
   readonly param: ParamName
   readonly family: ProofFamily
+  /** Whose verdict it was: it speaks for that oracle's own sink alone. */
+  readonly oracle: string
+}
+
+/** A declared parameter some `input_execution` verdict tested. */
+export interface TestedParam extends DeclaredParam {
+  /** The distinct oracles of those verdicts, first-seen order: every other input sink is still untried on it. */
+  readonly testedBy: readonly string[]
 }
 
 /**
  * What the run knows of one row's parameters. `undeclared`: no spec, schema or form the host could read names one or says
- * there is none, so the handler may read any. `declared`: how far the run got on the ones declared; both lists empty means
- * each was tested, or a spec or schema declares none beside path ids and credentials. Where only a form declares them, the
+ * there is none, so the handler may read any. `declared`: how far the run got on the ones declared; every list empty means
+ * a spec or schema declares none beside path ids and credentials. Where only a form declares them, the
  * handler may still read others ({@link ParamContract}).
  */
 export type ParamKnowledge =
@@ -69,6 +76,7 @@ export type ParamKnowledge =
       readonly unsent: UnsentParams
       /** Explored, or proved for other families alone: none has an `input_execution` verdict of its own. */
       readonly exploredOnly: readonly DeclaredParam[]
+      readonly tested: readonly TestedParam[]
     }
 
 /**
@@ -228,6 +236,7 @@ export class ParamFrontier {
     const stateOf = coverageStateReader(at.sentParams, proved)
     const unsent: DeclaredParam[] = []
     const exploredOnly: DeclaredParam[] = []
+    const tested: TestedParam[] = []
     for (const [key, param] of declared) {
       if (objects.has(key)) continue
       const state = stateOf(key)
@@ -238,9 +247,13 @@ export class ParamFrontier {
         case 'explored_only':
           exploredOnly.push(param)
           break
-        case 'proved':
-          if (!state.families.includes('input_execution')) exploredOnly.push(param)
+        case 'proved': {
+          const inputVerdicts = state.verdicts.filter(v => v.family === 'input_execution')
+          const testedBy = [...new Set(inputVerdicts.map(v => v.oracle))]
+          if (testedBy.length === 0) exploredOnly.push(param)
+          else tested.push({ ...param, testedBy })
           break
+        }
         default:
           assertNever(state, 'ParamCoverageState')
       }
@@ -250,6 +263,7 @@ export class ParamFrontier {
       kind: 'declared',
       unsent: unsent.length === 0 ? NOTHING_UNSENT : { names: unsent, unreadRequests },
       exploredOnly,
+      tested,
     }
   }
 
@@ -269,42 +283,12 @@ function coverageStateReader(
   proved: readonly ProvedParam[],
 ): (key: string) => ParamCoverageState {
   const explored = sentParams.filter(p => p.explored).map(pathKeyOf)
-  const tested = proved.map(({ param, family }) => ({ at: pathKeyOf(param), family }))
+  const tested = proved.map(({ param, ...verdict }) => ({ at: pathKeyOf(param), verdict }))
   return key => {
-    const families = new Set(tested.filter(t => isWithin(t.at, key)).map(t => t.family))
-    if (families.size > 0) return { kind: 'proved', families: [...families] }
+    const verdicts = tested.filter(t => isWithin(t.at, key)).map(t => t.verdict)
+    if (verdicts.length > 0) return { kind: 'proved', verdicts }
     return explored.some(at => isWithin(at, key)) ? { kind: 'explored_only' } : { kind: 'unsent' }
   }
-}
-
-/** The inputs of one operation no verdict has tested; `unread`: a request there held names the host could not all read. */
-export type InputsLeft =
-  | { readonly kind: 'unread' }
-  | {
-      readonly kind: 'read'
-      /** Those the app declares, or that sit inside an object it declares. */
-      readonly declared: number
-      readonly observed: number
-    }
-
-/**
- * Counts the distinct inputs `records` (every spelling of one operation) declare or were sent, an object named by its
- * fields alone, less the names in `elsewhere` and the ones `tested` names. A header or cookie counts only once declared: any
- * request may carry one no app reads. Never shown or ranked. A checkpoint keeps no undeclared sent name, only how many it
- * dropped untested (`undeclaredSentCount`): a resumed run counts those as observed, beside the ones it sends itself.
- */
-export function inputsLeftOf(
-  records: readonly SurfaceOperationRecord[],
-  elsewhere: readonly string[],
-  tested: readonly ParamName[],
-): InputsLeft {
-  if (records.some(o => o.unreadRequests > 0)) return { kind: 'unread' }
-  const { left, declared } = untestedPlacesOf(records, elsewhere, tested)
-  const isDeclared = (key: string): boolean =>
-    declared.has(key) || [...parentsOf(key)].some(parent => declared.has(parent))
-  const declaredLeft = left.filter(isDeclared).length
-  const dropped = records.reduce((sum, o) => sum + o.undeclaredSentCount, 0)
-  return { kind: 'read', declared: declaredLeft, observed: left.length - declaredLeft + dropped }
 }
 
 /** The `undeclaredSentCount` to save for `o`, whose checkpoint names only `saved` of what was sent there. */
@@ -313,22 +297,22 @@ export function undeclaredSentCountOf(
   saved: readonly ParamName[],
   tested: readonly ParamName[],
 ): number {
-  const { left, declared } = untestedPlacesOf([o], [], tested)
+  const { left, declared } = untestedPlacesOf(o, tested)
   const named = new Set(saved.map(pathKeyOf))
   return o.undeclaredSentCount + left.filter(key => !declared.has(key) && !named.has(key)).length
 }
 
-/** The places {@link inputsLeftOf} counts (`pathKeyOf`), and every place `records` declare. */
+/**
+ * The distinct places (`pathKeyOf`) `o` declares or was sent, an object named by its fields alone, less the ones `tested`
+ * names, and every place it declares. A header or cookie counts only once declared: any request may carry one no app reads.
+ */
 function untestedPlacesOf(
-  records: readonly SurfaceOperationRecord[],
-  elsewhere: readonly string[],
+  o: SurfaceOperationRecord,
   tested: readonly ParamName[],
 ): { readonly left: readonly string[]; readonly declared: ReadonlySet<string> } {
-  const keysOf = (params: readonly ParamName[]): Set<string> =>
-    new Set(params.filter(({ name }) => !elsewhere.includes(name)).map(pathKeyOf))
-  const declared = keysOf(records.flatMap(declaredParamsOf))
-  const sent = records.flatMap(o => o.sentParams)
-  const named = keysOf(sent.filter(({ plane }) => plane !== 'header' && plane !== 'cookie'))
+  const keysOf = (params: readonly ParamName[]): Set<string> => new Set(params.map(pathKeyOf))
+  const declared = keysOf(declaredParamsOf(o))
+  const named = keysOf(o.sentParams.filter(({ plane }) => plane !== 'header' && plane !== 'cookie'))
   const keys = new Set([...declared, ...named])
   const objects = new Set([...keys].flatMap(key => [...parentsOf(key)]))
   const done = tested.map(pathKeyOf)
