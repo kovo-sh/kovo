@@ -578,11 +578,20 @@ function connectThroughGate(
     let head = Buffer.alloc(0)
     const done = (value: { kind: 'tunnel'; socket: net.Socket } | Refused) => {
       socket.off('data', onData)
+      socket.off('close', onClose)
       signal.removeEventListener('abort', onAbort)
       if (value.kind !== 'tunnel') socket.destroy()
       resolve(value)
     }
+    const unreachable = (why: string) =>
+      done(
+        refused(
+          'gate_unreachable',
+          `The lab egress gate is unreachable (${why}); is the lab running?`,
+        ),
+      )
     const onAbort = () => done(cancelled(host))
+    const onClose = () => unreachable('it closed the connection without an answer')
     const onData = (chunk: Buffer) => {
       head = Buffer.concat([head, chunk])
       const end = head.indexOf('\r\n\r\n')
@@ -596,14 +605,8 @@ function connectThroughGate(
     if (signal.aborted) return onAbort()
     signal.addEventListener('abort', onAbort, { once: true })
     socket.on('data', onData)
-    socket.once('error', error =>
-      done(
-        refused(
-          'gate_unreachable',
-          `The lab egress gate is unreachable (${errorCode(error)}); is the lab running?`,
-        ),
-      ),
-    )
+    socket.once('close', onClose)
+    socket.once('error', error => unreachable(errorCode(error)))
     socket.once('connect', () =>
       socket.write(
         `CONNECT ${host}:${endpoint.port} HTTP/1.1\r\nhost: ${host}:${endpoint.port}\r\n\r\n`,
