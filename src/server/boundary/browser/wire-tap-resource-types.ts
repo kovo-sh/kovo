@@ -1,8 +1,9 @@
 /**
  * WireTap resource + request-shaping bedrock (sibling of `wire-tap.ts`):
  *
- *  - `STATIC_RESOURCE_TYPES`: passive sub-resources (images, styles, fonts, media, scripts, manifests, text tracks)
- *    never carry an operation; the operation ledger and the round exchange ledger record operation-bearing hops only.
+ *  - {@link BrowserResourceSurface}: what a hop is to the operation ledger and the round exchange ledger. Bundle types
+ *    (styles, fonts, scripts, manifests, text tracks) never carry an operation; an image or media request is judged once
+ *    it is answered, so a route that serves one (`/invoices/7/scan`) is recorded and a static file (`/logo.png`) is not.
  *  - B4 cache bedrock: a page hop never carries an HTTP cache validator (`If-None-Match` / `If-Modified-Since`), so
  *    the target always answers with a full representation (a `304` would leave the recorded exchange body-less), and
  *    each live page root disables Chromium's HTTP cache over CDP (`Network.setCacheDisabled`).
@@ -14,26 +15,88 @@
  *  - RFC 9111 `Cache-Control` / `Vary` reads of the run's immutable static-chunk cache.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { type HeaderBag, headerCI } from '../../core/http/header-read.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isRfcRequestCredentialHeader } from '../transport/request-admission-headers.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
-/** Passive sub-resources never carry an operation; ledgers record operation-bearing requests only. */
-const STATIC_RESOURCE_TYPES: Readonly<Record<string, true>> = {
-  image: true,
-  stylesheet: true,
-  font: true,
-  media: true,
-  script: true,
-  manifest: true,
-  texttrack: true,
+/** What one page hop is to the ledgers that record operations. */
+export type BrowserResourceSurface =
+  /** A document, `fetch`, `xhr`, socket, or any type Chromium does not name as a sub-resource. */
+  | { readonly kind: 'operation' }
+  /** A style, font, script, manifest or text track of the page's own bundle. */
+  | { readonly kind: 'static_bundle' }
+  /** An image or media request no answer has judged yet (unsent, refused or unanswered). */
+  | { readonly kind: 'unanswered_media' }
+  /** An answered image or media file the app serves as is ({@link isServedStaticFile}). */
+  | { readonly kind: 'static_media' }
+  /** Any other answered image or media request: a route produced it. */
+  | { readonly kind: 'dynamic_media' }
+
+/** The surface of a hop before its answer. */
+export function requestSurfaceOf(
+  resourceType: string,
+): Extract<
+  BrowserResourceSurface,
+  { readonly kind: 'operation' | 'static_bundle' | 'unanswered_media' }
+> {
+  switch (resourceType) {
+    case 'image':
+    case 'media':
+      return { kind: 'unanswered_media' }
+    case 'stylesheet':
+    case 'font':
+    case 'script':
+    case 'manifest':
+    case 'texttrack':
+      return { kind: 'static_bundle' }
+    default:
+      return { kind: 'operation' }
+  }
 }
 
-/** Chromium resource type of a passive sub-resource ({@link STATIC_RESOURCE_TYPES}). */
-export function isStaticResourceType(resourceType: string): boolean {
-  return Object.hasOwn(STATIC_RESOURCE_TYPES, resourceType)
+/** The surface of an answered hop: an image or media request is decided by its URL and response headers. */
+export function answeredSurfaceOf(
+  resourceType: string,
+  url: URL,
+  responseHeaders: HeaderBag,
+): Exclude<BrowserResourceSurface, { readonly kind: 'unanswered_media' }> {
+  const asked = requestSurfaceOf(resourceType)
+  if (asked.kind !== 'unanswered_media') return asked
+  return { kind: isServedStaticFile(url, responseHeaders) ? 'static_media' : 'dynamic_media' }
+}
+
+/** Whether the operation ledger, the captured frames and the round exchange ledger record the hop. */
+export function carriesOperation(surface: BrowserResourceSurface): boolean {
+  switch (surface.kind) {
+    case 'operation':
+    case 'dynamic_media':
+      return true
+    case 'static_bundle':
+    case 'unanswered_media':
+    case 'static_media':
+      return false
+    default:
+      return assertNever(surface, 'BrowserResourceSurface')
+  }
+}
+
+/**
+ * The URL names a file (an extension, no query) and the answer says it is one file for everybody: a file-system
+ * `Last-Modified`, or a shared cache lifetime. An answer that is `private`, `no-store` or varies by credential never
+ * is. Any doubt reads as a route, so the hop is recorded.
+ */
+function isServedStaticFile(url: URL, headers: HeaderBag): boolean {
+  const file = url.pathname.slice(url.pathname.lastIndexOf('/') + 1)
+  const dot = file.lastIndexOf('.')
+  if (url.search !== '' || dot <= 0 || dot === file.length - 1) return false
+  const cacheControl = headerCI(headers, 'cache-control')
+  const directives = cacheControlDirectives(cacheControl)
+  if (directives.has('private') || directives.has('no-store')) return false
+  if (variesOnCredentials(headerCI(headers, 'vary'))) return false
+  return headerCI(headers, 'last-modified') !== '' || isImmutableCacheControl(cacheControl)
 }
 
 /**

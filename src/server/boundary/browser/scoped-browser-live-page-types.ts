@@ -290,7 +290,7 @@ export interface HostScopedLivePage extends ScopedLivePage {
 }
 
 /**
- * One brokered, operation-bearing hop of a round-bound live page (never a passive static resource or asset hydration),
+ * One brokered, operation-bearing hop of a round-bound live page (never a static resource or asset hydration),
  * handed to its proof round's exchange ledger with the round's own host order stamps.
  */
 export interface LiveRoundHop {
@@ -391,7 +391,7 @@ export interface LiveRoundTap {
   readonly onUnrecorded: (hop: LiveUnansweredHop) => void
   /** An operation-bearing hop that never left the host; like `commit`. */
   readonly onUnsent: (hop: LiveUnsentHop) => void
-  /** A passive static-resource hop, told just before it is sent: never committed, only read for a sink nonce. */
+  /** A passive sub-resource hop, told just before it is sent: only read for a sink nonce (`commit` gets answered dynamic media). */
   readonly onStaticHop: (hop: LiveUncommittedHop) => void
   /** A page socket sent a client frame after the script had handed the lease `nonces` (frame bytes are never read). */
   readonly onExposedSocketFrame: (nonces: readonly string[]) => void

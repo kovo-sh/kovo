@@ -7,8 +7,8 @@
  * Only a lossless, operation-bearing, target-origin exchange is committed; everything else is counted, never committed:
  *   - an exchange whose URL origin is not the round's target origin (the virtual cross-site origin `xs.origin` serving
  *     the page itself, a third party) stays out: the ledger is the target's wire;
- *   - a passive static sub-resource (Chromium's own resource type: image, stylesheet, font, media, script, manifest,
- *     text track) stays out, exactly as the Mode 1 page ledger keeps it out (`STATIC_RESOURCE_TYPES`);
+ *   - a static sub-resource (a bundle file, or an image / media file served as is) stays out, exactly as the Mode 1
+ *     page ledger keeps it out (`BrowserResourceSurface`); an image or media a route produced is committed;
  *   - an unsealed CDP record, a truncated header plane or request entity, or a query with a repeated key (no
  *     single-value projection) stays out: the ledger never holds a guessed fact. An unread response entity (a redirect
  *     hop's, never delivered; an unreadable or over-ceiling body) is committed body-less under the ledger's one
@@ -30,7 +30,7 @@
  */
 import type { CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
-import { isStaticResourceType } from '../../boundary/browser/wire-tap-resource-types.ts'
+import { answeredSurfaceOf, carriesOperation } from '../../boundary/browser/wire-tap-resource-types.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
 import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
@@ -96,7 +96,9 @@ type Enrolable =
 function enrolableOf(ex: CrossSiteWireExchange, targetOrigin: string): Enrolable {
   const url = URL.parse(ex.url)
   if (url === null || url.origin !== targetOrigin) return { kind: 'skip', why: 'foreign_origin' }
-  if (isStaticResourceType(ex.resourceType)) return { kind: 'skip', why: 'static_resource' }
+  const answered = ex.responseHeaders.kind === 'lossless' ? ex.responseHeaders.lines : []
+  if (!carriesOperation(answeredSurfaceOf(ex.resourceType, url, foldedLinesOf(answered))))
+    return { kind: 'skip', why: 'static_resource' }
   if (!ex.sealed) return { kind: 'skip', why: 'unsealed' }
   const [reqH, reqE, resH, resE] = [
     ex.requestHeaders,

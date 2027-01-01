@@ -10,7 +10,8 @@ import type { LiveRoundPendingHop, LiveRoundTap } from './scoped-browser-live-pa
 import type { WireTapUndelivered } from './wire-tap-delivery.ts'
 import {
   browserForwardedHeaders,
-  isStaticResourceType,
+  carriesOperation,
+  requestSurfaceOf,
   tappedBodyOf,
 } from './wire-tap-resource-types.ts'
 import type { BrowserHopQuiesce, WireTapHopFacts, WireTapRoute } from './wire-tap.ts'
@@ -71,7 +72,9 @@ export function openLiveRoundHops(lease: {
       if (round === null) return
       // Hook 1: the round's pre-probe arms land strictly before this hop's send tick.
       const request = lease.intercepted()
-      const isStatic = request !== undefined && isStaticResourceType(request.resourceType())
+      // Media is only judged by its answer, so until then it is read as a passive hop: it arms nothing.
+      const isStatic =
+        request !== undefined && !carriesOperation(requestSurfaceOf(request.resourceType()))
       const pending = request && pendingRoundHopOf(request, persona, isStatic)
       preSends.set(admitted, { kind: 'refused' })
       if (pending && isStatic) inOpener(() => round.onStaticHop(pending))
@@ -83,7 +86,8 @@ export function openLiveRoundHops(lease: {
       return preSend?.kind === 'sent' ? preSend.order : null
     },
     noteUndelivered: (url, hop, delivery) => {
-      if (round === null || hop.admission === null || isStaticResourceType(hop.resourceType)) return
+      if (round === null || hop.admission === null) return
+      if (!carriesOperation(requestSurfaceOf(hop.resourceType))) return
       const { method, resourceType, headers, body, preflightSentAtMs } = hop
       const request = { url, persona, method, resourceType, headers, body }
       const preSend = preSendOf(hop)

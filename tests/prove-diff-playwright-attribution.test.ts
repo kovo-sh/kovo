@@ -186,6 +186,23 @@ const isMisuse = (pattern: RegExp) => (err: unknown) =>
   err instanceof ProveSandboxApiMisuseError && pattern.test(err.message)
 
 describe('a differential: Tier-2 inference over page hops', () => {
+  test('IMG: a recorded image beside the document is background; returned, or alone, it is the request', async () => {
+    const { state, tap } = roundOf()
+    const { diff } = diffOf(state)
+    const load = async (persona: string) => {
+      const page = openLease(tap, persona)
+      await page.hop({ path: '/invoices/7' })
+      return page.hop({ path: '/invoices/7/scan', resourceType: 'image' })
+    }
+    const control = async () => void (await load('owner'))
+    assert.equal((await diff({ control, probe: control })).probe, 'GET /invoices/7 200')
+    const returned = await diff({ control, probe: async () => pageResponse(await load('outsider')) })
+    assert.equal(returned.probe, 'GET /invoices/7/scan 200')
+    const alone = async () =>
+      void (await openLease(tap, 'outsider').hop({ path: '/scan/7', resourceType: 'image' }))
+    assert.equal((await diff({ control, probe: alone })).probe, 'GET /scan/7 200')
+  })
+
   test('PRG: a form submit (POST 303 -> GET) is one write; a read redirect chain collapses to its head', async () => {
     const { state, tap } = roundOf()
     const { diff, bound } = diffOf(state)
