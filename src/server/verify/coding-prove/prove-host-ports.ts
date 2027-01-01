@@ -431,6 +431,9 @@ export interface ProveForkUniverse {
   readonly forkId: string
   /** What the checkout that delivered THIS fork was served from (telemetry only). */
   readonly servedFrom: ForkServedFrom
+  /** How long the two checks of the hand-over that delivered THIS fork took; they overlap (telemetry only). */
+  readonly vitalityMs: number
+  readonly readmitMs: number
   /** Where THIS fork's userspace randomness comes from: its own boot, or a template its sibling clones share. */
   readonly entropy: CheckedOutForkEntropy
   /** The fork's host loopback forwarder origin (the physical dial; script URLs stay canonical). */
