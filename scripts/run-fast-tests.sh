@@ -1235,6 +1235,7 @@ function failRun(err) {
   } else console.error(`FAIL: fast-test pool: ${err?.message ?? err}`)
   process.exit(1)
 }
+streamBundle?.dropForeignBundle(repoRoot)
 await buildFor(orderedRunFiles).catch(failRun)
 
 const qBanner = quarantinePath

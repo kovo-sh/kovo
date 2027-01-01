@@ -349,18 +349,6 @@ export function selectGeminiSpillover(
       }
 }
 
-/**
- * The nodes that can run a Gemini session now: qualified, with Gemini quota > 0, in `selectGeminiSpillover` rank order,
- * the dispatcher host (LOCAL_NODE) last.
- */
-export function geminiQualifiedNodes(state: readonly AgyNodeRecord[], now = Date.now()): string[] {
-  const names = rankQualifiedQuota(state, now)
-    .filter(r => r.pct > 0)
-    .map(r => r.record.node)
-  const isLocal = (n: string) => n === LOCAL_NODE
-  return [...new Set([...names.filter(n => !isLocal(n)), ...names.filter(isLocal)])]
-}
-
 type PlaceOpts<E extends Error> = {
   key: string
   pool: string

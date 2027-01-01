@@ -17,6 +17,10 @@ const BUNDLE_FILE_RE = /^([0-9a-f]{16})\.jsonl(?:\.gz)?$/
 export const sha256Hex = (bytes: Uint8Array | string): string =>
   createHash('sha256').update(bytes).digest('hex')
 
+/** A stable public handle of a private identifier (case id, cohort): equal ids render equal, no name is spelled. */
+export const publicHandle = (prefix: string, id: string): string =>
+  `${prefix}-${sha256Hex(id).slice(0, 12)}`
+
 /** The immutable file name of the bundle with this digest, published under `alias`. */
 export const bundleFileName = (sha256: string, alias: string): string =>
   `${sha256.slice(0, 16)}${alias.endsWith('.gz') ? '.jsonl.gz' : '.jsonl'}`

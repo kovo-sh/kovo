@@ -130,9 +130,9 @@ describe('a signed-out redirect', () => {
     s.source('DELETE /orders/{id}', 'PATCH /orders/{id}')
     s.explore('GET /orders/7', 'bob', 200)
     s.explore('DELETE /orders/7', 'anonymous', 302, { to: '/welcome' })
-    const { row, sibling2xxPersonas } = s.item('DELETE /orders/:id')
+    const { row } = s.item('DELETE /orders/:id')
     assert.equal(row.personaCoverage, 'unserved')
-    assert.deepEqual(sibling2xxPersonas, ['bob'])
+    assert.deepEqual(row.sibling2xxPersonas, ['bob'])
   })
 
   it('leaves a signed-in redirect the coverage it was', t => {

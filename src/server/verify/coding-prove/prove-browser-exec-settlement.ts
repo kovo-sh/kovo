@@ -789,11 +789,11 @@ export async function sealHostBrowserExecRound(
   const delivery = await buildCrossSiteMessageDelivery(state, host.causal)
   const message = sealCrossSiteMessageDelivery(delivery, state, input)
   if (message !== null) return message
-  // Stored writer privilege: declared tier, `anon` only when the write's broker wire record carries no credential.
-  const wireOf = (id: string) =>
-    evidenceFactLog(core.evidence)?.getExchange(id)?.wireCredentialProvenance
-  const writerPrivilegeOf = (writer: string, exchangeId: string) =>
-    storedWriterPrivilegeOf([...core.personaMap.values()], writer, wireOf(exchangeId) ?? null)
+  // Stored writer privilege: declared tier, `anon` only when the broker attests the write carried no credential.
+  const writerPrivilegeOf = (writer: string, exchangeId: string) => {
+    const fact = evidenceFactLog(core.evidence)?.getExchange(exchangeId) ?? null
+    return storedWriterPrivilegeOf([...core.personaMap.values()], writer, fact)
+  }
   return sealBrowserExecRoundWithRenderSweep(
     state,
     { ...input, oracle: input.oracle.trim().toLowerCase() },

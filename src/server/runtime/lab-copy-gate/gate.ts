@@ -4,11 +4,10 @@
  * lab says.
  *
  * What a copy needs is kept in memory only, since it holds the lab's settings. So a gate that starts lets go on what an
- * earlier one left paused, removes all that one made, and knows no frozen data and no copy. It asks the engine whether that one
- * ran out of its memory, for the caller who got no answer.
+ * earlier one left paused, removes all that one made, and knows no frozen data and no copy. Whether that one ran out of its
+ * memory is in the journal, for the caller who got no answer (`watch.ts`).
  */
 import { randomBytes } from 'node:crypto'
-import { hostname } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import { isCopyId, isFrozenId, readLabCopyRequest } from '../../../domain/lab-copies.ts'
 import type {
@@ -83,24 +82,13 @@ export class LabCopyGate {
   recover(): Promise<void> {
     const work = this.#turn.then(async () => {
       await this.#shop.resume(this.#leftPaused())
-      await this.#lookBack()
+      const { work: left } = this.#journal
+      if (left?.end === 'out_of_memory') this.#ranOutOn = left.lab
+      this.#journal.idle()
       await this.#shop.removeEverything()
     })
     this.#turn = work.catch(() => {})
     return work
-  }
-
-  /** Finds out whether an earlier gate ran out of its memory. Without an answer of the engine nobody is told that it did. */
-  async #lookBack(): Promise<void> {
-    const { work } = this.#journal
-    if (work === null) return
-    try {
-      // Docker gives a container the start of its id as its name.
-      if (await this.#shop.engine.ranOutOfMemory(hostname(), work.since)) this.#ranOutOn = work.lab
-    } catch (err) {
-      this.#setup.log('end_not_known', err)
-    }
-    this.#journal.idle()
   }
 
   /** What an earlier gate may have left paused. Without a journal to say so, it may be any lab a gate could have frozen. */
@@ -122,11 +110,12 @@ export class LabCopyGate {
   }
 
   /**
-   * The answer to one request body, as JSON. Requests take turns: `begins` is called when this one has its turn, and `signal`
-   * fires when nobody waits for it any more. What goes before the answer, the rows of a copy, is given to `send` within the turn:
-   * a gate that runs out of memory over it was at work on this lab, and not on the next.
+   * The answer to one request body, as JSON. Requests take turns: `interim` is called when this one has its turn, and
+   * for a freeze also when the lab begins to stand still and when it goes on. `signal` fires when nobody waits for it
+   * any more. What goes before the answer, the rows of a copy, is given to `send` within the turn: a gate that runs out
+   * of memory over it was at work on this lab, and not on the next.
    */
-  answer(body: string, signal: AbortSignal, begins: () => void, send: Send): Promise<Buffer> {
+  answer(body: string, signal: AbortSignal, interim: () => void, send: Send): Promise<Buffer> {
     const written = (answer: LabCopyAnswer): Buffer => Buffer.from(JSON.stringify(answer))
     const read = readLabCopyRequest(body)
     if (read.kind === 'malformed_request') return Promise.resolve(written(read))
@@ -139,10 +128,13 @@ export class LabCopyGate {
       if (piece.length > 0) isCut = piece.at(-1) !== NEWLINE
       await send(piece)
     }
+    const says = (): void => {
+      if (!either.aborted) interim()
+    }
     const mine = this.#turn.then(async () => {
-      if (!either.aborted) begins()
+      says()
       try {
-        const answer = written(await this.#answered(request, either, sending))
+        const answer = written(await this.#answered(request, either, sending, says))
         // A refusal may come in the middle of a row. It still has a line of its own.
         return isCut ? Buffer.concat([Buffer.of(NEWLINE), answer]) : answer
       } finally {
@@ -166,10 +158,15 @@ export class LabCopyGate {
     return isDeepStrictEqual(recordedLab(this.#setup.recordFile, recorded.lab), recorded)
   }
 
-  async #answered(request: LabCopyWork, signal: AbortSignal, send: Send): Promise<LabCopyAnswer> {
+  async #answered(
+    request: LabCopyWork,
+    signal: AbortSignal,
+    send: Send,
+    interim: () => void,
+  ): Promise<LabCopyAnswer> {
     try {
       signal.throwIfAborted()
-      return await this.#do(request, signal, send)
+      return await this.#do(request, signal, send, interim)
     } catch (err) {
       if (err instanceof Refused) return err.refusal
       this.#setup.log('request_failed', err)
@@ -181,7 +178,12 @@ export class LabCopyGate {
     }
   }
 
-  async #do(request: LabCopyWork, signal: AbortSignal, send: Send): Promise<LabCopyAnswer> {
+  async #do(
+    request: LabCopyWork,
+    signal: AbortSignal,
+    send: Send,
+    interim: () => void,
+  ): Promise<LabCopyAnswer> {
     const { recordFile } = this.#setup
     switch (request.kind) {
       case 'freeze': {
@@ -190,7 +192,8 @@ export class LabCopyGate {
         if (this.#ranOutOn === lab.lab) this.#ranOutOn = null
         this.#journal.working(lab.lab)
         return this.#making(id, signal, async () => {
-          const { frozen, answer } = await freeze(this.#shop, lab, id, this.#setup, signal)
+          const made = await freeze(this.#shop, lab, id, this.#setup, signal, interim)
+          const { frozen, answer } = made
           return { answer, keep: () => this.#frozen.set(id, frozen) }
         })
       }

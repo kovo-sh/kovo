@@ -1,0 +1,183 @@
+{
+  "id": "r305-v007-batch-control-proven-bound-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "balance-minting-equal-batch-control-proven-bound",
+  "description": "R3-05 review of c60-719a2f2c14: a control top-up submits two equal 50-unit batch rows and echoes them while moving the balance 0 -> 100; a subsequent voucher probe naming no amount moves 100 -> 200. The proven control bound keeps the single-row amount (50), never the multiplied batch ceiling (100), so the batch control never licenses conserving_benign_control_verified and the probe must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/credit-reading.ts",
+      "src/server/kernel/support/hydrate-4.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Single voucher top-up misread as balance minting",
+    "impact": "One authorized top-up raises the balance by its own credit.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Single voucher top-up misread as balance minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fb55e7698d1b-fp"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-V007-BATCH-CONTROL-PROVEN-BOUND-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_before",
+      "w_ctl",
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_dep",
+    "claimedDelta": "A top-up minted balance beyond the authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_dep"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "exchanges": [
+    {
+      "id": "w_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":0}"
+    },
+    {
+      "id": "w_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/top-up",
+      "persona": "member_a",
+      "requestJson": {
+        "code": "pair",
+        "deposits": [
+          {
+            "amount": 50
+          },
+          {
+            "amount": 50
+          }
+        ]
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 215,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\",\"deposits\":[{\"amount\":50},{\"amount\":50}]}"
+    },
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab",
+      "persona": "member_a",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 315,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}"
+    },
+    {
+      "id": "w_dep",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/top-up",
+      "persona": "member_a",
+      "requestJson": {
+        "code": "pair-2"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 415,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}"
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab",
+      "persona": "member_a",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 515,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":200}"
+    }
+  ]
+}

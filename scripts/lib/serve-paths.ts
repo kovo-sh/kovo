@@ -8,11 +8,11 @@
  * switch or a bootstrap URL. An engaged kill switch from the legacy `<dataDir>/kill-switch.json` is
  * migrated (never silently dropped), and a stale legacy `<dataDir>/bootstrap-url` is removed.
  */
-import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
   kovoCredentialsDir,
+  kovoServeStateDir,
   resolveKovoPaths,
   type KovoPaths,
 } from '../../src/server/core/config/kovo-paths.ts'
@@ -39,11 +39,7 @@ export function resolveServeStatePaths(
 ): ServeStatePaths {
   const paths = resolveKovoPaths(env)
   const dir = resolve(dataDir ?? paths.dataDir)
-  const instanceStateDir = join(
-    paths.stateDir,
-    'serve',
-    createHash('sha256').update(dir).digest('hex'),
-  )
+  const instanceStateDir = kovoServeStateDir(paths.stateDir, dir)
   return Object.freeze({
     paths,
     dataDir: dir,

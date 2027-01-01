@@ -295,6 +295,12 @@ export function computeHeadroom(node, inflight = {}) {
   }
 }
 
+/** The free RAM share of a `computeHeadroom` row before its leases' bookings, still capped by memory pressure. */
+const measuredRamRatio = h =>
+  h.usableRamGb > 0
+    ? Math.min(clamp01((h.freeRamGb + h.inflightRamGb) / h.usableRamGb), h.psiMemCeiling)
+    : 0
+
 /** The billed merge-gate profile: gate-demand eligibility, the shard floor pick, and the static-check reservation. */
 const MERGE_GATE_PROFILE = billedProfile(JOB_PROFILES['merge-gate'], 'merge-gate')
 
@@ -640,7 +646,10 @@ export function selectNodeForProfile(
         : hv.freeCpuRatio >= minRatio
       const ramFit = remoteRamFit === true || hv.freeRamGb >= Math.min(needRamGb, hv.usableRamGb)
       // The remote worker RAM budget already judged free RAM and memory pressure against the floor.
-      const ramRatio = remoteRamFit === true ? 1 : hv.freeRamRatio
+      // A `cpuFloor` job is small: its bookings must leave it room (`ramFit`), and the share is of the RAM that is really
+      // free. Taken after the bookings, which partly count memory in use twice, it left such jobs waiting beside 30 GB.
+      const ramRatio =
+        remoteRamFit === true ? 1 : prof.cpuFloor === true ? measuredRamRatio(hv) : hv.freeRamRatio
       const restOk = ramFit && Math.min(ramRatio, hv.ioCeiling) >= minRatio
       return {
         coresFit,

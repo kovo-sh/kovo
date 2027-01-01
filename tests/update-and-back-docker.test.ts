@@ -232,6 +232,13 @@ test(
     const changed = [STORE_SCHEMA_VERSION, 'before', '600']
     const copy = `kovo.sqlite.form-${OLD_FORM}`
     assert.deepEqual(databases(), { 'kovo.sqlite': changed, [copy]: old })
+    // The record of this version, from before its first start, and the copy have their times by one clock.
+    const { servers } = JSON.parse(readFileSync(join(home, 'kovo-cli.json'), 'utf8'))
+    const { at, ...own } = servers.at(-1)
+    const pin = { kind: 'release', tag: 'v0.0.7' }
+    assert.deepEqual(own, { pin, reads: STORE_SCHEMA_VERSION, form: OLD_FORM, known: 'started' })
+    const copiedAt = Number(onVolume('stat', '-c', '%Y', `/data/${copy}`)) * 1000
+    assert.ok(at > 0 && at < copiedAt + 1000, `${at} ${copiedAt}`)
 
     const question = await kovo('newer', 'upgrade', '--back', '--force')
     assert.equal(question.status, 'needs_human', JSON.stringify(question))

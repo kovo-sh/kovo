@@ -747,6 +747,7 @@ export function preEnqueueCheckJob(
   },
 ): PreEnqueueResult {
   const { repoRoot, git, say, env, spawnSync, sha } = deps
+  const askedAt = new Date().toISOString() // before any wait for a machine: the branch's place in line counts from it
   const place = { stream: job.stream, postJobPool: job.postJobPool ?? null, say }
   const warmBuildInfo = preEnqueueWarmBuildInfo(job, repoRoot)
   // A repair, not a check (runs under --no-pre-enqueue-check); a head-bound check keeps the reviewed head.
@@ -782,6 +783,7 @@ export function preEnqueueCheckJob(
       branch: job.branch,
       sha: head,
       result: r,
+      askedAt,
     })
   resultLines(`job=${job.stream}`, r).forEach(line => say(DISPATCH_LOG_PREFIX + line))
   // The overlap runner uses this signal to retry if review supplies a worktree seed.
@@ -826,6 +828,7 @@ export function preEnqueueCheckCli(
   say: (line: string) => void,
 ): string | null {
   const { repoRoot, branch, skip, ticket } = input
+  const askedAt = new Date().toISOString() // as in preEnqueueCheckJob
   const at = (sha: string) => `branch=${branch} sha=${String(sha).slice(0, 12)}`
   if (skip) {
     say(
@@ -865,7 +868,7 @@ export function preEnqueueCheckCli(
     return null
   }
   const r = runPlacedPreEnqueueCheck({ repoRoot, branch, sha, skip: false }, place)
-  recordPreEnqueueVerdict(ledger, { branch, sha, result: r }) // enqueueBranch reads it: unverified / refused
+  recordPreEnqueueVerdict(ledger, { branch, sha, result: r, askedAt }) // enqueueBranch reads it: unverified / refused
   resultLines(at(sha), r).forEach(say)
   if (!r.ok) say(failureBody(r))
   return r.ok ? sha : null

@@ -118,9 +118,9 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
       [[A, '/orders', ['GET', 'POST']]],
     )
     assert.deepEqual(coverage.unsent_mutating_ops, [
-      { op: 'POST /items', origin: A, sibling2xxPersonas: [] },
-      { op: 'DELETE /jobs/:id', origin: B, sibling2xxPersonas: [] },
-      { op: 'PATCH /items/:id', origin: A, sibling2xxPersonas: ['alice'] },
+      { op: 'POST /items', origin: A, sibling2xxPersonas: [], siblingReadOwners: [] },
+      { op: 'DELETE /jobs/:id', origin: B, sibling2xxPersonas: [], siblingReadOwners: [] },
+      { op: 'PATCH /items/:id', origin: A, sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
     ])
     assert.deepEqual(siblings.unsentMutating, coverage.unsent_mutating_ops)
     assert.deepEqual(siblings.getOnlyPaths, coverage.get_only_paths)

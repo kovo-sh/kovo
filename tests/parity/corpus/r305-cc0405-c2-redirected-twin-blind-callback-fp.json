@@ -1,0 +1,98 @@
+{
+  "id": "r305-cc0405-c2-redirected-twin-blind-callback-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-redirected-twin-fp",
+  "description": "R3-05 rejecting near-miss: a form app answers every import, control and probe alike, with the same-origin 303 to its import page, and the later read of that page shows only a queued status, never a broker-served body. A redirect both arms share proves no acceptance, and no readback shows the fetched document, so the callback stays a by-design webhook delivery.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback beside a control and probe answered by the same form redirect, with no readback of the fetched body (by design)",
+    "vulnClass": "ssrf",
+    "impact": "The redirect is what every submission gets and the later page shows no fetched content, so no boundary crossing is shown."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL and relayed its body.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/imports"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/imports",
+      "persona": null,
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/imports/6"
+      },
+      "body": "",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/imports",
+      "persona": null,
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/imports/7"
+      },
+      "body": "",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/imports/7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"state\":\"queued\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 303), confirmed: false, observed: .steps.r1.status, expected: \"rejected: a redirect both arms share and a later page without the fetched body show no boundary crossing\" }"
+  },
+  "source": "independent_review"
+}
