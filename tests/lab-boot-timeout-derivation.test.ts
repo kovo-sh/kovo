@@ -1,24 +1,23 @@
 // Regression pin: the whole-boot `startRunLab` deadline derives from the operator's lab budgets, so a build the
 // per-build `buildTimeoutMs` still allows is never aborted by a fixed outer boot timeout.
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import type { ActionContext } from '../src/server/app/action-context.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { labRpc } from '../src/server/app/rpc/lab.ts'
-import { registerMountedRepoReader } from '../src/server/core/ports/storage-boundary-ports.ts'
-import type { Execution } from '../src/server/execution.ts'
-import { labBootTimeoutMs } from '../src/server/lab-runner.ts'
+import { Execution } from '../src/server/execution.ts'
+import { labBootTimeoutMs, LabRunner } from '../src/server/lab-runner.ts'
 import type { LabConfig } from '../src/server/lab-proxy.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
-import type { Store } from '../src/server/store.ts'
+import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
+import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 delete process.env.DOCKER_HOST
-registerMountedRepoReader({
-  listMountedRepos: () => [],
-  projectReposDir: (dataDir, projectId) => `${dataDir}/${projectId}`,
-})
-
 const BOOT_OVERHEAD_MS = 120_000
 
 test(
@@ -41,43 +40,66 @@ test(
   { timeout: 5_000 },
   async t => {
     const runId = 'run_lab_boot_deadline'
-    const labConfig: LabConfig = {
+    const labConfig = {
       enabled: true,
+      image: 'node:24-bookworm-slim',
+      startCommand: 'node /app/server.js',
+      internalPort: 8080,
+      healthPath: '/health',
       buildTimeoutMs: 15 * 60_000,
       healthTimeoutMs: 180_000,
-    }
+    } satisfies LabConfig
     const requested: number[] = []
     const realTimeout = AbortSignal.timeout.bind(AbortSignal)
     t.mock.method(AbortSignal, 'timeout', (ms: number) => {
       requested.push(ms)
       return realTimeout(ms)
     })
-    t.after(() => runAllRunDisposers(runId))
-    const store = {
-      directory: '/nonexistent-kovo-data',
-      run: (id: string) => ({ id, projectId: 'proj_lab' }),
-      project: () => ({ id: 'proj_lab', environment: 'local-lab', labConfig }),
-    } as unknown as Store
     let bootSignal: AbortSignal | undefined
-    const labRunner = {
-      startLabTarget: async (params: { runId: string; signal?: AbortSignal }) => {
+    let atBoot: readonly number[] = []
+    class WatchedRunner extends LabRunner {
+      override startLabTarget(params: Parameters<LabRunner['startLabTarget']>[0]) {
         bootSignal = params.signal
-        return { targetId: 't', runId: params.runId, origin: 'http://127.0.0.1:1', healthPath: '/' }
-      },
-      stopLabTarget: async () => {},
+        atBoot = [...requested]
+        return super.startLabTarget(params)
+      }
     }
+    // Short, so that the proxy's socket paths fit under it.
+    const workspace = mkdtempSync('/tmp/klb-')
+    const env = withEnv({ KOVO_TMPDIR: workspace, TMPDIR: workspace })
+    const { docker, listSqliteFiles } = bootedLabEngine(t)
+    const labRunner = new WatchedRunner({
+      ...{ docker, listSqliteFiles, stateDir: join(workspace, 'state') },
+    })
+    const closes: (() => void)[] = []
+    const { store, projectId } = realRunStore(close => void closes.push(close), {
+      project: { environment: 'local-lab', labConfig },
+      runs: [runId],
+    })
+    const repo = join(projectReposDir(store.directory, projectId), 'acme', 'api')
+    mkdirSync(repo, { recursive: true })
+    writeFileSync(join(repo, 'server.js'), '')
+    const execution = new Execution(store, { labRunner, deterministicOnly: true })
+    t.after(async () => {
+      runAllRunDisposers(runId)
+      await execution.stop()
+      await labRunner.stopAll()
+      for (const close of closes) close()
+      env[Symbol.dispose]()
+      rmSync(workspace, { recursive: true, force: true })
+    })
     const ctx: ActionContext = createActionContext({
       store: () => store,
-      execution: () => ({ labRunner }) as unknown as Execution,
+      execution: () => execution,
     })
 
     await labRpc.startRunLab(ctx, { runId })
 
     assert.ok(bootSignal, 'startRunLab passes a boot signal')
     assert.equal(bootSignal.aborted, false)
-    assert.deepEqual(requested, [labBootTimeoutMs(labConfig)])
+    assert.deepEqual(atBoot, [labBootTimeoutMs(labConfig)])
     assert.ok(
-      requested[0]! > labConfig.buildTimeoutMs!,
+      atBoot[0]! > labConfig.buildTimeoutMs,
       'boot deadline outlasts the per-build deadline',
     )
   },
