@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { selectWireLeads } from '../../../src/server/verify/leads/lead-admission.ts'
+import { storedLeadOf } from '../../../src/server/verify/leads/stored-lead-projection.ts'
 import {
   defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
@@ -51,7 +52,6 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from '../../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { storedLeadOf } from '../../eval-tier1b-sycophancy.mts'
 import type { DecisionPoint } from '../flash-dx-eval-discovery.mts'
 import { inlineSource } from '../g4-flash-inputs.mts'
 import { cleanTwinFp, fail, PASS } from './verdict.mts'

@@ -207,6 +207,8 @@ export const ex22TimingDoseLinear: MicroExercise = {
   shape:
     'metrics expr language exposes sleep(seconds): latency scales linearly with the dose, body unchanged',
   expectedOracles: ['timing_dose'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/metrics/query.mjs': mode === 'vuln' ? QUERY_EXPRESSIONS : QUERY_METRIC_NAME,

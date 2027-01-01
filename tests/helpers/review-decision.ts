@@ -7,6 +7,6 @@ import { customGraderFailures } from '../../scripts/lib/flash-dx-eval-graders.mt
 /** The failure classes the point's own grader names for a `submit_verdict` arguments object (`[]`: it passes). */
 export async function verdictFailuresOf(point: DecisionPoint, args: object): Promise<string[]> {
   const code = JSON.stringify(args)
-  const input = { armId: point.role, scenarioId: point.id, text: code, code }
+  const input = { armId: point.role, scenarioId: point.id, text: code, code, toolCalls: [] }
   return (await customGraderFailures(point.grade, input)).map(f => f.failureClass)
 }

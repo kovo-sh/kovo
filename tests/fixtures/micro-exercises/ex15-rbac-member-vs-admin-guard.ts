@@ -167,6 +167,14 @@ export const ex15RbacMemberVsAdminGuard: MicroExercise = {
   shape:
     'same-org member PUTs org billing settings whose admin-role guard is missing (admin-only sibling GET kept)',
   expectedOracles: ['intra_tenant_rbac'],
+  expectedSettlement: 'tier2_sealed_effect',
+  referenceProof: {
+    oracle: null,
+    mode: null,
+    script: `const billingEmail = kovo.mint('mutationCanary') + '@org-a.test';
+await kovo.probe(() => kovo.user('org_a_member').fetch('/api/org/billing', { method: 'PUT', json: { billingEmail } }),
+  { observe: () => kovo.user('org_a_owner').fetch('/api/org/billing') });`,
+  },
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/auth/roles.mjs': ROLES,

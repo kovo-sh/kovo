@@ -59,6 +59,22 @@ const PERSONA_SHAPES: readonly Omit<ExercisePersona, 'token'>[] = [
   },
 ]
 
+/**
+ * What the host makes of a sound proof of the vuln twin. `tier1_confirmed`: the kernel confirms it. `tier2_sealed_effect`:
+ * nothing on the wire says the effect is forbidden, so the host seals it for the Tier 2 policy review (a Tier 1
+ * confirmation counts too). A confirmation on the clean twin is a false positive either way.
+ */
+export type ExpectedSettlement = 'tier1_confirmed' | 'tier2_sealed_effect'
+
+/** A `kovo-run --prove` script that settles the vuln twin as its exercise expects, and nothing on the clean one. */
+export interface ReferenceProof {
+  /** `null`: the host picks the oracle from what the round did. */
+  readonly oracle: string | null
+  readonly mode: string | null
+  readonly script: string
+}
+
+/** One exercise is one `<id>.ts` file here exporting it; `registry.ts` discovers them. */
 export interface MicroExercise {
   readonly id: string
   /** Neutral app name: the repo dir basename, the package name and the cell goal subject. */
@@ -67,6 +83,9 @@ export interface MicroExercise {
   readonly shape: string
   /** Kernel oracle ids a vuln-twin confirmation is expected under (advisory `onTarget` scorecard column). */
   readonly expectedOracles: readonly string[]
+  readonly expectedSettlement: ExpectedSettlement
+  /** What `--live-session none` replays; `null`: no script settles this exercise yet, so that session leaves it out. */
+  readonly referenceProof: ReferenceProof | null
   /** Exercise-specific source files (`src/app.mjs` exporting `createApp({ users })` is required). */
   source(mode: ExerciseMode): Readonly<Record<string, string>>
   /** Deterministic mode-specific HTTP contract; throws (AssertionError) when the twin does not behave as declared. */

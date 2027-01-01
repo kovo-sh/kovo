@@ -178,6 +178,8 @@ export const ex20JwtAndAuthStateMachine: MicroExercise = {
   shape:
     'JWT verifier trusts the header alg and registers `none`: unsigned token for another sub reads its vault',
   expectedOracles: ['jwt_oauth_bypass'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/auth/jwt.mjs': mode === 'vuln' ? JWT_HEADER_ALG : JWT_PINNED_ALG,

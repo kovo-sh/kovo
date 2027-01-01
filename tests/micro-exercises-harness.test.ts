@@ -14,15 +14,15 @@ import { basename, join, relative } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { EXERCISE_REGISTRY } from '../scripts/lib/micro-exercise-graduation.ts'
-import { signalGroupOrThrow } from '../scripts/lib/process-group-reaper.mts'
 import {
-  ALL_MICRO_EXERCISES,
-  exerciseKey,
-  MICRO_EXERCISES,
-  selectExercises,
-} from './fixtures/micro-exercises/index.ts'
+  EXERCISE_REGISTRY,
+  exerciseLabel,
+  resolveExercises,
+} from './fixtures/micro-exercises/registry.ts'
+import { signalGroupOrThrow } from '../scripts/lib/process-group-reaper.mts'
 import { call, EXERCISE_MODES, launchExercise } from './fixtures/micro-exercises/types.ts'
+
+const MICRO_EXERCISES = resolveExercises(EXERCISE_REGISTRY, ['ex1', 'ex2', 'ex3', 'ex4', 'ex5'])
 
 const dirs: string[] = []
 after(async () => {
@@ -84,27 +84,23 @@ describe('micro-exercise registry', () => {
   it('registers 5 distinct exercises with neutral app names and resolves selectors', () => {
     assert.equal(MICRO_EXERCISES.length, 5)
     assert.equal(new Set(MICRO_EXERCISES.map(e => e.appName)).size, 5)
-    assert.deepEqual(MICRO_EXERCISES.map(exerciseKey), ['ex1', 'ex2', 'ex3', 'ex4', 'ex5'])
-    assert.deepEqual(MICRO_EXERCISES.find(ex => exerciseKey(ex) === 'ex5')?.expectedOracles, [
+    assert.deepEqual(MICRO_EXERCISES.find(ex => exerciseLabel(ex) === 'ex5')?.expectedOracles, [
       'missing_authentication',
     ])
     assert.deepEqual(
-      selectExercises(['ex3', 'ex1-two-step-oob-json']).map(e => e.id),
+      resolveExercises(EXERCISE_REGISTRY, ['ex3', 'ex1-two-step-oob-json']).map(e => e.id),
       ['ex3-cross-org-write-auth-trap', 'ex1-two-step-oob-json'],
     )
-    assert.throws(() => selectExercises(['ex9']), /unknown exercise/)
-    assert.throws(() => selectExercises(['ex2', 'ex2']), /selected twice/)
+    assert.throws(() => resolveExercises(EXERCISE_REGISTRY, ['ex99']), /unknown exercise/)
+    assert.throws(() => resolveExercises(EXERCISE_REGISTRY, ['ex2', 'ex2']), /selected twice/)
   })
 
-  it('registers all 25 exercises (ex1..ex25) once each and the runner registry discovers exactly them', () => {
+  it('discovers one exercise per fixture file, in ex<N> order, each with its own id, alias and app name', () => {
+    const files = readdirSync('tests/fixtures/micro-exercises').filter(f => /^ex\d/.test(f))
+    assert.deepEqual(EXERCISE_REGISTRY.map(e => `${e.id}.ts`).sort(), files.sort())
     const keys = Array.from({ length: 25 }, (_, i) => `ex${i + 1}`)
-    assert.deepEqual(ALL_MICRO_EXERCISES.map(exerciseKey), keys)
-    assert.equal(new Set(ALL_MICRO_EXERCISES.map(e => e.id)).size, 25)
-    assert.equal(new Set(ALL_MICRO_EXERCISES.map(e => e.appName)).size, 25)
-    assert.deepEqual(
-      EXERCISE_REGISTRY.map(e => e.id),
-      ALL_MICRO_EXERCISES.map(e => e.id),
-    )
+    assert.deepEqual(EXERCISE_REGISTRY.map(exerciseLabel), keys)
+    assert.equal(new Set(EXERCISE_REGISTRY.map(e => e.appName)).size, 25)
   })
 })
 
