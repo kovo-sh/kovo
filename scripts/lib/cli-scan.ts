@@ -593,17 +593,15 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     }
 
     diag.stage = 'export'
-    let finalRun = storage.run(runId)
-    if (finalRun.status === 'running') {
+    if (storage.run(runId).status === 'running') {
       storage.lostAnswers.endBeforeForcing(runId, () =>
         storage.command({ requestId: randomUUID(), runId, action: 'stop' }),
       )
       await storage.lostAnswers.settleEnd(runId)
-      finalRun = storage.run(runId)
     }
 
     return await finishCliScan({
-      ...{ storage, finalRun, opts, diffScopes, modelProfiles },
+      ...{ storage, runId, opts, diffScopes, modelProfiles },
       emit: (kind, message, detail) => engine.safeEvent(runId, kind, message, detail),
       certifyAdvisories: async () =>
         opts.advisoryOut
