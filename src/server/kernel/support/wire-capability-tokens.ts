@@ -50,7 +50,10 @@ function pushBaselineRuns(s: string, out: string[]): void {
   }
 }
 
-/** Maximal wire-capability runs (`[A-Za-z0-9_.:+/=@%-]`) plus decoded and baseline sub-runs (zero regexes). */
+/**
+ * Maximal wire-capability runs (`[A-Za-z0-9_.:+/=@%-]`) plus decoded and baseline sub-runs (zero regexes). Strict: a run
+ * with a broken escape has no decoded reading, as a match also lifts vetoes (`unattestedTargetCapability`, `heldBefore`).
+ */
 export function capabilityTokens(s: string): string[] {
   const out: string[] = []
   let start = -1

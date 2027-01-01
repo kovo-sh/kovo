@@ -56,11 +56,10 @@ const SETUP_AND_DAILY = [
   ],
   ...['boot', 'stop', 'down', 'logs', 'mail', 'vendor', 'address'].map(sub => `lab ${sub}`),
   ...['add', 'list', 'remove', 'test', 'subscribe'].map(sub => `persona ${sub}`),
-  ...['confirm', 'show', 'clear'].map(sub => `target ${sub}`),
 ]
 const RUNS = [
   'scan',
-  ...['list', 'inspect', 'export', 'approvals', 'approve', 'deny'].map(sub => `runs ${sub}`),
+  ...['list', 'inspect', 'export'].map(sub => `runs ${sub}`),
   ...['stop', 'pause', 'resume', 'budget'].map(sub => `runs ${sub}`),
 ]
 const expected = (command, status) => {
@@ -224,6 +223,9 @@ test('what fails still ends with its code: a lab that does not start, a wrong op
   assert.equal(twoRestarts.code, 8, twoRestarts.stderr)
 })
 
+/** The app in the lab that is scanned. */
+const APP = 'http://app-a-web:3000'
+
 /** A Kovo server with one run that has ended with a verified finding, or waits for the user. */
 async function scanServer(t, status) {
   const id = '22222222-2222-4222-8222-222222222222'
@@ -231,8 +233,7 @@ async function scanServer(t, status) {
   const sarif = { version: '2.1.0', runs: [{ results: [{ properties: { kovo } }] }] }
   const answers = {
     workspaceData: { recentRuns: [] },
-    createProject: { id: '11111111-1111-4111-8111-111111111111' },
-    projectData: { assets: [] },
+    projectData: { assets: [{ origin: APP, thirdParty: false }] },
     createRun: { id },
     runData: { run: { id, status, phase: 'testing' }, findings: [] },
     exportSarifAction: { filename: 'kovo.sarif', content: JSON.stringify(sarif) },
@@ -255,7 +256,7 @@ async function scanServer(t, status) {
   return `http://127.0.0.1:${server.address().port}`
 }
 
-test('a scan stops a build as before: findings 2, a run or a live app that waits for a person 3', async t => {
+test('a scan stops a build as before: findings 2, a run that waits for a person 3', async t => {
   const { home, repo } = harness(t)
   const cli = async args => {
     let stdout = ''
@@ -270,15 +271,26 @@ test('a scan stops a build as before: findings 2, a run or a live app that waits
     return [envelope.status, code]
   }
   const scan = (url, origin, json) =>
-    cli(['scan', '--url', url, '--token', 'a'.repeat(64), '--origin', origin, ...json])
+    cli([
+      'scan',
+      '--url',
+      url,
+      '--token',
+      'a'.repeat(64),
+      '--origin',
+      origin,
+      '--budget',
+      'quick',
+      ...json,
+    ])
   const [found, paused] = [await scanServer(t, 'complete'), await scanServer(t, 'budget_paused')]
-  const app = 'https://staging.app-a.test'
-  assert.deepEqual(await scan(found, app, ['--json']), ['needs_human', 3])
-  assert.deepEqual(await scan(found, app, []), [null, 3])
-  const confirm = ['--environment', 'staging', '--owner-confirmed', '--approvals', 'review']
-  assert.deepEqual(await cli(['target', 'confirm', app, ...confirm]), [null, 0])
-  assert.deepEqual(await scan(found, app, ['--json']), ['findings_or_reproduced', 2])
-  assert.deepEqual(await scan(found, app, []), [null, 2])
+  mkdirSync(join(home, 'labs'), { recursive: true })
+  writeFileSync(
+    join(home, 'labs', 'kovo-lab-app-a.json'),
+    JSON.stringify({ projectId: '11111111-1111-4111-8111-111111111111', origin: APP }),
+  )
+  assert.deepEqual(await scan(found, APP, ['--json']), ['findings_or_reproduced', 2])
+  assert.deepEqual(await scan(found, APP, []), [null, 2])
   // The same scan, told by a wait: it has gone well.
   const wait = [
     'wait',
@@ -290,6 +302,6 @@ test('a scan stops a build as before: findings 2, a run or a live app that waits
   ]
   assert.deepEqual(await cli([...wait, '--json']), ['findings_or_reproduced', 0])
   assert.deepEqual(await cli(wait), [null, 0])
-  assert.deepEqual(await scan(paused, app, ['--json']), ['needs_human', 3])
-  assert.deepEqual(await scan(paused, app, []), [null, 3])
+  assert.deepEqual(await scan(paused, APP, ['--json']), ['needs_human', 3])
+  assert.deepEqual(await scan(paused, APP, []), [null, 3])
 })

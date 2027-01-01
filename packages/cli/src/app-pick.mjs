@@ -8,6 +8,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { extractTarGz } from './extract-tgz.mjs'
 import { folderPlace, placeRefusal } from './folder-place.mjs'
+import { isLabOrigin } from './lab-origin.mjs'
 import { REPO_BYTES } from './line-endings.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -203,7 +204,7 @@ async function hasGit(ctx) {
 
 /**
  * Resolve a confirmed choice into an {@link AppPick}: verify a folder, fetch a GitHub URL into `<home>/apps/<name>`
- * (shallow git clone, or the source archive when git is missing), or accept a running URL as a black-box target.
+ * (shallow git clone, or the source archive when git is missing), or accept the URL of an app that runs on this computer.
  * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, platform: string, runner: Function }} ctx
  * @param {AppChoice} choice
  * @returns {Promise<ResolveResult>}
@@ -246,6 +247,10 @@ export async function resolveChoice(ctx, choice) {
       const url = new URL(choice.url)
       if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) {
         return { kind: 'invalid', reason: 'The URL must be http(s) without credentials.', hint: 'Use e.g. http://localhost:3000.' }
+      }
+      if (!isLabOrigin(url.origin)) {
+        const hint = 'Name its folder or its GitHub repository, and Kovo runs it in a lab.'
+        return { kind: 'invalid', reason: `${url.origin} is not on this computer, and Kovo tests no live app.`, hint }
       }
       return { kind: 'resolved', app: { kind: 'url', origin: url.origin } }
     }

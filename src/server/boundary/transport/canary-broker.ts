@@ -9,7 +9,7 @@ import { createSocket } from 'node:dgram'
 import type { RemoteInfo } from 'node:dgram'
 import { once } from 'node:events'
 import { chmodSync } from 'node:fs'
-import { createServer as createHttpServer, type Server as HttpServer } from 'node:http'
+import { createServer as createHttpServer } from 'node:http'
 import { isIP } from 'node:net'
 import { canaryOobRelayOptions } from './canary-broker-relay.ts'
 import type {
@@ -29,7 +29,6 @@ import type {
   OobSubscriptionInput,
   OobUnsubscribeRunResult,
 } from './canary-broker-relay.ts'
-import { registerCanaryRelayBinding, unregisterCanaryRelayBinding } from '../../core/ports/canary-relay-binding.ts'
 import { oobRelayModulePort, type CanaryRow } from '../../core/ports/storage-boundary-ports.ts'
 import { canaryImdsBaseUrl, canaryImdsListenerConfig, canaryListenerHosts } from '../../core/config/canary-host.ts'
 import { isErr } from '../../core/fx/result.ts'
@@ -39,6 +38,8 @@ import { assertValidRunId } from '../../run-context.ts'
 import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
 import { detailToCanaryHit, readStoredCanaryHit } from './canary-broker-callback.ts'
 import { CanaryBrokerLedgerBase, mintCanaryTokenValue } from './canary-broker-ledger.ts'
+import { type BoundRelayListener, closeServer } from './canary-broker-listener-bind.ts'
+import { listenerBind } from './canary-broker-listener-machine.ts'
 import { isPrivateOrInternalHost } from './canary-broker-listeners.ts'
 import {
   CANARY_BUSY_RETRY,
@@ -118,11 +119,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   protected readonly defaultStorage: Store | SecondOrderStore | undefined
   protected readonly now: () => number
   protected readonly oobRelayInstance: OobRelay
-  /** Host AF_UNIX relay callback listener and the relay's attestation of its bind (both or neither). */
-  private relaySocket: {
-    readonly server: HttpServer
-    readonly attestation: NonNullable<ReturnType<OobRelay['attestRelayListener']>>
-  } | null = null
   /** Broker hits the durable relay refused (prove drains saw them; `pending_oob` promotion cannot). */
   private oobIngestDivergenceCount = 0
 
@@ -154,14 +150,14 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   private adoptPublicBaseUrl(base: string | null): void {
     if (!base) return
     this.publicBase = { phase: 'waiting', configured: base }
-    if (this.server || !oobRelayModulePort().hasPublicBaseUrlPortTemplate(base)) this.resolvePublicBase()
+    if (this.listeners.callback('http') || !oobRelayModulePort().hasPublicBaseUrlPortTemplate(base)) this.resolvePublicBase()
   }
 
   /** Resolve the configured base against the live bind; a template without a bound port throws (fail closed). */
   private resolvePublicBase(): void {
     if (this.publicBase.phase === 'absent') return
     const { configured } = this.publicBase
-    const port = this.http.phase === 'bound' ? this.http.port : null
+    const port = this.listeners.callback('http')?.port ?? null
     const url = oobRelayModulePort().resolvePublicBaseUrlPortTemplate(configured, port)
     this.publicBase = { phase: 'resolved', configured, url }
   }
@@ -211,7 +207,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     if (hit.protocol === 'tcp' || labDns) {
       return firstFault ? stageFault('canary.promote_oob', firstFault) : stageOk('canary.promote_oob', 'promoted')
     }
-    const relay = this.relaySocket
+    const { relay } = this.listeners
     const relayAttestation = relay && hit.remoteIp === relay.attestation.sourceClass ? relay.attestation : undefined
     const relayed = attempt('canary.promote_oob.relay', () => this.oobRelayInstance.recordCallback({
       token: hit.token,
@@ -305,7 +301,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       const normalized = tokenOrInput.trim().toLowerCase()
       const hit = detailToCanaryHit(normalized, detail ?? {})
       // A caller-supplied detail never inherits the relay listener's attested source class.
-      const relayClass = this.relaySocket?.attestation.sourceClass
+      const relayClass = this.listeners.relay?.attestation.sourceClass
       this.appendHit(relayClass !== undefined && hit.remoteIp === relayClass ? { ...hit, remoteIp: '' } : hit)
       return
     }
@@ -316,9 +312,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     if (options.dnsDomain) {
       this.dnsDomain = inferDnsDomain(options.dnsDomain, this.configuredPublicBase())
     }
-    if (this.dnsSocket) {
-      return this.listenerInfo()
-    }
+    if (this.listeners.dns) return this.listenerInfo()
 
     const host = (options.dnsHost ?? process.env.KOVO_CANARY_DNS_HOST ?? '127.0.0.1').trim() || '127.0.0.1'
     const port = parsePort(options.dnsPort, 'KOVO_CANARY_DNS_PORT')
@@ -326,25 +320,31 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     if (options.dnsProvider) this.dnsProvider = options.dnsProvider
     this.dnsSinkIp = sinkIp
 
-    const socket = createSocket('udp4')
-    socket.on('message', (msg: Buffer, rinfo: RemoteInfo) => {
-      this.handleDnsMessage(msg, rinfo.address, response => {
-        socket.send(response, rinfo.port, rinfo.address, () => {
-          // Best-effort UDP reply
+    await this.listeners.bind('dns', listenerBind(async () => {
+      const socket = createSocket('udp4')
+      socket.on('message', (msg: Buffer, rinfo: RemoteInfo) => {
+        this.handleDnsMessage(msg, rinfo.address, response => {
+          socket.send(response, rinfo.port, rinfo.address, () => {
+            // Best-effort UDP reply
+          })
         })
       })
-    })
-
-    socket.bind(port, host)
-    await once(socket, 'listening')
-    this.listenerErrors.attach(socket, 'dns_udp')
-    socket.unref()
-
-    const addr = socket.address()
-    this.dns = { phase: 'bound', socket, address: addr.address, port: addr.port }
+      try {
+        socket.bind(port, host)
+        await once(socket, 'listening')
+      } catch (error) {
+        socket.close()
+        throw error
+      }
+      this.listenerErrors.attach(socket, 'dns_udp')
+      socket.unref()
+      const addr = socket.address()
+      return { kind: 'dns', socket, address: addr.address, port: addr.port }
+    }))
     return this.listenerInfo()
   }
 
+  /** Opens what is not open yet. A stop that comes meanwhile ends it: it binds nothing more, and reports what is left. */
   async startListener(options: CanaryListenerOptions = {}): Promise<CanaryListenerInfo> {
     const resolvedPublic = oobRelayModulePort().normalizePublicBaseUrl(
       options.publicBaseUrl ?? process.env.KOVO_CANARY_PUBLIC_URL ?? process.env.KOVO_CANARY_BASE_URL,
@@ -366,17 +366,23 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       process.env.KOVO_CANARY_DNS_PORT,
     )
 
-    if (!this.server) {
+    let http = this.listeners.callback('http')
+    if (!http) {
       const { host, advertiseHost: advertise } = canaryListenerHosts(options)
       const port = parsePort(options.port, 'KOVO_CANARY_PORT')
       const handler = this.callbackHandler(host)
-      this.http = await this.bindCanaryHttpServer(handler, host, port, advertise, 'http')
+      await this.listeners.bind('http', listenerBind(stop =>
+        this.bindCanaryHttpServer(handler, host, port, advertise, 'http', stop)))
+      http = this.listeners.callback('http')
+      if (!http) return this.listenerInfo()
       // A public base fronts the broker over its own transport; the local TLS port would be unreachable behind it.
-      if (this.publicBase.phase === 'absent') await this.startTlsCallbackListener(host, advertise)
+      if (this.publicBase.phase === 'absent')
+        await this.bindTls('https', this.callbackHandler(host, 'external', 'https'), host, advertise)
+      if (!this.listeners.isUp('http', http)) return this.listenerInfo()
     }
     this.resolvePublicBase()
 
-    if (shouldStartDns && !this.dnsSocket) {
+    if (shouldStartDns && !this.listeners.dns) {
       await this.startDnsListener({
         dnsHost: options.dnsHost,
         dnsPort: options.dnsPort,
@@ -384,11 +390,13 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
         dnsSinkIp: options.dnsSinkIp,
         ...(options.dnsProvider ? { dnsProvider: options.dnsProvider } : {}),
       })
+      if (!this.listeners.isUp('http', http)) return this.listenerInfo()
     }
 
     const internal = this.resolveInternalSentinelBind(options)
-    if (internal && this.internal.phase === 'unbound') await this.bindInternalListener(internal.listen, internal.source)
-    if (options.relaySocketPath !== undefined) await this.startRelaySocketListener(options.relaySocketPath)
+    if (internal) await this.bindInternalListener(internal.listen, internal.source)
+    if (options.relaySocketPath !== undefined && this.listeners.isUp('http', http))
+      await this.startRelaySocketListener(options.relaySocketPath)
 
     return this.listenerInfo()
   }
@@ -404,7 +412,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   private resolveInternalSentinelBind(
     options: CanaryListenerOptions,
   ): { readonly listen: CanaryImdsListenerOptions; readonly source: CanaryInternalSentinelSource } | null {
-    const relayed = options.relaySocketPath !== undefined || this.relaySocket !== null
+    const relayed = options.relaySocketPath !== undefined || this.listeners.relaySocket !== undefined
     const configured = canaryImdsListenerConfig(options.imds)
     if (configured) return { listen: configured, source: relayed ? 'relay_internal_socket' : 'operator_configured' }
     if (!this.localBaseUrl) return null
@@ -424,34 +432,34 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
    * the relay container's user can dial it. Fails closed when the bind fails or the relay cannot attest it.
    */
   private async startRelaySocketListener(socketPath: string): Promise<void> {
-    if (this.relaySocket) {
-      if (this.relaySocket.attestation.socketPath === socketPath) return
-      throw new Error(`Canary relay listener already bound to ${this.relaySocket.attestation.socketPath}.`)
-    }
-    let attestation: NonNullable<ReturnType<OobRelay['attestRelayListener']>> | null = null
-    const handler = this.callbackHandler('localhost')
-    const server = createHttpServer(handler)
+    const held = this.listeners.relaySocket
+    if (held !== undefined && held !== socketPath) throw new Error(`Canary relay listener already bound to ${held}.`)
+    const at = { kind: 'relay', socketPath } as const
+    await this.listeners.bind('relay', listenerBind(() => this.openRelaySocket(socketPath), at))
+  }
+
+  private async openRelaySocket(socketPath: string): Promise<BoundRelayListener> {
+    let attestation: ReturnType<OobRelay['attestRelayListener']> = null
+    const server = createHttpServer(this.callbackHandler('localhost'))
     server.on('connection', socket => {
       // AF_UNIX peers have no IP; stamp the attested class so the shared handler keys rate limits and hits on it.
       if (!attestation) socket.destroy()
       else Object.defineProperty(socket, 'remoteAddress', { value: attestation.sourceClass, configurable: true })
     })
-    registerCanaryRelayBinding(socketPath)
     try {
       server.listen(socketPath)
       await once(server, 'listening')
       chmodSync(socketPath, 0o666)
       attestation = this.oobRelayInstance.attestRelayListener(server)
       if (!attestation) throw new Error('Canary relay listener is not bound to an AF_UNIX socket path.')
-    } catch (err) {
-      // Also settles for a server whose bind failed: `close` then only reports that it never ran.
-      await new Promise<void>(resolve => server.close(() => resolve()))
-      unregisterCanaryRelayBinding(socketPath)
-      throw err
+    } catch (error) {
+      server.closeAllConnections()
+      await closeServer(server)
+      throw error
     }
     this.listenerErrors.attach(server, 'http')
     server.unref()
-    this.relaySocket = { server, attestation }
+    return { kind: 'relay', server, address: socketPath, attestation }
   }
 
   /** Backwards-compatible alias returning the effective callback base URL. */
@@ -466,13 +474,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
    * the TCP / DNS / internal listeners stay up until `stopListener()`.
    */
   closeOob(): void {
-    const relay = this.relaySocket
-    this.relaySocket = null
-    if (relay) {
-      relay.server.closeAllConnections()
-      relay.server.close()
-      unregisterCanaryRelayBinding(relay.attestation.socketPath)
-    }
+    void this.listeners.close(['relay'])
     this.oobRelayInstance.close()
   }
 
@@ -560,8 +562,8 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       httpUrl,
       url: httpUrl,
       dnsHost,
-      listenerActive: Boolean(this.server),
-      dnsListenerActive: Boolean(this.dnsSocket),
+      listenerActive: this.listeners.callback('http') !== undefined,
+      dnsListenerActive: this.listeners.dns !== undefined,
       synthetic: !effective,
     }
   }

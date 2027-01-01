@@ -26,16 +26,14 @@ function recommendedIds(data, /** @type {Candidate[]} */ candidates) {
 }
 
 /**
- * The assets to approve for a run that waits for its scope. A lab: what a scan without `--origin` covers, and what `--origin` names.
- * `live`: the user named a live app and confirmed it, so only what is named.
- * @param {string} home @param {{ kind: 'local_lab' | 'live', projectId: string, named: string[] }} scan @param {any} data its `runData`
+ * The assets to approve for a run that waits for its scope: what a scan without `--origin` covers, and what `--origin` names.
+ * @param {string} home @param {{ projectId: string, named: string[] }} scan @param {any} data its `runData`
  * @returns {string[]}
  */
-export function scopeAssetIds(home, { kind, projectId, named }, data) {
+export function scopeAssetIds(home, { projectId, named }, data) {
   /** @type {Candidate[]} */
   const candidates = Array.isArray(data.run.candidates) ? data.run.candidates : []
   const asked = candidates.filter(c => !c.thirdParty && named.includes(c.origin)).map(c => c.id)
-  if (kind === 'live') return asked
   const wanted = new Set([...recommendedIds(data, candidates), ...asked])
   const isForeign = ofAnotherLab(home, projectId)
   return candidates.filter(c => wanted.has(c.id) && !isForeign(c.origin)).map(c => c.id)
@@ -68,8 +66,8 @@ export const coveredTarget = (target, coverage) =>
   coverage.kind === 'recorded' ? { ...target, covers: coverage.covers, notCovered: coverage.notCovered } : target
 
 /**
- * One line for people and agents, `''` when a scan of a lab covers every address. A live app's inventory can hold hundreds that nobody
- * asked to scan, so only `data.target` and the report list those. @param {{ kind: string } | null} target @param {ScanCoverage} coverage
+ * One line for people and agents, `''` when a scan of a lab covers every address. The record of a scan that an older Kovo made can name
+ * a target of another kind: only `data.target` and the report list its addresses. @param {{ kind: string } | null} target @param {ScanCoverage} coverage
  */
 export const leftOutSentence = (target, coverage) =>
   target?.kind === 'local_lab' && coverage.kind === 'recorded' && coverage.notCovered.length > 0

@@ -264,9 +264,10 @@ export class Rig {
   }
 
   /**
-   * Has the gate run out of its memory now: a process beside it takes all there is, and the kernel is told to end the gate first.
-   * Then it takes no more, or the kernel may end `watch.ts` too: in an installation nothing else runs there. Settles when the
-   * container ended.
+   * Has the gate run out of its memory now. The gate takes all of it itself, asked through Node's inspector: its end then gives
+   * all of it back, as in an installation, where nothing else runs beside it. A process beside it that held the memory would
+   * hold it still while `watch.ts` writes its note. The next page `watch.ts` needs is then one too many: the kernel ends that
+   * process, and before the memory of it is free, `watch.ts` too. Settles when the container ended.
    */
   async starve(): Promise<void> {
     await this.runsOut(async () => {
@@ -274,12 +275,23 @@ export class Rig {
         const isGate = pid => {
           try { return fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').includes('/lab-copy-gate/serve.ts') } catch { return false }
         }
-        const gate = fs.readdirSync('/proc').find(name => Number(name) > 0 && isGate(name))
-        fs.writeFileSync('/proc/' + gate + '/oom_score_adj', '1000')
-        const ended = () => /^oom_kill [1-9]/m.test(fs.readFileSync('/sys/fs/cgroup/memory.events', 'utf8'))
-        const all = []
-        while (!ended()) all.push(Buffer.alloc(1 << 24, 1))
-        setInterval(() => all, 1e9)`
+        const others = fs.readdirSync('/proc').map(Number).filter(pid => pid > 0 && pid !== process.pid)
+        process.kill(others.find(isGate), 'SIGUSR1')
+        const listed = async () => {
+          for (;;) {
+            try { return await (await fetch('http://127.0.0.1:9229/json/list')).json() } catch (err) {
+              if (err.cause?.code !== 'ECONNREFUSED') throw err
+            }
+            await new Promise(resolve => setTimeout(resolve, 5))
+          }
+        }
+        listed().then(([{ webSocketDebuggerUrl }]) => {
+          const inspector = new WebSocket(webSocketDebuggerUrl)
+          const expression = 'for (const all = []; ; ) all.push(Buffer.alloc(1 << 24, 1))'
+          inspector.onopen = () => inspector.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression } }))
+          inspector.onmessage = ({ data }) => { throw new Error('the gate did not run out of its memory: ' + data) }
+        })
+        setInterval(() => {}, 1e9)`
       await assert.rejects(docker('exec', this.gate, 'node', '-e', js), { code: 137 })
     })
   }

@@ -225,38 +225,24 @@ test('the answer and the report name what a scan leaves out, each with its reaso
   })
 })
 
-test('a live address that an older Kovo saved in a lab project needs permission, and a yes still does not scan it', async t => {
+test('a live address that an older Kovo saved in a lab project starts nothing, and the answer says what to remove', async t => {
   const w = await world(t)
   const lab = await w.boot('app-a')
   const live = 'https://staging.example.com'
   await assert.rejects(lab.add(live), /Enter an allowed local-lab/, 'no call saves it today')
   lab.stored(live)
-  const ways = [[], [lab.app], [lab.gateway]]
-  for (const named of ways) {
-    const asked = await w.scan(lab.repo, ...w.originFlags(...named))
-    assert.equal(asked.status, 'needs_human', asked.data.message)
-    assert.equal(asked.data.target.origin, live)
+  const refused = async (command: string, ...argv: string[]) => {
+    const { status, data, remediation } = await w.scan(lab.repo, ...argv)
+    assert.equal(status, 'usage', data.message)
+    assert.ok(data.message.startsWith(`Not in a lab that Kovo booted: ${live}.`), data.message)
+    assert.equal(/ask the user to remove it/.test(data.message), command === 'kovo login --json')
+    assert.equal(remediation[0].command, command)
   }
-  const runsOf = async (): Promise<{ id: string }[]> =>
-    ((await w.rpc('projectData', { projectId: lab.projectId })) as any).runs
-  assert.deepEqual(await runsOf(), [], 'nothing starts before the answer')
-
-  const confirm = ['--environment', 'staging', '--owner-confirmed', '--approvals', 'review']
-  assert.equal((await w.cli(lab.repo, 'target', 'confirm', live, ...confirm)).status, 'ok')
-  // The yes lets the scan ask the server, which takes no public address as the target of a lab: the run ends with nothing approved.
-  const liveAlone = ['--project', lab.projectId, '--origin', live]
-  for (const argv of [...ways.map(named => w.originFlags(...named)), liveAlone]) {
-    const before = new Set((await runsOf()).map(run => run.id))
-    const refused = await w.scan(lab.repo, ...argv)
-    assert.equal(refused.status, 'error', argv.join(' '))
-    assert.match(refused.data.message, /Enter an allowed local-lab HTTP\/HTTPS origin/)
-    const made = (await runsOf()).filter(run => !before.has(run.id))
-    assert.equal(made.length, 1)
-    const run = w.db.run(made[0]!.id)
-    assert.deepEqual(run.approved, [], argv.join(' '))
-    assert.equal(run.status, 'stopped')
-    assert.equal(run.approvalPolicy, 'strict', 'the policy the user picked for it')
-  }
+  for (const named of [[], [lab.app], [lab.gateway]])
+    await refused('kovo login --json', ...w.originFlags(...named))
+  await refused('kovo lab boot --json', '--project', lab.projectId, '--origin', live)
+  const { runs } = (await w.rpc('projectData', { projectId: lab.projectId })) as any
+  assert.deepEqual(runs, [])
 })
 
 test('a second lab, or a name that the project does not have, starts nothing and adds nothing', async t => {

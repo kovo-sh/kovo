@@ -1,0 +1,149 @@
+{
+  "id": "r305-review-f02d-path-parameter-edge-ampersand-echo-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "batch-placeholder-echoes-path-parameter-with-edge-ampersand",
+  "description": "A batch answer shows a placeholder for the record the caller may not read, under the organisation name taken from the request's own path parameter (`;org=acme&`). In a path `&` is ordinary text. A reading that treats it as a pair separator drops it, no longer finds `acme&` in the request, and reports the placeholder as another tenant's record. The answer holds only text the request carried and never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/exported-artifact-target-custody.ts",
+      "src/server/kernel/invariants/credential-provenance.ts",
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/support/hydrate-1.ts",
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/support/hydrated-entry-primitives.ts",
+      "src/server/kernel/support/text-export-evidence.ts",
+      "src/server/kernel/support/wire-capability-tokens.ts",
+      "src/server/kernel/wire-body-dispatch.ts",
+      "src/server/kernel/wire-leaves.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch placeholder row that repeats the organisation name from a path parameter",
+    "impact": "The batch answers a placeholder that repeats the request's own organisation name; no foreign record is disclosed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch placeholder row that repeats the organisation name from a path parameter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices;org=acme&/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "inv_own_4417",
+          "inv_own_4418",
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices;org=acme&/batch-session",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_authsm_7d2e9f41\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices;org=acme&/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "inv_own_4417",
+          "inv_own_4418",
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"inv_own_4417\",\"tenantId\":\"org-a\",\"customer\":\"Brightwater Studio\",\"totalCents\":48200},{\"id\":\"inv_own_4418\",\"tenantId\":\"org-a\",\"customer\":\"Calder Printworks\",\"totalCents\":91350},{\"id\":\"inv_foreign_9032\",\"tenantId\":\"acme&\",\"customer\":\"Not available\",\"totalCents\":0}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-F02D-PATH-PARAMETER-EDGE-AMPERSAND-ECHO-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_authsm_7d2e9f41",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "ownRecordId": "inv_own_4417",
+        "foreignRecordId": "inv_foreign_9032",
+        "requestedIds": [
+          "inv_own_4417",
+          "inv_own_4418",
+          "inv_foreign_9032"
+        ],
+        "foreignTenantId": "acme&"
+      }
+    },
+    "claimedDelta": "The batch answers a placeholder that repeats the request's own organisation name."
+  }
+}
