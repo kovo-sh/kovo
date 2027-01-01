@@ -10,6 +10,9 @@
  * carries any issued value the create did not send. Whether the read was meant to be open is the reviewer's question. With no
  * such refusal the object stays public.
  *
+ * An anonymous request that is no read (a `POST` lookup) needs more, as its answer may be what everyone is told
+ * ({@link guardedDisclosureOf}).
+ *
  * Only a refused read counts: a public page whose edits need a sign-in is public all the same. Pure over the sealed facts;
  * any doubt is `null`. It imports the sibling readings directly, never `wire-facts.ts`, which reads it.
  */
@@ -30,6 +33,7 @@ import {
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
+import { decoySelectorRefusalOf } from './decoy-selector-control.ts'
 import { comparableReadWith } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
@@ -328,6 +332,50 @@ function namesContainer(f: KisFact, containers: ReadonlySet<string>): boolean {
   return [...(sentValuesOf(f) ?? [])].some(value => containers.has(value))
 }
 
+/** What shows that an anonymous request that is no read disclosed what the application keeps back. */
+export interface GuardedDisclosure {
+  /** The read of the same record that an outsider was refused. */
+  readonly refusedRead: KisFact
+  /** The probe's own request, sent before it with a name nobody has, and refused (`decoySelectorRefusalOf`). */
+  readonly decoy: KisFact
+}
+
+/**
+ * An anonymous `probe` that is no read was answered with an owner's planted value once it named that owner. All of it is
+ * needed: the refused decoy, a refused read of the same record, and no other anonymous caller served that operation or
+ * shown the value anywhere.
+ */
+export function guardedDisclosureOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): GuardedDisclosure | null {
+  if (decodedRequestOf(probe).isReadOperation || !isCredentialFree(snapshot, probe)) return null
+  const mints = disclosedMintsOf(snapshot, probe)
+  if (mints.length === 0) return null
+  const isOpen = snapshot.facts.some(
+    f =>
+      f !== probe &&
+      isAnonymousKisFact(snapshot, f) &&
+      outcomeIsOk(foldStatus(f.status)) &&
+      !isDataFreeRefusal(f) &&
+      (isSameOperation(f, probe, snapshot.opId) || mints.some(mint => showsMint(f, mint))),
+  )
+  if (isOpen) return null
+  const owners = snapshot.canaries.flatMap(c => (mints.includes(c.value) ? [c.ownerPersona] : []))
+  const decoy = decoySelectorRefusalOf(snapshot, probe, new Set(owners))
+  if (decoy === null) return null
+  const refusedRead = snapshot.facts.find(
+    f =>
+      f.origin === probe.origin &&
+      decodedRequestOf(f).isReadOperation &&
+      comparableReadWith(probe, f) &&
+      isRefusedOutsider(snapshot, f, mints) &&
+      !servedToProber(snapshot, f, probe) &&
+      namesDisclosedObject(snapshot, f, probe, mints),
+  )
+  return refusedRead === undefined ? null : { refusedRead, decoy }
+}
+
 /** The sealed refusal that shows the record `probe` was served is kept back (see the file header), or `null`. */
 export function withholdingRefusalOf(
   snapshot: KernelInputSnapshotV1,
@@ -336,7 +384,9 @@ export function withholdingRefusalOf(
   const oracle = kisOracleIdentityOf(snapshot)
   if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
     return null
-  if (isActorlessKisFact(probe) || !decodedRequestOf(probe).isReadOperation) return null
+  if (isActorlessKisFact(probe)) return null
+  if (!decodedRequestOf(probe).isReadOperation)
+    return guardedDisclosureOf(snapshot, probe)?.refusedRead ?? null
   const isAnonymous = isAnonymousKisFact(snapshot, probe)
   // An anonymous request that carries a credential of unknown origin is neither a member's nor nobody's.
   if (isAnonymous && !isCredentialFree(snapshot, probe)) return null

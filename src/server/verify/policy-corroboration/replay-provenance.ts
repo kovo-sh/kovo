@@ -9,7 +9,7 @@ import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isScrubPlaceholder } from '../replay/kis-fingerprint.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
-import { surelyBefore } from './state-pollution.ts'
+import { surelyBefore } from './recorded-window.ts'
 import { claimReferencedIds, decodedRequestOf } from './wire-facts.ts'
 
 /** The request key a stored answer is kept under (IETF draft-ietf-httpapi-idempotency-key-header, and its `X-` spelling). */
