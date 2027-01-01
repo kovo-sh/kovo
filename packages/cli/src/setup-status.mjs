@@ -38,6 +38,7 @@ import { serverStatus, unfinishedUpdate } from './server-pin.mjs'
 import { unfinishedStart } from './stack-back.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { onlyLooking, whyNotStarted } from './stack-engine.mjs'
+import { KEY_LOST, keyStanding, lostKeyWarnings, openKeyState } from './setup-kept-key.mjs'
 import { capital } from './util.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
@@ -71,7 +72,7 @@ function stepsOver(ctx, home, state, bootId) {
 /**
  * While Kovo waits for the code of a sign-in, every answer of `kovo status`, and of a `kovo wait` that ends with one, has its link: a
  * new session of the agent has no other place to find it. The fix with the code leads where nothing but the user is waited for, because
- * an agent that reads it there ends its turn.
+ * an agent that reads it there ends its turn. A call that only asks for the key again brings nothing new.
  * @param {Function} emit @param {string} home
  */
 const withCodeLink = (emit, ctx, home) => (status, message, data = {}, fixes = [], ...rest) => {
@@ -79,7 +80,7 @@ const withCodeLink = (emit, ctx, home) => (status, message, data = {}, fixes = [
   if (signIn.kind === 'none' || signIn.way !== 'code') return emit(status, message, data, fixes, ...rest)
   const text = message.includes(signIn.url) ? message : `${message} ${signIn.reason}`
   const others = fixes.filter(fix => fix !== PASTE_CODE)
-  const first = ['failed', 'run'].includes(data.next?.kind) ? 1 : 0
+  const first = ['failed', 'run'].includes(data.next?.kind) && data.next.step !== 'model_key' ? 1 : 0
   return emit(status, text, { ...data, signInUrl: signIn.url }, others.toSpliced(first, 0, PASTE_CODE), ...rest)
 }
 
@@ -158,6 +159,9 @@ export async function answerStatus(caller, flags, overrides, plainEmit) {
   const health = isPassed(state.steps.start) && !state.restartPending ? await deps.checkHealth(ctx, localConnection(ctx, home)) : null
   /** What there is to say of setup's lab when Kovo does not start it by itself. */
   let rests = null
+  /** The question that setup would ask now: one about the folder of the lab. That the user stopped the lab is none. */
+  const isAsked = () => rests?.next.kind === 'needs_human' && rests.live.kind !== 'lab_stopped'
+  const restsSay = () => (rests === null ? [] : [{ code: rests.live.kind, message: rests.message }])
   const restsBy = found => {
     if (found.kind === 'stopped') rests = labStoppedAnswer(ctx, found)
     if (found.kind === 'error') rests = labUnknownAnswer(found.reason)
@@ -177,6 +181,11 @@ export async function answerStatus(caller, flags, overrides, plainEmit) {
   }
   /** Labs that the next `kovo setup` stops, labs that stay off, and what a finished restore of the lab has to tell, which that setup still tells. */
   let labSays = []
+  /**
+   * What the server says of the keys it uses. One that waits to be saved takes their place.
+   * @type {import('./setup-kept-key.mjs').KeyStanding}
+   */
+  let keys = { kind: 'fine' }
   const unfinished = health?.ok ? unfinishedUpdate(ctx, home, STEP_COMMAND_RESUME) : null
   const updateFixes = unfinished === null ? [] : [remediation('Finish the update of Kovo', STEP_COMMAND_RESUME)]
   if (health !== null) {
@@ -189,6 +198,7 @@ export async function answerStatus(caller, flags, overrides, plainEmit) {
       return { message: update === null ? restore.message : `${update} ${restore.reason}`, job: { job: restore.job } }
     }
     if (health.ok) {
+      if (!received) keys = await keyStanding(ctx, localConnection(ctx, home), state, deps)
       const due = await labsDueWarnings(ctx, engineOf, home, labRecorded(state))
       labSays = [
         ...(unfinished === null ? [] : [{ code: 'update_unfinished', message: unfinished }]),
@@ -197,6 +207,7 @@ export async function answerStatus(caller, flags, overrides, plainEmit) {
         ...(await labsStandingStill(ctx, engineOf, home))
           .map(({ what, next }) => ({ code: 'lab_stands_still', message: `${capital(what)}. ${next}` })),
         ...(await labsOffWarnings(ctx, engineOf, home, [appRepo(state)], rests === null ? null : appRepo(state))),
+        ...lostKeyWarnings(keys),
       ]
     }
     const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS).catch(notAsked) : null
@@ -256,11 +267,17 @@ export async function answerStatus(caller, flags, overrides, plainEmit) {
     const says = labSays.filter(({ code }) => code !== 'update_unfinished')
     return emit('ok', unfinished, { ...data, complete: false, next }, updateFixes, says)
   }
+  // Setup asks for it before any step that is still open, and before it checks a scan worker.
+  if (keys.kind === 'open' && !isAsked()) {
+    const next = { kind: 'run', step: 'model_key', command: STEP_COMMAND_RESUME }
+    const text = `Setup is not complete. ${keys.said} Run setup: it asks for a new ${keyName(keyPlace(home, state))}.`
+    const answer = { ...data, complete: false, next, modelKey: openKeyState(ctx, home) }
+    const says = labSays.filter(({ code }) => code !== KEY_LOST)
+    return emit('ok', text, answer, [...keys.fixes, ...updateFixes], [...says, ...restsSay()])
+  }
   // Setup's last check, as setup remembers it: only setup starts a scan worker.
   const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home).catch(error => whyNotStarted(error) && null) : null
-  /** The question that setup would ask now: one about the folder of the lab. That the user stopped the lab is none. */
-  const isAsked = rests?.next.kind === 'needs_human' && rests.live.kind !== 'lab_stopped'
-  if (data.complete && worker === null && !isAsked) {
+  if (data.complete && worker === null && !isAsked()) {
     const next = { kind: 'run', step: 'ready', command: STEP_COMMAND_RESUME }
     return emit(
       'ok',
@@ -268,14 +285,14 @@ export async function answerStatus(caller, flags, overrides, plainEmit) {
         'setup to check it.',
       { ...data, complete: false, next },
       [remediation('Check that scans can run', STEP_COMMAND_RESUME)],
-      [...labSays, ...(rests === null ? [] : [{ code: rests.live.kind, message: rests.message }])],
+      [...labSays, ...restsSay()],
     )
   }
   const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
   if (rests !== null && !state.restartPending) {
     const { message, next, live, fixes } = rests
     const answer = { ...data, complete: false, live, next }
-    return emit(isAsked ? 'needs_human' : 'ok', message, answer, [...fixes, ...updateFixes, ...skippedFixes(state)], [...labSays, ...workerSays])
+    return emit(isAsked() ? 'needs_human' : 'ok', message, answer, [...fixes, ...updateFixes, ...skippedFixes(state)], [...labSays, ...workerSays])
   }
   const older = bootUnread ? olderFiles(ctx, home, appRepo(state)) : null
   const started = [...(bootUnread ? [LAB_STARTED] : []), ...(older === null ? [] : [older])].map(text => `${text} `).join('')
