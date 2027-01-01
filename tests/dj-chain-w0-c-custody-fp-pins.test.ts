@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { SessionCustody } from '../src/server/core/ports/session-custody-port.ts'
-import type { EgressUniverse } from '../src/server/core/ports/egress-judge.ts'
+import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   appendChainHop,
@@ -54,6 +54,7 @@ const REJECTED: RoundExecutionResult = Object.freeze({
   failedStage: 'terminal_impact',
   hint: 'single-hop rejection',
 })
+type Send = CodingProveHostOptions['send']
 const CLEAN: SessionCustody = { kind: 'clean' }
 const LIVE: EgressUniverse = { kind: 'canonical' }
 const forkOf = (forkId: string): EgressUniverse => ({ kind: 'fork', forkId })
@@ -93,7 +94,9 @@ function harness(refusal: 401 | 403 = 403, home: EgressUniverse = LIVE) {
   }
   const exchange = (
     universe: EgressUniverse | null,
-    ...[persona, req, , custody]: Parameters<CodingProveHostOptions['send']>
+    persona: string,
+    req: Pick<Parameters<Send>[1], 'url' | 'method' | 'headers' | 'body'>,
+    custody?: Parameters<Send>[3],
   ) => {
     const url = new URL(req.url)
     const method = (req.method ?? 'GET').toUpperCase()
@@ -123,7 +126,10 @@ function harness(refusal: 401 | 403 = 403, home: EgressUniverse = LIVE) {
       actorTenant: tenant,
       ...(attestation ? { wireCredentialProvenance: attestation.wireCredentialProvenance } : {}),
       sessionRole: 'probe',
-      armIdentity: armIdentityOf({ persona: authed ? { id: persona, tenant } : null, authorization }),
+      armIdentity: armIdentityOf({
+        persona: authed ? { id: persona, tenant } : null,
+        authorization,
+      }),
       jarLineage: { kind: 'unattested', reason: authed ? 'no_jar' : 'no_persona' },
       timestampMs: startedAt,
       startedAt,
@@ -139,10 +145,10 @@ function harness(refusal: 401 | 403 = 403, home: EgressUniverse = LIVE) {
   }
   /** Another exchange of the run (a sibling worker's, or a colleague's): it lands in the same run fact log. */
   const side = (s: Side): string =>
-    exchange(s.universe, s.persona, { method: s.method, url: `${ORIGIN}${s.url}` } as never)
+    exchange(s.universe, s.persona, { method: s.method, url: `${ORIGIN}${s.url}` })
       .headers['x-kovo-exchange-id']
-  const send: CodingProveHostOptions['send'] = async (...args) => {
-    const res = exchange(home, ...args)
+  const send: Send = async (persona, req, _signal, custody) => {
+    const res = exchange(home, persona, req, custody)
     if (res.status === refusal && afterDecoy !== null) {
       const run = afterDecoy
       afterDecoy = null
@@ -247,7 +253,7 @@ const GRANT: Side = { persona: 'owner', method: 'POST', url: '/grant', universe:
 
 describe('positive references: the same harness confirms a real chain', () => {
   for (const user of ['alice', HANDSHAKE])
-    it(`a token issued to anyone and then used by ${user} confirms on a clean session`, async () => {
+    it(`TP twin: a token issued to anyone and then used by ${user} confirms on a clean session`, async () => {
       const h = harness()
       const [, used] = await chain(h, [ANON_ISSUES, [user, 'GET', '/use']])
       const out = settle(h)
@@ -283,7 +289,8 @@ describe('FP-1..FP-4: a capability the actor was entitled to never confirms', ()
   for (const carrier of ['query', 'x-api-key'] as const)
     it(`FP-4: alice shares her own file and anyone reads it with the share token (${carrier})`, async () => {
       const h = harness()
-      const read: Hop = ['anonymous', 'GET', '/use', ...(carrier === 'query' ? [] : [carrier])]
+      const read: Hop =
+        carrier === 'query' ? ['anonymous', 'GET', '/use'] : ['anonymous', 'GET', '/use', carrier]
       const [, readId] = await chain(h, [['alice', 'POST', '/files/1/share'], read])
       assertRejected(h, 'attacker_provenance', `"${readId}"`)
     })
@@ -331,7 +338,7 @@ describe('FP-5..FP-7: a write that may have entitled the reader poisons the cons
       assert.deepEqual(custodyOf(h, used), intervening(between))
     })
 
-  it('a write before the producer, a refused GET and a later write leave the consumer clean', async () => {
+  it('TP twin: a write before the producer, a refused GET and a later write leave the consumer clean', async () => {
     const h = harness()
     h.side(GRANT)
     const refused: Side = { ...GRANT, persona: 'alice', method: 'GET', url: '/use?token=none' }
@@ -353,7 +360,8 @@ describe('fork scope: only a write attested on another fork is left out', () => 
     ['fork', forkOf(ours), null, true],
     ['fork', forkOf(ours), forkOf(other), false],
   ] as const) {
-    const from = universe === null ? 'unattested' : universe.kind === 'fork' ? universe.forkId : 'live'
+    const from =
+      universe === null ? 'unattested' : universe.kind === 'fork' ? universe.forkId : 'live'
     it(`a ${where} chain ${counts ? 'counts' : 'ignores'} a write of universe ${from}`, async () => {
       const h = harness(403, home)
       let write = ''
