@@ -5,6 +5,7 @@
  * `structuredClone` and the script realm membrane never see it. The facts are `#private`: the symbol is reachable
  * through `Object.getOwnPropertySymbols`, the values behind it are not.
  */
+import type { GraphqlWsEnd } from '../../boundary/transport/ws-broker.ts'
 import type { CrossSiteHostSpan } from '../../core/ports/browser-witness.ts'
 import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ScriptCallCapture } from './unsat-callsite-table.ts'
@@ -19,9 +20,31 @@ export type HostHopSpan =
   | { readonly kind: 'stamped'; readonly sentOrder: number; readonly doneOrder: number }
   | { readonly kind: 'unstamped'; readonly reason: 'cdp_observed' }
 
-/** One hop's host facts. The jar snapshot and the two `kovo.*` call facts land after the commit, each write-once. */
+/**
+ * Whether the target accepted what a persona hop carried. An HTTP hop is judged by its status; a WebSocket one by its
+ * conversation, never by the upgrade alone: a refused upgrade, or a conversation that failed after its `101`, planted
+ * nothing, so a retried create can still own the canary.
+ */
+export type WriteAcceptance =
+  | { readonly kind: 'http'; readonly status: number }
+  | { readonly kind: 'ws_refused'; readonly status: number }
+  | {
+      readonly kind: 'ws_unsettled'
+      readonly end:
+        | Exclude<GraphqlWsEnd, { readonly kind: 'server_complete' | 'client_stop' }>
+        | { readonly kind: 'transport_error' }
+        /** The conversation ended with planned client frames never sent (no `connection_ack`, or past the frame budget). */
+        | { readonly kind: 'frames_unsent' }
+    }
+  | { readonly kind: 'ws_conversation' }
+
+/**
+ * One hop's host facts, each write-once: the commit stamps the acceptance of a hop a persona sent; the jar snapshot and
+ * the two `kovo.*` call facts land after it.
+ */
 export class HostHop {
   readonly #span: HostHopSpan
+  #acceptance: WriteAcceptance | null = null
   #callSpan: CrossSiteHostSpan | null = null
   #callsite: ScriptCallCapture | null = null
   #jarSnapshot: RuntimeJarSnapshotHandle | null = null
@@ -32,6 +55,15 @@ export class HostHop {
 
   get span(): HostHopSpan {
     return this.#span
+  }
+
+  /** Whether the target accepted what the hop carried (`null`: no script persona sent it). */
+  get acceptance(): WriteAcceptance | null {
+    return this.#acceptance
+  }
+
+  stampAcceptance(acceptance: WriteAcceptance): void {
+    this.#acceptance ??= Object.freeze(acceptance)
   }
 
   /** The host-clock span of the whole `kovo.http` call that sent the hop: never narrower than the hop itself. */
