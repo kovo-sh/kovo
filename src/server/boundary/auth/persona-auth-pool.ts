@@ -535,10 +535,12 @@ export class PersonaSessionPool {
   /** What a failure with a name costs the entry. */
   private static recordNamedFailure(entry: PersonaSessionPoolEntry, failure: SignInFailure): void {
     switch (failure.kind) {
-      // Nobody was there to refuse it, or was asked: the first request after that renews the session.
+      // An open page that reached nobody started no sign-in: the first request after that renews the session.
       case 'unreachable':
+        if (failure.observation === null) return
+        return PersonaSessionPool.pauseSignIns(entry)
       case 'no_turn':
-        return
+        return PersonaSessionPool.pauseSignIns(entry)
       // A throttled refresh judged nothing: it waits as long as the server asked and never opens the circuit.
       case 'rate_limited': {
         const askedMs = (failure.retryAfterSec ?? 0) * 1_000
@@ -556,6 +558,11 @@ export class PersonaSessionPool {
       default:
         return assertNever(failure)
     }
+  }
+
+  /** A whole sign-in that nobody judged: the next one waits a moment, and it counts as no failure of the account. */
+  private static pauseSignIns(entry: PersonaSessionPoolEntry): void {
+    entry.nextRetryAt = entry.policy.now() + entry.policy.failureBackoffBaseMs
   }
 
   private static recordRefreshFailure(

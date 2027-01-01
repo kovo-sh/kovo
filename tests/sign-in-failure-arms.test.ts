@@ -1,7 +1,8 @@
 /**
  * What the readers of a failed sign-in do with each kind of failure (`SignInFailure`), on the real manager, pool and store
  * with scripted pages and a loopback app:
- *   - an app that could not be reached refused nobody, so the session is renewed as soon as the app is back;
+ *   - an app that could not be reached refused nobody: each sign-in is followed by a short pause, and however many of them
+ *     fail, the session is renewed at the first one after the app is back;
  *   - an app that asks a JSON login for a second factor blocked the sign-in, as it does in a browser.
  */
 import assert from 'node:assert/strict'
@@ -49,14 +50,15 @@ function accountAt(t: TestContext, origin: string, loginConfig: object) {
 
 for (const [name, down, renewed] of [
   [
-    'an app that is down refused nobody: the first renewal after it is back works',
+    'an app that is down refused nobody: the first sign-in after it is back works',
     { status: 502, headers: { 'x-kovo-egress-denied': 'lab_not_running' } },
     'refreshed',
   ],
-  ['an app that answers the sign-in page with an error was reached', { status: 503 }, 'paced'],
+  ['an app that answers the sign-in page with an error was reached', { status: 503 }, 'circuit-open'],
 ] as const)
   test(name, async t => {
     const app = { isDown: false }
+    let offsetMs = 0
     const { origin } = await listenDisposable(t, (req, res) => {
       req.resume()
       res.writeHead(app.isDown ? 503 : 200).end('{}')
@@ -71,13 +73,17 @@ for (const [name, down, renewed] of [
     })
     const manager = new ScriptedSignInManager(origin, page, {
       ...{ timeoutMs: 2_000, resolveHost: async () => ['127.0.0.1'] },
-      sessionPoolOptions: { minRefreshIntervalMs: 0 },
+      sessionPoolOptions: { minRefreshIntervalMs: 0, now: () => Date.now() + offsetMs },
     })
     t.after(() => manager.stopAll())
     await manager.startRunRefreshers(storage, runId, projectId, [personaId])
     const renew = () => manager.sessions.refresh('ada', PERIODIC, runId)
     app.isDown = true
-    assert.equal(await renew(), 'failed')
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal(await renew(), 'failed')
+      // The longest pause between the sign-ins before the third one that fails.
+      offsetMs += 4_000
+    }
     app.isDown = false
     assert.equal(await renew(), renewed)
   })
