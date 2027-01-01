@@ -1,9 +1,10 @@
 // What Kovo remembers per lab beside its record, in `<kovoHome>/labs/`:
 //   <project>.folder           the app folder whose `.kovo/` Kovo wrote lab files into (a `.env` with the lab's secrets). It outlives the
 //                              lab and a plain uninstall: only a purge deletes it, once it has read which folders to name
-//   <project>.stopped-by-down  this lab has to come back: `kovo down` stopped it, or a start is under way. Each start of Kovo brings it
-//                              back, or names it as staying off, until a start that began has ended (`runJobTask`), the user stops the
-//                              lab, or Kovo leaves the Docker it is in. It holds the app folder, or nothing when Kovo does not know it
+//   <project>.stopped-by-down  this lab has to come back: `kovo down` stopped it, a restart of the computer ended all or a part of it
+//                              (`labs-after-restart.mjs`), or a start is under way. Each start of Kovo brings it back, or names it as staying off,
+//                              until a start that began has ended (`runJobTask`), the user stops the lab, or Kovo leaves the Docker it is in. It holds
+//                              the app folder, or nothing when Kovo does not know it
 //   <project>.stopped-by-user  `kovo lab stop` stopped this lab: Kovo brings it back only once somebody asks for it. It goes when a start
 //                              begins, or when the lab is removed
 //   <project>.kept-by-uninstall  a plain `kovo uninstall` kept this lab; setup restores it once its app is chosen again. It holds when the

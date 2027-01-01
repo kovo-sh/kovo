@@ -26,6 +26,7 @@ import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { changedMeanwhile, labFilesNow, labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
+import { runningLabJobs } from './lab-stop.mjs'
 import { loadVendorServices } from './lab-vendor-catalog.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { holdAndTell, refuseThroughLink } from './lab-without-record.mjs'
@@ -33,6 +34,7 @@ import { liveProof } from './live-proof.mjs'
 import { isTried, labsComingBack, withSaid } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
+import { leaveOthersOff, settleRestarted, setupLabs, stopHalfLab } from './labs-after-restart.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
 import { checkHealth, describeHealth, loadOffAnswer, resolveHome, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
@@ -43,7 +45,7 @@ import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { appendSetupLog } from './setup-log.mjs'
-import { appRepo, dropOutdatedReady, dropQuestion, keptStart, labJobName, START_JOB } from './setup-job-poll.mjs'
+import { dropOutdatedReady, dropQuestion, keptStart, labJobName, START_JOB } from './setup-job-poll.mjs'
 import { localConnection, normalizeRemediation } from './setup-recovery.mjs'
 import { labRecorded, labRecovery } from './setup-revival.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
@@ -262,8 +264,10 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
     result = await executeTask(ctx, home, task, deps, onProgress, onSource)
     if (task.kind === 'start' && result.kind === 'ready') {
       lab = await takeLabRecovery(ctx, home, deps, onProgress)
+      const { app } = setupLabs(ctx, home)
+      await settleOtherLabs(ctx, home, deps, app)
       const { off } = await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo, 'all')
-      const others = whyOthersOff(home, off, appRepo(loadSetupState(home, ctx.now())))
+      const others = whyOthersOff(home, off, app)
       if ('note' in result) result = { ...result, note: joinNotices([result.note, ...others]) ?? null }
     }
     // The lab's job goes on from here and checks at its own end.
@@ -274,6 +278,7 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
     const asks = isQuestion(error) ? { status: /** @type {const} */ ('needs_human') } : {}
     result = { kind: 'error', reason, fixes: errorFixes(error), ...asks }
   }
+  if (task.kind === 'lab_restore' && result.kind !== 'ready') await stopWhatIsHalf(ctx, home, task.repo, deps, result)
   result = withNews(task, result, takeLabNews(ctx))
   logFailure(home, task, result)
   if (record.task.kind === 'lab_boot') result = { .../** @type {LabJobResult} */ (result), source: record.task.source }
@@ -284,7 +289,50 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
   if (task.kind === 'lab_restore' && result.kind === 'ready') clearKeptByUninstall(home, labProjectName(task.repo))
   if (task.kind === 'runtime' && result.kind === 'ready') await startKovoNext(ctx, home, deps)
   if (lab !== null) await runJobTask(ctx, home, lab.name, lab.task, deps, lab.startedAt)
+  if (task.kind === 'lab_restore' || lab?.task.kind === 'lab_boot') await startNextLab(ctx, home, deps, task, result)
 }
+
+/** @param {JobResult} result */
+const isOutOfMemory = result => result.kind === 'failed' && result.fixBy === 'sandbox_memory'
+
+/**
+ * What a part of a job that has its result already does about labs. Where it fails, the next start of Kovo does it.
+ * @param {string} home @param {string} what for the log @param {() => Promise<unknown>} work
+ */
+async function aside(home, what, work) {
+  try {
+    await work()
+  } catch (error) {
+    const reason = redactText(saidOf(error, () => home), { max: Number.POSITIVE_INFINITY })
+    appendSetupLog(home, `${what}=error reason=${JSON.stringify(reason)}`)
+  }
+}
+
+/** @param {JobCtx} ctx @param {string} home @param {string} repo @param {JobDeps} deps @param {JobResult} result */
+const stopWhatIsHalf = (ctx, home, repo, deps, result) =>
+  aside(home, 'stop_half_lab', async () => {
+    const isChosen = setupLabs(ctx, home).app === repo
+    await stopHalfLab(ctx, deps.labEngine(ctx, home), home, repo, { isChosen, isOutOfMemory: isOutOfMemory(result) })
+  })
+
+/**
+ * The restore of a lab has ended, and the next lab that has to come back follows: one at a time, so that each finds the memory that those
+ * before it left. When that was not enough for one, no other one is tried.
+ * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {JobTask} task @param {JobResult} result
+ */
+const startNextLab = (ctx, home, deps, task, result) =>
+  aside(home, 'next_lab', async () => {
+    if (task.kind !== 'lab_restore' || !isOutOfMemory(result)) return startStoppedLabs(ctx, home, deps, null, 'untried')
+    const { starting } = labsComingBack(ctx, home)
+    await leaveOthersOff(ctx, deps.labEngine(ctx, home), home, task.repo, starting.filter(repo => repo !== task.repo))
+  })
+
+/**
+ * {@link settleRestarted} beside the lab of `app`, which the caller brings back. Call it before {@link startStoppedLabs}.
+ * @param {JobCtx} ctx @param {string} home @param {Pick<JobDeps, 'labEngine'>} deps @param {string | null} app
+ */
+export const settleOtherLabs = (ctx, home, deps, app) =>
+  settleRestarted(ctx, () => deps.labEngine(ctx, home), home, { chosen: app, left: setupLabs(ctx, home).left })
 
 /**
  * The end of a job, with what it did to other labs. What it could not make sure of after a start, the setup call that finds this job done
@@ -403,17 +451,23 @@ export function dropEndedRestore(ctx, home, repo) {
 }
 
 /**
- * Start the restore of every lab `kovo down` stopped, each in its own background job, except the one of `skip` and those that stay off
- * (`labsComingBack`, or a boot that failed and nobody has read why). A boot for which Kovo keeps the user's yes goes on instead. How it
- * ends stays in the job's record for the next command that asks about that lab.
+ * Start the restore of every lab that has to come back, except the one of `skip` and those that stay off (`labsComingBack`, or a boot
+ * that failed and nobody has read why). Each has its own background job, and they run one after the other, setup's own app first: the end
+ * of each starts the next one ({@link startNextLab}). A boot for which Kovo keeps the user's yes goes on instead, at once. How it ends
+ * stays in the job's record for the next command that asks about that lab.
  * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {string | null} skip an app folder
  * @param {'all' | 'untried'} which `untried`: none that is being started, or that a restore was made of since `kovo down`
- * @returns {Promise<ReturnType<typeof labsComingBack>>}
+ * @returns {Promise<ReturnType<typeof labsComingBack>>} `starting`: also those whose turn is still to come
  */
 export async function startStoppedLabs(ctx, home, deps, skip, which) {
   const { starting, off } = labsComingBack(ctx, home)
-  const repos = []
-  for (const repo of starting.filter(one => one !== skip)) {
+  const { app } = setupLabs(ctx, home)
+  /** @type {string[][]} */
+  const [repos, waiting] = [[], []]
+  const start = (/** @type {string} */ repo, /** @type {JobTask} */ task) => awaitJob(ctx, home, labJobName(repo), task, {
+    spawnJob: deps.spawnJob(ctx, deps), deadline: ctx.now(), yieldOn: () => false, keep: () => true, onRunning: 'report',
+  })
+  for (const repo of starting.filter(one => one !== skip).sort((a, b) => Number(b === app) - Number(a === app))) {
     if (which === 'untried' && isTried(ctx, home, labProjectName(repo))) continue
     const kept = keptStart(home, repo)
     if (kept !== null) dropQuestion(ctx, home, repo)
@@ -430,10 +484,13 @@ export async function startStoppedLabs(ctx, home, deps, skip, which) {
       continue
     }
     repos.push(repo)
-    await awaitJob(ctx, home, labJobName(repo), kept ?? { kind: 'lab_restore', repo, sameApp: null }, {
-      spawnJob: deps.spawnJob(ctx, deps), deadline: ctx.now(), yieldOn: () => false, keep: () => true, onRunning: 'report',
-    })
+    if (kept === null) waiting.push(repo)
+    else await start(repo, kept)
   }
+  // The job at work starts the next one at its end. After a boot of setup's own app the next setup call does.
+  const isBusy = runningLabJobs(home, ctx.now()).some(name =>
+    readJob(home, name)?.task.kind === 'lab_restore' || (app !== null && name === labJobName(app)))
+  if (waiting.length > 0 && !isBusy) await start(waiting[0], { kind: 'lab_restore', repo: waiting[0], sameApp: null })
   return { starting: repos, off }
 }
 

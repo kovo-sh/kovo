@@ -266,13 +266,14 @@ export function isTried(ctx, home, project) {
 }
 
 /**
- * What `kovo status` says about labs that Kovo could not bring back, after `kovo down` for example.
+ * What `kovo status` and `kovo setup` say about labs that Kovo could not bring back, after `kovo down` for example.
  * The failure counts as read then, so that the command named here starts the lab, and does not only tell the failure again.
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home
+ * @param {string | null} skip the app folder of the lab of which the answer speaks itself
  * @returns {Promise<{ code: string, message: string }[]>} warnings
  */
-export async function labsLeftOffWarnings(ctx, engineOf, home) {
-  const failed = knownLabs(ctx, home, null).flatMap(lab => {
+export async function labsLeftOffWarnings(ctx, engineOf, home, skip) {
+  const failed = knownLabs(ctx, home, null).filter(({ repo }) => repo !== skip).flatMap(lab => {
     const why = whyNotBack(home, lab.project)
     // Of one that the user stopped, or that Kovo does not start by itself, Kovo speaks in other words.
     const isMeant = why !== null && wasStarted(home, lab.project) && !isStoppedByUser(home, lab.project) &&

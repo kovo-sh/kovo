@@ -30,7 +30,7 @@ import {
   stoppedData,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
-import { settleBefore } from './nested-labs.mjs'
+import { labsLeftOffWarnings, settleBefore } from './nested-labs.mjs'
 import { hasLeft } from './lab-folders.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { holdOldLabs, labsOffWarnings, oldLabs, refuseThroughLink } from './lab-without-record.mjs'
@@ -116,6 +116,7 @@ import {
   pollTask,
   reviveLab,
   reviveStack,
+  settleOtherLabs,
   setupLabTask,
   startRevival,
   startStoppedLabs,
@@ -625,11 +626,16 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
     settled.said.forEach(say)
     // The proof is from before that.
     if (settled.stopped.length > 0) live = { ...live, lab: 'unproven' }
-    // Those that a command stopped which was then cut off, before it started them again.
-    const { off } = await startStoppedLabs(local, home, deps, folderOfApp(state), 'untried')
+  }
+  /** The labs of other apps, once the one of this app has its memory: also those of a command that was cut off. */
+  const bringOthersBack = async () => {
+    const app = folderOfApp(state)
+    await settleOtherLabs(local, home, deps, app)
+    const { off } = await startStoppedLabs(local, home, deps, app, 'untried')
     // The job that has just started Kovo says it, too.
-    const others = whyOthersOff(home, off, folderOfApp(state)).filter(reason => !told.some(text => text.includes(reason)))
+    const others = whyOthersOff(home, off, app).filter(reason => !told.some(text => text.includes(reason)))
     tellLabWarnings(others.map(message => ({ code: 'lab_stays_off', message })))
+    tellLabWarnings(await labsLeftOffWarnings(local, engineOf, home, app))
     tellLabWarnings(await offWarnings())
   }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
@@ -679,6 +685,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
     return { kind: 'live', warnings: [] }
   }
   const lab = live.lab === 'proven' ? { kind: 'live', warnings: takeRestoreWarnings(home, state, ctx.now()) } : await bringLabBack()
+  if (isPassed(state.steps.start)) await bringOthersBack()
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab, labReturn(ctx, home, state, ctx.now()))
   if (isPassed(state.steps.lab_boot)) over('lab_boot')
   tellLabWarnings(lab.warnings)

@@ -29,11 +29,13 @@ import {
   stepJobStatus, unreadRestoreWarnings, withLastStart, workNow,
 } from './setup-jobs.mjs'
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
+import { halfLabs } from './labs-after-restart.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
 import { serverStatus, unfinishedUpdate } from './server-pin.mjs'
 import { unfinishedStart } from './stack-back.mjs'
 import { setupDeps } from './setup-deps.mjs'
+import { capital } from './util.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
 import { appRepo } from './setup-job-poll.mjs'
@@ -177,7 +179,9 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
       labSays = [
         ...(unfinished === null ? [] : [{ code: 'update_unfinished', message: unfinished }]),
         ...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))),
-        ...(await labsLeftOffWarnings(ctx, engineOf, home)),
+        ...(await labsLeftOffWarnings(ctx, engineOf, home, null)),
+        ...(await halfLabs(ctx, engineOf, home, labRecorded(state)))
+          .map(({ what, next }) => ({ code: 'lab_part_off', message: `${capital(what)}. ${next}` })),
         ...(await labsOffWarnings(ctx, engineOf, home, [appRepo(state)], rests === null ? null : appRepo(state))),
       ]
     }
