@@ -54,6 +54,7 @@ import {
 import {
   JarBearerCustody,
   NO_JAR_BEARER,
+  jarBearerHeaderSpecOf,
   type HopJarBearer,
   type JarBearerGap,
   type MintedBearerProvenance,
@@ -282,6 +283,9 @@ interface KovoAuthJarOptions {
   readonly bearer?: unknown
   /** The response of this round that minted it; absent: a login the jar itself sends. */
   readonly from?: unknown
+  /** The header the token rides in, and the auth-scheme before it (`JarBearerHeaderSpec`). */
+  readonly header?: unknown
+  readonly scheme?: unknown
 }
 
 /** The host-owned copy of the options one `kovo.jar(...)` call passed. */
@@ -291,21 +295,32 @@ function jarOptionsOf(args: readonly unknown[]): KovoAuthJarOptions {
   const opts = snapshotRealmInput(args[0], 'options', JAR_OPTION_HANDLES, jarMisuse)
   if (opts === null || typeof opts !== 'object' || Array.isArray(opts))
     throw jarMisuse("kovo.jar() options must be an object such as { bearer: '/access_token' }")
-  const unknown = Object.keys(opts).find(key => key !== 'bearer' && key !== 'from')
+  const { bearer, from, header, scheme, ...others }: KovoAuthJarOptions = opts
+  const [unknown] = Object.keys(others)
   if (unknown !== undefined) throw jarMisuse(`unknown kovo.jar() option "${unknown}"`)
-  return opts
+  return { bearer, from, header, scheme }
 }
 
 /** The jar's bearer custody. */
-function jarBearerOf(jarId: string, { bearer, from }: KovoAuthJarOptions): JarBearer {
+function jarBearerOf(
+  jarId: string,
+  { bearer, from, header, scheme }: KovoAuthJarOptions,
+): JarBearer {
   if (bearer === undefined) {
-    if (from === undefined) return { kind: 'cookies_only' }
-    throw jarMisuse("from needs bearer: the JSON Pointer to the token in that response ('/token')")
+    if (from !== undefined)
+      throw jarMisuse(
+        "from needs bearer: the JSON Pointer to the token in that response ('/token')",
+      )
+    if (header !== undefined || scheme !== undefined)
+      throw jarMisuse("header and scheme need bearer: the JSON Pointer to the token ('/token')")
+    return { kind: 'cookies_only' }
   }
   if (typeof bearer !== 'string')
     throw jarMisuse('bearer must be a JSON Pointer string to the response leaf holding the token')
+  const spec = jarBearerHeaderSpecOf(header, scheme, jarMisuse)
   try {
-    return { kind: 'declared', custody: new JarBearerCustody(jarId, parseProveJsonPath(bearer)) }
+    const path = parseProveJsonPath(bearer)
+    return { kind: 'declared', custody: new JarBearerCustody(jarId, path, spec) }
   } catch (err) {
     if (!(err instanceof TypeError)) throw err
     throw jarMisuse(`bearer is no JSON Pointer (${err.message})`)
@@ -373,8 +388,10 @@ function addJar(
     vaultSecretExchangeIds: new Set(),
     personaSecretExchangeIds: new Set(),
     bearer,
-    account: new JarAccountCustody(core, state, sessionKey, () =>
-      bearer.kind === 'declared' ? bearer.custody.heldHeaders() : new Map(),
+    account: new JarAccountCustody(
+      ...([core, state, sessionKey] as const),
+      () => (bearer.kind === 'declared' ? bearer.custody.heldHeaders() : new Map()),
+      bearer.kind === 'declared' ? { header: bearer.custody.headerName } : {},
     ),
     tail: Promise.resolve(),
   }
@@ -433,7 +450,7 @@ export function openHostReplayJar(
     source.bearer.kind === 'declared'
       ? {
           kind: 'declared',
-          custody: new JarBearerCustody(jarId, source.bearer.custody.credentialPath),
+          custody: source.bearer.custody.freshFor(jarId),
         }
       : source.bearer
   const record = addJar(core, state, ledger, jarId, bearer)

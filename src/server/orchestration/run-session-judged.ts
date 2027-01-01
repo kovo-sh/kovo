@@ -46,7 +46,7 @@ import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
 import { judgedAttemptOf } from './judged-attempt.ts'
-import { siblingFactIndexOf } from './judged-observed-denials.ts'
+import { relabelJarAccountDenialRows, siblingFactReaderOf } from './jar-denial-relabel.ts'
 import { caseFundingOf, judgingPricesOf } from './judging-money.ts'
 import { reviewLeadOriginsOf } from './review-lead-origins.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
@@ -378,12 +378,15 @@ export const observedDenialsReaderOf = (
   { personas }: Tier2JudgedSession,
   evidence: RunEvidence,
   routes: readonly GridRoute[],
-): ReturnType<typeof siblingFactIndexOf> =>
-  siblingFactIndexOf({
-    ...{ rows: evidence.wire(), routes, personas },
-    identities: deriveVaultProberIdentities(personas),
-    ...{ flips: evidence.authority.flips, readExchange: evidence.readExchange },
-  })
+): ReturnType<typeof siblingFactReaderOf> => {
+  const rows = evidence.wire()
+  const identities = deriveVaultProberIdentities(personas)
+  const { authority, readExchange } = evidence
+  return siblingFactReaderOf(
+    { ...{ rows, routes, personas, identities }, flips: authority.flips, readExchange },
+    lead => relabelJarAccountDenialRows(rows, evidence, [lead]),
+  )
+}
 
 /**
  * Only the deliveries the round closes sealed report beside the capsules: a DB bracket is sealed in the capsule it was read
