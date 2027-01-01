@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -404,17 +404,20 @@ describe('who joins', { concurrency: 4 }, () => {
     const job = { repo: rig.local, host: null, worktree: rig.local, request }
     session.child.stdin?.write(`${JSON.stringify(job)}\n`)
     await until('a look of the session', () => refusals(rig.dir) > 0)
-    // The pool nodes pull nothing before the machine has started.
-    const gate = rig.gate(pool('mac-started'))
+    // The pool nodes pull nothing before the machine has started, and it ends nothing before the session is gone.
+    const gate = rig.gate({ ...pool('mac-started'), [MAC]: { holdFor: 'session:over' } })
     await until('the gate', () => gateWaits(rig.dir))
     giveBack()
-    const g = await gate
-    green(g)
-    assert.ok(share(g).proven > 0)
-    const [first] = g.runs.filter(r => r.node === MAC && r.phase === 'start')
-    assert.deepEqual(first?.files, MAC_HEAD, 'its first run is the gate’s')
+    await until('the machine', () => readFileSync(rig.runsLog, 'utf8').includes(`"${MAC}"`))
     session.child.stdin?.end()
     assert.deepEqual(await ended, [0, null], session.output())
+    assert.match(session.output(), /withdrawn before a machine was free/)
+    const over = { kind: 'over', node: 'session', files: [], phase: 'end' }
+    appendFileSync(rig.runsLog, `${JSON.stringify(over)}\n`)
+    const g = await gate
+    green(g)
+    const [first] = g.runs.filter(r => r.node === MAC && r.phase === 'start')
+    assert.deepEqual(first?.files, MAC_HEAD)
   })
 
   const macRuns = (g: Gate) =>

@@ -275,8 +275,7 @@ const look = (pool: readonly Row[], held: readonly string[], limit: number, own 
   )
 /** `placePreEnqueuePeers` as the late-join probe of a stream. */
 const lateProbe =
-  (pool: readonly Row[], limits: number[]) =>
-  async (held: readonly string[], limit: number) => {
+  (pool: readonly Row[], limits: number[]) => async (held: readonly string[], limit: number) => {
     limits.push(limit)
     const { picks } = await look(pool, held, limit)
     return picks.map(p => ({ node: { node: p.node, host: p.host }, leaseId: p.leaseId }))
