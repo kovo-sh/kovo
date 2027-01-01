@@ -446,7 +446,15 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
     assert.ok(bindings.every(b => b.kind === 'persona'))
     const visitors = new Set(app.wire.flatMap(w => (w.user === null && w.minted ? [w.minted] : [])))
     assert.ok(visitors.size > 0, 'the app handed out visitor cookies')
-    const own = personaHops(app.wire)
+    // Once per round the host opens `/` as a guest and asks for the feed with the `sid` it got there, and no account's cookie.
+    const front = new Set(app.wire.flatMap(w => (w.line === 'GET /' && w.minted ? [w.minted] : [])))
+    const guest = app.wire.filter(w => w.sid !== null && front.has(w.sid))
+    assert.equal(guest.length, 2)
+    for (const w of guest) {
+      assert.match(w.line, /^GET \/api\/docs\/\w+\/activity$/)
+      assert.deepEqual([w.user, w.theme, w.status], [null, null, 401])
+    }
+    const own = personaHops(app.wire).filter(w => !guest.includes(w))
     assert.ok(own.every(w => w.user !== null && w.sid !== null && !visitors.has(w.sid)))
     assertMadeUpReads(app.wire)
   })
