@@ -3,7 +3,7 @@
 // and blame the sandbox engine), so it stops the job first and leaves a finished record that says why: a poll
 // of that job reports it `cancelled` by `kovo lab down`, which is no failure of Kovo or of the lab file. Once `kovo lab down`
 // has told the user, that end counts as read (`markRead`) and the next `kovo lab boot` boots.
-import { endJob, publishJob } from './background-job.mjs'
+import { endJob } from './background-job.mjs'
 import { isPidAlive } from './openrouter-signin.mjs'
 import { labJobName } from './setup-jobs.mjs'
 
@@ -35,17 +35,18 @@ export const stoppedReason = (task, was) =>
  */
 export async function stopLabJob(home, repo, port = osStopPort) {
   const name = labJobName(repo)
-  const ended = await endJob(home, name, port)
+  const taskOf = (/** @type {import('./background-job.mjs').RunningRecord} */ record) =>
+    (record.task?.kind === 'lab_restore' ? 'lab_restore' : 'lab_boot')
+  // Setup says it once more, before it starts a lab that somebody removed.
+  const ended = await endJob(home, name, port, record => stoppedReason(taskOf(record), record.progress.label), 'untold')
   if (ended.kind === 'idle') return ended
   const { record } = ended
-  const task = record.task?.kind === 'lab_restore' ? 'lab_restore' : 'lab_boot'
-  const was = record.progress.label
+  const [task, was] = [taskOf(record), record.progress.label]
   if (ended.kind === 'outlived')
     return {
       kind: 'failed',
       reason: `Kovo asked the running lab ${task === 'lab_boot' ? 'boot' : 'restore'} (process ${record.pid}) to stop, ` +
         'but it is still running. Run `kovo lab down --json` again.',
     }
-  publishJob(home, name, { ...record, kind: 'finished', result: { kind: 'cancelled', reason: stoppedReason(task, was) } })
   return { kind: 'stopped', task, was }
 }
