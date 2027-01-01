@@ -19,7 +19,7 @@ import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-t
 const ORIGIN = toCanonicalOrigin('http://app-a.test')!
 const ROUTE = operationKey('POST /api/notes')
 const ORACLE = 'cross_tenant_write'
-const REFUSED = { universe: { kind: 'canonical' }, answer: leadWireAnswerOf(403) } as const
+const REFUSED = { universe: { kind: 'canonical' }, answer: leadWireAnswerOf(403), attestedOwners: [] } as const
 const ATTACH = ['--route', ROUTE, '--oracle', ORACLE]
 
 function harness() {
