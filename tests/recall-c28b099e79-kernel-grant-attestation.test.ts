@@ -50,8 +50,10 @@ const attested = (...identities: string[]): Identity => ({
 })
 const BEA = attested('Bea@App.test', USER_ID)
 
-/** The owner shares an existing note (`share`), the reader opens it, then the owner writes the secret into it. */
-function sharedNote(share: Partial<Row>): Disclosure {
+const FLIPPED = 'causal_intervening_grant:plant_flipped_viewer_access'
+
+/** The owner shares an existing note (`share`), the reader opens it (`low`), then the owner writes the secret into it. */
+function sharedNote(share: Partial<Row>, low: Partial<Row> = {}): Disclosure {
   const draft = { id: 'n-77f3a9', memo: 'draft' }
   const req = createdRecordDisclosure({
     before: [
@@ -64,7 +66,7 @@ function sharedNote(share: Partial<Row>): Disclosure {
         body: { ok: true },
         ...share,
       },
-      { id: 'low', who: 'viewer', path: NOTE, body: draft },
+      { id: 'low', who: 'viewer', path: NOTE, body: draft, ...low },
     ],
     plant: { method: 'PATCH', path: NOTE, status: 200, body: { ok: true } },
   })
@@ -123,6 +125,23 @@ test("@kernel an absent, unattested or other persona's identity leaves the verdi
     ] as Identity[])
       assert.equal(settle({ ...request, proberIdentity }), 'confirmed')
   }
+})
+
+test('@kernel FP: a reader not served before the plant and served after it may be let in by the plant itself', () => {
+  const other = { send: { email: 'cyd@app.test' } }
+  for (const status of [401, 403, 404, 500]) {
+    const request = sharedNote(other, { status, body: { error: 'denied' } })
+    for (const proberIdentity of [BEA, undefined])
+      assert.equal(settle({ ...request, proberIdentity }), FLIPPED, String(status))
+  }
+  // An earlier grant that names the reader is still the reason given first.
+  const named = sharedNote({ send: { email: EMAIL } }, { status: 403, body: { error: 'denied' } })
+  assert.equal(settle({ ...named, proberIdentity: BEA }), WRITE)
+})
+
+test('@kernel TP twin: a reader served the draft before the plant still confirms', () => {
+  const request = sharedNote({ send: { email: 'cyd@app.test' } })
+  assert.equal(settle({ ...request, proberIdentity: BEA }), 'confirmed')
 })
 
 /** The veto alone on a share sent between the plant and the read: the quiet window refuses that round before it. */
@@ -239,6 +258,8 @@ for (const file of [
   './parity/corpus/r305-recall-c28b099e79-attested-mailbox-escapes-fp.json',
   './parity/corpus/r305-recall-c28b099e79-attested-mailbox-escapes-tp.json',
   './parity/corpus/r305-recall-c28b099e79-account-read-mailbox-spelling-fp.json',
+  './parity/corpus/r305-recall-c28b-plant-flip-save-and-share-fp.json',
+  './parity/corpus/r305-recall-c28b-plant-flip-unshared-tp.json',
 ]) {
   const reviewCorpus = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
     readonly id: string
