@@ -271,6 +271,7 @@ export abstract class FindingsQueriesRepository {
           sql`json_extract(${tables.events.detail}, '$.assignmentId') = ${assignment.id}`,
         ),
       )
+      .orderBy(tables.events.id)
       .all()
     for (const { kind, detail } of evs) {
       const list = kind === 'broker.allowed' ? [detail.origin] : detail.origins

@@ -448,6 +448,7 @@ const CORE_SCHEMA_DDL = `
           detail TEXT NOT NULL,
           created_at INTEGER NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS events_run_kind_id ON events (run_id, kind, id);
         CREATE INDEX IF NOT EXISTS events_run ON events (run_id, id);
 
         CREATE TABLE IF NOT EXISTS operations (

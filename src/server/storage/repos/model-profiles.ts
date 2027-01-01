@@ -6,6 +6,7 @@
 import { and, desc, eq } from 'drizzle-orm'
 import { modelProfiles } from '../schema.ts'
 import type { StoreDb } from '../store-session-types.ts'
+import { WriteInvalidatedRows, type RowsSource } from './write-invalidated-rows.ts'
 
 export type ModelProfileRow = typeof modelProfiles.$inferSelect
 type ModelProfileValues = Omit<typeof modelProfiles.$inferInsert, 'id' | 'workspaceId'>
@@ -14,25 +15,38 @@ type ModelProfileHealth = Pick<ModelProfileRow, 'healthState' | 'cooldownUntil'>
 
 export class ModelProfilesRepository {
   /** The owning facade; `db` is read per query so a replaced `store.db` handle is always honoured. */
-  private readonly source: { readonly db: StoreDb }
+  private readonly source: RowsSource
   private readonly workspaceId: string
+  /** Every workspace row, in list order. Each write below goes through `write`, which drops them. */
+  private readonly rows: WriteInvalidatedRows<ModelProfileRow>
 
-  constructor(source: { readonly db: StoreDb }, workspaceId: string) {
+  constructor(source: RowsSource, workspaceId: string) {
     this.source = source
     this.workspaceId = workspaceId
+    this.rows = new WriteInvalidatedRows(source, () => this.load())
   }
 
   private get db(): StoreDb {
     return this.source.db
   }
 
+  /** The handle for a write: whatever this connection held of the table is read again. */
+  private get write(): StoreDb {
+    this.rows.invalidate()
+    return this.source.db
+  }
+
   /** Workspace profiles by descending priority, then most recently updated. */
   list(options: { enabledOnly?: boolean } = {}): ModelProfileRow[] {
-    const inWorkspace = eq(modelProfiles.workspaceId, this.workspaceId)
+    const rows = this.rows.read()
+    return options.enabledOnly ? rows.filter(row => row.enabled) : rows
+  }
+
+  private load(): ModelProfileRow[] {
     return this.db
       .select()
       .from(modelProfiles)
-      .where(options.enabledOnly ? and(inWorkspace, eq(modelProfiles.enabled, true)) : inWorkspace)
+      .where(eq(modelProfiles.workspaceId, this.workspaceId))
       .orderBy(desc(modelProfiles.priority), desc(modelProfiles.updatedAt))
       .all()
   }
@@ -63,7 +77,7 @@ export class ModelProfilesRepository {
 
   /** Close the circuit of every model on a provider (its key was just replaced, so old key failures no longer apply). */
   resetHealthForProvider(providerId: string): void {
-    this.db
+    this.write
       .update(modelProfiles)
       .set({ healthState: 'closed', cooldownUntil: null, lastError: null })
       .where(
@@ -81,11 +95,11 @@ export class ModelProfilesRepository {
 
   /** Workspace-scoped health transition (cooldown open/half-open/closed). */
   setHealth(profileId: string, health: ModelProfileHealth): void {
-    this.db.update(modelProfiles).set(health).where(this.inWorkspace(profileId)).run()
+    this.write.update(modelProfiles).set(health).where(this.inWorkspace(profileId)).run()
   }
 
   insert(profileId: string, values: ModelProfileValues): void {
-    this.db
+    this.write
       .insert(modelProfiles)
       .values({ ...values, id: profileId, workspaceId: this.workspaceId })
       .run()
@@ -93,12 +107,12 @@ export class ModelProfilesRepository {
 
   /** Workspace-scoped update (a foreign workspace's row is never touched). */
   update(profileId: string, values: Partial<ModelProfileValues>): void {
-    this.db.update(modelProfiles).set(values).where(this.inWorkspace(profileId)).run()
+    this.write.update(modelProfiles).set(values).where(this.inWorkspace(profileId)).run()
   }
 
   /** Workspace-scoped delete (a foreign workspace's row is never touched). */
   delete(profileId: string): void {
-    this.db.delete(modelProfiles).where(this.inWorkspace(profileId)).run()
+    this.write.delete(modelProfiles).where(this.inWorkspace(profileId)).run()
   }
 
   private inWorkspace(profileId: string) {

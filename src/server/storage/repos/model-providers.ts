@@ -7,6 +7,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import type { ProviderProtocol } from '../../../domain.ts'
 import { modelProviders } from '../schema.ts'
 import type { StoreDb } from '../store-session-types.ts'
+import { WriteInvalidatedRows, type RowsSource } from './write-invalidated-rows.ts'
 
 export type ModelProviderRow = typeof modelProviders.$inferSelect
 type ModelProviderValues = Omit<typeof modelProviders.$inferInsert, 'id' | 'workspaceId'>
@@ -17,20 +18,33 @@ export type ModelProviderKeyHealth = Pick<
 
 export class ModelProvidersRepository {
   /** The owning facade; `db` is read per query so a replaced `store.db` handle is always honoured. */
-  private readonly source: { readonly db: StoreDb }
+  private readonly source: RowsSource
   private readonly workspaceId: string
+  /** Every workspace row, in list order. Each write below goes through `write`, which drops them. */
+  private readonly rows: WriteInvalidatedRows<ModelProviderRow>
 
-  constructor(source: { readonly db: StoreDb }, workspaceId: string) {
+  constructor(source: RowsSource, workspaceId: string) {
     this.source = source
     this.workspaceId = workspaceId
+    this.rows = new WriteInvalidatedRows(source, () => this.load())
   }
 
   private get db(): StoreDb {
     return this.source.db
   }
 
+  /** The handle for a write: whatever this connection held of the table is read again. */
+  private get write(): StoreDb {
+    this.rows.invalidate()
+    return this.source.db
+  }
+
   /** Workspace providers by name. */
   list(): ModelProviderRow[] {
+    return this.rows.read()
+  }
+
+  private load(): ModelProviderRow[] {
     return this.db
       .select()
       .from(modelProviders)
@@ -84,7 +98,7 @@ export class ModelProvidersRepository {
   }
 
   insert(providerId: string, values: ModelProviderValues): void {
-    this.db
+    this.write
       .insert(modelProviders)
       .values({ ...values, id: providerId, workspaceId: this.workspaceId })
       .run()
@@ -92,16 +106,16 @@ export class ModelProvidersRepository {
 
   /** Workspace-scoped update (a foreign workspace's row is never touched). */
   update(providerId: string, values: Partial<ModelProviderValues>): void {
-    this.db.update(modelProviders).set(values).where(this.inWorkspace(providerId)).run()
+    this.write.update(modelProviders).set(values).where(this.inWorkspace(providerId)).run()
   }
 
   setKeyHealth(providerId: string, health: ModelProviderKeyHealth): void {
-    this.db.update(modelProviders).set(health).where(this.inWorkspace(providerId)).run()
+    this.write.update(modelProviders).set(health).where(this.inWorkspace(providerId)).run()
   }
 
   /** Workspace-scoped delete; the `model_profiles.provider_id` foreign key refuses a provider still in use. */
   delete(providerId: string): void {
-    this.db.delete(modelProviders).where(this.inWorkspace(providerId)).run()
+    this.write.delete(modelProviders).where(this.inWorkspace(providerId)).run()
   }
 
   private inWorkspace(providerId: string) {
