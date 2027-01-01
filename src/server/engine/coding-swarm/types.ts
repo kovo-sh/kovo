@@ -61,6 +61,21 @@ export function stopReasonOf(counters: Readonly<Record<string, number>>): string
   return hit.length === 1 ? hit[0]!.slice(STOP_REASON_COUNTER_PREFIX.length) : null
 }
 
+const SWARM_STOP_REASONS: Readonly<Record<SwarmStopReason, true>> = {
+  ...{ finished: true, usd_budget: true, turn_budget: true, deadline: true, upstream_aborted: true },
+  ...{ origin_liveness_lost: true, root_empty_response: true, worker_failed: true, root_failed: true },
+  engine_error: true,
+}
+
+/** {@link stopReasonOf} as the closed union; `null` also for a reason no swarm reports. */
+export function swarmStopReasonOf(
+  counters: Readonly<Record<string, number>>,
+): SwarmStopReason | null {
+  const isSwarms = (raw: string): raw is SwarmStopReason => Object.hasOwn(SWARM_STOP_REASONS, raw)
+  const raw = stopReasonOf(counters)
+  return raw !== null && isSwarms(raw) ? raw : null
+}
+
 /** Measured per-role usage of one run (every field always present; zero when the role served no turn). */
 export interface SwarmRoleBreakdown {
   readonly coordinatorUsd: number
