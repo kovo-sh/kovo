@@ -21,12 +21,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import {
-  BOOT_ID_PATH,
   classifyPostStartIdentity,
   parseBootId,
   parseNodeIdentity,
 } from '../scripts/lib/node-boot-identity.mts'
 import { type BootIdentity, bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
+import { currentBootId } from '../scripts/lib/file-lock.mts'
 import { tryQueueClaim } from '../scripts/lib/kovo-dispatch-queue-claim.mts'
 import { type ParkRow, reconcile, replay } from '../scripts/lib/merge-train-pressure-ledger.mts'
 import { acquirePidLock, readLivePidLockHolder } from '../scripts/lib/pid-claim.mts'
@@ -47,7 +47,7 @@ const { selectNode } = (await import('../scripts/pool-scheduler.mjs' as string))
 }
 
 const NODE = 'kovo-test-a'
-const BOOT = readFileSync(BOOT_ID_PATH, 'utf8').trim()
+const BOOT = currentBootId() ?? assert.fail('this host has no readable boot id')
 const OTHER_BOOT = '00000000-1111-2222-3333-444444444444'
 const SHA = 'a'.repeat(40)
 const stream = (code: number | null) => ({ code, error: undefined, stdinError: undefined }) as never

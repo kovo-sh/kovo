@@ -79,13 +79,15 @@ export const factCheckSchema = z.discriminatedUnion('kind', [
   /**
    * `sensitiveQuote`: the cited line it copied out for a claim of sensitive data; `citedDefectQuote`: the one it copied out for
    * a proposed defect class; `disclaimedBoundaryQuote`: the policy text it copied out for an acquittal that claims a
-   * disclaimer. Every other check leaves them out.
+   * disclaimer; `ceilingQuote`: the cited line it copied out as the limit on the access a caller may confer. Every other
+   * check leaves them out.
    */
   z.strictObject({
     kind: z.literal('consistent'),
     sensitiveQuote: z.string().optional(),
     citedDefectQuote: z.string().optional(),
     disclaimedBoundaryQuote: z.string().optional(),
+    ceilingQuote: z.string().optional(),
   }),
   z.strictObject({ kind: z.literal('contradicted'), detail: z.string() }),
   z.strictObject({ kind: z.literal('not_established'), detail: z.string() }),

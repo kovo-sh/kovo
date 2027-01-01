@@ -188,11 +188,11 @@ export function armJobDeadline(
   schedule(startedAt + ceilingMs - now())
 }
 
-/** The PID / process-group probes `leaseOwnerTreeAlive` needs (pool-leases passes its /proc + kill(0) probes). */
+/** The PID / process-group probes `leaseOwnerTreeAlive` needs (pool-leases passes its start-time and kill(0) probes). */
 export interface OwnerProbes {
   /** `kill(target, 0)` succeeds or reports EPERM. */
   readonly signalable: (target: number) => boolean
-  /** /proc start time of `pid`, or null when unavailable (no /proc, or the PID just exited). */
+  /** Start time of `pid`, or null when unavailable (the system does not tell, or the PID just exited). */
   readonly pidStartTime: (pid: number) => string | null
 }
 
@@ -205,8 +205,8 @@ export interface OwnedLease {
 
 /**
  * Lease liveness. Expiry first: once the TTL lapsed no probe (owner PID or detached process group) keeps a lease.
- * Within TTL: the owner PID alive with its recorded start time (a v1 / foreign lease without one, or a host without
- * /proc, trusts the live PID until its TTL), else any live member of the lease's process group.
+ * Within TTL: the owner PID alive with its recorded start time (a v1 / foreign lease without one, or a host that
+ * tells none, trusts the live PID until its TTL), else any live member of the lease's process group.
  */
 export function leaseOwnerTreeAlive(
   lease: OwnedLease,

@@ -1,27 +1,20 @@
 /**
  * A stored response remembers whether the host kept all of it (<5s, $0, unmocked: 127.0.0.1 app -> real broker -> real
- * recorder -> real `Store`, closed and opened again before every read):
+ * recorder -> real `Store`, its files opened anew before every read):
  *   CUT         an answer past the broker's window reloads as cut on both capture paths, and its reader marks it;
  *   WHOLE       the same app's short answer reloads whole, byte for byte, with no mark;
  *   UNRECORDED  a database from before v17 opens, and its rows say they do not know.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { SealedStoredBody, WholeText } from '../src/server/core/http/sealed-stored-body.ts'
 import { resolveSealedStoredBody } from '../src/server/core/http/sealed-stored-body.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { Store } from '../src/server/store.ts'
@@ -32,9 +25,9 @@ import {
   streamRunWireSummaries,
 } from '../src/server/verify/leads/run-wire-rows.ts'
 import { workbookOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const LAST_ID = 'the-last-record'
 /** A list whose last record lies past everything the broker can keep. */
@@ -46,37 +39,14 @@ const SHORT = JSON.stringify([{ pad: 'p'.repeat(20 * 1024) }, { id: LAST_ID }])
 
 async function recordedRun(t: TestContext) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-response-extent-'))
-  let store = new Store(dir)
+  t.after(() => env[Symbol.dispose]())
   const { origin } = await listenDisposable({ defer: fn => t.after(fn) }, (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(req.url === '/long' ? LONG : SHORT)
   })
-  const broker = new SealedRunBroker({ storage: store })
-  t.after(async () => {
-    await broker.closeTransport()
-    store.close()
-    rmSync(dir, { recursive: true, force: true })
-    env[Symbol.dispose]()
-  })
-  const { run } = await setupApprovedRun(store, { seeds: [origin] })
-  const { id: assignmentId } = store.makeWorker(
-    run,
-    'investigation',
-    run.candidates[0]!,
-    'Read',
-    'Read',
-  )
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => undefined,
-    personas: new Map(),
-  }
+  const real = realGrant(t, { origins: [origin], maxRpsPerOrigin: 300 })
+  const { run, assignmentId, broker, grant } = real
+  let store = real.stored.store
   /** The broker's recorder: the callback every verify and planner hop persists through. */
   const viaRecorder = async (path: string): Promise<string> => {
     const exchange = await broker.executeHttp(
@@ -95,40 +65,30 @@ async function recordedRun(t: TestContext) {
       () => [],
     )(exchange)
   }
-  /** Captured traffic: the run's live egress, recording as `compose-run.ts` binds it. */
+  /** Captured traffic: the run's live egress. */
   const viaLiveEgress = async (path: string): Promise<string> => {
-    const egress = {
-      host: {
-        runtime: liveHostRuntime,
-        signal: new AbortController().signal,
-        ...{ broker, storage: store },
-        exchangeRecorder: {
-          record: (input: Omit<Parameters<typeof recordWireExchange>[1], 'run'>) =>
-            recordWireExchange(store, { run, ...input }),
-        },
-        trace: { count: () => {} },
-      },
-      ...{ run, assignmentId, grant, secrets: [] },
-      metrics: { terminationReason: 'completed', probesSent: 0 },
-      ...{ recordedExchanges: [], exchangeMeta: new Map(), principalTiers: new Map() },
-      disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-      deadlineMs: Date.now() + 60_000,
-      breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    } as unknown as V9EgressCtx
-    const res = await createV9BrokerTransport(egress)({
+    const res = await createV9BrokerTransport(realEgressContext(real))({
       round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
       ...{ origin, method: 'GET', path, headers: {} },
     })
     return res.exchangeId
   }
+  /** What the next process finds: a new store over a copy of the files. The run's grant and broker keep the first one. */
   const reopen = (between: (db: DatabaseSync) => void = () => undefined): Store => {
-    store.close()
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-response-extent-'))
+    store.flushNow()
+    cpSync(store.directory, dir, { recursive: true })
     const db = new DatabaseSync(join(dir, 'kovo.sqlite'))
     between(db)
     db.close()
-    store = new Store(dir)
-    return store
+    const next = new Store(dir)
+    t.after(() => {
+      next.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
+    store = next
+    return next
   }
   return { store: () => store, run, assignmentId, viaRecorder, viaLiveEgress, reopen }
 }

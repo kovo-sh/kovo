@@ -744,7 +744,7 @@ export function bindLiveAttorney(
   )
   if (reviewer.kind === 'unavailable') return reviewer
   const { model, spendUsd, poolStats, close } = reviewer
-  const argue: AttorneyPort['argue'] = (brief, signal, correctionOf) => {
+  const argue: AttorneyPort['argue'] = (brief, signal, correctionOf, exchangeRead) => {
     const submissions = createVerdictSubmissions(brief, {
       repo: input.repo,
       liveness: LEXICAL_SPAN_LIVENESS,
@@ -766,6 +766,7 @@ export function bindLiveAttorney(
             : { kind: 'rejected', toolResult: correction }
         },
         turnEnded: submissions.turnEnded,
+        exchangeRead,
         unfinished: submissions.unfinished,
       },
       signal,

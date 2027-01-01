@@ -290,8 +290,6 @@ async function fixture(t: TestContext, blobUrl: string): Promise<Fixture> {
     'if [[ "$2" == 5s || "$2" == 10s ]]; then set -- "$1" 30s "${@:3}"; fi',
     'exec /usr/bin/timeout "$@"',
   )
-  // The dry run of `--failback` lists the units through GNU `tac`, which macOS lacks; its `tail -r` prints the same.
-  if (process.platform !== 'linux') shim('tac', 'exec tail -r')
   const stateDir = join(home, '.cache/kovo/pino-failover')
   const env = {
     HOME: home,

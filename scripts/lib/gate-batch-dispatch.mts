@@ -32,6 +32,9 @@
  * hands it out without the files they may not run, and `giveBack` puts what one of them left open at the head of the
  * queue. Such a machine has a dispatch of its own (its `source` is `takeLongest`), so a slow answer to it never delays a pool shard's.
  *
+ * A run started with `--batch-receipts` (fast-test-batch-receipts.mts; only a coding session's) also prints a RECEIPT per
+ * finished list. The ledger keeps its text; the runner of that machine judges it (tests-only-gate.mts `runOnMachine`).
+ *
  * Delivery telemetry: each answered WANT records `deliveries` {n, ms} = the poll that read the marker -> `deliver`
  * resolved (inbox written; END included). The shard's own clock (`t=` stamps, `GATE_POOL_TIMING waitBatchMs`) adds
  * the log relay + poll latency the coordinator cannot see. Telemetry only: it never steers dispatch.
@@ -48,6 +51,7 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { BATCH_RECEIPTS_FLAG } from './fast-test-batch-receipts.mts'
 import { SAFE_TEST_PATH_RE } from './gate-shard-balance.mts'
 import { assertNever, closeExit, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { underTestRunner } from './pool-leases.mjs'
@@ -72,7 +76,7 @@ export const GATE_BATCH_TOKEN_RE = /^[A-Za-z0-9-]{1,64}$/
 /** Coordinator poll period over the shard logs (WANT -> delivery latency is about this plus one ssh round trip). */
 export const BATCH_POLL_MS = 50
 const DELIVERY_TIMEOUT_MS = 10_000
-const MARKER_RE = /^\[gate-batch\] (WANT|DONE|END|STARVED) (\S+) (\d+)(?: (\S+))?/
+const MARKER_RE = /^\[gate-batch\] (WANT|DONE|END|STARVED|RECEIPT) (\S+) (\d+)(?: (\S+))?/
 const INBOX_PATH_RE = /^\/[A-Za-z0-9._/@+-]+$/
 
 /** A shard's inbox: `<root>/.kovo/gate-batches/<token>` (root = the gate worktree, the runner's cwd). */
@@ -146,6 +150,8 @@ interface ShardLedger {
   readonly done: BatchClaim[]
   readonly claimed: BatchClaim[]
   readonly deliveries: BatchDelivery[]
+  /** List (0: the head) -> the text of its first RECEIPT. */
+  readonly receipts: Map<number, string>
   lost: ShardLoss | null
   want: number
   offset: number
@@ -219,6 +225,7 @@ export function createBatchDispatch(
     done: [],
     claimed: [],
     deliveries: [],
+    receipts: new Map(),
     lost: null,
     want: 1,
     offset: 0,
@@ -246,6 +253,12 @@ export function createBatchDispatch(
       const at = l.claimed.findIndex(c => c.n === n)
       if (at >= 0) l.done.push(...l.claimed.splice(at, 1))
       else if (!l.done.some(d => d.n === n)) lose(l, `DONE ${n} for a batch it never claimed`)
+      return
+    }
+    if (kind === 'RECEIPT') {
+      if (n > 0 && ![...l.claimed, ...l.done].some(b => b.n === n))
+        return lose(l, `RECEIPT ${n} for a batch it never claimed`)
+      if (!l.receipts.has(n)) l.receipts.set(n, extra)
       return
     }
     if (kind !== 'WANT' || n < l.want || stopped) return // END, or a relayed duplicate
@@ -524,7 +537,12 @@ export const streamRunnerArgs = (
   root: string,
   head: readonly string[],
   token: string,
-): string[] => [...suiteRunnerArgs(root, head), '--files-stream', token]
+  batchReceipts: boolean,
+): string[] => [
+  ...suiteRunnerArgs(root, head),
+  ...['--files-stream', token],
+  ...(batchReceipts ? [BATCH_RECEIPTS_FLAG] : []),
+]
 
 /** What a streamed runner that exited 0 / 1 proved. `no-verdict`: a handed file has no result (never a pass). */
 export type StreamedSuites =

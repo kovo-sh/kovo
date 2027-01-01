@@ -3,7 +3,9 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import type { TestContext } from 'node:test'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
+import { startForTest } from './spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 export const SELF_CHECK_SELECT = 'scripts/lib/worker-self-check-select.mts'
@@ -34,7 +36,7 @@ export const selectionStub = (tests: readonly string[]): string => {
  * step passes.
  */
 export function selfCheckCheckout(
-  t: { after(fn: () => void): void },
+  t: Pick<TestContext, 'after'>,
   files: Readonly<Record<string, string>>,
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'self-check-budget-')))
@@ -67,8 +69,9 @@ export function selfCheckCheckout(
   git('add', '-A')
   git('commit', '-qm', 'base')
   git('switch', '-qc', 'agents/w')
+  const command = ['scripts/worker-self-check.sh', '--base', 'main']
   const selfCheck = (extra: Readonly<Record<string, string>> = {}) => {
-    const r = spawnSync('bash', ['scripts/worker-self-check.sh', '--base', 'main'], {
+    const r = spawnSync('bash', command, {
       cwd: wt,
       env: { ...env, ...extra },
       encoding: 'utf8',
@@ -76,5 +79,8 @@ export function selfCheckCheckout(
     })
     return { status: r.status, out: r.stdout + r.stderr }
   }
-  return { dir, wt, put, git, selfCheck }
+  /** The same, while the test goes on. */
+  const startSelfCheck = (extra: Readonly<Record<string, string>> = {}) =>
+    startForTest(t, 'bash', command, { cwd: wt, env: { ...env, ...extra } })
+  return { dir, wt, put, git, selfCheck, startSelfCheck }
 }

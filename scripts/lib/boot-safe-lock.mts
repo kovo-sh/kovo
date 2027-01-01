@@ -4,12 +4,11 @@
  * A bare PID is no owner identity: after a node reboot (power cut) the kernel recycles PIDs, so a lock, a queue claim
  * or a worker row naming PID 4242 is "held" by whatever unrelated process got 4242 on the new boot. Every owner record
  * therefore carries a `BootIdentity` `{ host, bootId, pidStart }`:
- *   - `bootId`: `/proc/sys/kernel/random/boot_id` (fresh per boot);
- *   - `pidStart`: field 22 (`starttime`, clock ticks since boot) of `/proc/<pid>/stat`, which differs for a PID reused
- *     on the same boot.
+ *   - `bootId` (`currentBootId` in file-lock.mts): the kernel's id of this boot, fresh per boot;
+ *   - `pidStart` (`pidStartTime` there): when the process started, which differs for a PID reused on the same boot.
  * `ownerAlive` proves an owner dead when its PID is gone, its boot is not the current one, or the PID now names a
- * process with another start time. Off Linux (no `/proc`) both facts read null and the check is the PID probe alone;
- * a record without an identity (written before this module) is judged by the PID probe as before.
+ * process with another start time. Where the system does not tell (neither Linux nor macOS, a tool that fails) a fact reads
+ * null and proves nothing: the PID probe alone decides, as for a record written before this module.
  *
  * `acquireRunLock` is the heartbeat run lock (`post-land-orchestrator.lock`): its holder refreshes the lock's mtime
  * every `heartbeatMs`, so a lock whose owner is proven dead OR whose mtime is older than `staleMs` (a frozen holder,
@@ -112,14 +111,15 @@ export function legacyPidOnlyAlive(pid: number): boolean {
 /**
  * The identity half of `ownerAlive` for a holder whose PID probe is injected (`acquirePidLock`'s `isAlive`): false
  * only when `id` proves the PID now names another process (another boot of this host, another start time); true when
- * it matches or cannot be judged here (no identity, another host, unreadable `/proc`).
+ * it matches or cannot be judged here (no identity, another host, a fact the system does not tell).
  */
 export function sameOwner(pid: number, id: BootIdentity | null): boolean {
   if (id === null || id.host !== hostname()) return true
   const boot = currentBootId()
   if (id.bootId !== null && boot !== null && id.bootId !== boot) return false
+  if (id.pidStart === null) return true
   const start = pidStartTime(pid)
-  return id.pidStart === null || start === null || id.pidStart === start
+  return start === null || id.pidStart === start
 }
 
 /** An owner-stamped lock record: `{ pid, owner }` plus whatever token fields its writer adds. */

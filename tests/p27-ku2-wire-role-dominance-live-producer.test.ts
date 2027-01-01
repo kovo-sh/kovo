@@ -9,25 +9,9 @@
  * that read never proves the served `DELETE` is restricted (`AKS-M5-PLAIN-RBAC: a`), so every round is an open policy.
  */
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
-import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   bounceTo,
   HTML,
@@ -35,8 +19,8 @@ import {
   PUBLIC_PAGE_WITH_DIALOG,
 } from './helpers/followed-login-bounce-wire.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { realProveHost } from './helpers/real-seam-send.ts'
 
 const TENANT = 'tenant-a'
 type Who = 'founder' | 'steward' | 'curator'
@@ -176,93 +160,15 @@ function app(mode: AppMode) {
 }
 
 /** The real prove stack (broker -> live egress -> fact log + role-denial ledger -> prove host) over one origin. */
-function liveHost(origin: string, secretOf: Record<Who, string>) {
-  const runId = `ku2-live-${randomUUID()}`
-  const personas = (Object.keys(ROLES) as Who[]).map((who): ResolvedPersona => ({
-    id: `p-${who}`,
-    handle: who,
-    roleLabel: ROLES[who],
-    tenantRef: TENANT,
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret: secretOf[who],
-    canaryMarkers: [],
-  }))
-  const needles = createSecretNeedleBuilder()
-  for (const p of personas) needles.addPersona(p, { refreshFromDisk: false })
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 1000,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(personas.map(p => [p.handle, p] as const)),
-  }
-  const counters = new Map<string, number>()
-  const bump = (name: string, delta = 1) =>
-    void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  const factLog = new HostFactLog()
-  const ledger = new LiveRoleDenialLedger({})
-  let n = 0
-  const egress = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `${runId}:bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'a1',
-    grant,
-    secrets: needles.build(),
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-    liveRoleDenial: { ledger },
-  } as unknown as V9EgressCtx
-  // `createSeamSend` reads only the run's signal off the seam (none here: rounds carry their own).
-  const st = {
-    runId,
-    seam: { hostRuntime: liveHostRuntime, signal: null },
-    counters,
-    refusals: new Map(),
-    visited: new Set<string>(),
-    bump,
-  }
-  const { proveSend } = createSeamSend(
-    st as never,
-    new Set(personas.map(p => p.handle)),
-    () => {},
-    createV9BrokerTransport(egress),
-  )
-  const recording = bindRecordedEvidence(factLog, proveSend)
-  const host = createCodingProveHost({
-    ...proveHostTestPorts(recording.evidence),
-    runId,
-    targetOrigin: origin,
-    send: recording.send,
-    personas: personas.map(p => ({
-      id: p.handle,
-      tenant: TENANT,
-      role: p.roleLabel,
-      authenticated: true,
-      routingHeaders: {},
+function liveHost(t: TestContext, origin: string, secretOf: Record<Who, string>) {
+  const run = realGrant(t, {
+    ...{ origins: [origin], maxRpsPerOrigin: 1000 },
+    personas: (Object.keys(ROLES) as Who[]).map(who => ({
+      ...{ handle: who, roleLabel: ROLES[who], tenantRef: TENANT },
+      ...{ authKind: 'bearer', secret: secretOf[who] },
     })),
-    onCounter: (name, delta) => bump(name, delta),
-    getRoleDenialWitnesses: createRoleWitnessPort(ledger),
   })
-  return { host, counters, close: () => broker.closeTransport() }
+  return realProveHost(run)
 }
 
 const MINT = `const mint = async t => (await (await kovo.user('founder').fetch('/api/v1/invoices',
@@ -325,8 +231,7 @@ const BASE: Choreography = {
 async function prove(t: TestContext, mode: AppMode, body: string) {
   const { handler, secretOf } = app(mode)
   const listener = await listenDisposable(t, handler)
-  const { host, counters, close } = liveHost(listener.origin, secretOf)
-  t.after(close)
+  const { host, counters } = liveHost(t, listener.origin, secretOf)
   const out = await host.runProofScript({ oracle: 'intra_tenant_rbac', script: body })
   type Evidence = { readonly evidence?: { readonly premiseKind?: string } }
   const rounds = out.receipt as

@@ -13,6 +13,7 @@ import {
   rbacReadbackAdvice,
   readbackAdviceLines,
   tenancyReadbackAdvice,
+  type AttestedPostReads,
   type NoReadbackReason,
   type ReadbackAdvice,
 } from '../src/server/verify/coding-prove/prove-rbac-next-witness.ts'
@@ -65,9 +66,13 @@ const roundOf = (...hops: readonly RecordedProveExchange[]): RecordedProveExchan
 const write = (who: string, over: Hop = {}, target = `PATCH ${NOTE}`) =>
   hop(who, target, { tag: 'probe', sent: { text: 'edited-by-probe' }, ...over })
 
+/** The round attests no `POST` as a read. */
+const NO_POST_READS = () => ({})
+
 const rbac = (
   personas: readonly ProveRbacPersona[],
   exchanges: readonly RecordedProveExchange[],
+  postReads: AttestedPostReads = NO_POST_READS,
 ): ReadbackAdvice =>
   rbacReadbackAdvice(
     {
@@ -77,6 +82,7 @@ const rbac = (
       onCounter: () => {},
     },
     exchanges,
+    postReads,
   )
 
 function assertReader(advice: ReadbackAdvice, relation: string, reader: string, writer = 'mia') {
@@ -203,13 +209,42 @@ describe('B. which reads count as a recorded readback', () => {
   })
 })
 
+describe('B2. POST reads around a write, one path for every operation', () => {
+  const FORK = 'kovo_fork_0000000000000001'
+  const digest = 'a'.repeat(64)
+  const attest = (...ids: readonly string[]) => ({
+    zeroMutationPostReads: ids.map(exchangeId => ({
+      exchangeId,
+      custody: {
+        ...{ kind: 'fork_db_digest' as const, forkId: FORK },
+        ...{ preDigest: digest, postDigest: digest },
+      },
+    })),
+  })
+  const adviceOf = (shown: readonly [unknown, unknown], ...attested: readonly string[]) => {
+    const look = (now: unknown) => hop('owner', 'POST /rpc', { sent: { op: 'list' }, shown: now })
+    const round = roundOf(look(shown[0]), write('mia', {}, 'POST /rpc'), look(shown[1]))
+    return rbac(TEAM, round, () => attest(...attested))
+  }
+  const SHOWN = [{ text: 'old' }, { text: 'edited-by-probe' }] as const
+
+  test('TP: two reads the host attested show the write', () =>
+    assertNone(adviceOf(SHOWN, 'x0', 'x2'), 'readback_already_recorded'))
+
+  test('CLEAN: one the host did not attest, or a view of something else on that path', () => {
+    assertReader(adviceOf(SHOWN), 'superior', 'owner')
+    assertReader(adviceOf(SHOWN, 'x0'), 'superior', 'owner')
+    assertReader(adviceOf([{ name: 'owner' }, { name: 'owner' }], 'x0', 'x2'), 'superior', 'owner')
+  })
+})
+
 describe('C. a tenancy round is read as the principal whose object the write reached', () => {
   const EVE = persona('eve', 'admin', 'org-b')
   const UMA = persona('uma', 'member', 'org-c')
 
   test("the other tenant's persona, never the prober's own admin", () => {
     assertReader(
-      tenancyReadbackAdvice([MIA, OWNER, EVE], roundOf(write('mia'))),
+      tenancyReadbackAdvice([MIA, OWNER, EVE], roundOf(write('mia')), NO_POST_READS),
       'counterparty',
       'eve',
     )
@@ -220,17 +255,23 @@ describe('C. a tenancy round is read as the principal whose object the write rea
     const make = (who: string, tenant: string, tag?: string) =>
       hop(who, 'POST /api/notes', { tenant, ...(tag === undefined ? {} : { tag }) })
     const setup = roundOf(make('eve', 'org-b'), make('uma', 'org-c', 'victimSetup'), write('mia'))
-    assertReader(tenancyReadbackAdvice(all, setup), 'counterparty', 'uma')
+    assertReader(tenancyReadbackAdvice(all, setup, NO_POST_READS), 'counterparty', 'uma')
     const served = roundOf(make('uma', 'org-c'), write('mia'))
-    assertReader(tenancyReadbackAdvice(all, served), 'counterparty', 'uma')
-    assertNone(tenancyReadbackAdvice(all, roundOf(write('mia'))), 'target_tenant_ambiguous')
+    assertReader(tenancyReadbackAdvice(all, served, NO_POST_READS), 'counterparty', 'uma')
+    assertNone(
+      tenancyReadbackAdvice(all, roundOf(write('mia')), NO_POST_READS),
+      'target_tenant_ambiguous',
+    )
   })
 
   test('peer isolation: the tenant mate the round served; with nobody else, a reason', () => {
     const peers = [MIA, persona('max', 'member', 'org-a')]
     const planted = roundOf(hop('max', 'POST /api/notes'), write('mia'))
-    assertReader(tenancyReadbackAdvice(peers, planted), 'counterparty', 'max')
-    assertNone(tenancyReadbackAdvice([MIA], roundOf(write('mia'))), 'no_eligible_reader')
+    assertReader(tenancyReadbackAdvice(peers, planted, NO_POST_READS), 'counterparty', 'max')
+    assertNone(
+      tenancyReadbackAdvice([MIA], roundOf(write('mia')), NO_POST_READS),
+      'no_eligible_reader',
+    )
   })
 })
 

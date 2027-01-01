@@ -12,24 +12,15 @@
  * `priorRunGrants` still attribute each hop to the tombstoned incarnation that rode it (tenant, fingerprint,
  * creationSeq), and a plain static / anonymous hop keeps its own attribution (no host persona leaks onto it).
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import { seamCredentialVaultPort } from '../src/server/engine/coding-swarm/seam-credential-vault.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
+import type { HostExchangeFact, HostFactLog } from '../src/server/host-fact-log.ts'
 import { openRoundAuthHandshake } from '../src/server/verify/coding-prove/prove-auth-handshake-round.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
@@ -42,11 +33,10 @@ import { HOST_PERSONA_FACT_ATTRIBUTED_COUNTER } from '../src/server/verify/codin
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
-
-const brokerStore = primedEventStore('rsr-final-w0-live-tombstone-attribution', after)
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -105,94 +95,50 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-function alicePersona(): ResolvedPersona {
-  return {
-    id: 'persona-alice',
-    handle: 'alice',
-    roleLabel: 'member:tenant-a',
-    tenantRef: 'tenant-a',
-    originAllowlist: [origin],
-    authKind: 'login',
-    headerName: null,
-    loginConfig: { adapter: 'json', email: EMAIL, loginUrl: `${origin}/login` },
-    secret: PASSWORD,
-    canaryMarkers: [],
-    session: { headerType: 'cookie', value: `sid=${SHARED_SID}`, adapterUsed: 'json' },
-  } as ResolvedPersona
-}
-
 /** The production seam path (module doc) over one run fact log. */
-function liveProveCore() {
-  const runId = `rsr-live-tomb-${randomUUID()}`
-  const vault = new Map([['alice', alicePersona()]])
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: vault,
-  }
-  const counters = new Map<string, number>()
-  const bump = (name: string, delta = 1) =>
-    void counters.set(name, (counters.get(name) ?? 0) + delta)
-  // The composition root's isolated-session mint: a real upstream login against the loopback app.
-  const broker = new SealedRunBroker({
-    rejectUnauthorized: false,
-    storage: brokerStore,
-    mintIsolatedSession: async () => {
-      const res = await fetch(`${origin}/login`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
-      })
-      const sid = /sid=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1] ?? ''
-      return mintedLogin({ headers: { Cookie: `sid=${sid}` } })
-    },
+function liveProveCore(t: TestContext) {
+  const run = realGrant(t, {
+    ...{ origins: [origin], maxRpsPerOrigin: 300 },
+    personas: [
+      {
+        ...{ handle: 'alice', roleLabel: 'member:tenant-a', tenantRef: 'tenant-a' },
+        authKind: 'login',
+        signedIn: {
+          cookies: [{ name: 'sid', value: SHARED_SID, domain: '127.0.0.1', path: '/' }],
+        },
+      },
+    ],
   })
-  const factLog = new HostFactLog()
-  let n = 0
-  const egress = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `${runId}:bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'a1',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
-  const seam = {
-    hostRuntime: liveHostRuntime,
-    v9Transport: createV9BrokerTransport(egress),
-    storage: { event() {}, run: (id: string) => ({ id, approvedPersonaIds: ['persona-alice'] }) },
-    onEvent: () => {},
-    v9ProveRoundBroker: { workerId: 'a1', broker },
-    swarmRuntime: { factLog, persistSwarmLead: () => {}, personas: vault },
-  } as unknown as V9Option7ExecutionSeam
-  const st = { runId, seam, counters, refusals: new Map(), visited: new Set<string>(), bump }
-  const { proveSend } = createSeamSend(st as never, new Set(['alice']), () => {}, seam.v9Transport!)
+  const { broker, assignmentId, personas } = run
+  const runId = run.run.id
+  // The composition root's isolated-session mint: a real upstream login against the loopback app.
+  broker.setMintIsolatedSession(async () => {
+    const res = await fetch(`${origin}/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
+    })
+    const sid = /sid=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1] ?? ''
+    return mintedLogin({ headers: { Cookie: `sid=${sid}` } })
+  })
+  const egress = realEgressContext(run)
+  const { factLog } = egress
+  const transport = createV9BrokerTransport(egress)
+  const seam = createTestExecutionSeam({
+    ...{ storage: run.stored.store, v9Transport: transport },
+    v9ProveRoundBroker: { workerId: assignmentId, broker },
+    swarmRuntime: { factLog, persistSwarmLead: () => {}, personas },
+  })
+  const st = createTestSeamBridgeState(runId, seam)
+  const { bump, counters } = st
+  const { proveSend } = createSeamSend(st, new Set(['alice']), () => {}, transport)
   const recording = bindRecordedEvidence(factLog, proveSend)
   const core = buildProveHostCore({
     ...proveHostTestPorts(recording.evidence),
     runId,
     targetOrigin: origin,
     send: recording.send,
-    onCounter: (name, delta) => bump(name, delta),
+    onCounter: bump,
     personas: attestedPersonas([
       { id: 'alice', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} },
     ]),
@@ -217,7 +163,7 @@ function liveProveCore() {
     }
     return { state, api, teardown }
   }
-  return { core, factLog, counters, openRound, close: () => broker.closeTransport() }
+  return { core, factLog, counters, openRound }
 }
 
 const SSO_FLOW = {
@@ -247,8 +193,7 @@ function factOf(log: HostFactLog, exchangeId: string): Readonly<HostExchangeFact
 
 describe('RSR-W0 P1 #6: live host-persona hops resolve to their round-end tombstone', () => {
   it('persona_login (base vault actor) and external flow (null actor) hops attribute to their tombstones', async t => {
-    const h = liveProveCore()
-    t.after(h.close)
+    const h = liveProveCore(t)
     const r1 = h.openRound()
     const g0 = await r1.api.loginAs({ kind: 'persona_login', persona: 'alice' }, r1.state.signal)
     const sso = await r1.api.loginAs(SSO_FLOW, r1.state.signal)

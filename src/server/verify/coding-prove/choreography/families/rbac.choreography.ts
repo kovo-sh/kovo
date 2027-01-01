@@ -55,6 +55,7 @@ import type { ProveRoleWitnessPort } from '../../prove-host-ports.ts'
 import { tenancyRouteForOperation } from '../../prove-oracle-routing.ts'
 import { priorRunGrantEpochFacts, roundEpochLedgerOf } from '../../prove-origin-state-epoch.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from '../../prove-prior-run-grants.ts'
+import { zeroMutationPostPlaneOf } from '../../prove-post-read-bracket.ts'
 import { ambiguousProbeTagRejection, probeSlotOf } from '../../prove-probe-tag.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
 import {
@@ -127,7 +128,10 @@ async function settleRound(
   const pass = openJudgeBuffer(core)
   const standing = await settleTenantWideRbac(pass, core, state, input)
   const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-  const recipe = () => rbacReadbackAdvice(rbacRunScopedDeps(core, state.fork), state.exchanges)
+  const recipe = () =>
+    rbacReadbackAdvice(rbacRunScopedDeps(core, state.fork), state.exchanges, probeId =>
+      zeroMutationPostPlaneOf(state, probeId),
+    )
   return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun, recipe)
 }
 

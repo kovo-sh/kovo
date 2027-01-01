@@ -153,4 +153,13 @@ describe('a script navigation away from a page with a blocked main thread', () =
     await busy.page.goto(`${busy.origin}/next`, { timeout: PAGE_LIFETIME_MS / 4 })
     assert.deepEqual(busy.dataEntity(), { kind: 'lossless', mediaType: 'text/plain', text: BODY })
   })
+
+  test('`timeout: 0` sets no limit: a slow body is still read whole', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const busy = await openBusyPage()
+    busy.finishData()
+    setTimeout(busy.unblock, SLOW_READ_MS)
+    await busy.page.goto(`${busy.origin}/next`, { timeout: 0 })
+    assert.deepEqual(busy.dataEntity(), { kind: 'lossless', mediaType: 'text/plain', text: BODY })
+  })
 })

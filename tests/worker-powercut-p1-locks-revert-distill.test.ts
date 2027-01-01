@@ -1,7 +1,7 @@
 /**
  * Power-cut recovery P1: red-revert infra faults are transient with a bounded backoff (G8), PID ownership is
  * boot-safe across locks, claims and worker rows (G9), and Proof-GT distill writes are atomic and re-validated on
- * resume (G11). Real git repos, real live / exited processes, the real CLI scripts, real `/proc` facts.
+ * resume (G11). Real git repos, real live / exited processes, the real CLI scripts, the facts of this host.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -68,8 +68,6 @@ import {
 } from '../scripts/lib/queue-parked-redispatch.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
-const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }
 const q = {
   ...(await import(
     pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue-store.mts')).href
@@ -269,7 +267,7 @@ test('G8: a node_lost probe during the bisect backs off and is re-attempted, nev
 
 // ── G9: boot-safe ownership ────────────────────────────────────────────────────────────────────────────────────
 
-test('G9: ownerAlive proves a reused PID / another boot / a gone PID dead', onLinux, t => {
+test('G9: ownerAlive proves a reused PID / another boot / a gone PID dead', t => {
   const peer = livePeer()
   const id = bootIdentity(peer.pid)
   assert.equal(id.host, hostname())
@@ -287,7 +285,7 @@ test('G9: ownerAlive proves a reused PID / another boot / a gone PID dead', onLi
   assert.equal(ownerAlive('42', id), false)
 })
 
-test('G9: dag-run readers drop a run whose owner PID was recorded on another boot', onLinux, t => {
+test('G9: dag-run readers drop a run whose owner PID was recorded on another boot', t => {
   const runs = tmp(t, 'dag-readers')
   const peer = livePeer()
   const id = bootIdentity(peer.pid)
@@ -338,165 +336,149 @@ test('G9: dag-run readers drop a run whose owner PID was recorded on another boo
   assert.deepEqual(stragglers.sort(), ['legacy', 'live'])
 })
 
-test(
-  'the straggler scan skips an abandoned DAG-run folder; a live-owner unreadable one fails closed',
-  onLinux,
-  t => {
-    const runs = tmp(t, 'straggler-unreadable')
-    const at = (pid: number) => join(runs, `20261221T120000-${pid}-ab12`)
-    mkdirSync(at(deadPid()))
-    const scan = () =>
-      scanCriticalPathStragglers({
-        dagRunsDir: runs,
-        registryRows: [],
-        nowMs: Date.now(),
-        isAlive: ownerAlive,
-        stragglerThresholdMs: 60_000,
-      })
-    assert.deepEqual(scan(), [], 'abandoned (no meta.json, owner dead): skipped')
-    mkdirSync(at(livePeer().pid))
-    assert.throws(
-      scan,
-      /no meta\.json \(owner=run-id\)/,
-      'a missing meta.json no longer hides a live owner',
-    )
-    writeFileSync(join(at(livePeer().pid), 'meta.json'), '{"version":1,')
-    assert.throws(scan, /unreadable meta\.json/)
-  },
-)
-
-test(
-  'G9: fleet snapshot, registry reaper and pool leases drop owners from another boot',
-  onLinux,
-  t => {
-    const state = tmp(t, 'fleet-owners')
-    const peer = livePeer()
-    const id = bootIdentity(peer.pid)
-    const owners: Record<string, unknown> = {
-      live: id,
-      legacy: undefined,
-      rebooted: { ...id, bootId: 'old-boot' },
-      reused: { ...id, pidStart: '1' },
-    }
-    // fleet-snapshot (the real CLI main, in-process): a DAG run whose dispatcher PID was recycled is stale, not live.
-    for (const [runId, owner] of Object.entries(owners)) {
-      mkdirSync(join(state, 'dag-runs', runId), { recursive: true })
-      const meta = { version: 1, runId, pid: peer.pid, owner, repo: '/r', closed: false }
-      const full = { ...meta, appendDeadlineTs: null, nodes: [] } // the shape-checked descriptor
-      writeFileSync(join(state, 'dag-runs', runId, 'meta.json'), JSON.stringify(full))
-    }
-    const snap = capture()
-    fleetSnapshotMain(['--json', '--no-radar', '--state-dir', state], snap)
-    const runs = JSON.parse(snap.out).dag.runs as { runId: string; state: string }[]
-    const dagState = Object.fromEntries(runs.map(r => [r.runId, r.state]))
-    assert.deepEqual(dagState, { legacy: 'live', live: 'live', rebooted: 'stale', reused: 'stale' })
-
-    // reap-stale-leases (the real CLI main, in-process): a local worker row on a recycled PID is reaped.
-    const registry = join(state, 'worker-registry.json')
-    const workers = Object.fromEntries(
-      Object.entries(owners).map(([k, owner]) => [
-        k,
-        { pid: peer.pid, owner, host: hostname(), status: 'running' },
-      ]),
-    )
-    writeFileSync(registry, JSON.stringify({ workers }))
-    const reap = capture()
-    const reapStatus = reapStaleLeasesMain(['--json', '--registry', registry], {
-      env: { ...process.env },
-      ...reap,
+test('the straggler scan skips an abandoned DAG-run folder; a live-owner unreadable one fails closed', t => {
+  const runs = tmp(t, 'straggler-unreadable')
+  const at = (pid: number) => join(runs, `20261221T120000-${pid}-ab12`)
+  mkdirSync(at(deadPid()))
+  const scan = () =>
+    scanCriticalPathStragglers({
+      dagRunsDir: runs,
+      registryRows: [],
+      nowMs: Date.now(),
+      isAlive: ownerAlive,
+      stragglerThresholdMs: 60_000,
     })
-    assert.equal(reapStatus, 0, reap.err)
-    const plan = JSON.parse(reap.out) as { reaped: string[]; kept: string[] }
-    assert.deepEqual(
-      [plan.reaped.sort(), plan.kept.sort()],
-      [
-        ['rebooted', 'reused'],
-        ['legacy', 'live'],
-      ],
-    )
+  assert.deepEqual(scan(), [], 'abandoned (no meta.json, owner dead): skipped')
+  mkdirSync(at(livePeer().pid))
+  assert.throws(
+    scan,
+    /no meta\.json \(owner=run-id\)/,
+    'a missing meta.json no longer hides a live owner',
+  )
+  writeFileSync(join(at(livePeer().pid), 'meta.json'), '{"version":1,')
+  assert.throws(scan, /unreadable meta\.json/)
+})
 
-    // pool-leases: a lease whose owner PID was recycled after a reboot is pruned on read.
-    const ledger = join(state, 'pool-leases.json')
-    const now = Date.now()
-    const leases = Object.entries(owners).map(([leaseId, owner]) => ({
-      id: leaseId,
-      pid: peer.pid,
-      owner,
-      node: 'n1',
-      jobKind: 'generic',
-      startedAt: now,
-      expiresAt: now + 60_000,
-    }))
-    writeFileSync(ledger, JSON.stringify({ version: 2, leases, lastPlacedAt: {} }))
-    const live = readLeaseSnapshot({ path: ledger, now }).leases.map(l => l.id)
-    assert.deepEqual([...live].sort(), ['legacy', 'live'])
-  },
-)
+test('G9: fleet snapshot, registry reaper and pool leases drop owners from another boot', t => {
+  const state = tmp(t, 'fleet-owners')
+  const peer = livePeer()
+  const id = bootIdentity(peer.pid)
+  const owners: Record<string, unknown> = {
+    live: id,
+    legacy: undefined,
+    rebooted: { ...id, bootId: 'old-boot' },
+    reused: { ...id, pidStart: '1' },
+  }
+  // fleet-snapshot (the real CLI main, in-process): a DAG run whose dispatcher PID was recycled is stale, not live.
+  for (const [runId, owner] of Object.entries(owners)) {
+    mkdirSync(join(state, 'dag-runs', runId), { recursive: true })
+    const meta = { version: 1, runId, pid: peer.pid, owner, repo: '/r', closed: false }
+    const full = { ...meta, appendDeadlineTs: null, nodes: [] } // the shape-checked descriptor
+    writeFileSync(join(state, 'dag-runs', runId, 'meta.json'), JSON.stringify(full))
+  }
+  const snap = capture()
+  fleetSnapshotMain(['--json', '--no-radar', '--state-dir', state], snap)
+  const runs = JSON.parse(snap.out).dag.runs as { runId: string; state: string }[]
+  const dagState = Object.fromEntries(runs.map(r => [r.runId, r.state]))
+  assert.deepEqual(dagState, { legacy: 'live', live: 'live', rebooted: 'stale', reused: 'stale' })
 
-test(
-  'G9: merge-lock CLI reaps an owner whose live PID was recorded on another boot',
-  onLinux,
-  t => {
-    const dir = tmp(t, 'merge-lock')
-    const lockDir = join(dir, 'kovo-dispatch-merge.lock')
-    const peer = livePeer()
-    const cli = (...args: string[]) =>
-      execFileSync(
-        process.execPath,
-        [join(ROOT, 'scripts', 'lib', 'kovo-dispatch-merge-lock.mjs'), ...args],
-        { encoding: 'utf8' },
-      ).trim()
-    const [state] = cli('acquire', lockDir, String(peer.pid)).split(' ')
-    assert.equal(state, 'owned')
-    const owner = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8'))
-    assert.deepEqual(
-      { host: owner.host, bootId: owner.bootId, pidStart: owner.pidStart },
-      bootIdentity(peer.pid),
-    )
-    assert.equal(cli('acquire', lockDir, String(process.pid)), `local ${peer.pid}`, 'live owner')
-    // Power cut: the record names the previous boot, while PID peer.pid now runs something unrelated.
-    writeFileSync(join(lockDir, 'owner.json'), JSON.stringify({ ...owner, bootId: 'old-boot' }))
-    const [reaped, , reapedPid] = cli('acquire', lockDir, String(process.pid)).split(' ')
-    assert.equal(reaped, 'owned')
-    assert.equal(reapedPid, String(peer.pid))
-  },
-)
+  // reap-stale-leases (the real CLI main, in-process): a local worker row on a recycled PID is reaped.
+  const registry = join(state, 'worker-registry.json')
+  const workers = Object.fromEntries(
+    Object.entries(owners).map(([k, owner]) => [
+      k,
+      { pid: peer.pid, owner, host: hostname(), status: 'running' },
+    ]),
+  )
+  writeFileSync(registry, JSON.stringify({ workers }))
+  const reap = capture()
+  const reapStatus = reapStaleLeasesMain(['--json', '--registry', registry], {
+    env: { ...process.env },
+    ...reap,
+  })
+  assert.equal(reapStatus, 0, reap.err)
+  const plan = JSON.parse(reap.out) as { reaped: string[]; kept: string[] }
+  assert.deepEqual(
+    [plan.reaped.sort(), plan.kept.sort()],
+    [
+      ['rebooted', 'reused'],
+      ['legacy', 'live'],
+    ],
+  )
 
-test(
-  'G9: holds-queue CLI judges the queue lock owner by its recorded boot identity, not its PID alone',
-  onLinux,
-  t => {
-    const lockPath = join(tmp(t, 'queue-lock'), 'merge-queue.lock')
-    const held = q.acquireQueueLock(lockPath, 0)
-    assert.ok(held, 'queue lock acquired')
-    t.after(() => held.release())
-    const ownerFile = `${lockPath}.owner`
-    const owner = readFileSync(ownerFile, 'utf8')
-    assert.deepEqual(
-      JSON.parse(/^owner=(.*)$/m.exec(owner)![1]!),
-      bootIdentity(process.pid),
-      '.owner records boot-safe owner identity',
-    )
-    const { pid, nonce } = held.lease
-    const env = {
-      ...process.env,
-      KOVO_QUEUE_LOCK_TOKEN: JSON.stringify({ lockPath: held.lease.lockPath, pid, nonce }),
-    }
-    const holds = () =>
-      execFileSync(
-        process.execPath,
-        [join(ROOT, 'scripts', 'lib', 'kovo-dispatch-merge-lock.mjs'), 'holds-queue', lockPath],
-        { encoding: 'utf8', env },
-      ).trim()
-    assert.equal(holds(), `held ${process.pid}`)
-    // The same pid and nonce recorded on another boot: the identity check says no.
-    const rebooted = JSON.stringify({ ...bootIdentity(process.pid), bootId: 'old-boot' })
-    writeFileSync(ownerFile, owner.replace(/^owner=.*$/m, `owner=${rebooted}`))
-    assert.match(holds(), /^not-held /)
-  },
-)
+  // pool-leases: a lease whose owner PID was recycled after a reboot is pruned on read.
+  const ledger = join(state, 'pool-leases.json')
+  const now = Date.now()
+  const leases = Object.entries(owners).map(([leaseId, owner]) => ({
+    id: leaseId,
+    pid: peer.pid,
+    owner,
+    node: 'n1',
+    jobKind: 'generic',
+    startedAt: now,
+    expiresAt: now + 60_000,
+  }))
+  writeFileSync(ledger, JSON.stringify({ version: 2, leases, lastPlacedAt: {} }))
+  const live = readLeaseSnapshot({ path: ledger, now }).leases.map(l => l.id)
+  assert.deepEqual([...live].sort(), ['legacy', 'live'])
+})
 
-test('G9: a worker row whose PID was recycled after a reboot is a stale ghost row', onLinux, t => {
+test('G9: merge-lock CLI reaps an owner whose live PID was recorded on another boot', t => {
+  const dir = tmp(t, 'merge-lock')
+  const lockDir = join(dir, 'kovo-dispatch-merge.lock')
+  const peer = livePeer()
+  const cli = (...args: string[]) =>
+    execFileSync(
+      process.execPath,
+      [join(ROOT, 'scripts', 'lib', 'kovo-dispatch-merge-lock.mjs'), ...args],
+      { encoding: 'utf8' },
+    ).trim()
+  const [state] = cli('acquire', lockDir, String(peer.pid)).split(' ')
+  assert.equal(state, 'owned')
+  const owner = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8'))
+  assert.deepEqual(
+    { host: owner.host, bootId: owner.bootId, pidStart: owner.pidStart },
+    bootIdentity(peer.pid),
+  )
+  assert.equal(cli('acquire', lockDir, String(process.pid)), `local ${peer.pid}`, 'live owner')
+  // Power cut: the record names the previous boot, while PID peer.pid now runs something unrelated.
+  writeFileSync(join(lockDir, 'owner.json'), JSON.stringify({ ...owner, bootId: 'old-boot' }))
+  const [reaped, , reapedPid] = cli('acquire', lockDir, String(process.pid)).split(' ')
+  assert.equal(reaped, 'owned')
+  assert.equal(reapedPid, String(peer.pid))
+})
+
+test('G9: holds-queue CLI judges the queue lock owner by its recorded boot identity, not its PID alone', t => {
+  const lockPath = join(tmp(t, 'queue-lock'), 'merge-queue.lock')
+  const held = q.acquireQueueLock(lockPath, 0)
+  assert.ok(held, 'queue lock acquired')
+  t.after(() => held.release())
+  const ownerFile = `${lockPath}.owner`
+  const owner = readFileSync(ownerFile, 'utf8')
+  assert.deepEqual(
+    JSON.parse(/^owner=(.*)$/m.exec(owner)![1]!),
+    bootIdentity(process.pid),
+    '.owner records boot-safe owner identity',
+  )
+  const { pid, nonce } = held.lease
+  const env = {
+    ...process.env,
+    KOVO_QUEUE_LOCK_TOKEN: JSON.stringify({ lockPath: held.lease.lockPath, pid, nonce }),
+  }
+  const holds = () =>
+    execFileSync(
+      process.execPath,
+      [join(ROOT, 'scripts', 'lib', 'kovo-dispatch-merge-lock.mjs'), 'holds-queue', lockPath],
+      { encoding: 'utf8', env },
+    ).trim()
+  assert.equal(holds(), `held ${process.pid}`)
+  // The same pid and nonce recorded on another boot: the identity check says no.
+  const rebooted = JSON.stringify({ ...bootIdentity(process.pid), bootId: 'old-boot' })
+  writeFileSync(ownerFile, owner.replace(/^owner=.*$/m, `owner=${rebooted}`))
+  assert.match(holds(), /^not-held /)
+})
+
+test('G9: a worker row whose PID was recycled after a reboot is a stale ghost row', t => {
   const peer = livePeer()
   const now = Date.now()
   const row = (owner: unknown) => ({
@@ -523,7 +505,7 @@ test('G9: a worker row whose PID was recycled after a reboot is a stale ghost ro
   assert.equal(out.reused.status, 'exited (stale pid)')
 })
 
-test('G9: a queue claim held by a PID reused after a reboot is reclaimed', onLinux, t => {
+test('G9: a queue claim held by a PID reused after a reboot is reclaimed', t => {
   const file = join(tmp(t, 'queue'), 'merge-train-queue.json')
   const peer = livePeer()
   const branch = 'agents/powercut-claim'
@@ -546,334 +528,303 @@ test('G9: a queue claim held by a PID reused after a reboot is reclaimed', onLin
   assert.equal(entry().claimOwner.bootId, bootIdentity(peer.pid).bootId)
 })
 
-test(
-  'G9: a live PID with another start time is a dead holder in every pid-record writer',
-  onLinux,
-  async t => {
-    const dir = tmp(t, 'holders')
-    const peer = livePeer()
-    const id = bootIdentity(peer.pid)
-    const reused = { ...id, pidStart: '1' } // the peer's PID, recorded for a process that started at another tick
-    const lib = (f: string) => pathToFileURL(join(ROOT, 'scripts', 'lib', f)).href
+test('G9: a live PID with another start time is a dead holder in every pid-record writer', async t => {
+  const dir = tmp(t, 'holders')
+  const peer = livePeer()
+  const id = bootIdentity(peer.pid)
+  const reused = { ...id, pidStart: '1' } // the peer's PID, recorded for a process that started at another tick
+  const lib = (f: string) => pathToFileURL(join(ROOT, 'scripts', 'lib', f)).href
 
-    // Standing merge-train consumer record (the cmdline facet is neutralised: the peer is no daemon).
-    const sc = await import(lib('merge-train-standing-consumer.mts'))
-    const scFile = join(dir, sc.STANDING_CONSUMER_FILE)
-    const probe = { host: hostname(), pidAlive: ownerAlive, cmdline: () => null }
-    sc.registerStandingConsumer(scFile, peer.pid)
-    assert.deepEqual(JSON.parse(readFileSync(scFile, 'utf8')).owner, id)
-    assert.equal(sc.liveStandingConsumer(scFile, probe)?.pid, peer.pid)
-    const rec = JSON.parse(readFileSync(scFile, 'utf8'))
-    writeFileSync(scFile, JSON.stringify({ ...rec, owner: reused }))
-    assert.equal(sc.liveStandingConsumer(scFile, probe), null, 'standing consumer: reused pid')
+  // Standing merge-train consumer record (the cmdline facet is neutralised: the peer is no daemon).
+  const sc = await import(lib('merge-train-standing-consumer.mts'))
+  const scFile = join(dir, sc.STANDING_CONSUMER_FILE)
+  const probe = { host: hostname(), pidAlive: ownerAlive, cmdline: () => null }
+  sc.registerStandingConsumer(scFile, peer.pid)
+  assert.deepEqual(JSON.parse(readFileSync(scFile, 'utf8')).owner, id)
+  assert.equal(sc.liveStandingConsumer(scFile, probe)?.pid, peer.pid)
+  const rec = JSON.parse(readFileSync(scFile, 'utf8'))
+  writeFileSync(scFile, JSON.stringify({ ...rec, owner: reused }))
+  assert.equal(sc.liveStandingConsumer(scFile, probe), null, 'standing consumer: reused pid')
 
-    // psi burst gate entries: the body's owner wins; a torn body falls back to the name-encoded start time.
-    const psi = await import(lib('psi-burst-gate.mts'))
-    const gateDir = join(dir, 'gate')
-    mkdirSync(join(gateDir, 'bursts'), { recursive: true })
-    const entry = (name: string, body: string) => writeFileSync(join(gateDir, 'bursts', name), body)
-    entry(
-      `${peer.pid}-${id.pidStart}-aa.json`,
-      JSON.stringify({ pid: peer.pid, owner: id, label: 'live' }),
-    )
-    entry(`${peer.pid}-${id.pidStart}-bb.json`, JSON.stringify({ pid: peer.pid, owner: reused }))
-    entry(`${peer.pid}-1-cc.json`, '{"pid":')
-    const signalsReader = () => ({
-      procsRunning: 0,
-      procsBlocked: 0,
-      cpuPsiAvg10: null,
-      ioPsiAvg10: null,
-      unavailable: [],
+  // psi burst gate entries: the body's owner wins; a torn body falls back to the name-encoded start time.
+  const psi = await import(lib('psi-burst-gate.mts'))
+  const gateDir = join(dir, 'gate')
+  mkdirSync(join(gateDir, 'bursts'), { recursive: true })
+  const entry = (name: string, body: string) => writeFileSync(join(gateDir, 'bursts', name), body)
+  entry(
+    `${peer.pid}-${id.pidStart}-aa.json`,
+    JSON.stringify({ pid: peer.pid, owner: id, label: 'live' }),
+  )
+  entry(`${peer.pid}-${id.pidStart}-bb.json`, JSON.stringify({ pid: peer.pid, owner: reused }))
+  entry(`${peer.pid}-1-cc.json`, '{"pid":')
+  const signalsReader = () => ({
+    procsRunning: 0,
+    procsBlocked: 0,
+    cpuPsiAvg10: null,
+    ioPsiAvg10: null,
+    unavailable: [],
+  })
+  const status = psi.readBurstGateStatus({ gateDir, nproc: 4, signalsReader })
+  assert.deepEqual(
+    status.activeBursts.map((e: { label: string | null }) => e.label),
+    ['live'],
+    'psi burst gate: reused pid (body owner, torn body name start)',
+  )
+
+  // run-batch admission waiting board: a reused-pid waiter is pruned instead of claiming priority.
+  const adm = await import(lib('run-batch-admission.mjs'))
+  const boardDir = join(dir, 'board')
+  const board = adm.createAdmissionBoard({
+    env: {},
+    dir: boardDir,
+    stderr: { write: () => true },
+  })
+  const job = { name: 'mine', priority: 'low', pendingSince: Date.now() }
+  const waiter = (boot: object) => ({
+    owner: 'other',
+    pid: peer.pid,
+    boot,
+    job: 'theirs',
+    priority: 'critical',
+    since: Date.now(),
+    nodes: ['n1'],
+  })
+  mkdirSync(boardDir, { recursive: true })
+  writeFileSync(join(boardDir, 'w.json'), JSON.stringify(waiter(id)))
+  assert.equal(board.contested(job, [{ name: 'n1' }]).kind, 'yield')
+  writeFileSync(join(boardDir, 'w.json'), JSON.stringify(waiter(reused)))
+  assert.equal(board.contested(job, [{ name: 'n1' }]).kind, 'clear', 'admission board: reused pid')
+  assert.equal(existsSync(join(boardDir, 'w.json')), false, 'the dead waiter is pruned')
+
+  // Shared subsystem lock: a holder whose pid was reused is reclaimed by the next owner.
+  const sub = await import(lib('subsystem-bot-lock.mts'))
+  const lockDir = join(dir, 'subsystem-locks')
+  const take = (owner: string, pid: number) =>
+    sub.acquireSubsystemLock({
+      owner,
+      botKind: 'test',
+      files: ['scripts/lib/app-a.mts'],
+      ticketId: `${owner}-t`,
+      pid,
+      ttlMs: null,
+      lockDir,
     })
-    const status = psi.readBurstGateStatus({ gateDir, nproc: 4, signalsReader })
-    assert.deepEqual(
-      status.activeBursts.map((e: { label: string | null }) => e.label),
-      ['live'],
-      'psi burst gate: reused pid (body owner, torn body name start)',
-    )
+  assert.equal(take('first', peer.pid).ok, true)
+  assert.equal(take('second', process.pid).ok, false, 'a live holder conflicts')
+  for (const k of readdirSync(lockDir).filter(n => n.startsWith('k-'))) {
+    const holder = join(lockDir, k, 'holder.json')
+    const h = JSON.parse(readFileSync(holder, 'utf8'))
+    assert.deepEqual(h.boot, id)
+    writeFileSync(holder, JSON.stringify({ ...h, boot: reused }))
+  }
+  assert.equal(take('second', process.pid).ok, true, 'subsystem lock: reused pid')
 
-    // run-batch admission waiting board: a reused-pid waiter is pruned instead of claiming priority.
-    const adm = await import(lib('run-batch-admission.mjs'))
-    const boardDir = join(dir, 'board')
-    const board = adm.createAdmissionBoard({
-      env: {},
-      dir: boardDir,
-      stderr: { write: () => true },
-    })
-    const job = { name: 'mine', priority: 'low', pendingSince: Date.now() }
-    const waiter = (boot: object) => ({
-      owner: 'other',
+  // recall-feeder: queue-lock owner records and running queue items.
+  const feeder = await import(pathToFileURL(join(ROOT, 'scripts', 'recall-feeder.mjs')).href)
+  assert.equal(feeder.pidAlive(peer.pid, id), true)
+  assert.equal(
+    feeder.pidAlive(peer.pid, undefined),
+    true,
+    'a record without owner keeps the PID probe',
+  )
+  assert.equal(feeder.pidAlive(peer.pid, reused), false, 'recall-feeder item: reused pid')
+  assert.equal(feeder.isQueueLockStale({ pid: peer.pid, owner: id, token: 'x' }, Date.now()), false)
+  assert.equal(
+    feeder.isQueueLockStale({ pid: peer.pid, owner: reused, token: 'x' }, Date.now()),
+    true,
+  )
+  const queue = join(dir, 'recall-queue.json')
+  const seen = feeder.withQueueLock(queue, () => feeder.readQueueLockOwner(`${queue}.lock`))
+  assert.deepEqual(seen.owner, bootIdentity(process.pid))
+})
+
+test('G9: a dag run whose dispatcher PID was reused after a reboot takes no append and is pruned', t => {
+  const dir = tmp(t, 'dag-runs')
+  const env = { KOVO_STATE_DIR: dir }
+  const repo = join(dir, 'repo')
+  const peer = livePeer()
+  const id = bootIdentity(peer.pid)
+  const runs = join(dir, 'dag-runs')
+  const descriptor = (runId: string, owner: object | undefined) => {
+    mkdirSync(join(runs, runId, 'inbox'), { recursive: true })
+    const meta = {
+      version: 1,
+      runId,
       pid: peer.pid,
-      boot,
-      job: 'theirs',
-      priority: 'critical',
-      since: Date.now(),
-      nodes: ['n1'],
-    })
-    mkdirSync(boardDir, { recursive: true })
-    writeFileSync(join(boardDir, 'w.json'), JSON.stringify(waiter(id)))
-    assert.equal(board.contested(job, [{ name: 'n1' }]).kind, 'yield')
-    writeFileSync(join(boardDir, 'w.json'), JSON.stringify(waiter(reused)))
-    assert.equal(
-      board.contested(job, [{ name: 'n1' }]).kind,
-      'clear',
-      'admission board: reused pid',
-    )
-    assert.equal(existsSync(join(boardDir, 'w.json')), false, 'the dead waiter is pruned')
-
-    // Shared subsystem lock: a holder whose pid was reused is reclaimed by the next owner.
-    const sub = await import(lib('subsystem-bot-lock.mts'))
-    const lockDir = join(dir, 'subsystem-locks')
-    const take = (owner: string, pid: number) =>
-      sub.acquireSubsystemLock({
-        owner,
-        botKind: 'test',
-        files: ['scripts/lib/app-a.mts'],
-        ticketId: `${owner}-t`,
-        pid,
-        ttlMs: null,
-        lockDir,
-      })
-    assert.equal(take('first', peer.pid).ok, true)
-    assert.equal(take('second', process.pid).ok, false, 'a live holder conflicts')
-    for (const k of readdirSync(lockDir).filter(n => n.startsWith('k-'))) {
-      const holder = join(lockDir, k, 'holder.json')
-      const h = JSON.parse(readFileSync(holder, 'utf8'))
-      assert.deepEqual(h.boot, id)
-      writeFileSync(holder, JSON.stringify({ ...h, boot: reused }))
-    }
-    assert.equal(take('second', process.pid).ok, true, 'subsystem lock: reused pid')
-
-    // recall-feeder: queue-lock owner records and running queue items.
-    const feeder = await import(pathToFileURL(join(ROOT, 'scripts', 'recall-feeder.mjs')).href)
-    assert.equal(feeder.pidAlive(peer.pid, id), true)
-    assert.equal(
-      feeder.pidAlive(peer.pid, undefined),
-      true,
-      'a record without owner keeps the PID probe',
-    )
-    assert.equal(feeder.pidAlive(peer.pid, reused), false, 'recall-feeder item: reused pid')
-    assert.equal(
-      feeder.isQueueLockStale({ pid: peer.pid, owner: id, token: 'x' }, Date.now()),
-      false,
-    )
-    assert.equal(
-      feeder.isQueueLockStale({ pid: peer.pid, owner: reused, token: 'x' }, Date.now()),
-      true,
-    )
-    const queue = join(dir, 'recall-queue.json')
-    const seen = feeder.withQueueLock(queue, () => feeder.readQueueLockOwner(`${queue}.lock`))
-    assert.deepEqual(seen.owner, bootIdentity(process.pid))
-  },
-)
-
-test(
-  'G9: a dag run whose dispatcher PID was reused after a reboot takes no append and is pruned',
-  onLinux,
-  t => {
-    const dir = tmp(t, 'dag-runs')
-    const env = { KOVO_STATE_DIR: dir }
-    const repo = join(dir, 'repo')
-    const peer = livePeer()
-    const id = bootIdentity(peer.pid)
-    const runs = join(dir, 'dag-runs')
-    const descriptor = (runId: string, owner: object | undefined) => {
-      mkdirSync(join(runs, runId, 'inbox'), { recursive: true })
-      const meta = {
-        version: 1,
-        runId,
-        pid: peer.pid,
-        owner,
-        startTs: Date.now(),
-        repo,
-        ownerRoom: 'default',
-      }
-      const tail = {
-        baseRef: 'b'.repeat(40),
-        waveTitle: '',
-        closed: false,
-        closedTs: null,
-        nodes: [],
-      }
-      const window = { appendDeadlineTs: Date.now() + 3_600_000 }
-      writeFileSync(join(runs, runId, 'meta.json'), JSON.stringify({ ...meta, ...tail, ...window }))
-    }
-    class UsageError extends Error {}
-    const append = (target: string) => {
-      let err = ''
-      const host = {
-        env,
-        cwd: dir,
-        stdout: { write: () => true },
-        stderr: { write: (s: string) => ((err += s), true) },
-        normalizeJob: () => {
-          throw new UsageError('RUN_ACCEPTED') // resolveLiveRun admitted the run; the plan starts here
-        },
-        resolveRepoContext: () => ({ repoRoot: repo, mainRepo: repo }),
-        UsageError,
-        branchPrefix: 'agents/',
-        runModels: () => [],
-      }
-      const argv = [
-        '--append',
-        target,
-        '--stream',
-        'powercut-s',
-        '--prompt-file',
-        join(dir, 'brief.md'),
-      ]
-      assert.equal(dagInbox.runDagAppend(argv, host as never), 2)
-      return err
-    }
-    descriptor('run-rebooted', { ...id, bootId: 'old-boot' })
-    assert.match(
-      append('run-rebooted'),
-      new RegExp(`DAG_APPEND_NOT_RUNNING .*pid ${peer.pid} is not alive`),
-    )
-    assert.match(
-      append('latest'),
-      /DAG_APPEND_NOT_RUNNING/,
-      '--append latest never picks the dead run',
-    )
-    descriptor('run-live', id)
-    descriptor('run-legacy', undefined)
-    assert.match(append('run-live'), /RUN_ACCEPTED/, 'a live owner takes appends')
-    assert.match(
-      append('run-legacy'),
-      /RUN_ACCEPTED/,
-      'a descriptor without owner keeps the PID probe',
-    )
-    assert.match(append('latest'), /RUN_ACCEPTED/)
-
-    const lines: string[] = []
-    const run = dagInbox.openDagRun({
-      env,
+      owner,
+      startTs: Date.now(),
       repo,
+      ownerRoom: 'default',
+    }
+    const tail = {
       baseRef: 'b'.repeat(40),
       waveTitle: '',
-      kernelFlags: { allowKernel: false, kernelReview: false },
-      appendWindowSec: 0,
-      normalizeJob: (() => {
-        throw new Error('unused')
-      }) as never,
+      closed: false,
+      closedTs: null,
+      nodes: [],
+    }
+    const window = { appendDeadlineTs: Date.now() + 3_600_000 }
+    writeFileSync(join(runs, runId, 'meta.json'), JSON.stringify({ ...meta, ...tail, ...window }))
+  }
+  class UsageError extends Error {}
+  const append = (target: string) => {
+    let err = ''
+    const host = {
+      env,
+      cwd: dir,
+      stdout: { write: () => true },
+      stderr: { write: (s: string) => ((err += s), true) },
+      normalizeJob: () => {
+        throw new UsageError('RUN_ACCEPTED') // resolveLiveRun admitted the run; the plan starts here
+      },
+      resolveRepoContext: () => ({ repoRoot: repo, mainRepo: repo }),
       UsageError,
-      say: (l: string) => void lines.push(l),
-      signoffs: { admit: () => {} },
-    })
-    t.after(() => run.close())
-    assert.ok(
-      lines.includes('[kovo-dispatch] DAG_RUN_PRUNED run_id=run-rebooted reason=dead-pid'),
-      lines.join('\n'),
-    )
-    assert.equal(existsSync(join(runs, 'run-rebooted')), false)
-    assert.equal(existsSync(join(runs, 'run-live')), true)
-    assert.equal(existsSync(join(runs, 'run-legacy')), true)
-    const own = readDagRunDir(run.dir, ownerAlive)
-    assert.ok(own.kind === 'readable')
-    assert.deepEqual(
-      own.meta.owner,
-      bootIdentity(process.pid),
-      'meta.json records the dispatcher boot identity',
-    )
-  },
-)
-
-test(
-  'G9: the lease scan prunes a dag run whose dispatcher PID was reused after a reboot',
-  onLinux,
-  async t => {
-    const runs = tmp(t, 'lease-scan')
-    const peer = livePeer()
-    const id = bootIdentity(peer.pid)
-    const node = { id: 'n1', stream: 's1', status: 'active', lease: ['src/a.ts'], exclusive: true }
-    const descriptor = (runId: string, owner: object | undefined) => {
-      mkdirSync(join(runs, runId), { recursive: true })
-      const meta = { version: 1, runId, pid: peer.pid, owner, repo: '/r', closed: false }
-      const nodes = [{ ...node, stream: runId, dependsOn: [] }]
-      writeFileSync(
-        join(runs, runId, 'meta.json'),
-        JSON.stringify({ ...meta, appendDeadlineTs: null, nodes }),
-      )
+      branchPrefix: 'agents/',
+      runModels: () => [],
     }
-    descriptor('run-rebooted', { ...id, bootId: 'old-boot' })
-    descriptor('run-reused', { ...id, pidStart: '1' })
-    descriptor('run-live', id)
-    descriptor('run-legacy', undefined)
-    const req = { files: ['src/a.ts'], exclusive: false, selfPid: process.pid }
-    const blocking = await findConflictingActiveLeases(req, runs)
-    assert.deepEqual(blocking.map(c => c.runId).sort(), ['run-legacy', 'run-live'])
-    assert.deepEqual(
-      readdirSync(runs).sort(),
-      ['run-legacy', 'run-live'],
-      'dead-owner runs are pruned',
-    )
-  },
-)
+    const argv = [
+      '--append',
+      target,
+      '--stream',
+      'powercut-s',
+      '--prompt-file',
+      join(dir, 'brief.md'),
+    ]
+    assert.equal(dagInbox.runDagAppend(argv, host as never), 2)
+    return err
+  }
+  descriptor('run-rebooted', { ...id, bootId: 'old-boot' })
+  assert.match(
+    append('run-rebooted'),
+    new RegExp(`DAG_APPEND_NOT_RUNNING .*pid ${peer.pid} is not alive`),
+  )
+  assert.match(
+    append('latest'),
+    /DAG_APPEND_NOT_RUNNING/,
+    '--append latest never picks the dead run',
+  )
+  descriptor('run-live', id)
+  descriptor('run-legacy', undefined)
+  assert.match(append('run-live'), /RUN_ACCEPTED/, 'a live owner takes appends')
+  assert.match(
+    append('run-legacy'),
+    /RUN_ACCEPTED/,
+    'a descriptor without owner keeps the PID probe',
+  )
+  assert.match(append('latest'), /RUN_ACCEPTED/)
 
-test(
-  'G9: a test-slot head claim held by a PID reused after a reboot defers no runner',
-  onLinux,
-  t => {
-    const dir = tmp(t, 'slot-head')
-    const peer = livePeer()
-    const id = bootIdentity(peer.pid)
-    const pool = fast.createTestSlotPool({ dir, slots: 1 })
-    const head = (owner: object | undefined) =>
-      writeFileSync(join(dir, 'head'), `${JSON.stringify({ pid: peer.pid, owner })}\n`)
-    head(id)
-    assert.equal(pool.contendedByOther(), true, 'a live head defers this runner')
-    head(undefined)
-    assert.equal(pool.contendedByOther(), true, 'a head without owner keeps the PID probe')
-    writeFileSync(join(dir, 'head'), `${peer.pid}\n`)
-    assert.equal(pool.contendedByOther(), true, 'a bare-pid head keeps the PID probe')
-    head({ ...id, bootId: 'old-boot' })
-    assert.equal(pool.contendedByOther(), false, 'a pre-reboot head is dead')
-    head({ ...id, pidStart: '1' })
-    assert.equal(pool.contendedByOther(), false, 'a head whose PID was reused on this boot is dead')
-    writeFileSync(join(dir, 'head'), `${JSON.stringify({ pid: deadPid(), owner: id })}\n`)
-    assert.equal(pool.contendedByOther(), false, 'a gone head is dead')
-  },
-)
+  const lines: string[] = []
+  const run = dagInbox.openDagRun({
+    env,
+    repo,
+    baseRef: 'b'.repeat(40),
+    waveTitle: '',
+    kernelFlags: { allowKernel: false, kernelReview: false },
+    appendWindowSec: 0,
+    normalizeJob: (() => {
+      throw new Error('unused')
+    }) as never,
+    UsageError,
+    say: (l: string) => void lines.push(l),
+    signoffs: { admit: () => {} },
+  })
+  t.after(() => run.close())
+  assert.ok(
+    lines.includes('[kovo-dispatch] DAG_RUN_PRUNED run_id=run-rebooted reason=dead-pid'),
+    lines.join('\n'),
+  )
+  assert.equal(existsSync(join(runs, 'run-rebooted')), false)
+  assert.equal(existsSync(join(runs, 'run-live')), true)
+  assert.equal(existsSync(join(runs, 'run-legacy')), true)
+  const own = readDagRunDir(run.dir, ownerAlive)
+  assert.ok(own.kind === 'readable')
+  assert.deepEqual(
+    own.meta.owner,
+    bootIdentity(process.pid),
+    'meta.json records the dispatcher boot identity',
+  )
+})
 
-test(
-  'G9: a critical waiter whose PID was reused after a reboot is pruned off the file board',
-  onLinux,
-  t => {
-    const dir = tmp(t, 'waiters')
-    const peer = livePeer()
-    const id = bootIdentity(peer.pid)
-    const board = priority.fileBoard(dir)
-    const key = priority.criticalWaiterKey(peer.pid, 'worker-gate')
-    const waiter = {
-      owner: key,
-      pid: peer.pid,
-      job: 'worker-gate',
-      priority: 'critical',
-      since: 1,
-      nodes: ['n1'],
-    }
-    board.put(key, waiter)
-    const file = join(dir, `${key}.json`)
-    assert.deepEqual(
-      JSON.parse(readFileSync(file, 'utf8')).boot,
-      id,
-      'put stamps the boot identity',
+test('G9: the lease scan prunes a dag run whose dispatcher PID was reused after a reboot', async t => {
+  const runs = tmp(t, 'lease-scan')
+  const peer = livePeer()
+  const id = bootIdentity(peer.pid)
+  const node = { id: 'n1', stream: 's1', status: 'active', lease: ['src/a.ts'], exclusive: true }
+  const descriptor = (runId: string, owner: object | undefined) => {
+    mkdirSync(join(runs, runId), { recursive: true })
+    const meta = { version: 1, runId, pid: peer.pid, owner, repo: '/r', closed: false }
+    const nodes = [{ ...node, stream: runId, dependsOn: [] }]
+    writeFileSync(
+      join(runs, runId, 'meta.json'),
+      JSON.stringify({ ...meta, appendDeadlineTs: null, nodes }),
     )
-    assert.deepEqual(
-      board.list().map(w => w.owner),
-      [key],
-      'a live owner stays a waiter',
-    )
-    const yieldNow = () =>
-      priority.yieldToCritical('coding-worker', 'normal', ['n1'], board.list(), process.pid).kind
-    assert.equal(yieldNow(), 'yield')
-    writeFileSync(file, JSON.stringify(waiter))
-    assert.equal(board.list().length, 1, 'an entry without boot keeps the PID probe')
-    writeFileSync(file, JSON.stringify({ ...waiter, boot: { ...id, bootId: 'old-boot' } }))
-    assert.equal(yieldNow(), 'clear', 'a ghost critical waiter never makes a pick yield')
-    assert.equal(existsSync(file), false, 'the ghost waiter is pruned')
-  },
-)
+  }
+  descriptor('run-rebooted', { ...id, bootId: 'old-boot' })
+  descriptor('run-reused', { ...id, pidStart: '1' })
+  descriptor('run-live', id)
+  descriptor('run-legacy', undefined)
+  const req = { files: ['src/a.ts'], exclusive: false, selfPid: process.pid }
+  const blocking = await findConflictingActiveLeases(req, runs)
+  assert.deepEqual(blocking.map(c => c.runId).sort(), ['run-legacy', 'run-live'])
+  assert.deepEqual(
+    readdirSync(runs).sort(),
+    ['run-legacy', 'run-live'],
+    'dead-owner runs are pruned',
+  )
+})
+
+test('G9: a test-slot head claim held by a PID reused after a reboot defers no runner', t => {
+  const dir = tmp(t, 'slot-head')
+  const peer = livePeer()
+  const id = bootIdentity(peer.pid)
+  const pool = fast.createTestSlotPool({ dir, slots: 1 })
+  const head = (owner: object | undefined) =>
+    writeFileSync(join(dir, 'head'), `${JSON.stringify({ pid: peer.pid, owner })}\n`)
+  head(id)
+  assert.equal(pool.contendedByOther(), true, 'a live head defers this runner')
+  head(undefined)
+  assert.equal(pool.contendedByOther(), true, 'a head without owner keeps the PID probe')
+  writeFileSync(join(dir, 'head'), `${peer.pid}\n`)
+  assert.equal(pool.contendedByOther(), true, 'a bare-pid head keeps the PID probe')
+  head({ ...id, bootId: 'old-boot' })
+  assert.equal(pool.contendedByOther(), false, 'a pre-reboot head is dead')
+  head({ ...id, pidStart: '1' })
+  assert.equal(pool.contendedByOther(), false, 'a head whose PID was reused on this boot is dead')
+  writeFileSync(join(dir, 'head'), `${JSON.stringify({ pid: deadPid(), owner: id })}\n`)
+  assert.equal(pool.contendedByOther(), false, 'a gone head is dead')
+})
+
+test('G9: a critical waiter whose PID was reused after a reboot is pruned off the file board', t => {
+  const dir = tmp(t, 'waiters')
+  const peer = livePeer()
+  const id = bootIdentity(peer.pid)
+  const board = priority.fileBoard(dir)
+  const key = priority.criticalWaiterKey(peer.pid, 'worker-gate')
+  const waiter = {
+    owner: key,
+    pid: peer.pid,
+    job: 'worker-gate',
+    priority: 'critical',
+    since: 1,
+    nodes: ['n1'],
+  }
+  board.put(key, waiter)
+  const file = join(dir, `${key}.json`)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).boot, id, 'put stamps the boot identity')
+  assert.deepEqual(
+    board.list().map(w => w.owner),
+    [key],
+    'a live owner stays a waiter',
+  )
+  const yieldNow = () =>
+    priority.yieldToCritical('coding-worker', 'normal', ['n1'], board.list(), process.pid).kind
+  assert.equal(yieldNow(), 'yield')
+  writeFileSync(file, JSON.stringify(waiter))
+  assert.equal(board.list().length, 1, 'an entry without boot keeps the PID probe')
+  writeFileSync(file, JSON.stringify({ ...waiter, boot: { ...id, bootId: 'old-boot' } }))
+  assert.equal(yieldNow(), 'clear', 'a ghost critical waiter never makes a pick yield')
+  assert.equal(existsSync(file), false, 'the ghost waiter is pruned')
+})
 
 test('G9: no-bare-pid-liveness flags each read-side shape dropped into its clean tree, and passes the clean tree', () => {
   const run = (files: Readonly<Record<string, string>>, tag: string) => {
@@ -954,64 +905,60 @@ test('G9: a heartbeat that finds the run lock reclaimed raises the lease lost si
   assert.equal(readFileSync(lock, 'utf8'), other, "release never removes the other run's lock")
 })
 
-test(
-  'G9: post-land-orchestrator reclaims a pre-reboot / past-TTL run lock end to end',
-  onLinux,
-  async t => {
-    const root = tmp(t, 'orchestrator')
-    const repo = join(root, 'repo')
-    const state = join(root, 'state')
-    mkdirSync(repo)
-    mkdirSync(state)
-    const env = { ...process.env, ...IDENTITY, KOVO_STATE_DIR: state }
-    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo, env })
-    execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'base'], { cwd: repo, env })
-    writeFileSync(
-      join(state, 'post-land-triggers.json'),
-      JSON.stringify({ schema: 'kovo.post-land-triggers/v2', triggers: [] }),
-    )
-    const lock = join(state, 'post-land-orchestrator.lock')
-    const peer = livePeer()
-    // The real CLI main, in-process, with KOVO_STATE_DIR passed through its injected env.
-    const run = async () => {
-      const io = capture()
-      const argv = [
-        '--state-dir',
-        state,
-        '--repo-dir',
-        repo,
-        '--json',
-        '--pino-url',
-        'http://127.0.0.1:9',
-      ]
-      const status = await postLandOrchestratorMain(argv, { env, ...io })
-      return { status, stdout: io.out, stderr: io.err }
-    }
-    // The lock names a PID that is live now but was recorded on the previous boot.
-    writeFileSync(
-      lock,
-      JSON.stringify({
-        pid: peer.pid,
-        nonce: 'n',
-        ...bootIdentity(peer.pid),
-        bootId: 'old-boot',
-      }),
-    )
-    const a = await run()
-    assert.equal(a.status, 0, a.stderr)
-    assert.match(a.stderr, /RUN_LOCK_RECLAIMED .* dead_owner pid=/)
-    assert.equal(JSON.parse(a.stdout).action, 'run')
-    assert.equal(existsSync(lock), false, 'released after the run')
-    // A live owner that stopped heartbeating 11 minutes ago (past the 10-minute TTL).
-    writeFileSync(lock, JSON.stringify({ pid: peer.pid, nonce: 'n', ...bootIdentity(peer.pid) }))
-    const old = (Date.now() - 11 * 60_000) / 1000
-    utimesSync(lock, old, old)
-    const b = await run()
-    assert.equal(b.status, 0, b.stderr)
-    assert.match(b.stderr, /RUN_LOCK_RECLAIMED .* mtime_ttl/)
-    assert.equal(existsSync(lock), false)
-  },
-)
+test('G9: post-land-orchestrator reclaims a pre-reboot / past-TTL run lock end to end', async t => {
+  const root = tmp(t, 'orchestrator')
+  const repo = join(root, 'repo')
+  const state = join(root, 'state')
+  mkdirSync(repo)
+  mkdirSync(state)
+  const env = { ...process.env, ...IDENTITY, KOVO_STATE_DIR: state }
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo, env })
+  execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'base'], { cwd: repo, env })
+  writeFileSync(
+    join(state, 'post-land-triggers.json'),
+    JSON.stringify({ schema: 'kovo.post-land-triggers/v2', triggers: [] }),
+  )
+  const lock = join(state, 'post-land-orchestrator.lock')
+  const peer = livePeer()
+  // The real CLI main, in-process, with KOVO_STATE_DIR passed through its injected env.
+  const run = async () => {
+    const io = capture()
+    const argv = [
+      '--state-dir',
+      state,
+      '--repo-dir',
+      repo,
+      '--json',
+      '--pino-url',
+      'http://127.0.0.1:9',
+    ]
+    const status = await postLandOrchestratorMain(argv, { env, ...io })
+    return { status, stdout: io.out, stderr: io.err }
+  }
+  // The lock names a PID that is live now but was recorded on the previous boot.
+  writeFileSync(
+    lock,
+    JSON.stringify({
+      pid: peer.pid,
+      nonce: 'n',
+      ...bootIdentity(peer.pid),
+      bootId: 'old-boot',
+    }),
+  )
+  const a = await run()
+  assert.equal(a.status, 0, a.stderr)
+  assert.match(a.stderr, /RUN_LOCK_RECLAIMED .* dead_owner pid=/)
+  assert.equal(JSON.parse(a.stdout).action, 'run')
+  assert.equal(existsSync(lock), false, 'released after the run')
+  // A live owner that stopped heartbeating 11 minutes ago (past the 10-minute TTL).
+  writeFileSync(lock, JSON.stringify({ pid: peer.pid, nonce: 'n', ...bootIdentity(peer.pid) }))
+  const old = (Date.now() - 11 * 60_000) / 1000
+  utimesSync(lock, old, old)
+  const b = await run()
+  assert.equal(b.status, 0, b.stderr)
+  assert.match(b.stderr, /RUN_LOCK_RECLAIMED .* mtime_ttl/)
+  assert.equal(existsSync(lock), false)
+})
 
 // ── G11: atomic, validated Proof-GT distill writes ────────────────────────────────────────────────────────────
 
@@ -1043,169 +990,141 @@ test('G11: a torn / zero-byte registry file is re-distilled and published by tem
 
 // ── PID-liveness S5: dispatch steer + parked re-dispatch judge the boot-safe owner ─────────────────────────────
 
-test(
-  'S5: a steer target whose dispatcher PID was recorded on another boot is exited',
-  onLinux,
-  t => {
-    const env = { ...process.env, KOVO_STATE_DIR: tmp(t, 's5-steer') }
-    const logDir = join(env.KOVO_STATE_DIR, 'logs')
-    mkdirSync(logDir)
-    publishDispatchedStream(
-      { stream: 's1', backend: 'codex', jobLogDir: logDir, worktreeDir: null },
-      env,
-    )
-    const read = readDispatchedRecord('s1', env)
-    assert.equal(read.kind, 'ok')
-    if (read.kind !== 'ok') return
-    assert.deepEqual(read.record.owner, bootIdentity(process.pid), 'the writer stamps its owner')
-    const ports = { env, isAlive: ownerAlive, spawnSync }
-    assert.equal(resolveSteerTarget('s1', ports).kind, 'starting', 'a live dispatcher')
-    const file = activeRecordPath('s1', env)
-    const rec = JSON.parse(readFileSync(file, 'utf8'))
-    writeFileSync(file, JSON.stringify({ ...rec, owner: { ...rec.owner, bootId: 'old-boot' } }))
-    assert.equal(
-      resolveSteerTarget('s1', ports).kind,
-      'exited',
-      'the live PID is a pre-reboot owner',
-    )
-    writeFileSync(file, JSON.stringify({ ...rec, owner: undefined }))
-    assert.equal(
-      resolveSteerTarget('s1', ports).kind,
-      'starting',
-      'a pre-boot-id record: PID probe',
-    )
-  },
-)
+test('S5: a steer target whose dispatcher PID was recorded on another boot is exited', t => {
+  const env = { ...process.env, KOVO_STATE_DIR: tmp(t, 's5-steer') }
+  const logDir = join(env.KOVO_STATE_DIR, 'logs')
+  mkdirSync(logDir)
+  publishDispatchedStream(
+    { stream: 's1', backend: 'codex', jobLogDir: logDir, worktreeDir: null },
+    env,
+  )
+  const read = readDispatchedRecord('s1', env)
+  assert.equal(read.kind, 'ok')
+  if (read.kind !== 'ok') return
+  assert.deepEqual(read.record.owner, bootIdentity(process.pid), 'the writer stamps its owner')
+  const ports = { env, isAlive: ownerAlive, spawnSync }
+  assert.equal(resolveSteerTarget('s1', ports).kind, 'starting', 'a live dispatcher')
+  const file = activeRecordPath('s1', env)
+  const rec = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...rec, owner: { ...rec.owner, bootId: 'old-boot' } }))
+  assert.equal(resolveSteerTarget('s1', ports).kind, 'exited', 'the live PID is a pre-reboot owner')
+  writeFileSync(file, JSON.stringify({ ...rec, owner: undefined }))
+  assert.equal(resolveSteerTarget('s1', ports).kind, 'starting', 'a pre-boot-id record: PID probe')
+})
 
-test(
-  'S5: a parked re-dispatch entry whose live PID was reused is pruned, a live owner holds',
-  onLinux,
-  t => {
-    const stateDir = tmp(t, 's5-parked')
-    const peer = livePeer().pid
-    registerParkedRedispatch(stateDir, { pid: peer, streams: ['s1'], waitsOn: [], parkedAt: 1 })
-    const file = join(stateDir, '.queue-parked', `${peer}.json`)
-    const entry = JSON.parse(readFileSync(file, 'utf8'))
-    assert.deepEqual(entry.owner, bootIdentity(peer), 'registration stamps the owner')
-    const undecodable: string[] = []
-    const deps = {
-      selfPid: process.pid,
-      isPidAlive: ownerAlive,
-      onUndecodable: (f: string, why: string) => undecodable.push(`${f}: ${why}`),
-    }
-    assert.equal(parkedRedispatchPid(stateDir, 's1', deps), peer, 'a live parked dispatcher holds')
-    writeFileSync(file, JSON.stringify({ ...entry, owner: { ...entry.owner, pidStart: '1' } }))
-    assert.equal(parkedRedispatchPid(stateDir, 's1', deps), null, 'a reused PID holds nothing')
-    assert.ok(!existsSync(file), 'and its entry is pruned')
-    assert.deepEqual(undecodable, [])
-  },
-)
+test('S5: a parked re-dispatch entry whose live PID was reused is pruned, a live owner holds', t => {
+  const stateDir = tmp(t, 's5-parked')
+  const peer = livePeer().pid
+  registerParkedRedispatch(stateDir, { pid: peer, streams: ['s1'], waitsOn: [], parkedAt: 1 })
+  const file = join(stateDir, '.queue-parked', `${peer}.json`)
+  const entry = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(entry.owner, bootIdentity(peer), 'registration stamps the owner')
+  const undecodable: string[] = []
+  const deps = {
+    selfPid: process.pid,
+    isPidAlive: ownerAlive,
+    onUndecodable: (f: string, why: string) => undecodable.push(`${f}: ${why}`),
+  }
+  assert.equal(parkedRedispatchPid(stateDir, 's1', deps), peer, 'a live parked dispatcher holds')
+  writeFileSync(file, JSON.stringify({ ...entry, owner: { ...entry.owner, pidStart: '1' } }))
+  assert.equal(parkedRedispatchPid(stateDir, 's1', deps), null, 'a reused PID holds nothing')
+  assert.ok(!existsSync(file), 'and its entry is pruned')
+  assert.deepEqual(undecodable, [])
+})
 
 // ── G9 S2: owner records + tags (cache / review / fuzzer locks) ──────────────────────────────────────────────────
 
-test(
-  'G9 S2: owner records and tmp-name tags judge live, dead, recycled and torn owners',
-  onLinux,
-  () => {
-    const me = currentOwner()
-    const rec = parseOwnerRecord(JSON.stringify({ pid: process.pid, owner: me, nonce: 'n' }))
-    assert.deepEqual(rec, { pid: process.pid, owner: me })
-    // Legacy pre-owner texts still name their PID (PID probe only, module header), never "no owner".
-    assert.deepEqual(parseOwnerRecord('4242:nonce'), { pid: 4242, owner: null })
-    assert.deepEqual(parseOwnerRecord(String(process.pid)), { pid: process.pid, owner: null })
-    assert.deepEqual(parseOwnerRecord(`hostA:${process.pid}`), {
-      pid: process.pid,
-      owner: { host: 'hostA', bootId: null, pidStart: null },
-    })
-    const legacy = parseOwnerRecord(`${process.pid}:1700000000000`)
-    assert.ok(
-      legacy !== null && ownerAlive(legacy.pid, legacy.owner),
-      'a live legacy holder stays alive',
-    )
-    assert.equal(parseOwnerRecord('garbage'), null)
-    assert.equal(parseOwnerRecord(JSON.stringify({ pid: 0, owner: me })), null)
-    assert.equal(ownerTagDead(ownerTag()), false)
-    assert.equal(ownerTagDead(`${process.pid}-1`), true, 'same PID, another start time: recycled')
-    assert.equal(ownerTagDead(`${deadPid()}-x`), true)
-    assert.equal(ownerTagDead(String(process.pid)), false, 'a live legacy bare-pid writer is kept')
-    assert.equal(ownerTagDead(String(deadPid())), true, 'a dead legacy bare-pid writer is pruned')
-    assert.equal(ownerTagDead('garbage'), false, 'a tag naming no PID proves nothing: kept')
-    assert.equal(ownerTagDead('0'), false)
-  },
-)
+test('G9 S2: owner records and tmp-name tags judge live, dead, recycled and torn owners', () => {
+  const me = currentOwner()
+  const rec = parseOwnerRecord(JSON.stringify({ pid: process.pid, owner: me, nonce: 'n' }))
+  assert.deepEqual(rec, { pid: process.pid, owner: me })
+  // Legacy pre-owner texts still name their PID (PID probe only, module header), never "no owner".
+  assert.deepEqual(parseOwnerRecord('4242:nonce'), { pid: 4242, owner: null })
+  assert.deepEqual(parseOwnerRecord(String(process.pid)), { pid: process.pid, owner: null })
+  assert.deepEqual(parseOwnerRecord(`hostA:${process.pid}`), {
+    pid: process.pid,
+    owner: { host: 'hostA', bootId: null, pidStart: null },
+  })
+  const legacy = parseOwnerRecord(`${process.pid}:1700000000000`)
+  assert.ok(
+    legacy !== null && ownerAlive(legacy.pid, legacy.owner),
+    'a live legacy holder stays alive',
+  )
+  assert.equal(parseOwnerRecord('garbage'), null)
+  assert.equal(parseOwnerRecord(JSON.stringify({ pid: 0, owner: me })), null)
+  assert.equal(ownerTagDead(ownerTag()), false)
+  assert.equal(ownerTagDead(`${process.pid}-1`), true, 'same PID, another start time: recycled')
+  assert.equal(ownerTagDead(`${deadPid()}-x`), true)
+  assert.equal(ownerTagDead(String(process.pid)), false, 'a live legacy bare-pid writer is kept')
+  assert.equal(ownerTagDead(String(deadPid())), true, 'a dead legacy bare-pid writer is pruned')
+  assert.equal(ownerTagDead('garbage'), false, 'a tag naming no PID proves nothing: kept')
+  assert.equal(ownerTagDead('0'), false)
+})
 
-test(
-  'G9 S2: a live legacy (older checkout) bundle creator keeps its pid:nonce lock and bare-pid tmp',
-  onLinux,
-  async t => {
-    const cacheDir = tmp(t, 'bundle-legacy')
-    const sha = 'b'.repeat(40)
-    const exec: BundleExec = async (_cmd, args) => {
-      const at = args.indexOf('create')
-      if (at >= 0) writeFileSync(args[at + 2]!, `# v2 git bundle\n${sha} ${args.at(-1)}\n\nPACK`)
-      return { code: 0, stdout: '', stderr: '' }
-    }
-    // A live older-version creator of another key mid-bundle: its tmp must survive this create's prune.
-    const liveTmp = join(cacheDir, `${'c'.repeat(40)}.bundle.tmp.${livePeer().pid}`)
-    const deadTmp = join(cacheDir, `${'d'.repeat(40)}.bundle.tmp.${deadPid()}`)
-    for (const f of [liveTmp, deadTmp]) writeFileSync(f, '')
-    const r = await ensureCachedGitBundle('/repo', sha, { cacheDir, exec, keep: 4 })
-    assert.equal(r.kind === 'ok' && r.created, true, JSON.stringify(r))
-    assert.ok(existsSync(liveTmp), "a live legacy creator's bare-pid tmp is kept")
-    assert.ok(!existsSync(deadTmp), "a dead legacy creator's tmp is pruned")
+test('G9 S2: a live legacy (older checkout) bundle creator keeps its pid:nonce lock and bare-pid tmp', async t => {
+  const cacheDir = tmp(t, 'bundle-legacy')
+  const sha = 'b'.repeat(40)
+  const exec: BundleExec = async (_cmd, args) => {
+    const at = args.indexOf('create')
+    if (at >= 0) writeFileSync(args[at + 2]!, `# v2 git bundle\n${sha} ${args.at(-1)}\n\nPACK`)
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  // A live older-version creator of another key mid-bundle: its tmp must survive this create's prune.
+  const liveTmp = join(cacheDir, `${'c'.repeat(40)}.bundle.tmp.${livePeer().pid}`)
+  const deadTmp = join(cacheDir, `${'d'.repeat(40)}.bundle.tmp.${deadPid()}`)
+  for (const f of [liveTmp, deadTmp]) writeFileSync(f, '')
+  const r = await ensureCachedGitBundle('/repo', sha, { cacheDir, exec, keep: 4 })
+  assert.equal(r.kind === 'ok' && r.created, true, JSON.stringify(r))
+  assert.ok(existsSync(liveTmp), "a live legacy creator's bare-pid tmp is kept")
+  assert.ok(!existsSync(deadTmp), "a dead legacy creator's tmp is pruned")
 
-    // A live legacy holder's `pid:nonce` lock is single flight: never reclaimed while its pid lives.
-    const sha2 = 'e'.repeat(40)
-    const lock = join(cacheDir, `${sha2}.lock`)
-    writeFileSync(lock, `${livePeer().pid}:abcdef012345`)
-    let settled = false
-    const pending = ensureCachedGitBundle('/repo', sha2, { cacheDir, exec, keep: 4 }).then(v => {
-      settled = true
-      return v
-    })
-    await new Promise(r => setTimeout(r, 150))
-    assert.equal(settled, false, 'the waiter must not reclaim a live legacy lock')
-    assert.equal(readFileSync(lock, 'utf8'), `${livePeer().pid}:abcdef012345`)
-    rmSync(lock)
-    const r2 = await pending
-    assert.equal(r2.kind === 'ok' && r2.created, true, JSON.stringify(r2))
+  // A live legacy holder's `pid:nonce` lock is single flight: never reclaimed while its pid lives.
+  const sha2 = 'e'.repeat(40)
+  const lock = join(cacheDir, `${sha2}.lock`)
+  writeFileSync(lock, `${livePeer().pid}:abcdef012345`)
+  let settled = false
+  const pending = ensureCachedGitBundle('/repo', sha2, { cacheDir, exec, keep: 4 }).then(v => {
+    settled = true
+    return v
+  })
+  await new Promise(r => setTimeout(r, 150))
+  assert.equal(settled, false, 'the waiter must not reclaim a live legacy lock')
+  assert.equal(readFileSync(lock, 'utf8'), `${livePeer().pid}:abcdef012345`)
+  rmSync(lock)
+  const r2 = await pending
+  assert.equal(r2.kind === 'ok' && r2.created, true, JSON.stringify(r2))
 
-    // A dead legacy holder's lock is reclaimed.
-    const sha3 = 'f'.repeat(40)
-    writeFileSync(join(cacheDir, `${sha3}.lock`), `${deadPid()}:abcdef012345`)
-    const r3 = await ensureCachedGitBundle('/repo', sha3, { cacheDir, exec, keep: 4 })
-    assert.equal(r3.kind === 'ok' && r3.created, true, JSON.stringify(r3))
-  },
-)
+  // A dead legacy holder's lock is reclaimed.
+  const sha3 = 'f'.repeat(40)
+  writeFileSync(join(cacheDir, `${sha3}.lock`), `${deadPid()}:abcdef012345`)
+  const r3 = await ensureCachedGitBundle('/repo', sha3, { cacheDir, exec, keep: 4 })
+  assert.equal(r3.kind === 'ok' && r3.created, true, JSON.stringify(r3))
+})
 
-test(
-  "G9 S2: a recycled-PID bundle lock is reclaimed and dead creators' tmp files pruned",
-  onLinux,
-  async t => {
-    const cacheDir = tmp(t, 'bundle')
-    const sha = 'a'.repeat(40)
-    // The git boundary: `bundle create -q <tmp> <ref>` writes a minimal header naming <ref> at sha.
-    const exec: BundleExec = async (_cmd, args) => {
-      const at = args.indexOf('create')
-      if (at >= 0) writeFileSync(args[at + 2]!, `# v2 git bundle\n${sha} ${args.at(-1)}\n\nPACK`)
-      return { code: 0, stdout: '', stderr: '' }
-    }
-    const recycled = { ...currentOwner(), pidStart: '1' }
-    writeFileSync(
-      join(cacheDir, `${sha}.lock`),
-      JSON.stringify({ pid: process.pid, owner: recycled }),
-    )
-    const orphan = join(cacheDir, `old.bundle.tmp.${process.pid}-1`)
-    const dead = join(cacheDir, `older.bundle.tmp.${deadPid()}-x`)
-    const live = join(cacheDir, `mine.bundle.tmp.${ownerTag()}`)
-    for (const f of [orphan, dead, live]) writeFileSync(f, '')
-    const r = await ensureCachedGitBundle('/repo', sha, { cacheDir, exec, keep: 4 })
-    assert.equal(r.kind === 'ok' && r.created, true, JSON.stringify(r))
-    assert.ok(!existsSync(join(cacheDir, `${sha}.lock`)), 'the lock is released after the create')
-    assert.ok(
-      !existsSync(orphan) && !existsSync(dead),
-      'dead / recycled creators leave no tmp behind',
-    )
-    assert.ok(existsSync(live), "a live creator's tmp is kept")
-  },
-)
+test("G9 S2: a recycled-PID bundle lock is reclaimed and dead creators' tmp files pruned", async t => {
+  const cacheDir = tmp(t, 'bundle')
+  const sha = 'a'.repeat(40)
+  // The git boundary: `bundle create -q <tmp> <ref>` writes a minimal header naming <ref> at sha.
+  const exec: BundleExec = async (_cmd, args) => {
+    const at = args.indexOf('create')
+    if (at >= 0) writeFileSync(args[at + 2]!, `# v2 git bundle\n${sha} ${args.at(-1)}\n\nPACK`)
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  const recycled = { ...currentOwner(), pidStart: '1' }
+  writeFileSync(
+    join(cacheDir, `${sha}.lock`),
+    JSON.stringify({ pid: process.pid, owner: recycled }),
+  )
+  const orphan = join(cacheDir, `old.bundle.tmp.${process.pid}-1`)
+  const dead = join(cacheDir, `older.bundle.tmp.${deadPid()}-x`)
+  const live = join(cacheDir, `mine.bundle.tmp.${ownerTag()}`)
+  for (const f of [orphan, dead, live]) writeFileSync(f, '')
+  const r = await ensureCachedGitBundle('/repo', sha, { cacheDir, exec, keep: 4 })
+  assert.equal(r.kind === 'ok' && r.created, true, JSON.stringify(r))
+  assert.ok(!existsSync(join(cacheDir, `${sha}.lock`)), 'the lock is released after the create')
+  assert.ok(
+    !existsSync(orphan) && !existsSync(dead),
+    'dead / recycled creators leave no tmp behind',
+  )
+  assert.ok(existsSync(live), "a live creator's tmp is kept")
+})

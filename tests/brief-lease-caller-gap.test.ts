@@ -385,6 +385,13 @@ describe('dispatch-worker velocity preamble validation contract', () => {
       assert.match(text, new RegExp(`coordinator-owned \`--base main\` checks \\(.*\`${check}\``))
   })
 
+  it('names the session test command only in a checkout that has it', () => {
+    const command = /run them with `node scripts\/session-tests\.mts <files>`.*free Mac/
+    assert.doesNotMatch(preamble(true), /session-tests/)
+    const { text } = buildVelocityPreamble({ worktree: '/wt', readFile: () => '' })
+    assert.match(text, command)
+  })
+
   it('no coding or repair prompt asks for the simulation gate; the preamble names the edited suites instead', () => {
     const file = 'src/lib/target.ts'
     const greeningDag = buildGreeningDag({

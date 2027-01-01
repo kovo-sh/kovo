@@ -3,6 +3,7 @@
 // The commands and `startStack`. The files of the Kovo home are in `stack-files.mjs`, the engine and compose calls in
 // `stack-engine.mjs`, the Docker preflights in `stack-preflight.mjs`; their public members are re-exported here.
 import { existsSync } from 'node:fs'
+import { whyServerOff } from './active-scans.mjs'
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { assertKnownRun, linkTerms, mintDashboardLink } from './dashboard-link.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
@@ -471,7 +472,8 @@ export async function cmdLogin(ctx, flags) {
     const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
     // The hint of an unknown run is the command that lists all of them.
     const command = flags.run !== undefined && error.hint?.startsWith('kovo runs ') ? error.hint : null
-    const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command }] : []
+    const hinted = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command }] : []
+    const fixes = error.remediation.length > 0 ? error.remediation : hinted
     return emitWithNews(ctx, envelope(status, { message: redactText(error.message) }, fixes))
   }
   const remote = isRemoteSession(ctx.env)
@@ -501,6 +503,14 @@ async function loginStack(ctx, flags) {
   }
   if (flags.url && !explicitToken && !existsSync(stackPaths(home).compose)) {
     throw new CliError(`Cannot read a session for ${target.url} without a local stack.`, { hint: 'Pass --token or set KOVO_TOKEN.' })
+  }
+  const why = flags.url ? null : await whyServerOff(ctx, config)
+  if (why !== null) {
+    const start = kovoCommand(['up', ...(flags.dir ? ['--dir', flags.dir] : [])], ctx)
+    throw new CliError(`Kovo does not run, so there is no sign-in link. ${why}`, {
+      hint: `Start Kovo: ${start}`,
+      remediation: [{ code: 'next_step', message: 'Start Kovo', command: start }],
+    })
   }
   const { pairing, sessionFile } = await loginLocal(ctx, target, {
     runId: flags.run ?? null,

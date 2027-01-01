@@ -13,16 +13,15 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import type { SealedEffectWitness } from '../../core/ports/sealed-effect-witness.ts'
-import { isRecord } from '../../protocol/wire-error.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
-import { scalarLeaves, type ScalarLeaf } from '../coding-prove/support/json-leaves.ts'
 import { wireAuthDenialOf } from '../coding-prove/support/wire-reading.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { collectionChangeOf, vanishedEntryOf } from './collection-delta.ts'
 import { dbRowDeletionOf } from './db-row-effect.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import {
@@ -31,9 +30,9 @@ import {
   isGone,
   isStateRead,
   pathIdsOf,
+  probedIdsOf,
   quietViewsOf,
   readWindowsOf,
-  sentScalarsOf,
   servedStateOf,
   showsCounterpartyState,
   stateLeavesOf,
@@ -90,61 +89,6 @@ function isProbeAlone(
   )
 }
 
-const idTextOf = (value: ScalarLeaf[1]): string | null =>
-  typeof value === 'string' || typeof value === 'number' ? String(value).toLowerCase() : null
-
-/** Every id the probe names: in its path, its query or its body. */
-const probedIdsOf = (probe: KisFact): ReadonlySet<string> =>
-  new Set([
-    ...pathIdsOf(probe).map(id => id.slice(id.indexOf(':') + 1).toLowerCase()),
-    ...(sentScalarsOf(probe) ?? []).flatMap(([, value]) => idTextOf(value) || []),
-  ])
-
-/** One entry an array lost, every other entry kept in its order. */
-interface LostEntry {
-  readonly path: ScalarLeaf[0]
-  readonly entries: readonly unknown[]
-  readonly at: number
-}
-
-/**
- * The entries the arrays of `was` lost in `now`, one per array. `null`: the documents differ in anything else, but for a
- * number that went down by one (the list's own count).
- */
-function lostEntriesOf(was: unknown, now: unknown, path: ScalarLeaf[0] = []): LostEntry[] | null {
-  if (isDeepStrictEqual(was, now)) return []
-  if (typeof was === 'number' && now === was - 1) return []
-  if (Array.isArray(was) && Array.isArray(now)) {
-    const at = was.findIndex((entry, i) => i >= now.length || !isDeepStrictEqual(entry, now[i]))
-    return isDeepStrictEqual(was.toSpliced(at, 1), now) ? [{ path, entries: was, at }] : null
-  }
-  if (!isRecord(was) || !isRecord(now)) return null
-  const keys = Object.keys(was)
-  if (keys.length !== Object.keys(now).length || !keys.every(k => Object.hasOwn(now, k)))
-    return null
-  const lost = keys.map(k => lostEntriesOf(was[k], now[k], [...path, k]))
-  return lost.every(l => l !== null) ? lost.flat() : null
-}
-
-/**
- * The leaves of the one entry the list lost, when a field that tells all its entries apart held an id of `ids` there.
- * `[]`: no such entry.
- */
-function vanishedEntryOf(was: unknown, now: unknown, ids: ReadonlySet<string>): readonly string[] {
-  const [lost, ...others] = lostEntriesOf(was, now) ?? []
-  if (lost === undefined || others.length > 0) return []
-  const { path, entries, at } = lost
-  const rows = entries.map(
-    entry => new Map(scalarLeaves(entry).map(([p, value]) => [JSON.stringify(p), idTextOf(value)])),
-  )
-  const isKey = (field: string): boolean => {
-    const values = rows.map(row => row.get(field) ?? null)
-    return !values.includes(null) && new Set(values).size === values.length
-  }
-  const isProbed = [...rows[at]!].some(([field, id]) => id !== null && ids.has(id) && isKey(field))
-  return isProbed ? scalarLeaves(entries[at]).map(([p]) => [...path, at, ...p].join('.')) : []
-}
-
 /** What the reads of `window` show the probe deleted, by the names of its leaves; `[]`: nothing. */
 function goneStateOf(
   snapshot: KernelInputSnapshotV1,
@@ -158,7 +102,9 @@ function goneStateOf(
       ? servedStateOf(before, stateLeavesOf(before))
       : []
   const views = quietViewsOf(snapshot, probe, window)
-  return views === null ? [] : vanishedEntryOf(views.was, views.now, probedIdsOf(probe))
+  return views === null
+    ? []
+    : vanishedEntryOf(collectionChangeOf(views.was, views.now), probedIdsOf(probe))
 }
 
 /** A readback predicate, when supplied, selects HTTP witnesses only and qualifies their reader. */
