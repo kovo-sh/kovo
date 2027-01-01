@@ -346,7 +346,8 @@ describe('4. the claim check keeps who a party is', () => {
     SpanClaimProbe['timeline'][number],
     { readonly same_as_top_level_probe: true }
   >
-  const prior = { ...row, slot: 'prior', request: { kind: 'none' } } as const
+  const sent = { request: { kind: 'none' }, responseContentType: null } as const
+  const prior = { ...row, ...sent, slot: 'prior' } as const
   const withPrior = (probe: SpanClaimProbe, chars: number): SpanClaimProbe => ({
     ...probe,
     timeline: [...probe.timeline, { ...prior, response: text(chars) }],

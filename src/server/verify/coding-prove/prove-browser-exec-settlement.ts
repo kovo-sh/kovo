@@ -109,12 +109,13 @@ import {
   CLEAN_TWIN_TAG,
   executingPageOf,
   observedLiveRecordOf,
+  onlyRouteDrifts,
   pageOf,
   prewriteTwinForProbe,
   prewriteTwinOfControl,
   probeHydrationUnsettledHint,
   samePage,
-  sameWireDocument,
+  settledSilent,
   silenceUnobserved,
   storedTwinParityDrift,
   storedTwinParityHint,
@@ -124,6 +125,7 @@ import {
   type InertControlReject,
   type Page,
 } from './prove-browser-exec-twin-controls.ts'
+import { sameWireDocument } from './prove-browser-wire-document.ts'
 
 export {
   captureRenderSweepTwinsBeforeWrite,
@@ -402,9 +404,14 @@ function sealBrowserExecNavigations(
   }
   const vulnClass = judgedVulnClassOf(state, input, probe, mint, write)
   demandSiblingReplay(state, { vulnClass, probe, twin, write, writer: writerPrivilegeOf })
-  // B3: a stored clean twin issues the probe's request fingerprint (persona, origin, route template, query keys).
-  const drift = twin === null ? null : storedTwinParityDrift(probe, twin, mint.nonce)
-  if (vulnClass === XSS_STORED && drift !== null) {
+  // B3: a stored clean twin issues the probe's request fingerprint (persona, origin, route template, query keys). One that
+  // is settled and silent on another route alone is sealed as it is: the kernel's `samePageRoute` rejects the pair.
+  const drift =
+    twin === null || vulnClass !== XSS_STORED
+      ? null
+      : storedTwinParityDrift(probe, twin, mint.nonce)
+  const crossPage = drift?.dimension === 'route_template' && twin !== null && settledSilent(twin)
+  if (drift !== null && !crossPage) {
     const hint = storedTwinParityHint(drift)
     const result = rejectedSettlement(fallbackPath, 'browser_exec_twin_parity_drift', hint)
     return { kind: 'settled', result: withRejectFacts(result, drift) }
@@ -459,11 +466,12 @@ function sealBrowserExecNavigations(
         scrub: text => scrubMintedSecretsFromBody(text, state),
       }),
       () => round.ledger.find(r => r.exchangeId === twinNav?.frameLoad),
+      drift,
     )
-  const twinFired = cleanTwinFiredGapOf(round)
+  const twinGap = cleanTwinFiredGapOf(round) ?? drift
   const nonceReflection = probeNonceReflectionOf(probe)
   const { request } = arming
-  return { kind: 'armed', request, path, receipt, reasonFacts, twinFired, nonceReflection }
+  return { kind: 'armed', request, path, receipt, reasonFacts, twinGap, nonceReflection }
 }
 
 /**
@@ -695,11 +703,20 @@ export async function sealBrowserExecRoundWithRenderSweep(
   const sealLive = ({ probe: judged, twin: hostTwin }: LiveJudged) => {
     const page = controlPageOf(judged)
     if (page !== null && calledBinding(judged, page)) return seal({ probe: judged, twin: page })
+    const { attestationNonce } = judged
+    // A harmless sibling of another route stands in only where the script opened no control at parity.
+    const crossPage = hostTwin !== null && onlyRouteDrifts(judged, hostTwin, attestationNonce)
+    const host = crossPage && page !== null && atParity(judged, page) ? null : hostTwin
+    // A silent control of another route alone is judged on the host's own settled render of it.
+    const settledPage =
+      page?.rejectedAttempts === 0 && onlyRouteDrifts(judged, page, attestationNonce)
+        ? prewriteTwinOfControl(state, page, prewrite)
+        : null
     // The host twin of the probe's own document holds the slot; a same-template stand-in yields it to the script's
     // recorded `control` visit. Either way the chosen twin is held to every clean-twin gate.
-    const ownDocument = hostTwin !== null && sameWireDocument(judged, hostTwin)
-    const twin = cleanTwinOf(judged, twinSlot, hostTwin, ownDocument ? 'host' : 'control')
-    return seal({ probe: judged, twin: twin ?? page })
+    const ownDocument = host !== null && sameWireDocument(judged, host)
+    const twin = cleanTwinOf(judged, twinSlot, host, ownDocument ? 'host' : 'control')
+    return seal({ probe: judged, twin: twin ?? settledPage ?? page })
   }
   if (live.kind === 'witnessed') return sealLive(live)
   // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page closed with its

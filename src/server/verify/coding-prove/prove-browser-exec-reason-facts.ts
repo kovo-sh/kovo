@@ -11,6 +11,8 @@ import type { SealedBrowserExecRound } from './prove-causal-browser-exec-produce
 import { exploreWirePathOf } from './prove-explore-path.ts'
 import { cspFact, nonceWireFactsOf, type NonceWireInput } from './prove-nonce-wire-facts.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import { storedTwinParityHint } from './prove-browser-exec-twin-controls.ts'
+import type { StoredTwinParityDrift } from './prove-reject-facts-types.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 
 /**
@@ -97,7 +99,8 @@ function twinLoadFacts(
 }
 
 /**
- * Raw host facts behind a kernel reason: the failed install of an absent probe binding, or where the nonce of a
+ * Raw host facts behind a kernel reason: the failed install of an absent probe binding, how a clean twin of another
+ * route differs (`drift`), or where the nonce of a
  * `binding_not_invoked` page was sent, served and rendered, with its subresource metrics. `wireOf` reads the round's
  * sealed exchanges, so it runs for that one reason alone.
  */
@@ -106,10 +109,13 @@ export function kernelReasonFacts(
   probe: BrowserAttestationRecord,
   wireOf: () => Omit<NonceWireInput, 'probe'>,
   twinLoadOf: () => RawFactExchangeInput | undefined,
+  drift: StoredTwinParityDrift | null,
 ): string | null {
   if (probe.binding.kind === 'failed')
     return `bindingInstall=${probe.binding.reason} (${probe.binding.detail})`
   if (reason === 'clean_twin_unserved') return twinLoadFacts(twinLoadOf(), wireOf().scrub)
+  if (reason === 'clean_twin_not_same_page')
+    return drift === null ? null : storedTwinParityHint(drift)
   if (reason !== 'binding_not_invoked') return null
   return [nonceFacts({ probe, ...wireOf() }), subresourceFacts(probe)].filter(Boolean).join('; ')
 }

@@ -69,6 +69,7 @@ describe('(c) the reject tally splits on kind alone', () => {
     const tally = new ProveRejectTally()
     tally.settle(op, verdict({ reasonCode: 'not_applicable', unsatDiagnostic: unsat() }))
     assert.deepEqual(tally.facts().split, {
+      policySealed: 0,
       notApplicable: 1,
       noRound: 0,
       hostUnarmed: 0,

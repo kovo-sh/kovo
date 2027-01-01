@@ -8,7 +8,10 @@ import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { PreProbeHop } from './choreography/control-arm-builders.ts'
 import type { BrowserExecRenderSweep } from './prove-browser-exec-settlement.ts'
-import type { RoundPrewriteTwins } from './prove-browser-exec-twin-controls.ts'
+import type {
+  RoundPrewriteTwins,
+  SettlementPrewriteTwins,
+} from './prove-browser-exec-twin-controls.ts'
 import { siblingTwinsOf } from './prove-browser-exec-sibling-pass.ts'
 import {
   capturePrewriteTwins,
@@ -47,9 +50,13 @@ type PrewriteCapture = { readonly kind: 'capturing'; readonly done: Promise<void
 /** Pre-write clean twins of a round, under the nonce they were armed with (live and die with the round). */
 const prewriteTwinsByRound = new WeakMap<RoundState, PrewriteCapture>()
 
-export const prewriteTwinsOf = (state: RoundState): RoundPrewriteTwins | null => {
+export const prewriteTwinsOf = (state: RoundState): SettlementPrewriteTwins | null => {
   const capture = prewriteTwinsByRound.get(state)
-  return capture?.kind === 'captured' ? capture.prewrite : null
+  if (capture?.kind !== 'captured') return null
+  const { prewrite } = capture
+  const sibling = siblingTwinsOf(state)
+  const harmlessSibling = sibling?.nonce === prewrite.nonce ? sibling.twins : null
+  return { ...prewrite, harmlessSibling }
 }
 
 /** The resolved hop `prepareExchange` is about to send (handles substituted), plus the round handles it carried. */

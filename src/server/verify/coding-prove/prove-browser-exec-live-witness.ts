@@ -57,7 +57,7 @@ import {
   prewriteTwinForProbe,
   samePage,
   wirePageOf,
-  type RoundPrewriteTwins,
+  type SettlementPrewriteTwins,
 } from './prove-browser-exec-twin-controls.ts'
 import type {
   BrowserAttestationRecord,
@@ -158,7 +158,7 @@ export interface LiveWitnessHost {
     mint: BrowserExecNonceMintRecord,
   ) => string
   /** The round's pre-write clean twins, under the nonce they were armed with (`null` = none captured). */
-  readonly prewrite: RoundPrewriteTwins | null
+  readonly prewrite: SettlementPrewriteTwins | null
   /** A persona's host credential identity: writer / viewer distinctness is decided on it, never on labels alone. */
   readonly credentialOf: BrowserCredentialOf
   readonly emitCounter: (name: string) => void

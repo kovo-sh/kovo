@@ -28,6 +28,7 @@
 
 - Never run `--key-prompt`, never take the key in chat, never pipe a pasted key. «Never run `--key-prompt` yourself» «never ask for one in the chat» «never pipe a key the user pasted»
 - Recognise a link that shows a code, run its command with the code, and do not wait. «**A sign-in link that shows a code» «do not wait, the user answers in the chat» «`kovo setup --json --signin-code <code>`»
+- Kovo prepares and starts its server without another call, also while a code is awaited, and `kovo status` has the link then. «Kovo downloads its server and starts it without another call» «Kovo works on meanwhile until its server runs» «`kovo status --json` has the same link and command while the code is awaited, also with `ok`»
 - The code may go into the chat, a key never; a pasted key is not repeated. «**The code may go into the chat; a key never.**» «do not use or repeat it»
 - Such a link on any computer. «`kovo setup --json --signin-code` without a code»
 

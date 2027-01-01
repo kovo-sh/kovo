@@ -361,6 +361,7 @@ test('an unserved twin says what its body lacked', () => {
       probe,
       () => wire,
       () => ({ exchangeId: 'twin', seq: 1, method: 'GET', origin, pathAndQuery: DOC, ...load }),
+      null,
     )
   const named = `cleanTwinUrl=${url} cleanTwinStatus=`
   const cut = { bodyBase64: 'cGFydA==', truncated: true }

@@ -41,7 +41,7 @@ export function notJudgedGaps(
   return buckets.emit(
     'not_judged',
     (b, extra) =>
-      `${b.scope.route} was not judged for ${b.scope.vulnClass}: Kovo read the page with made-up credentials to check ` +
-      `whether any cookie opens it, and got no usable answer${extra}. Prove it again once the target answers.`,
+      `${b.scope.route} was not judged for ${b.scope.vulnClass}: Kovo read the page as a visitor without an account to ` +
+      `check whether it is public, and got no usable answer${extra}. Prove it again once the target answers.`,
   )
 }

@@ -321,6 +321,7 @@ describe('a failure keeps its concrete cause', () => {
         probe,
         () => wire,
         () => load,
+        null,
       ),
       `cleanTwinUrl=${APP}/notes/7 cleanTwinStatus=500`,
     )

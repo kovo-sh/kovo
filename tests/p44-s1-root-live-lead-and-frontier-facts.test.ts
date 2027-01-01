@@ -147,10 +147,14 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   )
   assert.doesNotMatch(next, /max_children/, 'any other unchanged count is not')
   assert.match(next, / live_routes=2 /)
+  const OPEN = '(authz,input_execution,header_contract)'
   assert.deepEqual(
     next.split('\n').slice(1),
-    ['[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_2xx=bob)]'],
-    'the footer keeps counts, and no lead or served route has a row',
+    [
+      `[host facts] unproved_served_claims=2 [GET /openapi.json ${OPEN}; GET /api/items/:id ${OPEN}]`,
+      '[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_2xx=bob)]',
+    ],
+    'the footer keeps counts, each served read has a row, and no lead has one',
   )
   const kv = guard.telemetry()
   assert.ok(kv.guardedTurns >= rootCalls.length)
@@ -180,7 +184,14 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],

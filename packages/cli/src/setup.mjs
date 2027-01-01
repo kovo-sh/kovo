@@ -34,7 +34,7 @@ import { labsLeftOffWarnings, settleBefore } from './nested-labs.mjs'
 import { hasLeft } from './lab-folders.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { holdOldLabs, labsOffWarnings, oldLabs, refuseThroughLink } from './lab-without-record.mjs'
-import { appRepo as folderOfApp } from './setup-job-poll.mjs'
+import { appRepo as folderOfApp, onRunning } from './setup-job-poll.mjs'
 import { askToStartLab, labStopped, labStoppedAnswer } from './setup-lab-stopped.mjs'
 import { confirm } from './setup-host.mjs'
 import { recordLabBoot } from './lab-boot-consent.mjs'
@@ -340,6 +340,11 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
         const end = asksCode
           ? await steps.pausedFor(() => askSignInCode(ctx, home, deps.promptCode))
           : (await signInOver(ctx, home)) ? 'over' : 'link_ended'
+        // Saved only once Kovo runs, which can take minutes.
+        if (asksCode && keyReceived(home)) {
+          askedFor = null
+          ctx.err(keyReceivedText(home))
+        }
         if (end === 'over') continue
         shown.end('person')
         if (end === 'link_ended') ctx.err(SIGN_IN_ENDED)
@@ -533,6 +538,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
   const announce = step => show(step, true)
   // The window shows a failed lab boot but leaves it for the agent, which must read it before another boot starts.
   const reader = !agentDriven(state) ? 'person' : surface === 'resume_window' ? 'window' : 'agent'
+  /** The start that follows the sandbox by itself: a call that reads the end of the sandbox job waits for it as for one of its own. */
+  let onStart = onRunning(reader)
   /**
    * Install the sandbox: a background job on Windows (UAC dialog, WSL install) and Linux (VM download and first boot), so
    * no call blocks for minutes.
@@ -540,7 +547,10 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
   const installSandbox = async () => {
     announce('runtime')
     const job = await installOrPoll()
-    if (job.kind === 'finished' && job.result.kind === 'ready') over('runtime')
+    if (job.kind === 'finished' && job.result.kind === 'ready') {
+      over('runtime')
+      onStart = 'wait'
+    }
     return job
   }
   const installOrPoll = async () => {
@@ -781,7 +791,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews, 
       }
       case 'start': {
         // Starting Kovo can take minutes: it runs in a background job and this call reports progress.
-        const started = await recover(startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, reader)))
+        const started = await recover(startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, onStart)))
         if (started.kind === 'installing') return atWork('runtime', started.poll)
         if (started.kind === 'reopened') state = started.state
         // Nothing to record for this step: the loop goes on with the first open one.

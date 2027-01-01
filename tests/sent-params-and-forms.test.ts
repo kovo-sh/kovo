@@ -6,29 +6,15 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import { CSRF_HTML_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { extractHtmlFormActions } from '../src/server/core/http/csrf-extract.ts'
-import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { graphqlRootArgsOf } from '../src/server/protocol/graphql-root-args.ts'
 import { type SentParams, sentParamsOf } from '../src/server/protocol/sent-params.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { realRunStore } from './helpers/real-run-store.ts'
-import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { checkRunGate } from './helpers/run-gate-check.ts'
+import { type Lane, type LaneRequest, seamLanes } from './helpers/seam-lanes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-const brokerStore = primedEventStore('dj2-sent-params', after)
 
 /** SYNTHETIC: every value a request here carries starts with it. */
 const VALUE = 'sentinelvalue'
@@ -64,68 +50,15 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-function egressCtx(factLog: HostFactLog): V9EgressCtx {
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(),
-  }
-  let n = 0
-  return {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({ rejectUnauthorized: false, storage: brokerStore }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: 'run-dj2', scopeRevision: 1 },
-    assignmentId: 'asg-dj2',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
-}
-
-type Hop = Partial<Omit<RuntimeHttpRequest, 'url' | 'round'>>
-
-function run() {
-  const factLog = new HostFactLog()
-  const transport = createV9BrokerTransport(egressCtx(factLog))
-  const seam = createTestExecutionSeam({
-    storage: realRunStore(after, { runs: ['run-dj2'] }).store,
-    swarmRuntime: { factLog, persistSwarmLead: () => {} },
-    v9Transport: transport,
-  })
-  const counters = new Map<string, number>()
-  const st = createTestSeamBridgeState('run-dj2', seam, counters)
+function run(t: TestContext) {
   const observed: (readonly SentParams[])[] = []
-  const { send } = createSeamSend(
-    st,
-    new Set(),
-    (hop, sent) => {
-      observed.push(sent)
-      assert.ok(!('sentParams' in hop), 'body names never ride the route hop')
-    },
-    transport,
-  )
+  const { send, counters } = seamLanes(t, { origin }, (hop, sent) => {
+    observed.push(sent)
+    assert.ok(!('sentParams' in hop), 'body names never ride the route hop')
+  })
   /** What the host kept of one send, and the page it answered. */
-  const sentBy = async (path: string, hop: Hop = {}) => {
-    const round = { kind: 'no_round', reason: 'test' } as const
-    const res = await send('anonymous', { method: 'POST', ...hop, url: `${origin}${path}`, round })
+  const sentBy = async (lane: Lane, path: string, hop: LaneRequest = {}) => {
+    const res = await send(lane, path, hop)
     assert.equal(res.status, 200)
     const sent = observed.at(-1)!
     assert.ok(!JSON.stringify(sent).includes(VALUE), 'no value is kept')
@@ -141,30 +74,34 @@ const spelled = (sent: readonly SentParams[]): string[] =>
     return `${root}${names.map(p => `${p.plane}:${p.name}`).join(' ')}${unread ? '!' : ''}`
   })
 
-const json = (value: unknown): Hop => ({
+const json = (value: unknown): LaneRequest => ({
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify(value),
 })
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
 
 describe('the parameter names a send carried', () => {
-  it('reads query and body as different planes, over every body grammar', async () => {
-    const { sentBy, counters } = run()
-    const cases: [string, Hop, string[]][] = [
-      ['/items?sortBy=asc&sortBy=desc', { method: 'GET' }, ['query:sortBy']],
-      ['/items?sortBy=asc', json({ title: VALUE }), ['query:sortBy body:title']],
-      ['/items?title=x', json({ title: VALUE }), ['query:title body:title']],
+  it('reads query and body as different planes, over every body grammar', async t => {
+    const { sentBy, counters } = run(t)
+    // The shared exploring send where the grant allows it; a role, a file or an unreadable body goes out in a proof round.
+    const cases: [Lane, string, LaneRequest, string[]][] = [
+      ['explore', '/items?sortBy=asc&sortBy=desc', { method: 'GET' }, ['query:sortBy']],
+      ['explore', '/items?sortBy=asc', json({ title: VALUE }), ['query:sortBy body:title']],
+      ['explore', '/items?title=x', json({ title: VALUE }), ['query:title body:title']],
       [
+        'prove',
         '/items',
         json([{ roleId: VALUE }, { roleId: VALUE, note: VALUE }]),
         ['body:roleId body:note'],
       ],
       [
+        'prove',
         '/items',
         { headers: FORM, body: `ids[]=${VALUE}&ids=${VALUE}&user[role]=${VALUE}` },
         ['body:ids[] body:ids body:user[role]'],
       ],
       [
+        'prove',
         '/items',
         {
           multipartParts: [
@@ -178,40 +115,50 @@ describe('the parameter names a send carried', () => {
         },
         ['body:title body:file header:file.filename'],
       ],
-      ['/items', { headers: { 'content-type': 'text/plain' }, body: VALUE }, ['!']],
-      ['/items', { headers: json(0).headers!, body: `{"title":"${VALUE}` }, ['!']],
+      ['prove', '/items', { headers: { 'content-type': 'text/plain' }, body: VALUE }, ['!']],
+      ['prove', '/items', { headers: json(0).headers!, body: `{"title":"${VALUE}` }, ['!']],
     ]
-    for (const [path, hop, expected] of cases)
-      assert.deepEqual(spelled((await sentBy(path, hop)).sent), expected, `${path} ${hop.body}`)
+    for (const [lane, path, hop, expected] of cases)
+      assert.deepEqual(
+        spelled((await sentBy(lane, path, hop)).sent),
+        expected,
+        `${path} ${hop.body}`,
+      )
     assert.equal(counters.get('sent_params.unread'), 2)
     assert.equal(counters.get('sent_params.query'), 3)
     assert.ok(counters.get('sent_params.body')! > 0)
     assert.equal(counters.get('sent_params.read_failed'), undefined)
   })
 
-  it('names more fields than the codec keeps slots for', async () => {
+  it('names more fields than the codec keeps slots for', async t => {
     const names = Array.from(
       { length: 26 * 4 },
       (_, i) => `field${String.fromCharCode(97 + (i % 26))}${'abcd'[Math.floor(i / 26)]}`,
     )
-    const { sent } = await run().sentBy('/items', json(Object.fromEntries(names.map(n => [n, 1]))))
+    const { sent } = await run(t).sentBy(
+      'explore',
+      '/items',
+      json(Object.fromEntries(names.map(n => [n, 1]))),
+    )
     assert.deepEqual(
       sent[0]!.names.map(p => p.name),
       names,
     )
   })
 
-  it('keeps no name that is itself data', async () => {
-    const { sentBy } = run()
+  it('keeps no name that is itself data', async t => {
+    const { sentBy } = run(t)
     const keyed = { 'alice@app-a.test': VALUE, 'bob@app-a.test': VALUE, [UUID]: 1, role: VALUE }
-    assert.deepEqual(spelled((await sentBy('/items', json(keyed))).sent), ['body::id body:role'])
+    assert.deepEqual(spelled((await sentBy('prove', '/items', json(keyed))).sent), [
+      'body::id body:role',
+    ])
     const mint = 'plum-harbor'
     const minted = { ...json({ [mint]: VALUE, role: VALUE }), roundMints: [mint] }
-    assert.deepEqual(spelled((await sentBy('/items', minted)).sent), ['body:role!'])
+    assert.deepEqual(spelled((await sentBy('prove', '/items', minted)).sent), ['body:role!'])
   })
 
-  it('names a GraphQL argument by its schema path, per root field call', async () => {
-    const { sentBy, counters } = run()
+  it('names a GraphQL argument by its schema path, per root field call', async t => {
+    const { sentBy, counters } = run(t)
     const query = `mutation M($i: ItemInput!, $id: ID!, $off: Boolean!, $unset: Int, $unused: Int) {
       a: updateItem(id: $id, input: $i, rank: $unset) { id }
       b: updateItem(id: $id, input: { state: OPEN, tags: [{ label: "${VALUE}" }] }) { id }
@@ -224,7 +171,7 @@ describe('the parameter names a send carried', () => {
       ...{ i: { title: VALUE, owner: { roleId: VALUE } }, id: VALUE },
       ...{ off: false, unused: 1 },
     }
-    const { sent } = await sentBy('/graphql?locale=en', json({ query, variables }))
+    const { sent } = await sentBy('prove', '/graphql?locale=en', json({ query, variables }))
     assert.deepEqual(spelled(sent), [
       'mutation updateItem graphql_arg:id graphql_arg:input.title graphql_arg:input.owner.roleId',
       'mutation updateItem graphql_arg:id graphql_arg:input.state graphql_arg:input.tags.label',
@@ -233,7 +180,7 @@ describe('the parameter names a send carried', () => {
     ])
     assert.equal(counters.get('sent_params.root_field.mutation'), 3)
     const persisted = { extensions: { persistedQuery: { version: 1, sha256Hash: 'a'.repeat(64) } } }
-    assert.deepEqual(spelled((await sentBy('/graphql', json(persisted))).sent), ['!'])
+    assert.deepEqual(spelled((await sentBy('prove', '/graphql', json(persisted))).sent), ['!'])
   })
 })
 
@@ -268,8 +215,8 @@ describe('the fields a page offers through its forms', () => {
         `${method} ${path} ${fields.map(p => `${p.plane}:${p.name}`).join(' ')}${unread ? '!' : ''}`,
     )
 
-  it('unions every form of one operation, less tokens, the override and data names', async () => {
-    const { body } = await run().sentBy('/forms', { method: 'GET' })
+  it('unions every form of one operation, less tokens, the override and data names', async t => {
+    const { body } = await run(t).sentBy('explore', '/forms', { method: 'GET' })
     const actions = actionsOf(body)
     assert.deepEqual(actions, [
       'POST /items body:title body:ids[] body:perm[:id] body:state body:note body:item_:id_qty body:invite_token',
@@ -286,3 +233,5 @@ describe('the fields a page offers through its forms', () => {
     assert.deepEqual(actionsOf(long), ['POST /items body:title!'])
   })
 })
+
+it('the run of these cases still refuses what its operator did not allow', checkRunGate)

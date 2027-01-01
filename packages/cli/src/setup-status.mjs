@@ -12,7 +12,6 @@ import { WAIT_UNTIL_OVER } from './agent-wait.mjs'
 import { keyLine } from './key-line.mjs'
 import { keyPlace, keyReceived, keyTurn, modelKeyState, withReceivedKey } from './model-key-state.mjs'
 import { keyName } from './model-providers.mjs'
-import { signInNow } from './openrouter-signin.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -23,7 +22,7 @@ import { RESTART_QUESTION, restartChoices, waitingSignInAhead } from './setup-wi
 import { scanBlock, scansAtWork, shownScans } from './scan-overview.mjs'
 import { screenOf } from './terminal-progress.mjs'
 import {
-  AFTER_SIGN_IN, AFTER_TYPED_KEY, localConnection, PASTE_CODE, remediation, skippedFixes, STEP_COMMAND_RESUME, WAIT_FIX, waitForKey,
+  AFTER_SIGN_IN, AFTER_TYPED_KEY, FINISH_MODEL_KEY, localConnection, PASTE_CODE, remediation, skippedFixes, STEP_COMMAND_RESUME, WAIT_FIX, waitForKey,
 } from './setup-recovery.mjs'
 import {
   askLeftQuestion, JOB_WAIT_MS, LAB_BOOT, LAB_STARTED, labHeld, labLiveness, labReturn, markFailureShown, setupLabWay,
@@ -50,7 +49,7 @@ const KEPT_LAB = 'Kovo kept the lab of this app with its data. Run setup to go o
 /** @param {object} overrides setup port overrides for hermetic tests */
 export const cmdSetupStatus = (ctx, flags, overrides = {}) =>
   onboardingCommand(ctx, flags, 'status', async emit => {
-    if (!flags.watch) return answerStatus(ctx, flags, overrides, emit)
+    if (!flags.watch) return answerStatus(ctx, flags, overrides, withCodeLink(emit, ctx, resolveHome(ctx, flags.dir)))
     ctx.out(await watchSetup(ctx, resolveHome(ctx, flags.dir), flags, overrides))
     return agentExitCode('status', 'ok')
   })
@@ -64,6 +63,20 @@ function stepsOver(ctx, home, state, bootId) {
   const keys = isNext ? vendorKeyTurns(home).filter(({ repo }) => repo === appRepo(state)).map(({ turn }) => turn) : []
   const over = [restartTurn(state, bootId), adminTurn(ctx, state), ...keys].flatMap(turn => (turn?.kind === 'over' ? [turn] : []))
   return keys.some(({ kind }) => kind === 'waiting') ? [] : over
+}
+
+/**
+ * While Kovo waits for the code of a sign-in, every answer of `kovo status` has its link: a new session of the agent has no other place
+ * to find it. The fix with the code leads where nothing but the user is waited for, because an agent that reads it there ends its turn.
+ * @param {Function} emit @param {string} home
+ */
+const withCodeLink = (emit, ctx, home) => (status, message, data = {}, fixes = [], ...rest) => {
+  const signIn = waitingSignInAhead(ctx, home, loadSetupState(home, ctx.now()))
+  if (signIn.kind === 'none' || signIn.way !== 'code') return emit(status, message, data, fixes, ...rest)
+  const text = message.includes(signIn.url) ? message : `${message} ${signIn.reason}`
+  const others = fixes.filter(fix => fix !== PASTE_CODE)
+  const first = ['failed', 'run'].includes(data.next?.kind) ? 1 : 0
+  return emit(status, text, { ...data, signInUrl: signIn.url }, others.toSpliced(first, 0, PASTE_CODE), ...rest)
 }
 
 /**
@@ -97,22 +110,32 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const work = workNow(home, state, run, { platform: ctx.platform, now: ctx.now() })
   const signIn = waitingSignInAhead(ctx, home, state)
   const signInData = signIn.kind === 'none' ? {} : { signInUrl: signIn.url }
-  const working = (/** @type {string} */ progress) => {
+  const awaitsCode = signIn.kind === 'waiting' && signIn.way === 'code'
+  /** Kovo works, with what there is to say of it. */
+  const emitWorking = (/** @type {string} */ progress, /** @type {Record<string, any>} */ about) => {
     const said = signIn.kind === 'none' ? progress : `${progress} ${signIn.reason}`
-    return flags.json && !said.includes(WAIT_UNTIL_OVER) ? `${said} ${WAIT_UNTIL_OVER}` : said
+    const all = { ...data, ...about, ...signInData }
+    if (awaitsCode) {
+      // As in the answer of setup: the user answers in the chat, so the agent has nothing to wait for.
+      const { reason, action } = signIn
+      const command = isPassed(state.steps.model_key) ? FINISH_MODEL_KEY : STEP_COMMAND_RESUME
+      const answer = { ...all, next: { kind: 'needs_human', step: 'model_key', reason, action, command } }
+      return emit('ok', said.replace(` ${WAIT_UNTIL_OVER}`, ''), answer, [PASTE_CODE])
+    }
+    return emit('ok', flags.json && !said.includes(WAIT_UNTIL_OVER) ? `${said} ${WAIT_UNTIL_OVER}` : said, all, [WAIT_FIX])
   }
   if (run && work?.kind === 'running') {
     // Records of the parked steps describe the previous run, not this one.
     const steps = data.steps.map(rec =>
       isPassed(rec)
         ? rec
-        : { step: rec.step, status: rec.step === run.step ? 'running' : 'pending' },
+        : { step: rec.step, status: rec.step === work.data.next.step ? 'running' : 'pending' },
     )
-    return emit('ok', working(work.message), { ...data, steps, ...work.data, ...signInData }, [WAIT_FIX])
+    return emitWorking(work.message, { steps, ...work.data })
   }
   // A job the last `kovo setup --json` call left running (the Windows sandbox job waits on the UAC dialog), also one
   // that restores Kovo or the lab after every step has passed.
-  if (work?.kind === 'running') return emit('ok', working(work.message), { ...data, ...work.data, ...signInData }, [WAIT_FIX])
+  if (work?.kind === 'running') return emitWorking(work.message, work.data)
   const came = stepsOver(ctx, home, state, await bootIdNow(ctx, deps, state))
   if (came.length > 0 && data.next.kind !== 'complete') {
     for (const { end } of came) nameEnd(ctx, home, end)
@@ -253,9 +276,8 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
     return emit('ok', `${signIn.reason} ${restart.message}`, { ...data, ...signInData }, restart.fixes)
   }
   if (data.next.kind === 'needs_human' && data.next.step === 'model_key' && keyTurn(ctx, home, false).kind === 'waiting') {
-    const open = signInNow(home, ctx.now())
-    if (open?.kind === 'waiting' && open.way === 'code')
-      return emit('ok', message, { ...data, signInUrl: open.url }, [PASTE_CODE, ...skippedFixes(state)], [...labSays, ...workerSays])
+    if (awaitsCode)
+      return emit('ok', message, { ...data, ...signInData }, [PASTE_CODE, ...skippedFixes(state)], [...labSays, ...workerSays])
     const wait = waitForKey(data.next.command, keyLine(home)?.kind === 'given' ? AFTER_TYPED_KEY : AFTER_SIGN_IN)
     return emit('ok', message, { ...data, next: { ...data.next, command: wait.command } }, [wait], [...labSays, ...workerSays])
   }

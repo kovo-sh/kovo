@@ -43,6 +43,7 @@ import {
   type SourceEvidencedExportRecord,
   type UnverifiedLeadRecord,
 } from '../export/leads-export.ts'
+import { attributedAssessmentsOf } from '../export/judged-actor-persona.ts'
 import { liveVerifiedWriteUpsOf } from '../export/reproduction/live-verified-write-up.ts'
 import type { ActionContext } from '../action-context.ts'
 
@@ -185,11 +186,13 @@ function listVerificationLeads(
   const run = db.run(data.runId) // fails fast on an unknown run
   const includeSuperseded = data.includeSuperseded === true
   const judged = db.listPolicyCorroboratedAssessmentsForRun(data.runId).filter(isStandingAssessment)
-  const judgedAssessments = judged.map(buildJudgedLeadExportRecord)
   const sourceEvidenced = db
     .listSourceEvidencedFindingsForRun(data.runId)
     .filter(isStandingSourceEvidence)
   const rows = db.listVerificationLeadsForRun(data.runId, { includeSuperseded })
+  const judgedAssessments = attributedAssessmentsOf(db, data.runId, judged, rows).map(
+    buildJudgedLeadExportRecord,
+  )
   const internal = selectInternalLeads(rows, judgedAssessments, sourceEvidenced)
   const reviewed = countReviewedLeads(db, data.runId)
   const policy = loadExportRedactionPolicy(db, run, {
