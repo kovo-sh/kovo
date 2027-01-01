@@ -367,7 +367,7 @@ test('booted SQLite: a caller abort leaves its boot in the stock; the first boot
   const next = forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   const served = new Set([coldFork.containerName, next.containerName])
   assert.deepEqual([parked.length, served.size], [3, 2])
-  assert.ok(served.isSubsetOf(new Set(parked)), 'both callers got a boot parked before the abort')
+  assert.ok([...served].every(name => parked.includes(name)), 'both callers got a boot parked before the abort')
   await h.router.disposeRun(RUN)
   assert.deepEqual([leftovers(h.dataDir), h.volumesLeft()], [[], []])
 })

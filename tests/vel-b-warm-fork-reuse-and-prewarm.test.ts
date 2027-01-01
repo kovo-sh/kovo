@@ -141,7 +141,11 @@ describe('claiming a ready standby boots its replacement at once', () => {
       assert.ok((idle + at) * 4 <= 32, `${idle} idle after ${at} checkouts`)
       await p.boot(at + 1)
     }
-    assert.equal(p.launched(), 7, 'four arrivals within one boot want five standbys: three leave a reserve')
+    assert.equal(
+      p.launched(),
+      7,
+      'four arrivals within one boot want five standbys: three leave a reserve',
+    )
   })
 
   it('closing with a fork held and its refill mid-boot leaks no container or volume', async t => {
