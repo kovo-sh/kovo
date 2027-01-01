@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { describe, test } from 'node:test'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { CredentialMarkers } from '../src/server/boundary/browser/browser-credentials-mode.ts'
 import {
   classifyBrowserHttpRequest,
@@ -49,11 +50,31 @@ const breaks = (): never => {
   throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
 }
 
-/** One cross-origin JSON `POST` that a page opened in a `probe` phase sends, over `wire`. */
-async function lostWrite(wire: Wire, cookies: 'known' | 'unknown' = 'known') {
+/** The real broker, listing the method of every request a page hop hands it. */
+class HandedBroker extends SealedRunBroker {
+  readonly handed: string[] = []
+
+  override executeHttp(
+    ...args: Parameters<SealedRunBroker['executeHttp']>
+  ): ReturnType<SealedRunBroker['executeHttp']> {
+    this.handed.push(args[0].method)
+    return super.executeHttp(...args)
+  }
+}
+
+/**
+ * One cross-origin JSON `POST` that a page opened in a `probe` phase sends, over `wire`. `endsBeforeSend`: the page ends
+ * once the write passed its pre-send point.
+ */
+async function lostWrite(
+  wire: Wire,
+  cookies: 'known' | 'unknown' = 'known',
+  page: 'stays' | 'endsBeforeSend' = 'stays',
+) {
+  const pageEnd = new AbortController()
   const asked: string[] = []
   const deliveries: string[] = []
-  const broker = new SealedRunBroker({
+  const broker = new HandedBroker({
     transport: async (_url, _addr, _signal, options) => {
       const method = options?.method === 'OPTIONS' ? 'OPTIONS' : 'POST'
       asked.push(method)
@@ -111,8 +132,12 @@ async function lostWrite(wire: Wire, cookies: 'known' | 'unknown' = 'known') {
         ...{ broker, grant, tier: 3, allowLocalLab: true, assetScope: undefined, pageOrigin: APP },
         ...{ persona: undefined, brokerScope: { runId }, requestGuard: UNGUARDED_REQUESTS },
         quiesceOf: async origin => ({ ...(await HOP_LEASE_ONLY(origin)) }),
-        beforeWireSend: hops.beforeWireSend,
-        ...{ secrets: [], timeoutMs: 5_000, signal: AbortSignal.timeout(5_000) },
+        beforeWireSend: async admitted => {
+          await hops.beforeWireSend(admitted)
+          if (page === 'endsBeforeSend') pageEnd.abort(new Error('page closed'))
+        },
+        ...{ secrets: [], timeoutMs: 5_000 },
+        signal: AbortSignal.any([pageEnd.signal, AbortSignal.timeout(5_000)]),
         xhrBodyBudget: { chars: 0 },
         onDenied: () => undefined,
         onRecord: (_record, { url, hop, delivery }) => {
@@ -140,7 +165,8 @@ async function lostWrite(wire: Wire, cookies: 'known' | 'unknown' = 'known') {
     () => 'none',
     (err: unknown) => String(err),
   )
-  return { asked, deliveries, claimedAfter, refusal }
+  await nextTurn() // a hop that outlives its page has reached the broker by now
+  return { asked, handed: broker.handed, deliveries, claimedAfter, refusal }
 }
 
 const LOST = /sent a POST page request that got no broker answer/
@@ -188,6 +214,15 @@ describe('a cross-origin page write without an answer', () => {
     const got = await lostWrite({}, 'unknown')
     assert.deepEqual(got.deliveries, ['host_refused'])
     assert.deepEqual(got.asked, [])
+    assert.match(got.refusal, WITHHELD)
+  })
+
+  test('permitted, but its page ended before the send: it never leaves', async () => {
+    const got = await lostWrite({ OPTIONS: () => answer(PERMITTED) }, 'known', 'endsBeforeSend')
+    assert.deepEqual(got.deliveries, ['host_refused'])
+    // The broker would cancel it too, so the wire alone does not show that the tap withheld it.
+    assert.deepEqual(got.handed, ['OPTIONS'])
+    assert.deepEqual(got.asked, ['OPTIONS'])
     assert.match(got.refusal, WITHHELD)
   })
 })

@@ -143,8 +143,12 @@ describe('a handshake hop masks every spelling a target may echo, and only the s
   }
   const MASK = '[redacted:auth-handshake-ledger]'
 
-  /** Record one hop whose answer is `body`, knowing `secrets` at record time. */
-  function recorded(body: string, secrets: ReadonlySet<string>) {
+  /** Record one hop whose answer is `body` under `headers`, knowing `secrets` at record time. */
+  function recorded(
+    body: string,
+    secrets: ReadonlySet<string>,
+    headers: Record<string, string> = { 'x-echo': body },
+  ) {
     const core = buildProveHostCore({
       ...proveHostTestPorts(),
       runId: `handshake-mask-${randomUUID()}`,
@@ -157,7 +161,7 @@ describe('a handshake hop masks every spelling a target may echo, and only the s
     const { exchangeId } = recordHandshakeHop(core, state, {
       persona: 'auth_handshake:own',
       req: { method: 'POST', url: `${TARGET}/login`, headers: {}, body },
-      res: { status: 200, headers: { 'x-echo': body }, body },
+      res: { status: 200, headers, body },
       sentOrder: handshakeHopTick(state),
       doneOrder: handshakeHopTick(state),
       secrets,
@@ -179,6 +183,16 @@ describe('a handshake hop masks every spelling a target may echo, and only the s
       remaskHandshakeHops(late.state, new Set([late.exchangeId]), new Set([SECRET]))
       assert.deepEqual(late.read(), want, 'masked once the flow settled')
     })
+
+  it('a cookie value the answer sets is masked with no secret named, in its header and its body', () => {
+    const cookie = 'lab-session-value-1'
+    const { state, exchangeId } = recorded(`{"session":"${cookie}"}`, new Set(), {
+      'set-cookie': `sid=${cookie}; Path=/; HttpOnly`,
+    })
+    const ex = state.exchanges.find(e => e.exchangeId === exchangeId)
+    assert.equal(ex?.responseHeaders['set-cookie'], `sid=${MASK}; Path=/; HttpOnly`)
+    assert.equal(ex?.responseBody, `{"session":"${MASK}"}`)
+  })
 
   it('an empty or trivial value rewrites nothing', () => {
     const body = 'user=alice&ok=true&n=1'
