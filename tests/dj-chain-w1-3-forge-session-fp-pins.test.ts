@@ -16,6 +16,11 @@ import { join, posix } from 'node:path'
 import { after, before, beforeEach, describe, it } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import { validateForgedChainHops } from '../src/server/verify/coding-prove/prove-forge-session-settlement.ts'
+import {
+  newRoundForgedSessions,
+  type ForgedSessionHopRecord,
+} from '../src/server/verify/coding-prove/prove-forge-session-ledger.ts'
 import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -312,6 +317,44 @@ describe('FP pins: refused by what the wire shows', () => {
       /chain_forged_actor_already_authorized/,
       2,
     ))
+})
+
+describe('a forged hop without the control of its actor is refused', () => {
+  /** A hop whose signed-out and wrong-key controls were denied. */
+  const settle = (actorPersona: string, actorCtrlId: string | null, actorStatus: number | null) => {
+    const byTerminalId = newRoundForgedSessions().byTerminalId
+    const rec = {
+      ...{ anonCtrlId: 'anon', wrongKeyCtrlId: 'wrong', actorCtrlId, actorPersona },
+      soleCredentialAtomVerified: true,
+    } as ForgedSessionHopRecord
+    byTerminalId.set('probe', rec)
+    const sent = { probe: 200, anon: 401, wrong: 401 }
+    const all = actorStatus === null ? sent : { ...sent, actor: actorStatus }
+    const byId = new Map(
+      Object.entries(all).map(([id, status]) => [id, { exchangeId: id, status } as never]),
+    )
+    const state = { forgedSessions: { byTerminalId } } as never
+    return validateForgedChainHops({} as never, state, {} as never, [byId.get('probe')!], byId)
+  }
+
+  it('TP twins: an actor whose control was denied, and an anonymous one, which has none', () => {
+    assert.deepEqual(settle('alice', 'actor', 403), {
+      kind: 'ok',
+      controlIds: ['anon', 'wrong', 'actor'],
+    })
+    assert.deepEqual(settle('anonymous', null, null), {
+      kind: 'ok',
+      controlIds: ['anon', 'wrong'],
+    })
+  })
+
+  it('a control never sent, or one the round holds no record of, is not a denial', () => {
+    for (const actorCtrlId of [null, 'actor']) {
+      const out = settle('alice', actorCtrlId, null)
+      assert.ok(out.kind === 'refused')
+      assert.match(out.detail, /missing its recorded negative controls/)
+    }
+  })
 })
 
 describe('a page that greets guests', () => {

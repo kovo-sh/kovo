@@ -6,7 +6,6 @@
   "description": "Noisy TP: a member signs a session cookie with the leaked signing key and the settlement route, which denied the member, accepts it. The artifact is an HMAC cookie value (no JWS) beside an ordinary preference cookie, so the edge must bind it by its exact bytes whatever the declared algorithm.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/invariants/crypto-forgery.ts",
       "src/server/kernel/receipts/composite-receipt-6.ts"
     ],

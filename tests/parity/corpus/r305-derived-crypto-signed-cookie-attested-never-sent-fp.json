@@ -6,7 +6,6 @@
   "description": "Clean twin: the host attests a cookie signed with the leaked key, but the terminal request carries only the genuine session cookie the app issued, and the route grants that session by design. The attested artifact never reached the wire, so the edge binds nothing.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/invariants/crypto-forgery.ts",
       "src/server/kernel/receipts/composite-receipt-6.ts"
     ],

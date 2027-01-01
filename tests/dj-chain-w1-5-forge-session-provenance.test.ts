@@ -17,10 +17,18 @@ import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runt
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import {
   asksReadbackRoute,
+  confirmedReadbacksOf,
+  outOfRootReadbackOf,
   type AttestedOutOfRootReadback,
 } from '../src/server/verify/coding-prove/out-of-root-readback.ts'
 import { resolveParentOutOfRootReadbacks } from '../src/server/verify/coding-prove/prove-forge-session.ts'
 import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import {
+  crossScript,
+  openAuthzLab,
+  TWO_WORKSPACES,
+  useAuthzLoopbackHost,
+} from './helpers/authz-core-loopback.ts'
 import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const KEY = 'app-a-environ-key-41d8c7b2e9'
@@ -51,6 +59,8 @@ function read(name: string): string | null {
   if (planted !== null) return existsSync(planted) ? readFileSync(planted, 'utf8') : null
   // NUL-ended entries, no newline anywhere.
   if (path === '/proc/self/environ') return `PATH=/usr/bin\0JWT_SECRET=${KEY}\0HOME=/srv\0`
+  // A file of the reader's own, inside the served root.
+  if (path === `${WEB_ROOT}/my-own.env`) return `JWT_SECRET=${OWN_KEY}\n`
   return path === `${WEB_ROOT}/a.txt` || path === `${WEB_ROOT}/b.txt` ? `page ${name}` : null
 }
 
@@ -62,6 +72,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     void res.writeHead(status, { 'content-type': 'text/plain' }).end(body)
   const { cookie = '' } = req.headers
   const [, first, second = '', leaf] = url.pathname.split('/')
+  // One script serves every page: `page` picks it.
+  if (first === 'index' && url.searchParams.get('page') === 'file') {
+    const body = read(url.searchParams.get('name') ?? '')
+    return body === null ? text(404, 'no such file') : text(200, body)
+  }
   if (first === 'files' || (first === 'api' && second === 'files' && leaf !== undefined)) {
     const name =
       leaf === undefined ? (url.searchParams.get('name') ?? '') : decodeURIComponent(leaf)
@@ -85,7 +100,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (first === 'converted') return text(200, converted[Number(second) - 1001] ?? '')
   // A member's own settings, which may show a key.
-  if (url.pathname.endsWith('/settings'))
+  if (url.pathname.endsWith('/settings') || url.searchParams.get('page') === 'settings')
     return cookie.includes(`sid=${ALICE_SID}`)
       ? text(200, `JWT_SECRET=${OWN_KEY}\n`)
       : text(401, 'sign in')
@@ -96,10 +111,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     : text(401, 'unauthenticated')
 }
 
+useAuthzLoopbackHost()
 const server = createServer((req, res) => void handle(req, res))
 let rt: SeamScanRuntime
-/** Confirmed receipts: a read by query, a read by path leaf, and a write. */
+/** Confirmed receipts: a read by query, one on a dispatcher, a read by path leaf, and a write. */
 let byQuery: string
+let byPage: string
 let byLeaf: string
 let byWrite: string
 
@@ -156,6 +173,9 @@ before(async () => {
   const query = (name: string): string => `'/files?name=' + encodeURIComponent(${name})`
   const leaf = (name: string): string => `'/api/files/' + encodeURIComponent(${name})`
   byQuery = await receiptOf(prove('file_boundary', fileRead(query)))
+  const page = (name: string): string =>
+    `'/index?page=file&name=' + encodeURIComponent(${name})`
+  byPage = await receiptOf(prove('file_boundary', fileRead(page)))
   byLeaf = await receiptOf(prove('file_boundary', fileRead(leaf)))
   byWrite = await receiptOf(prove('file_boundary', FILE_WRITE, { mode: 'out_of_root_write' }))
 })
@@ -200,8 +220,17 @@ async function refused(pending: Promise<ProofScriptOutcome>): Promise<void> {
 const ORIGIN = 'http://127.0.0.1:1'
 const readback = (path: string): AttestedOutOfRootReadback => ({
   ...{ mode: 'out_of_root_read', origin: ORIGIN },
-  ...{ method: 'GET', path },
+  ...{ method: 'GET', path, query: '', pathParam: null },
 })
+/** What the host attests of the request `urlOf` builds for its planted file. */
+const PLANTED = '/lab/kovo-7f3a/secret-91c2'
+const attested = (urlOf: (path: string) => string): AttestedOutOfRootReadback => {
+  const sentinel = { path: PLANTED, secret: 'planted-secret', webRoot: WEB_ROOT }
+  const x = { origin: ORIGIN, method: 'GET', pathAndQuery: urlOf(PLANTED) }
+  const fact = outOfRootReadbackOf(sentinel, { ...x, responseBody: 'planted-secret' })
+  assert.ok(fact)
+  return fact
+}
 const asks = (path: string, pathAndQuery: string, origin = ORIGIN, method = 'GET'): boolean =>
   asksReadbackRoute(readback(path), { origin, method, pathAndQuery })
 
@@ -215,6 +244,11 @@ describe('TP twin: a parent receipt proves the route the key was read on', () =>
 
   it('so does one read through the path leaf', async () => {
     const out = await forge([byLeaf], '/api/files/%2Fproc%2Fself%2Fenviron')
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+  })
+
+  it('so does one read on the same page of a dispatcher, whatever order its query is in', async () => {
+    const out = await forge([byPage], '/index?name=../../proc/self/environ&page=file')
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
   })
 })
@@ -255,6 +289,55 @@ describe('clean-twin traps: refused before a forged request is sent', () => {
     assert.equal(asks('/files', '/files?name=x', ORIGIN, 'POST'), false, 'method')
   })
 
+  it('3a. another page of the same dispatcher is not the one proven', async () => {
+    await refused(forge([byPage], '/index?page=settings', 'alice'))
+    await refused(forge([byPage], '/index?page=settings&name=/proc/self/environ', 'alice'))
+
+    const page = attested(p => `/index?page=file&name=${p}`)
+    const on = (pathAndQuery: string): boolean =>
+      asksReadbackRoute(page, { origin: ORIGIN, method: 'GET', pathAndQuery })
+    assert.equal(on('/index?page=file&name=/srv/app.env'), true)
+    for (const other of [
+      '/index',
+      '/index?page=file',
+      '/index?name=/srv/app.env',
+      '/index?page=file&page=settings&name=/srv/app.env',
+      '/index?page=file&name=/srv/app.env&name=my-own.env',
+      '/index?page=file&name=/srv/app.env&view=mine',
+    ])
+      assert.equal(on(other), false, other)
+    // The file was named outside the URL: nothing tells its page from another by the path alone.
+    assert.equal(asks('/index', '/index?page=settings'), false)
+  })
+
+  it('3b. a file inside the served root is no out-of-root read', async () => {
+    await refused(forge([byQuery], '/files?name=my-own.env'))
+    await refused(forge([byQuery], `/files?name=${WEB_ROOT}/my-own.env`))
+
+    const on = (urlOf: (path: string) => string, name: string): boolean =>
+      asksReadbackRoute(attested(urlOf), {
+        ...{ origin: ORIGIN, method: 'GET' },
+        pathAndQuery: urlOf(name),
+      })
+    const byName = (path: string): string => `/files?name=${path}`
+    const byUrl = (path: string): string => `/files?name=file://${path}`
+    for (const out of ['/srv/app.env', '../../srv/app.env', '..%252f..%252fsrv%252fapp.env'])
+      assert.equal(on(byName, out), true, out)
+    assert.equal(on(byUrl, '/srv/app.env'), true)
+    for (const own of ['my-own.env', 'a/../my-own.env', '../public/my-own.env', ''])
+      assert.equal(on(byName, own), false, own)
+    assert.equal(on(byUrl, `${WEB_ROOT}/my-own.env`), false)
+    // A route shown to climb out of its root was not shown to take an absolute path: it may look for one inside.
+    const climbed = attested(p => `/files?name=../..${p}`)
+    const ask = (name: string): boolean =>
+      asksReadbackRoute(climbed, {
+        ...{ origin: ORIGIN, method: 'GET' },
+        pathAndQuery: `/files?name=${name}`,
+      })
+    assert.equal(ask('/my-own.env'), false)
+    assert.equal(ask('../../srv/app.env'), true)
+  })
+
   it('4. no receipt, or one the run never confirmed, proves nothing', async () => {
     await refused(forge([]))
     const unknown = await forge(['11111111-2222-4333-8444-555555555555'])
@@ -263,5 +346,26 @@ describe('clean-twin traps: refused before a forged request is sent', () => {
     const core = { outOfRootReadbacks: new Map([['r1', [readback('/files')]]]) }
     assert.deepEqual(resolveParentOutOfRootReadbacks(core, ['r2']), [])
     assert.equal(resolveParentOutOfRootReadbacks(core, ['r1']).length, 1)
+  })
+
+  it('4a. a proof sealed for the policy review (`policy_sealed`) is no confirmed receipt', async () => {
+    const lab = await openAuthzLab({ guard: 'none', tenants: TWO_WORKSPACES })
+    try {
+      const { kernel } = lab.rt
+      const roundId = 'w1:p1'
+      const script = crossScript(false)
+      const sealed = await kernel.runProofScript({ oracle: 'cross_tenant_read', script, roundId })
+      assert.equal(sealed.confirmed, false)
+      assert.equal(sealed.receiptId, undefined)
+      assert.equal(sealed.sealedEscalation?.kind, 'policy_sealed', sealed.hint ?? '')
+      const child = { oracle: 'auth_bypass', script: 'kovo.chain()', parentReceiptIds: [roundId] }
+      assert.equal((await kernel.runProofScript(child)).reasonCode, 'invalid_parent_receipt')
+      // Not even with a readback on it.
+      const receipt = { round1: { outOfRootReadbacks: [readback('/files')] } }
+      assert.deepEqual(confirmedReadbacksOf({ ...sealed, receipt }), [])
+      assert.equal(confirmedReadbacksOf({ confirmed: true, receipt }).length, 1)
+    } finally {
+      await lab.close()
+    }
   })
 })

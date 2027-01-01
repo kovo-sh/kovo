@@ -150,7 +150,7 @@ export const guardNoteOf = (notes: readonly string[]): string | null =>
 
 /** An operation no request reached, with its guard note: `PATCH /a/:id [guard: requireOwner]`. */
 export function formatUnsentOpWithGuard(operation: string, guardNote: string | null): string {
-  return [operation, guardTagOf(guardNote)].filter(Boolean).join(' ')
+  return [inertText(operation, ' '), guardTagOf(guardNote)].filter(Boolean).join(' ')
 }
 
 const bareRows = (names: readonly string[]): NamedRows => new Map(names.map(name => [name, '']))

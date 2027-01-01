@@ -10,7 +10,7 @@ import type { HostFactLog } from '../../host-fact-log.ts'
 import { canaryAbsent } from '../../kernel/causal/neg-control.ts'
 import { isHttpDeniedOrNotFound } from '../../kernel/fact-graph/predicates.ts'
 import { isHighEntropyTenancyCanary } from '../../kernel/support/value-provenance.ts'
-import { canonicalPersonaId } from './persona-aliases.ts'
+import { canonicalPersonaId, toAuthenticatedPersona } from './persona-aliases.ts'
 import { settleJwtOauthBypassCausal, type JwtCausalArms } from './prove-causal-jwt-producer.ts'
 import type { ForgedSessionHopRecord } from './prove-forge-session-ledger.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -211,8 +211,16 @@ export function validateForgedChainHops(
     }
     const anonCtrl = byId.get(rec.anonCtrlId)
     const wrongKeyCtrl = byId.get(rec.wrongKeyCtrlId)
-    const actorCtrl = rec.actorCtrlId === null ? null : (byId.get(rec.actorCtrlId) ?? null)
-    if (anonCtrl === undefined || wrongKeyCtrl === undefined) {
+    const actorCtrl = rec.actorCtrlId === null ? null : byId.get(rec.actorCtrlId)
+    // Only an anonymous actor has no session of its own to check: `anonCtrl` is its control.
+    const isActorCtrlMissing =
+      actorCtrl === null && toAuthenticatedPersona(rec.actorPersona) !== null
+    if (
+      anonCtrl === undefined ||
+      wrongKeyCtrl === undefined ||
+      actorCtrl === undefined ||
+      isActorCtrlMissing
+    ) {
       return {
         kind: 'refused',
         code: 'chain_forged_wrong_key_accepted',

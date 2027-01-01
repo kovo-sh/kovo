@@ -38,7 +38,7 @@ import {
   outOfRootReadbackOf,
   type AttestedOutOfRootReadback,
 } from './out-of-root-readback.ts'
-import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import { ANONYMOUS_PERSONA, toAuthenticatedPersona } from './persona-aliases.ts'
 import type { SandboxAuthJar } from './prove-auth-jar-transition.ts'
 import type { ForgeSessionAlg } from './prove-forge-session-ledger.ts'
 import { roundExchangeIdOfResponse } from './prove-diff.ts'
@@ -721,8 +721,9 @@ export function openHostForgedSession(ctx: ForgeSessionHostContext, opts: unknow
           },
         )
 
-        const actorAuthenticated = personaInfoOf(core, producer.actorPersona).authenticated
-        const actorCtrl = actorAuthenticated
+        // Settlement refuses a hop whose actor is anyone but the anonymous one and has no control of its own.
+        const isActorNamed = toAuthenticatedPersona(producer.actorPersona) !== null
+        const actorCtrl = isActorNamed
           ? await dispatchPreparedExchange(
               core,
               state,
