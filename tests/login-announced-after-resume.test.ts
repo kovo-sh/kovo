@@ -1,5 +1,5 @@
 /**
- * State proof 3.1: a login made when a run resumes, or after a scope edit, must reach the broker's view of the account.
+ * A login made when a run resumes, or after a scope edit, must reach the broker's view of the account.
  *
  * Real: `Execution`, `Store`, the run commands, the persona sign-in, its session pool, the custody binding, the broker and
  * the live session with its `kovo-run` tool. Scripted: the app's answers, its login endpoint, the model's replies, the clock
@@ -264,7 +264,7 @@ async function assertAccountIsBack(s: Awaited<ReturnType<typeof scan>>): Promise
   )
 }
 
-test('BUG 3.1: after pause and resume, requests on the new login are sent and count as evidence', async t => {
+test('after pause and resume, requests on the new login are sent and count as evidence', async t => {
   const s = await scan(t)
   await loseAccount(s)
   await s.pause()
@@ -272,7 +272,7 @@ test('BUG 3.1: after pause and resume, requests on the new login are sent and co
   await assertAccountIsBack(s)
 })
 
-test('BUG 3.1: after a scope edit, requests on the new login are sent and count as evidence', async t => {
+test('after a scope edit, requests on the new login are sent and count as evidence', async t => {
   const s = await scan(t)
   await loseAccount(s)
   await s.editScope()

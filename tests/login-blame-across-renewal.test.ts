@@ -1,5 +1,5 @@
 /**
- * State proof 3.3: a write accepted on one login must not be blamed, and blocked, for the death of the next login.
+ * A write accepted on one login must not be blamed, and blocked, for the death of the next login.
  *
  * Real: the run's store, grant, broker, sign-ins, session pool, custody binding and the timer that renews the login
  * (`real-grant.ts`), and the HTTP between them and the app. Scripted: the app, a loopback server, and the clock.
@@ -160,7 +160,7 @@ async function readAndWrite(t: TestContext) {
   return s
 }
 
-test('BUG 3.3: a write on the first login is not blamed for the death of the second', async t => {
+test('a write on the first login is not blamed for the death of the second', async t => {
   const s = await readAndWrite(t)
   await s.renewedByTheClock()
   assert.equal(s.app.logins(), 2)

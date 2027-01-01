@@ -1,5 +1,5 @@
 /**
- * State proof 3.2: an account that is reported healed must also be usable again, whichever page healed it.
+ * An account that is reported healed must also be usable again, whichever page healed it.
  *
  * Real: the run's store, grant, broker, sign-ins, session pool and custody binding (`real-grant.ts`), and the HTTP between
  * them and the app. Scripted: the app, a loopback server that for a while knows no session, and the clock (`Date`).
@@ -143,7 +143,7 @@ for (const [who, handles] of [
     ['the page it was last served', '/api/notes', 200],
     ['the re-probe after a refused page', '/api/closed', 401],
   ] as const)
-    test(`BUG 3.2: ${who}, healed by ${how}, is served evidence again`, async t => {
+    test(`${who}, healed by ${how}, is served evidence again`, async t => {
       const s = await signedInRun(t, handles)
       await forgetsAndRecovers(s)
       assert.equal((await s.read(page)).status, status)
@@ -154,7 +154,7 @@ for (const [who, handles] of [
       assert.deepEqual(next, [good('/api/files'), good('/api/notes')], 'a healed account proves')
     })
 
-test('BUG 3.2: the only account stays unusable even after its check page served it', async t => {
+test('the only account stays unusable even after its check page served it', async t => {
   const s = await signedInRun(t, ['alice'])
   await forgetsAndRecovers(s)
   await s.read('/api/notes')
