@@ -19,6 +19,7 @@ import { newRun, type Finding } from '../src/domain.ts'
 import { closeScan } from './helpers/close-scan.ts'
 import { insertWorker } from './helpers/place-worker.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 
 // After the helper has run: a static import would load the real `@tanstack/react-start` before its hooks are there.
 const actions = await import('../src/actions.ts')
@@ -201,9 +202,10 @@ test('a new run that stayed at its consent step says why', async t => {
   const { storage, ctx } = await scanned(t)
   await seedEnabledModelProfile(storage)
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'app-b', seeds: ['https://app-b.example'] },
-    ...{ environment: 'public', includeSubdomains: false },
+    ...{ requestId: randomUUID(), name: 'app-b', seeds: ['http://app-b.localhost:3000'] },
+    ...{ environment: 'local-lab', includeSubdomains: false },
   })
+  mountSourceRepo(storage.directory, projectId)
   const create = () =>
     runsRpc.createRun(ctx, newRun.parse({ requestId: randomUUID(), projectId, goal: 'g' }))
   const open = ({ id, reviewError }: Awaited<ReturnType<typeof create>>) =>

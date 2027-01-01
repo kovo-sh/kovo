@@ -54,6 +54,8 @@ const pool = (when: GateNodeScript['pullAfter'], more: GateNodeScript = {}) => (
   [PRIMARY]: { pullAfter: when, ...more },
   [LINUX]: { pullAfter: when, ...more },
 })
+/** A gate that turns red stops its other shard, and a run can be stopped only as a process. */
+const STOPPED = { ownProcess: true } as const
 /** The queue told both pool nodes END, and they run on until the machine is done. */
 const ENDED = [`${PRIMARY}:queue`, `${LINUX}:queue`]
 const LASTS = { outlastsMac: true } as const
@@ -147,9 +149,10 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
   test('the file fails on the pool node too: the gate is red with that output', async t => {
     const rig = macGateRig(t)
     const fail = { fail: [M0] }
+    const red = { ...fail, ...STOPPED }
     for (const script of [
-      { ...pool('mac-gone', fail), [MAC]: fail },
-      { ...pool('mac-started', { ...fail, ...LASTS }), [MAC]: { ...fail, holdEnd: ENDED } },
+      { ...pool('mac-gone', red), [MAC]: fail },
+      { ...pool('mac-started', { ...red, ...LASTS }), [MAC]: { ...fail, holdEnd: ENDED } },
     ] satisfies Record<string, Script>[]) {
       const g = await rig.gate(script)
       assert.deepEqual([g.r.ok, g.r.unavailable], [false, false], g.log)
@@ -175,7 +178,10 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
 
   test('it hangs: once no pool shard runs it is stopped, and a pool node runs every file it held', async t => {
     const rig = macGateRig(t)
-    const g = await rig.gate({ ...pool('mac-started'), [MAC]: { holdEnd: ['nobody:gate'] } })
+    const g = await rig.gate({
+      ...pool('mac-started'),
+      [MAC]: { holdEnd: ['nobody:gate'], ...STOPPED },
+    })
     green(g)
     const { handed, proven, open } = share(g)
     assert.deepEqual([proven, open], [0, handed])
@@ -237,7 +243,11 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
     const rig = macGateRig(t)
     const holdEnd = ['nobody:gate']
     const fail = { headAfterMac: true, fail: HEADS[0]! }
-    const g = await rig.gate({ ...pool('mac-gone'), [PRIMARY]: fail, [MAC]: { holdEnd } })
+    const g = await rig.gate({
+      ...pool('mac-gone', STOPPED),
+      [PRIMARY]: fail,
+      [MAC]: { holdEnd, ...STOPPED },
+    })
     assert.deepEqual([g.r.ok, g.r.unavailable], [false, false], g.log)
     assert.deepEqual(failingTestFilesFromGateLog(g.log), HEADS[0])
     assert.equal(share(g).proven, 0)
@@ -263,7 +273,10 @@ describe('who joins', { concurrency: 4 }, () => {
     green(proven)
     for (const f of MAC_HEAD) assert.ok(provenIn(proven).includes(f), f)
 
-    const red = await rig.gate({ ...pool('mac-gone', { fail: [M0] }), [MAC]: { fail: [M0] } })
+    const red = await rig.gate({
+      ...pool('mac-gone', { fail: [M0], ...STOPPED }),
+      [MAC]: { fail: [M0] },
+    })
     assert.deepEqual([red.r.ok, red.r.unavailable], [false, false], red.log)
     assert.deepEqual(failingTestFilesFromGateLog(red.log), [M0])
 
@@ -320,7 +333,7 @@ describe('who joins', { concurrency: 4 }, () => {
   // No machine has Docker here, so the file skips cases wherever it runs. The check asks for its worker when it needs one.
   const skipsEverywhere = async (t: TestContext, text: string) => {
     const [, file = ''] = TESTS
-    const rig = checkRig(t, { taken: false, change: { [file]: text } })
+    const rig = checkRig(t, { quickCleanUp: true, taken: false, change: { [file]: text } })
     const skips = { skip: [file] }
     const script = {
       [MAC]: skips,
@@ -364,9 +377,9 @@ describe('who joins', { concurrency: 4 }, () => {
     const g = await rig.gate({})
     alone(g)
     assert.doesNotMatch(g.stderr, /TESTS_ONLY|tests-only|MAC_/)
-    const check = fanoutRig(t)
+    const check = fanoutRig(t, { quickCleanUp: true })
     off(check)
-    const { out, runs, stderr } = await check.fanout({})
+    const { out, runs, stderr } = await check.fanoutHere({})
     assert.ok(out.kind === 'conclusive' && out.value.result.ok, stderr)
     assert.ok(ranOn(runs, MAC).length > 0, stderr)
   })

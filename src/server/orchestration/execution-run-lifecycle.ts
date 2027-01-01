@@ -561,7 +561,10 @@ async function settleUnwindingRunTasks(
  * launcher re-checks run liveness after boot and stops the stack itself, so we never drop a launch profile mid-boot.
  */
 async function stopRunLabTarget(ctx: ExecutionContext, runId: string): Promise<void> {
-  if (ctx.labRunner.supervisor.isBooting(runId) || !ctx.labRunner.getTarget(runId)) return
+  const { supervisor } = ctx.labRunner
+  // A lab that failed is stopped too: its run is over, so nobody asks for the reason any more.
+  const ended = supervisor.labs.read(runId).kind === 'Failed'
+  if (!ended && (supervisor.isBooting(runId) || !ctx.labRunner.getTarget(runId))) return
   await settleOrReportAsync(
     runId,
     'lab.stop',

@@ -9,10 +9,18 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { publishJob } from '../packages/cli/src/background-job.mjs'
-import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
+import { runningLabJobs } from '../packages/cli/src/lab-stop.mjs'
+import {
+  initialSetupState,
+  loadSetupState,
+  saveSetupState,
+} from '../packages/cli/src/setup-state.mjs'
+import { recordStartedStack } from '../packages/cli/src/stack-fingerprint.mjs'
 import { materializeStack, stackPaths } from '../packages/cli/src/stack.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
-import { failed, ok, PROJECT, put, SYSTEMS } from './helpers/kovo-machines.mjs'
+import { dockerIn, failed, ok, PROJECT, put, SYSTEMS } from './helpers/kovo-machines.mjs'
+import { labComputer } from './helpers/lab-computer.mjs'
+import { atWork } from './helpers/lab-jobs.mjs'
 
 /** Words that would call the stopped machine a fault. */
 const FAULT = /not work|broken|crash|does not answer|Is the stack running|after a restart|damaged/i
@@ -316,4 +324,35 @@ test('kovo lab boot after kovo down starts Kovo with its machine first, once', a
     assert.equal(boot.code, 0, boot.stdout)
     assert.deepEqual(started, ['Kovo'])
   }
+})
+
+test('kovo down in the Docker of the user ends the first boot of an app that has not written a file yet, and ends itself', async t => {
+  const pc = await labComputer(t, SYSTEMS.Linux.make)
+  const plain = dockerIn({ containers: new Map(), did: [] })
+  const { runner } = pc.world
+  pc.world.runner = async (cmd, args, options) => {
+    if (cmd === 'uname') return ok('x86_64\n')
+    return cmd === 'docker'
+      ? plain(args[0] === '--host' ? args.slice(2) : args)
+      : runner(cmd, args, options)
+  }
+  const runtime = { setting: 'native', engine: 'native' }
+  saveSetupState(pc.home, { ...loadSetupState(pc.home, 0), runtime })
+  recordStartedStack(pc.home, { fingerprint: null, engine: 'docker', host: null })
+  const fresh = join(pc.homedir, 'fresh')
+  mkdirSync(fresh)
+  // `kovo lab boot --repo fresh` downloads the server image now, which comes before the first write to `.kovo/`.
+  await atWork(t, pc, fresh)
+  // A loop that never lets go of the event loop, no timer could end.
+  const { now } = Date
+  const until = now() + 5000
+  const clock = t.mock.method(Date, 'now', () => {
+    if (now() > until) throw new Error('kovo down spins')
+    return now()
+  })
+  const { code, said } = await pc.cli('down')
+  clock.mock.restore()
+  assert.equal(code, 0, said)
+  assert.ok(said.includes(`Stopped the lab of ${fresh}.`), said)
+  assert.deepEqual(runningLabJobs(pc.home, now()), [])
 })

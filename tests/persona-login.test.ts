@@ -47,6 +47,10 @@ function makeGrant(overrides: Partial<Grant> = {}): Grant {
 }
 
 test('JSON login, automatic bearer refresh rotation, header injection, zero secret leakage, and clean deletion', async t => {
+  // A sign-in check reaches lab apps only.
+  const targetOrigin = requireCanonicalOrigin('https://app.northstar.localhost')
+  const secondaryOrigin = requireCanonicalOrigin('https://docs.northstar.localhost')
+  const labAddr = { address: '127.0.0.1', family: 4 as const }
   const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-json-life-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
@@ -56,7 +60,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
     requestId: randomUUID(),
     name: 'JSON Login Project',
     seeds: [targetOrigin, secondaryOrigin],
-    environment: 'public',
+    environment: 'local-lab',
   })
 
   const rawPassword = 'UltraSecretJsonPassword!42'
@@ -133,7 +137,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
     return new Response('not found', { status: 404 })
   }
 
-  const authManager = new PersonaAuthManager({ fetchImpl: mockFetch, resolveHost: async () => [publicAddr.address] })
+  const authManager = new PersonaAuthManager({ fetchImpl: mockFetch, resolveHost: async () => [labAddr.address] })
   t.after(() => authManager.stopAll())
 
   const authRes = await authManager.authenticatePersona(storage, projectId, created.id)
@@ -154,7 +158,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
   // RequestBroker injects the minted bearer on the allowlisted origin, strips it on cross-origin redirect, and scrubs echoes
   const sentAuth: Array<{ origin: string; authorization?: string }> = []
   const broker = new RequestBroker({
-    resolve: async () => [publicAddr],
+    resolve: async () => [labAddr],
     transport: async (url, _addr, _sig, opts) => {
       const authorization = opts?.headers?.Authorization
       sentAuth.push({ origin: url.origin, authorization })
@@ -175,7 +179,10 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
     },
   })
 
-  const grant = makeGrant({ personas: resolvedBefore, secrets: personaSecrets(resolvedBefore) })
+  const grant = makeGrant({
+    ...{ personas: resolvedBefore, secrets: personaSecrets(resolvedBefore), allowLocalLab: true },
+    canRead: origin => origin === targetOrigin || origin === secondaryOrigin,
+  })
   const ex1 = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',

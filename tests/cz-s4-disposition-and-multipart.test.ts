@@ -78,6 +78,7 @@ function boardHarness(t: TestContext) {
     }))
     const exchange: ExploreScriptExchange = {
       ...{ exchangeId: `e${n}`, persona: 'p2', method: 'GET', path: '/api/search', status },
+      universe: { kind: 'canonical' as const },
       ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${n}`, foreignCanaryHits: hits },
     }
     ledger.foldExplore({

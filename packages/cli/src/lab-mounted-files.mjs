@@ -3,11 +3,12 @@
 // mounted files of each service looked like when the lab last came up (`<kovoHome>/labs/<project>.mounts.json`), and before the
 // next start it stops the services whose files are others now. `compose up` then starts them in the lab's order. The containers stay,
 // and with them their data.
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { join, posix, relative, sep, win32 } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { filesHash, NOT_THE_APP } from './lab-app-files.mjs'
 import { lastLine } from './lab-network.mjs'
+import { labPath, readLabFile } from './lab-own-files.mjs'
 import { unlessGone } from './lab-repo-copy.mjs'
 import { pathWithin } from './path-containment.mjs'
 
@@ -19,7 +20,7 @@ import { pathWithin } from './path-containment.mjs'
  */
 
 /** @param {string} home @param {string} project */
-const mountsFile = (home, project) => join(home, 'labs', `${project}.mounts.json`)
+const mountsName = project => `${project}.mounts.json`
 
 /**
  * The paths in the app folder that a service mounts, `/` between folders. @param {any} service @param {LabModel} model
@@ -70,7 +71,7 @@ export function labMounts(model, { root, repo, files }) {
 
 /** The lab is up, with these files. @param {string} home @param {string} project @param {LabMounts} mounts */
 export const recordLabMounts = (home, project, mounts) =>
-  writeFileDurable(mountsFile(home, project), `${JSON.stringify(mounts)}\n`, 0o600)
+  writeFileDurable(labPath(home, mountsName(project)), `${JSON.stringify(mounts)}\n`, 0o600)
 
 /** `names` and every service that uses the network, processes or memory of one of them, which end with it. @param {LabModel} model @param {string[]} names */
 function withJoined(model, names) {
@@ -89,9 +90,8 @@ function withJoined(model, names) {
  */
 export function startAgain(home, project, model, mounts, everything) {
   if (everything) return { kind: 'all', services: Object.keys(model.services).sort() }
-  const file = mountsFile(home, project)
   /** @type {LabMounts} */
-  const before = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  const before = JSON.parse(readLabFile(home, mountsName(project)) ?? '{}')
   const same = name => mounts[name].kind === 'seen' && JSON.stringify(before[name]) === JSON.stringify(mounts[name])
   const services = withJoined(model, Object.keys(mounts).filter(name => !same(name)))
   return services.length === 0 ? { kind: 'none' } : { kind: 'changed', services }

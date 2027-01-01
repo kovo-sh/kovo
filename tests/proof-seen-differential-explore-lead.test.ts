@@ -58,7 +58,10 @@ function harness(t: TestContext) {
   const explore = (roundId: string, sends: readonly Send[]) => {
     const exchanges = sends.map(s => {
       const { exchangeId, persona, status, method } = hop(s, { round: 0 })
-      const body = { bytes: 2, preview: '{}', bodyDigest: `sha256:${exchangeId}` }
+      const body = {
+        ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${exchangeId}` },
+        universe: { kind: 'canonical' as const },
+      }
       return { exchangeId, persona, status, method, path: PATH, ...body, foreignCanaryHits: [] }
     })
     return adapter.foldExplore({ workerId: 'w1', roundId, exchanges, personaCount: 2, plane })

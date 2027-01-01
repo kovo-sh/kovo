@@ -151,6 +151,7 @@ describe('canary reader rank', () => {
           bytes: lower.responseBody.length,
           preview: '',
           bodyDigest: 'sha256:0',
+          universe: { kind: 'canonical' as const },
           foreignCanaryHits: hits,
         },
       ],

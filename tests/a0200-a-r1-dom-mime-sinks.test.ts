@@ -201,6 +201,7 @@ describe('foldExploreRound over a landing of two rounds', () => {
     })
     const exchange: ExploreScriptExchange = {
       ...{ exchangeId, persona: 'alice', method: 'GET', path: '/notes', status: 200, bytes: 2 },
+      universe: { kind: 'canonical' as const },
       ...{ preview: '', bodyDigest: 'sha256:1', foreignCanaryHits: [] },
     }
     const out = foldExploreRound({

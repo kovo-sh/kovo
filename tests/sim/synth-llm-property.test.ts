@@ -346,6 +346,7 @@ test('shell codec: virtual calls encode to kovo-run explore / --prove and decode
         bytes: 7,
         preview: '{"id":7}',
         bodyDigest: 'sha256:0',
+        universe: { kind: 'canonical' as const },
         foreignCanaryHits: [],
       },
     ],

@@ -24,6 +24,7 @@ import { fmtTime } from '../../src/components/run/format.ts'
 import { authIssueCopy, fmtTurns, LocalTime, localDayKey, localTimeText } from '../../src/components/run/turn-format.ts'
 import { HARDENED_NODE_FLAGS } from '../app.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
+import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const CI_MULT = process.env.CI ? 2 : 1
@@ -154,7 +155,7 @@ function withDb<T>(dataDir: string, fn: (db: DatabaseSync) => T): T {
   }
 }
 
-const ORIGINS = ['https://app.acme-cloud.example', 'https://api.acme-cloud.example', 'https://admin.acme-cloud.example']
+const ORIGINS = ['https://app.acme-cloud.localhost', 'https://api.acme-cloud.localhost', 'https://admin.acme-cloud.localhost']
 const COVERAGE_SUMMARY = {
   schemaVersion: 2, strata: [{ label: 'routes', known: 3, observed: 2 }], complete: false,
   settledByTier: { tier0: 0, tier1: 1, tier2: 0, unattributed: 0 },
@@ -191,7 +192,7 @@ function seedRun(dataDir: string, runId: string): void {
     }
     const insEv = db.prepare('INSERT INTO events (workspace_id, run_id, kind, message, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     insEv.run(meta.workspace_id, runId, 'persona.refresh_failed',
-      'page.goto: net::ERR_PROXY_CONNECTION_FAILED at https://app.acme-cloud.example/login Call log: navigating to "https://app.acme-cloud.example/login", waiting until "load"',
+      'page.goto: net::ERR_PROXY_CONNECTION_FAILED at https://app.acme-cloud.localhost/login Call log: navigating to "https://app.acme-cloud.localhost/login", waiting until "load"',
       JSON.stringify({ handle: 'tenant_a_admin' }), base - 600_000)
     const insCov = db.prepare(
       `INSERT INTO coverage_entries (id, run_id, scope_revision, goal_revision, origin, category, status, summary, enforcing_control, proof_gap_reason, linked_finding_id, assignment_id, updated_at)
@@ -287,8 +288,10 @@ describe('UX-B run shell geometry + hydration (Playwright, America/Los_Angeles)'
     await waitHydrated(page).catch(() => undefined)
     await page.getByLabel('Project name').fill('UX-B mobile run QA')
     await page.getByLabel('Sites').fill(ORIGINS.join('\n'))
+    await chooseLocalLab(page)
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
     await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 * CI_MULT })
+    mountOpenProjectSource(kovo.dataDir, page)
     await page.getByRole('button', { name: 'New run', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.waitFor({ state: 'visible' })

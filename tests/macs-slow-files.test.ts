@@ -864,12 +864,12 @@ describe('a real gate that plans itself', { concurrency: 4 }, () => {
   })
 
   for (const [what, macs] of [
-    ['files', { die: true }],
-    ['END', {}],
+    ['files', { die: true, ownProcess: true }],
+    ['END', { ownProcess: true }],
   ] as const)
     test(`the pool shard waits and the delivery of ${what} fails: no verdict at once, and the next gate runs every file once`, async t => {
       const rig = rigOf(t, THREE)
-      const lose = { loseInbox: true }
+      const lose = { loseInbox: true, ownProcess: true } as const
       const script = {
         ...{ [PRIMARY]: lose, [LINUX]: lose },
         ...{ [MAC]: macs, 'rig-mac-2': macs, 'rig-mac-3': macs },
@@ -1020,14 +1020,14 @@ describe('no pool shard runs any more, and a machine still does', { concurrency:
   })
 
   test('it has just started a long batch: the files move to the pool', async t => {
-    const g = await run(t, { holdFor: 'nobody:gate' }, plan(60, 60))
+    const g = await run(t, { holdFor: 'nobody:gate', ownProcess: true }, plan(60, 60))
     assert.deepEqual(g.proven, [])
     assert.match(g.stderr, /TESTS_ONLY_STOPPED node=rig-mac /)
     assert.match(g.log, new RegExp(`SHARD_GATE_OPEN_FILES .* files=${REST.length}$`, 'm'))
   })
 
   test('it hangs in its last file: it is cancelled, and the pool runs its files', async t => {
-    const g = await run(t, { holdLastFor: ['nobody:gate'] }, plan(0.5, 0.5))
+    const g = await run(t, { holdLastFor: ['nobody:gate'], ownProcess: true }, plan(0.5, 0.5))
     assert.deepEqual(g.proven, [])
     assert.equal(g.stderr.match(/TESTS_ONLY_STOPPED/g)?.length, 1)
   })

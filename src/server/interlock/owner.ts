@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { err, ok, type Result } from '../core/fx/result.ts'
+import type { Result } from '../core/fx/result.ts'
 import {
   type Name,
   type Names,
@@ -7,7 +7,7 @@ import {
   type Row,
   type Value,
 } from '../storage/repos/owned-rows.ts'
-import { ignore, type Kind, type Machine, type Step } from './machine.ts'
+import { type Kind, type Machine, type Step, take } from './machine.ts'
 
 export interface Host<S extends Kind, T extends string, C extends readonly string[]> {
   /** The store's own transactions: a change can be part of a larger one. */
@@ -48,16 +48,13 @@ export function own<
   const change = (id: string, next: (now: S) => Step<S, No>): Result<S, No> =>
     store.transaction(
       () => {
-        const from = read(id),
-          step = next(from)
-        if (step === ignore) return ok(from)
-        if ('no' in step) return err(step.no)
-        const { to } = step
-        rows.write(id, save(to))
-        if (JSON.stringify(read(id)) !== JSON.stringify(to))
-          throw new Error(`${table}: ${to.kind} did not survive storing`)
-        together(id, from, to)
-        return ok(to)
+        const from = read(id)
+        return take(from, next(from), to => {
+          rows.write(id, save(to))
+          if (JSON.stringify(read(id)) !== JSON.stringify(to))
+            throw new Error(`${table}: ${to.kind} did not survive storing`)
+          together(id, from, to)
+        })
       },
       { behavior: 'immediate' },
     )
