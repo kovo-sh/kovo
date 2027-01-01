@@ -1,6 +1,6 @@
 /**
  * `scripts/static-invariants/caught-error-classes.mts`: which classes count as thrown in one file and recognised in
- * another, and what the rule says about a line of its list that no longer holds or was added.
+ * another, and what the rule says about a name that was added to its list.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -89,40 +89,21 @@ test('a helper used only where the class is thrown, and a class that is no error
   assert.deepEqual(found({ 'src/gone.ts': text, ...box }), [])
 })
 
-test('a stale line of the list is quoted with the reason it must go', () => {
-  // The first listed class, as the clean tree declares it.
-  const [, name, alias, from] = /import \{ (\w+) as (E0) \} from '\.\/(.+)'/.exec(
-    clean['src/handle.ts']!,
-  )!
-  const file = `src/${from}`
-  const declared = `export class ${name} extends Error {}\n`
-  const without = clean[file]!.replace(declared, '')
-  const line = `${SELF}: stale line '${name} ${file}': `
-
-  assert.deepEqual(found({ [file]: without }), [
-    `${line}the class is gone. Delete or correct that one line`,
-  ])
-  const unasked = clean['src/handle.ts']!.replace(`e instanceof ${alias}\n`, 'e === null\n')
-  assert.deepEqual(found({ 'src/handle.ts': unasked }), [
-    `${line}no other file recognises this class any more. Delete or correct that one line`,
-  ])
-  const moved = found({
-    [file]: without,
-    'src/moved.ts': declared,
-    'src/raise.ts': clean['src/raise.ts']!.replace(`'./${from}'`, "'./moved.ts'"),
-    'src/handle.ts': clean['src/handle.ts']!.replace(`'./${from}'`, "'./moved.ts'"),
-  })
-  assert.ok(
-    moved.includes(
-      `${line}the class moved: change the line to '${name} src/moved.ts'. Delete or correct that one line`,
-    ),
-    moved.join('\n'),
-  )
+test('a listed class may move to another file, and may go without an edit of the list', () => {
+  const moved = {
+    'src/moved.ts': 'export class BrokerDenied extends Error {}\n',
+    'src/load.ts':
+      "import { BrokerDenied } from './moved.ts'\nexport const load = () => { throw new BrokerDenied() }\n",
+    'src/page.ts':
+      "import { BrokerDenied } from './moved.ts'\nexport const page = (e: unknown) => e instanceof BrokerDenied\n",
+  }
+  assert.deepEqual(found(moved), [])
+  assert.deepEqual(found({}), [])
 })
 
 test('a name the list of the base does not hold may not be added', () => {
-  const grown = found({}, { [SELF]: "const LISTED = ['BrokerDenied src/old-place.ts']\n" })
+  const grown = found({}, { [SELF]: "const LISTED = ['BrokerDenied']\n" })
   assert.ok(grown.length > 0)
   assert.ok(grown.every(v => v.includes('was added to LISTED, which only shrinks')))
-  assert.ok(!grown.some(v => v.includes("'BrokerDenied ")), 'a moved class keeps its name')
+  assert.ok(!grown.some(v => v.includes("'BrokerDenied ")), 'a name that was there may stay')
 })
