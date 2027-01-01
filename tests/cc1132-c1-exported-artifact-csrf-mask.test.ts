@@ -1,8 +1,9 @@
 /**
  * CC1132-C1 (`exported_artifact_read` source invariance): an HTML owner page whose anti-forgery token rotates on every
- * render is still the same source record. Only a host-attested scrub digest that is the whole value of the same named
- * field at the same position may differ; any other byte difference is a mutated source. The kernel-direct pins live in
- * `tests/parity/corpus/r305-cc1132-c1-exported-artifact-csrf-mask-{fp,tp}.json`.
+ * render is still the same source record. Only a host-attested scrub digest that is the whole value of the same
+ * canonical anti-forgery field at the same position may differ; any other byte difference (a new share token included)
+ * is a mutated source. The kernel-direct pins live in
+ * `tests/parity/corpus/r305-cc1132-c1-exported-artifact-{csrf-mask-fp,csrf-mask-tp,share-token-rotation-fp}.json`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -26,18 +27,16 @@ interface Corpus {
   readonly expected: { readonly confirmed: boolean }
   readonly sourceInvariancePins: readonly Pin[]
 }
-const corpus = (side: 'fp' | 'tp'): Corpus =>
+const corpus = (id: string): Corpus =>
   JSON.parse(
     readFileSync(
-      new URL(
-        `./parity/corpus/r305-cc1132-c1-exported-artifact-csrf-mask-${side}.json`,
-        import.meta.url,
-      ),
+      new URL(`./parity/corpus/r305-cc1132-c1-exported-artifact-${id}.json`, import.meta.url),
       'utf8',
     ),
   ) as Corpus
-const TP = corpus('tp')
-const FP = corpus('fp')
+const TP = corpus('csrf-mask-tp')
+const FP = corpus('csrf-mask-fp')
+const SHARE_TOKEN_FP = corpus('share-token-rotation-fp')
 const MUTATED = 'source_record_mutated_by_export'
 const CANARY = '7d1f0c9a4b2e85f63a91c0d7e2b4f58a'
 
@@ -66,11 +65,12 @@ const field = (value: string, name = 'csrf_token'): string =>
   `<input type="hidden" name="${name}" value="${value}">`
 
 describe('CC1132-C1 corpus pins (@kernel)', () => {
-  for (const [side, c] of [
-    ['tp', TP],
-    ['fp', FP],
+  for (const [side, c, name] of [
+    ['tp', TP, 'rotated token'],
+    ['fp', FP, 'changed page'],
+    ['fp', SHARE_TOKEN_FP, 'rotated share token'],
   ] as const) {
-    it(`the ${side} corpus case pins its own side`, () => {
+    it(`the ${side} corpus case (${name}) pins its own side`, () => {
       assert.equal(c.side, side)
       assert.equal(c.expected.confirmed, side === 'tp')
       assert.ok(c.sourceInvariancePins.length > 0)
@@ -121,6 +121,16 @@ describe('CC1132-C1: every other difference is a mutated source', () => {
       field(scrub('token-2', 'xsrf_token')),
     ],
     ['a field appears', field(T1), field(T2) + field(T3, 'b')],
+    [
+      'a share token the host scrubbed by its generic name',
+      field(scrub('token-1', 'share_token'), 'share_token'),
+      field(scrub('token-2', 'share_token'), 'share_token'),
+    ],
+    [
+      'a share token in a meta tag',
+      `<meta name="share-token" content="${scrub('token-1', 'share-token')}">`,
+      `<meta name="share-token" content="${scrub('token-2', 'share-token')}">`,
+    ],
     ['the field has no name', `<input value="${T1}">`, `<input value="${T2}">`],
     ['the digest is page text', `<p>${T1}</p>`, `<p>${T2}</p>`],
     ['the digest is part of a value', field(`x${T1}`), field(`x${T2}`)],

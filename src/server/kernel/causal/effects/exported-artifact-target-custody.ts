@@ -5,6 +5,7 @@
  * invariance, the anti-capability-URL entropy law, the C1 grant window, and the capability-free request-plane law,
  * judged on the round's ONE sealed fact projection.
  */
+import { classifyAntiForgeryFormField } from '../../../core/http/credential-headers.ts'
 import { htmlDomTokens } from '../../../core/http/html-dom-codec.ts'
 import type { WireBindingHmac } from '../../../core/ports/kernel-host-ports.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
@@ -197,9 +198,10 @@ function isHtmlResponse(p: FactEvidenceProjection, arm: CustodyArm): boolean {
 }
 
 /**
- * Every scrub digest that is the WHOLE value of a live named HTML field (`<input name value>`, `<meta name content>`),
- * in document order. A placeholder anywhere else (text, script, comment, `<template>`, another attribute, part of a
- * value) is not listed, so its bytes are compared; `null`: the markup is cut inside a tag.
+ * Every scrub digest that is the WHOLE value of a live HTML anti-forgery field (`<input name value>`, `<meta name
+ * content>`), in document order. The host also scrubs a field only its `*token` name nominates, and a `share_token` is
+ * the record's own publish state: only a `canonical` name is listed. A placeholder anywhere else (text, script, comment,
+ * `<template>`, another attribute, part of a value) is not, so its bytes are compared; `null`: the markup is cut in a tag.
  */
 function fieldScrubDigests(html: string): readonly ScrubDigestSpan[] | null {
   const { tokens, truncated } = htmlDomTokens(html)
@@ -211,7 +213,8 @@ function fieldScrubDigests(html: string): readonly ScrubDigestSpan[] | null {
     const carrier = token.name === 'input' ? 'value' : 'content'
     const field = token.attributes.find(a => a.name === 'name')
     const held = token.attributes.find(a => a.name === carrier)
-    if (!field?.value || held === undefined || !isHostCsrfScrubDigest(held.value)) continue
+    if (field === undefined || held === undefined || !isHostCsrfScrubDigest(held.value)) continue
+    if (classifyAntiForgeryFormField(field.value, held.value) !== 'canonical') continue
     const start =
       held.at + held.value.lastIndexOf(HOST_CSRF_DIGEST_MARK) + HOST_CSRF_DIGEST_MARK.length
     const end = held.at + held.value.length - 1
