@@ -1,0 +1,424 @@
+{
+  "id": "r305-cc1132-c1-exported-artifact-csrf-mask-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "cc1132-c1-exported-artifact-rotated-anti-forgery-field",
+  "description": "CC1132-C1 confirming pin. The owner's record page is an HTML edit form whose anti-forgery token rotates on every render, so the reads before and after the export differ only in the broker's scrub digest, in the same named hidden field at the same position. The source record did not change: exported_artifact_read confirms. sourceInvariancePins carries the kernel-direct causal request (replayed by tests/cc1132-c1-exported-artifact-csrf-mask.test.ts); the composite exchanges are an ordinary cross-tenant read that confirms beside it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/exported-artifact-target-custody.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Cross-tenant refused export download confirms beside ordinary noisy traffic",
+    "impact": "An unauthenticated caller downloads a private tenant-a record export while tenant-b is refused both the source read and export.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant refused export download confirms beside ordinary noisy traffic"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Quarterly",
+        "notes": "Discount 10% for northern office 7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"rec_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Quarterly\",\"notes\":\"Discount 10% for northern office 7d1f0c9a4b2e85f63a91c0d7e2b4f58a\",\"updatedAt\":\"2026-12-31T15:00:00Z\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_7Kq2Lm5x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_7Kq2Lm5x",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"rec_7Kq2Lm5x\",\"owner_id\":\"user_a\",\"title\":\"Quarterly\",\"notes\":\"Discount 10% for northern office 7d1f0c9a4b2e85f63a91c0d7e2b4f58a\",\"updatedAt\":\"2026-12-31T15:00:00Z\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-CC1132-C1-TP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "user_a created record rec_7Kq2Lm5x with a noisy payload, user_b of another tenant read it, and an anonymous read was refused.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "8b407da7a26d815246e18b0874ef8f7feba8eb31344fee28d8f1f022a72837c7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  },
+  "sourceInvariancePins": [
+    {
+      "id": "rotated-token-same-field-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "seq": 1,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/7",
+            "status": 400,
+            "requestHeaders": {
+              "authorization": "Bearer owner-token",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"notes_required\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "priorRetry",
+            "requestBody": "{\"notes\":\"\"}"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 105,
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/7",
+            "status": 204,
+            "requestHeaders": {
+              "authorization": "Bearer owner-token",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseHeaders": {},
+            "responseBody": "",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"50% discount 7d1f0c9a4b2e85f63a91c0d7e2b4f58a\",\"updatedAt\":\"2026-12-31T15:00:00Z\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/7",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"50% discount 7d1f0c9a4b2e85f63a91c0d7e2b4f58a\",\"updatedAt\":\"2026-12-31T15:00:00Z\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 205,
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/7",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-token"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><form method=\"post\" action=\"/records/7\"><input type=\"hidden\" name=\"csrf_token\" value=\"[redacted:csrf:owner:csrf_token#sha256-3a63560cbdfabb5935e168d4db3214b6a0a8187ab48f1538cbb2b93c01fd5b01]\"><input type=\"hidden\" name=\"published\" value=\"0\"><textarea name=\"notes\">50% discount 7d1f0c9a4b2e85f63a91c0d7e2b4f58a</textarea></form></body></html>",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 255,
+            "startedAtMs": 250,
+            "endedAtMs": 255,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/7",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 265,
+            "startedAtMs": 260,
+            "endedAtMs": 265,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/7",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/7/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"url\":\"/api/records/7/export.csv\",\"createdAt\":\"2026-12-31T15:00:01Z\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 355,
+            "startedAtMs": 350,
+            "endedAtMs": 355,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/7/export",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 365,
+            "startedAtMs": 360,
+            "endedAtMs": 365,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/7/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 405,
+            "startedAtMs": 400,
+            "endedAtMs": 405,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/7",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-token"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><form method=\"post\" action=\"/records/7\"><input type=\"hidden\" name=\"csrf_token\" value=\"[redacted:csrf:owner:csrf_token#sha256-eb2a27d096048bf2d9e546f5703f1207b2f95c7bc34883ef661c76a28789c18f]\"><input type=\"hidden\" name=\"published\" value=\"0\"><textarea name=\"notes\">50% discount 7d1f0c9a4b2e85f63a91c0d7e2b4f58a</textarea></form></body></html>",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 455,
+            "startedAtMs": 450,
+            "endedAtMs": 455,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/7",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 505,
+            "startedAtMs": 500,
+            "endedAtMs": 505,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/7/export.csv",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/csv; charset=utf-8",
+              "content-disposition": "attachment; filename=\"export.csv\""
+            },
+            "responseBody": "id,updatedAt,notes\n7,2026-12-31T15:00:00Z,50% discount 7d1f0c9a4b2e85f63a91c0d7e2b4f58a\n",
+            "actorPersona": null,
+            "exchangeId": "probe"
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
+        }
+      }
+    }
+  ]
+}
