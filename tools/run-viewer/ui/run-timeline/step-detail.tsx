@@ -107,6 +107,7 @@ const CUT_OFF: Record<Extract<LoopState, { kind: 'stopped' }>['reason'], string>
   budget_spent: 'This was cut off because the run’s budget was spent.',
   deadline_passed: 'This was cut off when the run’s deadline passed.',
   stopped_by_root: 'This was cut off because the Root stopped the agent.',
+  sibling_confirmed: 'This was cut off because another attempt of its group proved the agent’s lead.',
   empty_replies: 'The agent was stopped because the model kept replying with nothing.',
 }
 
