@@ -32,6 +32,7 @@ import { autoFeedProofGt } from './lib/coord-backlog-drainer-autofeed.mts'
 import { clusterHeadroomRatio, spareCapacityGate } from './lib/coord-backlog-drainer-backfill.mts'
 import { startDispatch } from './lib/coord-backlog-drainer-launch.mts'
 import { finishedStreams } from './lib/coord-backlog-drainer-live-dag.mts'
+import { progressRecorder } from './lib/coord-backlog-drainer-progress.mts'
 import { quietDrops } from './lib/coord-backlog-drainer-timer.mts'
 import {
   backedOffIds,
@@ -281,9 +282,12 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
   const maxWip = opts.maxWip ?? targets.maxWip
   const { stateDir, backlog, dagRuns, redLock, queue: trainQueue } = resolveFleetPaths({ env })
   const log = (line: string) => io.stderr.write(`[coord-backlog-drainer] ${line}\n`)
-  const emit = (event: object, line: string) =>
-    (opts.quiet && quietDrops(event)) ||
-    io.stdout.write(opts.json ? `${JSON.stringify(event)}\n` : `${line}\n`)
+  const record = progressRecorder(stateDir, () => lock !== null, log)
+  const emit = (event: object, line: string) => {
+    record(event)
+    if (!(opts.quiet && quietDrops(event)))
+      io.stdout.write(opts.json ? `${JSON.stringify(event)}\n` : `${line}\n`)
+  }
   const blocked = (reason: string, detail: object = {}) =>
     emit(
       { status: 'blocked', reason, ...detail },
@@ -745,7 +749,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         const message = err instanceof Error ? err.message : String(err)
         exitCode = 1
         io.stderr.write(`coord-backlog-drainer: ${message}\n`)
-        if (opts.json) emit({ status: 'error', message }, message)
+        ;(opts.json ? emit : record)({ status: 'error', message }, message)
       }
       if (!opts.daemon || stopping.signal.aborted) break
       sweep?.maybeSweep()

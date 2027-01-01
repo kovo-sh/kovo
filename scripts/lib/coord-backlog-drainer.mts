@@ -45,7 +45,13 @@ import {
 import { briefItem, briefLintSkip, type BriefLintSkip } from './coord-backlog-drainer-brief.mts'
 import { repeatPatchSkipOf, summarizeRepeatPatchSkips } from './coord-backlog-drainer-brief.mts'
 import type { RepeatPatchSkipped } from './coord-backlog-drainer-brief.mts'
-import { backlogLane, FEED_LANES, route, type FeedLane } from './coord-backlog-drainer-route.mts'
+import {
+  APPROVED_TRACKS,
+  backlogLane,
+  FEED_LANES,
+  route,
+  type FeedLane,
+} from './coord-backlog-drainer-route.mts'
 import { missing, pathPresent, readLiveDag } from './coord-backlog-drainer-live-dag.mts'
 import type { BusyJob, Reservation, StartingWave } from './coord-backlog-drainer-live-dag.mts'
 import {
@@ -83,24 +89,6 @@ const { createMemoryLeaseStore, readLeaseSnapshot } = (await import(
   readLeaseSnapshot(opts: { store: SnapshotStore }): LeaseSnapshot
 }
 
-const APPROVED_TRACKS = new Set([
-  'c60',
-  'c61',
-  'c63',
-  'c64',
-  'c65',
-  'c66',
-  'c67',
-  'qa',
-  'infra',
-  'gate-speed',
-  'recall',
-  'proof-gt',
-  'kernel-refactor',
-  'slow-test',
-  'adt-debt',
-  'port-optionality',
-])
 const TRAIN_STATES = new Set(['queued', 'in_flight', 'landed', 'failed', 'superseded'])
 const CLAIMED_BY = 'coord-backlog-drainer'
 const CODING_JOB_KINDS = new Set([REMOTE_DEMAND.jobKind, LOCAL_DEMAND.jobKind])

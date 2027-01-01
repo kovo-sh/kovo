@@ -12,6 +12,25 @@ import type { CapacityDemand } from './coord-backlog-drainer-capacity.mts'
 import type { WaveReadyJob } from '../wave-ledger.mts'
 import { isLocalCliModel } from './dispatch-agy.mts'
 
+/** The tracks the drainer may pull from the backlog. */
+export const APPROVED_TRACKS: ReadonlySet<string> = new Set([
+  'c60',
+  'c61',
+  'c63',
+  'c64',
+  'c65',
+  'c66',
+  'c67',
+  'qa',
+  'infra',
+  'gate-speed',
+  'recall',
+  'proof-gt',
+  'kernel-refactor',
+  'slow-test',
+  'adt-debt',
+  'port-optionality',
+])
 /** Tracks whose non-kernel work is mechanical (Codex `sol-fast` when `local` is online). */
 const MECHANICAL_TRACKS = new Set(['c61', 'infra', 'gate-speed'])
 /** Lane 3: mechanical non-security debt that offloads to idle `local` (`sol-fast`) unless kernel-leased. */
