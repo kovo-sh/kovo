@@ -487,7 +487,7 @@ export interface DbSession {
     sessionIds: readonly string[],
     flatArtifactIds: readonly string[],
     tenantBlobFiles?: readonly string[],
-  ): void
+  ): string[]
 }
 
 export interface StoreSessionConfig {

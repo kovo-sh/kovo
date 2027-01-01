@@ -114,9 +114,9 @@ describe('moved primitives keep their behavior', () => {
     for (const name of ['persona-a', 'persona-a.session', 'persona-a.headers', 'keep']) {
       writeFileSync(join(credDir, name), 'x', { mode: 0o600 })
     }
-    assert.equal(
+    assert.deepEqual(
       port.deletePersonaCredentialFiles(dir, ['persona-a', '', '../keep', 'a/b', 'missing']),
-      3,
+      [],
     )
     assert.deepEqual(readdirSync(credDir), ['keep'])
   })

@@ -117,6 +117,21 @@ export class RepoWorkspaceBusyError extends Error {
   }
 }
 
+/** A sync could neither put the new checkout in place nor the old one back: `backupDir` holds the last copy of the repo. */
+export class RepoRestoreFailedError extends Error {
+  readonly code = 'REPO_RESTORE_FAILED'
+  readonly backupDir: string
+
+  constructor(repoFullName: string, backupDir: string, cause: Error) {
+    super(
+      `The old checkout of "${repoFullName}" could not be put back. It is kept in "${backupDir}". ${cause.message}`,
+      { cause },
+    )
+    this.name = 'RepoRestoreFailedError'
+    this.backupDir = backupDir
+  }
+}
+
 export class RepoDiskQuotaExceededError extends Error {
   readonly code = 'REPO_DISK_QUOTA_EXCEEDED'
   readonly status = 413

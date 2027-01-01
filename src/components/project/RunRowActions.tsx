@@ -5,6 +5,7 @@ import { createRun, removeRun } from '../../actions.ts'
 import { getRunRerunPresetAction, listProjectRunLabelsAction } from '../../actions-run-controls.ts'
 import { confirmedLeadsLabel, runLeadsCount } from '../../report-summary.ts'
 import { isRunDeleteBlocked } from '../../shared/run-status.ts'
+import { leftOnDiskMessage } from '../left-on-disk.ts'
 import { runLabel } from '../run/format.ts'
 import { Icon } from '../run/icons.tsx'
 import { cn } from '../../lib/cn.ts'
@@ -158,12 +159,14 @@ function DeleteRunDialog({
 }) {
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState('')
+  const [leftOnDisk, setLeftOnDisk] = useState<readonly string[]>([])
   const needsStop = run !== null && isRunDeleteBlocked(run.activity)
   const parkedOnly = run !== null && !run.activity.hasLiveWork && run.activity.hasParkedApprovals
 
   function close() {
     if (deleting) return
     setError('')
+    setLeftOnDisk([])
     onClose()
   }
 
@@ -172,8 +175,9 @@ function DeleteRunDialog({
     setDeleting(true)
     setError('')
     try {
-      await removeRun({ data: { runId: run.id, stopActive: needsStop } })
-      onClose()
+      const result = await removeRun({ data: { runId: run.id, stopActive: needsStop } })
+      setLeftOnDisk(result.leftOnDisk)
+      if (result.leftOnDisk.length === 0) onClose()
       await onDeleted()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete the run.')
@@ -251,15 +255,15 @@ function DeleteRunDialog({
                   </span>
                 </div>
               )}
-              {error && (
-                <p className="m-0 text-[12px] text-danger" role="alert">
-                  {error}
+              {(error || leftOnDisk.length > 0) && (
+                <p className="m-0 text-[12px] text-danger [overflow-wrap:anywhere]" role="alert">
+                  {error || leftOnDiskMessage('run', leftOnDisk)}
                 </p>
               )}
             </DialogBody>
             <DialogFooter>
               <Button type="button" variant="ghost" disabled={deleting} onClick={close}>
-                Cancel
+                {leftOnDisk.length > 0 ? 'Close' : 'Cancel'}
               </Button>
               <Button
                 type="button"
@@ -268,7 +272,7 @@ function DeleteRunDialog({
                   'data-[slot=button]:bg-danger data-[slot=button]:text-white',
                   'data-[slot=button]:hover:bg-danger hover:brightness-[1.08]',
                 )}
-                disabled={deleting}
+                disabled={deleting || leftOnDisk.length > 0}
                 onClick={() => void confirmDelete()}
               >
                 <Icon name="trash" size={13} />

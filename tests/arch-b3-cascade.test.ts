@@ -902,7 +902,7 @@ test('Store.deleteRun and Store.deleteProject work cleanly on fresh cascaded DBs
   writeFileSync(join(repoDirA, 'index.ts'), 'export {}\n')
 
   // 1. Delete single runA1 via Store.deleteRun: shared flat blob referenced by runB1 must remain on disk
-  assert.deepEqual(store.deleteRun(runA1.runId), { deleted: true, projectId: projectA.id, runId: runA1.runId })
+  assert.deepEqual(store.deleteRun(runA1.runId), { deleted: true, projectId: projectA.id, runId: runA1.runId, leftOnDisk: [] })
   assert.equal(existsSync(join(dir, 'artifacts', runA1.runId)), false)
   assert.equal(existsSync(join(dir, 'agent-sessions', `${runA1.sessionId}.sqlite`)), false)
   assert.equal(existsSync(join(dir, 'runs', runA1.runId)), false)
@@ -913,7 +913,7 @@ test('Store.deleteRun and Store.deleteProject work cleanly on fresh cascaded DBs
   )
 
   // 2. Delete projectA via Store.deleteProject: cleans runA2, credentials, repo cache, preserves projectB & audit log
-  assert.deepEqual(store.deleteProject(projectA.id), { deleted: true, projectId: projectA.id, deletedRuns: 1 })
+  assert.deepEqual(store.deleteProject(projectA.id), { deleted: true, projectId: projectA.id, deletedRuns: 1, leftOnDisk: [] })
   assert.equal(existsSync(join(dir, 'artifacts', runA2.runId)), false)
   assert.equal(existsSync(join(dir, 'artifacts', `${runA2.bodyArtifactId}.txt`)), false)
   assert.equal(existsSync(join(dir, 'credentials', credA)), false)
@@ -1005,7 +1005,7 @@ test('Store.deleteRun and Store.deleteProject stay 100% backward-compatible on l
       )
 
       // 1. Store.deleteRun succeeds cleanly via legacy topological fallback
-      assert.deepEqual(store.deleteRun(runA1.runId), { deleted: true, projectId: projectA.id, runId: runA1.runId })
+      assert.deepEqual(store.deleteRun(runA1.runId), { deleted: true, projectId: projectA.id, runId: runA1.runId, leftOnDisk: [] })
       for (const table of RUN_SCOPED_TABLES) {
         const col = table === 'runs' ? 'id' : 'run_id'
         const count = Number((store.client.prepare(`SELECT count(*) AS c FROM ${table} WHERE ${col} = ?`).get(runA1.runId) as { c: number }).c)
@@ -1020,7 +1020,7 @@ test('Store.deleteRun and Store.deleteProject stay 100% backward-compatible on l
       )
 
       // 2. Store.deleteProject succeeds cleanly via legacy topological fallback
-      assert.deepEqual(store.deleteProject(projectA.id), { deleted: true, projectId: projectA.id, deletedRuns: 1 })
+      assert.deepEqual(store.deleteProject(projectA.id), { deleted: true, projectId: projectA.id, deletedRuns: 1, leftOnDisk: [] })
       for (const [table, col] of [
         ['projects', 'id'],
         ['project_assets', 'project_id'],
@@ -1090,7 +1090,7 @@ test('legacy Store.deleteRun and Store.deleteProject tolerate absent child table
         () => store.client.prepare('DELETE FROM run_persona_keyring WHERE run_id = ?').run(runA.runId),
         /RUN_PERSONA_KEYRING_APPEND_ONLY/,
       )
-      assert.deepEqual(store.deleteRun(runA.runId), { deleted: true, projectId: project.id, runId: runA.runId })
+      assert.deepEqual(store.deleteRun(runA.runId), { deleted: true, projectId: project.id, runId: runA.runId, leftOnDisk: [] })
       for (const table of RUN_SCOPED_TABLES) {
         if (table === 'runs' || absent.has(table)) continue
         assert.equal(count(table, runA.runId), 0, `Partial-schema deleteRun must clear ${table}`)
@@ -1099,7 +1099,7 @@ test('legacy Store.deleteRun and Store.deleteProject tolerate absent child table
       assert.equal(count('run_persona_keyring', runB.runId), 1, 'a sibling run keeps its keyring')
       assert.ok(count('broker_exchanges', runB.runId) > 0, 'a sibling run keeps its rows')
 
-      assert.deepEqual(store.deleteProject(project.id), { deleted: true, projectId: project.id, deletedRuns: 1 })
+      assert.deepEqual(store.deleteProject(project.id), { deleted: true, projectId: project.id, deletedRuns: 1, leftOnDisk: [] })
       assert.equal(count('run_persona_keyring', runB.runId), 0)
       assert.equal(count('broker_exchanges', runB.runId), 0)
     } finally {
