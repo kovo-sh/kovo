@@ -356,16 +356,21 @@ test('booted SQLite: a caller abort leaves its boot in the stock; the first boot
   const caller = new AbortController()
   const claimed = h.port.fork(caller.signal, FRESH_STATE)
   const cold = h.port.fork(SIGNAL(), FRESH_STATE)
-  await until(() => h.gate.parked === 2, 'a second boot for the second caller')
+  await until(() => h.gate.parked === 3, 'a boot for each caller beside the spare')
+  const parked = h.launched()
   caller.abort(new Error('caller gave up'))
   await assert.rejects(claimed, /caller gave up/)
   h.gate.release.resolve()
   const coldFork = forkedOf(await cold)
-  // The other boot became the ready standby: the next fork takes it without a launch of its own.
+  // The other boots became ready standbys: the next fork takes one without a launch of its own.
   await new Promise(resolve => setTimeout(resolve, 50))
   const next = forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
-  const booted = h.launched().slice(0, 2)
-  assert.deepEqual([coldFork.containerName, next.containerName].sort(), booted.sort())
+  const served = new Set([coldFork.containerName, next.containerName])
+  assert.deepEqual([parked.length, served.size], [3, 2])
+  assert.ok(
+    [...served].every(name => parked.includes(name)),
+    'both callers got a boot parked before the abort',
+  )
   await h.router.disposeRun(RUN)
   assert.deepEqual([leftovers(h.dataDir), h.volumesLeft()], [[], []])
 })
