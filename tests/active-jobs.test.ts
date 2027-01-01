@@ -10,6 +10,7 @@ import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const ORIGIN = 'https://app.active-jobs.example'
 const assignment = (id: string, runId = 'run-1') => ({ id, runId }) as Assignment
@@ -98,7 +99,7 @@ test('a job is off the list while a person decides, and the same job is back aft
   const row = store.makeWorker(run, 'investigation', run.candidates[0], 'Worker', 'Ask once', {
     sourceOrigins: [ORIGIN],
   })
-  const claimed = store.updateWorker(row.id, { status: 'running', lease: randomUUID() })!
+  const claimed = placeWorker(store, row.id, { status: 'running', lease: randomUUID() })!
   const scope = new DisposableStack()
   const job = admit(execution.active, scope, claimed)
   const waiting = execution.tier3Approvals.waitForTier3Approval(

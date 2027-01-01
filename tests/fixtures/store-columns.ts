@@ -7,7 +7,7 @@ export const STORE_COLUMNS: {
   readonly form: number
   readonly tables: Readonly<Record<string, string>>
 } = {
-  form: 18,
+  form: 19,
   tables: {
     api_dependencies:
       'consumer_endpoint_id created_at id observed_transitions persona_handle producer_endpoint_id resource_key ' +

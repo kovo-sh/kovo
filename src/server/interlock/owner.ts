@@ -20,8 +20,8 @@ export interface Host<S extends Kind, T extends string, C extends readonly strin
   readonly columns: Names<C>
   readonly save: (state: S) => { readonly [K in keyof C]: Value }
   readonly load: (row: Row) => unknown
-  /** The state of a new row, and of an id without a row. */
-  readonly born: S
+  /** The states a new row can have. The first one is also the state of an id without a row. */
+  readonly born: readonly [S, ...S[]]
   readonly deletable: readonly S['kind'][]
   /** The rows of other tables that must change with the state. In the same transaction, so both happen or neither does. */
   readonly together: (id: string, from: S, to: S) => void
@@ -41,7 +41,7 @@ export function own<
   const load = (row: Row): S => m.read(host.load(row))
   const read = (id: string): S => {
     const row = rows.read(id)
-    return row === undefined ? born : load(row)
+    return row === undefined ? born[0] : load(row)
   }
 
   /** Read, decide, store, check what was stored, change the rows that go with it: all or nothing. */
@@ -66,7 +66,7 @@ export function own<
   if (store.client.isTransaction) throw new Error(`${table}: take ownership outside a transaction`)
   store.transaction(
     () => {
-      rows.guard(save(born), row => deletable.includes(load(row).kind))
+      rows.guard(born.map(save), row => deletable.includes(load(row).kind))
       for (const id of rows.ids()) change(id, m.restarted)
     },
     { behavior: 'immediate' },

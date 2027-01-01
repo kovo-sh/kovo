@@ -166,7 +166,7 @@ export type RunPhaseKey = typeof RUN_PHASES[number]['key']
 
 const PHASE_STEP: Record<string, RunPhaseKey> = {
   consent: 'scope', discovery: 'scope', review: 'scope', threat_model: 'threat_model',
-  investigation: 'investigation', verification: 'verification', retest: 'verification', complete: 'report', report: 'report',
+  investigation: 'investigation', verification: 'verification', retest: 'verification', patch_trial: 'verification', complete: 'report', report: 'report',
 }
 
 export interface RunPhaseInfo {

@@ -17,6 +17,7 @@ import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import type { StateChangeDecision } from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const LAB_ORIGIN = requireCanonicalOrigin('http://127.0.0.1:43117')
@@ -67,7 +68,7 @@ function labGrant(t: { after(fn: () => void): void }, origin = LAB_ORIGIN) {
       sourceOrigins: [origin],
     },
   )
-  const worker = storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  const worker = placeWorker(storage, created.id, { status: 'running', lease: randomUUID() })!
   const host = {
     storage,
     canaryBroker: {},

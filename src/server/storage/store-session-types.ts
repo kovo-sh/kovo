@@ -314,6 +314,7 @@ export interface RunDetailOptions extends PaginationOptions {
 export interface RecoveryReport {
   pausedRuns: number
   requeuedAssignments: number
+  canceledAssignments: number
   resetBoardMembers: number
   expiredApprovals: number
   reclaimedContainers: Array<{ runId: string; containerName: string }>

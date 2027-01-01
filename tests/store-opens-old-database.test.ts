@@ -23,6 +23,7 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const ORIGIN = 'https://app.old-store.example'
 const NOW = 1_700_000_000_000
@@ -383,7 +384,7 @@ function approvedRun(t: TestContext) {
   })
   const run = storage.run(runId)
   const worker = storage.makeWorker(run, 'investigation', asset, 'Old work', 'Old work')
-  storage.updateWorker(worker.id, { status: 'complete' })
+  placeWorker(storage, worker.id, { status: 'complete' })
   return { storage, run, asset, worker }
 }
 

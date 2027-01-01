@@ -33,6 +33,8 @@ import {
 import { inspectApprovalPathGlobs } from '../../approval-pattern.ts'
 import type { ApprovalDecisionKind, ApprovalFailSafeReason, ApprovalRiskLevel } from '../../core/ports/storage-upward.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { OnWorker } from '../assignment-machine.ts'
 import * as tables from '../schema.ts'
 import { claimAssignment as claimAssignmentHandle, type ClaimAssignmentInput, type ClaimHandle } from './runs-claim.ts'
 import { normalizeScopeOrigin, provenanceOriginsFor } from '../../core/scope/policy.ts'
@@ -44,7 +46,7 @@ import {
   type SerializableReplaySpecRow,
 } from '../store-session.ts'
 import { decodeRows, sqlNumber, sqlText, type RowCodec } from './decode-row.ts'
-import { NON_TERMINAL_ASSIGNMENT_STATUSES, terminalAssignmentOutcome, deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
+import { deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 import { RunsScopeRepository } from './runs-scope.ts'
 import {
   commitStaleApprovalCancelOnThrow, decideApprovalRequest, recordAutoApprovalAudit, type AutoApprovalDecisionInput,
@@ -115,7 +117,7 @@ export class RunsRepository extends RunsScopeRepository {
       run: (...a) => this.run(...a), updateRun: (...a) => this.updateRun(...a), setStatus: (...a) => this.setStatus(...a),
       budgetStillExceeded: (...a) => this.budgetStillExceeded(...a),
       scopePolicy: (...a) => this.scopePolicy(...a), approvedOriginsFor: (...a) => this.approvedOriginsFor(...a),
-      workerList: (...a) => this.workerList(...a), updateWorker: (...a) => this.updateWorker(...a),
+      workerList: (...a) => this.workerList(...a), sendWorker: (...a) => this.sendWorker(...a),
       makeWorker: (...a) => this.makeWorker(...a), recordInventory: (...a) => this.recordInventory(...a),
       addChainStep: (...a) => this.addChainStep(...a), updateChainStep: (...a) => this.updateChainStep(...a),
       boardMember: (...a) => this.boardMember(...a), boardHandleAllowList: (...a) => this.boardHandleAllowList(...a),
@@ -270,21 +272,7 @@ export class RunsRepository extends RunsScopeRepository {
       .where(and(eq(tables.facts.runId, runId), eq(tables.facts.tainted, true))).all().map(f => f.id)
 
     const graphEdges = this.findings.listGraphEdges(runId)
-    const runTerminal = isTerminalRunStatus(run.status) || run.phase === 'complete'
-    const rawAssignments = this.workerList(runId)
-    const assignments = runTerminal
-      ? rawAssignments.map(a => (
-          a.phase !== 'retest' && (NON_TERMINAL_ASSIGNMENT_STATUSES as readonly string[]).includes(a.status)
-            ? {
-                ...a,
-                status: 'canceled' as const,
-                lease: null,
-                leaseExpiresAt: null,
-                outcome: a.outcome || terminalAssignmentOutcome(run.status),
-              }
-            : a
-        ))
-      : rawAssignments
+    const assignments = this.workerList(runId)
     const approvals = this.listApprovalRequests(runId)
 
     const exchangeColumns = runDetailExchangeColumns()
@@ -443,7 +431,7 @@ export class RunsRepository extends RunsScopeRepository {
         hostFloor: input.hostFloor ?? null,
         failSafeReason: input.failSafeReason ?? null,
       })
-      this.updateWorker(assignment.id, { status: 'waiting_approval' })
+      unwrapOrThrow(this.sendWorker(assignment.id, OnWorker.AskApproval()), no => new Error(no))
       this.session.event(currentRun.id, 'approval.requested', `Tier 3 approval requested for ${row.method} ${row.origin}${row.pathAndQuery.slice(0, 80)}.`, {
         approvalId: row.id, assignmentId: assignment.id, origin: row.origin, method: row.method,
         riskLevel: row.riskLevel, policyNote: row.policyNote,
@@ -559,7 +547,7 @@ export class RunsRepository extends RunsScopeRepository {
 
   claimAssignment(input: ClaimAssignmentInput): ClaimHandle | null {
     return claimAssignmentHandle({
-      worker: id => this.worker(id), workerList: r => this.workerList(r), updateWorker: (id, s) => this.updateWorker(id, s),
+      worker: id => this.worker(id), workerList: r => this.workerList(r), sendWorker: (id, e, n) => this.sendWorker(id, e, n),
       event: (r, k, m, d) => this.session.event(r, k, m, d), transaction: (fn, o) => this.session.transaction(fn, o), run: id => this.run(id),
       listChainSteps: (r, g) => this.listChainSteps(r, g), updateChainStep: (id, s) => this.updateChainStep(id, s),
       refreshReadyChainSteps: (r, g) => this.refreshReadyChainSteps(r, g),

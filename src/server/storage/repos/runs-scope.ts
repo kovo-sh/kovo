@@ -3,6 +3,8 @@
  * scope revisions with transitive revocation of derived artifacts (workers, digests, approvals, board
  * messages), and goal revisions.
  */
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { OnWorker } from '../assignment-machine.ts'
 import { On } from '../run-machine.ts'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import {
@@ -16,13 +18,10 @@ import { availableReviewChecks } from '../../review-plan.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { inventoryTitle, type Run } from '../store-session.ts'
-import { NON_TERMINAL_ASSIGNMENT_STATUSES, deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
+import { deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 import { RunsArtifactsRepository } from './runs-artifacts.ts'
 
 /** Only live assignments are canceled; `failed` / `complete` / `canceled` rows keep their terminal outcome. */
-const activeAssignment = (status: string): boolean =>
-  (NON_TERMINAL_ASSIGNMENT_STATUSES as readonly string[]).includes(status)
-
 export abstract class RunsScopeRepository extends RunsArtifactsRepository {
   protected discover(run: Run) {
     if (run.phase !== 'consent' || run.status !== 'waiting')
@@ -51,10 +50,12 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       'Review supplied project records and attribute the candidate origins.',
     )
     const initial = this.recordInventory(run, worker, inventoryTitle, inventory)
-    this.updateWorker(worker.id, {
-      status: 'complete',
-      outcome: 'Reviewed supplied project records.',
-    })
+    unwrapOrThrow(
+      this.sendWorker(worker.id, OnWorker.Finish(), {
+        outcome: 'Reviewed supplied project records.',
+      }),
+      no => new Error(no),
+    )
     this.session.message(
       run.id,
       worker.id,
@@ -225,18 +226,10 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         .run()
     }
 
-    if (canceledAssignmentIds.length) {
-      for (const worker of allAssignments) {
-        if (canceledAssignmentIds.includes(worker.id) && activeAssignment(worker.status)) {
-          this.updateWorker(worker.id, {
-            status: 'canceled',
-            outcome: 'Scope revoked.',
-            lease: null,
-            leaseExpiresAt: null,
-          })
-        }
-      }
-    }
+    // Work that had already ended keeps its end.
+    for (const { id } of allAssignments)
+      if (canceledAssignmentIds.includes(id))
+        this.sendWorker(id, OnWorker.Cancel(), { outcome: 'Scope revoked.' })
 
     // Cancel pending approvals referencing unapproved origins or canceled assignments
     const pendingApprovals = this.listApprovalRequests(run.id, 'pending')
@@ -484,14 +477,11 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     for (const assignment of this.workerList(run.id)) {
       if (
         assignment.goalRevision === run.goalRevision &&
-        assignment.phase !== 'discovery' &&
-        activeAssignment(assignment.status)
+        assignment.phase !== 'discovery'
       ) {
-        this.updateWorker(assignment.id, {
-          status: 'canceled',
+        // Work that had already ended keeps its end.
+        this.sendWorker(assignment.id, OnWorker.Cancel(), {
           outcome: 'Superseded by a goal revision.',
-          lease: null,
-          leaseExpiresAt: null,
         })
       }
     }

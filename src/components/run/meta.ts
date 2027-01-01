@@ -94,10 +94,10 @@ export const RISKL: Record<RiskTier, string> = { critical: 'Critical surface', h
 /** Display names for run and worker phases. */
 export const PHASE_LABEL: Record<string, string> = {
   consent: 'Consent', review: 'Scope review', discovery: 'Discovery', threat_model: 'Mapping',
-  investigation: 'Testing', verification: 'Review', retest: 'Fix verification', complete: 'Complete', report: 'Report',
+  investigation: 'Testing', verification: 'Review', retest: 'Fix verification', patch_trial: 'Patch trial', complete: 'Complete', report: 'Report',
 }
 /** Worker phase order (columns in the workflow graph). */
-export const PHASE_ORDER: Record<string, number> = { discovery: 0, threat_model: 1, investigation: 2, verification: 3, retest: 4 }
+export const PHASE_ORDER: Record<string, number> = { discovery: 0, threat_model: 1, investigation: 2, verification: 3, retest: 4, patch_trial: 5 }
 
 /** Response headers each baseline check inspects (for highlighting in exchange headers); exhaustive over check ids. */
 export const CHECK_HEADERS: Readonly<Record<string, readonly string[]>> = {
