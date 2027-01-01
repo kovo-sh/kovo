@@ -13,7 +13,10 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { NON_AUTHZ_PIVOT } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
+import {
+  missingOwnerCanaryDiagnostic,
+  unanchoredSeedHintOf,
+} from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 
 /** The guidance both unplanted-seed codes append after their code (and steps). */
@@ -226,12 +229,15 @@ describe('b) no victimCanary is the reason code plus the read-only pivot', () =>
       for (const exchanges of [[ex({ usedHandles: ['h1'] })], getSetup]) {
         const { reasonCode, hint } = missingOwnerCanaryDiagnostic(mints, exchanges)
         const unsent = mints.length === 2 && exchanges === getSetup
+        // The app accepted the seed: it is planted, so the hint names its step instead of the read-only pivot.
+        const isAccepted = mints.length === 2 && exchanges !== getSetup
+        const advice = isAccepted ? unanchoredSeedHintOf(exchanges, exchanges) : READ_ONLY_PIVOT
         const code = unsent ? 'victim_canary_handle_not_transmitted' : 'missing_host_victim_canary'
         assert.deepEqual(
           { reasonCode, hint },
           {
             reasonCode: code,
-            hint: `${code}: ${READ_ONLY_PIVOT}${unsent ? '' : `\n${NON_AUTHZ_PIVOT}`}`,
+            hint: `${code}: ${advice}${unsent ? '' : `\n${NON_AUTHZ_PIVOT}`}`,
           },
         )
       }
