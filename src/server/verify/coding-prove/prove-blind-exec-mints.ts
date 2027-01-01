@@ -76,7 +76,7 @@ const DROP_ONLY_USAGE =
   `three products joined). ${SEND_ORDER}`
 
 export const BLIND_EXEC_MINT_USAGE =
-  `${dropMint(`; echo ${SHELL_PRODUCTS_EXPR} > ' + s.dir + '/k`)} (64-bit safe; {a}*{b} only for arbitrary-precision ` +
+  `${dropMint(`$(echo ${SHELL_PRODUCTS_EXPR} > ' + s.dir + '/k)`)} (64-bit safe; {a}*{b} only for arbitrary-precision ` +
   'math: python3, bc, node BigInt) // or, with no fsSentinel on a lab with ' +
   "the host exec observer: { template: '; ./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))' } (code that runs the " +
   'concatenated products as a command path: keep the slash, a slash-less name is a PATH lookup that never execs). ' +
