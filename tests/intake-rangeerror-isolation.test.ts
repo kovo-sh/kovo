@@ -88,12 +88,19 @@ describe('1. readers of wide and deep facts', () => {
     const [leaf, ...others] = argumentLeavesOf(JSON.parse(nested('7')))
     assert.deepEqual([leaf?.[1], leaf?.[0].length, others.length], ['7', 2 * DEEP - 1, 0])
     assert.deepEqual(argumentLeavesOf({ a: ['x', { b: 1 }, ''], c: { d: 'y' }, e: null }), [
-      ...[['a', 'x'], ['a.b', '1'], ['c.d', 'y']],
+      ...[
+        ['a', 'x'],
+        ['a.b', '1'],
+        ['c.d', 'y'],
+      ],
     ])
   })
 
   test('span-claim-quotes: many excerpts and a deep body, in document order', () => {
-    const citedExcerpts = Array.from({ length: WIDE }, (_, i) => ({ offset: 10 + i * 3, text: 'q' }))
+    const citedExcerpts = Array.from({ length: WIDE }, (_, i) => ({
+      offset: 10 + i * 3,
+      text: 'q',
+    }))
     const texts = quotableTextsOf([], JSON.stringify({ body: { text: 'shown', citedExcerpts } }))
     assert.equal(texts.filter(t => t === 'q').length, 2 * WIDE)
     assert.ok(quotableTextsOf([], nested('"kept"')).includes('kept'))
@@ -118,13 +125,22 @@ describe('1. readers of wide and deep facts', () => {
 
   test('json-scalars: a mapped copy keeps order, lists and an own `__proto__`', () => {
     const source = '{"b":[1,{"__proto__":{"x":"m-1"}}],"a":null,"c":[],"d":{}}'
-    const copy = mapJsonScalars(JSON.parse(source), null, () => null, v => v)
+    const copy = mapJsonScalars(
+      JSON.parse(source),
+      null,
+      () => null,
+      v => v,
+    )
     assert.equal(JSON.stringify(copy), source)
     assert.equal(
       JSON.stringify(maskMinted(JSON.parse(source), ['m-1'])),
       source.replace('m-1', '\\u0000'),
     )
-    const [[, leaf] = []] = jsonScalarsIn(maskMinted(JSON.parse(nested('"m-1"')), ['m-1']), 0, () => 0)
+    const [[, leaf] = []] = jsonScalarsIn(
+      maskMinted(JSON.parse(nested('"m-1"')), ['m-1']),
+      0,
+      () => 0,
+    )
     assert.equal(leaf, '\0')
   })
 })
@@ -229,7 +245,10 @@ describe('3. a lead whose own step throws', () => {
     assert.deepEqual(argued.map(pathOf), [ROTATE])
     const [ended] = eventsOf(TIER2_JUDGED_EVENT.failed)
     const [fault, ...others] = ended!['faultedLeads'] as { leadId: string; stage: string }[]
-    assert.deepEqual([pathOf(fault!.leadId), fault!.stage, others.length], [REVOKE, 'settlement', 0])
+    assert.deepEqual(
+      [pathOf(fault!.leadId), fault!.stage, others.length],
+      [REVOKE, 'settlement', 0],
+    )
   })
 
   test('in the close, while its plan folds leads: recorded, and both are still argued', async t => {
@@ -256,8 +275,16 @@ describe('3. a lead whose own step throws', () => {
         return error
       }
     }
-    reportReviewFault(session, 'a', thrownBy(() => JSON.parse('{"ssn": private}')))
-    reportReviewFault(session, 'b', new Error('outer row text', { cause: new Error('x'.repeat(5_000)) }))
+    reportReviewFault(
+      session,
+      'a',
+      thrownBy(() => JSON.parse('{"ssn": private}')),
+    )
+    reportReviewFault(
+      session,
+      'b',
+      new Error('outer row text', { cause: new Error('x'.repeat(5_000)) }),
+    )
     reportReviewFault(session, 'c', 'no error at all')
     const [parsed, long, bare] = eventsOf(TIER2_STREAM_FAULT_EVENT)
     assert.deepEqual([parsed!['errorMessage'], parsed!['errorMessageWithheld']], [null, true])

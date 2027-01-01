@@ -323,8 +323,7 @@ export function createStreamingTier2Coordinator(
   let history = createRunEvidenceHistory()
   let queued = 0
 
-  const fault = (step: string, error: unknown): void =>
-    reportReviewFault(session, step, error)
+  const fault = (step: string, error: unknown): void => reportReviewFault(session, step, error)
   /** Leads whose own step threw: no pass reads them again, and the close settles them. */
   const faulted = new Set<string>()
   const onLeadFault: OnLeadFault = (lead, error) => {

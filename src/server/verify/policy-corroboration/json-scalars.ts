@@ -54,7 +54,9 @@ export function mapJsonScalars<K>(
     }
     const isList = Array.isArray(value)
     // A whole copy first: it fixes the member order, and makes even `__proto__` an own member to set.
-    const copy: object = isList ? [...(value as unknown[])] : Object.fromEntries(Object.entries(value))
+    const copy: object = isList
+      ? [...(value as unknown[])]
+      : Object.fromEntries(Object.entries(value))
     Reflect.set(holder, name, copy)
     const children = Object.entries(value).map(([childName, child], i) => ({
       ...{ holder: copy, name: childName, value: child as unknown },
