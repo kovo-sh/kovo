@@ -28,12 +28,13 @@ const GIB = 1024 ** 3
 function pool(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
   const boots: PromiseWithResolvers<void>[] = []
   const resources = new Set<string>()
+  let clock = 0
   let admit: Promise<ForkReadmission> = Promise.resolve({ kind: 'admitted' })
   const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
     s0: new S0Ledger(),
     originOf: () => 'http://127.0.0.1:3000',
     label: 'lab fork',
-    now: () => 0,
+    now: () => clock,
     start: async () => ({ kind: 'ready' }),
     exec: {
       listSqliteFiles: noSqliteSearch,
@@ -93,9 +94,11 @@ function pool(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
       boots[at - 1]!.resolve()
       await settle()
     },
-    async prewarm(): Promise<void> {
+    /** Prewarm and boot the first standby in `ms`; the clock then stands still. */
+    async prewarm(ms = 0): Promise<void> {
       const ready = state.prewarm(RUN, new AbortController().signal)
       await settle()
+      clock += ms
       await this.boot(1)
       assert.deepEqual(await ready, { kind: 'ready' })
     },
@@ -126,9 +129,9 @@ describe('claiming a ready standby boots its replacement at once', () => {
     )
   })
 
-  it('held demand never keeps more idle forks than the host memory left beside them fits', async t => {
+  it('a burst of checkouts never keeps more idle forks than the host memory left beside them fits', async t => {
     const p = pool(t, 4 * GIB, 32 * GIB)
-    await p.prewarm()
+    await p.prewarm(1_000)
     for (let at = 1; at <= 4; at++) {
       assert.equal(
         forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000), FRESH_STATE)).forkId,
@@ -138,7 +141,7 @@ describe('claiming a ready standby boots its replacement at once', () => {
       assert.ok((idle + at) * 4 <= 32, `${idle} idle after ${at} checkouts`)
       await p.boot(at + 1)
     }
-    assert.equal(p.launched(), 7, 'four held forks want four standbys: three leave a reserve')
+    assert.equal(p.launched(), 7, 'four arrivals within one boot want five standbys: three leave a reserve')
   })
 
   it('closing with a fork held and its refill mid-boot leaks no container or volume', async t => {
