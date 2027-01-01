@@ -207,11 +207,20 @@ async function settleRound(
   const pass = openJudgeBuffer(core)
   const standing = await settleTenancy(pass, core, state, input)
   const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-  const recipe = () =>
+  const adviseReadback = () =>
     tenancyReadbackAdvice([...core.personaMap.values()], state.exchanges, probeId =>
       zeroMutationPostPlaneOf(state, probeId),
     )
-  return settleOnAuthzCore(buffer, core, state, 'authz_effect', pass, standing, priorRun, recipe)
+  return settleOnAuthzCore(
+    buffer,
+    core,
+    state,
+    'authz_effect',
+    pass,
+    standing,
+    priorRun,
+    adviseReadback,
+  )
 }
 
 /** What a round knows of the bracketed DB row diff before the host sends anything after the probe. */
