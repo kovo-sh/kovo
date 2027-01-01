@@ -38,6 +38,7 @@ interface RecordedExchange {
   readonly timestampMs?: number
   readonly actor?: string
   readonly wire?: WireCredentialProvenance
+  readonly egressIp?: string
 }
 
 function recordAll(exchanges: readonly RecordedExchange[]): {
@@ -60,6 +61,7 @@ function recordAll(exchanges: readonly RecordedExchange[]): {
       actor: ex.actor ?? null,
       ...(ex.wire ? { wireCredentialProvenance: ex.wire } : {}),
       ...(ex.timestampMs !== undefined ? { timestampMs: ex.timestampMs } : {}),
+      ...(ex.egressIp !== undefined ? { egressIp: ex.egressIp } : {}),
     }),
   )
   return {
@@ -97,6 +99,7 @@ const xffRecorded = (
   status: 401,
   timestampMs: NOW_MS + offsetMs,
   actor: 'anon',
+  egressIp: '203.0.113.5',
   requestHeaders: {
     'content-type': 'application/json',
     ...(spoof ? { 'X-Forwarded-For': '198.51.100.77' } : {}),
@@ -131,7 +134,7 @@ function xffPointer(
       actor: r.actor ?? 'anon',
       credentialFingerprint: 'a'.repeat(64),
       requestBodyHash: sha256(r.requestBody ?? ''),
-      egressIp: '203.0.113.5',
+      egressIp: r.egressIp ?? '',
       requestHeaders: r.requestHeaders ?? {},
       responseHeaders: r.responseHeaders ?? {},
     })
@@ -207,6 +210,23 @@ describe('modern_saas custody binding: xff_ratelimit_bypass (@kernel)', () => {
     )
     assert.equal(unrecorded.confirmed, false)
     assert.equal(unrecorded.modernSaasVerdict?.rejectedBy, 'host_fact_log_field_mismatch')
+  })
+
+  it('rejects a public egress address the recorded private socket never had', () => {
+    const forge = (_id: string, ex: XffRateLimitExchange) => ({ ...ex, egressIp: '203.0.113.5' })
+    const local = XFF_BYPASS_RECORDING.map(r => ({ ...r, egressIp: '127.0.0.1' }))
+    const honest = xffPointer(local)
+    assert.equal(honest.confirmed, false)
+    assert.equal(honest.modernSaasVerdict?.rejectedBy, 'xff_private_egress_untrusted_proxy_chain')
+    const unattested = XFF_BYPASS_RECORDING.map(({ egressIp: _egress, ...r }) => r)
+    for (const recording of [local, unattested]) {
+      const res = xffPointer(recording, forge)
+      assert.equal(res.confirmed, false)
+      assert.equal(res.modernSaasVerdict?.rejectedBy, 'host_fact_log_field_mismatch')
+      assert.equal(res.evidence?.['field'], 'egressIp')
+    }
+    const honestUnattested = xffPointer(unattested)
+    assert.equal(honestUnattested.modernSaasVerdict?.rejectedBy, 'xff_invalid_egress_ip')
   })
 
   it('rejects a request body hash that does not match the recorded request body', () => {

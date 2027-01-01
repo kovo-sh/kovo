@@ -123,6 +123,7 @@
  * The removal of the `password_recovery` alias and its mention in the note (a recovery hands over an account, it binds no
  * identity) re-pinned auth_state_machine.
  * The example comment on loading a cookie or CSRF page before the first arm re-pinned xff_ratelimit_bypass.
+ * Its example keeping three fixed public proxy addresses after the rotated one re-pinned xff_ratelimit_bypass again.
  * The one-persona pairing (`personas: 'any'`, `confirmedPairing: 'cross_tenant'`), its summary and note, and the examples
  * with `a` as the owner re-pinned exported_artifact_download.
  * The kernel class naming the route's own taxonomy entry (it was `auth_bypass`) re-pinned forced_session_invalidation, the
@@ -190,7 +191,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:timing_dose', '57b925afeb46f55e'],
   ['route:blind_exec_sentinel', '963f435a339b3523'],
   ['route:auth_bypass', 'dcfa93445975cf4f'],
-  ['route:xff_ratelimit_bypass', 'dbf87acfb8ed70ab'],
+  ['route:xff_ratelimit_bypass', 'b9954a3e5ad94b26'],
   ['route:app_stated_limits', 'ffc6f4b7db431042'],
   ['route:browser_csrf', '58a9f7c89d700d27'],
   ['route:browser_clickjacking', '3843f275e803fb7f'],
@@ -204,7 +205,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'bee867bd903f289aaaf361691e7c3bd441f494043f81d4787a8d79b1ef88c564'
+const PRE_SPLIT_REGISTRY_SHA256 = 'f9fdc08c37e76cd0d82a99464c6a836bcf25e6a7a8a08a3ee5c04052bbe1bb91'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

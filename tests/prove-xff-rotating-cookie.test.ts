@@ -121,7 +121,8 @@ const scriptOf = (o: ArmOverrides = {}): string => `
   const first = ${o.baselineAs ?? 'anon'}
   const page = await (await first.fetch('/login')).text()
   const _token = /name="_token" value="([^"]+)"/.exec(page)[1]
-  const [IP_A, IP_B] = ['203.0.113.' + kovo.round, '198.51.100.' + kovo.round]
+  const chain = ip => ip + ', 198.51.100.1, 198.51.100.2, 198.51.100.3'
+  const [IP_A, IP_B] = [chain('203.0.113.' + kovo.round), chain('192.0.2.' + (100 + kovo.round))]
   const login = (user, ip, extra = {}) => () => user.fetch('/login', {
     method: 'POST',
     redirect: 'manual',
