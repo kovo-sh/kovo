@@ -330,6 +330,8 @@ for (const file of [
   './parity/corpus/r305-recall-c28b-late-share-post-plant-refusal-fp.json',
   './parity/corpus/r305-recall-c28b-late-share-created-post-plant-refusal-fp.json',
   './parity/corpus/r305-recall-c28b-late-share-other-endpoint-403-tp.json',
+  './parity/corpus/r305-recall-c28b-late-share-masked-refusal-then-throttle-fp.json',
+  './parity/corpus/r305-recall-c28b-late-share-transient-retry-tp.json',
 ]) {
   const reviewCorpus = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
     readonly id: string
