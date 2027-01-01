@@ -33,8 +33,7 @@ const isRawWrite = (node: ts.Node): boolean =>
 const OWNER_FILES = {
   [`${REPOS}/model-profiles.ts`]:
     'export const rename = (db, name) => db.update(modelProfiles).set({ name }).run()\n',
-  [`${REPOS}/model-providers.ts`]:
-    'export const drop = db => db.delete(modelProviders).run()\n',
+  [`${REPOS}/model-providers.ts`]: 'export const drop = db => db.delete(modelProviders).run()\n',
   [`${MIGRATIONS_PREFIX}-providers.ts`]:
     "export const up = c => c.exec('INSERT INTO model_providers (id) VALUES (1)')\n",
 }
