@@ -521,8 +521,7 @@ export function openRoundSandbox(
     mask: t => scrubMintedSecretsFromBody(t, state),
     // `owner.secret(...)` fill values resolve through the round's ONE placeholder registry (`user.loginAs`'s).
     secrets: handshake.secretCustody,
-    dialogNonces: () =>
-      [...state.mints.values()].flatMap(m => (m.kind === 'browserExecNonce' ? [m.plaintext] : [])),
+    dialogNonces: () => state.browserExecNonces.map(m => m.nonce),
     // The script reads it beside its own output, once for each kind of change: a page may try the same one again and again.
     onHeldBack: reason => {
       if (toldHeldBack.has(reason)) return
@@ -693,9 +692,7 @@ export function openRoundSandbox(
       onOriginOpened: close => crossSiteClosers.push(close),
       onPageOpened: record => recordCrossSitePage(state, record),
       sinkNonce: () => {
-        const nonce = [...state.mints.values()]
-          .flatMap(m => (m.kind === 'browserExecNonce' ? [m.plaintext] : []))
-          .at(-1)
+        const nonce = state.browserExecNonces.at(-1)?.nonce
         return nonce === undefined ? { kind: 'unarmed' } : { kind: 'armed', nonce }
       },
     }),

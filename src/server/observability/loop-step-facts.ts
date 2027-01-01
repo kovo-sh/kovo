@@ -70,7 +70,11 @@ export function confirmedIn(steps: readonly ReadStep[]): number | null {
     ({ row }) => row.kind === 'tool_called' && row.state.kind === 'succeeded',
   )
   if (calls.some(({ row }) => row.result === null)) return null
-  return steps.filter(({ row }) => row.result?.kind === 'confirmed' && row.result.scored).length
+  return steps
+    .flatMap(({ row: { result } }) =>
+      result?.kind === 'confirmed' ? [result, ...result.alsoConfirmed] : [],
+    )
+    .filter(({ scored }) => scored).length
 }
 
 export const refOf = ({ id, name }: AgentRef): AgentRef => ({ id, name })

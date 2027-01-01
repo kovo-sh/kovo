@@ -3,7 +3,8 @@
  * `X-Remote-User`), and then `GET /me`. Pure over the sealed facts; any doubt is `null`. It holds only when:
  *   - all the probe sent beyond the same request that was refused is one value, and the host attests that value as an
  *     identity of the target. A name is no secret: an access code, an API key or a password is no attested identity, so a
- *     sign-in that checks one never gets here;
+ *     sign-in that checks one never gets here. Nor does one sent with a credential the refused request lacked: a cookie an
+ *     access code earned earlier may be what let it in;
  *   - the read shows an identity of the target where the target's own read of that address shows it, and did not send it;
  *   - no other account was shown the same there: a workspace page names its owner to every member.
  * Whether the target means to trust that name from this sender is the reviewer's question.
@@ -32,7 +33,7 @@ function sentValuesOf(f: KisFact): ReadonlyMap<string, string> | null {
   const args = jsonPathLeaves(objectArgsOf(f, decodedRequestOf(f)))
   if (headers === null || args === null) return null
   const placed: readonly (readonly [place: string, value: string])[] = [
-    // The media type is judged by the body it frames, a cookie by its custody (`senderOf`).
+    // The media type is judged by the body it frames, a cookie by its custody (`refusalsOfProbe`).
     ...[...headers].filter(([name]) => name !== 'content-type' && name !== 'cookie'),
     ...args,
     // The decoded arguments keep one copy of a repeated query name; the pairs keep each.
@@ -58,7 +59,7 @@ function soleAddedValueOf(probe: KisFact, refused: KisFact): string | null {
 
 /**
  * The account of a vault persona that `read` opened, or `null` (module doc). `refusals`: the same request as `probe`,
- * refused to a caller without credentials on the state the probe ran on.
+ * refused under the very cookies and tokens the probe sent, if any, on the state it ran on.
  */
 export function attestedAccountOpenedBy(
   snapshot: KernelInputSnapshotV1,

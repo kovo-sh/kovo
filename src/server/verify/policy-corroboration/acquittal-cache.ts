@@ -6,7 +6,8 @@
  * evidence: the ids of its sealed witnesses and the sibling facts its case file shows (`shownDenialKeysOf`: denials, and
  * actor identity reads with a digest of what each answered). It never covers the packet hash,
  * whose label order and neutral tokens are fresh host draws. A new commit, witness, shown denial or identity answer is a new key and earns
- * its own review, as does an effect that now shows authority gain. A denial the case file leaves out (another object, a repeat of a shown one) changes nothing. No other
+ * its own review, as does an effect whose acquittal now owes another kind of check (`AcquittalObligation`).
+ * A denial the case file leaves out (another object, a repeat of a shown one) changes nothing. No other
  * abstain (insufficient evidence, an unverified span, a failed conversation) carries a key, and a lead the operator asked
  * to re-verify is always argued again.
  *
@@ -35,7 +36,7 @@ function witnessIdsOf(lead: StoredVerificationLead): readonly string[] {
 /** The key of a sealed live effect argued for `question`. */
 export function sealedAcquittalKeyOf(
   intakeHeadSha: string,
-  { lead, question, shownDenials, authorityRaised }: SealedReviewRef,
+  { lead, question, shownDenials, acquittalObligation }: SealedReviewRef,
 ): string {
   const { contract, actor } = reviewTermsOf(question)
   return createHash('sha256')
@@ -46,7 +47,7 @@ export function sealedAcquittalKeyOf(
         lead.operationKey,
         contract,
         actor,
-        authorityRaised ? 'authority_gain' : 'sealed_effect',
+        acquittalObligation,
         [...witnessIdsOf(lead), ...shownDenials].toSorted(),
       ]),
     )

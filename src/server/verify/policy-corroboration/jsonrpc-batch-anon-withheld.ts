@@ -32,8 +32,8 @@ function stringLeavesOf(root: unknown): string[] | null {
     const v = stack.pop()
     if (typeof v === 'string') out.push(v)
     else if (typeof v === 'number' || typeof v === 'bigint') return null
-    else if (Array.isArray(v)) stack.push(...(v as unknown[]))
-    else if (v !== null && typeof v === 'object') stack.push(...Object.values(v))
+    else if (v !== null && typeof v === 'object')
+      for (const child of Object.values(v)) stack.push(child)
   }
   return out
 }

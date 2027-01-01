@@ -42,8 +42,9 @@ export const mintedReachClaimOf = (
   scope === 'access_control' && plane === 'state' ? mintedReachEffectOf(snapshot, probe) : null
 
 /**
- * A request that only answered, whose answer issued a credential that opened another principal's data in a later read. It
- * upgrades `served_only` alone: a refusal, a disclosure and a changed state each stand as they are.
+ * A request whose answer issued a credential that a later request reached another principal's data with. It says more than
+ * a bare answer, and more than the row or the value the request itself changed. A refusal, a disclosure and every other
+ * effect stand as they are.
  */
 export function withMintedCredentialReach(
   snapshot: KernelInputSnapshotV1,
@@ -51,7 +52,9 @@ export function withMintedCredentialReach(
   probe: KisFact | undefined,
   axes: ClaimAxes,
 ): ObtainedSettlement {
-  if (settled.kind !== 'source_only' || settled.witness.kind !== 'served_only') return settled
+  if (settled.kind === 'refused') return settled
+  if (settled.kind === 'source_only' && settled.witness.kind !== 'served_only') return settled
+  if (settled.kind === 'obtained' && settled.effect.kind !== 'state_delta') return settled
   const effect = probe === undefined ? null : mintedReachClaimOf(snapshot, probe, axes)
   return effect === null ? settled : { kind: 'obtained', effect, bearing: settled.bearing }
 }

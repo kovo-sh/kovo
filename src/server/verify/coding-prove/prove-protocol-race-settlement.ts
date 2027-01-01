@@ -461,7 +461,8 @@ function secondOriginGapOf(
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog) return null
   const twins = roundTwinsOf(state.proveCalls)
-  const gap = unequalSecondOriginOf(twins, state.exchanges, core.targetOrigin, factLog)
+  const { exchanges, hostClock } = state
+  const gap = unequalSecondOriginOf(twins, exchanges, core.targetOrigin, factLog, hostClock.byId)
   return gap === null ? null : { kind: 'witness_unbound', gap }
 }
 

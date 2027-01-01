@@ -4,7 +4,7 @@
  *
  * Runner side (`openDagRun`, wired by the dispatcher CLI into `runDagDispatch` -> `runDag({ live })`):
  *   `${KOVO_STATE_DIR:-~/.config/kovo}/dag-runs/<run-id>/` (mode 0700) holds `meta.json` (pid, startTs, repo,
- *   baseRef, waveTitle, appendDeadlineTs, every node's id / stream / status / lease / dependsOn / leaseWait) + `inbox/` and
+ *   baseRef, waveTitle, kernelFlags, appendDeadlineTs, every node's id / stream / status / lease / dependsOn / leaseWait) + `inbox/` and
  *   `claimed/`. The runner polls `inbox/` while nodes run, CLAIMS each record by an atomic rename into `claimed/`,
  *   re-validates it against the live DAG (`planAppend`, the same rules the appender ran) and launches ready nodes.
  *   Right before its final drain exit it marks `meta.closed`, drains `inbox/` once more and re-opens when that
@@ -41,6 +41,7 @@ import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-d
 import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
 import { dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
 import { validateDispatchJobs } from './kovo-dispatch-job-validate.mts'
+import type { RunKernelFlags } from './kovo-dispatch-kernel-launch.mts'
 import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
 import { isExternalRepo } from './kovo-dispatch-repo.mts'
 import { rejectAppendSignoffOrigin, type DispatchSignoffs } from './kovo-dispatch-signoff.mts'
@@ -197,6 +198,8 @@ function planAppend(
   o: {
     baseDir: string
     live: readonly LiveNode[]
+    /** The live run's kernel flags: an appended job executes under them, like a launched one. */
+    kernelFlags: RunKernelFlags
     autoChain: boolean
     allowDeepDagReason: string | null
     normalizeJob: NormalizeJob
@@ -243,7 +246,7 @@ function planAppend(
     externalRepo: isExternalRepo(o.companion.repoRoot, defaultGit),
     env: o.companion.env,
   }
-  validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live } })
+  validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live, runFlags: o.kernelFlags } })
   const ancestors = dag.orderingAncestors(new Map([...stubs, ...nodes].map(n => [n.id, n])))
   const busy = live.filter(n => n.lease && BUSY.has(n.status))
   const autoLeaseWait: Record<string, string[]> = {}
@@ -323,6 +326,8 @@ interface OpenDagRunOptions {
   repo: string
   baseRef: string
   waveTitle: string
+  /** The launch's run-wide `--allow-kernel` / `--kernel-review`, recorded in `meta.json` for the appender. */
+  kernelFlags: RunKernelFlags
   appendWindowSec: number
   normalizeJob: NormalizeJob
   UsageError: UsageErrorCtor
@@ -369,7 +374,7 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
   mkdirSync(join(init, 'claimed'), { mode: 0o700 })
   const deadline = o.appendWindowSec > 0 ? startTs + o.appendWindowSec * 1000 : null
   const head = { version: 1 as const, runId, pid: process.pid, owner: bootIdentity(process.pid) }
-  const when = { startTs, baseRef: o.baseRef }
+  const when = { startTs, baseRef: o.baseRef, kernelFlags: o.kernelFlags }
   const tail = { repo: o.repo, waveTitle: o.waveTitle, appendDeadlineTs: deadline, closed: false }
   const room = { ownerRoom: dagOwnerRoom(o.env) } // `--append latest` resolves only same-room runs
   const meta: DagRunMeta = { ...head, ...when, ...tail, ...room, closedTs: null, nodes: [] }
@@ -435,6 +440,7 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
       plan = planAppend(rec.entries, {
         baseDir: rec.baseDir,
         live: liveNodes(),
+        kernelFlags: o.kernelFlags,
         autoChain: rec.autoChain,
         allowDeepDagReason: rec.allowDeepDagReason,
         normalizeJob,
@@ -642,6 +648,7 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
     plan = planAppend(entries, {
       baseDir,
       live: pick.meta.nodes,
+      kernelFlags: pick.meta.kernelFlags,
       autoChain: args.autoChain,
       allowDeepDagReason: args.allowDeepDagReason,
       normalizeJob: host.normalizeJob,

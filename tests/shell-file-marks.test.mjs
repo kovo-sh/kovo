@@ -1,7 +1,8 @@
 /**
  * Kovo writes its PATH lines into the user's shell files between two marks. These cases hold for the three programs that do it:
  * `npx @kovo-sh/cli setup`, install/install.sh and `kovo uninstall`. No line of the user is ever lost: a file whose marks are not
- * in order stays byte for byte as it is, and the answer names it.
+ * in order stays byte for byte as it is, and the answer names it. The package's `bin/install.mjs` has the code of npx for this, so
+ * one case is enough for what it does with the result.
  *
  * npx: a copy of packages/cli in a folder named like npx's own runs as a process of its own, with two options that exclude each
  * other, so no setup step starts. install.sh: its shell-file part runs in a real `sh`. Uninstall: the real CLI, without a Docker.
@@ -32,6 +33,8 @@ import { join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import { runCli } from '../packages/cli/src/cli.mjs'
+import { installForScript } from '../packages/cli/src/self-install.mjs'
+import { createContext } from '../packages/cli/src/util.mjs'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -222,6 +225,24 @@ describe("the user's shell files", { skip, concurrency: 4 }, () => {
       assert.deepEqual(strays(home), [])
     })
   }
+
+  test('bin/install.mjs leaves a file whose marks are not in order as it is, warns, and ends with 0', async () => {
+    const text = WRONG_ORDER['only a begin, further down']
+    const home = newHome({ '.bashrc': text, '.profile': 'export A=1\n' })
+    let said = ''
+    const stderr = part => (said += part)
+    const env = envOf(home, '/bin/bash')
+    const ctx = createContext({ homedir: home, env, platform: 'linux', stderr })
+    assert.equal(await installForScript(['--system-node', process.execPath], ctx), 0, said)
+    const warning = /^kovo-install: warning: .*$/m.exec(said)?.[0] ?? assert.fail(said)
+    assert.ok(warning.includes(join(home, '.bashrc')) && warning.includes(LINE), warning)
+    assert.match(warning, /marks .*not in order/)
+    assert.ok(!warning.includes('.profile'), warning)
+    assert.match(said, /kovo is installed at/)
+    assert.equal(read(home, '.bashrc'), text)
+    assert.equal(read(home, '.profile'), `export A=1\n\n${BLOCK}`)
+    assert.deepEqual(strays(home), [])
+  })
 
   test('uninstall goes on when a shell file cannot be read or written, and names it', async t => {
     const home = newHome({

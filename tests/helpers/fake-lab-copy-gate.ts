@@ -48,6 +48,8 @@ export interface FakeGate {
   write(data: string): void
   /** How the copies answer from now on; the original stays as it is. */
   copiesAnswer(answer: Answer): void
+  /** It ends over the next request of `kind`, before it answers, and runs again: every copy is gone and forgotten. */
+  dies(kind: LabCopyRequest['kind'], why: 'out_of_memory' | 'not_known'): void
   /** It restarts: every copy is gone and forgotten. */
   restart(): Promise<void>
   /** It does not answer any more. */
@@ -84,6 +86,8 @@ export async function fakeLabCopyGate(
   const refusals: { kind: LabCopyRequest['kind']; refusal: LabCopyRefusalKind; once: boolean }[] =
     []
   const garbled: { kind: LabCopyRequest['kind']; text: string }[] = []
+  const deaths: { kind: LabCopyRequest['kind']; why: 'out_of_memory' | 'not_known' }[] = []
+  let lastEnd: 'out_of_memory' | 'not_known' = 'not_known'
   const holds: { kind: string; arrived: () => void; go: Promise<void> }[] = []
   const app = await listenDisposable(t, (req, res) => original(req, res, data, null))
 
@@ -128,6 +132,8 @@ export async function fakeLabCopyGate(
           ? refused('unknown_copy')
           : { kind: 'rows', databases: await rows(copy.data, request.copy), everyDatabase: true }
       }
+      case 'lost':
+        return lastEnd === 'not_known' ? { kind: lastEnd } : refused(lastEnd)
       case 'remove': {
         const { what } = request
         if (what.kind === 'copy' && !copies.has(what.copy)) return refused('unknown_copy')
@@ -162,6 +168,13 @@ export async function fakeLabCopyGate(
         const [held] = at < 0 ? [] : holds.splice(at, 1)
         held?.arrived()
         await held?.go
+        const death = deaths.findIndex(one => one.kind === request.kind)
+        if (death >= 0) {
+          lastEnd = deaths.splice(death, 1)[0]?.why ?? 'not_known'
+          frozen.clear()
+          await dropCopies(() => true)
+          return void res.destroy()
+        }
         const answer = await answered(request)
         const bad = garbled.findIndex(one => one.kind === request.kind)
         if (bad >= 0) return void res.end(garbled.splice(bad, 1)[0]?.text)
@@ -180,6 +193,7 @@ export async function fakeLabCopyGate(
     freezeTakes: cost => void (freezeCost = cost),
     write: now => void (data = now),
     copiesAnswer: answer => void (copyAnswer = answer),
+    dies: (kind, why) => void deaths.push({ kind, why }),
     restart: async () => {
       frozen.clear()
       await dropCopies(() => true)

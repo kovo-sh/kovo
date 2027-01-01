@@ -21,7 +21,7 @@ import type { LabelPermutation } from '../../src/server/verify/policy-corroborat
 export const WRITE_PREMISE: ReviewPremise = {
   operation: { kind: 'decoded', effect: 'write' },
   effectPlane: 'state',
-  authorityRaised: false,
+  acquittalObligation: 'operation_grant',
   conflictingDenials: [],
 }
 

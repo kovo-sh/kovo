@@ -15,7 +15,10 @@
 // what the text is:
 //   prose           credentials, cookies and auth headers, by their name or their shape
 //   cited source    (`codeLocations.snippet`, a SARIF `snippet.text`) secrets of a known shape (private keys, URL passwords, JWTs,
-//                   known tokens), and the quoted literal written as the value of a credential's name: `password: '[redacted]'`.
+//                   known tokens), and what is written as the value of a credential's name: a quoted literal (`password: '[redacted]'`),
+//                   the quoted literal it falls back to (`env.API_KEY || '[redacted]'`, `getenv("API_KEY", "[redacted]")`), and in
+//                   a file of settings (`settings-values.mjs` lists the kinds) a value without quotes. That last one needs the name
+//                   of the file: a SARIF region whose location has no `artifactLocation.uri` keeps such values.
 //                   Other code stays, so a secret of no known shape that stands in any other way is not masked
 //   a patch         (SARIF `insertedContent.text`) secrets of a known shape only: whoever applies it gets the code that was verified,
 //                   with a password it writes under any name
@@ -291,29 +294,38 @@ function isoOrNull(ms) {
 
 const redactProse = text => redactText(text, { max: Number.POSITIVE_INFINITY })
 
-/** SARIF's own fields say what a string is: the text a fix inserts is applied, the snippet of a region or its context is read. */
-function sarifText(path) {
+/**
+ * SARIF's own fields say what a string is: the text a fix inserts is applied, the snippet of a region or its context is read. The
+ * file of a region stands beside it: `{ artifactLocation: { uri }, region: { snippet: { text } } }`.
+ */
+function sarifText(path, owners) {
   const [region, holder, field] = path.slice(-3)
   if (field !== 'text') return redactProse
   if (holder === 'insertedContent') return redactCode
-  return holder === 'snippet' && (region === 'region' || region === 'contextRegion') ? redactSnippet : redactProse
+  const isCited = holder === 'snippet' && (region === 'region' || region === 'contextRegion')
+  return isCited ? citedIn(owners.at(-3)?.artifactLocation?.uri) : redactProse
 }
 
+/** @param {string | undefined} file */
+const citedIn = file => text => redactSnippet(text, { file })
+
 /** The cited source lines of a finding in `findings.json`. */
-const findingText = path => (path.join('.') === 'findings.codeLocations.snippet' ? redactSnippet : redactProse)
+const findingText = (path, owners) =>
+  (path.join('.') === 'findings.codeLocations.snippet' ? citedIn(owners.at(-1).file) : redactProse)
 
 /**
  * Deep copy with every string redacted and every credential-named key's value replaced (no item or depth caps).
- * @param {any} value @param {(path: string[]) => (text: string) => string} redactorAt what redacts the string at this path of the document
- * @param {string[]} path the keys that lead to `value`; a list adds none
+ * @param {any} value @param {(path: string[], owners: any[]) => (text: string) => string} redactorAt what redacts the string at this path
+ * @param {string[]} path the keys that lead to `value`; a list adds none @param {any[]} owners the object that has each of these keys
  */
-function redactDeep(value, redactorAt = () => redactProse, path = []) {
-  if (typeof value === 'string') return redactorAt(path)(value)
-  if (Array.isArray(value)) return value.map(item => redactDeep(item, redactorAt, path))
+function redactDeep(value, redactorAt = () => redactProse, path = [], owners = []) {
+  if (typeof value === 'string') return redactorAt(path, owners)(value)
+  if (Array.isArray(value)) return value.map(item => redactDeep(item, redactorAt, path, owners))
   if (value && typeof value === 'object') {
     const out = {}
     for (const [key, val] of Object.entries(value)) {
-      out[key] = isSensitiveName(key) && val !== null && val !== '' && typeof val !== 'boolean' ? REDACTED : redactDeep(val, redactorAt, [...path, key])
+      const isSecret = isSensitiveName(key) && val !== null && val !== '' && typeof val !== 'boolean'
+      out[key] = isSecret ? REDACTED : redactDeep(val, redactorAt, [...path, key], [...owners, value])
     }
     return out
   }
