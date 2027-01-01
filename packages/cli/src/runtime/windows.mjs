@@ -154,9 +154,10 @@ export async function look(ctx, last) {
   const desktop = last.kind === 'own' ? null : await detectDesktop(ctx)
   if (desktop !== null) return desktop
   if (last.kind === 'users') return usersDockerSilent()
-  const isOn = await distroRuns(ctx)
-  if (isOn === null) return notStarted("WSL did not say whether Kovo's WSL distro is on")
-  if (!isOn) return notStarted("Kovo's WSL distro is off")
+  if (!(await distroRuns(ctx))) {
+    const isOff = await distroProvenOff(ctx)
+    return notStarted(isOff ? "Kovo's WSL distro is off" : "WSL did not say whether Kovo's WSL distro is on")
+  }
   const runtime = wslRuntime()
   const [command, ...args] = runtime.dockerArgv([...ENGINE_VERSION_ARGS])
   return engineAnswer(await run(ctx, command, args)).kind === 'answers'

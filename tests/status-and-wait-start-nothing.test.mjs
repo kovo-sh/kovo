@@ -415,6 +415,25 @@ for (const [what, becomes, says] of [
     },
   )
 
+for (const [what, answer] of [
+  ['cannot be started', { code: 127, stderr: 'spawn EAGAIN' }],
+  ['ends without a word', { code: 1, stderr: '' }],
+  ['is refused', { code: 1, stderr: [...'Access is denied.\r\n'].join('\0') }],
+  ['names an error of WSL', { code: 1, stderr: 'Error code: Wsl/Service/E_UNEXPECTED' }],
+])
+  test(`Windows: the \`wsl\` that lists the distros that run ${what}: a look does not say that Kovo's is off`, async t => {
+    const pc = await labComputer(t, SYSTEMS.Windows.make)
+    pc.world.lists = { stdout: '', ...answer }
+    const { envelope, said } = await pc.cli('status', '--url', URL_OF_KOVO, '--json')
+    assert.equal(
+      envelope.data.composeError,
+      "WSL did not say whether Kovo's WSL distro is on.",
+      said,
+    )
+    assert.ok(envelope.data.health, said)
+    assert.deepEqual([pc.world.on, pc.world.did], [true, []])
+  })
+
 test('what starts Docker does not take the context of a command that only looks', () => {
   const ctx = onlyLooking(/** @type {any} */ ({ platform: 'win32', homedir: '/nowhere', env: {} }))
   assert.throws(() => runtimeFor(ctx, false), /only looks starts no Docker/)
