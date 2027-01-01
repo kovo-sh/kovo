@@ -96,7 +96,7 @@ export interface ReviewCommitInput {
 
 const text = (v: string | Buffer | null | undefined) => (v == null ? '' : String(v))
 const tail = (r: SpawnResult) =>
-  `${text(r.stdout)}\n${text(r.stderr)}`.trim().split('\n').slice(-8).join(' | ').slice(0, 600)
+  `${text(r.stdout)}\n${text(r.stderr)}`.trim().split('\n').slice(-8).join(' | ').slice(-600)
 
 /** Strict verdict schema: unknown verdicts, missing ids / summaries, or a path-like id are invalid. */
 export function parseReviewVerdict(raw: string): ReviewVerdict | string {

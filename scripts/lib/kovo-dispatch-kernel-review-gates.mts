@@ -15,6 +15,7 @@ import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { poolOpPorts } from './pool-op.mts'
 import { wallClock } from './post-job-placement.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
+import type { SpawnResult } from './post-job-remote-session.mts'
 
 export const TRAIN_PARITY_CMD = 'train-parity'
 /** The module whose CLI is the `train-parity` child. */
@@ -72,14 +73,20 @@ export function onlyEquivalentKernelEdits(
   return behaviouralKernelFiles(range, kernelFiles, poolOpPorts(opts.env)).length === 0
 }
 
-/** The one-line output tail a failure detail quotes. */
+/** The one-line output tail a failure detail quotes: cut at its front, because the reason is printed last. */
 export const tail = (r: { readonly stdout?: unknown; readonly stderr?: unknown }): string =>
   `${r.stdout ?? ''}\n${r.stderr ?? ''}`
     .trim()
     .split('\n')
     .slice(-OUT_TAIL_LINES)
     .join(' | ')
-    .slice(0, 600)
+    .slice(-600)
+
+/** How a session that did not end well failed: its own exit, or a clean session whose commits did not come home. */
+export const sessionFailure = (rev: SpawnResult): string =>
+  rev.pullBackFault === undefined
+    ? `exit=${rev.status ?? 'signal'}: ${tail(rev)}`
+    : `session finished, but its commits are not on the branch: ${rev.pullBackFault}`
 
 /**
  * One worktree checker child (`node scripts/...` in the branch worktree): offloaded to a pool remote when `local` is
