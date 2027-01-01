@@ -11,8 +11,10 @@
  *  - `placeOnBestNode`: the shared wait -> place shape, also run-batch's progress floor (run-batch-leases).
  *
  * CPU is elastic and the check is seconds long: a busy node slows it a little, while waiting for a gate to end stalls
- * the landing. Nodes with fewer live `cpuFloor` leases (pool-headroom `leaseInflight` `cpuFloorJobs`) come first, so
- * concurrent floor picks spread.
+ * the landing. Concurrent floor picks spread over the nodes by their live `cpuFloor` leases (pool-headroom `leaseInflight`
+ * `cpuFloorJobs`), weighed by how many tasks already share a core there (`tasksPerCore`): a node with three tasks per core
+ * takes a third of what one that is just full takes. By leases alone both took as many, and the suites on the first ran
+ * out of time while the second went idle.
  */
 
 /** Decision reason of a place made below the CPU headroom floor. */
@@ -27,6 +29,8 @@ type Row = {
   readonly coresFit: boolean
   /** RAM, memory pressure and IO pressure all pass the job's floor: only CPU can keep the job off this node. */
   readonly cpuShortOnly: boolean
+  /** pool-cpu-pressure-rank `tasksPerCore`, at least 1. */
+  readonly tasksPerCore: number
   /** Live leases of `cpuFloor` kinds on the node. */
   readonly cpuFloorJobs: number
 }
@@ -39,6 +43,9 @@ type Wait = {
   readonly rejected: readonly unknown[]
   readonly cpuFloor?: CpuFloorPick
 }
+
+/** What a node's `cpuFloor` jobs, one more included, cost each other there. */
+const floorShare = (r: Row): number => (r.cpuFloorJobs + 1) * r.tasksPerCore
 
 /** The wait of a pick whose `rows` (freest first, never empty) all fall short. `cpuFloor` is the profile's flag. */
 export function capacityWait(
@@ -57,7 +64,7 @@ export function capacityWait(
         .filter(r => r.cpuShortOnly)
         .sort(
           (a, b) =>
-            a.cpuFloorJobs - b.cpuFloorJobs ||
+            floorShare(a) - floorShare(b) ||
             b.h.effectiveFreeRatio - a.h.effectiveFreeRatio ||
             b.h.freeCores - a.h.freeCores,
         )[0]
