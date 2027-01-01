@@ -27,6 +27,7 @@ import { RBAC_PIVOT_CODES } from '../leads/reject-codes/rbac.ts'
 import { TENANCY_PIVOT_CODES } from '../leads/reject-codes/tenancy.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import {
+  formatSameActorChainHint,
   liveIntakeHintOf,
   liveIntakeOf,
   namesReviewStanding,
@@ -371,6 +372,11 @@ function missingWireOf(intake: LiveIntake): string | null {
     case 'source_only':
     case 'takeover_open':
       return liveIntakeHintOf(intake)
+    case 'chain_write_shown':
+      // A live effect leaves nothing missing: only the earlier write needs a word.
+      return intake.wire.kind === 'live_effect'
+        ? formatSameActorChainHint(intake.grantExchangeIds.join(', '))
+        : liveIntakeHintOf(intake)
     case 'live_effect':
     case 'unread':
       return null

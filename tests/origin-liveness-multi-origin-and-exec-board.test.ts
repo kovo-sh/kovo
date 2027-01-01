@@ -154,7 +154,7 @@ describe('multi-origin liveness: abort only when every approved origin is lost',
       bindOriginLiveness({
         runId,
         target: [a, b],
-        board: new SwarmBoard(() => {}),
+        board: new SwarmBoard(),
         hostId: 'host',
         stop: reason => void stops.push(reason),
         fail: err => void failures.push(err),

@@ -36,7 +36,7 @@ interface State {
 function harness(init: Partial<State> = {}) {
   const state: State = { active: 0, uncollected: 0, confirmed: 0, transportErrors: 0, ...init }
   const counters: string[] = []
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const host: RootOrchestrationHost = {
     launch: () => {
       state.active += 1

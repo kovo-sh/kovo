@@ -146,7 +146,7 @@ async function runStoppedWorker(): Promise<Run> {
     role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
     rt,
     llm,
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'repo:svc',

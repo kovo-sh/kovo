@@ -105,7 +105,7 @@ async function runWorker(
   }
   const root = mkdtempSync(join(tmpdir(), 'flash-worker-depth-'))
   dirs.push(root)
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const result = await runMinimalCodingWorker({
     role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
     rt,

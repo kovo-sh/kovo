@@ -13,7 +13,10 @@
  *     role denials on routes no confirmed proof covers and of named operations no request reached, the sibling
  *     receipt count, runway (spend / budget / elapsed / remaining), JSON-pointer PATHS (never values) of binding-token
  *     leaves in the confirming rounds' response bodies, and the run-shared confirmed-findings / receipt-capsule /
- *     scratch pointers.
+ *     scratch pointers;
+ *   - a proof whose live effect the host sealed for the policy review (`effect_policy_open`) carries its own block
+ *     (`sealedEscalation`), keyed on its board round id. Those ids are kept apart from the confirmed receipts: a later
+ *     block lists them as `footholdRoundIds`, and one named as a `--parent-receipt` is refused like any unconfirmed id.
  *
  * No byte cap of its own: the pointer walk reads each cited fact-log body (already bounded by the registered capture
  * budgets) once; a body that is not one unambiguous JSON document (truncated, HTML, repeated key) adds no pointer.
@@ -21,14 +24,18 @@
 import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import type {
+  PolicySealedEscalation,
   ProofConfirmEscalation,
   ProofConfirmRunway,
 } from '../../core/ports/prove-confirm-escalation.ts'
 import { posix } from 'node:path'
 import { OperationTemplateIndex } from '../../core/coverage/operation-identity.ts'
+import { proofSettlementStateOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import { surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
 import { bindingLeafPointersOf } from '../../verify/coding-prove/binding-leaf-pointers.ts'
 import { WORKER_SCRATCH_MOUNT_TARGET } from '../../runtime/sandbox/worker-backend-mounts.ts'
+import { declaredNamesReader } from './param-frontier.ts'
+import { attestedOperationOf } from './prove-rejection-disposition.ts'
 import {
   CONFIRMED_FINDINGS_FILE,
   KOVO_SHARED_DIR,
@@ -88,9 +95,28 @@ function citedExchangeIdsOf(outcome: ProofScriptOutcome): string[] {
   return [...new Set(ids)]
 }
 
+/** The declared parameters the latest sealed proof on `outcome`'s operation tested, as the surface ledger recorded them. */
+function sealedMutationOf(
+  operations: readonly SurfaceOperationRecord[],
+  outcome: ProofScriptOutcome,
+): string | null {
+  const key = attestedOperationOf(outcome)
+  const operation = operations.find(
+    ({ identity: { operation: o, origin } }) => o.key === key && origin === outcome.probeOrigin,
+  )
+  if (operation === undefined) return null
+  const proof = declaredNamesReader(operations)(operation).proofs.findLast(
+    p => p.verdict.kind === 'policy_sealed',
+  )
+  if (proof?.probedInput?.kind !== 'params') return null
+  return proof.probedInput.params.map(p => p.name).join(',') || null
+}
+
 export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): ConfirmedEscalation {
   // kovo-cap: physical: one entry per confirmed receipt of the run, cleared at bridge close.
   const confirmed = new Set<string>()
+  // kovo-cap: physical: one entry per sealed proof of the run, cleared at bridge close. Never joined with `confirmed`.
+  const footholds = new Set<string>()
   const refuseParents = (input: ProofScriptInput): ProofScriptOutcome | null => {
     const parents = input.parentReceiptIds ?? []
     if (input.dryRun === true || parents.length === 0) return null
@@ -110,6 +136,30 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
     }
   }
 
+  const leafPathsOf = (exchangeIds: readonly string[]): string[] =>
+    exchangeIds.flatMap(id => bindingLeafPointersOf(deps.responseBodyOf(id)).map(p => `${id}#${p}`))
+
+  /** A sealed proof's outcome with its facts; any other unconfirmed one as it came. */
+  const withSealedFacts = (
+    { roundId }: ProofScriptInput,
+    outcome: ProofScriptOutcome,
+  ): ProofScriptOutcome => {
+    if (roundId === undefined || proofSettlementStateOf(outcome).kind !== 'policy_sealed')
+      return outcome
+    const exchangeIds = new Set((outcome.timeline ?? []).map(x => x.exchangeId))
+    const sealedEscalation: PolicySealedEscalation = {
+      kind: 'policy_sealed',
+      roundId,
+      footholdRoundIds: [...footholds].filter(id => id !== roundId),
+      mutation: sealedMutationOf(deps.operations(), outcome),
+      bindingLeafPaths: leafPathsOf([...exchangeIds]),
+      scratch: WORKER_SCRATCH_MOUNT_TARGET,
+    }
+    footholds.add(roundId)
+    deps.bump('coding_prove.policy_sealed_escalation_attached')
+    return { ...outcome, sealedEscalation }
+  }
+
   const escalationOf = (outcome: ProofScriptOutcome, receiptId: string): ProofConfirmEscalation => {
     const operations = deps.operations()
     const covered = new Set(
@@ -123,16 +173,14 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
       const route = routeKey(d.method, d.path)
       return route === null || !covered.has(route)
     })
-    const bindingLeafPaths = citedExchangeIdsOf(outcome).flatMap(id =>
-      bindingLeafPointersOf(deps.responseBodyOf(id)).map(p => `${id}#${p}`),
-    )
     return {
       calibration: outcome.calibration ?? null,
       unconfirmedRoleDenials: denials.length,
       unsentOperations: unsent.length,
       siblingReceipts: [...confirmed].filter(id => id !== receiptId).length,
+      footholdRoundIds: [...footholds],
       runway: deps.runway(),
-      bindingLeafPaths,
+      bindingLeafPaths: leafPathsOf(citedExchangeIdsOf(outcome)),
       confirmedFindings: `${KOVO_SHARED_DIR}/${CONFIRMED_FINDINGS_FILE}`,
       receiptsDir: SHARED_RECEIPTS_DIR,
       scratch: WORKER_SCRATCH_MOUNT_TARGET,
@@ -141,7 +189,8 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
 
   const settle = (input: ProofScriptInput, outcome: ProofScriptOutcome): ProofScriptOutcome => {
     const receiptId = outcome.receiptId
-    if (!outcome.confirmed || receiptId === undefined || receiptId.length === 0) return outcome
+    if (!outcome.confirmed) return withSealedFacts(input, outcome)
+    if (receiptId === undefined || receiptId.length === 0) return outcome
     confirmed.add(receiptId)
     for (const c of outcome.additionalConfirmations ?? [])
       if (c.receiptId !== undefined) confirmed.add(c.receiptId)
@@ -163,6 +212,7 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
     },
     dispose() {
       confirmed.clear()
+      footholds.clear()
     },
   }
 }

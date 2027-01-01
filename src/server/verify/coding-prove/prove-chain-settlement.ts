@@ -65,19 +65,21 @@ import {
 import { chainAblationActorOf } from './prove-chain-ablation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { ScopeEdits } from '../../host-fact-custody-seal.ts'
-import { chainSessionCustodyOf } from './prove-session-custody.ts'
+import { chainSessionCustodyForScope } from './prove-session-custody.ts'
 import { hostSpanOf } from '../../kernel/support/host-order.ts'
 import { mintExchangeId } from '../../core/ids/custody-ids.ts'
-import type {
-  AblationOutcome,
-  BuildableChainEdge,
-  ChainActorAdmission,
-  ChainEdge,
-  ChainEdgeIntent,
-  ChainSettlementOutcome,
-  NotSentAblation,
-  ObservedChainEdge,
-  ResolvedBrowserPivot,
+import {
+  hopIdOf,
+  swapHandles,
+  type AblationOutcome,
+  type BuildableChainEdge,
+  type ChainActorAdmission,
+  type ChainEdge,
+  type ChainEdgeIntent,
+  type ChainSettlementOutcome,
+  type NotSentAblation,
+  type ObservedChainEdge,
+  type ResolvedBrowserPivot,
 } from './prove-chain-types.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -191,8 +193,7 @@ function decoySwapOf(
   const chainOrder = occurrenceOrder(rawTextOf(consumer), chainHandles)
   if (decoyOrder === null || chainOrder === null) return null
   const swap = new Map(decoyOrder.map((d, i) => [d, chainOrder[i]!] as const))
-  const back = (text: string): string =>
-    [...swap].reduce((acc, [from, to]) => acc.replaceAll(from, to), text)
+  const back = (text: string): string => swapHandles(text, swap)
   const backHeaders = Object.fromEntries(
     Object.entries(decoy.rawRequestHeaders).map(([k, v]) => [k, back(v)]),
   )
@@ -249,8 +250,6 @@ function chainSettlementOf(edges: readonly ObservedChainEdge[]): ChainSettlement
   }
   return { kind: 'buildable', edges: buildable }
 }
-
-const hopIdOf = (step: number): string => `hop${step}`
 
 /** The chain's browser pivot over the run fact log: none, refused, or its recorded traces (declared viewers only). */
 function resolveBrowserPivot(
@@ -429,11 +428,8 @@ function settleDeclaredChain(
     return refused('chain_hop_unrecorded', 'a chain edge names no recorded consumer hop')
   const settlement = chainSettlementOf(observed as ObservedChainEdge[])
   if (settlement.kind === 'refused') {
-    const where =
-      settlement.code === 'chain_ablation_unsent'
-        ? `the ablation control of hop ${settlement.edge.intent.consumerStep} was not sent`
-        : 'no chain declared'
-    return refused(settlement.code, where)
+    const { consumerStep } = settlement.edge.intent
+    return refused(settlement.code, `the ablation control of hop ${consumerStep} was not sent`)
   }
   const edges = settlement.edges
   // P5C: every hop and decoy on the live target, or every one of them on ONE probe fork.
@@ -442,7 +438,7 @@ function settleDeclaredChain(
   if (forkSplit !== null) return refused('chain_fork_scope_split', forkSplit)
   const firstStep = hops.length + (pivot === null ? 0 : 1)
   const ports = chainPlaneBindPortsOf(core, state)
-  const projected = planeProjectionOf({ state, chain, ports, hops, edges, firstStep, hopIdOf })
+  const projected = planeProjectionOf({ state, chain, ports, hops, edges, firstStep })
   if (projected.kind === 'refused') return refused(projected.code, projected.detail)
   const planes = projected.planes
   const receipt = compositeReceiptOf(
@@ -462,6 +458,8 @@ function settleDeclaredChain(
     decoy: String(e.ablation.exchange),
     consumer: String(e.consumer),
   }))
+  // `chainForkScopeRefusalOf` proved one universe for every hop and decoy, so the first hop's fork is the chain's.
+  const forkId = state.fork.scopes.find(s => s.exchangeId === hops[0]?.exchangeId)?.forkId ?? null
   const correlations = new Map<string, string[]>()
   const correlate = (id: string, cid: string) =>
     correlations.set(id, [...(correlations.get(id) ?? []), cid])
@@ -483,7 +481,7 @@ function settleDeclaredChain(
       tainted: new Set([...decoyIds, ...acceptedWrites]),
       correlations,
       entities,
-      sessionCustody: chainSessionCustodyOf(runLog, custodyArms, acceptedWrites),
+      sessionCustody: chainSessionCustodyForScope(runLog, custodyArms, acceptedWrites, { forkId }),
     },
     planes,
   )

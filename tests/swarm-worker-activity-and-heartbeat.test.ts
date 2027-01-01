@@ -47,7 +47,7 @@ async function parkedPool(t: TestContext) {
     complete: () => pending,
   }
   const { rt } = await realSwarmRuntime(t, { clock: liveRuntimeAtWall(() => T0) })
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const counters: string[] = []
   const pool = new SwarmWorkerPool({
     rt,

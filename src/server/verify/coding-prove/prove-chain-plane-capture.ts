@@ -50,24 +50,25 @@ import {
   type SendOrderPorts,
 } from '../policy-corroboration/delivery-attribution.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
-import type {
-  BuildableChainEdge,
-  ChainPlane,
-  ChainValueSource,
-  PlaneDeliverySource,
+import {
+  chainScalarOf,
+  hopIdOf,
+  MAX_CHAIN_HOPS,
+  type BuildableChainEdge,
+  type ChainPlane,
+  type ChainValueSource,
+  type PlaneDeliverySource,
 } from './prove-chain-types.ts'
 import { chainAblationActorOf } from './prove-chain-ablation.ts'
 import type { ProvePlaneCapturePort } from './prove-host-ports.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isPlainObject } from './prove-round-params.ts'
 import type { RoundChainState, RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { sendOrderPortsOf } from './prove-send-order-ports.ts'
 import { sensorReachesClone } from './prove-sensor-clone-reach.ts'
-
-// kovo-cap: physical:COMPOSITE_RECEIPT_HOPS — the kernel composite receipt schema bound (`hops .max(8)`).
-const COMPOSITE_HOP_CEILING = 8
 
 export const KOVO_BIND_FROM_HOP_USAGE =
   "kovo.bindFromHop(hopResponse, '/token' | 'data.id', { from?: 'body' | 'location' | 'smtp' | 'webhook' }) -> " +
@@ -89,9 +90,6 @@ const misuse = (problem: string) =>
   new ProveSandboxApiMisuseError(problem, KOVO_BIND_FROM_HOP_USAGE)
 const refusal = (code: PlaneBindRefusalCode, detail: string) =>
   misuse(`kovo.bindFromHop: ${code}: ${detail}`)
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** Where `kovo.bindFromHop`'s options read the value: the hop's own HTTP response, or a lab capture plane. */
 export type BindRequest =
@@ -196,13 +194,6 @@ function bodyDocumentOf(doc: DeliveryDocument, where: string): unknown {
   return doc.body
 }
 
-const scalarOf = (leaf: unknown): string =>
-  typeof leaf === 'string'
-    ? leaf
-    : typeof leaf === 'number' && Number.isFinite(leaf)
-      ? String(leaf)
-      : ''
-
 /** The scalar at a structural delivery pointer (`''`: the address holds no single scalar). */
 function deliveryLeafOf(doc: DeliveryDocument, segs: readonly string[], where: string): string {
   const [root, ...rest] = segs
@@ -210,7 +201,7 @@ function deliveryLeafOf(doc: DeliveryDocument, segs: readonly string[], where: s
     const values = doc.headers.get(rest[0]!.toLowerCase()) ?? []
     return values.length === 1 ? values[0]! : ''
   }
-  if (root === 'body') return scalarOf(getJsonAtPath(bodyDocumentOf(doc, where), rest))
+  if (root === 'body') return chainScalarOf(getJsonAtPath(bodyDocumentOf(doc, where), rest))
   if (root === 'links' && doc.links !== null && (rest.length === 1 || rest.length === 2)) {
     const index = Number(rest[0])
     const link = Number.isInteger(index) && index >= 0 ? doc.links()[index] : undefined
@@ -465,7 +456,6 @@ export interface PlaneProjectionInputs {
   readonly edges: readonly BuildableChainEdge[]
   /** The receipt step of the first plane hop (after the chain hops and a browser pivot hop). */
   readonly firstStep: number
-  readonly hopIdOf: (step: number) => string
 }
 
 /** Project every buildable edge's plane delivery into receipt hops, pivots, value edges and OOB events. */
@@ -474,7 +464,7 @@ export function planeProjectionOf(
 ):
   | { readonly kind: 'built'; readonly planes: PlaneProjection }
   | { readonly kind: 'refused'; readonly code: PlaneRefusalCode; readonly detail: string } {
-  const { chain, hopIdOf } = inputs
+  const { chain } = inputs
   const hops: HopReceipt[] = []
   const pivots: CausalEdgeBinding[] = []
   const digestsOf = new Map<string, Set<string>>()
@@ -536,8 +526,8 @@ export function planeProjectionOf(
     })
   }
   const total = inputs.firstStep + hops.length
-  if (total > COMPOSITE_HOP_CEILING) {
-    const detail = `${total} receipt hops exceed the kernel bound of ${COMPOSITE_HOP_CEILING}`
+  if (total > MAX_CHAIN_HOPS) {
+    const detail = `${total} receipt hops exceed the kernel bound of ${MAX_CHAIN_HOPS}`
     return { kind: 'refused', code: 'chain_plane_hop_ceiling', detail }
   }
   const oobEvents = [...sources.values()].map((s): HostOobCallbackFact => ({
