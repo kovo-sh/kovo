@@ -153,6 +153,7 @@ test('deleteRun keeps a tenant blob still referenced as a sibling run request bo
   const aReqFile = tenantBlobFile(dir, tenant, a.reqBodyArtifactId!)
   assert.ok(existsSync(sharedFile) && existsSync(aReqFile))
 
+  store.command({ requestId: randomUUID(), runId: runA.run.id, action: 'stop' })
   assert.equal(store.deleteRun(runA.run.id).deleted, true)
   assert.equal(
     existsSync(sharedFile),

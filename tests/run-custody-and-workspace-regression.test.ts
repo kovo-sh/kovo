@@ -64,6 +64,7 @@ import * as tables from '../src/server/storage/schema.ts'
 import { cleanupRunFilesOnDisk } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 // Consolidated from tests/fix-m16-runid-vault.test.ts.
 describe('run-id vault threading and batched flush', () => {
@@ -129,7 +130,7 @@ describe('run-id vault threading and batched flush', () => {
       consent: true,
       ...(opts.approvedPersonaIds ? { approvedPersonaIds: opts.approvedPersonaIds } : {}),
     }))
-    store.updateRun(runId, { phase: 'investigation', status: 'running' })
+    placeRun(store, runId, { phase: 'investigation', status: 'running' })
     return store.run(runId)
   }
 
@@ -451,7 +452,8 @@ describe('run-id vault threading and batched flush', () => {
       durationMs: 4,
     })
 
-    // Delete runA via Store.deleteRun while late exchanges for runA arrive alongside live runB writes
+    // Stop and delete runA via Store.deleteRun while late exchanges for runA arrive alongside live runB writes
+    store.command(runCommand.parse({ requestId: randomUUID(), runId: runA.id, action: 'stop' }))
     store.deleteRun(runA.id)
 
     // Queue interleaved exchanges for deleted runA and live runB into the SAME pending batch (synchronously, before microtask flush)
@@ -598,11 +600,12 @@ describe('run-id vault threading and batched flush', () => {
     mkdirSync(join(dir, 'capability-vaults'), { recursive: true })
     writeFileSync(vaultFileA, '{"runId":"a"}', { mode: 0o600 })
     assert.equal(existsSync(vaultFileA), true)
+    store.command(runCommand.parse({ requestId: randomUUID(), runId: runA.id, action: 'stop' }))
     store.deleteRun(runA.id)
     assert.equal(existsSync(vaultFileA), false, 'Store.deleteRun must remove capability-vaults/<runA>.json')
 
     // Finalizing runB via scheduleFinalReport evicts runB from RAM capabilityVaults
-    store.updateRun(runB.id, { phase: 'verification', status: 'running' })
+    placeRun(store, runB.id, { phase: 'verification', status: 'running' })
     const runBVerifying = store.run(runB.id)
     ;(execution as unknown as { scheduleFinalReport: (r: typeof runBVerifying) => void }).scheduleFinalReport(runBVerifying)
     assert.equal(store.run(runB.id).status, 'complete')
@@ -1066,9 +1069,9 @@ describe('immutable repo snapshots', () => {
     const pausedRun = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Paused run' }))
     const completeRun = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Complete run' }))
 
-    store.db.update(tables.runs).set({ status: 'running' }).where(eq(tables.runs.id, runningRun.id)).run()
-    store.db.update(tables.runs).set({ status: 'paused' }).where(eq(tables.runs.id, pausedRun.id)).run()
-    store.db.update(tables.runs).set({ status: 'complete' }).where(eq(tables.runs.id, completeRun.id)).run()
+    placeRun(store, runningRun.id, { status: 'running' })
+    placeRun(store, pausedRun.id, { status: 'paused' })
+    placeRun(store, completeRun.id, { status: 'complete' })
 
     assert.equal(store.run(runningRun.id).status, 'running')
     assert.equal(store.run(pausedRun.id).status, 'paused')

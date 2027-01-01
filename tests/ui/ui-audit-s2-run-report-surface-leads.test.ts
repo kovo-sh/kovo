@@ -26,6 +26,7 @@ import { openPrimedStore } from '../helpers/store-template.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { ensureUiBuilt, resolveSharedChromium } from './shared-browser-fixture.ts'
+import { placeRun } from '../helpers/place-run.ts'
 
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
 const APP = 'http://127.0.0.1:4310'
@@ -139,7 +140,7 @@ async function seedFinishedRun(store: Store): Promise<string> {
   const threat = [{ origin: APP, riskTier: 'low' as const, surfaceTags: [], rationale: 'Listed.' }]
   store.saveThreatModel(store.run(run.id), threat, 'Saved.')
   store.updateWorker(worker.id, { status: 'complete', turnsUsed: 75, outcome: 'Finished.' })
-  store.updateRun(run.id, { status: 'complete', phase: 'complete' })
+  placeRun(store, run.id, { status: 'complete', phase: 'complete' })
   store.writeReport(store.run(run.id), false, { coverageSummary: SUMMARY })
   return run.id
 }

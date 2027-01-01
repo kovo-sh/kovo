@@ -19,6 +19,7 @@ import type { ActiveJobs } from '../src/server/orchestration/active-jobs.ts'
 import type { ExecCoordinatorTask } from '../src/server/orchestration/exec-exchange.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 interface WakeInternals {
   active: ActiveJobs
@@ -69,7 +70,7 @@ function setup(t: TestContext) {
     sourceMode: 'public',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   store.runsWithPendingRetests = () => []
   store.runnable = () => []
   const run = store.run(runId)

@@ -32,6 +32,7 @@ import { projectsRpc } from '../src/server/app/rpc/projects.ts'
 import { Execution } from '../src/server/execution.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const PLAIN = 'http://api:3001'
 /** More than the dashboard lists. */
@@ -62,7 +63,7 @@ function server(t: TestContext) {
       ...{ capabilityTier: 2 as const, budgetUsd: 5, budgetRequests: 50, maxRpsPerOrigin: 10 },
       ...{ workerConcurrency: 1, workerMaxTurns: 5, approvedPersonaIds: [] },
     })
-    store.updateRun(id, state)
+    placeRun(store, id, state)
     return id
   }
   /** Newer runs that have ended, so that the dashboard's lists do not hold an older one. */
