@@ -89,4 +89,20 @@ describe('an id-less principal_b read on another target binds the readback only 
     assert.equal(r.satisfied, true, r.reason)
     assert.equal(r.evidence?.crossTenant, true)
   })
+  const nested = { title: 'Draft', summary: 'quarterly figures', owner: { title: 'Lead' } }
+  for (const [name, read] of Object.entries({
+    data: { data: nested },
+    note: { note: nested },
+    'data beside a status flag': { success: true, data: nested },
+  })) {
+    it(`TP twin: confirms when principal_b's item read wraps the same record (${name})`, () => {
+      const r = assess(read)
+      assert.equal(r.satisfied, true, r.reason)
+      assert.equal(r.evidence?.crossTenant, true)
+    })
+  }
+  it('FP pin: rejects an unrelated wrapped note, also when one of its fields is equal', () => {
+    for (const summary of ['two roles', 'quarterly figures'])
+      assert.equal(assess({ data: { title: 'Hiring plan', summary } }).satisfied, false)
+  })
 })
