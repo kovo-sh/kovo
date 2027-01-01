@@ -60,6 +60,7 @@ import type {
 } from './prove-host-ports.ts'
 import { provePriorRunGrants } from './prove-prior-run-grants.ts'
 import { priorRunPersonasOf } from './prove-prior-run-personas.ts'
+import type { GuestEntryPage } from '../../core/http/guest-entry-page.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import {
   resolveKernelVulnClass,
@@ -153,6 +154,8 @@ export interface CodingProveHostOptions {
   readonly allowedOrigins?: readonly string[]
   /** The project's own addresses outside that scope (`uncoveredOriginsOf`): a refusal there says so; absent = none known. */
   readonly uncoveredOrigins?: readonly string[]
+  /** The pages the run's sign-ins passed while still signed out (`vaultGuestEntryPages`); absent = no sign-in was captured. */
+  readonly guestEntryPages?: () => readonly GuestEntryPage[]
   /**
    * Single-hop brokered send: MUST NOT follow redirects (each recorded exchange pairs one request with
    * its own response + exchange id). `signal` aborts the round's in-flight sends on script timeout. The transport puts
@@ -258,6 +261,8 @@ export interface ProveHostCore {
   readonly allowedOrigins: ReadonlySet<string>
   /** The project's own addresses that the run does not cover: only the text of a refusal reads them (`uncoveredNote`). */
   readonly uncoveredOrigins: ReadonlySet<string>
+  /** Where a signed-out visitor may get a cookie, as the run's sign-ins saw it; read live, since a persona may sign in mid-run. */
+  readonly guestEntryPages: () => readonly GuestEntryPage[]
   readonly sendFn: CodingProveHostOptions['send']
   readonly browser: ProveBrowserBinding
   readonly oobCustody: ProveOobCustodyPort
@@ -340,6 +345,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     targetOrigin,
     allowedOrigins: allowedSet,
     uncoveredOrigins: new Set(opts.uncoveredOrigins),
+    guestEntryPages: opts.guestEntryPages ?? (() => []),
     // RSR-W0 P1 #6: every host-persona hop's fact is attributed to the persona incarnation it rode.
     sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions, {
       evidence: opts.evidence,

@@ -16,7 +16,7 @@
  *   - absent-object controls: an anonymous read answered `2xx` with an error beside other members is re-asked for two
  *     freshly drawn ids ({@link sendAbsentObjectControls}); the kernel decides whether it was a refusal.
  *   - page twins: a read the cookie-less control was not shown is asked again with made-up credentials, then with the
- *     cookies the start page hands a visitor ({@link sendPageTwins}): a page either one opens is public too.
+ *     cookies the app hands a visitor ({@link sendPageTwins}): a page either one opens is public too.
  */
 import { randomInt, randomUUID } from 'node:crypto'
 import {
@@ -52,7 +52,7 @@ import {
 } from './made-up-twin-lane.ts'
 import {
   anonCallsOf,
-  endStartPageGuest,
+  endGuest,
   is2xx,
   pageTwinOf,
   sendCounted,
@@ -317,11 +317,14 @@ export async function runIsolatedAnonControl(
   send: AnonControlSend,
 ): Promise<void> {
   await sendIsolatedControl(core, state, probe, plan, send)
-  const guest = await sendPageTwins(core, state, probe, plan, send)
-  // A soft error at the probe's address vetoes a write or delete round too, and it may be a script's own read, so this
-  // hangs on no placement, probe method or host send (no such reply: nothing is sent).
-  await sendAbsentObjectControls(core, state, probe, send)
-  if (guest === 'warmed') endStartPageGuest(core, state)
+  const guestJar = await sendPageTwins(core, state, probe, plan, send)
+  try {
+    // A soft error at the probe's address vetoes a write or delete round too, and it may be a script's own read, so this
+    // hangs on no placement, probe method or host send (no such reply: nothing is sent).
+    await sendAbsentObjectControls(core, state, probe, send)
+  } finally {
+    if (guestJar === 'opened') endGuest(core, state)
+  }
 }
 
 async function sendIsolatedControl(
