@@ -36,7 +36,7 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
-const ORIGIN = 'https://app-a.retest-jar.example'
+const ORIGIN = 'https://app-a-retest-jar'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const HANDLES = ['victor', 'carol', 'bob'] as const
 type Handle = (typeof HANDLES)[number]

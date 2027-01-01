@@ -104,7 +104,7 @@ export interface SimScanOptions {
   readonly worker?: SimWorker
   /** `hasty`: the Root asks to finish without waiting first, and waits only once refused (default: it waits). */
   readonly root?: 'patient' | 'hasty'
-  /** Attach the scan to a loopback lab whose forks behave like this (default: a remote target nothing forks). */
+  /** Attach the scan to a loopback lab whose forks behave like this (default: a lab container nothing forks). */
   readonly fork?: SimForkBehavior
   /** The operator's stop, or with `keepDir` the instant the process of a crashed scan ends. */
   readonly signal?: AbortSignal
@@ -155,7 +155,7 @@ export interface SimEvent {
   readonly detail: Readonly<Record<string, unknown>>
 }
 
-/** One stored exchange (`broker_exchanges`), with the universe its response headers name (`null`: a remote target). */
+/** One stored exchange (`broker_exchanges`), with the universe its response headers name (`null`: a target without forks). */
 export interface SimExchange {
   readonly id: string
   /** `<METHOD> <path and query>`. */
@@ -204,7 +204,7 @@ export interface SimScan {
   readonly persisted: SimPersisted
   /** What a restarted scan found in the dead process's store (`null`: no restart). */
   readonly recovered: SimPersisted | null
-  /** `null`: the scan had a remote target. */
+  /** `null`: the scan's target had no forks. */
   readonly forks: SimForks | null
   readonly runtime: SimRuntime
   readonly events: readonly SimEvent[]
@@ -465,7 +465,7 @@ function resumeRun(
 export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
   const { seed, restart, tapes = createSimTapes(seed), root = 'patient' } = options
   if (options.app !== undefined && options.fork !== undefined)
-    throw new Error('a fault app is a remote target: nothing forks it')
+    throw new Error('a fault app has no lab copies: nothing forks it')
   const dir = options.keepDir ?? storeScratchDir('kovo-sim-scan-')
   // A restart recovers on the run's own clock, below.
   const storage =

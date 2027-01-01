@@ -39,16 +39,17 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 const SESSION_LINE = 'sid=lab_session_0123456789abcdef; Path=/; HttpOnly; Secure; SameSite=Lax'
 const HOST_PREFIXED_LINE = '__Host-csrf=lab_csrf_0123456789; Path=/; Secure'
-const LAB_ORIGIN = 'http://10.0.0.5:3000'
+const LAB_ORIGIN = 'http://app:3000'
 /** An allowlisted plain-HTTP origin that is NOT lab-shaped (a dotted public hostname): outside the lab grant. */
 const NON_LAB_ORIGIN = 'http://sso.app-a.example:3000'
 
-function labStore(t: TestContext, ...seeds: string[]) {
+function labStore(t: TestContext, seed: string) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lab-secure-cookie-'))
   const storage = new Store(dir)
   t.after(() => {
@@ -58,7 +59,7 @@ function labStore(t: TestContext, ...seeds: string[]) {
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
     name: 'Lab secure cookie',
-    seeds,
+    seeds: [seed],
     environment: 'local-lab',
   })
   return { storage, projectId }
@@ -213,7 +214,8 @@ async function signInDroppingCookie(
 ) {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const origin = LAB_ORIGIN
-  const { storage, projectId } = labStore(t, ...new Set([origin, cookieOrigin]))
+  const { storage, projectId } = labStore(t, origin)
+  storeLegacyLabScope(storage, projectId, cookieOrigin)
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),
     projectId,
@@ -302,7 +304,7 @@ async function signInDroppingCookie(
       if (opts.launches) opts.launches.count += 1
       return browser
     },
-    resolveHost: async () => [new URL(origin).hostname],
+    resolveHost: async () => ['172.18.0.5'],
   })
   // The server's lab flag at sign-in time decides the plaintext grant (off = HTTPS-only for the same project).
   using _signInEnv = withEnv({ KOVO_ALLOW_LOCAL_LAB: opts.labEnabledAtSignIn ? '1' : undefined })
@@ -365,7 +367,7 @@ async function staleCookieProject(t: TestContext, withLoginPersona: boolean) {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><form><input type="password"></form>')
   })
-  const origin = `http://app-a.lab:${app.port}`
+  const origin = `http://app-a:${app.port}`
   const { storage, projectId } = labStore(t, origin)
   const persona = createProjectPersona(storage, {
     requestId: randomUUID(),

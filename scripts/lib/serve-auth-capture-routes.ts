@@ -1,5 +1,9 @@
 /** Option 4: interactive browser login capture endpoints `/_kovo/auth-capture/*` (split from `scripts/serve.ts`). */
-import { assetOriginForEnvironment, isLocalLabEnvEnabled } from '../../src/domain.ts'
+import {
+  assetOriginForEnvironment,
+  isLocalLabEnvEnabled,
+  supportOriginForEnvironment,
+} from '../../src/domain.ts'
 import { wwwSiblingOrigin } from '../../src/server/boundary/auth/browser-session-auth.ts'
 import type {
   CaptureKeyInput,
@@ -72,7 +76,7 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
     if (parsedSib.success) mergedAllowed.add(parsedSib.data)
   }
   for (const candidate of explicitAllowedOrigins.slice(0, 64)) {
-    const parsedCandidate = originPolicy.safeParse(candidate)
+    const parsedCandidate = supportOriginForEnvironment(projectEnv).safeParse(candidate)
     if (!parsedCandidate.success) {
       return sendJson(res, 400, {
         error:

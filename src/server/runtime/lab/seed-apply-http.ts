@@ -151,6 +151,7 @@ export async function sendSeedRequest(
       { method: req.method, headers: wire, body, signal: state.signal },
       {
         ...{ allowLocalLab: true, allowedOrigins: [url.origin], ...NODE_FETCH_LIMITS },
+        labTargetOrigin: origin => origin === url.origin,
         maxResponseBytes: CAPTURED_WIRE_VAULT_MAX_BYTES,
       },
     )

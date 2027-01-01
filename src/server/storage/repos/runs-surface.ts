@@ -6,6 +6,7 @@
 import { eq } from 'drizzle-orm'
 import {
   assetOriginForEnvironment,
+  supportOriginForEnvironment,
   DEFAULT_APPROVAL_LEASE_TTL_MS,
   defaultMaxUsesForLeaseScope,
   type ApprovalBlastRadiusPreview,
@@ -79,7 +80,9 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
       () => {
         const currentRun = this.run(run.id)
         const project = this.projects.project(currentRun.projectId)
-        const validated = assetOriginForEnvironment(project.environment).parse(origin)
+        const validator =
+          role === 'target' ? assetOriginForEnvironment : supportOriginForEnvironment
+        const validated = validator(project.environment).parse(origin)
         const normalized = normalizeScopeOrigin(validated) ?? validated
         const candidate = currentRun.candidates.find(
           item => normalizeScopeOrigin(item.origin) === normalized,

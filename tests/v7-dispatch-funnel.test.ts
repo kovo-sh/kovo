@@ -16,7 +16,7 @@ import { stepKillsDependents, type ChainStepStatus } from '../src/step-status.ts
 import type { Store } from '../src/server/store.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
-const origin = 'https://app.example.invalid'
+const origin = 'https://app.localhost'
 
 async function planRun(t: TestContext): Promise<{
   storage: Store
