@@ -11,10 +11,10 @@
  * The other files there have had one form since that version. `tests/older-kovo-reads-files-after-way-back.test.ts` gives each of them,
  * with every field that this version knows, to the readers of the published versions.
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
-import { rewriteFileDurable } from '../core/fs/durable-file.ts'
+import { rewriteFilesDurable } from '../core/fs/durable-file.ts'
 import { PERSONA_SIDECARS } from '../core/ports/persona-sidecars.ts'
 
 /** `as_is`: whatever is there; `each`: every entry of a list, or of a map whose names are data; `only`: no more than these fields. */
@@ -124,8 +124,30 @@ function* newerFiles(directory: string): Generator<{ path: string; body: string 
   }
 }
 
-/** Leave out of each file what an older Kovo does not know. With the server stopped; once more does nothing. */
+/** The disk has no room for the files that have to be written. Each file is as it was. */
+export class NoRoomForFilesError extends Error {
+  override readonly name = 'NoRoomForFilesError'
+  /** What all of them take on the disk. */
+  readonly bytes: number
+
+  constructor(bytes: number, options: ErrorOptions) {
+    super('The files beside the database do not fit on the disk.', options)
+    this.bytes = bytes
+  }
+}
+
+/**
+ * Leave out of each file what an older Kovo does not know, of all of them or of none. With the server stopped; once more does nothing.
+ */
 export function readableForOlder(directory: string): void {
-  // Of a credential and its two kinds of session files, the one that was written last counts: each keeps its time.
-  for (const { path, body } of newerFiles(directory)) rewriteFileDurable(path, body)
+  const files = [...newerFiles(directory)]
+  try {
+    // Of a credential and its two kinds of session files, the one that was written last counts: each keeps its time.
+    rewriteFilesDurable(files)
+  } catch (error) {
+    if (!['ENOSPC', 'EDQUOT'].includes(String((error as NodeJS.ErrnoException).code))) throw error
+    const { bsize } = statfsSync(directory)
+    const blocks = files.map(({ body }) => Math.ceil(Buffer.byteLength(body) / bsize))
+    throw new NoRoomForFilesError(blocks.reduce((sum, some) => sum + some, 0) * bsize, { cause: error })
+  }
 }

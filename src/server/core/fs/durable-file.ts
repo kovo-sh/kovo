@@ -42,13 +42,25 @@ export function createFileDurable(path: string, data: string | Uint8Array): void
   })
 }
 
-/** {@link writeFileDurable} for a file that is there: it keeps its rights and the time of its last write. */
-export function rewriteFileDurable(path: string, data: string | Uint8Array): void {
-  const { atimeMs, mtimeMs, mode } = statSync(path)
-  place(resolve(path), data, mode & 0o777, (fresh, target) => {
-    utimesSync(fresh, atimeMs / 1000, mtimeMs / 1000)
-    renameSync(fresh, target)
-  })
+/**
+ * {@link writeFileDurable} for files that are there: each keeps its rights and the time of its last write. All of them are written before
+ * the first one takes its place, so a disk without room for all leaves every file as it was.
+ */
+export function rewriteFilesDurable(files: readonly { path: string; body: string }[]): void {
+  const written: { readonly fresh: string; readonly path: string }[] = []
+  try {
+    for (const { path, body } of files) {
+      const { atimeMs, mtimeMs, mode } = statSync(path)
+      const fresh = writeBeside(path, body, mode & 0o777)
+      written.push({ fresh, path })
+      utimesSync(fresh, atimeMs / 1000, mtimeMs / 1000)
+    }
+    for (const { fresh, path } of written) renameSync(fresh, path)
+  } catch (error) {
+    for (const { fresh } of written) rmSync(fresh, { force: true })
+    throw error
+  }
+  for (const directory of new Set(files.map(({ path }) => dirname(path)))) syncDirectory(directory)
 }
 
 function place(
@@ -59,6 +71,21 @@ function place(
 ): void {
   const directory = dirname(path)
   const firstMade = mkdirSync(directory, { recursive: true, mode: 0o700 })
+  const fresh = writeBeside(path, data, mode)
+  try {
+    put(fresh, path)
+  } catch (error) {
+    rmSync(fresh, { force: true })
+    throw error
+  }
+  syncDirectory(directory)
+  if (firstMade === undefined) return
+  for (let made = directory; made.length >= firstMade.length; made = dirname(made))
+    syncDirectory(dirname(made))
+}
+
+/** `data` in a new file beside `path`, on the disk when this returns with its name. Without room for it nothing is left there. */
+function writeBeside(path: string, data: string | Uint8Array, mode: number): string {
   const fresh = `${path}.${randomUUID()}.tmp`
   const fd = openSync(fresh, 'wx', mode)
   try {
@@ -75,15 +102,11 @@ function place(
     } finally {
       closeSync(fd)
     }
-    put(fresh, path)
+    return fresh
   } catch (error) {
     rmSync(fresh, { force: true })
     throw error
   }
-  syncDirectory(directory)
-  if (firstMade === undefined) return
-  for (let made = directory; made.length >= firstMade.length; made = dirname(made))
-    syncDirectory(dirname(made))
 }
 
 const isCode = (error: unknown, codes: readonly string[]): boolean =>

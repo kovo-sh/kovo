@@ -137,7 +137,13 @@ async function computer(
   const onDatabase = action => {
     if (action === 'back') {
       let back = null
-      if (docker.killAt === null) return goBack(docker.data)
+      if (docker.killAt === null)
+        try {
+          return goBack(docker.data)
+        } catch (error) {
+          // As the program itself answers it.
+          return { kind: 'failed', reason: error.message }
+        }
       const isKilled = killedAtWrite(docker.killAt, () => void (back = goBack(docker.data)))
       docker.killAt = null
       return isKilled ? null : back
@@ -1367,6 +1373,164 @@ test('the key of a model that is on was replaced: --back says so, whether the ot
     for (const { data } of [question, back]) assert.match(data.message, AGAIN)
     assert.equal(notes().steps.model_key.status, 'pending')
   }
+})
+
+/** One model of setup's own and one that the user added in the dashboard, both on; `whose` key was replaced since the update. */
+async function twoModels(t, whose) {
+  const pc = await updated(t)
+  const other = { name: 'mine', endpoint: 'https://other.test/v1' }
+  await saveKey(pc, 'key-of-setup')
+  await saveKey(pc, 'key-of-dashboard', other)
+  asBefore(pc)
+  assert.equal((await pc.json()).data.kind, 'upgraded')
+  let profileId
+  await withStore(pc, store => {
+    for (const { id, endpoint } of store.modelProviderRows.list()) {
+      const isOwn = endpoint === MODEL.endpoint
+      if (isOwn) profileId = store.modelProfileRows.list().find(row => row.providerId === id).id
+      if (whose === 'both' || isOwn === (whose === 'setup'))
+        rotateModelProviderKey({ requestId: 'r', providerId: id, key: 'key-since' }, store)
+    }
+  })
+  return { pc, profileId }
+}
+const IN_DASHBOARD = /in the dashboard, under Settings > Providers/
+
+for (const whose of ['dashboard', 'setup'])
+  test(`of two models only the key of the one from ${whose} was replaced: --back keeps setup's step while its key is there, also when it is cut off before any step`, async t => {
+    const isOwnThere = whose === 'dashboard'
+    const { pc, profileId } = await twoModels(t, whose)
+    const details = { source: 'oauth', profileId }
+    const step = { status: 'done', at: AT, details }
+    const notes = await setUp(pc, { model_key: step })
+    const question = await pc.json({ back: true })
+    assert.equal(question.status, 'needs_human')
+    assert.match(question.data.message, AGAIN)
+    assert.equal(IN_DASHBOARD.test(question.data.message), isOwnThere, question.data.message)
+    signedInHere(pc)
+    const before = mkdtempSync(join(tmpdir(), 'kovo-before-back-'))
+    t.after(() => rmSync(before, { recursive: true, force: true }))
+    const folders = { home: pc.home, data: pc.docker.data }
+    const copyAll = (from, to) => cpSync(from, to, { recursive: true, preserveTimestamps: true })
+    for (const [name, folder] of Object.entries(folders)) copyAll(folder, join(before, name))
+    const asUpdated = () => {
+      for (const [name, folder] of Object.entries(folders)) {
+        rmSync(folder, { recursive: true })
+        copyAll(join(before, name), folder)
+      }
+      pc.docker.on = true
+    }
+    const back = () => pc.json({ back: true, yes: true })
+    const ofKey = ({ data }) => data.message.slice(data.message.indexOf('Then give'))
+    const whole = ofKey(await back())
+    assert.match(whole, AGAIN)
+    assert.match(whole, IN_DASHBOARD)
+    assert.equal(/`kovo setup` asks for it/.test(whole), !isOwnThere, whole)
+    let at = 1
+    for (; ; at += 1) {
+      asUpdated()
+      if (!(await cutOffAt(pc, at, back))) break
+      const answer = await back()
+      assert.equal(answer.status, 'ok', answer.data.message)
+      assert.equal(ofKey(answer), whole, `cut off before step ${at}`)
+      assert.equal(commands(answer).includes('kovo setup --json'), !isOwnThere)
+      assert.deepEqual(notes().steps.model_key, isOwnThere ? step : { status: 'pending' })
+    }
+    assert.ok(at > 8, `${at} steps`)
+  })
+
+test("setup's own key was replaced, or nothing tells whose key it saved: setup asks for one, and the answer names the dashboard for another model", async t => {
+  for (const [whose, isKnown] of [
+    ['setup', true],
+    ['both', true],
+    ['dashboard', false],
+  ]) {
+    const { pc, profileId } = await twoModels(t, whose)
+    const details = isKnown ? { profileId } : {}
+    const notes = await setUp(pc, { model_key: { status: 'done', at: AT, details } })
+    const question = await pc.json({ back: true })
+    const back = await pc.json({ back: true, yes: true })
+    assert.deepEqual([question.status, back.status], ['needs_human', 'ok'])
+    for (const { data } of [question, back]) assert.match(data.message, AGAIN)
+    assert.match(back.data.message, /once that version runs, `kovo setup` asks for it/)
+    assert.equal(IN_DASHBOARD.test(back.data.message), whose !== 'both', back.data.message)
+    assert.ok(commands(back).includes('kovo setup --json'))
+    assert.equal(notes().steps.model_key.status, 'pending')
+  }
+})
+
+/** Every file below `folder` with its bytes, its rights and the time of its last write. */
+const bytesIn = folder =>
+  Object.fromEntries(
+    readdirSync(folder, { recursive: true })
+      .filter(name => statSync(join(folder, name)).isFile())
+      .toSorted()
+      .map(name => {
+        const { mode, mtimeMs } = statSync(join(folder, name))
+        return [name, [readFileSync(join(folder, name)).toString('base64'), mode, mtimeMs]]
+      }),
+  )
+
+/** From here on the disk of `folder` has room for so many bytes of new files. One that takes the place of another frees nothing. */
+function withRoom(t, folder, bytes) {
+  const { writeFileSync: write } = fs
+  const room = { bytes }
+  const undo = () => {
+    fs.writeFileSync = write
+    syncBuiltinESMExports()
+  }
+  fs.writeFileSync = (file, data, ...more) => {
+    // Only the files that are made with a descriptor: those are written for good.
+    if (typeof file === 'number') {
+      const size = Buffer.byteLength(data)
+      if (size > room.bytes) {
+        write(file, String(data).slice(0, room.bytes), ...more)
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+      }
+      room.bytes -= size
+    }
+    return write(file, data, ...more)
+  }
+  syncBuiltinESMExports()
+  t.after(undo)
+  return { room, undo }
+}
+
+test('the disk is too full for the files of the accounts: --back says how much room it needs and that nothing was changed, and goes back once there is room', async t => {
+  const pc = await updated(t)
+  const isNewer = signedInHere(pc)
+  const credentials = join(pc.docker.data, 'credentials')
+  // Two more accounts, with what their apps keep in the browser.
+  const sizes = [2_500_000, 1_200_000]
+  for (const [i, size] of sizes.entries()) {
+    const origins = [{ localStorage: { notes: 'x'.repeat(size) } }]
+    const session = { headers: {}, origins, signedInAs: { issuer: 'i', subject: 's' } }
+    const path = join(credentials, `persona-${i + 1}.v3.session`)
+    writeFileSync(path, JSON.stringify({ v: 3, session }), { mode: 0o600 })
+  }
+  assert.equal((await pc.json()).data.kind, 'upgraded')
+  pc.sql("UPDATE workspaces SET name = 'since'")
+  const before = bytesIn(pc.docker.data)
+  // The first files fit, and the last one does not.
+  const { room, undo } = withRoom(t, pc.docker.data, 3_000_000)
+  const refused = await pc.json({ back: true, yes: true })
+  assert.equal(refused.status, 'error')
+  const { message } = refused.data
+  const start = `kovo up --dir ${pc.home}`
+  assert.match(message, /^Kovo did not go back: The disk with Kovo's data is too full/)
+  assert.match(message, /Nothing was changed: the database and the files are as before\./)
+  assert.ok(message.includes(`The server is stopped, and \`${start}\` starts this version`), message)
+  assert.equal(pc.docker.on, false)
+  assert.deepEqual(bytesIn(pc.docker.data), before)
+  const named = Number(/needs about ([\d.]+) MB of free space/.exec(message)?.[1]) * 1e6
+  const needed = sizes.reduce((sum, size) => sum + size, 0)
+  assert.ok(named > needed && named < needed * 1.2, message)
+
+  room.bytes = named
+  const back = await pc.json({ back: true, yes: true })
+  undo()
+  assert.equal(back.status, 'ok', back.data.message)
+  assert.deepEqual([pc.name(), isNewer()], ['before', false])
 })
 
 test('nobody ever gave Kovo a key: neither the question of --back nor its answer speaks of one, also on a second try', async t => {

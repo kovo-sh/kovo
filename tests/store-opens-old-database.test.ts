@@ -248,7 +248,12 @@ test('before form 15, where each model names its own key: a look at the database
     const look = lookAtStore(dir)
     return look.kind === 'database' && look.modelKey
   }
+  const withKey = () => {
+    const look = lookAtStore(dir)
+    return look.kind === 'database' && look.modelsWithKey
+  }
   assert.equal(modelKey(), 'missing')
+  assert.deepEqual(withKey(), [])
   writeFileSync(join(credentials, 'cred-1'), 'key', { mode: 0o600 })
   assert.equal(modelKey(), 'there')
   const db = new DatabaseSync(join(dir, 'kovo.sqlite'))
@@ -257,6 +262,7 @@ test('before form 15, where each model names its own key: a look at the database
   assert.equal(modelKey(), 'there', 'one that is off needs none')
   db.exec("UPDATE model_profiles SET enabled = 1 WHERE id = 'mp-2'")
   assert.equal(modelKey(), 'missing')
+  assert.deepEqual(withKey(), [String(db.prepare("SELECT id FROM model_profiles WHERE credential_id = 'cred-1'").get()?.id)])
   db.close()
 })
 
