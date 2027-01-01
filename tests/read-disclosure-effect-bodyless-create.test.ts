@@ -3,6 +3,7 @@
  * body, so `created_by_plant` confirms it like a JSON create. Every other plane that names the viewer still rejects.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
@@ -15,7 +16,7 @@ const settle = (request: CausalProofRequest): string => {
   return String('reason' in r.unsat ? r.unsat.reason : r.unsat.code)
 }
 type Plant = CausalProofRequest['ledger'][number]
-const me: Row = { id: 'me', who: 'viewer', path: '/api/me', body: { id: 7, name: 'vera' } }
+const me: Row = { id: 'me', who: 'viewer', path: '/api/me', body: { id: 7, name: 'Vera Chen' } }
 const bodyless = (query = '', over: Partial<Row> = {}) =>
   createdRecordDisclosure({
     before: [me],
@@ -26,15 +27,18 @@ test('@kernel TP: a create with no request body that names nobody confirms', () 
   const request = bodyless()
   assert.equal(request.ledger.find(x => x.exchangeId === 'plant')?.requestBody, null)
   assert.equal(settle(request), 'confirmed')
-  // Noisy twin: a recipient that is somebody else, and a number that only contains the viewer's id.
+  // Noisy twin: a recipient that is somebody else, a '+'-spaced title, and a number that only contains the viewer's id.
   assert.equal(settle(bodyless('&to=12&title=Quarter%2017')), 'confirmed')
+  assert.equal(settle(bodyless('&to=12&title=Quarter+17')), 'confirmed')
 })
 
 test('@kernel FP: a create with no request body that names the viewer on another plane rejects', () => {
   const rounds: Record<string, CausalProofRequest> = {
     'query id': bodyless('&to=7'),
     'query prefixed id': bodyless('&to=user%3A7'),
-    'query name': bodyless('&to=Vera'),
+    'query name': bodyless('&to=Vera%20Chen'),
+    'query plus-encoded name': bodyless('&to=Vera+Chen'),
+    'query plus-encoded key': bodyless('&Vera+Chen=1'),
     'target path': bodyless('', { path: `/api/users/7/notes?memo=${SECRET}` }),
     'response only': bodyless('', { body: { id: 'n-77f3a9', to: 7 } }),
   }
@@ -65,9 +69,37 @@ test('@kernel FP: a create whose body was sent but not recorded as wire text nev
     withPlant(() => ({ requestJson: { to: 7 } })),
     'plant_not_served_write',
   )
-  // Only the framing headers show that a body was sent.
+  // Framing or content-declaring headers show that a body was sent.
   assert.equal(framed('Content-Length', '8'), 'plant_names_viewer')
   assert.equal(framed('transfer-encoding', 'chunked'), 'plant_names_viewer')
+  assert.equal(framed('content-encoding', 'gzip'), 'plant_names_viewer')
+  assert.equal(framed('content-range', 'bytes 0-15/16'), 'plant_names_viewer')
+  assert.equal(
+    framed('content-type', 'multipart/form-data; boundary=----FormBoundary'),
+    'plant_names_viewer',
+  )
+  assert.equal(framed('expect', '100-continue'), 'plant_names_viewer')
   // TP twin: a client that frames an empty body sent none.
   assert.equal(framed('content-length', '0'), 'confirmed')
+  assert.equal(framed('content-type', 'application/json; charset=utf-8'), 'confirmed')
+  assert.equal(framed('content-encoding', 'identity'), 'confirmed')
 })
+
+interface CorpusPin {
+  readonly id: string
+  readonly side: 'fp' | 'tp'
+  readonly request: CausalProofRequest
+  readonly expected: { readonly confirmed: boolean; readonly reason: string }
+}
+for (const file of [
+  'r305-bodyless-create-query-plus-and-h2-body-headers-fp.json',
+  'r305-bodyless-create-query-plus-and-h2-body-headers-tp.json',
+]) {
+  const { causalSealerPins } = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${file}`, import.meta.url), 'utf8'),
+  ) as { readonly causalSealerPins: readonly CorpusPin[] }
+  for (const pin of causalSealerPins)
+    test(`@kernel corpus ${pin.side}: ${pin.id}`, () => {
+      assert.equal(settle(pin.request), pin.expected.reason)
+    })
+}
