@@ -306,31 +306,29 @@ export function sessionCallScheduling(
     : codingSwarmCallScheduling(call)
 }
 
-/** One Root control call's tool output; `finished` once `finish_scan` was accepted. */
-export interface RootControlResult {
-  readonly output: CodingSwarmToolOutput
-  readonly finished: boolean
-}
-
 /** Dispatch a Root control call to the run's orchestrator; `null` = not a control call (the bash surface serves it). */
 export async function dispatchRootControl(
   role: SwarmSessionRole,
   call: SwarmLlmToolCall,
   decided: RootDecisionSink,
-): Promise<RootControlResult | null> {
+): Promise<CodingSwarmToolOutput | null> {
   if (role.kind !== 'root' || !isRootControl(role, call)) return null
   const out = await role.orchestrator.dispatch(call, decided)
   switch (out.kind) {
     case 'output':
-      return { output: { exitCode: 0, text: out.text }, finished: false }
+      return { exitCode: 0, text: out.text }
     case 'finished': {
       const text = `finish_scan accepted: disposition=${out.disposition}\n${out.summary}`
-      return { output: { exitCode: 0, text }, finished: true }
+      return { exitCode: 0, text }
     }
     default:
       return assertNever(out, 'RootToolOutcome')
   }
 }
+
+/** The Root's `finish_scan` was accepted. */
+export const isScanFinished = (role: SwarmSessionRole): boolean =>
+  role.kind === 'root' && role.orchestrator.disposition !== null
 
 /** `kovo-run` telemetry (never a refusal): the Root's own runs count `root.direct_kovo_run`. */
 export function countKovoRun(role: SwarmSessionRole, counter: SwarmCounter): void {

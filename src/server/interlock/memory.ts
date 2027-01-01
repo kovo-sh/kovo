@@ -98,3 +98,15 @@ export function keep<S extends Kind, E extends Kind, No extends string, Tools>(
     },
   })
 }
+
+/** Keeps one state, of a machine whose states have no work. */
+export function keepOne<S extends Kind, E extends Kind, No extends string>(
+  m: LiveMachine<S, E, No, object>,
+  born: S,
+) {
+  const crashed = (_: string, error: unknown) => {
+    throw error
+  }
+  const all = keep(m, { born, together: () => {}, tools: {}, crashed })
+  return Object.freeze({ read: () => all.read(''), send: (event: E) => all.send('', event) })
+}
