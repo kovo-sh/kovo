@@ -5,7 +5,8 @@
  *   - a scripts and docs diff, a shell step that another script runs, a config file among the documents;
  *   - a changed browser suite runs, though the list of fast tests does not hold it;
  *   - an edited or deleted kernel test runs the kernel tests, a new one runs itself;
- *   - a changed program runs the test that starts it, also through a script or a shell script;
+ *   - a changed program runs the test that starts it, also through a script or several shell scripts;
+ *   - a file whose path a test puts together from a constant or a template runs that test;
  *   - a file the kernel imports runs the kernel tests, though the manifest does not list it;
  *   - an edit to the fast test runner runs everything.
  */
@@ -171,6 +172,61 @@ describe('gate lane plan routing', { concurrency: true }, () => {
     })
     put('scripts/lib/self-check-run.mts', 'console.log(2)\n')
     assertRuns(await plan(), ['tests/self-check.test.ts'], ['tests/phases.test.ts'])
+  })
+
+  // As merge-stream.sh -> lib/merge-stream-sweep.sh -> lib/merge-stream-sweep-mark.mts; tests name merge-stream.sh alone.
+  test('a program that a shell part runs, tested by starting the shell script that sources the part', async t => {
+    const { put, plan } = gateLaneFixture(t, {
+      'scripts/lib/land-mark.mts': 'console.log(1)\n',
+      'scripts/lib/land-part.sh': 'mark() { node "${DIR}/lib/land-mark.mts"; }\n',
+      'scripts/land.sh': 'DIR="$(dirname "$0")"\nsource "${DIR}/lib/land-part.sh"\nmark\n',
+      'tests/land.test.ts': STARTS('../scripts/land.sh'),
+    })
+    put('scripts/lib/land-mark.mts', 'console.log(2)\n')
+    assertRuns(await plan(), ['tests/land.test.ts'])
+  })
+
+  const READS = "import { readFileSync } from 'node:fs'\nimport { join } from 'node:path'\n"
+  for (const [what, files, own] of [
+    // As tests/stale-script-sweep.test.ts and tests/coord-backlog-defect.test.ts start their program.
+    [
+      'a program started as join(SCRIPTS, name)',
+      ['scripts/old-sweep.mts'],
+      "import { spawnSync } from 'node:child_process'\nimport { join, resolve } from 'node:path'\n" +
+        "const SCRIPTS = resolve(import.meta.dirname, '../scripts')\n" +
+        "const SWEEP = join(SCRIPTS, 'old-sweep.mts')\nspawnSync(process.execPath, [SWEEP])\n",
+    ],
+    // As tests/kernel-visibility-wire-refusals-structural-fp.test.ts reads its case.
+    [
+      'a fixture read through a template',
+      ['tests/fixtures/price-case.json'],
+      `${READS}const id = 'price-case'\n` +
+        'readFileSync(new URL(`./fixtures/${id}.json`, import.meta.url))\n',
+    ],
+    // As tests/boundary-witness-pre-probe-seq.test.ts reads a parity case. Case and signature are edited together.
+    [
+      'an edited parity case with its signature',
+      ['tests/parity/corpus/refund-fp.json', 'tests/parity/pin-signatures/refund-fp.json'],
+      `${READS}const id = 'refund-fp'\n` +
+        "readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`))\n",
+    ],
+  ] as const)
+    test(`${what} runs the test that uses it`, async t => {
+      const { put, plan } = gateLaneFixture(t, {
+        ...Object.fromEntries(files.map(f => [f, '{}\n'])),
+        'tests/own.test.ts': own,
+      })
+      for (const f of files) put(f, '{"edited":1}\n')
+      assertRuns(await plan(), ['tests/own.test.ts'])
+    })
+
+  test('a program among the documents runs the test that imports it', async t => {
+    const { put, plan } = gateLaneFixture(t, {
+      'docs/replay/run.mjs': 'export const ok = true\n',
+      'tests/replay-doc.test.ts': "import { ok } from '../docs/replay/run.mjs'\nvoid ok\n",
+    })
+    put('docs/replay/run.mjs', 'export const ok = false\n')
+    assertRuns(await plan(), ['tests/replay-doc.test.ts'])
   })
 
   test('a file the kernel imports, though the manifest does not list it, runs the kernel tests', async t => {

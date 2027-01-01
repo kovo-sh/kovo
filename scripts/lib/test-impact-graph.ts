@@ -330,8 +330,10 @@ export function buildImportGraph(
     }
     for (const { prefix, index } of scan.dirPrefixes) {
       const dir = posix.normalize(posix.join(posix.dirname(file), prefix))
-      if (inRepo(dir) && kindOf(dir) === 'dir') addDir(dir, file)
-      else if (isCode(index)) dynamicOpaque = true // template import rooted at repo root
+      if (inRepo(dir) && kindOf(dir) === 'dir') {
+        addDir(dir, file)
+        for (const f of scopeOf(dir, file)) addEdge(f, 'import', true) // any of them, chosen at run time
+      } else if (isCode(index)) dynamicOpaque = true // template import rooted at repo root
     }
     for (const call of scan.unknownCalls) {
       if (call.literals.some(l => resolvePathLiteral(file, l).length > 0)) continue

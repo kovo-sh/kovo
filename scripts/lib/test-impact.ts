@@ -3,8 +3,7 @@
  * The fast-test picker of the check before queueing and of the merge check. It runs the tests near the change:
  *
  *   selected = every changed or new test
- *            ∪ every test at most `NEAR_IMPORT_STEPS` import steps from a changed file (`test-impact-near.mts`, which also
- *              says when a file that merely names another one counts)
+ *            ∪ every test at most `NEAR_IMPORT_STEPS` steps from a changed file (`test-impact-links.mts` says what a step is)
  *            ∪ the tests that always run: a small fixed set and the repo rule tests (`test-impact-repo-guards.mts`)
  *            ∪ for a kernel change, the kernel tests (see `KernelChange`).
  *
@@ -34,7 +33,7 @@ import {
   type ImportGraph,
 } from './test-impact-graph.ts'
 import { editedKernelTest } from './test-impact-kernel-edit.mts'
-import { NEAR_IMPORT_STEPS, nearFiles } from './test-impact-near.mts'
+import { NEAR_IMPORT_STEPS, walkLinks, type ChangeLinks } from './test-impact-links.mts'
 import { kernelObservedFiles } from './test-impact-opaque.mts'
 import { corpusCaseScope, corpusScopeReason, type ChangeBase } from './test-impact-parity-routes.ts'
 import { dataFileRoute, everyTestCause, KERNEL_MANIFEST } from './test-impact-routes.mts'
@@ -146,6 +145,17 @@ const kernelCode = (root: string, manifest: ReadonlySet<string>): string[] =>
     .filter(f => existsSync(resolve(root, f)))
     .sort()
 
+/** The links of the tree at `root` for `changed`, the same for every question about it, and the kernel's code files. */
+export function linksFor(
+  root: string,
+  changed: readonly string[],
+  graphs: ImportGraphSession,
+): ChangeLinks & { readonly kernelFiles: readonly string[] } {
+  const kernelFiles = kernelCode(root, kernelManifestFiles(root))
+  const roots = [...new Set([...listFastTests(root).universe, ...kernelFiles])]
+  return { ...graphs.links(root, roots, changed), kernelFiles }
+}
+
 /**
  * The kernel tests of `universe`: by name, by tag, and every test that imports a kernel file, itself or through a helper
  * below `tests/`.
@@ -237,9 +247,7 @@ export function computeImpactedTests(
       routed.push(...route.tests)
       if (route.mode === 'kernel-metadata') kernelData++
     }
-    const deleted = new Set(changed.filter(f => !existsSync(resolve(root, f))))
-    const kernelFiles = kernelCode(root, manifest)
-    const graph = graphs.graph(root, [...new Set([...universe, ...kernelFiles])], deleted)
+    const { graph, sure, kernelFiles } = linksFor(root, changed, graphs)
     const inKernel = kernelObservedFiles(graph, kernelFiles)
     const kernelFile = changed.find(f => isKernelFile(manifest, f) || inKernel(f))
     const kernelTest = kernelFile ? undefined : editedKernelTest(root, changed, base)
@@ -252,7 +260,7 @@ export function computeImpactedTests(
         ? { kind: 'data', files: kernelData }
         : { kind: 'none' }
 
-    const near = nearFiles(root, graph, changed)
+    const near = walkLinks(sure, changed, NEAR_IMPORT_STEPS)
     const foreignShards = cases?.partitionedShards ?? new Set<string>()
     const closureTests = [
       ...new Set([...universe.filter(t => near.has(t)), ...routed.filter(t => fast.has(t))]),

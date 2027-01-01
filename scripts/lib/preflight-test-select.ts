@@ -58,7 +58,7 @@ import {
   listFastTests,
   toPosixRel,
 } from './test-impact.ts'
-import { dataReaders } from './test-impact-reach.mts'
+import { dataReaders } from './test-impact-links.mts'
 
 export const DEFAULT_PREFLIGHT_TEST_BUDGET_MS = 45_000
 /** Invariant suites pinned at priority 0 whenever a changed file matches their trigger. */

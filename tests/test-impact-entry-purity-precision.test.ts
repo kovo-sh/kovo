@@ -16,7 +16,8 @@ import { describe, test } from 'node:test'
 import { buildImportGraph, type ImportGraph } from '../scripts/lib/test-impact-graph.ts'
 import { withNamedEdges } from '../scripts/lib/test-impact-named-edges.mts'
 import { repoGuardTests } from '../scripts/lib/test-impact-repo-guards.mts'
-import { shellEntries, shellEntrySeeds } from '../scripts/lib/test-impact-shell-entries.ts'
+import { walkLinks } from '../scripts/lib/test-impact-links.mts'
+import { shellRuns } from '../scripts/lib/test-impact-shell-entries.ts'
 import { impact, makeFixture, REPO_ROOT, T, write } from './helpers/test-impact-fixture.ts'
 
 type After = { after: (fn: () => void) => void }
@@ -31,7 +32,8 @@ describe('shell/npm entrypoint seeds: executing text only', () => {
   const seedsOf = (t: After, files: Record<string, string>, changed: string): string[] => {
     const root = tempRoot(t)
     for (const [rel, text] of Object.entries(files)) write(root, rel, text)
-    return shellEntrySeeds(shellEntries(root), changed)
+    const runs = shellRuns(root, files[changed] === undefined ? [changed] : [])
+    return [...walkLinks(f => runs.get(f) ?? [], [changed]).keys()].slice(1).sort()
   }
 
   test('comments, echo/help text, and case arms naming a script never seed it', t => {

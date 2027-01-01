@@ -710,8 +710,9 @@ async function classify() {
       stat(f)?.isFile() && [baseRef, staticBase].every((ref) => !git('ls-tree', '-z', ref, '--', f).length));
     const hard = (file) => config.test(basename(file)) || /^tests\/(?:parity|kernel-prop)\//.test(file) || stat(file)?.isFile() === false;
     const markdown = (file) => /\.md$/i.test(file);
-    // A config file or a script among the documents has tests that read it: no docs-only diff.
-    const docs = changedFiles.every((file) => !hard(file) && !codePath.test(file) && !/\.sh$/.test(file) &&
+    // A config file, a program or a script among the documents has tests that read it: no docs-only diff.
+    const code = /\.(?:[mc]?[jt]sx?|sh|bash|py|ps1)$/;
+    const docs = changedFiles.every((file) => !hard(file) && !codePath.test(file) && !code.test(file) &&
       (/^(?:\.agents|docs)\//.test(file) || (!testsOrScripts(file) && markdown(file))));
     // Every other diff of a gate takes the graph lane: every check runs; the fast suites are the ones near the change
     // (gate-graph-select.mts). Worker --preflight keeps basename pairing below.

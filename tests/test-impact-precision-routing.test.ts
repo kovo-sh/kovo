@@ -36,7 +36,7 @@ import {
 } from '../scripts/lib/gate-failure-history.mts'
 import { selectGateTests } from '../scripts/lib/gate-graph-select.mts'
 import { unversionedDirs } from '../scripts/lib/test-impact-guard-rules.mts'
-import { NEAR_IMPORT_STEPS } from '../scripts/lib/test-impact-near.mts'
+import { NEAR_IMPORT_STEPS } from '../scripts/lib/test-impact-links.mts'
 import { parityShardOf, type ChangeBase } from '../scripts/lib/test-impact-parity-routes.ts'
 import { reachedTests } from '../scripts/lib/test-impact-reach.mts'
 import { selectPreEnqueueScope } from '../scripts/lib/pre-enqueue-test-scope.mts'

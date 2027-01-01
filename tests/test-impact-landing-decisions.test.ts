@@ -3,12 +3,13 @@
  *   - the lane of a critical landing (`portsInCheckout` + `planFastImpactGate`): an edited kernel test, also one that loses
  *     its tag, and kernel data take the full merge gate;
  *   - the search for the branch that broke a batch (`testReaches` + `attributeFailingTests`): a kernel edit is linked to a
- *     test that reads the kernel's files through their manifest.
+ *     test that reads the kernel's files through their manifest, and a module to a test that starts its program through a
+ *     shell script.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { portsInCheckout } from '../scripts/lib/fast-impact-ports.mts'
 import {
   attributeFailingTests,
@@ -67,6 +68,50 @@ test('a critical landing that edits a kernel test takes the gate that runs the k
   assert.equal(data.plan.kind, 'full_sync', JSON.stringify(data.plan))
 })
 
+/**
+ * The branch `guilty` breaks `failing`, `innocent` edits something else that it imports, and a third one neither: the
+ * search may find no owner (every member is then tried alone: slow, never wrong), but none without the guilty branch.
+ */
+function assertGuiltyNotCleared(
+  t: TestContext,
+  f: GateLaneFixture,
+  failing: string,
+  edits: Readonly<Record<'guilty' | 'innocent', readonly [file: string, text: string]>>,
+): void {
+  const base = f.git('rev-parse', 'HEAD')
+  const other = ['src/other.ts', 'export const other = 2\n'] as const
+  const group = Object.entries({ ...edits, other }).map(([name, [file, text]]) => {
+    f.git('checkout', '-q', '-b', name, base)
+    f.put(file, text)
+    f.git('commit', '-qam', name)
+    const run = spawnSync(process.execPath, [join(f.repo, failing)], { cwd: f.repo })
+    assert.equal(run.status !== 0, name === 'guilty', `${name}: exit ${run.status} ${run.stderr}`)
+    return { name, sha: f.git('rev-parse', 'HEAD') }
+  })
+  f.git('checkout', '-q', 'main')
+
+  const git: GitRunner = (cwd, args) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
+    return { ok: r.status === 0, out: r.stdout.trim() }
+  }
+  const owned = attributeFailingTests(
+    git,
+    f.repo,
+    { baseSha: base, group, failing: [failing], baseRed: [] },
+    {
+      // As `testReachIn` (merge-batch-flake-attribution.mts).
+      reach: changed => ({
+        kind: 'reached',
+        reaches: testReaches(f.repo, changed).map(closureReach),
+      }),
+    },
+  )
+  t.diagnostic(formatTestOwnershipLine(owned, 1))
+  if (owned.kind === 'ambiguous') return
+  const names = owned.owners.map(o => o.member.name)
+  assert.ok(names.includes('guilty'), `ejected without the guilty branch: ${names.join(', ')}`)
+}
+
 test('a kernel change reaches the kernel rule test that reads the files of the manifest', t => {
   const RULE = 'tests/seq-window-guard.test.ts'
   const f = gateLaneFixture(t, {
@@ -79,42 +124,29 @@ test('a kernel change reaches the kernel rule test that reads the files of the m
       "import { parse } from '../src/parse.ts'\nvoid parse\n",
     'src/parse.ts': 'export const parse = 1\n',
   })
-  const base = f.git('rev-parse', 'HEAD')
-  const branch = (name: string, file: string, text: string) => {
-    f.git('checkout', '-q', '-b', name, base)
-    f.put(file, text)
-    f.git('commit', '-qam', name)
-    return { name, sha: f.git('rev-parse', 'HEAD') }
-  }
-  // The guilty one breaks the rule; the innocent one only edits what the test also imports.
-  const guilty = branch('guilty', 'src/server/kernel/oracle.ts', 'export const k = 1 // seq\n')
-  const innocent = branch('innocent', 'src/parse.ts', 'export const parse = 2\n')
-  const other = branch('other', 'src/other.ts', 'export const other = 2\n')
-  const run = () => spawnSync(process.execPath, [join(f.repo, RULE)], { cwd: f.repo })
-  f.git('checkout', '-q', 'guilty')
-  assert.notEqual(run().status, 0, 'the guilty branch breaks the test')
-  f.git('checkout', '-q', 'innocent')
-  assert.equal(run().status, 0, 'the innocent branch does not')
-  f.git('checkout', '-q', 'main')
+  assertGuiltyNotCleared(t, f, RULE, {
+    guilty: ['src/server/kernel/oracle.ts', 'export const k = 1 // seq\n'],
+    innocent: ['src/parse.ts', 'export const parse = 2\n'],
+  })
+})
 
-  const git: GitRunner = (cwd, args) => {
-    const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
-    return { ok: r.status === 0, out: r.stdout.trim() }
-  }
-  const owned = attributeFailingTests(
-    git,
-    f.repo,
-    { baseSha: base, group: [guilty, innocent, other], failing: [RULE], baseRed: [] },
-    {
-      // As `testReachIn` (merge-batch-flake-attribution.mts).
-      reach: changed => ({
-        kind: 'reached',
-        reaches: testReaches(f.repo, changed).map(closureReach),
-      }),
-    },
-  )
-  t.diagnostic(formatTestOwnershipLine(owned, 1))
-  if (owned.kind === 'ambiguous') return // every member is tried alone: slow, never wrong
-  const names = owned.owners.map(o => o.member.name)
-  assert.ok(names.includes('guilty'), `ejected without the guilty branch: ${names.join(', ')}`)
+// As docker-prod-smoke.sh -> lib/docker-mount-contract-probe.mts -> src/.../mount-manifest.ts.
+test('a module of a program that only a shell script runs reaches the test that starts the script', t => {
+  const SMOKE = 'tests/smoke.test.ts'
+  const f = gateLaneFixture(t, {
+    'src/mounts.ts': 'export const mounts = 0\n',
+    'src/parse.ts': 'export const parse = 1\n',
+    'scripts/lib/probe.mts':
+      "import { mounts } from '../../src/mounts.ts'\nprocess.exitCode = mounts\n",
+    'scripts/smoke.sh': 'node "$(dirname "$0")/lib/probe.mts"\n',
+    [SMOKE]:
+      "import { spawnSync } from 'node:child_process'\nimport { join } from 'node:path'\n" +
+      "import { parse } from '../src/parse.ts'\nvoid parse\n" +
+      "const SCRIPT = join(import.meta.dirname, '../scripts/smoke.sh')\n" +
+      "if (spawnSync('bash', [SCRIPT]).status !== 0) throw new Error('smoke')\n",
+  })
+  assertGuiltyNotCleared(t, f, SMOKE, {
+    guilty: ['src/mounts.ts', 'export const mounts = 1\n'],
+    innocent: ['src/parse.ts', 'export const parse = 2\n'],
+  })
 })
