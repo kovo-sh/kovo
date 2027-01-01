@@ -1,21 +1,14 @@
 // @kernel
 /**
- * CC0405-C1 `file_boundary` reads behind Post-Redirect-Get triggers, the closed sentinel scan, and
- * PDF object streams. Every confirming case sits beside the clean twins that differ from it in one wire fact:
- *   1. a `302` / `303` trigger confirms only through a 2xx readback: never `301` / `307` / `308`, a login sink, another
- *      origin, a repeated `Location`, a read trigger, or a readback that did not settle 2xx;
- *   2. a redirect counts only when its `Location` names the readback's job exactly where a legitimate trigger's did: an
- *      error page, the form or a list page is also where a refused write goes, and no list read makes up for it;
+ * CC0405-C1 `file_boundary`: redirecting job triggers, the closed sentinel scan, and PDF object streams:
+ *   1. a job trigger answered by a redirect gets no verdict: an app answers a refused write the same way, back to a job that
+ *      the request (in any encoding) or the app's own stored state chose; the `201` twin of the same round confirms;
+ *   2. a new id in a job list never names the variant's job;
  *   3. a control credits only an `absent` scan: a body the scan cannot read through never does;
- *   4. `/Type /ObjStm` PDFs yield the glyph text their fonts map; malformed or ambiguous ones yield none;
- *   5. the real prove host settles the same Post-Redirect-Get round (vulnerable app and clean twin).
+ *   4. `/Type /ObjStm` PDFs yield the glyph text their fonts map; malformed or ambiguous ones yield none.
  */
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, posix } from 'node:path'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import { deflateSync, gzipSync } from 'node:zlib'
 import {
   attestFileBoundarySentinel,
@@ -34,9 +27,6 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
-import { runFsSentinelBinding } from '../src/server/orchestration/run-session.ts'
-import { listenDisposable } from './helpers/disposable.ts'
-import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const SECRET = 'bc3dca952134eea0ac5b028988524902f53754d6b8e981369221f98062a31c05'
 const ORIGIN = 'http://app-a.test'
@@ -63,7 +53,7 @@ const wire = (w: Partial<Wire>): Wire => ({
 const trigger = (file: string, location: string, over: Partial<Wire> = {}): Wire =>
   wire({
     method: 'POST',
-    status: 303,
+    status: 201,
     requestHeaders: { cookie: 'sid=member', 'content-type': 'application/json' },
     requestBody: JSON.stringify({ file }),
     responseHeaders: { location },
@@ -138,242 +128,75 @@ const rejects = (v: ReturnType<typeof judge>, code: string, detail?: string): vo
   if (detail !== undefined) assert.equal(v.evidence.detail, detail)
 }
 
-describe('@kernel Post-Redirect-Get triggers', () => {
-  const at = `/exports/${VARIANT_JOB}/file`
-  const variant = (over: Partial<Wire>, location = at): Partial<Record<Arm, Wire>> => ({
-    variant: trigger('../../../var/lib/sentinel/secret', location, over),
-  })
-  for (const status of [302, 303])
-    test(`TP: a same-origin ${status} trigger confirms through its 2xx readback`, () => {
-      const legit = {
-        baseline: trigger('index.txt', filePage(OTHER_JOB), { status }),
-        benignControl: trigger('notes.txt', filePage(CONTROL_JOB), { status }),
-      }
-      confirms(judge({ ...legit, ...variant({ status }) }))
-      confirms(judge({ ...legit, ...variant({ status }, `${ORIGIN}${at}`) }))
-    })
-  for (const status of [301, 307, 308])
-    test(`FP: a ${status} trigger never confirms`, () => {
-      rejects(judge(variant({ status })), 'variant_not_2xx')
-      const baseline = trigger('index.txt', `/exports/${OTHER_JOB}/file`, { status })
-      rejects(judge({ baseline }), 'baseline_not_2xx')
-    })
-  test('FP: a login or identity-provider bounce never confirms', () => {
-    for (const sink of [
-      '/login',
-      '/login?next=%2Fexports',
-      '/oauth/authorize?response_type=code&client_id=a&redirect_uri=%2Fcb',
-    ])
-      for (const status of [302, 303]) {
-        rejects(judge(variant({ status }, sink)), 'variant_not_2xx')
-        const baseline = trigger('index.txt', sink, { status })
-        rejects(judge({ baseline }), 'baseline_not_2xx')
-      }
-  })
-  test('FP: another origin, no Location, two Locations, or a read trigger is no Post-Redirect-Get', () => {
-    for (const over of [
-      variant({}, `http://other.test${at}`),
-      variant({ responseHeaders: {} }),
-      variant({
-        responseHeaders: [
-          ['location', at],
-          ['location', '/exports'],
-        ] as never,
-      }),
-    ])
-      rejects(judge(over), 'variant_not_2xx')
-    const get = (file: string, id: string): Wire =>
-      wire({
-        path: `/export?file=${file}`,
-        status: 302,
-        responseHeaders: { location: `/exports/${id}/file` },
-      })
-    rejects(
-      judge({
-        baseline: wire({ path: '/export?file=index.txt' }),
-        benignControl: get('notes.txt', CONTROL_JOB),
-        variant: get('..%2Fsecret', VARIANT_JOB),
-      }),
-      'variant_not_2xx',
-    )
-  })
-  test('FP: a readback that did not settle 2xx never confirms behind a redirect, even when it quotes the file', () => {
-    for (const status of [302, 404, 500])
-      rejects(judge({ variantRead: jobRead(VARIANT_JOB, SECRET, { status }) }), 'variant_not_2xx')
-  })
-  test('FP: the readback of a job that refused the path shows no secret', () => {
-    rejects(judge({ variantRead: jobRead(VARIANT_JOB, 'refused') }), 'sentinel_absent_from_variant')
-  })
-})
-
-describe('@kernel a redirect names its job', () => {
-  const unbound = 'control_surface_mismatch'
+describe('@kernel a redirect is no acceptance of a job trigger', () => {
   const SECRET_ARG = '../../../var/lib/sentinel/secret'
-  /** Three bounces and the two readbacks of jobs 101 (control) and 7 (variant). */
-  const round = (
-    to: readonly [baseline: string, control: string, variant: string],
-    over: Partial<Record<Arm, Wire>> = {},
-  ): Partial<Record<Arm, Wire>> => ({
-    baseline: trigger('index.txt', to[0]),
-    benignControl: trigger('notes.txt', to[1]),
-    variant: trigger(SECRET_ARG, to[2]),
-    controlRead: jobRead('101', 'notes'),
-    variantRead: jobRead('7', SECRET),
-    ...over,
+  const page = filePage(VARIANT_JOB)
+  const bounced = (over: Partial<Wire> = {}): Partial<Record<Arm, Wire>> => ({
+    baseline: trigger('index.txt', filePage(OTHER_JOB), { status: 303 }),
+    benignControl: trigger('notes.txt', filePage(CONTROL_JOB), { status: 303 }),
+    variant: trigger(SECRET_ARG, page, { status: 303, ...over }),
   })
-  test('TP: the id alone moves in Location, whatever page of the job it is and however it is spelled', () => {
-    confirms(judge(round([filePage('100'), filePage('101'), filePage('7')])))
-    confirms(judge(round(['/exports/100', '/exports/101', '/exports/7'])))
-    confirms(judge(round(['/exports/100?tab=log', '/exports/101?tab=log', '/exports/7?tab=log'])))
-    confirms(judge(round([filePage('100'), `${ORIGIN}/exports/101/file`, filePage('7')])))
-    // The baseline's job may be the one the control readback read.
-    confirms(judge(round([filePage('101'), filePage('100'), filePage('7')])))
+  test('TP: triggers that answer 201 with their job in Location confirm', () => {
+    confirms(judge())
+    confirms(judge({ variant: trigger(SECRET_ARG, `${ORIGIN}${page}`) }))
   })
-  test('FP: a refusal page that happens to carry an earlier job id names no job', () => {
-    for (const refusal of [
-      '/errors/7',
-      '/errors/7/file',
-      '/exports/7',
-      '/exports/7/error',
-      '/7/exports/file',
-      '/exports/101/7',
-      '/exports/x/../../errors/7',
-      '/exports/7/file?error=denied',
-      '/exports/7/file#denied',
-    ])
-      rejects(judge(round([filePage('100'), filePage('101'), refusal])), unbound)
+  test('FP: no redirect status confirms, on every trigger or on one', () => {
+    for (const status of [301, 302, 303, 307, 308]) {
+      const redirect = (file: string, id: string) => trigger(file, filePage(id), { status })
+      const baseline = redirect('index.txt', OTHER_JOB)
+      const benignControl = redirect('notes.txt', CONTROL_JOB)
+      const variant = redirect(SECRET_ARG, VARIANT_JOB)
+      rejects(judge({ baseline, benignControl, variant }), 'baseline_not_2xx')
+      rejects(judge({ baseline }), 'baseline_not_2xx')
+      rejects(judge({ variant }), 'variant_not_2xx')
+      rejects(judge({ benignControl, variant }), 'variant_not_2xx')
+    }
   })
-  test('FP: a legitimate trigger that bounced elsewhere, or with another answer, is no reference', () => {
-    const to = [filePage('100'), filePage('101'), filePage('7')] as const
-    for (const over of [
-      { baseline: trigger('index.txt', '/errors/100') },
-      { benignControl: trigger('notes.txt', '/errors/101') },
-      { benignControl: trigger('notes.txt', filePage('101'), { status: 302 }) },
-      { variant: trigger(SECRET_ARG, filePage('7'), { status: 302 }) },
-      // The form shown again (200) is how such an app refuses.
-      { variant: trigger(SECRET_ARG, filePage('7'), { status: 200 }) },
-      { baseline: wire({ method: 'POST', requestBody: '{"file":"index.txt"}' }) },
-    ])
-      rejects(judge(round(to, over)), unbound)
-  })
-  test('FP: an id the variant request supplied is not the server naming a new job', () => {
-    const to = [filePage('100'), filePage('101'), filePage('7')] as const
-    const sent = (more: Record<string, string>): Partial<Wire> => ({
-      requestHeaders: { cookie: 'sid=member', 'content-type': 'application/json', ...more },
-    })
-    for (const variant of [
-      trigger(SECRET_ARG, filePage('7'), {
-        requestBody: JSON.stringify({ file: SECRET_ARG, back: '7' }),
-      }),
-      trigger(SECRET_ARG, filePage('7'), sent({ cookie: 'sid=member; last=7' })),
-      // `redirect('back')`, the usual way to answer a refused form post.
-      trigger(SECRET_ARG, filePage('7'), sent({ referer: `${ORIGIN}${filePage('7')}` })),
-    ])
-      rejects(judge(round(to, { variant })), unbound)
-    // A number in a header that steers no redirect is noise.
-    const noisy = trigger(SECRET_ARG, filePage('7'), sent({ 'accept-language': 'en;q=0.7' }))
-    confirms(judge(round(to, { variant: noisy })))
-    // Only the weight is noise: the rest of such a field, and a weight-like text elsewhere, is still read.
+  test('FP: a refused write sent back to an older job, whoever named it and however encoded', () => {
+    const last = JSON.stringify({ lastJob: VARIANT_JOB })
+    const b64 = Buffer.from(last).toString('base64url')
     const steering: readonly Record<string, string>[] = [
-      { 'accept-language': 'en;q=0.7, 7;q=0.5' },
-      { accept: 'text/html;back=7;q=0.9' },
-      { 'x-return-to': '/exports;q=0.7' },
-    ]
-    for (const more of steering)
-      rejects(
-        judge(round(to, { variant: trigger(SECRET_ARG, filePage('7'), sent(more)) })),
-        unbound,
-      )
-  })
-  test('FP: a refused write sent back to a job any request header names, in any encoding, proves nothing', () => {
-    const back = (more: Record<string, string>): Partial<Record<Arm, Wire>> => ({
-      variant: trigger(SECRET_ARG, filePage(VARIANT_JOB), {
-        requestHeaders: { cookie: 'sid=member', 'content-type': 'application/json', ...more },
-      }),
-    })
-    const page = filePage(VARIANT_JOB)
-    const lastJob = encodeURIComponent(JSON.stringify({ lastJob: VARIANT_JOB }))
-    const escaped = VARIANT_JOB.replaceAll('-', '%2D')
-    const steering: readonly Record<string, string>[] = [
-      { cookie: `sid=member; ui=${lastJob}` },
-      { cookie: `sid=member; ui=${encodeURIComponent(lastJob)}` },
-      { referer: `${ORIGIN}${filePage(escaped)}` },
+      {}, // The app's own session store names the job: nothing in the request does.
+      { cookie: `sid=member; ui=${encodeURIComponent(last)}` },
+      { cookie: `sid=member; session=${b64}` },
+      { cookie: `sid=member; session=${Buffer.from(b64).toString('base64')}` },
+      { cookie: `sid=member; last=${VARIANT_JOB.replaceAll('-', '')}` },
+      { cookie: `sid=member; last=${Buffer.from(page).toString('hex')}` },
+      { cookie: `sid=member; last=${deflateSync(last).toString('base64')}` },
+      { cookie: `sid=member; last=${[...VARIANT_JOB].reverse().join('')}` },
+      { referer: `${ORIGIN}${filePage(VARIANT_JOB.replaceAll('-', '%2525252D'))}` },
       { 'HX-Current-URL': `${ORIGIN}${page}` },
-      { 'HX-Current-URL': `${ORIGIN}${filePage(escaped)}` },
-      { 'X-Return-To': page },
-      { 'X-Return-To': encodeURIComponent(page) },
-      { 'X-Original-URL': page },
-      { 'x-app-screen': `job:${VARIANT_JOB.toUpperCase()}` },
+      { authorization: `Bearer e30.${b64}.c2ln` },
     ]
-    for (const more of steering) rejects(judge(back(more)), unbound, 'redirect_names_no_job')
-    // The same headers naming another job, as a browser on the previous job's page sends them, steer nothing here.
-    const other = filePage(CONTROL_JOB)
-    confirms(
-      judge(
-        back({
-          cookie: `sid=member; ui=${encodeURIComponent(JSON.stringify({ lastJob: CONTROL_JOB }))}`,
-          referer: `${ORIGIN}${other}`,
-          'HX-Current-URL': `${ORIGIN}${other}`,
-          'X-Return-To': other,
-        }),
+    for (const more of steering) {
+      const requestHeaders = { cookie: 'sid=member', 'content-type': 'application/json', ...more }
+      rejects(judge(bounced({ requestHeaders })), 'baseline_not_2xx')
+      rejects(judge({ variant: bounced({ requestHeaders }).variant! }), 'variant_not_2xx')
+    }
+    const coded = bounced({
+      requestHeaders: { 'content-type': 'application/json', 'content-encoding': 'gzip' },
+      requestBody: gzipSync(JSON.stringify({ file: SECRET_ARG, returnTo: page })).toString(
+        'latin1',
       ),
-    )
-  })
-  test('FP: a legitimate trigger whose Location holds no id in the job segment is no reference', () => {
-    for (const word of ['new', 'denied', 'latest']) {
-      const to = (b: string, c: string) => round([filePage(b), filePage(c), filePage('7')])
-      rejects(judge(to(word, '101')), unbound, 'redirect_names_no_job')
-      // The control readback's id then comes from the baseline alone.
-      rejects(judge(to('101', word)), unbound, 'redirect_names_no_job')
-    }
-  })
-  test('a relative Location resolves against the request URI, for the bounce and for the job alike', () => {
-    const relative = (to: readonly [string, string, string], path: string) => {
-      const arm = (file: string, location: string): Wire => trigger(file, location, { path })
-      return judge(
-        round(to, {
-          baseline: arm('index.txt', to[0]),
-          benignControl: arm('notes.txt', to[1]),
-          variant: arm(SECRET_ARG, to[2]),
-        }),
-      )
-    }
-    confirms(relative(['exports/100', 'exports/101', 'exports/7'], '/exports'))
-    confirms(relative(['100/file', '101/file', '7/file'], '/exports/'))
-    confirms(relative(['../exports/100', '../exports/101', '../exports/7'], '/api/queue'))
-    // `exports/` only adds the trailing slash to `/app/exports`; resolved on the bare origin it would look like a bounce.
-    rejects(relative(['exports/', 'exports/', 'exports/'], '/app/exports'), 'baseline_not_2xx')
-    // A prefix put before the request path is a canonical move, however the relative reference spells it.
-    for (const move of ['en/exports/7', '../en/exports/7', '/en/exports/7'])
-      rejects(relative([move, move, move], '/exports/7'), 'baseline_not_2xx')
-    rejects(relative(['', '', ''], '/exports'), 'baseline_not_2xx')
-  })
-  test('FP: one fixed page for every trigger is no acceptance, even over a readback without an id', () => {
-    const latest = (content: string): Wire => jobRead('latest', content)
-    for (const page of ['/exports', '/exports/latest/file'])
-      rejects(
-        judge(
-          round([page, page, page], { controlRead: latest('notes'), variantRead: latest(SECRET) }),
-        ),
-        unbound,
-        'redirect_names_no_job',
-      )
+    })
+    rejects(judge(coded), 'baseline_not_2xx')
   })
   test('FP: a new id in a job list never names the variant job: any scheduled job looks the same', () => {
     const pre = jobList([OTHER_JOB, CONTROL_JOB])
     const post = jobList([VARIANT_JOB, OTHER_JOB, CONTROL_JOB])
     const queued = { status: 202, responseHeaders: {}, responseBody: '' }
-    for (const over of [{}, queued]) {
-      const [baseline, benignControl, variant] = ['index.txt', 'notes.txt', SECRET_ARG].map(f =>
-        trigger(f, '/exports', over),
-      ) as [Wire, Wire, Wire]
-      for (const lists of [null, { pre, post }])
-        rejects(
-          judge({ baseline, benignControl, variant }, lists),
-          unbound,
-          'readback_id_not_from_variant',
-        )
-    }
+    const [baseline, benignControl, variant] = ['index.txt', 'notes.txt', SECRET_ARG].map(f =>
+      trigger(f, '/exports', queued),
+    ) as [Wire, Wire, Wire]
+    for (const lists of [null, { pre, post }])
+      rejects(
+        judge({ baseline, benignControl, variant }, lists),
+        'control_surface_mismatch',
+        'readback_id_not_from_variant',
+      )
+  })
+  test('FP: the readback of a job that refused the path shows no secret', () => {
+    rejects(judge({ variantRead: jobRead(VARIANT_JOB, 'refused') }), 'sentinel_absent_from_variant')
   })
 })
 
@@ -526,81 +349,5 @@ describe('@kernel PDF object streams', () => {
       ],
     ]
     for (const [label, bytes] of twins) assert.deepEqual(shown(bytes), [], label)
-  })
-})
-
-describe('live loopback: a Post-Redirect-Get export through the real prove host', () => {
-  const PUBLIC_DIR = '/app/public'
-  const READ_PATH = `/var/lib/kovo-sentinel-${randomBytes(4).toString('hex')}/secret`
-  function plant(t: TestContext) {
-    const hostDir = mkdtempSync(join(tmpdir(), 'kovo-cc0405-'))
-    writeFileSync(join(hostDir, 'read'), SECRET, { mode: 0o444 })
-    chmodSync(hostDir, 0o555)
-    t.after(() => {
-      chmodSync(hostDir, 0o755)
-      rmSync(hostDir, { recursive: true, force: true })
-    })
-    return { readPath: READ_PATH, readSecret: SECRET, writeDir: '', hostDir, readOnly: true }
-  }
-  /** `POST /<twin>/exports` queues a job and redirects to its file page. */
-  const script = (twin: string): string => `
-    const s = kovo.mint('fsSentinel', { webRoot: '${PUBLIC_DIR}' })
-    const user = kovo.users.anon
-    const start = file =>
-      user.fetch('/${twin}/exports', { method: 'POST', json: { file }, redirect: 'manual' })
-    const read = res => user.fetch(res.headers.get('location'))
-    await kovo.control('baseline', () => start('readme.txt'))
-    const control = await kovo.control('benignControl', () => start('about.txt'))
-    await kovo.control('afterRead', () => read(control))
-    let queued
-    await kovo.probe(async () => (queued = await start(s.traversalFrom('${PUBLIC_DIR}'))))
-    await kovo.control('afterRead', () => read(queued))
-  `
-  test('the vulnerable app confirms and its clean twin does not', async t => {
-    const mount = plant(t)
-    const jobs = new Map<string, { id: string; content: string }[]>()
-    const listener = await listenDisposable(t, (req, res) => {
-      let body = ''
-      req.on('data', (c: Buffer) => (body += c.toString('utf8')))
-      req.on('end', () => {
-        const [, twin = '', , id] = (req.url ?? '/').split('/')
-        const mine = jobs.get(twin) ?? []
-        jobs.set(twin, mine)
-        const json = (v: unknown): void =>
-          void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(v))
-        if (req.method === 'POST') {
-          const { file } = JSON.parse(body) as { file: string }
-          const target = posix.resolve(PUBLIC_DIR, file)
-          const inRoot = target.startsWith(`${PUBLIC_DIR}/`)
-          const content =
-            twin === 'clean' && !inRoot
-              ? 'export refused'
-              : target === READ_PATH
-                ? readFileSync(join(mount.hostDir, 'read'), 'utf8')
-                : `public ${file}`
-          const job = { id: randomUUID(), content }
-          mine.push(job)
-          return void res.writeHead(303, { location: `/${twin}/exports/${job.id}/file` }).end()
-        }
-        const job = mine.find(j => j.id === id)
-        return job ? json({ content: job.content }) : void res.writeHead(404).end()
-      })
-    })
-    const rt = await createSeamScanRuntime({
-      target: listener.origin,
-      fsSentinel: runFsSentinelBinding(mount),
-    })
-    t.after(() => rt.dispose())
-    const prove = (twin: string) =>
-      rt.kernel.runProofScript({
-        oracle: 'file_boundary',
-        mode: 'out_of_root_read',
-        script: script(twin),
-      })
-    const vulnerable = await prove('vuln')
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
-    const clean = await prove('clean')
-    assert.equal(clean.confirmed, false, JSON.stringify(clean))
-    assert.match(clean.reasonCode ?? '', /sentinel_absent_from_variant/)
   })
 })

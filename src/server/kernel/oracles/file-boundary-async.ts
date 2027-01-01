@@ -17,7 +17,8 @@
  * differs from the control readback must be handed back by the variant trigger's response on the same response leaf
  * (JSON / form field, header, Location segment) that handed a legitimate trigger the control readback's id, and named by
  * no earlier arm or control readback response, so another (e.g. pre-arm) job's output cannot stand in for the variant's.
- * A trigger that redirects proves acceptance only by naming its job in `Location` (`redirectNamesJob`).
+ * A trigger that redirects proves no acceptance, whatever its `Location` names: an app answers a refused write the same way,
+ * back to a page the request or its own stored state chose, so such a round gets no verdict (`file-boundary.ts`).
  * C60-S6h: "after" / "before" is the round's sealed `EvidenceView` host order (`probes.before`) and response text is the
  * view's complete raw wire (`probes.wireResponseText`); this module reads no raw custody field. It also owns the arm
  * binding both directions share: the read mounts and the write triggers (staged upload-then-process chains).
@@ -31,7 +32,6 @@ import {
 } from '../support/evidence-binding.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import type { DecodedSentinelScan } from '../support/decoded-sentinel-scan.ts'
-import { exchangeIsPostRedirectGet } from '../support/typed-outcome.ts'
 import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
 import {
   decodeComponentOrNull,
@@ -65,8 +65,6 @@ export interface FileBoundaryReadbackProbes {
   readonly scan: (ex: WitnessedWireExchange) => DecodedSentinelScan
   readonly binding: (ex: WitnessedWireExchange) => string
   readonly recorded: (ex: WitnessedWireExchange) => RecordedRequest
-  /** Request text an app may build a redirect from, raw and in every decoding: target, every header value and body. */
-  readonly redirectInputs: (ex: WitnessedWireExchange) => readonly string[]
   readonly requestRecorded: (ex: WitnessedWireExchange) => boolean
   readonly bodyRecorded: (ex: WitnessedWireExchange) => boolean
   /** C60-S6h: `a` surely completed before `b` was sent, in the round's sealed `EvidenceView` host order. */
@@ -336,100 +334,6 @@ function readbackIdUnbound(
   return null
 }
 
-/**
- * Every request header value: an app may send a refused write back to a page any of them names (`Cookie`, `Referer`, a
- * client's current-URL header, a proxy's original-URL header). Only the weights of an `Accept*` field are left out: a
- * weight is a preference between 0 and 1, never an id; the rest of such a field is still read.
- */
-export const steeringHeaderValues = (ex: WitnessedWireExchange): string[] =>
-  [...wireHeaderValues(ex.requestHeaders).values].flatMap(([name, values]) =>
-    name.startsWith('accept')
-      ? values.map(v =>
-          // @syntactic-regex: rfc RFC 9110 §12.4.2 weight (`;q=0.7`) closing one list member
-          v.replace(/;[ \t]*q=(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)(?=[ \t]*(?:,|$))/gi, ''),
-        )
-      : values,
-  )
-
-/**
- * The single `Location` of a write trigger answered by a Post-Redirect-Get bounce: `302` / `303` only, naming neither a
- * login / SSO sink nor the same path re-spelled; else `null`. A relative `Location` resolves against the request URI
- * (RFC 9110 10.2.2), and the shared wire-outcome reading judges that one resolved target.
- */
-function postRedirectTarget(ex: WitnessedWireExchange): URL | null {
-  const { values, malformed } = wireHeaderValues(ex.responseHeaders)
-  const [location, ...repeated] = values.get('location') ?? []
-  const target = location?.trim()
-    ? URL.parse(location, `${normalizeWireOrigin(ex.origin)}${ex.path}`)
-    : null
-  if (malformed || target === null || repeated.length > 0 || isReadMethod(ex.method)) return null
-  const bounced = exchangeIsPostRedirectGet({
-    status: ex.status,
-    origin: ex.origin,
-    method: ex.method,
-    pathAndQuery: ex.path,
-    responseHeaders: { location: target.href },
-  })
-  return bounced ? target : null
-}
-
-/** A write trigger answered by a Post-Redirect-Get bounce. It proves neither acceptance nor a read by itself. */
-export const isPostRedirectTrigger = (ex: WitnessedWireExchange): boolean =>
-  postRedirectTarget(ex) !== null
-
-/**
- * The variant's redirect names the job its readback reads. An app bounces a refused write too (an error page, the form,
- * the list), so a redirect is no acceptance until all of this holds:
- *   - all three triggers bounced with one status, to one `Location` that differs only in the segments holding the job id
- *     (query and fragment exact), and holds a concrete id there on every trigger (`/exports/new/file` names no job);
- *   - those segments hold every id in which the two readbacks differ (at least one), and one legitimate trigger's
- *     `Location` holds the control readback's id in the same segments;
- *   - the variant request did not itself supply the id: in its target, body or any header ("redirect back").
- */
-function redirectNamesJob(
-  probes: FileBoundaryReadbackProbes,
-  c0: WitnessedWireExchange,
-  v0: WitnessedWireExchange,
-  arms: {
-    readonly baseline: WitnessedWireExchange
-    readonly benignControl: WitnessedWireExchange
-    readonly variant: WitnessedWireExchange
-  },
-): boolean {
-  const { baseline, benignControl, variant } = arms
-  const target = postRedirectTarget(variant)
-  const legit = [baseline, benignControl].map(postRedirectTarget)
-  if (target === null || [baseline, benignControl].some(t => t.status !== variant.status))
-    return false
-  const cSeg = pathSegments(c0)
-  /** Variant job id -> control job id, for every segment in which the readbacks differ. */
-  const moved = new Map<string, string>()
-  for (const [k, id] of pathSegments(v0).entries()) {
-    const controlId = cSeg[k]
-    if (controlId === undefined || (moved.has(id) && moved.get(id) !== controlId)) return false
-    if (id !== controlId) moved.set(id, controlId)
-  }
-  const segs = target.pathname.split('/')
-  const shaped = legit.map(t => {
-    const own = t === null ? [] : t.pathname.split('/')
-    const alike =
-      t !== null &&
-      t.search === target.search &&
-      t.hash === target.hash &&
-      own.length === segs.length &&
-      normalizePathTemplate(t.pathname) === normalizePathTemplate(target.pathname) &&
-      segs.every((s, k) => s === own[k] || moved.has(s))
-    return alike ? own : null
-  })
-  const sent = probes.redirectInputs(variant).join('\n').toLowerCase()
-  return (
-    moved.size > 0 &&
-    [...moved.keys()].every(id => segs.includes(id) && !hasToken(sent, id.toLowerCase())) &&
-    shaped.every(own => own !== null) &&
-    shaped.some(own => segs.every((s, k) => own?.[k] === (moved.get(s) ?? s)))
-  )
-}
-
 /** Each read follows its predecessor, the first every `floor` arm, in sealed host order (never raw `seq`). */
 const inOrderAfter = (
   probes: FileBoundaryReadbackProbes,
@@ -507,17 +411,13 @@ export function assessFileBoundaryAsyncReadback(
   if (!reads.every(probes.bodyRecorded)) return no('response_unrecorded')
   if (readbackIdUnbound(probes, c0, v0, arms, [b, c, ...cs]) !== null)
     return no('control_surface_mismatch', { ...cite(v0), detail: 'readback_id_not_from_variant' })
-  const redirected = [b, v].some(x => !exchangeSucceeded(x))
-  if (redirected && !redirectNamesJob(probes, c0, v0, arms))
-    return no('control_surface_mismatch', { ...cite(v), detail: 'redirect_names_no_job' })
   const leaked = cs.find(x => probes.scan(x).kind !== 'absent')
   if (leaked) return no('sentinel_in_baseline', cite(leaked))
   const settledControl = cs[cs.length - 1]!
   if (!exchangeSucceeded(settledControl))
     return no('baseline_not_2xx', { status: settledControl.status })
   const witness = vs[vs.length - 1]!
-  // A redirect only says the server moved the browser on: the job's own readback has to settle 2xx.
-  if (readWitnessOf(probes, witness) === null || (redirected && !exchangeSucceeded(witness)))
+  if (readWitnessOf(probes, witness) === null)
     return no('variant_not_2xx', { status: witness.status })
   return { ok: true, witness, controlSettled: settledControl }
 }

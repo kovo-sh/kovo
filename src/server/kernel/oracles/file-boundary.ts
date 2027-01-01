@@ -83,10 +83,8 @@ import {
 } from '../support/file-boundary-vfs-sensor.ts'
 import {
   assessFileBoundaryAsyncReadback,
-  isPostRedirectTrigger,
   readArmsUnbound,
   readWitnessOf,
-  steeringHeaderValues,
   triggerStages,
   writeTriggerOf,
   writeTriggerReject,
@@ -142,7 +140,7 @@ export interface FileBoundaryDirSnapshotSpec {
 export interface FileBoundaryReadInput {
   readonly mode: 'out_of_root_read'
   readonly sentinel: FileBoundarySentinelSpec
-  /** Unmodified legitimate request: 2xx, or a Post-Redirect-Get bounce when `asyncReadback` is the witness. */
+  /** Unmodified legitimate request (2xx). */
   readonly baseline: WitnessedWireExchange
   /** Same-shape request with a benign in-root path. */
   readonly benignControl: WitnessedWireExchange
@@ -758,10 +756,7 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
   if (exchangeSurface(v) === exchangeSurface(b) || exchangeSurface(v) === exchangeSurface(c)) {
     return verdict(mode, 'variant_identical_to_control')
   }
-  // A job trigger must itself be accepted (2xx, or a Post-Redirect-Get bounce); its later readback is the witness.
-  const accepted = (e: WWE): boolean =>
-    exchangeSucceeded(e) || (i.asyncReadback !== undefined && isPostRedirectTrigger(e))
-  if (!accepted(b)) return verdict(mode, 'baseline_not_2xx', { status: b.status })
+  if (!exchangeSucceeded(b)) return verdict(mode, 'baseline_not_2xx', { status: b.status })
   const [bScan, cScan] = [probes.scan(b), probes.scan(c)]
   if (bScan.kind !== 'absent') return verdict(mode, 'sentinel_in_baseline', scanFacts(bScan))
   if (cScan.kind !== 'absent')
@@ -769,7 +764,8 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
       status: c.status,
       ...scanFacts(cScan),
     })
-  if (i.asyncReadback !== undefined && !accepted(v))
+  // A job trigger must itself succeed (a redirect is also how an app refuses); its later readback is the witness.
+  if (i.asyncReadback !== undefined && !exchangeSucceeded(v))
     return verdict(mode, 'variant_not_2xx', { status: v.status })
   const late =
     i.asyncReadback === undefined
@@ -822,8 +818,6 @@ const readbackProbes = (value: string, r: Round): FileBoundaryReadbackProbes => 
     discloses: e => responseDiscloses(r, e, value),
     binding,
     recorded: e => recorded(r, e),
-    redirectInputs: e =>
-      [e.path, ...steeringHeaderValues(e), r.body(e, 'request') ?? ''].flatMap(escDecode),
     requestRecorded: e => requestRecorded(r, e),
     bodyRecorded: e => bodyRecorded(r, e),
     before: r.before,
