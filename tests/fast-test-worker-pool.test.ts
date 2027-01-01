@@ -578,36 +578,36 @@ test('binds', async () => {
   })
 
   for (const os of ['Linux', 'Darwin'] as const)
-  test(`the orphan reaper covers /tmp/kf-* processes and stale dirs, never fresh ones (${os})`, async t => {
-    const dir = makeTempDir(t, 'kovo-reap-')
-    const [bin, tmp] = [join(dir, 'bin'), join(dir, 'tmp')]
-    mkdirSync(bin)
-    const old = new Date(Date.now() - 3 * 3600_000)
-    for (const name of ['kf-stale1', 'kf-fresh1', 'other-1']) {
-      mkdirSync(join(tmp, name, 't'), { recursive: true })
-      if (name !== 'kf-fresh1') utimesSync(join(tmp, name), old, old)
-    }
-    // Host boundary only: `uname` names the system, `ps` answers in the columns it is asked for there. It starts one aged and one young runner stand-in (reaped with
-    // the script's process group); `find` searches the fixture dir in place of `/tmp`.
-    const shim = (name: string, body: string) =>
-      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
-    const row = (age: string) =>
-      `sleep 60 >/dev/null 2>&1 &\necho "$! ${age} node --test-reporter-destination=/tmp/kf-abc123/r.tap"`
-    const [aged, young] = os === 'Linux' ? ['2000', '60'] : ['1 1 S 33:20', '1 1 S 01:00']
-    shim('uname', `echo ${os}`)
-    shim('ps', `${row(aged)}\n${row(young)}`)
-    shim('find', `[ "$1" = /tmp ] || exit 9\nshift\nPATH="\${PATH#*:}" exec find '${tmp}' "$@"`)
-    const said: string[] = []
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` }
-    const run = (script: string) =>
-      spawnAsync(t, '/bin/sh', ['-c', script], { cwd: dir, env, signal: t.signal })
-    await reapLocalOrphans('local', run, line => said.push(line))
-    assert.deepEqual(said, ['[pool-scheduler] ORPHAN_KF_REAPED node=local count=1'])
-    assert.deepEqual(
-      ['kf-stale1', 'kf-fresh1', 'other-1'].map(n => existsSync(join(tmp, n))),
-      [false, true, true],
-    )
-  })
+    test(`the orphan reaper covers /tmp/kf-* processes and stale dirs, never fresh ones (${os})`, async t => {
+      const dir = makeTempDir(t, 'kovo-reap-')
+      const [bin, tmp] = [join(dir, 'bin'), join(dir, 'tmp')]
+      mkdirSync(bin)
+      const old = new Date(Date.now() - 3 * 3600_000)
+      for (const name of ['kf-stale1', 'kf-fresh1', 'other-1']) {
+        mkdirSync(join(tmp, name, 't'), { recursive: true })
+        if (name !== 'kf-fresh1') utimesSync(join(tmp, name), old, old)
+      }
+      // Host boundary only: `uname` names the system, `ps` answers in the columns it is asked for there. It starts one aged and one young runner stand-in (reaped with
+      // the script's process group); `find` searches the fixture dir in place of `/tmp`.
+      const shim = (name: string, body: string) =>
+        writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+      const row = (age: string) =>
+        `sleep 60 >/dev/null 2>&1 &\necho "$! ${age} node --test-reporter-destination=/tmp/kf-abc123/r.tap"`
+      const [aged, young] = os === 'Linux' ? ['2000', '60'] : ['1 1 S 33:20', '1 1 S 01:00']
+      shim('uname', `echo ${os}`)
+      shim('ps', `${row(aged)}\n${row(young)}`)
+      shim('find', `[ "$1" = /tmp ] || exit 9\nshift\nPATH="\${PATH#*:}" exec find '${tmp}' "$@"`)
+      const said: string[] = []
+      const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` }
+      const run = (script: string) =>
+        spawnAsync(t, '/bin/sh', ['-c', script], { cwd: dir, env, signal: t.signal })
+      await reapLocalOrphans('local', run, line => said.push(line))
+      assert.deepEqual(said, ['[pool-scheduler] ORPHAN_KF_REAPED node=local count=1'])
+      assert.deepEqual(
+        ['kf-stale1', 'kf-fresh1', 'other-1'].map(n => existsSync(join(tmp, n))),
+        [false, true, true],
+      )
+    })
 })
 
 // Moved from the retired tests/cluster-static-runner-and-signal-ledger.test.ts (deleted on main).

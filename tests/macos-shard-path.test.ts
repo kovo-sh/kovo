@@ -766,6 +766,9 @@ test("the babysitter's sweep of a Mac ends the run's orphans, here and on a node
   assert.deepEqual(sweep([], here.pid!).denied, [])
 
   const unread = sweep([], null, { ps: 'exit 1' })
-  assert.match(unread.stderr, /cannot list processes: Command failed: ps .*orphans of the run may be left/s)
+  assert.match(
+    unread.stderr,
+    /cannot list processes: Command failed: ps .*orphans of the run may be left/s,
+  )
   assert.deepEqual([state(other), state(worker)], ['S', 'S'])
 })
