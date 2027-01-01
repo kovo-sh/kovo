@@ -137,6 +137,8 @@ export type Grant = {
   canaryBroker?: CanaryBroker
   mintCanary?: (purpose: string, origin?: string) => { httpUrl?: string; url?: string } | null
   canRead: (origin: string) => boolean
+  /** The one page-asset host `canRead` was widened for (`assetScopedGrant`): no scan target, so a lab page's CDN stays public. */
+  pageAssetOrigin?: string
   /**
    * v6 Layer-1 three-tier scope + environment contract. When supplied, auth/asset origins are
    * reachable only through their narrow verbs and `prod_readonly`/`staging_isolated` decide

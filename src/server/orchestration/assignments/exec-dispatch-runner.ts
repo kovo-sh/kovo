@@ -2,7 +2,6 @@
  * Per-run orchestration state shape and its live `Map`/`Set` projection primitives (split out of
  * `exec-dispatch.ts`, which re-exports every public name here and owns `RunOrchestrationStateStore`).
  */
-import type { Grant } from '../../boundary/transport/broker.ts'
 import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
 import type { ExecCoordinatorTask } from '../exec-exchange.ts'
 import type { OobDrainResult } from './report-finalizer.ts'
@@ -15,8 +14,8 @@ import type { OobDrainResult } from './report-finalizer.ts'
 export type RunOobDrainSummary = OobDrainResult
 
 /**
- * Single cohesive per-run orchestration record (Move O5) consolidating coordinator, auth, vault,
- * and staging bookkeeping so run disposal reclaims every field atomically.
+ * Single cohesive per-run orchestration record (Move O5) consolidating coordinator, auth and vault
+ * bookkeeping so run disposal reclaims every field atomically.
  */
 export interface RunOrchestrationState {
   readonly runId: string
@@ -27,12 +26,6 @@ export interface RunOrchestrationState {
   runAuthStarted?: string
   runAuthInFlight?: AbortController
   capabilityVault?: DerivedCapabilityVault
-  // Staging isolation
-  stagingTaggedMutations?: number
-  stagingUntaggedSkipped?: number
-  stagingCleaned?: number
-  stagingCreatedEntities?: Set<string>
-  stagingGrant?: Grant
   // Sub-keyed run-scoped sets (reclaimed in O(1) on disposeRun)
   circuitNotified: Set<string>
 }

@@ -359,17 +359,17 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
           return { admitted: false, reason: 'invalid_origin', scopeRevision: run.scopeRevision }
         }
         const project = this.projects.project(run.projectId)
-        try {
-          assetOriginForEnvironment(project.environment).parse(normalizedOrigin)
-        } catch {
-          return { admitted: false, reason: 'invalid_origin', scopeRevision: run.scopeRevision }
-        }
         // A faked vendor page of the project's lab is navigable through the lab gate, never a scan target.
         if (
           project.environment === 'local-lab' &&
           this.isLabVendorOrigin(project.id, normalizedOrigin)
         ) {
           return { admitted: false, reason: 'lab_vendor_host', scopeRevision: run.scopeRevision }
+        }
+        try {
+          assetOriginForEnvironment(project.environment).parse(normalizedOrigin)
+        } catch {
+          return { admitted: false, reason: 'invalid_origin', scopeRevision: run.scopeRevision }
         }
 
         this.suggestCandidateHost(

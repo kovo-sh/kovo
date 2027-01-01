@@ -125,15 +125,14 @@ export function isLocalLabEnvEnabled(): boolean {
   return typeof process !== 'undefined' && process.env?.KOVO_ALLOW_LOCAL_LAB === '1'
 }
 
-function isAllowedLabIpv4(hostname: string): boolean {
-  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname)
-  if (!match) return false
-  const octets = match.slice(1).map(Number)
-  if (octets.some(o => !Number.isInteger(o) || o < 0 || o > 255)) return false
-  const [a, b] = octets as [number, number, number, number]
-  // Loopback (127.0.0.0/8) or RFC1918 private Docker lab subnets (10/8, 172.16/12, 192.168/16).
-  // Explicitly excludes 169.254.0.0/16 cloud metadata link-local range.
-  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+/** `127.0.0.0/8` only: a private-LAN address may be a company's own staging or production server, never a Kovo lab. */
+function isLoopbackIpv4(hostname: string): boolean {
+  const octets = hostname.split('.').map(Number)
+  return (
+    octets.length === 4 &&
+    octets[0] === 127 &&
+    octets.every(o => Number.isInteger(o) && o >= 0 && o <= 255)
+  )
 }
 
 function parsePublicOrigin(input: string): string | null {
@@ -159,6 +158,10 @@ function parsePublicOrigin(input: string): string | null {
   }
 }
 
+/**
+ * A lab target: loopback, a `*.localhost` name (RFC 6761, never public DNS) or a one-label container name of the lab's
+ * Docker network. Every other dotted name, private-LAN address and public address is refused.
+ */
 function parseLabOrigin(input: string): string | null {
   try {
     const url = new URL(input.includes('://') ? input : 'http://' + input)
@@ -177,14 +180,15 @@ function parseLabOrigin(input: string): string | null {
       return url.origin
     }
     if (/^[\d.]+$/.test(host)) {
-      return isAllowedLabIpv4(host) ? url.origin : null
+      return isLoopbackIpv4(host) ? url.origin : null
     }
-    // Reject metadata hostnames even in local-lab mode.
-    if (host === 'metadata.google.internal' || host === 'metadata') return null
-    if (/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/.test(host)) {
-      return url.origin
-    }
-    return null
+    // A cloud metadata name is refused even in local-lab mode.
+    if (host === 'metadata') return null
+    const labels = host.split('.')
+    if (labels.length > 1 && labels.at(-1) !== 'localhost') return null
+    return labels.every(label => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))
+      ? url.origin
+      : null
   } catch {
     return null
   }
@@ -194,7 +198,7 @@ export type SeedEnvironment = 'public' | 'local-lab'
 
 /**
  * The one seed-origin rule shared by the server schemas below and the client chip editor:
- * local-lab projects accept lab http/port/private-IP origins only when the lab env is enabled;
+ * local-lab projects accept lab http/port origins (`parseLabOrigin`) only when the lab env is enabled;
  * everything else must be a strict public HTTPS hostname. Returns the normalized origin or null.
  */
 export function parseSeedOrigin(
@@ -237,7 +241,7 @@ export const labAssetOrigin = z
       ctx.addIssue({
         code: 'custom',
         message: labEnabled
-          ? 'Enter an allowed local-lab HTTP/HTTPS origin (localhost, 127.0.0.1, private Docker subnet, or hostname with optional port).'
+          ? 'Enter an allowed local-lab HTTP/HTTPS origin (localhost, 127.0.0.1, a .localhost name or a lab container name, with an optional port).'
           : // Without KOVO_ALLOW_LOCAL_LAB=1 only strict public HTTPS hostnames are accepted.
             'Local-lab http/port/IP origins are blocked unless KOVO_ALLOW_LOCAL_LAB=1.',
       })
@@ -269,6 +273,14 @@ export const scopedAssetOrigin = z
 
 export function assetOriginForEnvironment(env: SeedEnvironment) {
   return env === 'local-lab' ? labAssetOrigin : publicAssetOrigin
+}
+
+/**
+ * An origin a project signs in through or loads page parts from, never a scan target: a lab app may use a real provider's
+ * test mode, so a local-lab project also takes a public HTTPS origin here.
+ */
+export function supportOriginForEnvironment(env: SeedEnvironment) {
+  return env === 'local-lab' ? z.union([labAssetOrigin, publicAssetOrigin]) : publicAssetOrigin
 }
 
 export const newProject = z

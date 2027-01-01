@@ -36,7 +36,7 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
-const ORIGIN = 'https://app-a.retest-mints.example'
+const ORIGIN = 'https://app-a-retest-mints'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const VAULT = { alice: 'vault-alice-7f3a91c25b', bob: 'vault-bob-4e8d06b51f' } as const
 
