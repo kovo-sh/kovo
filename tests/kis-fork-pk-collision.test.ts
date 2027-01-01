@@ -18,14 +18,12 @@
  * `prove-prior-run-grants` -> untouched tenancy kernel) over an in-memory per-universe target and a fake `LabForkPort`.
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
 import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
-import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
@@ -33,7 +31,6 @@ import type {
   LabForkPort,
   LabForkUniverse,
 } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
-import type { Run } from '../src/server/store.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
@@ -47,6 +44,7 @@ import {
   independentForks,
   testForkSql,
 } from './helpers/fork-db-ports.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 type Twin = 'clean' | 'vulnerable'
 
@@ -443,34 +441,11 @@ describe('DJBLH W0-B: the local-lab approval judge admits a destructive isolated
       if (prior === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
       else process.env.KOVO_ALLOW_LOCAL_LAB = prior
     })
-    const runRow = {
-      id: 'run-lab',
-      projectId: 'proj-lab',
-      candidates: [{ id: 'c1', origin: ORIGIN }],
-      approved: ['c1'],
-      capabilityTier: 3,
-      approvalPolicy: 'auto_review',
-      status: 'running',
-      scopeRevision: 1,
-      maxRpsPerOrigin: 10,
-    } as unknown as Run
-    const host = {
-      runtime: liveHostRuntime,
-      storage: {
-        project: () => ({ environment: 'local-lab', tenantId: 't1' }),
-        scopePolicy: () => ({}),
-        run: () => runRow,
-        worker: () => undefined,
-        event: () => undefined,
-      },
-      canaryBroker: {},
-      signal: new AbortController().signal,
-      permitted: () => true,
-    } as unknown as LiveRunGraph
+    const { graph, run, assignmentId } = realGrant(t, { origins: [ORIGIN] })
     const grant = buildV9Grant(
-      host,
-      runRow,
-      'asg-lab',
+      graph,
+      run,
+      assignmentId,
       new Map(),
       [],
       'prove_or_fork',

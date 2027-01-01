@@ -83,10 +83,42 @@ interface ShipBundleArgs {
 }
 
 /** Shipped-bundle cache telemetry line (hit / created / per_run + evicted cached bundles); empty when nothing shipped. */
-export function bundleCacheLine(host: string, shipped: ShippedBundle): string {
+export function bundleCacheLine(
+  host: string,
+  shipped: Pick<ShippedBundle, 'bundleMode' | 'bundleCache'>,
+): string {
   const c = shipped.bundleCache
   if (!c) return ''
   return `[pool-scheduler] bundle cache @${host}: status=${c.status} mode=${shipped.bundleMode} pruned=[${c.pruned.join(',')}]\n`
+}
+
+/**
+ * The worker's HEAD as the prerequisite of a bundle that carries `tips`, or null for a full bundle. The worker has all
+ * that its HEAD reaches, so HEAD need not be an ancestor of a tip: git names the shared commits as what the bundle
+ * needs. Null when this repository lacks that HEAD, or when HEAD reaches a tip: git would leave the tip's ref out of
+ * the bundle and the worker's fetch of it would fail.
+ */
+export async function remoteHeadPrerequisite({
+  repoDir,
+  remoteHead,
+  tips,
+  execCmd,
+  env,
+}: {
+  readonly repoDir: string
+  readonly remoteHead: string | null
+  readonly tips: readonly string[]
+  readonly execCmd: ExecCmd
+  readonly env: NodeJS.ProcessEnv
+}): Promise<string | null> {
+  if (!remoteHead) return null
+  const git = (...args: string[]) => execCmd('git', ['-C', repoDir, ...args], { env })
+  if ((await git('cat-file', '-e', `${remoteHead}^{commit}`)).code !== 0) return null
+  for (const tip of tips) {
+    // Exit 1 = not reached. 0 = reached; anything else is a git fault, where a full bundle is the safe answer.
+    if ((await git('merge-base', '--is-ancestor', tip, remoteHead)).code !== 1) return null
+  }
+  return remoteHead
 }
 
 export async function prepareAndShipBundle({
@@ -140,30 +172,13 @@ export async function prepareAndShipBundle({
       )
       if (anc.code === 0) prereq = baseSha
     }
-    if (!prereq && preflight.remoteHead && preflight.remoteHead !== sha) {
-      const hasLocal = await execCmd(
-        'git',
-        ['-C', repoDir, 'cat-file', '-e', `${preflight.remoteHead}^{commit}`],
-        { env },
-      )
-      if (hasLocal.code === 0) {
-        const ancSha = await execCmd(
-          'git',
-          ['-C', repoDir, 'merge-base', '--is-ancestor', preflight.remoteHead, sha],
-          { env },
-        )
-        let baseOk = true
-        if (needBase && baseSha) {
-          const ancBase = await execCmd(
-            'git',
-            ['-C', repoDir, 'merge-base', '--is-ancestor', preflight.remoteHead, baseSha],
-            { env },
-          )
-          baseOk = ancBase.code === 0
-        }
-        if (ancSha.code === 0 && baseOk) prereq = preflight.remoteHead
-      }
-    }
+    prereq ??= await remoteHeadPrerequisite({
+      repoDir,
+      remoteHead: preflight.remoteHead,
+      tips: needBase && baseSha ? [sha, baseSha] : [sha],
+      execCmd,
+      env,
+    })
 
     // Extra commits in the checkout's history arrive with it. Those in the prerequisite are already on the node.
     const shipShas: string[] = []

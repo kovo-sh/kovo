@@ -13,6 +13,7 @@ import {
   type MethodSiblings,
   type OperationReachState,
 } from './method-sibling-frontier.ts'
+import { openWorkRowsOf } from './open-work-rows.ts'
 import { declaredNamesReader, type ParamFrontier } from './param-frontier.ts'
 import { fileOfAnchor, type SourceReadRanges } from './source-read-ranges.ts'
 import type {
@@ -111,7 +112,7 @@ export function surfaceTallyOf({
 }): RouteLedgerTally {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const count = (is: (o: SurfaceOperationRecord) => boolean): number => operations.filter(is).length
-  const open = openOperationsOf(operations, mounts, params, personas)
+  const open = openWorkRowsOf(operations, mounts, params, personas)
   const reaches = operations.map(operationReachOf(mounts))
   const reached = (state: OperationReachState): number => reaches.filter(r => r === state).length
   return {

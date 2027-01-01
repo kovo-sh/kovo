@@ -41,23 +41,29 @@ export const gateId = (docker, project) =>
     .flatMap(label => ['--filter', `label=${label}`])])
 
 /**
+ * The containers of these labs that stand still.
+ * @param {Docker} docker @param {string[]} labs compose projects
+ * @returns {Promise<{ listed: RunResult, paused: { id: string, lab: string }[] }>}
+ */
+export async function pausedContainers(docker, labs) {
+  const format = `{{.ID}} {{.Label "${PROJECT_LABEL}"}}`
+  const listed = await docker(['ps', '--no-trunc', '--filter', 'status=paused', '--format', format])
+  return { listed, paused: rowsOf(listed.stdout).map(([id, lab = '']) => ({ id, lab })).filter(({ lab }) => labs.includes(lab)) }
+}
+
+/**
  * Let every container of these labs go on that stands still.
  * @param {Docker} docker @param {string[]} labs compose projects @returns {Promise<Cleared>}
  */
 export async function letLabsGoOn(docker, labs) {
-  const paused = async () => {
-    const format = `{{.ID}} {{.Label "${PROJECT_LABEL}"}}`
-    const listed = await docker(['ps', '--no-trunc', '--filter', 'status=paused', '--format', format])
-    return { listed, ids: rowsOf(listed.stdout).filter(([, lab]) => labs.includes(lab)).map(([id]) => id) }
-  }
-  const { listed, ids } = await paused()
+  const { listed, paused } = await pausedContainers(docker, labs)
   if (listed.code !== 0) return { kind: 'failed', reason: lastLine(listed) }
-  if (ids.length === 0) return { kind: 'done' }
-  const unpaused = await docker(['unpause', ...ids])
+  if (paused.length === 0) return { kind: 'done' }
+  const unpaused = await docker(['unpause', ...paused.map(({ id }) => id)])
   if (unpaused.code === 0) return { kind: 'done' }
   // One of them may have gone on, or gone away, in the meantime.
-  const still = await paused()
-  return still.listed.code === 0 && still.ids.length === 0 ? { kind: 'done' } : { kind: 'failed', reason: lastLine(unpaused) }
+  const still = await pausedContainers(docker, labs)
+  return still.listed.code === 0 && still.paused.length === 0 ? { kind: 'done' } : { kind: 'failed', reason: lastLine(unpaused) }
 }
 
 /**

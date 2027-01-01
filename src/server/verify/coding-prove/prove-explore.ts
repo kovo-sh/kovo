@@ -89,6 +89,7 @@ import {
   grantSeedHitCountOf,
   type OwnedPersonaCanary,
 } from './prove-explore-foreign-canary.ts'
+import { decodedBodyTextsOf } from './prove-explore-decoded-body.ts'
 import { refusedExploreOutcome } from './prove-explore-refused.ts'
 import type { ProveLogsPort } from './prove-logs.ts'
 
@@ -411,6 +412,7 @@ export function summarizeExploreExchange(
   target?: ExploreExchangeArchiveTarget,
   redirectCanaryOrigins: ReadonlySet<string> = new Set(),
   personaCanaries: readonly OwnedPersonaCanary[] = [],
+  onUnread?: (counter: string) => void,
 ): ProveExploreExchange {
   const x = exactScrubberOf(ex, scrub)
   const body = x.text(ex.responseBody)
@@ -422,7 +424,12 @@ export function summarizeExploreExchange(
     { status: ex.status, headers: ex.responseHeaders, requestUrl },
     part => exploreWirePathOf(part, x.text),
   )
-  const foreignCanaryHits = foreignCanaryHitsOf(ex, body, personaCanaries)
+  const decoded =
+    personaCanaries.length === 0
+      ? []
+      : decodedBodyTextsOf(ex, why => onUnread?.(`coding_prove.explore.decoded_scan.${why}`))
+  const scanned = decoded.map(d => ({ ...d, scrubbed: () => x.text(d.text) }))
+  const foreignCanaryHits = foreignCanaryHitsOf(ex, body, personaCanaries, scanned)
   let archived: Pick<ProveExploreExchange, 'archive' | 'archiveError'> = {}
   if (target) {
     try {
@@ -658,6 +665,7 @@ export async function runExploreRound(
       archiveTarget && { ...archiveTarget, index: i + 1 },
       canaryOrigins,
       personaCanaries,
+      onCounter,
     ),
   )
   const grantSeedHits = grantSeedHitCountOf(exchanges)

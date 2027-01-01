@@ -14,7 +14,6 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseBinaryCustodyOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
-import type { Store } from '../src/server/store.ts'
 import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
@@ -28,6 +27,7 @@ import {
 import type { VerifyReplaySpecParams } from '../src/server/verify/replay/replay-verifier.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const SCRIPT = `
 const k = kovo.mint('archiveEntryCanary')
@@ -153,18 +153,24 @@ function artifactFor(origin: string, grant: Grant): PersistedProveArtifact {
   })
 }
 
-/** Verify-Fix replay entry point over a storage double that serves only the finding's persisted artifact row. */
-async function replayRetest(origin: string, grant: Grant, artifact: PersistedProveArtifact) {
-  const row = proveArtifactStorageRow(artifact)
-  const storage = { findingsRepo: { proveArtifact: () => row } } as unknown as Store
+/** Verify-Fix replay entry point over the run store that keeps the finding's artifact. */
+async function replayRetest(
+  t: test.TestContext,
+  origin: string,
+  grant: Grant,
+  artifact: PersistedProveArtifact,
+) {
+  const [runId, findingId] = ['retest-archive-custody', 'finding-archive-custody']
+  const { store: storage } = realRunStore(close => t.after(close), { runs: [runId] })
+  storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
   const params: VerifyReplaySpecParams = {
     spec: { kind: 'http_chain', origin, steps: [] },
     broker: new SealedRunBroker({ rejectUnauthorized: false }),
     grant,
     signal: AbortSignal.timeout(4_000),
     storage,
-    runId: 'retest-archive-custody',
-    findingId: 'finding-archive-custody',
+    runId,
+    findingId,
   }
   const out = await retestPersistedProveArtifact(params)
   assert.ok(out, 'artifact loaded')
@@ -194,8 +200,11 @@ describe('persisted archive_entry_traversal retest: broker binary custody reache
   })
 
   for (const [port, run] of [
-    ['replay', (o: string, g: Grant, a: PersistedProveArtifact) => replayRetest(o, g, a)],
-    ['gate6', (_o: string, g: Grant, a: PersistedProveArtifact) => gate6Retest(g, a)],
+    ['replay', replayRetest],
+    [
+      'gate6',
+      (_t: test.TestContext, _o: string, g: Grant, a: PersistedProveArtifact) => gate6Retest(g, a),
+    ],
   ] as const) {
     test(`${port} send port: vulnerable target reproduces, sanitizing patch is fixed`, async t => {
       const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -204,11 +213,11 @@ describe('persisted archive_entry_traversal retest: broker binary custody reache
       const grant = grantFor(target.origin)
       const artifact = artifactFor(target.origin, grant)
 
-      const reproduced = await run(target.origin, grant, artifact)
+      const reproduced = await run(t, target.origin, grant, artifact)
       assert.equal(reproduced.verdict, 'reproduced', JSON.stringify(reproduced))
 
       target.state.sanitize = true
-      const fixed = await run(target.origin, grant, artifact)
+      const fixed = await run(t, target.origin, grant, artifact)
       assert.equal(fixed.verdict, 'fixed', JSON.stringify(fixed))
       assert.match(fixed.reasonCode, /^kernel_refuted:/)
     })

@@ -9,10 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { proveSessionHeaders } from '../src/server/boundary/auth/issued-session-header-proof.ts'
 import { LoginRequestLog } from '../src/server/boundary/auth/login-request-log.ts'
-import type { PersonaAuthStrategyDeps } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -35,6 +33,7 @@ import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { codeGraphSettled } from './helpers/code-graph-settled.ts'
+import { contextStandIn, standInEvents } from './helpers/sign-in-browser-stand-in.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PASSWORD = 'planted-Passw0rd-7f3a91'
@@ -356,21 +355,16 @@ test('the Root receives byte-identical messages with the timeline on, off, and f
 })
 
 test('a browser sign-in records each request it sends, without query, token path or late traffic', async () => {
-  type Listener = (value: never) => void
-  const listeners = new Map<string, Listener[]>()
-  const emit = (event: string, value: object) =>
-    listeners.get(event)?.forEach(listener => listener(value as never))
-  const context = {
-    on: (event: string, listener: Listener) =>
-      void listeners.set(event, [...(listeners.get(event) ?? []), listener]),
-  }
+  const { on, tell: emit } = standInEvents()
+  const context = contextStandIn({ on })
   const driver = { newContext: async () => context, close: async () => undefined }
   let now = 0
   const log = new LoginRequestLog({ monotonicNow: () => now })
   const deps = log.observing({
-    launchBrowser: async () => driver as unknown as AuthBrowserDriver,
+    launchBrowser: async () => driver,
     launchBrowserSession: undefined,
-  } as unknown as PersonaAuthStrategyDeps)
+    credentialFetch: async () => assert.fail('only the browser sends a request'),
+  })
   const opened = await (await deps.launchBrowser()).newContext()
   assert.equal(opened, context, 'the sign-in drives the real context')
 
@@ -407,13 +401,17 @@ test('each replay of issued headers records its purpose, and every negative cont
   const log = new LoginRequestLog({ monotonicNow: () => 0 })
   const deps = log.observing({
     timeoutMs: 5_000,
-    assertCredentialTarget: async (url: string) => ({ url: new URL(url) }),
+    launchBrowser: async () => assert.fail('no browser is opened'),
+    launchBrowserSession: undefined,
+    assertCredentialTarget: async (url: string) => ({
+      ...{ url: new URL(url), addresses: [], exactAllowlisted: true, labOrigin: true },
+    }),
     credentialFetch: async (_url: string, init: RequestInit) => {
       const got = new Headers(init.headers)
       const signedIn = Object.entries(live).every(([name, value]) => got.get(name) === value)
       return new Response(null, { status: signedIn ? 200 : 401 })
     },
-  } as unknown as PersonaAuthStrategyDeps)
+  })
   const proof = await proveSessionHeaders({
     deps,
     candidates: {

@@ -434,17 +434,20 @@ test('a copy that is out of date or damaged is made anew, in the room that it ta
   assert.deepEqual(contentOf(store.copy), { form: OLD_FORM, projects: ['later'] })
 })
 
-/** What another process sees of the locks that this one has on the database file and on the index of its log. */
+/**
+ * The locks that this process has on the database file and on the index of its log. `/proc/locks` lists those of the
+ * whole computer and comes in pieces: when others lock and unlock meanwhile, a lock that is there can be left out.
+ * What the kernel says about one open file is read at once. Nothing here opens the files: closing one drops its locks.
+ */
 function locksOn(path: string): { database: boolean; index: boolean } {
-  const { stdout, status } = spawnSync('cat', ['/proc/locks'], { encoding: 'utf8' })
-  assert.equal(status, 0)
-  // "1: POSIX  ADVISORY  READ 4711 00:39:163688775 128 128": the process, then the device and the file.
-  const own = stdout
-    .split('\n')
-    .map(line => line.trim().split(/\s+/))
-    .filter(([, kind, , , pid]) => kind === 'POSIX' && pid === String(process.pid))
-    .map(fields => fields[5]?.split(':').at(-1))
-  const has = (file: string) => own.includes(String(statSync(file).ino))
+  const has = (file: string): boolean => {
+    const { dev, ino } = statSync(file)
+    return readdirSync('/proc/self/fd').some(fd => {
+      const open = statSync(`/proc/self/fd/${fd}`, { throwIfNoEntry: false })
+      if (open?.ino !== ino || open.dev !== dev) return false
+      return /^lock:.* POSIX /m.test(readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))
+    })
+  }
   return { database: has(path), index: has(`${path}-shm`) }
 }
 

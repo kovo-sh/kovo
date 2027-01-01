@@ -33,7 +33,6 @@ import type { RunArtifact } from '../src/server/runtime/sandbox/container-superv
 import {
   ContainerSupervisor,
   labRunRecordPath,
-  readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import type {
@@ -43,6 +42,7 @@ import type {
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href

@@ -20,7 +20,7 @@ env:
   KOVO_POOL_OFF: '1'
 
 # Wall-clock layout (Plan K): every job runs in parallel and `verify` aggregates them fail-closed.
-#   static-and-typecheck | fast-tests x4 | e2e-ui x4 | boundaries | docker-smoke | plain-docker-suites  ->  verify
+#   static-and-typecheck | fast-tests x14 | e2e-ui x4 | boundaries | docker-smoke | plain-docker-suites  ->  verify
 # Caching policy (all caches are semantics-free accelerators; a miss only costs time):
 #   - NODE_COMPILE_CACHE (/tmp/node-compile-cache): V8 code cache, content-hash keyed and Node-version
 #     namespaced by Node itself, so stale entries are rejected. Keyed per job/shard + lockfile.
@@ -156,7 +156,7 @@ jobs:
   fast-tests:
     # Backend fast gate only: zero Chromium launches and no `npm run build`. Browser suites live in
     # tests/ui/ and run in the e2e-ui job (guarded by tests/t2-ui-tier-split.test.ts).
-    # ALWAYS-FULL POST-MERGE BACKSTOP: every `main` push runs the WHOLE fast inventory (7 shards, no job `if:`,
+    # ALWAYS-FULL POST-MERGE BACKSTOP: every `main` push runs the WHOLE fast inventory (14 shards, no job `if:`,
     # no graph-selector flags). Merge gates run only the test-impact graph selection (6-suite spine + closure +
     # kernel-dependency closure); this job is the safety net behind it.
     runs-on: ubuntu-24.04
@@ -165,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     env:
       NODE_COMPILE_CACHE: /tmp/node-compile-cache
       # run-fast-tests.sh hands this dir to every child `node --test` as NODE_COMPILE_CACHE.
@@ -202,8 +202,8 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ripgrep
           rg --version
-      - name: Run fast hermetic unit suites (shard ${{ matrix.shard }}/7, quarantine & orphan enforced)
-        run: bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard ${{ matrix.shard }}/7
+      - name: Run fast hermetic unit suites (shard ${{ matrix.shard }}/14, quarantine & orphan enforced)
+        run: bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard ${{ matrix.shard }}/14
       - name: Save Node compile cache (main pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.node-cc.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -472,8 +472,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run worker:install
-      - name: Enable unprivileged userns for Chromium sandbox (Ubuntu 24.04)
-        # tests/update-and-back-docker.test.ts runs the real `kovo up`, whose preflight refuses a host with this restriction.
+      - name: Allow unprivileged userns for sandboxed Chromium on Ubuntu 24.04 runner
+        # As in docker-smoke: `kovo up` checks this setting first and refuses to start without it.
         run: |
           if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

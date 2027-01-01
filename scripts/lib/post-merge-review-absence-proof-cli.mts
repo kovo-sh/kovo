@@ -30,7 +30,7 @@ interface Io {
 
 /** The tests on the pool and the review by Gemini Neon High. */
 const production = (root: string, env: NodeJS.ProcessEnv, say: Io['err']): AbsenceProofPorts => ({
-  runTests: poolTests(root, env, say),
+  runTests: poolTests(root, 'absence-proof', env, say),
   askReviewer: neonReviewer(root, env, say),
 })
 

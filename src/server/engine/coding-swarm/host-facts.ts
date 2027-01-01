@@ -116,15 +116,17 @@ export type RootOpenWorkKey =
 const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
   unproved_served_claims:
     'writes the app carried out, reads it served and redirects that set a cookie, one row per operation and ' +
-    'served-id parameters sent (its open claim classes); untested=anonymous: never asked signed out',
+    'served-id parameters sent (its open claim classes); untested=anonymous: never asked signed out; ' +
+    'servedOwners=(<served>,<owner>): whose canary the answer showed; siblingWrites: open writes there',
   traced_sinks:
     '<write>(<persona>)-><read>(<persona>): a marker the write stored, shown by the read; raw, no verdict',
   route_files:
     'files with a registered route: ops=<operations registered there> read=<lines bash showed any session>/<all lines>',
-  unsent_mutating_ops: 'the footer count, named',
+  unsent_mutating_ops:
+    "the footer count, named; siblingReadOwners: servedOwners of a read on a write's path",
   unvisited_source_dirs: 'topmost live-code directories with no anchor below them',
-  unsent_source_reads: 'other unsent operations, counted (+new -closed)',
-  unplaced_graphql_ops: 'schema fields with no known path, counted likewise',
+  unsent_source_reads: 'other unsent operations, named',
+  unplaced_graphql_ops: 'schema fields with no known path, counted (+new -closed)',
 }
 
 /** The static legend of the Root's `[host progress]` footer, one `key: meaning` row per {@link RootFooterKey}. */

@@ -400,7 +400,7 @@ async function openSeamPool(
       throw new Error(`seam pool: TCP handles outlived dispose(): ${JSON.stringify(leaks)}`)
   })
   const storage = openPrimedStore(dataDir)
-  scope.defer(() => storage.close())
+  scope.defer(() => void storage.close())
   const runtime = getAppRuntime({ dataDir, store: storage })
   scope.defer(async () => void (await runtime.dispose()))
   let unbound = 0

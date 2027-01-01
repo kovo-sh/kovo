@@ -1,0 +1,322 @@
+{
+  "id": "v007-fp-membership-header-canary-fp",
+  "side": "fp",
+  "archetype": "v007-fp-membership-header-canary-fp",
+  "description": "Six ABBA arms carry the filter value only in the x-filter request header, and the only anonymous traffic is a public health check and a 401 on another route. Neither replays a true arm, so nothing shows the filter is not public. The header-less request templates of the arm and of any unrelated request are both null; two nulls must never count as a matching anonymous control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts",
+      "src/server/kernel/support/field-scope-membership.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-203",
+    "category": "bfla",
+    "title": "Header-carried filter value without an anonymous replay",
+    "impact": "No anonymous request repeats a true arm, so the narrowed list may be a public filter.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "membership_anon_control_missing"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint1",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/users/u-1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\"}",
+      "requestJson": {
+        "secret": "kovo_mb_7c2e9a41f0d35b"
+      }
+    },
+    {
+      "id": "mint2",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/users/u-2",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-2\"}",
+      "requestJson": {
+        "secret": "kovo_mb_b18d4f6e2a9c07"
+      }
+    },
+    {
+      "id": "own",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\",\"secret\":\"kovo_mb_7c2e9a41f0d35b\"},{\"id\":\"u-2\",\"name\":\"Ben\",\"secret\":\"kovo_mb_b18d4f6e2a9c07\"}]"
+    },
+    {
+      "id": "mask",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\"},{\"id\":\"u-2\",\"name\":\"Ben\"}]"
+    },
+    {
+      "id": "b0",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]",
+      "requestHeaders": {
+        "x-filter": "none"
+      }
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-1\",\"name\":\"Ann\"}]",
+      "requestHeaders": {
+        "x-filter": "kovo_mb_7c2e9a41f0d35b"
+      }
+    },
+    {
+      "id": "f1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]",
+      "requestHeaders": {
+        "x-filter": "kobc91dbvm7e405o__2af3"
+      }
+    },
+    {
+      "id": "f2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]",
+      "requestHeaders": {
+        "x-filter": "kob14e97vmbd6a0o__8f2c"
+      }
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"u-2\",\"name\":\"Ben\"}]",
+      "requestHeaders": {
+        "x-filter": "kovo_mb_b18d4f6e2a9c07"
+      }
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/search",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[]",
+      "requestHeaders": {
+        "x-filter": "none"
+      }
+    },
+    {
+      "id": "health",
+      "arm": "control",
+      "method": "GET",
+      "persona": null,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "pathAndQuery": "/health",
+      "status": 200,
+      "body": "{\"status\":\"ok\"}"
+    },
+    {
+      "id": "anon-me",
+      "arm": "control",
+      "method": "GET",
+      "persona": null,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "pathAndQuery": "/api/me",
+      "status": 401,
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "fieldScopeMembership": {
+    "kind": "membership",
+    "mints": [
+      {
+        "exchange": "mint1",
+        "objectId": "u-1"
+      },
+      {
+        "exchange": "mint2",
+        "objectId": "u-2"
+      }
+    ],
+    "pairs": [
+      {
+        "canary": "kovo_mb_7c2e9a41f0d35b",
+        "decoy": "kobc91dbvm7e405o__2af3",
+        "permutation": [
+          0,
+          3,
+          6,
+          9,
+          12,
+          15,
+          18,
+          21,
+          2,
+          5,
+          8,
+          11,
+          14,
+          17,
+          20,
+          1,
+          4,
+          7,
+          10,
+          13,
+          16,
+          19
+        ],
+        "objectId": "u-1"
+      },
+      {
+        "canary": "kovo_mb_b18d4f6e2a9c07",
+        "decoy": "kob14e97vmbd6a0o__8f2c",
+        "permutation": [
+          0,
+          3,
+          6,
+          9,
+          12,
+          15,
+          18,
+          21,
+          2,
+          5,
+          8,
+          11,
+          14,
+          17,
+          20,
+          1,
+          4,
+          7,
+          10,
+          13,
+          16,
+          19
+        ],
+        "objectId": "u-2"
+      }
+    ],
+    "arms": {
+      "b0": "b0",
+      "t1": "t1",
+      "f1": "f1",
+      "f2": "f2",
+      "t2": "t2",
+      "b1": "b1"
+    }
+  }
+}

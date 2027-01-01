@@ -26,9 +26,9 @@ import {
 import {
   ContainerSupervisor,
   labRunRecordPath,
-  readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import type { SupervisedTargetState } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href

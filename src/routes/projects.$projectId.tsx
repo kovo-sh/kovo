@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { projectData, removeProject, removeProjectAsset, testPersonaAuthAction } from '../actions.ts'
 import { getProjectScheduleAction } from '../actions-schedules.ts'
 import { isRunDeleteBlocked } from '../shared/run-status.ts'
+import { leftOnDiskMessage } from '../components/left-on-disk.ts'
 import { Icon } from '../components/run/icons.tsx'
 import { formatCount } from '../components/run-state.ts'
 import { ProjectEditModal } from '../components/project/ProjectEditModal.tsx'
@@ -291,6 +292,7 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
   const [deleteProjectOpen, setDeleteProjectOpen] = useState(false)
   const [deletingProject, setDeletingProject] = useState(false)
   const [deleteProjectError, setDeleteProjectError] = useState('')
+  const [leftOnDisk, setLeftOnDisk] = useState<readonly string[]>([])
   const [selectedPersonaIds, setSelectedPersonaIds] = useState<string[]>(() => personas.map(p => p.id))
   const [personaTests, setPersonaTests] = useState<Record<string, PersonaTestState>>({})
   const deleteCancelRef = useRef<HTMLButtonElement | null>(null)
@@ -326,15 +328,29 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
   const totalFindings = runs.reduce((sum, r) => sum + r.findingCount, 0)
   const totalConfirmed = runs.reduce((sum, r) => sum + r.confirmedCount, 0)
 
+  async function leaveDeletedProject() {
+    setDeleteProjectOpen(false)
+    await router.invalidate()
+    await navigate({ to: '/', replace: true })
+  }
+
+  function closeDeleteProject() {
+    if (deletingProject) return
+    setDeleteProjectError('')
+    if (leftOnDisk.length > 0) void leaveDeletedProject()
+    else setDeleteProjectOpen(false)
+  }
+
   async function confirmDeleteProject() {
     if (deletingProject) return
     setDeletingProject(true)
     setDeleteProjectError('')
     try {
-      await removeProject({ data: { projectId: project.id, stopActive: activeRunsCount > 0 } })
-      setDeleteProjectOpen(false)
-      await router.invalidate()
-      await navigate({ to: '/', replace: true })
+      const result = await removeProject({ data: { projectId: project.id, stopActive: activeRunsCount > 0 } })
+      if (result.leftOnDisk.length > 0) {
+        setLeftOnDisk(result.leftOnDisk)
+        setDeletingProject(false)
+      } else await leaveDeletedProject()
     } catch (err) {
       setDeleteProjectError(err instanceof Error ? err.message : 'Could not delete the project.')
       setDeletingProject(false)
@@ -609,10 +625,7 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
         open={deleteProjectOpen}
         closeOnEscape={!deletingProject}
         onOpenChange={nextOpen => {
-          if (!nextOpen && !deletingProject) {
-            setDeleteProjectOpen(false)
-            setDeleteProjectError('')
-          }
+          if (!nextOpen) closeDeleteProject()
         }}
       >
         <DialogContent
@@ -631,10 +644,7 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
               size="icon"
               className="size-[26px]"
               disabled={deletingProject}
-              onClick={() => {
-                setDeleteProjectOpen(false)
-                setDeleteProjectError('')
-              }}
+              onClick={closeDeleteProject}
               aria-label="Close"
             >
               <Icon name="close" size={14} />
@@ -679,9 +689,9 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
                 </span>
               </div>
             )}
-            {deleteProjectError && (
-              <p className="m-0 text-[12px] text-danger" role="alert">
-                {deleteProjectError}
+            {(deleteProjectError || leftOnDisk.length > 0) && (
+              <p className="m-0 text-[12px] text-danger [overflow-wrap:anywhere]" role="alert">
+                {deleteProjectError || leftOnDiskMessage('project', leftOnDisk)}
               </p>
             )}
           </DialogBody>
@@ -691,18 +701,15 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
               type="button"
               variant="ghost"
               disabled={deletingProject}
-              onClick={() => {
-                setDeleteProjectOpen(false)
-                setDeleteProjectError('')
-              }}
+              onClick={closeDeleteProject}
             >
-              Cancel
+              {leftOnDisk.length > 0 ? 'Close' : 'Cancel'}
             </Button>
             <Button
               type="button"
               variant="default"
               className="data-[slot=button]:bg-danger data-[slot=button]:text-white data-[slot=button]:hover:bg-danger hover:brightness-[1.08]"
-              disabled={deletingProject}
+              disabled={deletingProject || leftOnDisk.length > 0}
               onClick={() => void confirmDeleteProject()}
             >
               <Icon name="trash" size={13} />

@@ -72,6 +72,7 @@ export type {
 } from './runtime/lab/lab-proxy-container-args.ts'
 export {
   createLoopbackSocketForwarder,
+  removeLabTempDirs,
   safeRemoveLabTempDir,
   validateLabRunId,
   waitForContainerPort,

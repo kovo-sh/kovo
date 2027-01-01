@@ -1,7 +1,7 @@
 /**
  * `freeze` (`layer: runtime`): the lab's data as of one moment, copied while every container of the lab stands still.
  *
- *   1. Look at the lab and refuse what cannot be copied whole, or what there is no room for. Nothing is paused yet.
+ *   1. Look at the lab and refuse what cannot be copied whole, or what there is no memory or disk for. Nothing is paused yet.
  *   2. Pause the app and Kovo's own containers. Nobody writes to the database now, so its rows can be counted (one hash
  *      over all of them) and it can write down what it still holds in memory. Then pause the database as well.
  *   3. Copy every mount through the engine, and the containers' own files as images. Let everything go on.
@@ -29,7 +29,7 @@ import type { RecordedLab } from './lab-record.ts'
 import { isUnder, named, originalOf, runOf, stateOf } from './original.ts'
 import type { Original, OriginalMount } from './original.ts'
 import { Refused, asList, asRecord, asText } from './refusal.ts'
-import { bytesOf, demandDisk } from './room.ts'
+import { bytesOf, demandDisk, demandMemory } from './room.ts'
 import type { Room } from './room.ts'
 import { databasesOf, inReader, namesUnsafeJournal, ownSqliteFiles } from './sqlite-files.ts'
 import type { AppMount, SqliteFile } from './sqlite-files.ts'
@@ -163,12 +163,14 @@ async function otherService({ engine }: Workshop, services: readonly string[]): 
   )
 }
 
+/** `turns`: called when the lab begins to stand still, and when it goes on. */
 export async function freeze(
   shop: Workshop,
   recorded: RecordedLab,
   id: FrozenId,
   room: Room,
   signal: AbortSignal,
+  turns: () => void,
 ): Promise<{ readonly frozen: Frozen; readonly answer: LabCopyAnswer }> {
   const { engine } = shop
   const owner: Owner = { lab: recorded.lab, id }
@@ -237,9 +239,11 @@ export async function freeze(
       )
   }
   let memoryBytes = 0
+  for (const original of originals) memoryBytes += await memoryOf(shop, original.id)
+  // What a copy will ask for. Without it nothing could run on the frozen data, so the lab need not stand still for that.
+  demandMemory(room, memoryBytes)
   let diskBytes = 0
   for (const original of originals) {
-    memoryBytes += await memoryOf(shop, original.id)
     const from = [...trees.values()].filter(tree => tree.from.container === original.id)
     const folders = from.map(tree => tree.from.path)
     diskBytes += await bytesOf(shop, owner, original, folders, signal)
@@ -252,7 +256,8 @@ export async function freeze(
   signal.throwIfAborted()
 
   const before = performance.now()
-  const cut = await shop.whilePaused([...all], signal, async pause => {
+  turns()
+  const standing = shop.whilePaused([...all], signal, async pause => {
     await pause([...all].filter(container => container !== service))
     let digest = ''
     if (login !== null) {
@@ -286,6 +291,7 @@ export async function freeze(
     for (const volume of shared) await checkWriters(shop, volume, all)
     return { digest, copied, images }
   })
+  const cut = await standing.finally(turns)
   const pausedMs = Math.round(performance.now() - before)
 
   const keys = [...trees.keys()]

@@ -5,6 +5,7 @@ import { phase0TransportDeadReason } from '../../discovery/providers/phase0/edge
 import type { Phase0DeadHostRecord } from '../../discovery/providers/phase0/types.ts'
 import type { V9PriorQuarantine } from '../../engine/live-seam-helpers.ts'
 import type { ActiveJobs } from '../active-jobs.ts'
+import type { readReposMount } from '../execution-grants.ts'
 import type { ExecAdmittedJob, ExecCoordinatorTask, ExecCoreServices } from '../exec-exchange.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { SpawnTaskOptions, SupervisedTask } from '../../run-actor.ts'
@@ -23,7 +24,7 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
     run: Run,
     permittedAtAdmission: ReadonlySet<string>,
   ) => { grant: Grant; secrets: NamedSecret[]; currentSecrets: () => NamedSecret[] }
-  projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
+  readReposMount: (projectId: string) => ReturnType<typeof readReposMount>
   completeWorker: (
     worker: Assignment,
     run: Run,

@@ -11,10 +11,11 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { leadsRpc } from '../src/server/app/rpc/leads.ts'
-import type { Execution } from '../src/server/execution.ts'
+import { Execution } from '../src/server/execution.ts'
 import { runsRepo } from '../src/server/storage/repos/runs.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun, withEnv } from './v4-tier-helpers.ts'
+import { holdEnv } from './helpers/env-hold.ts'
 
 const FIRST = 'http://127.0.0.1:4310'
 const SECOND = 'http://127.0.0.1:4311'
@@ -23,8 +24,20 @@ const SECOND = 'http://127.0.0.1:4311'
 async function harness(t: TestContext, leadOrigin: string) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-reverify-scope-'))
   const store = openPrimedStore(dir)
-  t.after(() => {
+  const wakes: true[] = []
+  class WatchedExecution extends Execution {
+    override wake(): void {
+      wakes.push(true)
+      super.wake()
+    }
+  }
+  // The scan it wakes finds no container program on this computer.
+  const docker = holdEnv({ DOCKER_HOST: 'unix:///nonexistent/kovo-test-docker.sock' })
+  const execution = new WatchedExecution(store, { deterministicOnly: true })
+  t.after(async () => {
+    await execution.stop()
     store.close()
+    docker[Symbol.dispose]()
     rmSync(dir, { recursive: true, force: true })
   })
   const { run } = await setupApprovedRun(store, { seeds: [FIRST, SECOND] })
@@ -37,7 +50,6 @@ async function harness(t: TestContext, leadOrigin: string) {
   })
   const repo = runsRepo(store)
   const commands: Parameters<typeof repo.command>[0][] = []
-  const wakes: true[] = []
   const context = createActionContext({
     store: () => store,
     runs: () => ({
@@ -47,7 +59,7 @@ async function harness(t: TestContext, leadOrigin: string) {
         return repo.command(input)
       },
     }),
-    execution: () => ({ wake: () => wakes.push(true) }) as unknown as Execution,
+    execution: () => execution,
   })
   const assetOn = (origin: string): string => {
     const asset = run.candidates.find(c => c.origin === origin)

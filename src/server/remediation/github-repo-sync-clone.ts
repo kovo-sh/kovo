@@ -9,6 +9,7 @@ import { join, resolve, sep } from 'node:path'
 import { DEFAULT_GITHUB_API_BASE_URL, resolveFreshGithubCredential } from '../github-auth.ts'
 import type { NamedSecret } from '../redact.ts'
 import { runKeyedExclusive } from '../run-safety-budgets.ts'
+import { err, ok, type Result, unwrapOrThrow } from '../core/fx/result.ts'
 import { githubBaseUrl, githubEndpoint } from './github-endpoints.ts'
 import {
   DEFAULT_CLONE_DEPTH,
@@ -19,6 +20,7 @@ import {
   DEFAULT_MAX_REPO_FILES,
   type GithubSyncOptions,
   RepoDiskQuotaExceededError,
+  RepoRestoreFailedError,
   type SyncedGithubRepo,
 } from './github-repo-sync-types.ts'
 import {
@@ -341,11 +343,6 @@ async function cloneSingleRepoLocked(
     } catch {
       /* best-effort */
     }
-    try {
-      rmSync(backupDir, { recursive: true, force: true })
-    } catch {
-      /* best-effort */
-    }
     activeStagingDirs.delete(resolvedStaging)
     activeStagingDirs.delete(resolvedBackup)
   }
@@ -514,6 +511,33 @@ async function stageRepoCheckout(
 }
 
 /**
+ * Put the staged checkout in the place of the old one. When that fails, the old one goes back and the failure is thrown;
+ * `restore_failed` means that it could not go back either, so that `backupDir` holds the last copy.
+ */
+function swapIntoPlace({
+  stagingDir,
+  finalDir,
+  backupDir,
+}: RepoCloneTarget): Result<void, { kind: 'restore_failed'; backupDir: string; cause: Error }> {
+  const replaces = existsSync(finalDir)
+  if (replaces) renameSync(finalDir, backupDir)
+  try {
+    renameSync(stagingDir, finalDir)
+  } catch (swapError) {
+    if (replaces) {
+      try {
+        renameSync(backupDir, finalDir)
+      } catch (cause) {
+        return err({ kind: 'restore_failed', backupDir, cause: cause as Error })
+      }
+    }
+    throw swapError
+  }
+  rmSync(backupDir, { recursive: true, force: true })
+  return ok(undefined)
+}
+
+/**
  * Post-checkout: strip symlinks, walk + index the tree, mine bounded history, enforce the
  * post-checkout quotas, atomically swap the staged tree into place, and build the synced record.
  */
@@ -533,7 +557,7 @@ async function finalizeStagedRepo(
     maxRepoFiles,
     maxRepoDepth,
   } = ctx
-  const { fullName, owner, repo, finalDir, stagingDir, backupDir } = target
+  const { fullName, owner, repo, finalDir, stagingDir } = target
   const { defaultBranch, commitSha, gitDirPath, gitDirUsage } = staged
 
   // Strip every OS symlink and escaping git mode-120000 placeholder before walking/indexing or swapping.
@@ -577,25 +601,10 @@ async function finalizeStagedRepo(
         maxProjectDiskBytes,
       )
     }
-    // Atomically swap staged directory into final destination
-    let movedOld = false
-    try {
-      if (existsSync(finalDir)) {
-        renameSync(finalDir, backupDir)
-        movedOld = true
-      }
-      renameSync(stagingDir, finalDir)
-      if (movedOld) rmSync(backupDir, { recursive: true, force: true })
-    } catch (swapErr) {
-      if (movedOld && !existsSync(finalDir) && existsSync(backupDir)) {
-        try {
-          renameSync(backupDir, finalDir)
-        } catch {
-          /* ignore */
-        }
-      }
-      throw swapErr
-    }
+    unwrapOrThrow(
+      swapIntoPlace(target),
+      failed => new RepoRestoreFailedError(fullName, failed.backupDir, failed.cause),
+    )
   })
 
   const mountPath = `/repos/${owner}/${repo}`
