@@ -86,7 +86,17 @@ function boardHarness(t: TestContext) {
     })
   }
   const claimed = (oracle: string) => {
-    ok('lead', 'src', '--route', SEARCH, '--oracle', oracle, '--param', 'q', 'the filter reaches the query raw')
+    ok(
+      'lead',
+      'src',
+      '--route',
+      SEARCH,
+      '--oracle',
+      oracle,
+      '--param',
+      'q',
+      'the filter reaches the query raw',
+    )
     ok('claim', '1')
   }
   const acquit = (round: string) =>
@@ -109,7 +119,10 @@ describe('a served answer cited against a lead on an executing input', () => {
 
     // No later round rules it out, and it stays in sight as unsettled work.
     assert.equal(h.acquit('r2').exitCode, 2)
-    assert.match(h.run('claim', '1').text, /#1 is reproduced_unadmitted: .*prove it without a claim/)
+    assert.match(
+      h.run('claim', '1').text,
+      /#1 is reproduced_unadmitted: .*prove it without a claim/,
+    )
     assert.match(h.ok('leads', '--open'), /^\[reproduced_unadmitted: round w1:r1 /)
     assert.equal(h.board.leads.unsettledRows().length, 1)
     assert.deepEqual(h.acquittals, [])

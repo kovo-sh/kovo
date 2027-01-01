@@ -226,7 +226,11 @@ describe('board acquittals', () => {
     const answer = (workerId: string, roundId: string, status = 403) =>
       rows.push({
         ...{ origin: ORIGIN, workerId, roundId, op: ROUTE, path: null, persona: 'bob' },
-        ...{ universe: { kind: 'canonical' }, answer: leadWireAnswerOf(status), attestedOwners: [] },
+        ...{
+          universe: { kind: 'canonical' },
+          answer: leadWireAnswerOf(status),
+          attestedOwners: [],
+        },
       })
     const wire = (workerId: string, seq: string, round: string) =>
       run(workerId, 'acquit', seq, '--basis', 'wire', '--round', round, 'empty list').exitCode
