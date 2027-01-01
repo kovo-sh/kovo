@@ -37,7 +37,7 @@ import {
 import { burstOverlaps, type OverlapArm } from '../support/protocol-state-fresh-state.ts'
 import { scalarLeaves } from '../support/credential-redemption-own-value.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { percentDecodedOnce } from '../causal/entity-slot-codec.ts'
+import { percentDecoded } from '../support/unauth-denial-parity.ts'
 import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
@@ -955,8 +955,7 @@ const isCanonicalForm = (fields: FormFields, text: string): boolean =>
 /** `ex` went to the host-attested literal `route`: the same operation, and the same path byte for byte. */
 function onDeclaredRoute(ex: ProbeWrite, route: DeclaredRoute | null | undefined): boolean {
   if (route?.hostVerified !== true || !isLiteralRoute(route.pathTemplate)) return false
-  const { origin, requestHeaders, requestBody } = ex
-  const sent = { origin, requestHeaders, requestBody }
+  const sent = { origin: ex.origin, requestHeaders: ex.requestHeaders }
   const declared = { ...sent, method: route.method, pathAndQuery: route.pathTemplate }
   const actual = { ...sent, method: ex.method, pathAndQuery: ex.pathAndQuery }
   return (
@@ -1052,7 +1051,7 @@ function alphanumericsOf(text: string): string {
   return out
 }
 
-/** The percent escapes of a text that was escaped again and again (`%252D`), as bytes, in one pass. */
+/** The percent escapes of a text, also one escaped again and again (`%252D`), as bytes: total, in one pass. */
 const nestedPercentBytes = (text: string): string =>
   // @syntactic-regex: rfc RFC 3986 §2.1 pct-encoded — `%25` is an escaped `%`, so a run of them is one nested escape
   text.replace(/%(?:25)*([0-9a-f]{2})/gi, (_, hex: string) =>
@@ -1068,7 +1067,11 @@ const withoutTags = (text: string): string =>
 /** Every form in which a reader may see `text`: as sent, without tags, and with its HTML, percent and JSON escapes read. */
 function shownForms(text: string): ReadonlySet<string> {
   const markup = [text, withoutTags(text)].flatMap(t => [t, decodeHtmlCharRefs(t, 'text')])
-  const plain = [...new Set(markup)].flatMap(t => [t, percentDecodedOnce(t), nestedPercentBytes(t)])
+  const plain = [...new Set(markup)].flatMap(t => [
+    t,
+    percentDecoded(t) ?? t,
+    nestedPercentBytes(t),
+  ])
   return new Set([...new Set(plain)].flatMap(t => [t, jsonUnescaped(t)]))
 }
 
