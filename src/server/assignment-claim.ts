@@ -7,22 +7,24 @@
  * module re-exports the SAME bindings for `Execution` (`execution.ts`) and adds the reaper.
  */
 import { settleOrReport, type SettlementErrorReporter } from './run-disposers.ts'
+import { OnWorker } from './storage/assignment-machine.ts'
 import type { Assignment, Run } from './storage/store-session.ts'
 import {
   applyPairedStepCoTransition,
   type AssignmentClaimRegistry,
   type AssignmentClaimStore,
+  sendAsHolder,
 } from './storage/repos/runs-claim.ts'
 
 export {
   AssignmentClaimRegistry,
   claimAssignment,
+  sendAsHolder,
   type AssignmentClaimStore,
   type ClaimAssignmentInput,
   type ClaimHandle,
   type ClaimSettleInput,
   type ClaimSettleResult,
-  type ClaimTerminalOrParkedStatus,
 } from './storage/repos/runs-claim.ts'
 
 export interface ReapOrphanedRunningOptions {
@@ -94,14 +96,9 @@ export function reapOrphanedRunningAssignments(
       run.id,
       'assignment.reap_orphan',
       () => store.transaction(() => {
-        const cur = store.worker(w.id)
-        if (cur.status !== 'running' || cur.lease !== w.lease) return false
-        store.updateWorker(cur.id, {
-          status: 'failed',
-          lease: null,
-          leaseExpiresAt: null,
-          outcome: reason,
-        })
+        const answer = sendAsHolder(store, w, OnWorker.Fail(), { outcome: reason })
+        if (!answer.ok) return false
+        const cur = answer.value
         if (cur.phase === 'investigation' && cur.stepId) {
           applyPairedStepCoTransition(store, run.id, cur.id, cur.stepId, 'ready', true)
         }

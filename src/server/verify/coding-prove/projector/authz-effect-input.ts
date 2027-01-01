@@ -247,8 +247,10 @@ function writeEffect(round: AttestedRound, identity: ProberIdentityAttestation):
   // A form write may answer with a redirect: the readback, not the reply, shows the effect.
   if (!served(probe) && !isRedirect(probe)) return none('probe_not_served')
   const control = ownControlOf(round)
-  const plant = control && birthOf(round, control.atoms)
-  if (!control || !plant) return none('no_owner_object_in_probe')
+  // Only beside the prober's own request does the probe show which of its values name the object.
+  if (!control) return none('no_comparable_own_control')
+  const plant = birthOf(round, control.atoms)
+  if (!plant) return none('no_owner_object_in_probe')
   const plants = plantsOf(round, null).filter(p => sameActor(p.plant, plant))
   const wire = readbackArmsOf(round, plant)
   if (wire !== null) {

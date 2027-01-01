@@ -43,6 +43,7 @@ import { writeStoreSetting } from '../src/server/storage/repos/telemetry-setting
 import { Store } from '../src/server/store.ts'
 import { licensePublicKeys, mintLicense } from './helpers/license-keys.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 // `.test` has no public apex, so starting a run looks up no subdomains.
@@ -83,14 +84,12 @@ function addRun(
   const { id } = store.createRun(
     newRun.parse({ requestId: randomUUID(), projectId, goal: 'Check access control.' }),
   )
-  store.client
-    .prepare('UPDATE runs SET status = ?, created_at = ? WHERE id = ?')
-    .run(status, createdAt, id)
+  placeRun(store, id, { status, createdAt })
   return id
 }
 
 const setStatus = (store: Store, runId: string, status: RunStatusValue): void => {
-  store.client.prepare('UPDATE runs SET status = ? WHERE id = ?').run(status, runId)
+  placeRun(store, runId, { status })
 }
 
 const hashOf = (endpoint: string): string =>

@@ -9,6 +9,7 @@
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -51,6 +52,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
@@ -79,9 +81,7 @@ const verdictArgs = (label: string, cites: readonly Cite[]) => {
     ),
   }
 }
-const CONSISTENT: AttorneyPort['spanClaims'] = {
-  verify: async () => ({ kind: 'consistent' }),
-}
+const CONSISTENT: AttorneyPort['spanClaims'] = SCRIPTED_SPAN_CLAIMS
 
 /** One sealed access-control effect answered `label`, beside a source-only kernel reject of `siblingClass`. */
 async function siblingRun(
@@ -283,7 +283,7 @@ test('a run that left a board lead alone skips the pass: no conversation, no rev
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
   const graph = composeRun(
     {
       storage,

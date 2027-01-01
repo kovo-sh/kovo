@@ -139,7 +139,7 @@ function convictedOnReadScope(preWriteOwner: PreWrite): string {
   const citations = bothRoles(cite)
   const assessment = settleTier2Assessment({
     ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise: WRITE_PREMISE },
-    ...{ thinWire: LIVE_EFFECT, preWriteOwner },
+    ...{ thinWire: LIVE_EFFECT, preWriteOwner, probeResponse: { kind: 'none' } },
     outcome: {
       kind: 'replied',
       reply: {

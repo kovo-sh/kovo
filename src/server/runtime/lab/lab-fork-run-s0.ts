@@ -49,8 +49,8 @@ export interface RunS0 {
 }
 
 /**
- * One message per freeze that copied siblings or app mounts: `{ by, runId, siblings, appMounts, sharedSources, pausedMs }`
- * (`sharedSources`: the sources several of the app and its siblings mount, each copied once).
+ * One message per freeze: `{ by, runId, siblings, appRootfs, appMounts, sharedSources, pausedMs }` (`appRootfs`: whether
+ * the app had changed its own image; `sharedSources`: the sources several of the app and its siblings mount, each copied once).
  */
 const opaqueFrozen = channel('lab.fork.opaque_s0_frozen')
 
@@ -88,8 +88,8 @@ interface FrozenOpaque extends Omit<RunS0, 'servers' | 's0StateDigest'> {
 }
 
 /**
- * Freeze the siblings of the closed `stack`, the app's `mounts` and every SQLite file of `databases` as one instant;
- * nothing is paused when there is none of them.
+ * Freeze the app of the closed `stack` with its rootfs and `mounts`, its siblings and every SQLite file of `databases` as
+ * one instant.
  */
 export async function freezeOpaqueS0(
   io: ForkIo,
@@ -129,11 +129,15 @@ export async function freezeOpaqueS0(
   const shared = [...sources.keys()].filter(
     key => (stack.sources.get(key)?.holders.length ?? 0) > 1,
   )
-  if (digest !== null)
-    opaqueFrozen.publish({
-      ...{ by: 1, runId, siblings: siblings.map(({ live }) => live.name) },
-      ...{ appMounts: mounts.length, sharedSources: shared.length, pausedMs },
-    })
+  opaqueFrozen.publish({
+    ...{
+      by: 1,
+      runId,
+      siblings: siblings.map(({ live }) => live.name),
+      appRootfs: app.rootfs.kind,
+    },
+    ...{ appMounts: mounts.length, sharedSources: shared.length, pausedMs },
+  })
   return { kind: 'frozen', siblings, app, observers, sources, appNetworks, digest, held }
 }
 

@@ -37,6 +37,10 @@ import {
 } from '../../tests/helpers/dj-dbop-bracket.ts'
 import { baselineCellOf, type ModelEvaluator, type ModelSeed } from './clean-twin-model-cells.mts'
 import {
+  BROWSER_CSRF_PIN_KEY,
+  browserCsrfSeedsOf,
+} from './clean-twin-corpus-browser-csrf-seeds.mts'
+import {
   CLICKJACKING_PIN_KEY,
   clickjackingSeedsOf,
 } from './clean-twin-corpus-clickjacking-seeds.mts'
@@ -299,6 +303,8 @@ export interface CorpusSeeds {
   readonly cswsh: FuzzFixture[]
   /** Every confirming TP `browserClickjackingPins` input (`clean-twin-corpus-clickjacking-seeds.mts`): Family BK's seeds. */
   readonly clickjacking: FuzzFixture[]
+  /** Every confirming TP `browserCsrfPins` input (`clean-twin-corpus-browser-csrf-seeds.mts`): Family EA's seeds. */
+  readonly browserCsrf: FuzzFixture[]
   /** Every confirming TP `economic_conservation` `c23Pins` input (`clean-twin-corpus-conservation-seeds.mts`): Family BL's seeds. */
   readonly conservation: FuzzFixture[]
   /** Every confirming TP `publicDataPins` input (`clean-twin-corpus-forced-logout-seeds.mts`): Families BL and BN's seeds. */
@@ -363,6 +369,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const prerequisite: FuzzFixture[] = []
   const cswsh: FuzzFixture[] = []
   const clickjacking: FuzzFixture[] = []
+  const browserCsrf: FuzzFixture[] = []
   const conservation: FuzzFixture[] = []
   const forcedLogout: FuzzFixture[] = []
   const credentialRedemption: FuzzFixture[] = []
@@ -390,6 +397,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     if (text.includes(CSWSH_PIN_KEY)) cswsh.push(...cswshSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(CLICKJACKING_PIN_KEY))
       clickjacking.push(...clickjackingSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(BROWSER_CSRF_PIN_KEY))
+      browserCsrf.push(...browserCsrfSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(CONSERVATION_PIN_KEY))
       conservation.push(...conservationSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(FORCED_LOGOUT_PIN_KEY))
@@ -453,6 +462,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     prerequisite,
     cswsh,
     clickjacking,
+    browserCsrf,
     conservation,
     forcedLogout,
     credentialRedemption,

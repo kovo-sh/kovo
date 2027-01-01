@@ -7,15 +7,15 @@
  * the probe or the read does (`cannotReleaseMint`), cannot have written a host mint only the probe sent:
  * `probeOnlyMintsOf`, the first case below alone; the probe's own anonymous control sent to the login page did not land:
  * `isBouncedControl`), and one of:
- *   - a changed leaf holding a value the probe itself sent (`CreditedWriteValue`; a clock or a counter that moved on its
- *     own is no delta);
+ *   - a changed leaf holding a value the probe itself sent (`creditedValuesOf`; a clock or a counter that moved on its own
+ *     is no delta);
  *   - the very object the probe acted on (`actedObjectOf`), or a part of it (`showsPartOf`), turning from served to
  *     `404` / `410`: a whole binary body is served state too, though it shows no leaf (`servedStateOf`);
  *   - a leaf of that object, or of another principal's object that an earlier write put into the container the probe acted
  *     on (`isHeldByActedContainer`), that stood still over two reads before the probe, with no write between them, and shows
  *     another value after it (`movedLeavesOf`);
- *   - a change of a counterparty's list whose two views before the probe agree in full (`quietChangeOf`): entries added to
- *     or gone from the collection whose path the probe passed, or the one entry the probe named by its id gone or changed.
+ *   - a change of a counterparty's list that two views before the probe show alike (`quietChangeOf`): entries added to or
+ *     gone from the collection whose path the probe passed, or the one entry the probe named by its id gone or changed.
  *
  * A list that only changed its order is no delta under any of them, unless the probe sent that very order and every read
  * before it shows the old one (`newOrderOf`).
@@ -32,16 +32,12 @@ import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import type { DecodedRequest } from '../../protocol/operation-types.ts'
 import {
   foldStatus,
-  isPlainOkStatus,
+  outcomeIsAuthDenial,
   outcomeIsNotFound,
   outcomeIsOk,
 } from '../../protocol/wire-outcome.ts'
 import { wireBodyOf } from '../../protocol/wire-payload.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  type ScalarLeaf,
-} from '../coding-prove/support/json-leaves.ts'
+import type { ScalarLeaf } from '../coding-prove/support/json-leaves.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
@@ -54,6 +50,7 @@ import {
 import {
   changedEntryOf,
   collectionChangeOf,
+  emptiesList,
   idTextOf,
   isSentOrder,
   runLeavesOf,
@@ -61,16 +58,14 @@ import {
   vanishedEntryOf,
 } from './collection-delta.ts'
 import { clockOf } from './counterparty-witness.ts'
+import { isCredentialFree } from './credential-free.ts'
 import { comparableReadWith, ranOnForeignFork } from './fork-universe-scope.ts'
 import { completeBinaryOf } from './opaque-mint-carrier.ts'
-import {
-  cannotReleaseMint,
-  isPlainServedWrite,
-  probeOnlyMintsOf,
-  showsMint,
-} from './probe-only-mints.ts'
+import { cannotReleaseMint, isPlainServedWrite } from './probe-only-mints.ts'
+import { creditedValuesOf, pathKey, writtenLeavesOf } from './readback-credited-mint.ts'
 import { pathSegmentsOf } from './referent-names.ts'
 import { surelyBefore } from './recorded-window.ts'
+import { jsonViewOf, measuredDriftOf, scalarsWithinCeiling } from './settled-view.ts'
 import { sentIdTieOf, type ObjectTie } from './wire-prior-run.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
@@ -339,55 +334,6 @@ export function stateLeavesOf(f: KisFact): readonly ScalarLeaf[] | null {
   return emptyJsonRootOf(f) === null ? null : []
 }
 
-/** Every scalar of a JSON value (`null` past the registered depth ceiling: a partial body shows no state). */
-function scalarsWithinCeiling(json: unknown): readonly ScalarLeaf[] | null {
-  try {
-    return scalarLeaves(json)
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return null
-    throw err
-  }
-}
-
-const pathKey = (path: ScalarLeaf[0]): string => JSON.stringify(path)
-
-/**
- * A value whose appearance is credited to the probe. `host_mint`: only the probe sent it, so a page's text that holds it
- * anywhere (`<p>Signed: kovo-mut-…</p>`) shows the write. `plain_scalar`: anyone may write it, so a leaf must equal it.
- */
-type CreditedWriteValue =
-  | { readonly kind: 'host_mint'; readonly mint: string }
-  | { readonly kind: 'plain_scalar'; readonly path: ScalarLeaf[0]; readonly text: string }
-
-/** The leaves of `after` that changed to a value credited to the probe. */
-function writtenLeavesOf(
-  before: readonly ScalarLeaf[],
-  after: readonly ScalarLeaf[],
-  credited: readonly CreditedWriteValue[],
-): string[] {
-  const was = new Map(before.map(([path, value]) => [pathKey(path), textOf(value)]))
-  const seen = new Set(was.values())
-  const wrote = ([path, value]: ScalarLeaf): boolean => {
-    const text = textOf(value)
-    if (text === '' || was.get(pathKey(path)) === text) return false
-    return credited.some(sent => {
-      switch (sent.kind) {
-        case 'host_mint':
-          return text.includes(sent.mint)
-        case 'plain_scalar':
-          return (
-            sent.text === text &&
-            // A number or flag under another name may have moved on its own; a new string the probe sent has not.
-            (sent.path.at(-1) === path.at(-1) || (typeof value === 'string' && !seen.has(text)))
-          )
-        default:
-          return assertNever(sent, 'CreditedWriteValue')
-      }
-    })
-  }
-  return after.filter(wrote).map(([path]) => path.join('.'))
-}
-
 /** The leaves every one of `still` shows with one value and every one of `moved` with another one (never a clock). */
 function movedLeavesOf(
   still: readonly (readonly ScalarLeaf[])[],
@@ -412,24 +358,6 @@ function movedLeavesOf(
       )
     })
     .map(([path]) => path.join('.'))
-}
-
-/** The complete JSON state of a served read, with exact numerals, duplicate keys or a body past the ceiling left uncredited. */
-function jsonViewOf(f: KisFact): unknown {
-  if (
-    !isPlainOkStatus(f.status) ||
-    carriesBrokerCutMark(f.responseHeaders) ||
-    f.responseBinary !== undefined
-  )
-    return undefined
-  const body = wireBodyOf(f.responseBody ?? f.responseJson)
-  const view =
-    body.kind === 'json_unique' && body.wire.exactNumerals.size === 0
-      ? body.wire.value
-      : body.kind === 'pre_parsed_lossy'
-        ? body.value
-        : undefined
-  return view === undefined || scalarsWithinCeiling(view) === null ? undefined : view
 }
 
 /**
@@ -647,15 +575,29 @@ function isDeleted(acted: GoneObject, window: ReadWindow): boolean {
   }
 }
 
-/** What one reader's quiet reads around the probe show: every one before it agrees in full, and so does every one after. */
+/**
+ * What one reader's quiet reads around the probe show: every one before it agrees, and so does every one after, but for the
+ * scalars beside the lists that already drifted between the reads before it (`measuredDriftOf`), which are blanked.
+ */
 interface QuietViews {
+  /** Nothing drifted: the views are whole. */
+  readonly isExact: boolean
   readonly was: unknown
   readonly now: unknown
 }
 
+/** The probe's own request, sent without any credential strictly before or after it and refused for that: it wrote nothing. */
+function isRefusedBareCopy(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
+  if (!outcomeIsAuthDenial(foldStatus(f.status)) || !isCredentialFree(snapshot, f)) return false
+  const asked = requestKeyOf(probe)
+  const isOrdered = surelyBefore(f, probe, false) || surelyBefore(probe, f, false)
+  return isOrdered && asked !== null && requestKeyOf(f) === asked
+}
+
 /**
- * The complete JSON views of another principal's reads around the probe. `null` unless two reads before it agree in full
- * and no other write, whatever its answer, may have run from the first of them to the last read counted.
+ * The JSON views of another principal's reads around the probe. `null` unless two reads before it show one state and no
+ * other write, whatever its answer, may have run from the first of them to the last read counted. Only the probe's own
+ * refused credential-free copy is no such write (`isRefusedBareCopy`).
  */
 export function quietViewsOf(
   snapshot: KernelInputSnapshotV1,
@@ -679,25 +621,28 @@ export function quietViewsOf(
       f !== probe &&
       f.origin === probe.origin &&
       !ranOnForeignFork(f, [probe]) &&
-      !isStateRead(snapshot, f),
+      !isStateRead(snapshot, f) &&
+      !isRefusedBareCopy(snapshot, f, probe),
   )
   const quiet = (first: KisFact, last: KisFact): boolean =>
     writes.every(w => precedes(w, first) || precedes(last, w))
   if (!quiet(before, after)) return null
   const earlier = befores.filter(f => f !== before && quiet(f, after))
   if (!earlier.some(f => precedes(f, before))) return null
-  const was = jsonViewOf(before)
-  const now = jsonViewOf(after)
-  if (was === undefined || now === undefined) return null
-  if (!earlier.every(f => isDeepStrictEqual(jsonViewOf(f), was))) return null
-  if (!afters.every(f => f === after || !quiet(before, f) || isDeepStrictEqual(jsonViewOf(f), now)))
-    return null
-  return { was, now }
+  const [shown, changed] = [jsonViewOf(before), jsonViewOf(after)]
+  if (shown === undefined || changed === undefined) return null
+  const drift = measuredDriftOf(shown, earlier.map(jsonViewOf))
+  if (drift === null) return null
+  const [was, now] = [drift.settle(shown), drift.settle(changed)]
+  const agrees = (f: KisFact): boolean => isDeepStrictEqual(drift.settle(jsonViewOf(f)), now)
+  if (!afters.every(f => f === after || !quiet(before, f) || agrees(f))) return null
+  return { was, now, isExact: drift.isNone }
 }
 
 /**
  * What changed in the lists another principal's quiet reads show, tied to the probe by the collection's path or by the id of
- * the one entry. A list that lost every entry may be an error served as an empty one, so a removal must leave some.
+ * the one entry. A list that lost every entry may be an error served as an empty one, so a removal must leave some. A path
+ * names no entry, so it ties a change only where nothing else moved: a drifting number may be the count of a busy list.
  */
 function quietChangeOf(
   snapshot: KernelInputSnapshotV1,
@@ -706,17 +651,18 @@ function quietChangeOf(
 ): readonly string[] {
   const views = quietViewsOf(snapshot, probe, window)
   if (views === null) return []
-  const { was, now } = views
+  const { was, now, isExact } = views
   const ids = probedIdsOf(probe)
+  const namesList = (): boolean => isExact && namesReadDestination(window.before, probe)
   const change = collectionChangeOf(was, now)
   switch (change.kind) {
     case 'inserted':
-      return namesReadDestination(window.before, probe) ? runLeavesOf(change.runs) : []
+      return namesList() ? runLeavesOf(change.runs) : []
     case 'removed': {
-      if (change.runs.some(({ entries, count }) => entries.length === count)) return []
+      if (emptiesList(change)) return []
       const vanished = vanishedEntryOf(change, ids)
       if (vanished.length > 0) return vanished
-      return namesReadDestination(window.before, probe) ? runLeavesOf(change.runs) : []
+      return namesList() ? runLeavesOf(change.runs) : []
     }
     case 'reordered':
       return []
@@ -761,19 +707,7 @@ export function firstDeltaOf(
         : precedes(probe, w) && cannotReleaseMint(snapshot, w, probe, after)
     if (!between.every(cannotExplainMint)) continue
     const isAlone = between.length === 0
-    // The prober's own page may echo what it just submitted, so only another reader's page is searched for the mint.
-    const isPageOfAnother =
-      after.actorPersona !== probe.actorPersona && responseLeavesOf(after).kind === 'markup'
-    const mints =
-      isAlone && !isPageOfAnother
-        ? []
-        : probeOnlyMintsOf(snapshot, probe).filter(m => !showsMint(before, m))
-    // Beside another write, only a value holding such a mint is surely the probe's.
-    const scalars = isAlone ? sent : sent.filter(([, v]) => mints.some(m => textOf(v).includes(m)))
-    const credited: readonly CreditedWriteValue[] = [
-      ...scalars.map(([path, v]) => ({ kind: 'plain_scalar', path, text: textOf(v) }) as const),
-      ...(isPageOfAnother ? mints.map(mint => ({ kind: 'host_mint', mint }) as const) : []),
-    ]
+    const credited = creditedValuesOf(snapshot, probe, sent, window)
     const was = stateLeavesOf(before)
     const acted = isAlone ? actedObjectOf(snapshot, before, probe, 'stated') : 'unnamed'
     const deltaOf = (): readonly string[] => {

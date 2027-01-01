@@ -79,7 +79,7 @@ test('a hung browser.close() costs no file: exported first, killed at the deadli
 })
 
 test('what the teardown still changes reaches the files: a late ending, and the seed restore', async t => {
-  const fixture = await advisoryRun(t, [READ_NOTE, SEARCH])
+  const fixture = await advisoryRun(t, [READ_NOTE, SEARCH], undefined, 'running')
   const { store, runId, outDir } = fixture
   const finalRun = settle(fixture, 'stopped')
   store.event(runId, 'v9.option7.completed', 'completed', { stopReason: 'finished' })
@@ -128,7 +128,7 @@ test('a real `kovo scan` process exports before it stops its engine', async t =>
       '--disable-proto=delete',
       '--enable-experimental-regexp-engine-on-excessive-backtracks',
       '--regexp-backtracks-before-fallback=10000',
-      ...['scripts/cli.ts', 'scan', '--origin', 'https://app-a.example.com'],
+      ...['scripts/cli.ts', 'scan', '--origin', 'http://127.0.0.1:9'],
       ...['--output-dir', out, '--timeout-sec', '60'],
     ],
     {

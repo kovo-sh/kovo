@@ -23,6 +23,8 @@ import type { MintedPersonaSession, ResolvedPersona } from '../src/server/bounda
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -112,7 +114,7 @@ function approveScopeForRun(
     consent: true,
     ...overrides,
   }))
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   return storage.run(runId)
 }
 
@@ -126,7 +128,7 @@ function buildExecutionGrant(
   const created = storage.makeWorker(run, 'investigation', run.candidates[0], 'A123 worker', 'Verify runtime contract', {
     sourceOrigins: [origin],
   })
-  const assignment = storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  const assignment = placeWorker(storage, created.id, { status: 'running', lease: randomUUID() })!
   const job = { assignment, origins: new Set([origin]), controller: new AbortController() }
   const priv = execution as unknown as Record<string, any>
   const built = priv.buildGrant(job, run, new Set([origin])) as {

@@ -21,7 +21,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
-import { collectionChangeOf, vanishedEntryOf } from './collection-delta.ts'
+import { collectionChangeOf, emptiesList, vanishedEntryOf } from './collection-delta.ts'
 import { dbRowDeletionOf } from './db-row-effect.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import {
@@ -102,9 +102,11 @@ function goneStateOf(
       ? servedStateOf(before, stateLeavesOf(before))
       : []
   const views = quietViewsOf(snapshot, probe, window)
-  return views === null
-    ? []
-    : vanishedEntryOf(collectionChangeOf(views.was, views.now), probedIdsOf(probe))
+  if (views === null) return []
+  const change = collectionChangeOf(views.was, views.now)
+  // An error served as an empty list looks the same, and a view that drifts cannot tell it apart.
+  if (!views.isExact && emptiesList(change)) return []
+  return vanishedEntryOf(change, probedIdsOf(probe))
 }
 
 /** A readback predicate, when supplied, selects HTTP witnesses only and qualifies their reader. */

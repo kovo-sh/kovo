@@ -225,6 +225,7 @@ function session(t: TestContext, repoDir: string) {
     const hop = routeHopOf(
       {
         requestAuth: 'unattested',
+        anonymousCarriers: null,
         persona: 'mia',
         req: {
           ...{ url: `${TARGET}${path}`, ...requestOf(request), caller: rootCaller() },

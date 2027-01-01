@@ -314,6 +314,7 @@ export interface RunDetailOptions extends PaginationOptions {
 export interface RecoveryReport {
   pausedRuns: number
   requeuedAssignments: number
+  canceledAssignments: number
   resetBoardMembers: number
   expiredApprovals: number
   reclaimedContainers: Array<{ runId: string; containerName: string }>
@@ -443,6 +444,10 @@ export interface DbSession {
     message: string,
     detail?: Record<string, unknown>,
   ): typeof tables.events.$inferSelect
+  /** How often an event of the run could not be stored since this store was opened. */
+  unstoredEvents(runId: string): number
+  /** The run was deleted: nobody asks for its count again. */
+  forgetUnstoredEvents(runId: string): void
   message(
     runId: string,
     threadId: string,
@@ -471,6 +476,14 @@ export interface DbSession {
     tenantId?: string,
   ): { id: string; sha256: string }
   writeBinaryBlob(bytes: Uint8Array, runId: string): { id: string; sha256: string }
+  forceBlobs(runId: string): Promise<void> | null
+  forceBlobsAtCommit(runId: string): void
+  endBeforeForcing<T>(runId: string, end: () => T): T
+  forceEndedRun(runId: string): Promise<void>
+  areAnswersKnown(runId: string): boolean
+  noteAnswersKnown(runId: string): void
+  unsettledEnds(): string[]
+  clearUnsettledEnd(runId: string): { readonly error: unknown } | null
   readBlobBytes(blobId: string, runId?: string, tenantId?: string): Buffer
   readBlob(blobId: string, runId?: string, tenantId?: string): string
   collectRunCleanupFiles(runId: string): { sessionIds: string[]; artifactIds: Set<string> }

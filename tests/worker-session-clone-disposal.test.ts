@@ -18,6 +18,8 @@ import {
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -73,7 +75,7 @@ function createRunWithLoginPersona(store: Store, label: string): string {
       approvedPersonaIds: [persona.id],
     }),
   )
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   return runId
 }
 
@@ -89,7 +91,7 @@ function grantWorker(execution: Execution, store: Store, runId: string): string 
       sourceOrigins: [ORIGIN],
     },
   )
-  const assignment = store.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  const assignment = placeWorker(store, created.id, { status: 'running', lease: randomUUID() })!
   const job = { assignment, origins: new Set([ORIGIN]), controller: new AbortController() }
   ;(execution as unknown as PrivateExecution).buildGrant(job, run, new Set([ORIGIN]))
   return assignment.id

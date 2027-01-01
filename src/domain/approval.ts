@@ -10,6 +10,21 @@ export type ApprovalPolicy = (typeof approvalPolicies)[number]
 export const approvalScopes = ['once', 'route', 'prefix', 'host_nondestructive'] as const
 export type ApprovalScope = (typeof approvalScopes)[number]
 
+/** A denial covers its one card, or with `route` also the duplicate pending cards of that route. It never leases. */
+export const denialScopes = ['once', 'route'] as const satisfies readonly ApprovalScope[]
+export type DenialScope = (typeof denialScopes)[number]
+
+/** The operator's answer to one card. An approval always names its scope, so no lease is ever implied. */
+export type ApprovalChoice =
+  | {
+      decision: 'approved'
+      scope: ApprovalScope
+      expiresInMs?: number | undefined
+      maxUses?: number | undefined
+      crossPersona?: boolean | undefined
+    }
+  | { decision: 'denied'; scope?: DenialScope | undefined }
+
 export const approvalLeaseScopes = ['route', 'prefix', 'host_nondestructive'] as const
 export type ApprovalLeaseScope = (typeof approvalLeaseScopes)[number]
 

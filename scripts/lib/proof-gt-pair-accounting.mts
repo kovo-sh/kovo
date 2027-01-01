@@ -12,8 +12,7 @@
  */
 import type { ProofGtReplayVerdict } from './proof-gt-cassette.mts'
 
-/** The ONE replay-report schema: `proof-gt-replay --baseline`, the post-land hook, and the falsifiers all pin it. */
-export const PROOF_GT_REPORT_SCHEMA = 'proof_gt_replay_report_v2'
+export { PROOF_GT_REPORT_SCHEMA } from './proof-gt-replay-delta.mts'
 
 export type ProofGtVerdictKind = ProofGtReplayVerdict['kind']
 

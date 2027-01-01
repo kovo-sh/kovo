@@ -8,7 +8,9 @@ import { Execution } from '../src/server/execution.ts'
 import { resolveRuntimeModelProfiles } from '../src/server/orchestration/resolve-runtime-profiles.ts'
 import { Store } from '../src/server/store.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 function fixtureStores(t: TestContext) {
   const env = withEnv({ KOVO_CREDENTIALS_DIR: undefined })
@@ -94,9 +96,10 @@ test('wake fails a zero-profile store before launch and ignores an ambient KOVO_
   const project = storage.createProject({
     requestId: randomUUID(),
     name: 'Runtime profile admission test',
-    seeds: ['https://fixture.test'],
-    environment: 'public',
+    seeds: ['http://127.0.0.1:9'],
+    environment: 'local-lab',
   })
+  mountSourceRepo(storage.directory, project.id)
   const { id } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
@@ -104,7 +107,7 @@ test('wake fails a zero-profile store before launch and ignores an ambient KOVO_
     sourceMode: 'public',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
-  storage.updateRun(id, { phase: 'investigation', status: 'running' })
+  placeRun(storage, id, { phase: 'investigation', status: 'running' })
 
   class AdmissionOnlyExecution extends Execution {
     override startThreatModel(): void {

@@ -25,6 +25,8 @@ import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -107,7 +109,7 @@ function createLocalLabRun(
     consent: true,
     ...(opts.approvedPersonaIds ? { approvedPersonaIds: opts.approvedPersonaIds } : {}),
   }))
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   return store.run(runId)
 }
 
@@ -127,7 +129,7 @@ function buildWorkerGrant(
   const created = store.makeWorker(run, 'investigation', asset, label, 'Verify isolation invariant', {
     sourceOrigins: [origin],
   })
-  const assignment = store.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  const assignment = placeWorker(store, created.id, { status: 'running', lease: randomUUID() })!
   const job = { assignment, origins: new Set([origin]), controller: new AbortController() }
   const priv = execution as unknown as {
     buildGrant: (
@@ -978,11 +980,11 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   const assetA = runA.candidates[0]!
   const assetB = runB.candidates[0]!
 
-  const workerA = store.updateWorker(
+  const workerA = placeWorker(store,
     store.makeWorker(runA, 'investigation', assetA, 'worker-A', 'Seed runA', { sourceOrigins: [origin] }).id,
     { status: 'running', lease: randomUUID() },
   )!
-  const workerB = store.updateWorker(
+  const workerB = placeWorker(store,
     store.makeWorker(runB, 'investigation', assetB, 'worker-B', 'Active writer runB', { sourceOrigins: [origin] }).id,
     { status: 'running', lease: randomUUID() },
   )!
@@ -1122,6 +1124,8 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   // Concurrent deletion task deletes runA right in the middle of runB's live write stream
   const deleteTask = (async () => {
     await new Promise<void>(resolve => setTimeout(resolve, 15))
+    // A run at work is stopped before it is deleted, in the same turn of the event loop.
+    store.command(runCommand.parse({ requestId: randomUUID(), runId: runA.id, action: 'stop' }))
     deleteResult = store.deleteRun(runA.id)
     deleteTriggered = true
     // Second idempotent delete must also succeed cleanly without disturbing runB

@@ -12,23 +12,19 @@ import { answersByBaseline } from '../../core/coverage/run-surface-ledger.ts'
 import {
   isServedAnswer,
   type ObservedMountFact,
+  carrierNamesOf,
+  type AnonymousCarrierFootprint,
   type SurfaceAnswer,
   type SurfaceOperationRecord,
   type SurfaceProof,
   type ProbedInput,
 } from '../../core/coverage/surface-ledger-types.ts'
-import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import { authSinkPathKind } from '../../core/http/next-flight.ts'
-import {
-  classifyWriteRedirect,
-  MountedAuthSinkMatcher,
-  signInMountsOf,
-} from '../../core/http/prg-write-redirect.ts'
+import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
-import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
 import {
   type InputsLeft,
@@ -37,7 +33,21 @@ import {
   type ParamFrontier,
   type ProvedParam,
 } from './param-frontier.ts'
-import { type ParamName, schemaParamNameOf } from '../../protocol/param-name.ts'
+import type { ParamName } from '../../protocol/param-name.ts'
+import {
+  accessJudgeOf,
+  type AccessSettlementKey,
+  accessSettlementKeysOf,
+  accessSubjectOf,
+  answeredFamiliesOf,
+} from './access-settlement.ts'
+import {
+  type ActedBasis,
+  hasActed,
+  idCountOf,
+  isTellingRedirect,
+  rowBasisOf,
+} from './acted-basis.ts'
 import { catchAllProjectionOf, showsRoute } from './catch-all-projection.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
@@ -66,8 +76,8 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | Answer
  * - `input`: the inputs its round tested (`probed`). The family closes only where a spec or schema declares its parameters, once every
  *   declared or observed input was tested; verdicts that name none stand together for one the host cannot name
  *   ({@link closesInputs}).
- * - `object`: who may reach the served object its round `addressed`, for the persona the probe was sent as. A request that
- *   sent several served ids is judged for that persona once each has a verdict of its own ({@link isAccessJudged}).
+ * - `object`: who may reach the served object its round `addressed`, for the persona, carriers and claims of its `key`. A
+ *   request that sent several served ids is judged once each has a verdict of its own (`accessJudgeOf`).
  */
 export type SettledClaim =
   | {
@@ -78,29 +88,17 @@ export type SettledClaim =
   | {
       readonly scope: 'object'
       readonly family: 'authz'
-      readonly persona: string
+      readonly key: AccessSettlementKey
       readonly addressed: ProbedInput
     }
 
 /**
  * How far this run's personas got on an operation, strongest first: `2xx` to two or more in one state universe, `2xx` but
  * never to two in one universe, no `2xx` but a redirect that `isTellingRedirect` keeps (a signed-in persona's, or a
- * signed-out one's that hands something over), or neither (refused, failed, never sent, or only bounced signed out).
+ * signed-out one's that hands something over) or that answers a write carried out (`hasActed`), or neither (refused,
+ * failed, never sent, or only bounced signed out).
  */
 type PersonaCoverage = 'cross_persona_2xx' | 'single_persona_2xx' | 'redirect_only' | 'unserved'
-
-/**
- * What shows that the app acted on a request, off its answer alone:
- * - `served_2xx`: it served the request (`isServedAnswer`).
- * - `prg_write_3xx`: a write it carried out and answered by Post/Redirect/Get: its `Location` is no sign-in.
- * - `credential_issuing_3xx`: a redirect that stored a cookie and does not ask for a sign-in, whatever the method.
- * - `not_acted`: refused, failed, never sent, moved on, or bounced to a sign-in.
- */
-export type ActedBasis =
-  | { readonly kind: 'served_2xx' }
-  | { readonly kind: 'prg_write_3xx' }
-  | { readonly kind: 'credential_issuing_3xx' }
-  | { readonly kind: 'not_acted' }
 
 /** One operation of a named list, spelled as its `route-coverage.json` `operations` row spells it. */
 export interface UnprovedOperationRow {
@@ -139,6 +137,11 @@ export interface OpenOperationRow {
   /** Every persona this run saw answered there and each distinct status it drew (`{}`: no request reached it). */
   readonly answeringPersonas: Readonly<Record<string, readonly number[]>>
   /**
+   * Each distinct set of carriers an answered signed-out request presented (`[]`: none was answered, or no record says what
+   * it presented). Only a `bare` one shows what the app answers somebody who holds nothing.
+   */
+  readonly anonymousCarriers: readonly AnonymousCarrierFootprint[]
+  /**
    * Read off the same answers, universes kept apart: `answeringPersonas` alone does not tell them apart, so two personas
    * served there never count as one state's coverage.
    */
@@ -160,7 +163,7 @@ export interface OpenOperationRow {
   readonly servedOwners: readonly ServedOwner[]
   /**
    * Asked families (`askedProofFamiliesOf`) not settled there; `authz` stays while a persona served `2xx` has no settlement
-   * of its own on each served id.
+   * of its own on each served id, with the carriers it presented, or only some access-control claims are sealed.
    */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
   /** Those of them no prove round ended in a verdict on, for any persona (a round the host never armed is none). */
@@ -175,22 +178,24 @@ const personasDrawing = (
   is: (answer: SurfaceAnswer) => boolean,
 ): string[] => [...new Set(answers.filter(is).map(a => a.persona))]
 
-function settledClaimOf(
-  family: ProofFamily,
-  { persona, probedInput = { kind: 'unattributed' } }: SurfaceProof,
-): SettledClaim {
-  if (family === 'authz') return { scope: 'object', family, persona, addressed: probedInput }
-  if (family === 'input_execution') return { scope: 'input', family, probed: probedInput }
-  return { scope: 'operation', family }
+function settledClaimsOf(family: ProofFamily, proof: SurfaceProof): readonly SettledClaim[] {
+  const { probedInput = { kind: 'unattributed' } } = proof
+  if (family === 'authz')
+    return accessSettlementKeysOf(proof).map(key => ({
+      ...{ scope: 'object', family, key, addressed: probedInput },
+    }))
+  if (family === 'input_execution') return [{ scope: 'input', family, probed: probedInput }]
+  return [{ scope: 'operation', family }]
 }
 
 /**
  * Whether a verdict settles its claim in `family`: the kernel confirmed it, or its reject code is a refutation in the
  * shared reject lattice. The code decides, never the ledger outcome (most refutations are recorded `open`). A
- * `policy_sealed` round settles access control alone: the policy review decides its sealed effect, so no further prove is
- * owed there. An open policy without that seal, a defect of the attempt or its script, an unarmed host and a missing or
- * unregistered code leave the claim owed, and so does a canary absence: the ledger holds no fact that the probe selected the owner's object. An uninvoked browser
- * binding settles only beside the host fact that its page rendered without the nonce.
+ * `policy_sealed` round settles the access-control claims the host sealed alone: the policy review decides them, so no
+ * further prove of those is owed there. An open policy without that seal, a defect of the attempt or its script, an
+ * unarmed host and a missing or unregistered code leave the claim owed, and so does a canary absence: the ledger holds no
+ * fact that the probe selected the owner's object. An uninvoked browser binding settles only beside the host fact that
+ * its page rendered without the nonce.
  */
 function isSettling(
   { verdict, reasonCode, nonceReflection }: SurfaceProof,
@@ -311,42 +316,6 @@ function closesInputs(probes: readonly ProbedInput[], arity: InputArity): boolea
   return left.observed + pathIds <= (probes.some(p => p.kind === 'unattributed') ? 1 : 0)
 }
 
-/** The served-id parameter `param` is, as the row spells it: a GraphQL argument is read off the variable of its own name. */
-const servedNameOf = ({ plane, name }: ParamName): string | null => {
-  switch (plane) {
-    case 'query':
-    case 'body':
-      return name
-    case 'graphql_arg':
-      return `variables.${name}`
-    case 'header':
-    case 'cookie':
-      return null
-    default:
-      return assertNever(plane, 'ParamPlane')
-  }
-}
-
-/**
- * Whether one persona's settling verdicts (`addressed`: what each tested) judge its access to every object a request with
- * `servedIdParams` names. A refusal says nothing of the ids sent beside the one it was drawn by, so each needs a verdict
- * that varied it and no other served id. Verdicts that name none of them may all have tested the same one: however many
- * settled, they cover a single id, and only where it is the last one left.
- */
-function isAccessJudged(
-  servedIdParams: readonly string[],
-  addressed: readonly ProbedInput[],
-): boolean {
-  if (addressed.length === 0) return false
-  const left = new Set(servedIdParams.map(schemaParamNameOf))
-  const varied = addressed.map(a => {
-    const names = a.kind === 'params' ? a.params.map(servedNameOf) : []
-    return new Set(names.flatMap(name => (name !== null && left.has(name) ? [name] : [])))
-  })
-  for (const ids of varied) if (ids.size === 1) for (const id of ids) left.delete(id)
-  return left.size <= (varied.some(ids => ids.size === 0) ? 1 : 0)
-}
-
 /** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
 function settledCoverageOf(
   o: OperationVariant,
@@ -355,26 +324,22 @@ function settledCoverageOf(
   arityOf: (tested: readonly ParamName[]) => InputArity,
 ): SettledCoverage {
   const settling = o.proofs.flatMap(proof =>
-    proofFamiliesOf(proof.oracle)
+    answeredFamiliesOf(proof)
       .filter(family => isSettling(proof, family))
       .map(family => ({ proof, family })),
   )
-  const claims = settling.map(({ proof, family }) => settledClaimOf(family, proof))
+  const claims = settling.flatMap(({ proof, family }) => settledClaimsOf(family, proof))
   const provedParams = settling.flatMap(({ proof: { probedInput }, family }) =>
     probedInput?.kind === 'params' ? probedInput.params.map(param => ({ param, family })) : [],
   )
   const probes = claims.flatMap(c => (c.scope === 'input' ? [c.probed] : []))
   const arity = arityOf(probes.flatMap(p => (p.kind === 'params' ? p.params : [])))
   const isInputClosed = closesInputs(probes, arity)
-  const accessClaims = Map.groupBy(
+  const isJudged = accessJudgeOf(
     claims.flatMap(c => (c.scope === 'object' ? [c] : [])),
-    c => canonicalPersonaId(c.persona),
+    servedIdParamsOfVariant(o.key),
   )
-  const isJudged = (persona: string): boolean =>
-    isAccessJudged(
-      servedIdParamsOfVariant(o.key),
-      (accessClaims.get(canonicalPersonaId(persona)) ?? []).map(c => c.addressed),
-    )
+  const isOwed = (a: SurfaceAnswer): boolean => !isJudged(accessSubjectOf(a))
   const isClosedBy = (c: SettledClaim): boolean => {
     switch (c.scope) {
       case 'operation':
@@ -382,22 +347,20 @@ function settledCoverageOf(
       case 'input':
         return isInputClosed
       case 'object':
-        return isJudged(c.persona)
+        return isJudged(c.key)
       default:
         return assertNever(c, 'SettledClaim')
     }
   }
   const closed = new Set(claims.filter(isClosedBy).map(c => c.family))
   const tried = new Set(
-    o.proofs.filter(p => p.verdict.kind !== 'host_unarmed').flatMap(p => proofFamiliesOf(p.oracle)),
+    o.proofs.filter(p => p.verdict.kind !== 'host_unarmed').flatMap(answeredFamiliesOf),
   )
-  const served = o.answers.filter(isServedAnswer)
-  const unjudgedPersonas = [...new Set(served.map(a => a.persona))].filter(p => !isJudged(p))
+  const unjudgedPersonas = personasDrawing(o.answers, a => isServedAnswer(a) && isOwed(a))
   // A write answered by Post/Redirect/Get reached its persona too, and a redirect that issued a cookie handed it one: each
   // owes the same verdict as an answer of `2xx`.
   const isAccessOwed =
-    operation !== null &&
-    o.answers.some(a => hasActed(a, operation, observedMounts) && !isJudged(a.persona))
+    operation !== null && o.answers.some(a => hasActed(a, operation, observedMounts) && isOwed(a))
   const asked = askedProofFamiliesOf({ answers: o.answers, operation, observedMounts })
   const outstanding = asked.filter(
     family => !closed.has(family) || (family === 'authz' && isAccessOwed),
@@ -416,38 +379,6 @@ const isServedAcross = (answers: readonly SurfaceAnswer[]): boolean =>
 const locationsOf = (answers: readonly SurfaceAnswer[]): string[] => [
   ...new Set(answers.filter(a => isRedirect(a.status)).flatMap(a => a.locationTemplate ?? [])),
 ]
-
-const idCountOf = (template: string): number =>
-  template.split('/').filter(segment => segment === ':id').length
-
-/**
- * Whether a redirect says more than "sign in first" about the operation at `template`. A signed-in persona's always does.
- * A signed-out one does when it leaves the origin, hands over a value (a query or fragment, or an id or token segment the
- * request did not have) or stored a cookie, unless it points back at the same path or at a login challenge: many apps store
- * a visitor cookie on that bounce too, while `/auth/callback` or `/login/mfa` goes on with the sign-in. A value handed to
- * another origin always tells, an identity provider's included.
- */
-function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
-  if (!isRedirect(a.status)) return false
-  if (a.authenticated) return true
-  const to = a.locationTemplate
-  if (to === null || to === template) return false
-  const carriesValue = a.locationCarriesValue === true
-  const target = a.redirectTarget
-  if (target?.relation === 'cross_origin' && carriesValue) return true
-  const handsOver = to.includes('://') || carriesValue || idCountOf(to) > idCountOf(template)
-  if (target === undefined) return handsOver
-  switch (target.effect) {
-    case 'sign_in_bounce':
-      return false
-    case 'session_cookie_issued':
-      return handsOver || authSinkPathKind(to) !== 'login_challenge'
-    case 'none':
-      return handsOver
-    default:
-      return assertNever(target.effect, 'RedirectEffect')
-  }
-}
 
 /**
  * What an answer that bears on a credential asks of its operation. One that issued it, or whose write set a value a later
@@ -511,66 +442,16 @@ export function askedProofFamiliesOf({
   return [...OPEN_ON_EVERY_OPERATION, ...byAnswer]
 }
 
-/**
- * What one answer shows the app did with its request: the one reading of it every list of acted operations shares.
- * `observedMounts`: those of the origin that answered.
- */
-export function actedBasisOf(
-  a: SurfaceAnswer,
-  { method, template }: Pick<SurfaceOperation, 'method' | 'template'>,
-  observedMounts: readonly string[],
-): ActedBasis {
-  if (isServedAnswer(a)) return { kind: 'served_2xx' }
-  if (!isTellingRedirect(a, template)) return { kind: 'not_acted' }
-  const effect = a.redirectTarget?.effect ?? 'unread'
-  const target = { kind: 'template', path: a.locationTemplate, effect } as const
-  const write = classifyWriteRedirect({ status: a.status, target }, observedMounts)
-  if (isStateChangingMethod(method) && write.kind === 'prg_write') return { kind: 'prg_write_3xx' }
-  const landing = new MountedAuthSinkMatcher(observedMounts).kindOf(a.locationTemplate ?? '')
-  return effect === 'session_cookie_issued' && landing !== 'login_challenge'
-    ? { kind: 'credential_issuing_3xx' }
-    : { kind: 'not_acted' }
-}
-
-/** Whether the answer shows the app acted on its request, on any {@link ActedBasis}. */
-export const hasActed = (
-  a: SurfaceAnswer,
-  operation: Pick<SurfaceOperation, 'method' | 'template'>,
-  observedMounts: readonly string[],
-): boolean => actedBasisOf(a, operation, observedMounts).kind !== 'not_acted'
-
-/** The place of a basis in the order of {@link ActedBasis}. */
-function basisOrderOf({ kind }: ActedBasis): number {
-  switch (kind) {
-    case 'served_2xx':
-      return 0
-    case 'prg_write_3xx':
-      return 1
-    case 'credential_issuing_3xx':
-      return 2
-    case 'not_acted':
-      return 3
-    default:
-      return assertNever(kind, 'ActedBasis')
-  }
-}
-
-/** {@link OpenOperationRow.actedBasis}. */
-const rowBasisOf = (
+function personaCoverageOf(
   answers: readonly SurfaceAnswer[],
   operation: Pick<SurfaceOperation, 'method' | 'template'>,
   observedMounts: readonly string[],
-): ActedBasis =>
-  answers
-    .map(a => actedBasisOf(a, operation, observedMounts))
-    .reduce<ActedBasis>((first, b) => (basisOrderOf(b) < basisOrderOf(first) ? b : first), {
-      kind: 'not_acted',
-    })
-
-function personaCoverageOf(answers: readonly SurfaceAnswer[], template: string): PersonaCoverage {
+): PersonaCoverage {
   if (isServedAcross(answers)) return 'cross_persona_2xx'
   if (personasDrawing(answers, isServedAnswer).length > 0) return 'single_persona_2xx'
-  return answers.some(a => isTellingRedirect(a, template)) ? 'redirect_only' : 'unserved'
+  const isShown = (a: SurfaceAnswer): boolean =>
+    isTellingRedirect(a, operation.template) || hasActed(a, operation, observedMounts)
+  return answers.some(isShown) ? 'redirect_only' : 'unserved'
 }
 
 const servedOwnersOf = (
@@ -598,6 +479,16 @@ function proberOwnerPairsOf(
   return distinctPairs(pairs)
 }
 
+/** {@link OpenOperationRow.anonymousCarriers}, first-seen order. */
+const anonymousCarriersIn = (answers: readonly SurfaceAnswer[]): AnonymousCarrierFootprint[] => [
+  ...new Map(
+    answers
+      .filter(a => canonicalPersonaId(a.persona) === ANONYMOUS_PERSONA)
+      .flatMap(a => a.anonymousCarriers ?? [])
+      .map(f => [JSON.stringify(carrierNamesOf(f)), f] as const),
+  ).values(),
+]
+
 /** `null` once every asked family is settled. */
 function openRowOf(
   origin: CanonicalOrigin,
@@ -623,7 +514,8 @@ function openRowOf(
     origin,
     wireObservedServedIdParams: servedIdParamsOfVariant(variant),
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
-    personaCoverage: personaCoverageOf(answers, template),
+    anonymousCarriers: anonymousCarriersIn(answers),
+    personaCoverage: personaCoverageOf(answers, { method, template }, observedMounts),
     ...(graphqlRefusedPersonas.length > 0 ? { graphqlRefusedPersonas } : {}),
     actedBasis: rowBasisOf(answers, { method, template }, observedMounts),
     redirectLocations: locationsOf(answers),

@@ -56,6 +56,7 @@ import {
   fakeBrokerPersonaAttestation,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { testExecObserver } from './helpers/lab-exec-observer.ts'
 
 const ORIGIN = 'http://127.0.0.1:4319'
 const BUDGET = 1 << 20
@@ -100,9 +101,7 @@ function harness(opts: HarnessOptions) {
     http: sink,
     sensors,
     oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
-    execObserver: {
-      fence: async () => ({ kind: 'unavailable', reason: 'bpf_daemon_absent', detail: 'test' }),
-    },
+    execObserver: testExecObserver('bpf_daemon_absent'),
   }
   const issued: string[] = []
   const counters: string[] = []

@@ -42,6 +42,7 @@ import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { ranOnForeignFork, stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
 import { exchangesOfGain, type AuthorityGain } from './authority-gain.ts'
 import { probeMintOf } from './minted-credential.ts'
+import type { GatedCredentialRefs } from './gated-credential.ts'
 import { unfetchedListingOf } from './case-unfetched-listing.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { replayHeadersOf, type RecordedHeader } from './replay-provenance.ts'
@@ -223,6 +224,8 @@ export type ReviewerFacts = {
   readonly credentialSignIn: CredentialSignInRefs | null
   /** `null`: the host attests no mint of a token the probe carried. */
   readonly mintedCredential: MintedCredentialRefs | null
+  /** `null`: no value the probe presented is known to have let it in. */
+  readonly gatedCredential: GatedCredentialRefs | null
   /** `null`: no read that a credential issued by the probe opened is under review. */
   readonly mintedReach: MintedReachRefs | null
   /** The route template of the parent collection the host chose not to read as the actor (`null`: none). */
@@ -431,7 +434,7 @@ function mintedCredentialOf(snapshot: KernelInputSnapshotV1): MintedCredentialRe
 /**
  * Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). A suspected grant is
  * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution, and the mint of
- * the token the probe rode. `credential`: the witnessed sign-in or issued credential under review, its exchanges shown too.
+ * the token the probe rode, and both refusals beside a gated credential. `credential`: the witnessed sign-in or issued credential under review, its exchanges shown too.
  */
 export function reviewerFactsOf(
   snapshot: KernelInputSnapshotV1,
@@ -444,6 +447,7 @@ export function reviewerFactsOf(
     authorityGain: 'none',
     presentedValueSources: [],
   },
+  gatedCredential: GatedCredentialRefs | null = null,
 ): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
@@ -465,6 +469,9 @@ export function reviewerFactsOf(
     ...(authorityGain === 'none' ? [] : exchangesOfGain(authorityGain)),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),
+    ...(gatedCredential === null
+      ? []
+      : [gatedCredential.withoutValue, gatedCredential.withOtherValue]),
     ...(mintedReach === null
       ? []
       : [
@@ -508,6 +515,7 @@ export function reviewerFactsOf(
     anonymousWrite: anonymousWriteRefsOf(snapshot),
     credentialSignIn: signedIn,
     mintedCredential,
+    gatedCredential,
     mintedReach,
     unfetchedListing: unfetchedListingOf(snapshot),
   }

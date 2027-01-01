@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { newRun, type RunStatus } from '../src/domain.ts'
 import { Execution } from '../src/server/execution.ts'
@@ -17,6 +18,7 @@ import {
 } from '../src/server/store.ts'
 import { makeDeleteControls } from './helpers/delete-controls.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 type RetestRow = { status: 'queued' | 'running'; leaseExpiresAt: number | null }
 const LIVE_LEASE: RetestRow = { status: 'running', leaseExpiresAt: Date.now() + 3_600_000 }
@@ -43,9 +45,11 @@ function crashedStore(t: TestContext, runStatus: RunStatus, retest: RetestRow) {
     }),
   )
   const worker = before.makeWorker(before.run(runId), 'retest', undefined, 'Verify Fix', 'Retest')
-  before.updateRun(runId, { phase: 'complete', status: 'complete' })
-  before.client.prepare('UPDATE runs SET status = ? WHERE id = ?').run(runStatus, runId)
-  before.client
+  placeRun(before, runId, { phase: 'complete', status: runStatus })
+  before.close()
+  // What the crash left. A store that is open lets nobody write the state of a worker like this.
+  const crashed = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  crashed
     .prepare('UPDATE assignments SET status = ?, lease = ?, lease_expires_at = ? WHERE id = ?')
     .run(
       retest.status,
@@ -53,7 +57,7 @@ function crashedStore(t: TestContext, runStatus: RunStatus, retest: RetestRow) {
       retest.leaseExpiresAt,
       worker.id,
     )
-  before.close()
+  crashed.close()
 
   const store = new Store(dir, { autoRecover: false })
   t.after(() => {

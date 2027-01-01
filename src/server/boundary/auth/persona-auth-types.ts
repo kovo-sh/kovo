@@ -28,6 +28,19 @@ import type { HeldBackRequest, SignInObservation, UnopenedPage } from './sign-in
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import type { Result } from '../../core/fx/result.ts'
+
+/** Whether a sign-in browser may connect to a host, and the addresses the host has now. */
+export interface HostSafety {
+  readonly safe: boolean
+  readonly addresses: readonly string[]
+}
+
+/** The lookup of the host failed, so its addresses are not known. */
+export interface HostLookupFailure {
+  readonly kind: 'dns_failed'
+  readonly reason: string
+}
 
 export type PersonaAuthErrorCode =
   | 'CAPTCHA_DETECTED'
@@ -168,8 +181,8 @@ export interface ValidatedCredentialTarget {
 }
 
 /**
- * Plaintext credential custody of one sign-in: `local_lab` only when the persona's project is `local-lab` on a
- * lab-enabled server (`KOVO_ALLOW_LOCAL_LAB=1`); even then plaintext reaches only exactly allowlisted lab origins
+ * Plaintext credential custody of one sign-in: `local_lab` only when the persona's project is `local-lab`;
+ * even then plaintext reaches only exactly allowlisted lab origins
  * (`isLabCredentialOrigin`). Every other project is `https_only`.
  */
 export type CredentialPlaintextGrant = 'https_only' | 'local_lab'
@@ -379,7 +392,7 @@ export interface PersonaAuthStrategyDeps {
   browserHostSafety(
     origin: string,
     policy: AuthOriginPolicy,
-  ): Promise<{ safe: boolean; addresses: string[] }>
+  ): Promise<Result<HostSafety, HostLookupFailure>>
   createFormLoopbackProxy(params: {
     /** The project's tenant: a trip of its kill switch severs the proxy. */
     tenantId: string | null
@@ -406,7 +419,7 @@ export interface CredentialAuthRequest {
   readonly email: string
   readonly password: string
   readonly targetOrigin: string
-  /** `local_lab` only for a local-lab project on a lab-enabled server (see `CredentialPlaintextGrant`). */
+  /** `local_lab` only for a local-lab project (see `CredentialPlaintextGrant`). */
   readonly plaintext: CredentialPlaintextGrant
   /** The lab's registered sign-in identity providers for this persona (`lab-sign-in-providers.ts`). */
   readonly signIn: PersonaSignIn

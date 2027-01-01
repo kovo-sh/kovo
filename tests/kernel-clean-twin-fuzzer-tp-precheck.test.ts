@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
 import { REPO } from './helpers/clean-twin-precheck-harness.ts'
-import { REAL_TP_FUZZER, tpPrecheckHarness } from './helpers/tp-invariance-precheck.ts'
+import { realTpFuzzer, tpPrecheckHarness } from './helpers/tp-invariance-precheck.ts'
 
 describe('cleanTwinFuzzPrecheck TP-invariance lane (dispatcher pre-R3-05 hook, real spawn)', () => {
   const { scratch, tpWorktree, run } = tpPrecheckHarness()
@@ -21,10 +21,7 @@ describe('cleanTwinFuzzPrecheck TP-invariance lane (dispatcher pre-R3-05 hook, r
     ) as { fn: string[]; ok: string[] }
     const forged = join(scratch, 'forged-baseline.json')
     writeFileSync(forged, JSON.stringify({ ...real, fn: [], ok: [...real.ok, ...real.fn] }))
-    const wt = tpWorktree(
-      'wt-tp-drop',
-      `process.argv.push('--baseline', ${JSON.stringify(forged)})\nawait import(${JSON.stringify(REAL_TP_FUZZER)})\n`,
-    )
+    const wt = tpWorktree('wt-tp-drop', realTpFuzzer('--baseline', forged))
     const state = join(scratch, 'state-tp-drop')
     const { out, lines } = run(wt, state)
     assert.ok(out?.rejection, JSON.stringify(out))
@@ -42,11 +39,7 @@ describe('cleanTwinFuzzPrecheck TP-invariance lane (dispatcher pre-R3-05 hook, r
   })
   test('a TP-invariance fuzzer that reaches no verdict fails closed without a rejection', () => {
     for (const [name, body, why] of [
-      [
-        'wt-tp-usage',
-        `process.argv.push('--bogus')\nawait import(${JSON.stringify(REAL_TP_FUZZER)})\n`,
-        /exit=2/,
-      ],
+      ['wt-tp-usage', realTpFuzzer('--bogus'), /exit=2/],
       ['wt-tp-throw', "throw new TypeError('boom')\n", /exit=1 without MIRROR_DECOY_FP/],
     ] as const) {
       const { out } = run(tpWorktree(name, body), join(scratch, `state-${name}`))

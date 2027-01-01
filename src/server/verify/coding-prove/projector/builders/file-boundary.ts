@@ -70,6 +70,12 @@ const missingArmsWhy = (
   `request each: ${controls.map(c => `await kovo.control('${c}', fn); `).join('')}` +
   'await kovo.probe(fn) for the variant ' +
   "(with --oracle file_boundary, await kovo.control('variant', fn) fills it too)."
+/** Machine code of a read round that took `fsSnapshot` listings and bound no `baseline` arm. */
+const FILE_BOUNDARY_READ_MISSING_BASELINE = 'file_boundary_read_missing_baseline'
+const missingBaselineWhy = (mode: FileBoundaryMode): string =>
+  "The round took fsSnapshot listings but bound no baseline: add await kovo.control('baseline', fn) with an ordinary " +
+  'in-root read before the other arms. An fsSnapshot never replaces it (a write round sends s.nonce into s.dir ' +
+  `instead). ${missingArmsWhy(mode, 'baseline', 'benignControl')}`
 const ARCHIVE_CANARY_MINT =
   "const k = kovo.mint('archiveEntryCanary') // hex the uploader's entry name carries"
 
@@ -369,6 +375,11 @@ function fileBoundaryCustodyOf({
   }
   switch (mode) {
     case 'out_of_root_read': {
+      // Drop-dir listings are write evidence: a read round that took them is told its own missing arm by code.
+      if (!baseline && variant && rec.snapshots.length > 0) {
+        core.onCounter?.('coding_prove.file_boundary.read_missing_baseline')
+        return reject(FILE_BOUNDARY_READ_MISSING_BASELINE, missingBaselineWhy(mode))
+      }
       const distinct = new Set([baseline, benignControl, variant]).size === 3
       if (!baseline || !benignControl || !variant || !distinct) {
         return reject(

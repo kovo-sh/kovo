@@ -16,6 +16,8 @@ import { listenDisposable } from './disposable.ts'
 import { startScriptedPatchLab } from './scripted-patch-lab.ts'
 import { openPrimedStore } from './store-template.ts'
 import { withEnv } from './with-env.ts'
+import { placeRun } from './place-run.ts'
+import { placeWorker } from './place-worker.ts'
 
 const GUARD = 'src/guard.ts'
 const UNPATCHED = 'export const allow = (a: string, b: string) => true\n'
@@ -127,10 +129,10 @@ export async function patchRunWithLab(t: TestContext, state: Pick<Run, 'status' 
     consent: true,
     capabilityTier: 2,
   })
-  store.updateRun(runId, state)
+  placeRun(store, runId, state)
   const run = store.run(runId)
   const author = store.makeWorker(run, 'investigation', asset, 'Author', 'Author the spec')
-  store.updateWorker(author.id, { status: 'canceled' })
+  placeWorker(store, author.id, { status: 'canceled' })
   const findingId = randomUUID()
   const finding = {
     origin,
@@ -205,7 +207,7 @@ export async function startHeldPatch(
     (error: unknown) => ({ patch: null, error }),
   )
   await Promise.race([model.asked, outcome])
-  const retest = store.workerList(runId).find(w => w.phase === 'retest')
+  const retest = store.workerList(runId).find(w => w.phase === 'patch_trial')
   assert.equal(retest?.status, 'running', 'the Gate-6 retest assignment is claimed and in flight')
   return { outcome, retestId: retest.id }
 }

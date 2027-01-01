@@ -51,9 +51,10 @@ describe('the Root over a real code graph', () => {
       return i
     }
     for (const line of [first!, second!]) at(line, ' unsent_operations=')
-    // Nothing changed on this turn: the coverage file pointer repeats, no count does.
+    // Nothing changed on this turn: the coverage file pointer and the open work repeat, no other count does.
+    at(idle!, ' open_work(')
     at(idle!, ' route_coverage=')
-    assert.doesNotMatch(idle!, / (unsent_operations|unsent_mutating_ops|open_work)\b/)
+    assert.doesNotMatch(idle!, / (unsent_operations|unsent_mutating_ops=)/)
     assert.deepEqual(sourceOpenOps(coverage[3]!), ['GET /admin', 'GET /users/:id'])
   })
 })
@@ -147,7 +148,7 @@ describe('the unproved facts', () => {
     assert.deepEqual(cross(), ['GET /orders/:id'])
   })
 
-  it('are counted once, again when a count changes, and state a zero once', () => {
+  it('are counted on every turn while any stands, and state a zero once', () => {
     const { adapter, ledger, answer, prove } = surface()
     adapter.declareSource([{ method: 'DELETE', pathTemplate: '/keys/{id}' }])
     for (const persona of ['alice', 'bob']) answer('DELETE', '/keys/7', persona, 204)
@@ -191,7 +192,8 @@ describe('the unproved facts', () => {
     assert.ok(first.text.endsWith(` ${open}`), first.text)
     const left = 'left=$10.00 (100%) / none active_children=0 idle_worker_slots=0'
     const again = renderRootFooterDelta(rootFooterSegments(facts()), first.state)
-    assert.equal(again.text, left, 'no unchanged count but the worker ones is repeated')
+    const refused = 'probed_unserved_ops=1'
+    assert.equal(again.text, `${left} ${refused} ${open}`, 'get_only_paths is not repeated')
     prove('DELETE', '/keys/7')
     prove('DELETE', '/keys/7', 'bob')
     const closed = renderRootFooterDelta(rootFooterSegments(facts()), again.state)
@@ -199,13 +201,16 @@ describe('the unproved facts', () => {
     const work =
       'open_work(unproved_input_execution=1 unproved_header_contract=1 untried_input_execution_writes=1 ' +
       'untried_header_contract_writes=1)'
-    assert.equal(closed.text, `${left} ${work}`)
+    assert.equal(closed.text, `${left} ${refused} ${work}`)
     for (const oracle of ['xss_stored', 'header_contract'])
       prove('DELETE', '/keys/7', 'bob', oracle)
     prove('DELETE', '/keys/7', 'bob', 'xss_stored')
     declareClosedSchema(ledger, TARGET, 'DELETE /keys/7')
     const none = renderRootFooterDelta(rootFooterSegments(facts()), closed.state)
-    assert.equal(none.text, `${left} open_work=none`)
-    assert.equal(renderRootFooterDelta(rootFooterSegments(facts()), none.state).text, left)
+    assert.equal(none.text, `${left} ${refused} open_work=none`)
+    assert.equal(
+      renderRootFooterDelta(rootFooterSegments(facts()), none.state).text,
+      `${left} ${refused}`,
+    )
   })
 })

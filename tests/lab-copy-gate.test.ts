@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { hostname, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -34,6 +34,7 @@ import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
 import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
 import { namesUnsafeJournal } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
 import { sqliteFilesIn, tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
+import { watch } from '../src/server/runtime/lab-copy-gate/watch.ts'
 import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import type { Log } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
@@ -348,63 +349,120 @@ test('a gate without a journal writes down which labs it lets go on, before the 
   assert.deepEqual(new Journal(dir).paused, [])
 })
 
-test('a gate that starts after one that ran out of memory says so of the lab that one worked on, and of no other', async t => {
-  const said: unknown[] = []
-  for (const events of ['{"Type":"container","Action":"oom"}\n', '', null]) {
-    const dir = scratch(t)
-    const recordFile = join(dir, 'labs.json')
-    const recorded = { lab, app: { container: 'c'.repeat(64), port: 1 }, services: [], kovo: [] }
-    writeFileSync(recordFile, JSON.stringify({ version: 1, labs: [recorded] }))
-    new Journal(dir).working(lab)
-    const socketPath = join(dir, 'engine.sock')
-    const queries: URLSearchParams[] = []
-    await listenDisposable(
-      fromTest(t),
-      (request, response) => {
-        const url = new URL(request.url ?? '', 'http://engine')
-        if (!url.pathname.endsWith('/events')) {
-          response.end(url.pathname.endsWith('/volumes') ? '{}' : '[]')
-          return
-        }
-        queries.push(url.searchParams)
-        if (events === null) response.writeHead(500)
-        response.end(events ?? 'no')
-      },
-      { socketPath },
-    )
-    const plenty = { freeMemory: () => Infinity, freeDisk: () => Infinity }
-    const gate = new LabCopyGate({
-      ...{ socketPath, recordFile, stateDir: dir, helperImage: 'helper', log: () => {} },
-      ...{ reachNetwork: 'reach', egressProgram: '', ...plenty },
-    })
-    await gate.recover()
-    assert.equal(new Journal(dir).work, null, 'the next start does not blame this lab again')
-    const [asked] = queries
-    assert.deepEqual(JSON.parse(asked?.get('filters') ?? ''), {
-      ...{ type: ['container'], container: [hostname()], event: ['oom'] },
-    })
-    assert.ok(Number(asked?.get('since')) <= Number(asked?.get('until')))
-    const ask = async (request: object): Promise<string> => {
-      const body = JSON.stringify(request)
-      return JSON.parse(
-        String(
-          await gate.answer(
-            body,
-            never,
-            () => {},
-            async () => {},
-          ),
-        ),
-      ).kind
-    }
-    const question: object = { kind: 'lost', lab }
-    said.push([await ask(question), await ask({ ...question, lab: 'app-b' }), await ask(question)])
-    // Another scan tries again: what became of its request is another matter.
-    await ask({ kind: 'freeze', lab })
-    assert.equal(await ask(question), 'not_known')
+/** How a gate ends: what `node` is given in its place, and the count of the kernel that is there by then. */
+const ENDS: readonly {
+  readonly by: string
+  readonly args: readonly string[]
+  readonly counted: string | null
+  readonly code: number
+  readonly says: 'out_of_memory' | 'not_known'
+}[] = [
+  {
+    by: 'the kernel, over its memory',
+    args: ['-e', "process.kill(process.pid, 'SIGKILL')"],
+    counted: 'low 0\nhigh 0\nmax 31\noom 1\noom_kill 1\noom_group_kill 0\n',
+    ...{ code: 137, says: 'out_of_memory' },
+  },
+  {
+    by: 'the kernel, over its memory, in a control group of the first version',
+    args: ['-e', "process.kill(process.pid, 'SIGKILL')"],
+    counted: 'oom_kill_disable 0\nunder_oom 0\noom_kill 2\n',
+    ...{ code: 137, says: 'out_of_memory' },
+  },
+  {
+    by: 'itself, as its heap has no room for a larger table',
+    args: [
+      '--max-old-space-size=20',
+      '-e',
+      "for (const all = new Set(); ; ) all.add('k' + all.size)",
+    ],
+    counted: 'oom 0\noom_kill 0\n',
+    ...{ code: 134, says: 'out_of_memory' },
+  },
+  {
+    by: 'somebody who killed it',
+    args: ['-e', "process.kill(process.pid, 'SIGKILL')"],
+    counted: 'max 7\noom 0\noom_kill 0\noom_group_kill 0\n',
+    ...{ code: 137, says: 'not_known' },
+  },
+  {
+    by: 'somebody who killed it, where the kernel shows no count',
+    args: ['-e', "process.kill(process.pid, 'SIGKILL')"],
+    counted: null,
+    ...{ code: 137, says: 'not_known' },
+  },
+  {
+    by: 'a failed check of Node',
+    args: ['-e', "console.error('no memory'); process.abort()"],
+    counted: 'oom 0\noom_kill 0\n',
+    ...{ code: 134, says: 'not_known' },
+  },
+  {
+    by: 'an error in the program',
+    args: ['-e', "throw new Error('FATAL ERROR: out of memory')"],
+    counted: 'oom 0\noom_kill 0\n',
+    ...{ code: 1, says: 'not_known' },
+  },
+]
+
+/** What the gate that runs next says of `lab`, of another lab, of `lab` again, and of `lab` once it froze that anew. */
+async function saidAfter(t: TestContext, dir: string): Promise<string[]> {
+  const recordFile = join(dir, 'labs.json')
+  const recorded = { lab, app: { container: 'c'.repeat(64), port: 1 }, services: [], kovo: [] }
+  writeFileSync(recordFile, JSON.stringify({ version: 1, labs: [recorded] }))
+  const socketPath = join(dir, 'engine.sock')
+  await listenDisposable(
+    fromTest(t),
+    (request, response) => {
+      assert.doesNotMatch(request.url ?? '', /events/, 'the engine may not know it yet, or never')
+      response.end(request.url?.includes('/volumes') ? '{}' : '[]')
+    },
+    { socketPath },
+  )
+  const plenty = { freeMemory: () => Infinity, freeDisk: () => Infinity }
+  const gate = new LabCopyGate({
+    ...{ socketPath, recordFile, stateDir: dir, helperImage: 'helper', log: () => {} },
+    ...{ reachNetwork: 'reach', egressProgram: '', ...plenty },
+  })
+  await gate.recover()
+  assert.equal(new Journal(dir).work, null, 'the next start does not blame this lab again')
+  const ask = async (request: object): Promise<string> => {
+    const sent = async (): Promise<void> => {}
+    return JSON.parse(String(await gate.answer(JSON.stringify(request), never, () => {}, sent)))
+      .kind
   }
-  const unknown = ['not_known', 'not_known', 'not_known']
-  assert.deepEqual(said, [['out_of_memory', 'not_known', 'out_of_memory'], unknown, unknown])
+  const question: object = { kind: 'lost', lab }
+  const said = [await ask(question), await ask({ ...question, lab: 'app-b' }), await ask(question)]
+  // Another scan tries again: what became of its request is another matter.
+  await ask({ kind: 'freeze', lab })
+  return [...said, await ask(question)]
+}
+
+test('a gate that starts after one that ran out of memory says so of the lab that one worked on, and of no other', async t => {
+  for (const { by, args, counted, code, says } of ENDS) {
+    const dir = scratch(t)
+    const count = join(dir, 'memory.events')
+    if (counted !== null) writeFileSync(count, counted)
+    new Journal(dir).working(lab)
+    const end = await watch(args, [join(dir, 'none'), count])
+    assert.deepEqual(end, { exitCode: code, why: says }, by)
+    if (end.why === 'out_of_memory') new Journal(dir).ranOutOfMemory()
+    assert.deepEqual(await saidAfter(t, dir), [says, 'not_known', says, 'not_known'], by)
+  }
+})
+
+test('after a power cut, or when its whole container was killed, nobody knows how the gate ended', async t => {
+  const dir = scratch(t)
+  new Journal(dir).working(lab)
+  assert.deepEqual(new Set(await saidAfter(t, dir)), new Set(['not_known']))
+})
+
+test('a gate that ran out of memory between two requests blames no lab', t => {
+  const dir = scratch(t)
+  new Journal(dir).working(lab)
+  new Journal(dir).idle()
+  new Journal(dir).ranOutOfMemory()
+  assert.equal(new Journal(dir).work, null)
 })
 
 test('a table the login may not read refuses the count of all rows', async () => {

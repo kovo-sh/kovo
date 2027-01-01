@@ -14,7 +14,6 @@ import type {
   ProofScriptOutcome,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { proofSettlementStateOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import {
@@ -109,7 +108,7 @@ export interface RejectClassCount {
 
 /** Settled non-confirmed proves by disposition (`proveDispositionOf`): the footer's `reject_split(...)`. */
 export interface RejectSplit {
-  /** Live effects the host attests sealed for the policy review (`proofSettlementStateOf`), never a failed `kernelOpen`. */
+  /** Live effects the host attests sealed for the policy review (`policy_sealed`), never a failed `kernelOpen`. */
   readonly policySealed: number
   readonly notApplicable: number
   readonly noRound: number
@@ -142,6 +141,9 @@ export class ProveRejectTally {
       // unreachable: a `confirmed` outcome returned above (a receipt-less one classifies as `host_unarmed`)
       case 'confirmed':
         return
+      case 'policy_sealed':
+        this.split.policySealed += 1
+        break
       case 'not_applicable':
         this.split.notApplicable += 1
         break
@@ -152,9 +154,7 @@ export class ProveRejectTally {
         this.split.hostUnarmed += 1
         break
       case 'kernel_open':
-        // `effect_policy_open` alone attests no seal: an unsealed round stays `kernel_open`
-        if (proofSettlementStateOf(outcome).kind === 'policy_sealed') this.split.policySealed += 1
-        else this.split.kernelOpen += 1
+        this.split.kernelOpen += 1
         break
       case 'transient':
         this.split.transient += 1
@@ -355,7 +355,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'anchored_dirs', text: renderAnchoredDirs(f.anchoredDirs) },
     { key: 'route_ledger', text: renderRouteLedger(f.surface) },
     { key: 'unsent_operations', text: `unsent_operations=${f.surface.unsent}` },
-    ...counted('probed_unserved_ops', f.surface.probedUnserved),
+    ...counted('probed_unserved_ops', f.surface.probedUnserved.length),
     { key: 'live_routes', text: `live_routes=${f.surface.live}` },
     { key: 'verbs_sent', text: renderVerbsSent(f.surface) },
     { key: 'declared_spec_ops', text: `declared_spec_ops=${f.surface.declaredSpecOps}` },
@@ -380,13 +380,17 @@ export interface RootFooterDeltaState {
 }
 
 /**
- * The segments every delta repeats unchanged: the live worker and open lead counts the Root spawns or waits by, a lab
- * copy still being prepared, and the file behind the counts.
+ * The segments every delta repeats unchanged: the live worker and open lead counts the Root spawns or waits by, the work
+ * still left (`open_work`, unsent writes, sent operations never served; each elided at zero), a lab copy still being
+ * prepared, and the file behind the counts.
  */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
     case 'active_children':
     case 'open_leads':
+    case 'open_work':
+    case 'unsent_mutating_ops':
+    case 'probed_unserved_ops':
     case 'idle_worker_slots':
     case 'active_auditors':
     case 'active_provers':
@@ -405,7 +409,7 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
  * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do the
- * live worker and open lead counts, the `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`);
+ * live worker, open lead and open work counts, the `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`);
  * every other unchanged segment is stated once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
  */
 export function renderRootFooterDelta(

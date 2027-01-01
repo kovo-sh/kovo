@@ -1,7 +1,8 @@
 /**
  * C98 M2a: the post-verdict disposition of one settled (non-dry-run) prove, a total projection of the shared
  * `classifyProveOutcome` obligation outcome (never a second classifier), keyed by a METHOD-EXACT operation key
- * `(method, pathTemplate, oracle)`. Only `confirmed` / `not_applicable` settle an operation; a gap (`no_round`,
+ * `(method, pathTemplate, oracle)`. Only `confirmed` / `not_applicable` settle an operation; `policy_sealed` hands the
+ * round's sealed claim to the policy review and settles nothing operation-wide; a gap (`no_round`,
  * `host_unarmed` or `kernel_open`: `proveGapKindOf`) and a transport-transient verdict leave it owed. A `GET` verdict never keys the
  * `PATCH` on the same path, and a prove whose `opId` is not `METHOD /path` has no operation key (it settles nothing);
  * a confirmation keys on its receipt's attested probe method + path template + dispatch query, and a rejection on its
@@ -16,6 +17,7 @@
  */
 import {
   classifyProveSettlement,
+  proofSettlementStateOf,
   proveGapKindOf,
   reachedNoProveRound,
   type ProveGapKind,
@@ -38,11 +40,20 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { withOperationSuffix } from '../../protocol/operation-key.ts'
+import { isOnExactTemplate } from './exact-template-match.ts'
 import { assertNever } from './seam-contracts.ts'
 
-export type ProveDispositionKind = 'confirmed' | 'not_applicable' | ProveGapKind | 'transient'
+/**
+ * `policy_sealed`: the host attests the round's live effect sealed for the policy review (`proofSettlementStateOf`), which
+ * decides its claim; an `effect_policy_open` round without that seal stays `kernel_open`.
+ */
+export type ProveDispositionKind =
+  | 'confirmed'
+  | 'policy_sealed'
+  | 'not_applicable'
+  | ProveGapKind
+  | 'transient'
 
 /**
  * Whom a settled verdict settles its operation for. `operation`: every persona (a confirmation, or a structural
@@ -93,6 +104,8 @@ export function settlesOperation(d: ProveDisposition): boolean {
       return true
     case 'not_applicable':
       return d.scope.kind === 'operation'
+    // one claim's handoff: every other actor, owner and defect class stays owed
+    case 'policy_sealed':
     case 'no_round':
     case 'host_unarmed':
     case 'kernel_open':
@@ -105,7 +118,7 @@ export function settlesOperation(d: ProveDisposition): boolean {
 
 /**
  * Every distinct host-attested actor persona the rejecting round's timeline shows refused (status >= 400) on the
- * operation (method-exact, template-matched), first-refused order.
+ * operation (method- and template-exact), first-refused order.
  */
 function refusedActorsOf(
   operation: CanonicalOperationKey | null,
@@ -117,8 +130,7 @@ function refusedActorsOf(
   const personas = new Set<string>()
   for (const x of timeline) {
     if (x.status < 400 || x.wireRoute === null || canonicalMethod(x.method) !== method) continue
-    const wire = normalizePathTemplate(x.wireRoute)
-    if (wire !== path && !matchesTemplate(wire, path) && !matchesTemplate(path, wire)) continue
+    if (!isOnExactTemplate(path, normalizePathTemplate(x.wireRoute))) continue
     personas.add(x.persona)
   }
   return [...personas]
@@ -276,8 +288,11 @@ export function proveDispositionOf(
         return unrefused ? proveGapKindOf(outcome) : 'not_applicable'
       case 'transient_error':
         return 'transient'
-      case 'blocked_missing_prereq':
       case 'open':
+        return proofSettlementStateOf(outcome).kind === 'policy_sealed'
+          ? 'policy_sealed'
+          : proveGapKindOf(outcome)
+      case 'blocked_missing_prereq':
         return proveGapKindOf(outcome)
       default:
         return assertNever(settlement.outcome, 'ObligationOutcome')

@@ -28,6 +28,7 @@ import {
   type ScopedOperationKey,
 } from './operation-identity.ts'
 import {
+  carrierNamesOf,
   surfaceOutcomeOf,
   type CredentialBearing,
   type DeclaredParamSlot,
@@ -65,6 +66,7 @@ interface OperationEntry {
   /** One slot per location and name. */
   readonly paramSlots: Map<string, DeclaredParamSlot>
   liveExemplar: string | null
+  readonly mountPaths: Set<string>
 }
 
 const paramSlot = ({ plane, name }: ParamName): string => `${plane}:${name}`
@@ -144,6 +146,7 @@ const answerSlot = (a: SurfaceAnswer, slotOf: (u: SightingUniverse) => string): 
     slotOf(a.universe),
     a.persona,
     a.requestAuth ?? 'unattested',
+    a.anonymousCarriers === undefined ? null : carrierNamesOf(a.anonymousCarriers),
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,
@@ -189,6 +192,8 @@ const proofSlot = (p: SurfaceProof): string =>
     p.attestedOwners.toSorted(),
     p.undeclaredAction ?? null,
     p.wireObservedServedIdParams,
+    p.anonymousCarriers === undefined ? null : carrierNamesOf(p.anonymousCarriers),
+    p.sealedClaims?.toSorted() ?? null,
     p.verdict.kind,
     surfaceOutcomeOf(p.verdict),
     p.verdict.kind === 'confirmed' ? p.verdict.receiptId : null,
@@ -238,8 +243,24 @@ const recordOf = (e: OperationEntry, params: OperationParams): SurfaceOperationR
   proofs: [...e.proofs.values()],
   paramSlots: [...e.paramSlots.values()],
   liveExemplar: e.liveExemplar,
+  mountPaths: [...e.mountPaths],
   ...params,
 })
+
+/** Whether the source writes routes (source, a spec), or only names a path that was requested. */
+function isDeclaring(source: SurfaceDiscovery['source']): boolean {
+  switch (source) {
+    case 'declared_spec':
+    case 'served_spec':
+    case 'source_attested':
+      return true
+    case 'wire_index':
+    case 'auth_custody':
+      return false
+    default:
+      return assertNever(source)
+  }
+}
 
 export class RunSurfaceLedger {
   private readonly operations = new Map<ScopedOperationKey, OperationEntry>()
@@ -272,8 +293,8 @@ export class RunSurfaceLedger {
   }
 
   /**
-   * Moves whenever an answer, a live path, a mount sighting, a source route or its handler is added: what tells where the
-   * app is mounted.
+   * Moves whenever an answer, a live path, a mount sighting, a source or spec route or a handler is added: what tells where
+   * the app is mounted and which routes it declares.
    */
   get answerRevision(): number {
     return this.answerMoves
@@ -303,8 +324,7 @@ export class RunSurfaceLedger {
     const result = this.discoveredIdentityOf(discovery)
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
-    if (discovery.source === 'source_attested' && !entry.sources.has('source_attested'))
-      this.answerMoves += 1
+    if (isDeclaring(discovery.source) && !entry.sources.has(discovery.source)) this.answerMoves += 1
     this.addSource(entry, discovery.source)
     this.addLiveExemplar(entry, liveExemplar)
     return { kind: 'recorded', key: result.identity.key }
@@ -415,6 +435,15 @@ export class RunSurfaceLedger {
   private addLiveExemplar(entry: OperationEntry, liveExemplar: string | null): void {
     if (entry.liveExemplar !== null || liveExemplar === null) return
     entry.liveExemplar = liveExemplar
+    this.answerMoves += 1
+  }
+
+  /** What one served path of a recorded operation shows of a numeric mount ({@link SurfaceOperationRecord.mountPaths}). */
+  recordMountPath(key: ScopedOperationKey, path: string | null): void {
+    const held = this.operations.get(key)?.mountPaths
+    // Paths of one operation differ in the number alone, and a second number already proves it a record id.
+    if (held === undefined || path === null || held.size > 1 || held.has(path)) return
+    held.add(path)
     this.answerMoves += 1
   }
 
@@ -564,17 +593,7 @@ export class RunSurfaceLedger {
   private addSource(entry: OperationEntry, source: SurfaceDiscovery['source']): void {
     entry.sources.add(source)
     const { origin, operation } = entry.identity
-    switch (source) {
-      case 'declared_spec':
-      case 'served_spec':
-      case 'source_attested':
-        return this.templates.get(origin)?.declare(operation)
-      case 'wire_index':
-      case 'auth_custody':
-        return
-      default:
-        return assertNever(source)
-    }
+    if (isDeclaring(source)) this.templates.get(origin)?.declare(operation)
   }
 
   private paramEntryOf(key: ScopedOperationKey): ParamEntry {
@@ -603,6 +622,7 @@ export class RunSurfaceLedger {
       proofs: new Map(),
       paramSlots: new Map(),
       liveExemplar: null,
+      mountPaths: new Set(),
     }
     this.operations.set(identity.key, entry)
     const templates = this.templates.get(identity.origin) ?? new OperationTemplateIndex()

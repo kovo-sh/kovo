@@ -117,7 +117,9 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
       coverage.unsent_allowed_methods.map(r => [r.origin, r.path, r.methods]),
       [[A, '/orders', ['GET', 'POST']]],
     )
+    const unowned = { siblingReadOwners: [], handlerFileSiblingsActed: [] }
     assert.deepEqual(coverage.unsent_mutating_ops, [
+<<<<<<< HEAD
       {
         op: 'POST /items',
         origin: A,
@@ -139,6 +141,11 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
         sibling2xxPersonas: ['alice'],
         siblingReadOwners: [],
       },
+=======
+      { op: 'POST /items', origin: A, sibling2xxPersonas: [], ...unowned },
+      { op: 'DELETE /jobs/:id', origin: B, sibling2xxPersonas: [], ...unowned },
+      { op: 'PATCH /items/:id', origin: A, sibling2xxPersonas: ['alice'], ...unowned },
+>>>>>>> main
     ])
     assert.deepEqual(siblings.unsentMutating, coverage.unsent_mutating_ops)
     assert.deepEqual(siblings.getOnlyPaths, coverage.get_only_paths)
@@ -152,7 +159,7 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     )
   })
 
-  it('are stated once while nothing changes, then read none once when the sends clear them', () => {
+  it('repeat the unsent writes alone while nothing changes, then read none once when the sends clear them', () => {
     const h = harness()
     h.declare('POST', '/items')
     h.hop('GET', `${A}/items`, 200)
@@ -163,7 +170,11 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     assert.ok(first.text.includes(` ${rows.join(' ')} `), first.text)
     const second = renderRootFooterDelta(h.segments(), first.state)
     const third = renderRootFooterDelta(h.segments(), second.state)
-    const standing = 'left=$1.00 (100%) / none active_children=0 idle_worker_slots=0'
+    const left = 'left=$1.00 (100%) / none active_children=0'
+    const proofs = 'unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1'
+    const standing =
+      `${left} unsent_mutating_ops=1 (sibling_2xx=1) idle_worker_slots=0 probed_unserved_ops=1 ` +
+      `open_work(unsent_mutating_ops=1 ${proofs})`
     for (const { text } of [second, third]) assert.equal(text, standing)
     h.hop('POST', `${A}/items`, 403)
     h.hop('POST', `${A}/orders`, 403)
@@ -171,7 +182,10 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     assert.deepEqual(h.adapter.coverage().unsent_mutating_ops, [])
     for (const key of KEYS) assert.ok(cleared.text.includes(`${key}=none`), key)
     const after = renderRootFooterDelta(h.segments(), cleared.state)
-    assert.equal(after.text, standing)
+    assert.equal(
+      after.text,
+      `${left} idle_worker_slots=0 probed_unserved_ops=3 open_work(${proofs})`,
+    )
   })
 })
 

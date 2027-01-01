@@ -134,12 +134,16 @@ test('each proof of a sign-in says what an app that asks again refused', () => {
   }
   for (const [proof, code, message] of Object.values(said)) {
     assert.equal(refusalCode(proof), code)
-    const error = askedAgain(proof, { ...at, otherwise: 'Use a cookie' })
+    const error = askedAgain(proof, { ...at, otherwise: 'Use a cookie', atProvider: false })
     assert.equal(error.code, code)
     assert.match(error.message, message)
     assert.equal(provenSignIn(proof, { ...at, page: 'p', byHand: '' }), proof)
     assert.equal(withCode(proof, false), proof, 'a second factor adds no proof')
   }
+  const asks = { ...at, otherwise: 'Use a cookie', atProvider: true }
+  const atProvider = askedAgain({ kind: 'provider_page' }, asks)
+  assert.equal(atProvider.code, 'AUTH_FAILED')
+  assert.match(atProvider.message, /the provider's own page still asks to sign in/)
 })
 
 test('a code is a proof of its own only when nothing proved the account before', () => {

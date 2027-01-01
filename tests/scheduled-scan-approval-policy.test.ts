@@ -26,8 +26,8 @@ import { withEnv } from './helpers/with-env.ts'
 
 const LAB_ORIGIN = 'http://127.0.0.1:4010'
 
-/** Runs "Run now" after a supervised run with `policy`; returns the new run's policy and its verdict on one write. */
-async function scheduledAfter(t: TestContext, policy: ApprovalPolicy) {
+/** A project whose latest run was supervised with `policy`, ready for "Run now"; the engine is stopped. */
+async function projectWithRun(t: TestContext, policy: ApprovalPolicy) {
   const env = withEnv({
     KOVO_OFFLINE: '1',
     KOVO_ALLOW_LOCAL_MODEL: '1',
@@ -71,6 +71,12 @@ async function scheduledAfter(t: TestContext, policy: ApprovalPolicy) {
   )
 
   await execution.stop()
+  return { ctx, db, projectId, latestRunId }
+}
+
+/** Runs "Run now" after a supervised run with `policy`; returns the new run's policy and its verdict on one write. */
+async function scheduledAfter(t: TestContext, policy: ApprovalPolicy) {
+  const { ctx, db, projectId, latestRunId } = await projectWithRun(t, policy)
   const { runId } = await schedulesRpc.runScheduleNow(ctx, { projectId })
   assert.notEqual(runId, latestRunId)
   const run = db.run(runId)
@@ -102,4 +108,14 @@ describe('approval policy of a scheduled scan', () => {
       assert.equal((await scheduledAfter(t, policy)).approvalPolicy, 'auto_review')
     })
   }
+})
+
+it('a scheduled scan that cannot open its scope review fails with the reason', async t => {
+  const { ctx, db, projectId } = await projectWithRun(t, 'auto_review')
+  db.client.exec(`CREATE TRIGGER full_disk BEFORE INSERT ON events
+    WHEN NEW.kind = 'discovery.consented' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+  await assert.rejects(
+    schedulesRpc.runScheduleNow(ctx, { projectId }),
+    /did not reach scope review: database or disk is full/,
+  )
 })

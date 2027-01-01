@@ -8,6 +8,8 @@ import ts from 'typescript-v6'
 import { newRun, runCommand } from '../src/domain.ts'
 import { computeServerScopeRanking } from '../src/server/app/rpc/scope-ranking.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 // The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
@@ -70,7 +72,7 @@ function setupApprovedRun(
     consent: true,
     capabilityTier: 2,
   }))
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   return { projectId: project.id, runId, run: store.run(runId) }
 }
 
@@ -107,53 +109,58 @@ function loadExportedTsxFn<T extends (...args: never[]) => unknown>(
 // 1. Resume (setStatus(run, 'running')) invariants
 // ---------------------------------------------------------------------------
 
-test('Resume only re-queues paused assignments in current goalRevision and never resurrects failed/denied or stale-goal workers', t => {
+test('Resume only re-queues a paused Verify Fix in current goalRevision and never resurrects failed/denied or stale-goal workers', t => {
   const store = makeStore(t)
   const { runId, run } = setupApprovedRun(store)
   const candidate = run.candidates[0]!
 
   // Goal revision 0: one paused worker and one failed worker (must NOT resurrect after goal revision!)
   const oldPaused = store.makeWorker(run, 'investigation', candidate, 'Old goal paused', 'Check old goal')
-  store.updateWorker(oldPaused.id, { status: 'paused', outcome: 'Paused before revise' })
+  placeWorker(store, oldPaused.id, { status: 'paused', outcome: 'Paused before revise' })
   const oldFailed = store.makeWorker(run, 'investigation', candidate, 'Old goal failed', 'Check old goal')
-  store.updateWorker(oldFailed.id, { status: 'failed', outcome: 'Denied by policy' })
+  placeWorker(store, oldFailed.id, { status: 'failed', outcome: 'Denied by policy' })
 
   // Revise goal to revision 1
   store.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'revise', goal: 'Focus on tenant isolation only' }))
-  // Re-force oldPaused/oldFailed statuses to directly test goalRevision filtering on setStatus(run, 'running')
-  store.updateWorker(oldPaused.id, { status: 'paused' })
-  store.updateWorker(oldFailed.id, { status: 'failed' })
+  // The new goal ends the work on the old one
+  const oldEnd = store.worker(oldPaused.id)
+  assert.equal(oldEnd.status, 'canceled')
 
   const rev1Run = store.run(runId)
   assert.equal(rev1Run.goalRevision, 1)
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
 
   // Goal revision 1 workers in every relevant status
   const curPaused = store.makeWorker(rev1Run, 'investigation', candidate, 'Current paused', 'Active work')
-  store.updateWorker(curPaused.id, { status: 'running', lease: randomUUID() })
+  placeWorker(store, curPaused.id, { status: 'running', lease: randomUUID() })
 
   const curFailed = store.makeWorker(rev1Run, 'investigation', candidate, 'Current failed', 'Denied probe')
-  store.updateWorker(curFailed.id, { status: 'failed', outcome: 'Approval denied by operator' })
+  placeWorker(store, curFailed.id, { status: 'failed', outcome: 'Approval denied by operator' })
 
   const curCanceled = store.makeWorker(rev1Run, 'investigation', candidate, 'Current canceled', 'Revoked')
-  store.updateWorker(curCanceled.id, { status: 'canceled', outcome: 'Canceled by operator' })
+  placeWorker(store, curCanceled.id, { status: 'canceled', outcome: 'Canceled by operator' })
 
   const curComplete = store.makeWorker(rev1Run, 'investigation', candidate, 'Current complete', 'Done')
-  store.updateWorker(curComplete.id, { status: 'complete', outcome: 'Finished' })
+  placeWorker(store, curComplete.id, { status: 'complete', outcome: 'Finished' })
+
+  const curRetest = store.makeWorker(rev1Run, 'retest', candidate, 'Current Verify Fix', 'Asked for by a person')
+  placeWorker(store, curRetest.id, { status: 'running', lease: randomUUID() })
 
   // Pause run -> running worker becomes paused; failed/canceled/complete stay untouched
   store.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'pause' }))
   assert.equal(store.worker(curPaused.id).status, 'paused')
+  assert.equal(store.worker(curRetest.id).status, 'paused')
   assert.equal(store.worker(curFailed.id).status, 'failed')
 
-  // Resume run -> ONLY curPaused (current goalRevision & paused) is re-queued
+  // Resume run -> ONLY the paused Verify Fix is re-queued: the resumed scan makes workers of its own
   store.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'resume' }))
   assert.equal(store.run(runId).status, 'running')
-  assert.equal(store.worker(curPaused.id).status, 'queued', 'current goalRevision paused worker must be re-queued')
+  assert.equal(store.worker(curRetest.id).status, 'queued', 'current goalRevision paused Verify Fix must be re-queued')
+  assert.equal(store.worker(curPaused.id).status, 'canceled', 'a paused scan worker ends: nothing would start it')
   assert.equal(store.worker(curFailed.id).status, 'failed', 'failed/denied worker must NEVER be resurrected by Resume')
   assert.equal(store.worker(curCanceled.id).status, 'canceled', 'canceled worker must stay canceled')
   assert.equal(store.worker(curComplete.id).status, 'complete', 'complete worker must stay complete')
-  assert.equal(store.worker(oldPaused.id).status, 'paused', 'old goalRevision paused worker must NOT be resurrected')
+  assert.deepEqual(store.worker(oldPaused.id), oldEnd, 'old goalRevision paused worker must NOT be resurrected')
   assert.equal(store.worker(oldFailed.id).status, 'failed', 'old goalRevision failed worker must NOT be resurrected')
 })
 
@@ -163,7 +170,7 @@ test('RPS-only raise_budget succeeds near budget cap, and budget_paused resume p
   const candidate = run.candidates[0]!
 
   const failedWorker = store.makeWorker(run, 'investigation', candidate, 'Denied worker', 'Should stay failed')
-  store.updateWorker(failedWorker.id, { status: 'failed', outcome: 'Denied' })
+  placeWorker(store, failedWorker.id, { status: 'failed', outcome: 'Denied' })
 
   // Spend right up to budget cap ($24.98 of $25.00)
   store.recordLlmSpend(runId, { usd: 24.98, tokens: 1000, turns: 5 })

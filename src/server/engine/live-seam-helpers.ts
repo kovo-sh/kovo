@@ -5,6 +5,9 @@
  * finalize-time per-origin coverage facts, and pure-v9 Report/UI parity (OWASP coverage cells via a
  * host callback, seeded chain-step settlement, threat-model entries, Wave-2 round telemetry).
  */
+import { OnWorker } from '../storage/assignment-machine.ts'
+import { On } from '../storage/run-machine.ts'
+import { tryRecordEvent } from '../core/fx/try-store.ts'
 import { isLocalLabAutoApprovalOrigin, type CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import { projectLabGateway } from '../boundary/custody/lab-gateway.ts'
@@ -196,7 +199,8 @@ export function buildV9Grant(
     audit: (action, target, status, meta) => {
       const d = auditMetaDetail(meta, secrets), what = [d.method, d.path, 'on'].filter(Boolean).join(' ')
       const message = `v9 broker ${action}: ${what === 'on' ? '' : `${what} `}${target.slice(0, 180)}${d.reason ? ` (${d.reason.slice(0, 180)})` : ''}`
-      try { host.storage.event(run.id, `broker.${action}`, message, { assignmentId, origin: target, ...(status !== undefined ? { status } : {}), ...d }) } catch { /* ignore if closed */ }
+      const detail = { assignmentId, origin: target, ...(status !== undefined ? { status } : {}), ...d }
+      tryRecordEvent(host.storage, run.id, `broker.${action}`, message, detail)
     },
   }
 }
@@ -216,7 +220,7 @@ const PRE_INVESTIGATION_PHASE: Readonly<Record<Phase, boolean>> = {
 export function markV9InvestigationPhase(host: Pick<LiveRunGraph, 'storage'>, run: Run): void {
   try {
     const fresh = host.storage.run(run.id)
-    if (fresh.status === 'running' && PRE_INVESTIGATION_PHASE[fresh.phase]) host.storage.updateRun(run.id, { phase: 'investigation' })
+    if (fresh.status === 'running' && PRE_INVESTIGATION_PHASE[fresh.phase]) host.storage.send(run.id, On.Enter({ phase: 'investigation' }))
   } catch { /* store closed / run gone: the phase is cosmetic and finalize still closes the run */ }
 }
 
@@ -248,7 +252,7 @@ export function recordV9OriginCoverage(
     const st = stats.get(normalizeBreakerOrigin(asset.origin)), outcome = st ? hostCoverageOutcome(st) : ''
     if (!st || (st.responses === 0 && !st.quarantined)) continue
     const worker = asset.id === primary.assetId ? primary : host.storage.makeWorker(run, 'investigation', asset, v9OriginSweepTitle(asset.origin), `v9 Option 7 sweep coverage for ${asset.origin}.`)
-    if (worker !== primary) host.storage.updateWorker(worker.id, { status: st.quarantined ? 'failed' : 'complete', lease: null, leaseExpiresAt: null, outcome })
+    if (worker !== primary) host.storage.sendWorker(worker.id, st.quarantined ? OnWorker.Fail() : OnWorker.Finish(), { outcome })
     host.storage.addFact(run, worker, { kind: 'note', origin: asset.origin, summary: `v9 origin coverage: ${outcome}`,
       data: { v9OriginStatus: st.quarantined ? 'quarantined' : 'probed', responses: st.responses, timeouts: st.timeouts,
       throttled: st.throttled, tarpitExempt: st.tarpitExempt, recoveries: st.recoveries }, secrets })

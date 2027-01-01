@@ -65,7 +65,7 @@ describe('1. a recorded conviction outlives a close', () => {
   const convicted = async (t: TestContext) => {
     const s = await closeScan(t)
     s.seal(stripped())
-    const first = await s.close(openOn(s), 'complete', async () => CONVICTS)
+    const first = await s.closePaused(openOn(s), async () => CONVICTS)
     assert.equal(first.argued.length, 1)
     const stored = rows(s)
     assert.deepEqual(
@@ -81,7 +81,7 @@ describe('1. a recorded conviction outlives a close', () => {
   test('TP: the same evidence keeps it, with no conversation, over a model that fails', async t => {
     const { s, stored } = await convicted(t)
     for (let nth = 0; nth < 2; nth += 1)
-      assert.deepEqual((await s.close(openOn(s), 'complete', failing)).argued, [])
+      assert.deepEqual((await s.closePaused(openOn(s), failing)).argued, [])
     assert.deepEqual(rows(s), stored)
     const [, again] = eventsOf(s, TIER2_JUDGED_EVENT.settled).map(e => e.detail)
     assert.deepEqual(again?.['outcomes'], { 'source_excluded.already_judged': 1 })
@@ -100,7 +100,7 @@ describe('1. a recorded conviction outlives a close', () => {
   test('CLEAN: a new denial is argued again, once', async t => {
     const { s, leadId } = await convicted(t)
     s.record(REFUSED)
-    const again = await s.close(openOn(s), 'complete', async () => CONVICTS)
+    const again = await s.closePaused(openOn(s), async () => CONVICTS)
     assert.deepEqual(again.argued, [leadId])
     assert.deepEqual((await s.close(openOn(s), 'complete', failing)).argued, [])
   })
@@ -142,7 +142,12 @@ describe('2. a conviction the scan already has outlives the abort of its close',
     const s = await closeScan(t)
     const stop = new AbortController()
     const session = openOn(s, 'ahead', stop.signal, { backend: backendOf(() => ''), profiles: [] })
-    const abort = (): void => stop.abort(new Error('the run is torn down'))
+    // The operator pauses the run, which tears its session down; a resume may review it again.
+    const abort = (): void => {
+      if (stop.signal.aborted) return
+      s.pause()
+      stop.abort(new Error('the run is torn down'))
+    }
     const asked: string[] = []
     let answered = 0
     const stream = createStreamingTier2Coordinator(

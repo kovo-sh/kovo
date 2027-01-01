@@ -40,6 +40,7 @@ test('the gate loads no installed package: nothing is installed beside it', () =
   // Each program by its full name: a change to any file it loads then selects this test.
   const files = new Set([
     new URL('../src/server/runtime/lab-copy-gate/main.ts', import.meta.url).href,
+    new URL('../src/server/runtime/lab-copy-gate/serve.ts', import.meta.url).href,
     new URL('../src/server/runtime/lab-copy-gate/recover.ts', import.meta.url).href,
   ])
   // The set grows while it is walked.
@@ -334,7 +335,7 @@ test('a journal that is not wholly in its form is not used at all', t => {
   assert.equal(new Journal(dir).whole, false, 'there is none yet')
   const good = read({ paused: [APP], made: [made] })
   assert.deepEqual([good.whole, good.paused, good.made, good.work], [true, [APP], [made], null])
-  const work = { lab: 'app-a', since: 1.5 }
+  const work = { lab: 'app-a', end: 'not_known' }
   assert.deepEqual(read({ paused: [], made: [], work }).work, work)
   const reading = read({ paused: [`kovo-copy-${ID}-app`], made: [] })
   assert.ok(reading.whole, 'a gate that was killed while it read a copy')
@@ -346,8 +347,9 @@ test('a journal that is not wholly in its form is not used at all', t => {
     { paused: [APP], made: [{ ...made, name: `kovo-copy-${'cd'.repeat(16)}-data0` }] },
     { paused: [APP], made: [{ ...made, name: `kovo-copy-${ID}-` }] },
     { paused: [APP], made: [{ ...made, kind: 'secret' }] },
-    { paused: [APP], made: [], work: { lab: '../a', since: 1 } },
+    { paused: [APP], made: [], work: { lab: '../a', end: 'not_known' } },
     { paused: [APP], made: [], work: { lab: 'app-a' } },
+    { paused: [APP], made: [], work: { lab: 'app-a', end: 'by magic' } },
     { paused: [APP] },
     [],
   ]) {

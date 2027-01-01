@@ -158,7 +158,11 @@ export class JarAccountCustody {
     provenance: Extract<MintedBearerProvenance, { readonly kind: 'minted_bearer' }>,
   ): void {
     const { tokenHmac: valueHmac } = provenance
-    const bearer: WireCredentialAtom = { carrier: 'header', name: 'authorization', valueHmac }
+    // Only the token's HMAC reaches this seam, so its shape is unread; the atom is compared by value, never sealed.
+    const bearer: WireCredentialAtom = {
+      ...{ carrier: 'header', name: 'authorization', valueHmac },
+      jwsCustody: 'non_jws',
+    }
     this.#minted.add(atomKey(bearer))
     this.#signIn(origin, [bearer], [bearer], provenance)
   }

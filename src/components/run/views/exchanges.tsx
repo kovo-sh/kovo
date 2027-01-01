@@ -379,8 +379,8 @@ function ExchangeInspectorBody({ sel, onRetry }: InspectorProps & { onRetry: () 
   const copyCurl = async () => {
     try {
       const cmd = await redactedCurlFor(detail.run.id, id, sum)
-      if (!cmd) { toast.show('Exchange details unavailable', { tone: 'error' }); return }
-      await navigator.clipboard?.writeText(cmd)
+      if (cmd.kind === 'unread') { toast.show('Exchange details unavailable', { tone: 'error', sub: cmd.why }); return }
+      await navigator.clipboard?.writeText(cmd.curl)
       flash()
     } catch {
       toast.show('Could not copy to the clipboard', { tone: 'error' })

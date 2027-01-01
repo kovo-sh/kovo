@@ -39,11 +39,14 @@ function assertModelReadyForScan(db: Store): void {
   throw new Error(errors.length > 0 ? `MODEL_REQUIRED: No AI model can be used: ${errors.join(' ')}` : MODEL_REQUIRED_ERROR)
 }
 
-/** Create a run and move it straight to scope review, so the operator lands on the project's hosts. */
+/**
+ * Create a run and move it straight to scope review, so the operator lands on the project's hosts. The run exists either way:
+ * `reviewError` says why it still waits for discovery consent, which an operator can give by hand.
+ */
 export function createRunInReview(
   db: Store,
   data: Omit<z.infer<typeof newRun>, 'allowWebSearch'> & { allowWebSearch?: boolean },
-): ReturnType<Store['createRun']> {
+): ReturnType<Store['createRun']> & { reviewError: string | null } {
   const created = db.createRun(data)
   try {
     const run = db.run(created.id)
@@ -55,10 +58,12 @@ export function createRunInReview(
         consent: true,
       })
     }
-  } catch {
-    // The run exists either way: an operator can still give this consent by hand.
+    return { ...created, reviewError: null }
+  } catch (failure) {
+    // A failed query names its SQL; what stopped it is the cause.
+    const reason = failure instanceof Error && failure.cause instanceof Error ? failure.cause : failure
+    return { ...created, reviewError: reason instanceof Error ? reason.message : String(reason) }
   }
-  return created
 }
 
 async function createRun({ store }: ActionContext, data: z.output<typeof newRun>) {
@@ -84,9 +89,13 @@ async function commandRun({ store, execution }: ActionContext, data: z.output<ty
     assertModelReadyForScan(db)
     await assertScanWorkerLimits()
   }
-  const result = db.command(data, data.action !== 'message' || modelReady(db))
+  const command = () => db.command(data, data.action !== 'message' || modelReady(db))
+  // First no more requests, then the disk: a stop holds before the stored answers are forced.
+  const isStop = data.action === 'stop'
+  const result = isStop ? db.lostAnswers.endBeforeForcing(data.runId, command) : command()
   const exec = execution()
   exec.wake()
+  if (isStop) await db.lostAnswers.settleEnd(data.runId)
   if (startsRequests(data)) await requireOwnAddresses(exec, data.runId, new AbortController().signal)
   return result
 }

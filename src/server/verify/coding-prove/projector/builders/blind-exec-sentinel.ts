@@ -23,6 +23,7 @@ import {
   buildBlindExecCausalRequest,
   buildBlindExecObserverRequest,
   hostMsLedger,
+  withheldDropNote,
   type HostMsLedgerRow,
   type BlindExecCausalArming,
   type BlindExecCausalPair,
@@ -246,7 +247,10 @@ export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
     const r = s.result
     if (!r.ok) {
       count(`rejected.${r.rejectCode}`)
-      return causalMissRejection(path, r, STAGE)
+      const miss = causalMissRejection(path, r, STAGE)
+      return custody.kind === 'fs_sentinel_drop'
+        ? { ...miss, hint: `${miss.hint}${withheldDropNote(custody.rec.snapshots)}` }
+        : miss
     }
   }
   const last = settled[1]

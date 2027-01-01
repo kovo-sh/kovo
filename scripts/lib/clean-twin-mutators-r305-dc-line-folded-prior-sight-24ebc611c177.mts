@@ -31,6 +31,7 @@ import {
   str,
   type FuzzSubject,
   type MutationResult,
+  type OrderKey,
   type Rec,
 } from './clean-twin-subject.mts'
 
@@ -117,14 +118,21 @@ function served(v: FoldedExport, text: string): Rec {
   }
 }
 
-/** The host order stamps of an exchange sealed after every one of `ledger`. */
-const stampsAfter = (ledger: readonly Rec[]): Rec =>
-  Object.fromEntries(
-    ORDER_KEYS.flatMap(k => {
-      const stamps = ledger.flatMap(x => (typeof x[k] === 'number' ? [x[k]] : []))
-      return stamps.length === 0 ? [] : [[k, Math.max(...stamps) + 1]]
-    }),
+/**
+ * The host order stamps of an exchange sent after every one of `ledger` is done. The keys share one maximum: bumped
+ * one by one, they would send it inside the span of an exchange still in flight. Only keys the ledger uses are stamped.
+ */
+const stampsAfter = (ledger: readonly Rec[]): Rec => {
+  const stampsOf = (k: OrderKey): number[] =>
+    ledger.flatMap(x => (typeof x[k] === 'number' ? [x[k]] : []))
+  const last = Math.max(...ORDER_KEYS.flatMap(stampsOf))
+  return Object.fromEntries(
+    ORDER_KEYS.filter(k => stampsOf(k).length > 0).map(k => [
+      k,
+      k === 'doneOrder' ? last + 2 : last + 1,
+    ]),
   )
+}
 
 /** The round with a substring exposure and a viewer export of `v` showing `shown` (`null`: the secret, folded). */
 export const withViewerExport =

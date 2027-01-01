@@ -1,6 +1,6 @@
 /**
  * T23 (Rung 1, hermetic, `$0`, < 5s): open work is stated on change, and the review pass argues its cases in order.
- *   (a) `open_leads` / `idle_worker_slots` ride the footer delta only when they change, the coverage file pointer always;
+ *   (a) the worker, lead and open work counts ride every footer delta while they stand, and so does the coverage file pointer;
  *   (b) open leads split by the oracle they name;
  *   (c) `anchored_dirs=<n>/<total>` counts checkout directories with a live code line, whatever they are called, `.git` or not;
  *   (d) the review pass argues its sealed effects in lead order and opens nothing else, whatever lane is free.
@@ -27,6 +27,15 @@ import {
   rootFooterSegments,
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
+import {
+  FRESH_OPEN_WORK,
+  renderRootOpenWork,
+  rootOpenWorkOf,
+} from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
+import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
@@ -77,7 +86,7 @@ const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
   ...over,
 })
 
-test('(a) an unchanged count is stated once, a zero included; the coverage file pointer rides every delta', () => {
+test('(a) an unchanged count is stated once, a zero included; the open work and the coverage file pointer ride every delta', () => {
   let state = FRESH_ROOT_FOOTER
   const delta = (over: Partial<RootFooterFacts>): string => {
     const next = renderRootFooterDelta(rootFooterSegments(facts(over)), state)
@@ -86,10 +95,11 @@ test('(a) an unchanged count is stated once, a zero included; the coverage file 
   }
   const left = 'left=$10.00 (100%) / none'
   const open = { openLeads: { authz: 1, nonAuthz: 2, untagged: 3 } }
+  const work = 'open_work(open_leads=6)'
   const lead = 'open_leads=6 (authz=1 non_authz=2 untagged=3)'
   assert.ok(delta(open).includes(` ${lead} idle_worker_slots=2 `))
   for (let turn = 0; turn < 3; turn += 1)
-    assert.equal(delta(open), `${left} active_children=0 ${lead} idle_worker_slots=2`)
+    assert.equal(delta(open), `${left} active_children=0 ${lead} idle_worker_slots=2 ${work}`)
   const busy = { activeChildren: 2, idleSlots: 0 }
   const standing = 'active_children=2 idle_worker_slots=0 active_provers=2'
   assert.equal(delta(busy), `${left} ${standing} open_leads=none open_work=none`)
@@ -100,6 +110,102 @@ test('(a) an unchanged count is stated once, a zero included; the coverage file 
       delta(spilled),
       `${left} ${standing} route_coverage=/kovo-shared/route-coverage.json`,
     )
+})
+
+describe('(a) open work stands until it is settled', () => {
+  const ORIGIN = 'http://app-a.test'
+  /** One real ledger, and the footer deltas and named lines a Root session reads off it turn by turn. */
+  function session() {
+    const ledger = new RunSurfaceLedger()
+    const adapter = new RunSurfaceAdapter({
+      ...{ target: ORIGIN, ledger, counter: () => {}, onAnomaly: () => {} },
+      personas: ['ada', 'bob'].map(id => ({ id, authenticated: true })),
+    })
+    let footer = FRESH_ROOT_FOOTER
+    let n = 0
+    return {
+      adapter,
+      turn: (): string => {
+        const next = renderRootFooterDelta(
+          rootFooterSegments(facts({ surface: adapter.tally() })),
+          footer,
+        )
+        footer = next.state
+        return next.text
+      },
+      named: () => renderRootOpenWork(rootOpenWorkOf(adapter.tally(), []), FRESH_OPEN_WORK),
+      frontier: () => rootFrontierOf(adapter.tally()),
+      send: (method: string, path: string, persona: string, status: number): void => {
+        const exchangeId = `x${++n}`
+        const sent = ledger.recordExchange({
+          ...{ origin: ORIGIN, method, path, persona, status, exchangeId, authenticated: true },
+          ...{ locationTemplate: null, credentialBearing: { kind: 'none' } },
+          ...{ wireObservedServedIdParams: [], attestedOwners: [], liveExemplar: null },
+          ...{ universe: { kind: 'canonical' }, workerId: 'w1', roundId: exchangeId },
+        })
+        assert.equal(sent.kind, 'recorded')
+      },
+      /** A refutation in every family, on an operation whose inputs a spec bounds. */
+      settle: (method: string, path: string, persona: string): void => {
+        declareClosedSchema(ledger, ORIGIN, `${method} ${path}`)
+        for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract']) {
+          const out = ledger.recordProve({
+            ...{ origin: ORIGIN, method, path, persona, oracle },
+            ...{ attestedOwners: [], wireObservedServedIdParams: [] },
+            reasonCode: 'public_operation_veto',
+            verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
+          })
+          assert.equal(out.kind, 'recorded')
+        }
+      },
+    }
+  }
+  const WORK_KEYS = /open_work|unsent_mutating_ops|probed_unserved_ops/
+
+  test('TP: open work, unsent writes and refused operations repeat on every turn and are named', () => {
+    const s = session()
+    s.send('GET', '/notes', 'ada', 200)
+    s.send('GET', '/admin', 'bob', 403)
+    s.adapter.seedDeclaredRoutes([{ method: 'DELETE', pathTemplate: '/notes' }])
+    for (let turn = 0; turn < 3; turn += 1) {
+      const text = s.turn()
+      assert.match(text, / unsent_mutating_ops=1 \(sibling_2xx=1\) /)
+      assert.match(text, / probed_unserved_ops=1 /)
+      assert.match(text, / open_work\(unsent_mutating_ops=1 unproved_2xx_reads=1 /)
+    }
+    const refused = 'answered=bob:403 untested=anonymous,ada'
+    assert.deepEqual(s.named().trim().split('\n'), [
+      '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) ' +
+        'coverage=single_persona_2xx served=ada untested=anonymous,bob proves=0]',
+      '[host facts] unsent_mutating_ops=1 [DELETE /notes (sibling_2xx=ada)]',
+      `[host facts] probed_unserved_ops=1 [GET /admin ${refused}]`,
+    ])
+    assert.deepEqual(s.frontier().unsentMutating, ['DELETE /notes'])
+    assert.deepEqual(s.frontier().probedUnservedOps, [`GET /admin (${refused})`])
+  })
+
+  test('clean twin: once every served and refused operation is settled, nothing stands', () => {
+    const s = session()
+    s.send('GET', '/notes', 'ada', 200)
+    s.send('GET', '/admin', 'bob', 403)
+    assert.match(s.turn(), / probed_unserved_ops=1 /)
+    s.settle('GET', '/notes', 'ada')
+    s.settle('GET', '/admin', 'bob')
+    assert.match(s.turn(), / probed_unserved_ops=none/, 'the drop is stated once')
+    assert.doesNotMatch(s.turn(), WORK_KEYS)
+    assert.equal(s.named(), '')
+    assert.deepEqual(Object.values(s.frontier()).flat(), [])
+    const { operations } = s.adapter.coverage()
+    const verdicts = operations.flatMap(o => o.proofs.map(p => p.verdict.kind))
+    assert.ok(verdicts.length > 0 && !verdicts.includes('confirmed'), 'no finding came of it')
+  })
+
+  test('a guessed path every persona drew 404 on is no open work', () => {
+    const s = session()
+    for (const persona of ['ada', 'bob']) s.send('GET', '/guess', persona, 404)
+    assert.doesNotMatch(s.turn(), WORK_KEYS)
+    assert.equal(s.named(), '')
+  })
 })
 
 test('(b) leads split by the oracle they name', () => {

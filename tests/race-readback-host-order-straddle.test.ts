@@ -36,7 +36,7 @@ function record(
   durationMs: number,
   reader: Reader = ALICE,
 ): Arm {
-  const text = JSON.stringify(body)
+  const text = typeof body === 'string' ? body : JSON.stringify(body)
   const rec = t.record({
     startedAt,
     durationMs,
@@ -77,13 +77,15 @@ type Readers = readonly [Reader, Reader, Reader, Reader]
 
 /** Parallel burst of 3 (arms span 1000..1052) then a serial twin of 3 (1 accepted, 2 semantic refusals). */
 function scenario(
-  parallelAfter: number,
+  parallelAfter: number | { readonly wireText: string },
   timing: Timing = HONEST,
   readers: Readers = [ALICE, ALICE, ALICE, ALICE],
 ) {
   const t = raceTranscriptRecorder('run-race-straddle')
-  const read = (n: number, [at, ms]: readonly [number, number], reader: Reader) =>
-    record(t, 'GET', '/wallet', 200, { wallet: { balance: n } }, at, ms, reader)
+  const read = (n: typeof parallelAfter, [at, ms]: readonly [number, number], reader: Reader) => {
+    const body = typeof n === 'number' ? { wallet: { balance: n } } : n.wireText
+    return record(t, 'GET', '/wallet', 200, body, at, ms, reader)
+  }
   const pBefore = read(100, timing.pBefore, readers[0])
   const burst = [0, 1, 2].map(i =>
     record(t, 'POST', '/redeem', 200, { redeemed: true }, 1000 + i, 50),
@@ -217,5 +219,86 @@ describe('race readbacks are bound to one reader', () => {
     const race = scenario(70, HONEST, readers)
     assert.equal(race.out.confirmed, true, race.out.reason)
     assert.equal(scenario(90, HONEST, readers).out.confirmed, false)
+  })
+})
+
+describe('race readback numbers are read off the whole wire text', () => {
+  /** The burst twin's before / after bodies as the app spelled them; the serial twin moves 100 -> 90. */
+  const readbacks = (
+    before: string,
+    after: string,
+    path: readonly string[] = ['balance'],
+    afterHeaders: Readonly<Record<string, string>> = {},
+  ) => {
+    const t = raceTranscriptRecorder('run-race-wire')
+    const send = (
+      method: string,
+      at: number,
+      body: string,
+      headers: Readonly<Record<string, string>> = {},
+    ) =>
+      t.record({
+        startedAt: at,
+        durationMs: 5,
+        request: {
+          origin: ORIGIN,
+          method,
+          pathAndQuery: method === 'GET' ? '/wallet' : '/redeem',
+          headers: {},
+          bodyBytes: 0,
+          bodySha256: EMPTY_SHA256,
+          personaHandle: 'alice',
+          actorTenant: null,
+          nonce: 'n',
+        },
+        response: {
+          status: 200,
+          headers,
+          bodyBytes: body.length,
+          bodySha256: '1'.repeat(64),
+          mediaType: 'application/json',
+        },
+        body,
+      }).exchangeId
+    const beforeReadId = send('GET', 100, before)
+    const arm = send('POST', 200, '{}')
+    const afterReadId = send('GET', 300, after, afterHeaders)
+    const twin = { freshStateId: 's', freshStateToken: 'tok', beforeReadId, afterReadId }
+    const custody: RaceStateCustody = {
+      kind: 'fresh_twins',
+      statePath: path,
+      parallel: twin,
+      serial: twin,
+    }
+    const { stateBefore, stateAfter } = raceBatchStateOf(t, custody, 'parallel', 'unused', [arm])
+    return [stateBefore, stateAfter]
+  }
+
+  it('a body that repeats a key has no single state', () => {
+    assert.deepEqual(readbacks('{"balance":100}', '{"balance":90,"balance":70}'), [100, null])
+    // The clean twin settled at 90; its last copy alone reads as the double spend.
+    const clean = scenario({ wireText: '{"wallet":{"balance":90,"balance":70}}' })
+    assert.equal(clean.out.confirmed, false, `clean app confirmed: ${clean.out.reason}`)
+    assert.equal(clean.out.reasonCode, 'serial_twin_race_missing_state_readback')
+    assert.equal(scenario({ wireText: '{"wallet":{"balance":70}}' }).out.confirmed, true)
+  })
+
+  it('a numeral a double cannot carry is no state, and one beside the state is ignored', () => {
+    // 9007199254740993 reads as ...992: a delta of one unit would read as none, or as two.
+    assert.deepEqual(readbacks('{"balance":9007199254740993}', '{"balance":9007199254740994}'), [
+      null,
+      9007199254740994,
+    ])
+    assert.deepEqual(readbacks('{"a/b~c":[9007199254740993]}', '{"a/b~c":[1]}', ['a/b~c', '0']), [
+      null,
+      1,
+    ])
+    const beside = (n: string) => `{"id":9007199254740993,"balance":${n}}`
+    assert.deepEqual(readbacks(beside('100.00'), beside('70.00')), [100, 70])
+  })
+
+  it('a body the broker cut is no state, even when its prefix still parses', () => {
+    assert.deepEqual(readbacks('100', '70', []), [100, 70])
+    assert.deepEqual(readbacks('100', '70', [], { 'X-Kovo-Truncated': '1' }), [100, null])
   })
 })

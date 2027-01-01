@@ -3,6 +3,7 @@
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
 import { toCanonicalOrigin } from '../core/ports/floor-and-load.ts'
+import { tryStore } from '../core/fx/try-store.ts'
 import type { Phase1AbortSignal, Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
 import { feedDisposableObjects } from './live-egress-disposable.ts'
@@ -548,16 +549,19 @@ function recordV9Exchange(
     },
   })
   host.trace.count('swarm.exchange.host_id_passthrough')
-  host.storage.noteEndpointProbe({
-    runId: run.id,
-    scopeRevision: run.scopeRevision,
-    origin: res.origin,
-    method: res.method,
-    pathAndQuery: res.pathAndQuery,
-    testedClass: 'v9_option7',
-    source: 'surface_probe',
-    status: res.status,
-  })
+  // The exchange is on the wire and recorded: a route the inventory refused is logged, never a failed send.
+  tryStore('endpoint_not_stored', `${res.method} ${res.origin}`, () =>
+    host.storage.noteEndpointProbe({
+      runId: run.id,
+      scopeRevision: run.scopeRevision,
+      origin: res.origin,
+      method: res.method,
+      pathAndQuery: res.pathAndQuery,
+      testedClass: 'v9_option7',
+      source: 'surface_probe',
+      status: res.status,
+    }),
+  )
   // A broker-cut body carries the reserved `x-kovo-truncated` mark on every custody plane (fact log, recorded exchange,
   // role-denial ledger) and is never decoded as complete JSON: the seal reads it as a cut capture (fail closed).
   const traceBody = raw?.body ?? res.body,

@@ -28,8 +28,8 @@ import { CANONICAL_TARGET_DIAL } from '../../src/server/core/ports/universe-dial
 import { EgressGateway } from '../../src/server/boundary/egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../../src/server/boundary/egress/gateway.ts'
 import type { VirtualUpstreamMap } from '../../src/server/boundary/egress/gateway-virtual-upstream.ts'
+import { answerLabVendorHop } from '../../src/server/boundary/egress/lab-vendor-hop.ts'
 import {
-  answerLabVendorHop,
   LabVendorSession,
   matchLabVendorHost,
 } from '../../src/server/boundary/egress/lab-vendor-route.ts'

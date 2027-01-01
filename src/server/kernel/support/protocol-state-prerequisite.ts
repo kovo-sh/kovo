@@ -12,6 +12,7 @@
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
 import { bindEvidence, type EvidenceBindingRequirement } from './evidence-binding.ts'
+import { partReadings } from './decoded-request-plane.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
 import {
   type ArmsView,
@@ -198,35 +199,33 @@ const BOUNDARIES: ReadonlySet<unknown> = new Set([
 const TRANSPORTS = ['rest', 'graphql', 'trpc', 'next-action', 'jsonrpc', 'ws', 'socketio'] as const
 
 /**
- * Request identity read off a folded request key. `route` = origin and the normalized target (query and trailing
- * slashes dropped, percent-decoded, lower-cased: every spelling one router may serve); `operation` adds the method (the
- * veto reading: a replay with another body is still that operation); `twin` adds the canonical body (two requests one
- * handler cannot tell apart); `request` = origin, method, raw folded target and body; `names` adds the lower-cased
- * request header names (credit readings).
+ * Request identity read off a folded request key (credit readings): `request` = origin, method, raw folded target and
+ * body; `names` adds the lower-cased request header names.
  */
-export function prerequisiteRequestShape(
-  key: string,
-  depth: 'route' | 'operation' | 'twin' | 'request' | 'names',
-): string {
+export function prerequisiteRequestShape(key: string, depth: 'request' | 'names'): string {
   const f = asJson(key) as readonly string[]
-  if (depth === 'request' || depth === 'names') {
-    const names = Object.keys((asJson(f[4]) as Obj | undefined) ?? {}).map(k => k.toLowerCase())
-    const head = f.slice(0, 4)
-    return JSON.stringify(depth === 'names' ? [...head, names.sort()] : head)
-  }
-  let path = f[2]!.split('?')[0]!.split('#')[0]!
-  try {
-    path = decodeURIComponent(path)
-  } catch {
-    // A malformed escape keeps its raw spelling (it can only fail to match, never match more).
-  }
-  while (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1)
-  const route = [f[0], path.toLowerCase()]
-  if (depth === 'route') return JSON.stringify(route)
-  const op = [...route, f[1]!.toUpperCase()]
+  const names = Object.keys((asJson(f[4]) as Obj | undefined) ?? {}).map(k => k.toLowerCase())
+  const head = f.slice(0, 4)
+  return JSON.stringify(depth === 'names' ? [...head, names.sort()] : head)
+}
+/**
+ * The veto identities of a folded request key, one per reading of its path (several only with a broken escape, where
+ * servers disagree). `route` = origin and the normalized target (query and trailing slashes dropped, percent-decoded,
+ * lower-cased: every spelling one router may serve); `operation` adds the method (a replay with another body is still
+ * that operation); `twin` adds the canonical body (two requests one handler cannot tell apart).
+ */
+function vetoShapes(key: string, depth: 'route' | 'operation' | 'twin'): readonly string[] {
+  const f = asJson(key) as readonly string[]
   const sent = asJson(f[3]!)
   const body = sent === undefined ? f[3] : canonicalJson(sent)
-  return JSON.stringify(depth === 'operation' ? op : [...op, body])
+  return partReadings(f[2]!.split('?')[0]!.split('#')[0]!, 'literal').map(reading => {
+    let path = reading
+    while (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1)
+    const route = [f[0], path.toLowerCase()]
+    if (depth === 'route') return JSON.stringify(route)
+    const op = [...route, f[1]!.toUpperCase()]
+    return JSON.stringify(depth === 'operation' ? op : [...op, body])
+  })
 }
 
 /** Protocol-state JSON depth: deeper nodes compare as one canonical-JSON leaf, never dropped. */
@@ -364,21 +363,20 @@ export function evaluatePrerequisiteOmission<
   if (prereq === prerequisiteRequestShape(key(c.terminal, 0), 'request'))
     return fail('prereq_not_distinct')
   if (key(r.terminal, 1) !== key(c.terminal, 0)) return fail('refusal_twin_mismatch')
-  const shape = (x: X, i: number, d: 'route' | 'operation' | 'twin') =>
-    prerequisiteRequestShape(key(x, i), d)
-  if (shape(o.terminal, 2, 'twin') === shape(r.terminal, 1, 'twin'))
-    return fail('omission_twin_identical')
-  const [prereqOp, prereqRoute] = [
-    shape(c.prerequisite, 0, 'operation'),
-    shape(c.prerequisite, 0, 'route'),
-  ]
+  type Sent = readonly [exchange: X, run: number]
+  const mayMatch = (a: Sent, b: Sent, d: 'route' | 'operation' | 'twin'): boolean => {
+    const shapes = vetoShapes(key(...b), d)
+    return vetoShapes(key(...a), d).some(s => shapes.includes(s))
+  }
+  if (mayMatch([o.terminal, 2], [r.terminal, 1], 'twin')) return fail('omission_twin_identical')
+  const sentPrereq: Sent = [c.prerequisite, 0]
   for (const i of [1, 2]) {
     const run = runs[i]!
     const inside = uncited.filter(x => !av.outside(x, run.setup.exchange, run.afterReadback))
     const replays = [...own[i]!, ...inside].filter(x => x !== denied && x !== r.terminal)
     if (
-      replays.some(x => shape(x, i, 'operation') === prereqOp) ||
-      inside.some(x => shape(x, i, 'route') === prereqRoute)
+      replays.some(x => mayMatch([x, i], sentPrereq, 'operation')) ||
+      inside.some(x => mayMatch([x, i], sentPrereq, 'route'))
     )
       return fail('prerequisite_in_window')
   }
@@ -737,6 +735,16 @@ function sameBodyApartFrom(a: unknown, b: unknown, sentAt: readonly Path[]): boo
   return x !== null && x === strip(b)
 }
 
+const HTTP_ACCEPTED = 202 // RFC 9110 15.3.3: the work may still run after the answer.
+
+/**
+ * The whole answer `json` of a completed `DELETE` is its own zero row count, `{"deleted":0}`. Any other member may tell of
+ * a removed row (`{"deleted":0,"archived":true}`), and a count under another name or below another key may count other rows
+ * (`{"affectedComments":0}`, `{"comments":{"deleted":0}}`): those answers say nothing.
+ */
+const countsNoDeletedRow = (json: unknown, status: unknown): boolean =>
+  status !== HTTP_ACCEPTED && canonicalJson(json) === '{"deleted":0}'
+
 /**
  * `x` is an accepted write that provably names the credited object (credit polarity; doubt never excuses a changed value),
  * under selector headers the readback or the probe sent:
@@ -745,6 +753,7 @@ function sameBodyApartFrom(a: unknown, b: unknown, sentAt: readonly Path[]): boo
  *   - at a REST readback's own address, when no list holds the value there (a list's address names every row);
  *   - at the item address directly below a REST list readback, naming the own id of the row that holds the value.
  * A `POST` may add a sibling instead, so it counts only where the credited leaf already existed, outside any list.
+ * A `DELETE` whose whole answer is a zero count of deleted rows ({@link countsNoDeletedRow}) explains nothing (`c60-8ae9a310a5`).
  */
 function writesCreditedObject<X extends ProtocolStateSealExchange>(
   x: X,
@@ -757,6 +766,9 @@ function writesCreditedObject<X extends ProtocolStateSealExchange>(
   if (!t || !sent || !read || !H.isMutating(t) || t.origin !== read.origin) return false
   if (![after, probe].some(a => sameSelectors(a, x)) || !sealedWriteAccepted(x, av, 'credit'))
     return false
+  const answer = av.response(x)
+  if (t.method === 'DELETE' && answer.kind !== 'absent')
+    if (countsNoDeletedRow(answer.value.json, x.status)) return false
   const [was, now] = [readbackPayloadOf(before), readbackPayloadOf(after)]
   const rows = c.shownAt.map(at => rowAround(now, at))
   const single = rows.length > 0 && rows.every(r => r === null)

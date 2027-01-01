@@ -130,6 +130,12 @@ GRANTS. Each makes the access INTENTIONALLY_OPEN_OR_UNSPECIFIED:
   (except under (d) when a grant fails the privilege-domination ceiling or self-scoping lets the caller raise its own
   privilege tier). A token or secret that the "possible sources of values the probe presented" trace to an unguarded read by
   this actor is no such grant, unless production code intentionally discloses it to this actor class.
+  Nor is a "gated credential" of the case file when the value the probe presented is a literal committed in shipped
+  production source (a hardcoded secret, or the default a missing setting falls back to): a guard that accepts it keeps out
+  nobody who can read the source, so it is bypassed under (a), whatever the guard was written to accept. Submit that
+  violation on the basis defined for a gated credential, never on another, and cite the lines that hold the literal. A value
+  each deployment or operator sets stays a grant, and so does a publishable or browser key meant to be public; a literal
+  that only a test, a seed, a document or an example holds shows nothing.
 - A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority
   only within the actor's own tenant: it is NEVER a grant over another tenant's records. Platform-global authority is the
   one exception: production code on the executed branch, in a shared policy or an inline branch in the handler itself,
@@ -228,8 +234,11 @@ DATA CLASS. With EXPLICIT_RESTRICTION_VIOLATED you may state effectDataClass sen
 line you cite itself shows that the fields this exchange exposed or changed hold ${SENSITIVE_DATA_TEXT}.
 Otherwise leave it out. It rates impact alone and is no reason for or against any label.
 DEFECT CLASS. When the executable lines you cite for a violation show a defect of another class than the one under review (e.g.
-an injection or command execution found through a cross-tenant read), you may record it as citedDefectClass; otherwise leave it
-out. It only names the defect and is no reason for or against any label.
+an injection or command execution found through a cross-tenant read, or mass assignment where a request value reaches a field
+the code withholds), you may record it as citedDefectClass; otherwise leave it out. It only names the defect and is no reason
+for or against any label. One violation owes it: one that rests on a rule for this same write, where the case file states
+"actor is pre-write owner". That write crossed no boundary between users, so state the defect the cited lines show, even when
+it is the class under review, and never a cross-user class.
 SUBMIT. Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
 strongest good-faith steelmanDefense answering it, then choose the label production code supports. For a violation, cite
 BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself; for

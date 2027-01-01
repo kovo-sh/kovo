@@ -19,6 +19,7 @@ import { releaseV9RunWorldState } from '../engine/run-world-state.ts'
 import { inSlices } from '../core/async/sliced-steps.ts'
 import type { RunCoverageSummary } from '../../domain.ts'
 import { savedReportCounts } from '../storage/repos/reviewed-leads.ts'
+import { OnWorker } from '../storage/assignment-machine.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
@@ -81,6 +82,7 @@ type CloseStep =
   | 'settle_post_loop_review'
   | 'session_closed_event'
   | 'close_unsettled_run'
+  | 'force_stored_answers'
 
 /**
  * Structured failure class of a close step: a SQLite lock (`SQLITE_BUSY` / `SQLITE_LOCKED`) on the run store, or any
@@ -430,8 +432,8 @@ export function openCloseTimeline(
  * The evidence is read in slices (`sliced-steps.ts`), so the event loop turns while a long run closes; whether the session
  * still stands to the run is asked after it. How many slices that takes is the host's clock, so the end of the forks, which
  * run beside it, is recorded at a place of its own (`PostLoopReviewRecorder.recordBeside`).
- * Returns `null` when nothing was reviewable and the close finished synchronously (the forks' teardown still settles in
- * the session's `dispose`), else the promise `dispose` awaits before it drains the run scope. `startReview` is the
+ * Returns `null` when nothing was reviewable, no stored file waited for the disk, and the close finished synchronously (the
+ * forks' teardown still settles in the session's `dispose`), else the promise `dispose` awaits before it drains the run scope. `startReview` is the
  * session's Phase 2 starter (the streaming coordinator's `drainAndFinalize` in production).
  */
 export function closeRunSession(
@@ -644,8 +646,15 @@ export function closeRunSession(
       )
       reviewTimeline.recordBeside()
     }
+    // A run that ends waits for its stored answers to be on the disk, here and not in the transaction that ends it.
+    const forceAnswers = (): Promise<void> | null =>
+      input.runStatus === null || input.runStatus === 'budget_paused'
+        ? null
+        : (guard('force_stored_answers', () => storage.forceBlobs(run.id)) ?? null)
     if (review === null) {
       releaseReview()
+      const forced = forceAnswers()
+      if (forced !== null) return forced.then(finalizeRun)
       finalizeRun()
       return null
     }
@@ -654,7 +663,7 @@ export function closeRunSession(
         throw err
       })
     })
-    return settled.finally(releaseReview).then(finalizeRun)
+    return settled.finally(releaseReview).then(forceAnswers).then(finalizeRun)
   }
   const standing = standingNow()
   // Without standing nothing of the evidence is read.
@@ -667,28 +676,15 @@ export function closeRunSession(
     : reviewAndFinalize(standing)
 }
 
-/** Settle the session's worker row (a terminal row only gains its turn count). */
+/** Ends the session's worker. One that had already ended keeps its end and only gains the turn count. */
 function settleWorkerRow(
   storage: LiveRunGraph['storage'],
   assignmentId: string,
   input: LiveRunSessionClose,
 ): void {
-  const existing = storage.worker(assignmentId)
-  const terminal =
-    existing !== undefined &&
-    (existing.status === 'complete' ||
-      existing.status === 'failed' ||
-      existing.status === 'canceled')
-  const turns = input.turnsUsed > 0 ? { turnsUsed: input.turnsUsed } : {}
-  if (!terminal)
-    storage.updateWorker(assignmentId, {
-      status: input.workerStatus,
-      lease: null,
-      leaseExpiresAt: null,
-      ...turns,
-      outcome: input.workerOutcome,
-    })
-  else if (input.turnsUsed > 0) storage.updateWorker(assignmentId, turns)
+  const end = input.workerStatus === 'complete' ? OnWorker.Finish() : OnWorker.Fail()
+  storage.sendWorker(assignmentId, end, { outcome: input.workerOutcome })
+  if (input.turnsUsed > 0) storage.updateWorker(assignmentId, { turnsUsed: input.turnsUsed })
 }
 
 /** Durable frontier rows this run persisted on the run DB (`RunGraph.frontierStore`); a throw is a guarded close step. */
@@ -767,7 +763,6 @@ function settleRunStatus(
       )
       return { kind: 'superseded', status: fresh.status }
     }
-    if (status === 'complete') storage.updateRun(runId, { phase: 'complete' })
     storage.setStatus(storage.run(runId), status)
     writeReport(() => storage.writeReport(storage.run(runId), partialReport, extras))
     return { kind: 'settled', status }

@@ -12,6 +12,7 @@ import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin
 import {
   ADJUDICATION_FACT_SPECS,
   SOURCE_FACT_KEYS,
+  type ReviewPremise,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
   KernelInputSnapshotV1,
@@ -309,10 +310,16 @@ test('each fact value is defined once in the reviewer prompt, and never again in
     'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
     'INSUFFICIENT_EVIDENCE',
   ] as const
-  // Each basis is offered under the premise it can describe, so the two effect planes together offer them all.
-  const tool = (['state', 'stored_sink_execution'] as const)
-    .map(effectPlane =>
-      JSON.stringify(submitVerdictTool(offerOf(labels, { ...WRITE_PREMISE, effectPlane }))),
+  // Each basis is offered under the premise it can describe, so the two effect planes and a gated credential together
+  // offer them all.
+  const premises: readonly Partial<ReviewPremise>[] = [
+    { effectPlane: 'state' },
+    { effectPlane: 'stored_sink_execution' },
+    { gatedCredential: { spellings: ['kis-fp-synthetic'] } },
+  ]
+  const tool = premises
+    .map(premise =>
+      JSON.stringify(submitVerdictTool(offerOf(labels, { ...WRITE_PREMISE, ...premise }))),
     )
     .join('\n')
   for (const key of SOURCE_FACT_KEYS)

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { Store } from '../src/server/store.ts'
+import { placeRun } from '../tests/helpers/place-run.ts'
+import { placeWorker } from '../tests/helpers/place-worker.ts'
 
 /** Seeds the complete run (step 4d of the stress fixture) and returns its run id. */
 export function seedCompleteRun(
@@ -34,7 +36,7 @@ export function seedCompleteRun(
     storage.suggestCandidateHost(doneRun, o, 'Project scope', false)
   }
   doneRun = storage.run(completeRunId)
-  storage.updateRun(completeRunId, {
+  placeRun(storage, completeRunId, {
     phase: 'investigation',
     status: 'running',
     roundNo: 3,
@@ -60,7 +62,7 @@ export function seedCompleteRun(
     'Access Control & Source Audit',
     'Verify multi-tenant authorization boundaries and inspect linked repositories.',
   )
-  storage.updateWorker(doneWorker.id, { status: 'complete', turnsUsed: 14, requestsUsed: 142 })
+  placeWorker(storage, doneWorker.id, { status: 'complete', turnsUsed: 14, requestsUsed: 142 })
 
   const ex1 = storage.recordExchange({
     runId: doneRun.id,
@@ -442,6 +444,6 @@ export function seedCompleteRun(
 
   doneRun = storage.run(completeRunId)
   storage.writeReport(doneRun, false)
-  storage.updateRun(completeRunId, { phase: 'complete', status: 'complete' })
+  placeRun(storage, completeRunId, { phase: 'complete', status: 'complete' })
   return completeRunId
 }

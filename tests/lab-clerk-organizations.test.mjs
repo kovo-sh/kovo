@@ -17,6 +17,7 @@ import {
   LAB_COMPOSE_FILE,
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
+import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { noteClerkStarted, prepareLabClerk } from '../packages/cli/src/lab-clerk.mjs'
 import { withoutForgottenUsers } from '../packages/cli/src/lab-clerk-events.mjs'
 import {
@@ -483,23 +484,24 @@ async function boot(lab, fetch, { left = [], personas = [] } = {}) {
     registerLabVendorRoutes: { hosts: [] },
     registerLabSignInProvider: { id: PROJECT, origin: `https://${KOVO.host}` },
   }
-  const result = await labBoot(
-    {
-      ...{ cwd: lab.repo, now: () => 0, sleep: async () => {}, platform: 'linux' },
-      runner: async () => assert.fail('a plain folder never runs git'),
-    },
-    {
-      ...{ repo: lab.repo, home: lab.home, engine, composeFile: LAB_COMPOSE_FILE, fetch },
-      ...{ service: 'web', port: 3000, knownProjectId: PROJECT, learnBuildHosts: false },
-      onProgress: () => {},
-      labSource: async () => ({ kind: 'host', path: lab.repo }),
-      rpc: async name => answers[name] ?? assert.fail(`unexpected call ${name}`),
-      enableLocalLab: async () => assert.fail('already enabled'),
-    },
-  )
+  const host = {
+    ...{ cwd: lab.repo, now: () => 0, sleep: async () => {}, platform: 'linux' },
+    runner: async () => assert.fail('a plain folder never runs git'),
+  }
+  const input = {
+    ...{ repo: lab.repo, home: lab.home, engine, onProgress: () => {} },
+    labSource: async () => ({ kind: 'host', path: lab.repo }),
+    rpc: async name => answers[name] ?? assert.fail(`unexpected call ${name}`),
+  }
+  const result = await labBoot(host, {
+    ...{ ...input, composeFile: LAB_COMPOSE_FILE, fetch },
+    ...{ service: 'web', port: 3000, knownProjectId: PROJECT, learnBuildHosts: false },
+    enableLocalLab: async () => assert.fail('already enabled'),
+  })
+  const restore = (/** @type {typeof fetch} */ fetch) => labRestore(host, { ...input, fetch })
   for (const secret of [KOVO.sk, KOVO.pk, OWN.sk, OWN.pk, CLAIM])
     assert.ok(!JSON.stringify([result, calls]).includes(secret), 'no key in the result or on argv')
-  return { result, calls }
+  return { result, calls, restore }
 }
 
 test("a boot tells the Clerk app Kovo created the lab's address, for its hosted sign-in page", async t => {
@@ -514,12 +516,21 @@ test("a boot tells the Clerk app Kovo created the lab's address, for its hosted 
 
 test('a boot whose Clerk refuses the address is ready, and the warning says what does not work', async t => {
   const clerk = fakeClerk()
-  const { result } = await boot(labRepo(t), async (url, init) =>
-    url === `${API}/v1/instance` ? new Response('{}', { status: 422 }) : clerk.fetch(url, init),
-  )
+  const refuses = async (url, init) =>
+    url === `${API}/v1/instance` ? new Response('{}', { status: 422 }) : clerk.fetch(url, init)
+  const { result, restore } = await boot(labRepo(t), refuses)
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   const { message } = result.warnings.find(w => w.code === 'clerk_origin_not_set')
   assert.match(message, /HTTP 422.*hosted page cannot come back.*page of the app itself is not/)
+
+  // The next start tries again, whichever it is.
+  const told = ({ warnings }) => warnings.filter(w => w.code === 'clerk_origin_not_set')
+  assert.deepEqual(
+    told(await restore(refuses)).map(w => w.message),
+    [message],
+  )
+  assert.deepEqual(told(await restore(clerk.fetch)), [])
+  assert.deepEqual(clerk.instance, { development_origin: result.origin })
 })
 
 test("a boot on the user's own keys asks and changes nothing at Clerk, typed or from the app's env files", async t => {

@@ -15,12 +15,15 @@ import { Execution } from '../src/server/execution.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { findings as findingsTable } from '../src/server/storage/schema.ts'
 import { ALLOWED_LAZY_RUNTIME_COLUMNS } from '../src/server/storage/store-facade-schema.ts'
+import { On } from '../src/server/storage/run-machine.ts'
 import { STORE_SCHEMA_VERSION } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { STORE_COLUMNS } from './fixtures/store-columns.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const ORIGIN = 'https://app.old-store.example'
 const NOW = 1_700_000_000_000
@@ -235,6 +238,51 @@ const MISSES: Record<FailureTaxonomyBucket, number> = {
   ...{ spa_catchall_fp: 0, replay_spec_miss: 1, budget_exhausted: 0 },
 }
 
+test('a run under a status word of an older Kovo does not keep the store from opening, and its row stays as it was', t => {
+  for (const [word, ended] of [
+    ['queued', false],
+    ['completed', true],
+    ['cancelled', true],
+    ['canceled', true],
+  ] as const) {
+    const dir = tempDir(t)
+    writeOldDatabase(dir, 2)
+    const old = new DatabaseSync(join(dir, 'kovo.sqlite'))
+    old.prepare('UPDATE runs SET status = ?').run(word)
+    old.close()
+    const storage = openStore(t, dir)
+    assert.equal(storage.run('run-1').status, word)
+    const stop = () => storage.send('run-1', On.Stop())
+    if (ended) assert.throws(stop, /already ended/)
+    else assert.equal(stop().status, 'stopped')
+  }
+})
+
+test('the trial of a patch that an older Kovo stored as a Verify Fix ends at the next start, and a real Verify Fix goes on', t => {
+  const dir = tempDir(t)
+  writeOldDatabase(dir, 18)
+  const old = new DatabaseSync(join(dir, 'kovo.sqlite'))
+  old.exec("UPDATE runs SET status = 'complete', phase = 'complete'")
+  const insert =
+    old.prepare(`INSERT INTO assignments (id, run_id, phase, status, lease, lease_expires_at, scope_revision,
+      goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at)
+    VALUES (?, 'run-1', 'retest', 'running', 'dead', 1, 1, 1, ?, '[]', '[]', ?, 'Obj', ${NOW})`)
+  insert.run('trial', 'sess-2', 'Patch Gate 6 retest · Cross-tenant read')
+  insert.run('asked', 'sess-3', 'Verify Fix · Cross-tenant read')
+  old.close()
+
+  const storage = openStore(t, dir)
+  storage.recover()
+  const left = ['trial', 'asked'].map(id => storage.worker(id))
+  assert.deepEqual(
+    left.map(w => [w.phase, w.status, w.lease]),
+    [
+      ['patch_trial', 'canceled', null],
+      ['retest', 'queued', null],
+    ],
+  )
+})
+
 test('the tables a later form added take and merge rows in an upgraded database', t => {
   const dir = tempDir(t)
   writeOldDatabase(dir, 2)
@@ -361,7 +409,7 @@ function approvedRun(t: TestContext) {
   })
   const run = storage.run(runId)
   const worker = storage.makeWorker(run, 'investigation', asset, 'Old work', 'Old work')
-  storage.updateWorker(worker.id, { status: 'complete' })
+  placeWorker(storage, worker.id, { status: 'complete' })
   return { storage, run, asset, worker }
 }
 
@@ -383,7 +431,7 @@ test('a run an older Kovo left waiting for a replay finishes: the replay is reti
   const stored = storage.createReplaySpec(run, worker, findingId, spec, [ORIGIN])
   const finding = { ...FINDING, id: findingId, status: 'pending', severity: 'high' } as const
   storage.upsertChainFinding(run, asset.id, finding, stored.id, [ORIGIN])
-  storage.updateRun(run.id, { phase: 'verification', status: 'running' })
+  placeRun(storage, run.id, { phase: 'verification', status: 'running' })
 
   const { promise: finished, resolve } = Promise.withResolvers<void>()
   t.after(

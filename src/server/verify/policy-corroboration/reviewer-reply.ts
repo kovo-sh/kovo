@@ -7,6 +7,7 @@
 import type { EffectDataClass } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { entityGapOf, entityGapText, type PrimaryEntity } from './primary-entity.ts'
+import { shippedCredentialGapOf } from './shipped-credential-literal.ts'
 import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
 import type { SpanClaimFinding } from './span-claim-check.ts'
 import {
@@ -319,6 +320,8 @@ export type ConvictionGapReason =
   | 'no_restriction_span'
   /** A same-entity conviction whose restriction lines never name the entity it states. */
   | 'entity_unnamed'
+  /** A conviction on a shipped credential whose value the host did not find in the cited production source. */
+  | 'shipped_credential_unverified'
   /** The fresh-context check found the argued facts contradicted by the cited lines or the probe. */
   | 'span_claim_mismatch'
   /** It found a claim neither the cited lines nor the probe establish. */
@@ -376,6 +379,8 @@ export function convictionBeforeSpanClaimOf(input: ConvictionInput): ConvictionS
     )
   const entityGap = entityGapOf(reply, checks)
   if (entityGap !== null) return gapOf('entity_unnamed', entityGapText(entityGap))
+  const shippedGap = shippedCredentialGapOf(reply, checks, premise.gatedCredential)
+  if (shippedGap !== null) return gapOf('shipped_credential_unverified', shippedGap)
   const [first, ...rest] = own.verified
   return first === undefined
     ? gapOf('no_citation', 'no verified span')

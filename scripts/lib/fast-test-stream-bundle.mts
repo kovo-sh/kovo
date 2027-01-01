@@ -6,7 +6,14 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { bundleMissingFor, PRODUCTION_BUNDLE } from './production-bundle.mts'
+import {
+  bundleMissingFor,
+  dropForeignBundle,
+  PRODUCTION_BUNDLE,
+  stampBundle,
+} from './production-bundle.mts'
+
+export { dropForeignBundle }
 
 /** `npm run build` failed on the tree (exit 1, or exit 0 without the bundle): the run's refusal, not a fault. */
 export class BundleBuildError extends Error {}
@@ -24,4 +31,5 @@ export async function buildBundleFor(root: string, tests: readonly string[]): Pr
     throw new BundleBuildError(
       `npm run build did not produce the production server bundle\n${output.trim()}`,
     )
+  stampBundle(root)
 }

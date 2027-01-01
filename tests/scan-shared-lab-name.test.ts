@@ -19,9 +19,12 @@ import { Execution } from '../src/server/execution.ts'
 import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { ServerPlace } from '../src/server/runtime/lab/lab-shared-names.ts'
 import type { Assignment } from '../src/server/store.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const KOVO = 'f00df00df00d'
 const PLAIN = 'http://api:3001'
@@ -112,7 +115,7 @@ async function server(
   }
   const done = ({ id }: Assignment, what: string) => {
     sent.push(what)
-    store.updateWorker(id, { status: 'complete' })
+    placeWorker(store, id, { status: 'complete' })
   }
   execution.verifier.runRetestJob = async job => done(job.assignment, 'retest')
   execution.verifier.verifyBaselineJob = async job => done(job.assignment, 'verification')
@@ -126,6 +129,7 @@ async function server(
   const project = store.createProject({
     ...{ requestId: randomUUID(), name: 'app-a', seeds, environment },
   })
+  mountSourceRepo(dir, project.id)
   for (const at of signInAt) storeLegacyLabScope(store, project.id, at)
   if (linked) {
     mkdirSync(join(dir, 'lab-ext', MINE.project), { recursive: true })
@@ -314,7 +318,6 @@ for (const [what, broken] of [
   })
 
 for (const [what, origin, environment] of [
-  ['a public project', 'https://app.example.com', 'public'],
   ['a project at an address of this computer', 'http://127.0.0.1:9', 'local-lab'],
   ['a lab whose addresses are all its own names', OWN_API, 'local-lab'],
 ] as const)
@@ -328,12 +331,24 @@ for (const [what, origin, environment] of [
     assert.deepEqual(fake.asked, [])
   })
 
+test('a public project is refused before it sends anything, without a question to Docker', async t => {
+  const fake = docker(new Set([MINE, OTHER]))
+  fake.broken = 'no Docker here'
+  const kovo = await server(t, 'https://app.example.com', fake.place, { environment: 'public' })
+  kovo.approve()
+  await kovo.settled()
+  assert.deepEqual([...kovo.sent], [])
+  assert.equal(kovo.store.run(kovo.runId).status, 'failed')
+  const [refused] = kovo.events('threat_model.failed')
+  assert.deepEqual(refused?.detail, { code: 'target_not_local_lab' })
+  assert.deepEqual(fake.asked, [])
+})
+
 test('a retest sends nothing while another lab has the name, and says why in whole', async t => {
   const running = new Set([MINE, OTHER])
   const kovo = await server(t, PLAIN, docker(running).place)
-  kovo.store.command({ requestId: randomUUID(), runId: kovo.runId, action: 'stop' })
   const { candidates } = kovo.store.run(kovo.runId)
-  kovo.store.updateRun(kovo.runId, {
+  placeRun(kovo.store, kovo.runId, {
     status: 'complete',
     phase: 'complete',
     approved: [candidates[0]!.id],
@@ -357,14 +372,13 @@ test('a retest sends nothing while another lab has the name, and says why in who
 test('a refused verification keeps all its attempts, and runs after the resume', async t => {
   const running = new Set([MINE, OTHER])
   const kovo = await server(t, PLAIN, docker(running).place)
-  kovo.store.command({ requestId: randomUUID(), runId: kovo.runId, action: 'stop' })
   const { candidates } = kovo.store.run(kovo.runId)
   const verifying = {
     status: 'running' as const,
     phase: 'verification' as const,
     approved: [candidates[0]!.id],
   }
-  kovo.store.updateRun(kovo.runId, verifying)
+  placeRun(kovo.store, kovo.runId, verifying)
   const { id, attempt } = kovo.queue('verification')
   kovo.execution.wake()
   await kovo.settled()

@@ -41,6 +41,7 @@ import {
   remergeFacts,
 } from './merge-train-remerge-facts.mts'
 import { recordRepairEnqueueRefusal, repairBindingFor } from './merge-train-repair-binding.mts'
+import { preEnqueueAskedAt } from './pre-enqueue-deferral.mts'
 import { describeStandingConsumer, standingConsumerPath } from './merge-train-standing-consumer.mts'
 
 type Env = Record<string, string | undefined>
@@ -252,6 +253,8 @@ export function createDagMergeTrain({
     const remergeBinding = remerge && !repairBinding ? { branch, dispatchedAt: since } : null
     // Every enqueue here is a job's: started where it was handed down from, else `jobStarted`, else with this train.
     const jobStartedAt = jobStartFor(env, branch) ?? jobStarts.get(branch) ?? startedAt
+    // The check this job asked for on this head (its job-done ran it); an earlier job's check gives no place in line.
+    const checkAskedAt = preEnqueueAskedAt(dirname(file), { branch, sha }, jobStartedAt)
     // A busy queue flock is transient (a holder frozen mid-mutation): retry on the landing wait's poll cadence
     // within its lock budget, never settle the node on it. Only a real ticket (or the spent budget) is a result.
     const deadline = Date.now() + lockTimeoutMs
@@ -268,6 +271,7 @@ export function createDagMergeTrain({
           repairBinding,
           remergeBinding,
           jobStartedAt,
+          checkAskedAt,
           rearm,
         },
         { file },

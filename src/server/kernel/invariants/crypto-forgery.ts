@@ -52,6 +52,7 @@ import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-creden
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { hasDuplicateJsonKeyInRaw } from '../support/v8-family-evidence.ts'
 import * as HO from '../support/host-order.ts'
+import { partReadings } from '../support/decoded-request-plane.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import {
   entryIsPostRedirectGet,
@@ -410,14 +411,14 @@ function familyAlignedSegs(raw: string): { raw: string[]; fam: string[] } {
       .toLowerCase() || '/'
   return { raw: norm.split('/'), fam: routeFamily(path).split('/') }
 }
-/** Same concrete `:id` slot value (raw or percent-decoded); an undecodable mismatch is a conflict (fail closed). */
-const sameIdSlot = (a: string, b: string): boolean => {
+/**
+ * Same concrete `:id` slot value, raw or percent-decoded. Servers disagree on a broken escape (`%zz`, a latin1 `%e9`), so
+ * two spellings with one are the same object only to the competing-write `veto`, never to `credit` a readback.
+ */
+const sameIdSlot = (a: string, b: string, polarity: 'credit' | 'veto'): boolean => {
   if (a === b) return true
-  try {
-    return decodeURIComponent(a) === decodeURIComponent(b)
-  } catch {
-    return false
-  }
+  const [x, y] = [partReadings(a, 'literal'), partReadings(b, 'literal')]
+  return x[0] === y[0] && (polarity === 'veto' || (x.length === 1 && y.length === 1))
 }
 /** R3-05 review: a `.`/`..` segment (raw or `%2e`/`%2f`/`%5c`-encoded; segs are lowercased) re-targets the path (fail closed). */
 const hasDotSeg = (segs: readonly string[]): boolean =>
@@ -832,7 +833,7 @@ export function isBoundReadbackDelta(
       continue
     // BH38-R11: another actor's write owns the delta whatever its status (a 3xx/5xx write may persist).
     if (!tActor || normKey(actorOfEntry(w)) !== tActor) return false
-    if (isOk(w.step.status) && (routeFamilyBinds(rb, w) || isReadbackBoundToTarget(rb, w)))
+    if (isOk(w.step.status) && (routeFamilyBinds(rb, w, 'veto') || isReadbackBoundToTarget(rb, w)))
       return false
   }
   return true
@@ -887,7 +888,11 @@ export function isReadbackOfNewlyCreatedEntity(
 }
 
 /** Path-shaped binding: same origin, exact or parent/child route family, no contradicting concrete `:id` slot. */
-function routeFamilyBinds(rb: HydratableEntry, target: HydratableEntry): boolean {
+function routeFamilyBinds(
+  rb: HydratableEntry,
+  target: HydratableEntry,
+  polarity: 'credit' | 'veto',
+): boolean {
   if (!originsAgree(rb, target)) return false
   const rbRaw = rb.step.route ?? rb.step.pathAndQuery ?? ''
   const tRaw = target.step.route ?? target.step.pathAndQuery ?? ''
@@ -910,7 +915,7 @@ function routeFamilyBinds(rb: HydratableEntry, target: HydratableEntry): boolean
     const minLen = Math.min(rS.fam.length, tS.fam.length)
     for (let i = 0; !idConflict && i < minLen; i++) {
       if (rS.fam[i] !== ':id' && tS.fam[i] !== ':id') continue
-      idConflict = rS.fam[i] !== tS.fam[i] || !sameIdSlot(rS.raw[i]!, tS.raw[i]!)
+      idConflict = rS.fam[i] !== tS.fam[i] || !sameIdSlot(rS.raw[i]!, tS.raw[i]!, polarity)
     }
     return !idConflict
   }
@@ -929,7 +934,7 @@ export function isReadbackBoundToTarget(
 ): boolean {
   if (!target || !originsAgree(rb, target)) return false
   // BH50: a shared GraphQL/RPC endpoint path never addresses the object: only an exact entity id binds there.
-  if (isRestEntry(rb) && isRestEntry(target) && routeFamilyBinds(rb, target)) return true
+  if (isRestEntry(rb) && isRestEntry(target) && routeFamilyBinds(rb, target, 'credit')) return true
   return readbackRefsTargetEntity(rb, target)
 }
 

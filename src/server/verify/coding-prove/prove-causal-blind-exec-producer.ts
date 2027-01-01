@@ -144,6 +144,26 @@ const observationsOf = (listings: readonly FsDropListing[]): BlindExecObservatio
     }),
   )
 
+/**
+ * Why the kernel saw `truncated` drop entries, per reason: one entry's path and how many more there are (`''`: every
+ * entry's bytes were retained). The kernel's observation carries no reason, so the host's rejection states it.
+ */
+export function withheldDropNote(listings: readonly FsDropListing[]): string {
+  const names = new Map<string, Set<string>>()
+  for (const { name, content } of listings.flatMap(l => l.entries)) {
+    if (content.kind !== 'withheld') continue
+    const held = names.get(content.reason) ?? new Set()
+    names.set(content.reason, held.add(name))
+  }
+  const notes = [...names].map(([reason, held]) => {
+    const [first] = held
+    return `${reason}: ${JSON.stringify(first)}${held.size > 1 ? ` and ${held.size - 1} more` : ''}`
+  })
+  return notes.length === 0
+    ? ''
+    : `; drop entries the host could not read whole: ${notes.join(', ')}`
+}
+
 /** What the open host watch still needs for one pair. */
 export type WatchDue =
   /** No listing holds the evaluated product yet: an async worker may still write it. */

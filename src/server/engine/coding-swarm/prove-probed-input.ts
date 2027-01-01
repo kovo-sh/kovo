@@ -4,8 +4,16 @@
  * Never the script's word, and never a guess: a round that tested a path segment, or whose record cannot tell, is
  * `unattributed`.
  */
-import type { ProbedInput, RequestAuthCarrier } from '../../core/coverage/surface-ledger-types.ts'
-import { isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
+import type {
+  AnonymousCarrierFootprint,
+  ProbedInput,
+  RequestAuthCarrier,
+} from '../../core/coverage/surface-ledger-types.ts'
+import {
+  isNonCredentialShapingHeader,
+  isRfcShapingHeader,
+} from '../../core/http/credential-headers.ts'
+import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import {
@@ -56,6 +64,32 @@ export function requestAuthCarrierOf(
   )
   if (hasCookie) return hasHeader ? 'mixed' : 'cookie_only'
   return hasHeader ? 'non_cookie' : 'anonymous'
+}
+
+/**
+ * What one recorded signed-out exchange presented (`null`: no record of its headers). A header counts whatever its name,
+ * as an app may read a key from any. The cookie counts unless the broker stamped every one of its values as a guest's.
+ */
+export function anonymousCarriersOf(
+  fact: Pick<HostExchangeFact, 'requestHeaders' | 'wireAuthCustody'> | null | undefined,
+): AnonymousCarrierFootprint | null {
+  if (!fact || fact.requestHeaders === null) return null
+  const atoms = fact.wireAuthCustody?.wireCredentialAtoms ?? []
+  const guest = new Set<string>(fact.wireAuthCustody?.guestAtomHmacs ?? [])
+  const cookies = atoms.filter(a => a.carrier === 'cookie')
+  const isGuestCookie = cookies.length > 0 && cookies.every(a => guest.has(a.valueHmac))
+  const names = [
+    ...Object.keys(fact.requestHeaders).map(name => name.trim().toLowerCase()),
+    ...atoms.map(a => (a.carrier === 'cookie' ? 'cookie' : a.name.toLowerCase())),
+  ].filter(
+    name =>
+      !isVolatileTransportHeader(name) &&
+      !isRfcShapingHeader(name) &&
+      !(name === 'cookie' && isGuestCookie),
+  )
+  return names.length === 0
+    ? { kind: 'bare' }
+    : { kind: 'presented', carrierNames: [...new Set(names)].toSorted() }
 }
 
 const requestOf = (fact: HostExchangeFact): CustodiedRequest => ({

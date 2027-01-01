@@ -24,7 +24,9 @@ import {
 import { modelProfiles } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const INDEX = 'events_run_kind_id'
@@ -47,8 +49,8 @@ function openStore(t: TestContext, dir: string): Store {
 
 function createRun(storage: Store): string {
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Reads', seeds: ['https://fixture.test'] },
-    environment: 'public',
+    ...{ requestId: randomUUID(), name: 'Reads', seeds: ['http://127.0.0.1:9'] },
+    environment: 'local-lab',
   })
   return storage.createRun({
     ...{ requestId: randomUUID(), projectId, goal: 'g', sourceMode: 'public', capabilityTier: 1 },
@@ -130,6 +132,7 @@ test('a database of form 17 gains the index in the numbered step, with its event
   const storage = openStore(t, dir)
   assert.deepEqual(storage.migrationReport.applied, [
     { version: 18, name: 'v18_events_run_kind_index' },
+    { version: 19, name: 'v19_patch_trial_job' },
   ])
   assertModeLookupUsesIndex(storage, runId)
   assert.equal(storage.hasExplicitEnvironmentMode(runId), true)
@@ -142,7 +145,9 @@ test('a database of form 17 gains the index in the numbered step, with its event
 
 /** An execution over one live run, whose `wake()` returns the profiles that wake gave the run. */
 function wakeFixture(t: TestContext, storage: Store) {
-  storage.updateRun(createRun(storage), { phase: 'investigation', status: 'running' })
+  const runId = createRun(storage)
+  mountSourceRepo(storage.directory, storage.run(runId).projectId)
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   let given: readonly ResolvedModelProfile[] | null = null
   class RecordingExecution extends Execution {
     override startThreatModel(...[, profiles]: Parameters<Execution['startThreatModel']>): void {
@@ -183,7 +188,7 @@ test('wakes without a change reuse the profiles; each change of the settings is 
   )
   const reads = statementsOf(storage, () => {
     // An event of this store is a write too, but not one of the settings.
-    storage.updateRun(createRun(storage), { status: 'paused' })
+    placeRun(storage, createRun(storage), { status: 'paused' })
     assert.deepEqual(wake(), initial)
     assert.deepEqual(wake(), initial)
   })

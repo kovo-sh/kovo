@@ -12,6 +12,8 @@ import type { HostExchangeKind } from '../../core/ids/host-exchange-kind.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import { tryResult } from '../../core/fx/result.ts'
+import { warnNotStored } from '../../core/fx/try-store.ts'
 import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
@@ -142,6 +144,19 @@ function speaksForPersona(
   )
 }
 
+/** An event nobody could store is logged: it never ends the baseline, nor the hop that waits for it. */
+function record(
+  { event }: Pick<IdentityBaselineInput, 'event'>,
+  ...[kind, message, detail]: Parameters<IdentityBaselineInput['event']>
+): void {
+  tryResult(
+    () => event(kind, message, detail),
+    cause => warnNotStored('event_not_stored', kind, cause),
+  )
+}
+
+const errorClassOf = (err: unknown): string => (err instanceof Error ? err.name : typeof err)
+
 /** A Kovo-side stop says nothing about the app, so the question stays open for the next hop. */
 const isHostStop = (err: unknown): boolean =>
   err instanceof KillSwitchTrippedError || err instanceof OriginQuiesceError
@@ -168,7 +183,7 @@ async function readPage(
       const answer = await x.ask(baselineRequest(x, pathAndQuery, caller))
       const { status, body, exchange } = answer
       if (!isSettledStatus(status)) {
-        x.event(IDENTITY_BASELINE_FAILED_EVENT, 'An identity page did not answer every caller.', {
+        record(x, IDENTITY_BASELINE_FAILED_EVENT, 'An identity page did not answer every caller.', {
           ...{ origin: x.origin, pathAndQuery, caller: caller.kind, status },
         })
         return false
@@ -187,9 +202,9 @@ async function readPage(
     signal.throwIfAborted()
   } catch (err) {
     if (isHostStop(err)) throw err
-    x.event(IDENTITY_BASELINE_FAILED_EVENT, 'An identity page did not answer every caller.', {
+    record(x, IDENTITY_BASELINE_FAILED_EVENT, 'An identity page did not answer every caller.', {
       ...{ origin: x.origin, pathAndQuery },
-      errorClass: err instanceof Error ? err.name : typeof err,
+      errorClass: errorClassOf(err),
     })
     return false
   } finally {
@@ -222,7 +237,7 @@ export class IdentityBaselines {
    */
   async ensure(
     runKey: string,
-    x: Pick<IdentityBaselineInput, 'origin' | 'personas' | 'from'>,
+    x: Pick<IdentityBaselineInput, 'origin' | 'personas' | 'from' | 'event'>,
     inputOf: (signal: AbortSignal) => IdentityBaselineInput,
     caller: AbortSignal,
   ): Promise<void> {
@@ -234,7 +249,7 @@ export class IdentityBaselines {
       this.#flights.set(runKey, flights)
       const stop = this.#stops.get(runKey) ?? new AbortController()
       this.#stops.set(runKey, stop)
-      const settled = this.#ask(plan, inputOf, stop.signal).then(isAnswered => {
+      const settled = this.#ask(plan, x, inputOf, stop.signal).then(isAnswered => {
         if (!isAnswered) flights.delete(x.origin)
       })
       flights.set(x.origin, { settled, leaseToken: x.from.leaseToken })
@@ -247,6 +262,7 @@ export class IdentityBaselines {
   /** `false`: Kovo itself stopped before every page was settled. */
   async #ask(
     { handles, paths }: NonNullable<ReturnType<typeof baselinePlanOf>>,
+    asked: Pick<IdentityBaselineInput, 'origin' | 'event'>,
     inputOf: (signal: AbortSignal) => IdentityBaselineInput,
     stop: AbortSignal,
   ): Promise<boolean> {
@@ -264,11 +280,15 @@ export class IdentityBaselines {
           await x.settlePersona(persona, baselineRequest(x, page, { kind: 'persona', handle }))
         }
         const detail = { origin: x.origin, personas: handles.length, pages: paths.length, read }
-        x.event(IDENTITY_BASELINE_EVENT, 'Identity pages read as every caller.', detail)
+        record(x, IDENTITY_BASELINE_EVENT, 'Identity pages read as every caller.', detail)
         return !stop.aborted
       })
-    } catch {
-      return false
+    } catch (err) {
+      if (stop.aborted || isHostStop(err)) return false
+      record(asked, IDENTITY_BASELINE_FAILED_EVENT, 'The identity pages could not be settled.', {
+        ...{ origin: asked.origin, errorClass: errorClassOf(err) },
+      })
+      return true
     }
   }
 

@@ -179,8 +179,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'every explore round of every worker, one appended line per exchange',
     schema:
       '{workerId, roundId, origin, method, pathTemplate, persona, status, bytes, bodyDigest, ' +
-      'redirectLocationTemplate, redirectTarget, fork, opId, surfacePath, wireRoute, ' +
-      "graphqlErrors?: {kind: 'refused'|'partial', erroredFields}} (graphqlErrors: a 2xx GraphQL answer held errors; " +
+      'redirectLocationTemplate, redirectTarget, attestedOwners, fork, opId, surfacePath, wireRoute, ' +
+      "graphqlErrors?: {kind: 'refused'|'partial', erroredFields}} (attestedOwners: the personas whose planted data " +
+      'the answer showed its sender; graphqlErrors: a 2xx GraphQL answer held errors; ' +
       'refused: none of the fields asked for, so not served; wireRoute: the path as sent, ids ' +
       "unfolded; redirectTarget: null | {kind: 'route', status, relation: 'same_origin'|'cross_origin', origin, pathTemplate, " +
       "dispatch, queryKeys, carriesValue, effect: 'sign_in_bounce'|'session_cookie_issued'|'none'} | " +
@@ -208,23 +209,31 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
       'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialBearing, requestAuth?, ' +
+      "anonymousCarriers?: {kind: 'bare'} | {kind: 'presented', carrierNames}, " +
       'graphqlErrors?: {kind, erroredFields}, undeclaredAction?, wireObservedServedIdParams, ' +
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId, " +
       "baselineEpoch: {kind: 'attested', id} | {kind: 'unread'}}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, undeclaredAction?, wireObservedServedIdParams, ' +
+      'anonymousCarriers?: as in authEvidence, sealedClaims?: [claim], ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts, " +
       "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
-      'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, ' +
+      'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, ' +
+      'anonymousCarriers, personaCoverage, ' +
       'graphqlRefusedPersonas?, actedBasis: {kind}, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
       "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
       'exploredOnly: [{plane, name, sources}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
+<<<<<<< HEAD
       'unsent_mutating_ops: [{op, origin, guardNotes, sibling2xxPersonas, siblingReadOwners: [{prober, attestedOwner}]}], ' +
       'unsent_source_reads: [{op, origin}], ' +
+=======
+      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas, siblingReadOwners: [{prober, attestedOwner}], ' +
+      'handlerFileSiblingsActed: [op]}], unsent_source_reads: [{op, origin}], ' +
+>>>>>>> main
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], ' +
@@ -238,7 +247,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unvisitedDirs: the topmost source directories with live code and no verified file:line anywhere below them; one that ' +
       'holds an anchoredDirs entry further down is listed for its own files alone; ' +
       'open_operations: a proof family no prove of this run settled is still open there (confirmed, refuted or, for access ' +
-      'control, sealed for policy review settles it; a reject that faults only its own attempt settles nothing): the OP ' +
+      'control, sealed for policy review settles it: a seal only the claims its sealedClaims names, and a signed-out verdict ' +
+      'only requests with the anonymousCarriers it was sent with; a reject that faults only its own attempt settles nothing): the OP ' +
       'rows of kovo-board open, claimed ones included; every row is asked authz, input_execution and header_contract; ' +
       'protocol_state only where a 2xx or redirect issued a credential or a write set a value a later request was issued one ' +
       'for (credentialBearing), cross_site only where a redirect or a write stored a ' +
@@ -246,7 +256,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unsent_mutating_ops: discovered state-changing operations no request has reached; unsent_source_reads: the other ones; ' +
       'sibling2xxPersonas: answered 2xx by another operation on the same path; ' +
       "siblingReadOwners: who a read on the same path served whose object, by the owner's canary in the body, whatever was " +
-      'proved on that read; it does not say the write reaches that object; siblingWrites in kovo-board open: on a row with ' +
+      'proved on that read; it does not say the write reaches that object; handlerFileSiblingsActed: other operations ' +
+      'registered in the same handler file that the app acted on; siblingWrites in kovo-board open: on a row with ' +
       'servedOwners, each open write on its path and the statuses it drew; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
       'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +
@@ -272,6 +283,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'and was answered with a credential; ' +
       "requestAuth: 'cookie_only'|'non_cookie'|'mixed'|'anonymous', what signed the request in, as the host recorded it on " +
       'the wire (left out: no record says); ' +
+      'anonymousCarriers: what a signed-out request presented that the app could read as a key: bare, or the names of its ' +
+      'headers and credential parameters (left out: signed in, or no record says); untested=anonymous and ' +
+      'untestedPersonas=anonymous stay until a bare one is answered; ' +
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
       'params: undeclared (params=undeclared in kovo-board open): no spec, schema or form names a parameter there or says ' +

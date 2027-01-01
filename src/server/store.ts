@@ -31,6 +31,7 @@ import { VerificationLeadsRepository } from './storage/repos/verification-leads.
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
 import { listStoredBoardLeads, writeBoardLeadRoute, type StoredBoardLead } from './storage/repos/runs-board.ts'
 import { SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
+import { LostAnswers } from './storage/repos/lost-answers.ts'
 import { registerDefaultStoreAccessor } from './core/ports/storage-boundary-ports.ts'
 // Loads the durable OOB relay, which registers the canary broker's relay factory port.
 import './storage/oob-relay.ts'
@@ -41,6 +42,7 @@ import {
   type DbSession, type FtsMode, type MigrationContext, type MigrationRunReport, type MigrationStep, type StoreOptions,
 } from './storage/store-session.ts'
 import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
+import { forceToDisk } from './core/fs/durable-file.ts'
 import { changeStoreForm } from './storage/store-before-migration.ts'
 import { acquireProcessLock, openStoreReadOnly, releaseProcessLock, type StoreProcessLock } from './storage/store-facade-open.ts'
 import {
@@ -273,6 +275,7 @@ export class Store {
   readonly policyCorroborated: PolicyCorroboratedAssessmentsRepository
   /** Tier 3 Source-Evidenced findings (advisory; never wire-proven, never findings, never a CI exit code). */
   readonly sourceEvidenced: SourceEvidencedFindingsRepository
+  readonly lostAnswers: LostAnswers
   private readonly processLock: StoreProcessLock
   /** `true` when opened with `readOnly: true`: every write path fails with SQLITE_READONLY. */
   readonly readOnly: boolean
@@ -379,6 +382,7 @@ export class Store {
       this.verificationLeads = new VerificationLeadsRepository(this)
       this.policyCorroborated = new PolicyCorroboratedAssessmentsRepository(this)
       this.sourceEvidenced = new SourceEvidencedFindingsRepository(this)
+      this.lostAnswers = new LostAnswers(this.session)
       if (!this.readOnly && options.autoRecover !== false) recordStoreStartupReclaimedContainers(this, this.recover().reclaimedContainers)
     } catch (error) {
       if (rawClient) {
@@ -419,6 +423,16 @@ export class Store {
     return this.session.transaction(fn, options)
   }
 
+  /**
+   * What was committed, and which keys and sign-ins were removed, before this call is on the disk when it resolves. `scripts/serve.ts`
+   * waits for it before it answers a call that changes something, so no such call has to ask for it. A scan goes on meanwhile.
+   */
+  async forceToDisk(): Promise<void> {
+    const { logFile } = this.dbContext
+    if (logFile !== null) await forceToDisk(logFile, 'file')
+    await forceToDisk(kovoCredentialsDir(this.directory), 'folder')
+  }
+
   afterCommit(fn: () => void): void { this.session.afterCommit(fn) }
   /** Authoritative W1-B storage transaction context (`storage/db-context.ts`) behind `transaction` / `afterCommit`. */
   get dbContext() { return this.session.dbContext }
@@ -436,8 +450,10 @@ export class Store {
   emitWake() { return this.session.emitWake() }
   chargeRequest(...args: Parameters<DbSession['chargeRequest']>) { return this.session.chargeRequest(...args) }
   event(...args: Parameters<DbSession['event']>) { return this.session.event(...args) }
+  unstoredEvents(runId: string): number { return this.session.unstoredEvents(runId) }
   message(...args: Parameters<DbSession['message']>) { return this.session.message(...args) }
   writeBlob(...args: Parameters<DbSession['writeBlob']>) { return this.session.writeBlob(...args) }
+  forceBlobs(...args: Parameters<DbSession['forceBlobs']>) { return this.session.forceBlobs(...args) }
   readBlobBytes(...args: Parameters<DbSession['readBlobBytes']>) { return this.session.readBlobBytes(...args) }
   readBlob(...args: Parameters<DbSession['readBlob']>) { return this.session.readBlob(...args) }
 
@@ -501,7 +517,9 @@ export class Store {
   isRunActive(...args: Parameters<RunsRepository['isRunActive']>) { return this.runsRepo.isRunActive(...args) }
   deleteRun(...args: Parameters<RunsRepository['deleteRun']>) {
     this.oobDrain.cancel(args[0])
-    return this.runsRepo.deleteRun(...args)
+    const result = this.runsRepo.deleteRun(...args)
+    if (result.deleted) this.session.forgetUnstoredEvents(args[0])
+    return result
   }
   runDetail(...args: Parameters<RunsRepository['runDetail']>) { return this.runsRepo.runDetail(...args) }
   workerList(...args: Parameters<RunsRepository['workerList']>) { return this.runsRepo.workerList(...args) }
@@ -539,6 +557,8 @@ export class Store {
   makeWorker(...args: Parameters<RunsRepository['makeWorker']>) { return this.runsRepo.makeWorker(...args) }
   updateRun(...args: Parameters<RunsRepository['updateRun']>) { return this.runsRepo.updateRun(...args) }
   updateWorker(...args: Parameters<RunsRepository['updateWorker']>) { return this.runsRepo.updateWorker(...args) }
+  sendWorker(...args: Parameters<RunsRepository['sendWorker']>) { return this.runsRepo.sendWorker(...args) }
+  send(...args: Parameters<RunsRepository['send']>) { return this.runsRepo.send(...args) }
   setStatus(...args: Parameters<RunsRepository['setStatus']>) { return this.runsRepo.setStatus(...args) }
   writeReport(...args: Parameters<RunsRepository['writeReport']>) { return this.runsRepo.writeReport(...args) }
   command(...args: Parameters<RunsRepository['command']>) { return this.runsRepo.command(...args) }

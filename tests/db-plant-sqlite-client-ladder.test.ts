@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
+import { sqliteCheckOf } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import {
   createDbPlant,
   type DbConnection,
@@ -22,6 +23,7 @@ import {
   SQLITE_HELPER_IMAGE,
   sqliteClientArgv,
   sqliteClientProbeArgv,
+  sqliteScriptFrame,
   sqliteSessionArgv,
 } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
 import {
@@ -226,6 +228,126 @@ describe(
     })
   },
 )
+
+/** How a container's `node` differs from Node: Bun's `-e` drops what follows `--`; a broken one fails the probe. */
+type NodeFault = 'drops_positionals' | 'drops_env' | 'no_sqlite_module'
+
+/** The host argv and env of a `node` exec in a container whose `node` has `fault`. */
+function faultyNode(argv: readonly string[], fault: NodeFault) {
+  assertSandboxRuleArgv(argv, 'lab')
+  const at = argv.indexOf('node')
+  const args = argv.slice(at + 1)
+  const end = args.indexOf('--')
+  // Node names the module's absence by this very throw; the script after it never runs.
+  if (fault === 'no_sqlite_module')
+    args[args.indexOf('-e') + 1] = `throw new Error("Cannot find module 'node:sqlite'")`
+  return {
+    args: fault === 'drops_positionals' && end >= 0 ? args.slice(0, end) : args,
+    env: fault === 'drops_env' ? {} : envPairs(argv.slice(0, at), 1),
+  }
+}
+
+/** {@link engine} whose `node` has `fault`. */
+function faultyEngine(
+  present: ReadonlySet<Client>,
+  log: string[][],
+  fault: NodeFault,
+): DbPlantExecutor {
+  const inner = engine(present, log)
+  return {
+    ...inner,
+    async run(argv, ...rest) {
+      if (argv[0] !== 'exec' || !argv.includes('node')) return inner.run(argv, ...rest)
+      log.push([...argv])
+      const { args, env } = faultyNode(argv, fault)
+      return spawnClient(process.execPath, args, env)
+    },
+  }
+}
+
+describe('a container whose node is Bun (`-e` drops every argument after `--`)', () => {
+  const node = { kind: 'node_sqlite' } as const
+  const connOf = (name: string) => {
+    const file = join(dir, name)
+    seed(file)
+    return { engine: 'sqlite', container: 'app', file } as const
+  }
+  const ran = (argv: readonly string[]): string => {
+    const { args, env } = faultyNode(argv, 'drops_positionals')
+    return spawnClient(process.execPath, args, env)
+  }
+
+  it('probes, writes, reads and holds a session by --env alone', () => {
+    const conn = connOf("bun it's = $HOME.sqlite")
+    assert.equal(ran(sqliteClientProbeArgv(conn, 'node_sqlite')), '')
+    ran(sqliteClientArgv(conn, node, "INSERT INTO tenants\nVALUES (3, 'a=b')", 'write'))
+    const rows = '1|alpha\n2|beta\n3|a=b\n'
+    const sql = 'SELECT id, name FROM tenants ORDER BY id'
+    assert.equal(ran(sqliteClientArgv(conn, node, sql, 'read')), rows)
+    assert.throws(
+      () => ran(sqliteClientArgv(conn, node, 'DELETE FROM tenants', 'read')),
+      /readonly database/,
+    )
+
+    const { args, env } = faultyNode(sqliteSessionArgv(conn, node), 'drops_positionals')
+    const session = spawnSync(process.execPath, args, {
+      env: { ...env, PATH: process.env.PATH ?? '' },
+      input: sqliteScriptFrame(sql, 'end-1') + sqliteScriptFrame('SELECT 7', 'end-2'),
+      encoding: 'utf8',
+    })
+    assert.equal(session.status, 0, session.stderr)
+    assert.equal(session.stdout, `${rows}end-1\n7\nend-2\n`)
+  })
+
+  it('plants through the whole ladder', async () => {
+    const conn = connOf('bun-plant.sqlite')
+    const log: string[][] = []
+    const plant = createDbPlant(conn, faultyEngine(new Set(['node']), log, 'drops_positionals'))
+    const [out] = await plant.insertOwned([request], signal)
+    assert.ok(out?.kind === 'planted', JSON.stringify(out))
+    assert.equal(cell(conn.file, out.canary.cell.pk), out.canary.plaintext)
+    assert.ok(execClients(log).includes('node'))
+  })
+
+  it("the copy gate's check of a file gets its path by --env", async () => {
+    const { file } = connOf('bun-check.sqlite')
+    const bun = {
+      async exec(
+        container: string,
+        { cmd, env = [] }: { readonly cmd: readonly string[]; readonly env?: readonly string[] },
+      ) {
+        const argv = ['exec', ...env.flatMap(kv => ['--env', kv]), container, ...cmd]
+        return { exitCode: 0, stdout: ran(argv), stderr: '' }
+      },
+    }
+    assert.equal(await sqliteCheckOf(bun, 'reader', file, signal), 'whole')
+  })
+
+  for (const fault of ['drops_env', 'no_sqlite_module'] as const)
+    it(`a node that fails its probe (${fault}) is passed over for the next rung`, async t => {
+      if (!hasPython) return t.skip('python3 with sqlite3 missing')
+      const conn = connOf(`${fault}.sqlite`)
+      const log: string[][] = []
+      const exec = faultyEngine(new Set(['node', 'helper']), log, fault)
+      const resolution = await resolveSqliteClient(conn, exec, signal)
+      assert.deepEqual(
+        resolution.probes.map(p => `${p.rung}:${p.code}`),
+        [
+          'sqlite3_cli:absent',
+          'python3_stdlib:absent',
+          'node_sqlite:absent',
+          'helper_container:available',
+        ],
+      )
+      assert.equal(resolution.kind === 'client' && resolution.client.kind, 'helper_container')
+      assert.deepEqual(execClients(log), ['sqlite3', 'python3', 'node', 'helper'])
+
+      // With python3 in the container, the ladder never asks its node at all.
+      const both = faultyEngine(new Set(['python3', 'node']), [], fault)
+      const first = await resolveSqliteClient(conn, both, signal)
+      assert.equal(first.kind === 'client' && first.client.kind, 'python3_stdlib')
+    })
+})
 
 describe('SQLite client ladder verdicts', () => {
   it('re-throws the fast-path failure verbatim when sqlite3 is present (no other rung runs)', async () => {

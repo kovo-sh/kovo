@@ -16,6 +16,8 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { computeApprovalHeadersDigest } from '../src/server/approval-pattern.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
@@ -82,7 +84,7 @@ function approveScopeForRun(
     consent: true,
     ...overrides,
   }))
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   return storage.run(runId)
 }
 
@@ -100,7 +102,7 @@ function buildScopedExecutionGrant(
   const created = storage.makeWorker(run, 'investigation', run.candidates[0], 'Approvals worker', 'Verify broker gate', {
     sourceOrigins: [APP_ORIGIN],
   })
-  const assignment = storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  const assignment = placeWorker(storage, created.id, { status: 'running', lease: randomUUID() })!
   const job = { assignment, origins: new Set([APP_ORIGIN]), controller: new AbortController() }
   const priv = execution as unknown as Record<string, any>
   const { grant } = priv.buildGrant(job, run, new Set([APP_ORIGIN])) as { grant: Grant }

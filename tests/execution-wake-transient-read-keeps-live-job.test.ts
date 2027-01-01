@@ -19,6 +19,8 @@ import type { ActiveJobs } from '../src/server/orchestration/active-jobs.ts'
 import type { ExecCoordinatorTask } from '../src/server/orchestration/exec-exchange.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 interface WakeInternals {
   active: ActiveJobs
@@ -69,7 +71,7 @@ function setup(t: TestContext) {
     sourceMode: 'public',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   store.runsWithPendingRetests = () => []
   store.runnable = () => []
   const run = store.run(runId)
@@ -80,7 +82,7 @@ function setup(t: TestContext) {
     'Inspect',
     'Verify controls',
   )
-  store.updateWorker(made.id, { status: 'running', lease: 'lease-1' })
+  placeWorker(store, made.id, { status: 'running', lease: 'lease-1' })
 
   const events: Array<{
     runId: string | null
@@ -210,7 +212,8 @@ test('a transient SQLITE_BUSY on the authorize read never revokes the live worke
 
 test('clean twin: a real lease change still revokes the job in the same wake', t => {
   const { store, execution, internals, workerId, job, coordinatorTask } = setup(t)
-  store.updateWorker(workerId, { lease: 'lease-2' })
+  placeWorker(store, workerId, { status: 'waiting_approval' })
+  placeWorker(store, workerId, { status: 'running', lease: 'lease-2' })
 
   execution.wake()
 

@@ -134,6 +134,7 @@ export interface StoreRecoveryFailure {
 const NOTHING_TO_RECOVER: RecoveryReport = {
   pausedRuns: 0,
   requeuedAssignments: 0,
+  canceledAssignments: 0,
   resetBoardMembers: 0,
   expiredApprovals: 0,
   reclaimedContainers: [],

@@ -106,7 +106,9 @@ async function stopRunsBeforeDelete(
     try {
       const current = db.run(runId)
       if (!isTerminalRunStatus(current.status)) {
-        db.command({ requestId: randomUUID(), runId, action: 'stop' })
+        db.lostAnswers.endBeforeForcing(runId, () =>
+          db.command({ requestId: randomUUID(), runId, action: 'stop' }),
+        )
       }
     } catch (error) {
       // Run may already be stopped, ended, or concurrently deleted; never swallow unexpected storage bugs.
@@ -138,6 +140,8 @@ async function stopRunsBeforeDelete(
     }
   }
   if (timedOutRuns.size > 0) {
+    // They stay, so what they stored has to last. The files of a run that goes now need no disk.
+    for (const runId of runIds) await db.lostAnswers.settleEnd(runId)
     throw new RunDeleteBusyError([...timedOutRuns])
   }
 }

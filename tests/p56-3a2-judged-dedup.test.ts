@@ -108,7 +108,7 @@ describe('leads that recorded the very same exchanges', () => {
 describe('a resumed close over an acquitted lead', () => {
   test('TP: a lead sealed later on the acquitted exchange is argued; CLEAN: no acquitted one is argued again', async t => {
     const s = await closeScan(t)
-    const close = () => s.close(s.open(), 'complete', async () => ACQUITS)
+    const close = () => s.closePaused(s.open(), async () => ACQUITS)
     s.seal(stripped())
     const first = await close()
     assert.equal(first.argued.length, 1)

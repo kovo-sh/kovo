@@ -36,7 +36,6 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { MutatedInput, MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import type { LeadAuthorship } from '../../core/ports/kovo-scan-runtime.ts'
 import { takesSentDispatch } from '../../core/coverage/operation-identity.ts'
-import { matchesTemplate } from '../../core/url/route-shape.ts'
 import {
   operationPartsOf,
   parseVariantOperationKey,
@@ -48,6 +47,7 @@ import { BoardLeadLifecycle } from './board-lead-lifecycle.ts'
 import { anchorRoutesOf, leadDedupKey, leadRoutesOf } from './board-lead-key.ts'
 import type { FactPlaneState, FactPost, SwarmBoardFactPlane } from './board-fact-plane.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
+import { isOnExactTemplate } from './exact-template-match.ts'
 import {
   checkFactBasis,
   factBasisTag,
@@ -138,9 +138,9 @@ export type LeadPost =
   | { readonly kind: 'duplicate'; readonly event: SwarmBoardEvent }
 
 /**
- * Whether a confirmation's `operationKey` is the lead's exact route: method-exact, and the same path template (or one
- * template matching the other's concrete path). A lead naming a dispatch query or protocol op takes only that operation,
- * so one query variant of a script never stands for a sibling; one naming the bare URL takes any operation on it. A page
+ * Whether a confirmation's `operationKey` is the lead's exact route: method-exact, and the same path template
+ * (`isOnExactTemplate`: `/path/:id` is never `/path/batch`). A lead naming a dispatch query or protocol op takes
+ * only that operation, so one query variant of a script never stands for a sibling; one naming the bare URL takes any operation on it. A page
  * filter nobody declared is left out of the lead first (`leadRouteFor`). A key that is not
  * `METHOD /path` (an oracle name, a bare path, an absolute URL) never matches: an unrelated confirmation never settles a
  * lead. A lead that names its origin takes only an operation attested on that origin (one attesting none, `null`, is no
@@ -159,8 +159,7 @@ export function operationMatchesLeadRoute(
   if (a.method !== b.method) return false
   if (a.opId !== '' && a.opId !== b.opId) return false
   if (!takesSentDispatch(a, b.dispatch)) return false
-  const [x, y] = [a.template, b.template]
-  return x === y || matchesTemplate(x, y) || matchesTemplate(y, x)
+  return isOnExactTemplate(a.template, b.template)
 }
 
 export type SwarmBoardEvent =

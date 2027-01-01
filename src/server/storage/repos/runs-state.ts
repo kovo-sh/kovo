@@ -6,9 +6,20 @@
 import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { Candidate } from '../../../domain.ts'
 import { deriveRunActivity, type RunActivity } from '../../run-status.ts'
-import { validateLifecycleTransition } from '../../core/ports/lifecycle.ts'
+import { ok, type Result } from '../../core/fx/result.ts'
 import type { LlmReservation } from '../../core/ports/llm-spend.ts'
 import { AssignmentNotFoundError, RunNotFoundError } from '../../core/ports/oob-drain.ts'
+import { own } from '../../interlock/owner.ts'
+import {
+  Job,
+  loadWorker,
+  type NoWorker,
+  type OnWorker,
+  saveWorker,
+  worker,
+  Worker,
+  workerStatusOf,
+} from '../assignment-machine.ts'
 import * as tables from '../schema.ts'
 import { provenanceOriginsFor, tenantTagForRun, type ScopePolicy } from '../../core/scope/policy.ts'
 import {
@@ -17,18 +28,17 @@ import {
   type Assignment,
   type Run,
 } from '../store-session.ts'
-import { settleTerminalRunEntitiesSql } from './lifecycle-persistence.ts'
-import {
-  RunsLifecycleRepository,
-  deriveDefaultEnvironmentMode,
-  terminalAssignmentOutcome,
-} from './runs-lifecycle.ts'
+import type { WorkerChanges } from './lifecycle-persistence.ts'
+import { RunsLifecycleRepository, deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 
 /** In-transaction delete precondition: throws to abort (roll back) the delete. */
 export type RunDeletePrecondition = (live: {
   readonly status: Run['status']
   readonly runningAssignments: number
 }) => void
+
+/** Everything of a worker but its state. */
+export type WorkerNotes = Omit<Partial<Assignment>, 'phase' | 'status' | 'lease' | 'leaseExpiresAt'>
 
 export abstract class RunsStateRepository extends RunsLifecycleRepository {
   protected approvedOriginsFor(run: Run): Set<string> {
@@ -354,71 +364,95 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .get()
   }
 
-  updateRun(runId: string, state: Partial<Run>) {
+  /** Everything of a run but its state: `status` and `phase` change through `send` only. */
+  updateRun(runId: string, state: Omit<Partial<Run>, 'status' | 'phase'>) {
     this.assertTenantRun(runId)
-    const terminalStatus: 'complete' | 'stopped' | 'failed' | null =
-      state.status === 'complete' || state.status === 'stopped' || state.status === 'failed'
-        ? state.status
-        : state.phase === 'complete'
-          ? 'complete'
-          : null
-    const apply = () => {
-      const updated = this.session.db
-        .update(tables.runs)
-        .set(state)
-        .where(
-          and(eq(tables.runs.id, runId), eq(tables.runs.workspaceId, this.session.workspace.id)),
-        )
-        .returning()
-        .get()
-      if (!updated) throw new RunNotFoundError()
-      if (terminalStatus) {
-        const outcome = terminalAssignmentOutcome(terminalStatus)
-        settleTerminalRunEntitiesSql(
-          this.session.client,
-          runId,
-          terminalStatus,
-          Date.now(),
-          outcome,
-        )
-      }
-      return updated
-    }
-    return terminalStatus ? this.session.transaction(apply, { behavior: 'immediate' }) : apply()
-  }
-
-  updateWorker(assignmentId: string, state: Partial<Assignment>) {
-    const existing = this.session.db
-      .select({
-        id: tables.assignments.id,
-        runId: tables.assignments.runId,
-        status: tables.assignments.status,
-      })
-      .from(tables.assignments)
-      .where(eq(tables.assignments.id, assignmentId))
-      .get()
-    if (!existing) return undefined
-    this.session.requireRun(existing.runId)
-    if (state.status && state.status !== existing.status) {
-      validateLifecycleTransition('worker', existing.status, state.status, {
-        context: 'updateWorker',
-        runId: existing.runId,
-        entityId: assignmentId,
-        onWarning: w =>
-          this.session.event(
-            existing.runId,
-            'lifecycle.transition_warning',
-            `Illegal worker transition ${w.from} -> ${w.to}.`,
-            { entity: w.entity, from: w.from, to: w.to, entityId: assignmentId },
-          ),
-      })
-    }
-    return this.session.db
-      .update(tables.assignments)
+    const updated = this.session.db
+      .update(tables.runs)
       .set(state)
-      .where(eq(tables.assignments.id, assignmentId))
+      .where(and(eq(tables.runs.id, runId), eq(tables.runs.workspaceId, this.session.workspace.id)))
       .returning()
       .get()
+    if (!updated) throw new RunNotFoundError()
+    return updated
+  }
+
+  /** The one writer of a worker's job, status and lease. */
+  private readonly workers = own(worker, {
+    store: this.session,
+    table: 'assignments',
+    columns: ['phase', 'status', 'lease', 'lease_expires_at'],
+    save: saveWorker,
+    load: loadWorker,
+    born: [
+      Worker.Queued({ job: Job.discovery }),
+      Worker.Queued({ job: Job.threat_model }),
+      Worker.Queued({ job: Job.investigation }),
+      Worker.Queued({ job: Job.verification }),
+      Worker.Queued({ job: Job.retest }),
+      Worker.Queued({ job: Job.patch_trial }),
+    ],
+    deletable: ['Queued', 'Running', 'Paused', 'Waiting', 'Complete', 'Failed', 'Canceled'],
+    together: () => {},
+  })
+
+  /** Tells a worker what happened. `notes` are stored with it, and only if that was possible. */
+  sendWorker(
+    assignmentId: string,
+    event: OnWorker,
+    notes: WorkerNotes = {},
+  ): Result<Assignment, NoWorker> {
+    return this.session.transaction(
+      () => {
+        this.worker(assignmentId)
+        const answer = this.workers.send(assignmentId, event)
+        if (!answer.ok) return answer
+        if (Object.keys(notes).length > 0) this.updateWorker(assignmentId, notes)
+        return ok(this.worker(assignmentId))
+      },
+      { behavior: 'immediate' },
+    )
+  }
+
+  /** Tells every worker of the run that is not over; one that ends by it gets `outcome`, unless it has its own. */
+  protected sendWorkers(runId: string, event: OnWorker, outcome: string): WorkerChanges {
+    // A worker parked for an approval waits through a pause and a restart.
+    const parkedToo = event.kind !== 'RunPaused' && event.kind !== 'KovoRestarted'
+    const live = this.session.client
+      .prepare(
+        `SELECT id, status FROM assignments
+         WHERE run_id = ? AND status IN ('queued', 'running', 'paused', 'waiting_approval')
+           AND (? OR status != 'waiting_approval' OR approval_parked_at IS NULL)`,
+      )
+      .all(runId, Number(parkedToo))
+    const end = this.session.client.prepare(
+      `UPDATE assignments SET outcome = coalesce(nullif(outcome, ''), ?), approval_parked_at = NULL
+       WHERE id = ?`,
+    )
+    const changes = { queued: 0, canceled: 0 }
+    for (const row of live) {
+      const id = String(row['id'])
+      const answer = this.workers.send(id, event)
+      if (!answer.ok) throw new Error(answer.error)
+      const status = workerStatusOf(answer.value)
+      if (status === row['status']) continue
+      if (status === 'queued') changes.queued += 1
+      if (status !== 'canceled') continue
+      changes.canceled += 1
+      end.run(outcome, id)
+    }
+    return changes
+  }
+
+  /** Everything of a worker but its state, which changes through `sendWorker` only. */
+  updateWorker(assignmentId: string, notes: WorkerNotes): Assignment {
+    this.worker(assignmentId)
+    return this.session.db
+      .update(tables.assignments)
+      .set(notes)
+      .where(eq(tables.assignments.id, assignmentId))
+      .returning()
+      .all()[0]!
   }
 
   protected recordInventory(

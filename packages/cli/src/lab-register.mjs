@@ -26,7 +26,7 @@ import { kovoCommand } from './user-command.mjs'
  *   | { kind: 'changed', projectId: string, before: string, isNew: boolean, oldGateway: OldGateway, taken: GatewayTaken }
  *   | { kind: 'failed', reason: string }} LabRegistration `changed`: another project than `before`, because the lab has other addresses
  *   now; `isNew`: it had none at these
- * @typedef {{ code: typeof PROJECT_CHANGED, message: string }} ProjectChangedWarning
+ * @typedef {import('./lab-news.mjs').Happened<typeof PROJECT_CHANGED>} ProjectChangedWarning
  */
 
 /** How the project says that a boot put an address there. */
@@ -84,8 +84,15 @@ export function changedProjectWarnings(ctx, registered, listsAccounts) {
   const now = isNew ? `made a new project for it (${projectId})` : `uses the project again that it had at this address (${projectId})`
   const message = `The address of this lab changed, because \`secureAddress\` in .kovo/lab.json did, so Kovo ${now}. The test accounts ` +
     `and findings of the project before (${before}) stay there. ${accountsHere(ctx, projectId, isNew, listsAccounts())}`
-  return [{ code: PROJECT_CHANGED, message }]
+  const did = isNew ? `made a new project for it (${projectId})` : `took the project again that it had had at that address (${projectId})`
+  const past = `The address of this lab changed, because \`secureAddress\` in .kovo/lab.json did, so Kovo ${did}. The test accounts and ` +
+    `findings of the project before (${before}) stayed there.`
+  return [{ code: PROJECT_CHANGED, message, past }]
 }
+
+/** Adds an address that the lab stands for. @param {LabRpc} rpc */
+const addByBoot = rpc => (/** @type {string} */ projectId, /** @type {string} */ asset) =>
+  rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin: asset, source: BY_BOOT, thirdParty: false })
 
 /**
  * Reuse the known project (adding the origin as an approved first-party asset when it changed), unless it has the lab's addresses in
@@ -98,8 +105,7 @@ export function changedProjectWarnings(ctx, registered, listsAccounts) {
  * @returns {Promise<LabRegistration>}
  */
 export async function registerLabProject(rpc, knownId, origin, repoName, gateway, named = []) {
-  const own = (projectId, asset) =>
-    rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin: asset, source: BY_BOOT, thirdParty: false })
+  const own = addByBoot(rpc)
   try {
     const ws = await rpc('workspaceData', undefined)
     const projects = Array.isArray(ws?.projects) ? ws.projects : []
@@ -170,6 +176,21 @@ async function registerGateway(rpc, own, { projectId, assets, gateway, before })
   await register({ kind: 'none' })
   await withoutOldAddresses(rpc, projectId, (detail?.assets ?? []).filter(a => a?.origin === gateway.origin), [])
   return { taken: 'server_too_old', assets: assets.filter(a => a?.origin !== gateway.origin) }
+}
+
+/**
+ * For a restore, whose project a boot registered: whether the project has the lab's gateway with its rule about tokens. A server that was
+ * too old for the rule then may know it now, so a gateway that is not there is given to the project as a boot does it.
+ * @param {LabRpc} rpc @param {string} projectId @param {LabGateway} gateway
+ * @returns {Promise<{ oldGateway: OldGateway, taken: GatewayTaken }>}
+ */
+export async function gatewayAgain(rpc, projectId, gateway) {
+  const oldGateway = /** @type {const} */ ({ kind: 'none' })
+  if (gateway.kind === 'none' || gateway.tokens.kind === 'as_sent') return { oldGateway, taken: 'whole' }
+  const { assets = [], project } = (await rpc('projectData', { projectId })) ?? {}
+  const before = project?.labGateway
+  if (isDeepStrictEqual(before?.tokens, gateway.tokens)) return { oldGateway, taken: 'whole' }
+  return { oldGateway, taken: (await registerGateway(rpc, addByBoot(rpc), { projectId, assets, gateway, before })).taken }
 }
 
 /**

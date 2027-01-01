@@ -12,7 +12,7 @@
 //            absent until the first image build, which Kovo then writes them from: `lab-build-hosts.mjs`)
 //   gaps     reads the services of the app the lab leaves out (`notCovered`), which the ready message and the scan's report
 //            name as untested
-//   vendors  warns (never refuses) when a committable repo env file holds a value shaped like a live vendor key
+//   vendors  at a boot and a restore (`lab-found-again.mjs`), warns (never refuses) when a committable repo env file holds a value shaped like a live vendor key
 //            (documented prefixes of the vendors Emulate fakes), naming file:line and the variable, never the value,
 //            unless the lab already overrides the variable as the warning asks (`.kovo/.env`, or after compose
 //            normalizes the lab file, a service `environment` / `build.args`: `withoutOverriddenVendorKeys`)
@@ -52,7 +52,7 @@ import { readWrittenJson } from './written-json.mjs'
  * @typedef {{ kind: 'unrecorded' } | { kind: 'recorded', hosts: string[] }} RecordedBuildHosts `.kovo/lab.json`
  *   `buildHosts`: hosts only the image builds may reach, never the running lab; `unrecorded` while the file has no such key
  * @typedef {{ kind: 'prepared', secrets: LabSecret[], externalServices: ExternalService[], buildHosts: RecordedBuildHosts,
- *   notCovered: NotCovered[], warnings: LabWarning[] }
+ *   notCovered: NotCovered[] }
  *   | { kind: 'refused', fixBy: 'compose_file' | 'this_computer', hint: string }} LabRepoPreflight
  * @typedef {{ kind: 'manifest', externalServices: ExternalService[], buildHosts: RecordedBuildHosts, notCovered: NotCovered[] }
  *   | { kind: 'invalid', reason: string }} LabManifest
@@ -114,10 +114,8 @@ export async function prepareLabRepo(repo, git) {
   }
   const manifest = readLabManifest(repo)
   if (manifest.kind === 'invalid') return { kind: 'refused', fixBy: 'compose_file', hint: manifest.reason }
-  const vendorKeys = await committedVendorKeyWarnings(repo, git)
-  if (vendorKeys.kind === 'failed') return { kind: 'refused', fixBy: vendorKeys.fixBy, hint: vendorKeys.reason }
   const { externalServices, buildHosts, notCovered } = manifest
-  return { kind: 'prepared', secrets, externalServices, buildHosts, notCovered, warnings: vendorKeys.warnings }
+  return { kind: 'prepared', secrets, externalServices, buildHosts, notCovered }
 }
 
 /**
@@ -609,7 +607,7 @@ export async function checkLabSourcesCommittable(repo, git, sources, shown) {
 }
 
 /**
- * @typedef {{ code: 'committed_vendor_key', message: string, file: string, line: number, variable: string }} LabWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'committed_vendor_key'> & { file: string, line: number, variable: string }} LabWarning
  *   a committable env file sets a variable to a value shaped like a live vendor credential (the value is never kept)
  */
 

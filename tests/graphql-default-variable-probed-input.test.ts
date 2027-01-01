@@ -70,6 +70,7 @@ function rowAfter(query: string, ...rounds: readonly (readonly [Variables, Varia
     const hop = routeHopOf(
       {
         requestAuth: 'unattested',
+        anonymousCarriers: null,
         ...{ persona: 'bob', proveHop: true, status: 200, exchangeId, pageUrl: `${ORIGIN}${PATH}` },
         req: {
           ...{ method: 'POST', url: `${ORIGIN}${PATH}`, headers: HEADERS },

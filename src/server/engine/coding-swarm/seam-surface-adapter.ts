@@ -94,6 +94,7 @@ import {
   hopSpellingOf,
   liveAnswersOf,
   liveExemplarOf,
+  mountPathOf,
   publishedSpecKeyOf,
   servedPathOf,
   spelledOperation,
@@ -528,7 +529,6 @@ export class RunSurfaceAdapter {
       paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       tracedSinks: this.tracedSinks(),
-      personas: this.personas,
       rankOf: persona => this.ranks.get(persona) ?? null,
     })
   }
@@ -580,6 +580,7 @@ export class RunSurfaceAdapter {
       const { persona, status, bodyDigest, bytes, exchangeId } = ex
       const redirectTarget = hop === undefined ? (ex.redirectTarget ?? null) : hop.redirectTarget
       const locationTemplate = locationTemplateOf(redirectTarget)
+      const attestedOwners = this.ownersOf(ex.foreignCanaryHits)
       lines.push(
         JSON.stringify({
           workerId,
@@ -592,13 +593,13 @@ export class RunSurfaceAdapter {
           bodyDigest,
           redirectLocationTemplate: locationTemplate,
           redirectTarget,
+          attestedOwners,
           ...hopFactsOf(hop),
           origin: url.origin,
         }),
       )
       const { identity } = identified
       this.openExchangeAnomalies(ex, identity, fold)
-      const attestedOwners = this.ownersOf(ex.foreignCanaryHits)
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },
@@ -624,7 +625,7 @@ export class RunSurfaceAdapter {
         const { kind, sightings } = differential
         if (this.changed(key, differential))
           facts.push({ kind, route: this.shownRoute(identity), sightings })
-        if (kind === 'anon_2xx_write') continue
+        if (kind === 'anon_2xx_write' || kind === 'anon_prg_write') continue
         // A lead is decided on the operation's FULL sightings at every fold, never on the deduped delta fact.
         const exchangeIds = sightings.map(s => s.exchangeId)
         const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
@@ -725,14 +726,12 @@ export class RunSurfaceAdapter {
     if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
     const { origin, operation } = identity
     this.sighted.set(s.exchangeId, {
-      at: {
-        ...{ origin, route: operation.key, wireObservedServedIdParams },
-        persona: s.persona,
-      },
+      at: { origin, route: operation.key, wireObservedServedIdParams, persona: s.persona },
       op: `${sighting.method} ${sighting.path}`,
     })
     if (hop === undefined) this.counter('route_ledger.universe_unattested')
     else {
+      this.ledger.recordMountPath(out.key, mountPathOf(hop))
       this.siblings.observe(identity, hop, a => this.ledger.identityOf(a, a.formPairs))
       for (const action of hop.formActions) {
         const named = this.ledger.identityOf(action, action.formPairs)
