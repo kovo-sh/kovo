@@ -7,8 +7,6 @@
  */
 
 const UUID_SEGMENT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const UUID_WITH_EXT_SEGMENT_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}((?:\.[a-z0-9]+)+)$/i
 const NUMERIC_SEGMENT_RE = /^\d+$/
 const LONG_HEX_SEGMENT_RE = /^[0-9a-f]{16,}$/i
 const PREFIXED_ID_SEGMENT_RE = /^[a-z]{2,10}_(?=[a-z]*[A-Z0-9]|[a-z]{16})[a-zA-Z0-9]{8,}$/
@@ -20,15 +18,6 @@ export function isUuidSegment(segment: string): boolean {
   return UUID_SEGMENT_RE.test(segment)
 }
 
-/**
- * A UUID-named file (`<uuid>.html`, `<uuid>.tar.gz`) as `:id.<ext>`, its extension as spelled; `null` for any other segment.
- * Template and dedup identity only: `path-shape.ts` keeps such a file literal for same-page twin checks.
- */
-export function uuidFileTemplateOf(segment: string): string | null {
-  const ext = UUID_WITH_EXT_SEGMENT_RE.exec(segment)?.[1]
-  return ext === undefined ? null : `:id${ext}`
-}
-
 /** All-digit numeric ID. */
 export function isNumericSegment(segment: string): boolean {
   return NUMERIC_SEGMENT_RE.test(segment)
@@ -36,6 +25,21 @@ export function isNumericSegment(segment: string): boolean {
 
 const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
 const isAsciiLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+
+const UUID_LENGTH = 36
+/** One part of a file extension (`gz` of `.tar.gz`): ASCII letters and digits. */
+const isExtensionPart = (part: string): boolean =>
+  part !== '' && [...part].every(ch => isAsciiLetter(ch) || isDigitCode(ch.charCodeAt(0)))
+
+/**
+ * A UUID-named file (`<uuid>.html`, `<uuid>.tar.gz`) as `:id.<ext>`, its extension as spelled; `null` for any other segment.
+ * Template and dedup identity only: `path-shape.ts` keeps such a file literal for same-page twin checks.
+ */
+export function uuidFileTemplateOf(segment: string): string | null {
+  if (!isUuidSegment(segment.slice(0, UUID_LENGTH))) return null
+  const ext = segment.slice(UUID_LENGTH)
+  return ext.startsWith('.') && ext.slice(1).split('.').every(isExtensionPart) ? `:id${ext}` : null
+}
 
 /** A counter, bare or behind one run of letters (`7048323`, `inv_42`, `ORD-1042`): it names a row and holds no secret. */
 export function isOrdinalSegment(segment: string): boolean {

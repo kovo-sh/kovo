@@ -153,7 +153,7 @@ describe('missing_authentication examples', () => {
     assert.equal((await check(readExample.replace('kovo.users', 'kovo.userz'))).ok, false)
   })
 
-  it('the read example sends every reader one GET, the owner first, and confirms', async t => {
+  it('TP twin: the read example sends every reader one GET, the owner first, and confirms', async t => {
     assert.match(readExample, /await read\(b\)[^\n]*\nawait kovo\.control\(\(\) => read\(a\)\)/)
     assert.match(readExample, /kovo\.probe\(\(\) => read\(anon\)\)/)
     const { out, log } = await proveExample(t, 'anonymous_unchecked')
