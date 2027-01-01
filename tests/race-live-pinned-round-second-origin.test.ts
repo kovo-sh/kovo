@@ -44,7 +44,7 @@ const race = (second: string, payAt = 'second'): string => `
   )`
 
 describe('a race on a second origin of a forkable lab', () => {
-  for (const oracle of ['universal', 'protocol_state'])
+  for (const oracle of ['universal', 'serial_twin_race'])
     for (const twin of ['vulnerable', 'clean'] as const)
       it(`${oracle}: the ${twin} service`, async t => {
         const { out, lab, service, dump } = await prove(t, twin, oracle, s => race(s))
@@ -59,7 +59,7 @@ describe('a race on a second origin of a forkable lab', () => {
       })
 
   it('an arm aimed at the target itself is refused unsent', async t => {
-    const { out, counters, lab, dump } = await prove(t, 'vulnerable', 'protocol_state', s =>
+    const { out, counters, lab, dump } = await prove(t, 'vulnerable', 'serial_twin_race', s =>
       race(s, `''`),
     )
     assert.equal(out.confirmed, false, dump)

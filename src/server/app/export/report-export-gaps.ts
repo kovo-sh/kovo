@@ -1,11 +1,7 @@
 import { eq } from 'drizzle-orm'
 import type { ReportBody } from '../../../domain.ts'
-import { coverageGapKinds } from './coverage-gaps/coverage-gaps.ts'
-import type {
-  CoverageGapEntry,
-  CoverageGapKind,
-  CoverageGapReport,
-} from './coverage-gaps/coverage-gaps.ts'
+import { countGapsByKind, coverageGapKinds } from './coverage-gaps/coverage-gaps.ts'
+import type { CoverageGapEntry, CoverageGapReport } from './coverage-gaps/coverage-gaps.ts'
 import { brokerExchanges, coverageEntries, endpoints, events } from '../../storage/schema.ts'
 import type { Store } from '../../store.ts'
 
@@ -99,16 +95,7 @@ export function filterCoverageGapsAsOfReport(
     filteredGaps.push(entry)
   }
 
-  const countsByKind: Record<CoverageGapKind, number> = {
-    auth_failed: 0,
-    waf_blocked: 0,
-    prod_readonly_skipped: 0,
-    oob_unreachable: 0,
-    uncovered_routes: 0,
-    precondition_unmet: 0,
-    host_skipped: 0,
-  }
-  for (const g of filteredGaps) countsByKind[g.kind] += 1
+  const countsByKind = countGapsByKind(filteredGaps)
   const activeParts = coverageGapKinds
     .filter(k => countsByKind[k] > 0)
     .map(k => `${countsByKind[k]} ${k}`)

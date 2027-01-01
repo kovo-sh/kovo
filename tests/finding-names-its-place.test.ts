@@ -263,7 +263,15 @@ test('a route with a language in front is the one the source spells without it, 
   assert.deepEqual(s.placesOf('GET /en/notes'), [], 'nothing ties the two yet')
   const answer = (path: string, status: number, locationTemplate: string | null): void => {
     s.ledger.recordExchange({
-      ...{ origin: APP, method: 'GET', path, status, locationTemplate, persona: 'writer' },
+      ...{
+        origin: APP,
+        method: 'GET',
+        path,
+        status,
+        locationTemplate,
+        credentialBearing: { kind: 'none' } as const,
+        persona: 'writer',
+      },
       ...{ authenticated: true, wireObservedServedIdParams: [], attestedOwners: [] },
       ...{ exchangeId: `a-${path}`, workerId: 'w1', roundId: 'r1', liveExemplar: null },
       universe: { kind: 'canonical' },

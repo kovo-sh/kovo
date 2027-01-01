@@ -127,7 +127,12 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
       const id = `x${++n}`
       const sent = ledger.recordExchange({
         ...{ origin: ORIGIN, method, path, exchangeId: id, persona, authenticated: true, status },
-        ...{ locationTemplate: null, wireObservedServedIdParams: [], attestedOwners },
+        ...{
+          locationTemplate: null,
+          credentialBearing: { kind: 'none' } as const,
+          wireObservedServedIdParams: [],
+          attestedOwners,
+        },
         ...{ universe: { kind: 'canonical' }, workerId: 'w1', roundId: id, liveExemplar: null },
       })
       assert.equal(sent.kind, 'recorded')

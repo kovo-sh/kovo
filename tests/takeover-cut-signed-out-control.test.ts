@@ -1,7 +1,8 @@
 /**
  * An account takeover is sealed only when the page the fresh sign-in opens names Olga and the same page, read signed out,
  * does not. A guest pass that names Olga to anyone is no takeover, so a signed-out read the host could not read whole
- * must seal nothing. A plain refusal of that read served no account, so a real takeover beside it stays sealed.
+ * must seal nothing, and neither must a throttle or a server error, which decided nothing about the visitor. A settled
+ * refusal of that read served no account, so a real takeover beside it stays sealed.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -22,15 +23,30 @@ interface AppShape {
   /** What the changed password opens: Olga's account, or a guest pass that names its host, Olga, to every visitor. */
   readonly opens: 'olga_account' | 'guest_pass'
   /**
-   * The page read signed out: a plain-text `401`, an empty `200` or a JSON `null` (no account in any), or the guest pass
-   * whole, longer than the host records, or as `text/plain`.
+   * The page read signed out: an empty `200` or a JSON `null` (no account in either), the guest pass whole, longer than
+   * the host records, or as `text/plain`, or an answer of another status.
    */
-  readonly signedOut: 'refused' | 'empty' | 'json_null' | 'whole' | 'cut' | 'plain_text'
+  readonly signedOut: 'empty' | 'json_null' | 'whole' | 'cut' | 'plain_text' | ErrorAnswer
+}
+
+/** An error answer by its status and body; `cut` is an HTML page longer than the host records. */
+interface ErrorAnswer {
+  readonly status: 401 | 403 | 404 | 408 | 429 | 500 | 503
+  readonly body: 'text' | 'none' | 'json' | 'html' | 'cut'
 }
 
 const idOf = (who: Who): string => `usr_${who}_41c7`
 const OLD: Readonly<Record<Who, string>> = { olga: 'Old-pass-olga-1!', mia: 'Old-pass-mia-1!' }
 const HTML = 'text/html; charset=utf-8'
+
+const LONG = `<p>${'x'.repeat(BROKER_RESPONSE_BODY_HARD_MAX_BYTES)}</p>`
+const ERROR_BODIES: Readonly<Record<ErrorAnswer['body'], readonly [type: string, body: string]>> = {
+  text: ['text/plain', 'No page for you'],
+  none: ['text/plain', ''],
+  json: ['application/json', '{"error":"no_page"}'],
+  html: [HTML, '<!doctype html><html><body><h1>No page</h1></body></html>'],
+  cut: [HTML, `<!doctype html><html><body><h1>No page</h1>${LONG}</body></html>`],
+}
 
 async function serveApp({ opens, signedOut }: AppShape): Promise<AppCopy> {
   const passwords = new Map<string, string>([
@@ -62,9 +78,9 @@ async function serveApp({ opens, signedOut }: AppShape): Promise<AppCopy> {
         if (member) return send(200, HTML, pageOf(member))
         const isSignedIn = sessions.has(/sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '')
         if (isSignedIn) return send(200, HTML, pageOf('olga'))
+        if (typeof signedOut === 'object')
+          return send(signedOut.status, ...ERROR_BODIES[signedOut.body])
         switch (signedOut) {
-          case 'refused':
-            return send(401, 'text/plain', 'Unauthorized')
           case 'empty':
             return send(200, HTML, '')
           case 'json_null':
@@ -72,11 +88,7 @@ async function serveApp({ opens, signedOut }: AppShape): Promise<AppCopy> {
           case 'whole':
             return send(200, HTML, pageOf('olga'))
           case 'cut':
-            return send(
-              200,
-              HTML,
-              pageOf('olga', `<p>${'x'.repeat(BROKER_RESPONSE_BODY_HARD_MAX_BYTES)}</p>`),
-            )
+            return send(200, HTML, pageOf('olga', LONG))
           case 'plain_text':
             return send(200, 'text/plain', `Pass held by ${idOf('olga')}`)
         }
@@ -124,19 +136,43 @@ async function prove(shape: AppShape) {
   }
 }
 
+const nameOf = (signedOut: AppShape['signedOut']): string =>
+  typeof signedOut === 'object' ? `${signedOut.status} (${signedOut.body})` : signedOut
+
 useAuthzLoopbackHost()
 
 describe('the signed-out control of an account takeover', () => {
-  for (const signedOut of ['refused', 'empty', 'json_null'] as const)
-    it(`vulnerable twin: a takeover stays sealed when the signed-out read is ${signedOut}`, async () => {
+  for (const signedOut of [
+    'empty',
+    'json_null',
+    { status: 401, body: 'text' },
+    { status: 401, body: 'none' },
+    { status: 403, body: 'text' },
+    { status: 403, body: 'html' },
+    { status: 404, body: 'text' },
+  ] as const)
+    it(`vulnerable twin: a takeover stays sealed when the signed-out read is ${nameOf(signedOut)}`, async () => {
       const { sealed, effects, confirmed, why } = await prove({ opens: 'olga_account', signedOut })
       assert.equal(confirmed, false, why)
       assert.ok(sealed.length > 0, why)
       assert.equal(effects[0]?.targetPersona, 'olga', why)
     })
 
-  for (const signedOut of ['whole', 'cut', 'plain_text'] as const)
-    it(`clean twin: a guest pass is no takeover when the signed-out read is ${signedOut}`, async () => {
+  for (const signedOut of [
+    'whole',
+    'cut',
+    'plain_text',
+    { status: 403, body: 'cut' },
+    { status: 408, body: 'text' },
+    { status: 429, body: 'text' },
+    { status: 429, body: 'json' },
+    { status: 500, body: 'none' },
+    { status: 500, body: 'html' },
+    { status: 500, body: 'cut' },
+    { status: 503, body: 'text' },
+    { status: 503, body: 'html' },
+  ] as const)
+    it(`clean twin: a guest pass is no takeover when the signed-out read is ${nameOf(signedOut)}`, async () => {
       const { sealed, effects, counters, confirmed, why } = await prove({
         opens: 'guest_pass',
         signedOut,

@@ -261,8 +261,10 @@ export interface CaseMintedReach {
   readonly read: CaseReadAnswer
   /** The same read without that credential. */
   readonly refused: CaseReadAnswer & { readonly when: MintedReachRefs['control']['kind'] }
-  /** The persona whose planted value the read served. */
+  /** The persona whose data the read served: a value planted as it, or the identity its own account read shows. */
   readonly counterparty: CaseParty
+  /** That persona's own read of the same address, only when the served data is its identity and no planted value. */
+  readonly ownAccountRead?: CaseReadAnswer
 }
 
 export interface CasePreWriteOwner {
@@ -655,12 +657,14 @@ function caseDocOf(
     read,
     control,
     counterparty: owner,
+    ownAccountRead,
   }: MintedReachRefs): CaseMintedReach => {
     const { exchangeId, party } = readAnswerOf(issuer)
     return {
       ...{ probe: exchangeId, actor: party, carrier, read: answerOf(read) },
       refused: { ...answerOf(control.exchangeId), when: control.kind },
       counterparty: partyOfPersona(owner),
+      ...(ownAccountRead === null ? {} : { ownAccountRead: answerOf(ownAccountRead) }),
     }
   }
   const { storedExecution: ran } = reviewed

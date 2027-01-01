@@ -235,6 +235,7 @@ describe('(c) finish facts name every unproved served write', () => {
         authenticated: true,
         status,
         locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
         wireObservedServedIdParams: [],
         attestedOwners: [],
       }

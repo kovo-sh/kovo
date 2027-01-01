@@ -219,16 +219,16 @@ function isAuthorityWrite(snapshot: KernelInputSnapshotV1, probe: KisFact): bool
   )
 }
 
-/** The reads around the claim's write that were refused before it and served after it, on something it bears on. */
-function openedWindowOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadWindow | null {
-  if (!isAuthorityWrite(snapshot, probe)) return null
-  const opened = readWindowsOf(snapshot, probe).find(
+/** Every principal's reads that were refused before the claim's write and served after it, on something it bears on. */
+function openedWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): readonly ReadWindow[] {
+  if (!isAuthorityWrite(snapshot, probe)) return []
+  const opened = readWindowsOf(snapshot, probe).filter(
     ({ before, after }) =>
       isPolicyRefusalOf(snapshot, before, before) &&
       isServed(after) &&
       bearsOnRead(snapshot, probe, before),
   )
-  return opened === undefined || submitsOwnFactor(snapshot, probe) ? null : opened
+  return opened.length === 0 || submitsOwnFactor(snapshot, probe) ? [] : opened
 }
 
 /** The reads of another principal that were served before the claim's write and refused by policy after it. */
@@ -286,8 +286,11 @@ function isAloneInCapsule(
  * whether a principal that lost a read still had its session, is left to the record.
  */
 export function changesAuthorityOn(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
-  const opened = openedWindowOf(snapshot, probe)
-  const windows = [...(opened === null ? [] : [opened]), ...withdrawnWindowsOf(snapshot, probe)]
+  const [opened] = openedWindowsOf(snapshot, probe)
+  const windows = [
+    ...(opened === undefined ? [] : [opened]),
+    ...withdrawnWindowsOf(snapshot, probe),
+  ]
   return (
     windows.some(w => isAloneInCapsule(snapshot, w, () => true)) ||
     openedWritesOf(snapshot, probe).length > 0
@@ -470,8 +473,8 @@ function writeOpenedOf(input: AuthorityGainInput, opening: WriteOpening): Author
  */
 export function authorityGainEffectOf(input: AuthorityGainInput): AuthorityGain | null {
   const { snapshot, probe } = input
-  const window = openedWindowOf(snapshot, probe)
-  const opened = window === null ? null : readOpenedOf(input, window)
+  const [window] = openedWindowsOf(snapshot, probe)
+  const opened = window === undefined ? null : readOpenedOf(input, window)
   if (opened !== null) return opened
   for (const opening of openedWritesOf(snapshot, probe)) {
     const gain = writeOpenedOf(input, opening)
@@ -485,18 +488,44 @@ export function authorityGainEffectOf(input: AuthorityGainInput): AuthorityGain 
 }
 
 /**
- * The run's flip across the claim's write that another landed write may explain as well: nobody can tell which did. Asked of
- * an opened read alone, which may be what let the probe through; a contested loss of another principal explains no effect.
+ * What another landed write leaves open about a read that opened across the claim's write: nobody can tell which did it.
+ *   - `may_authorise_probe`: the read opened to the actor, and the other write ran before the probe, so it may be what let the
+ *     probe through. No other change the probe made may be credited beside it;
+ *   - `cause_in_doubt`: the read opened to somebody else, or the other write ran after the probe. Only that gain is in doubt.
  */
-export function contestedGainOf({
-  snapshot,
-  probe,
-  record,
-}: AuthorityGainInput): AuthorityFlip | null {
-  const window = openedWindowOf(snapshot, probe)
-  if (window === null) return null
+export type ContestedGain =
+  | { readonly kind: 'uncontested' }
+  | {
+      readonly kind: 'may_authorise_probe' | 'cause_in_doubt'
+      readonly flip: AuthorityFlip
+      /** The landed writes between the two answers, the claim's own left out. */
+      readonly otherWrites: readonly string[]
+    }
+
+function contestOf(
+  { snapshot, probe, record }: AuthorityGainInput,
+  window: ReadWindow,
+): ContestedGain {
   const flip = record.flips.find(isFlipOf(window))
-  return flip?.writesBetween.some(id => id !== probe.exchangeId) ? flip : null
+  const otherWrites = flip?.writesBetween.filter(id => id !== probe.exchangeId) ?? []
+  if (flip === undefined || otherWrites.length === 0) return { kind: 'uncontested' }
+  const [actor, reader] = [probe.actorPersona, window.before.actorPersona]
+  // An API token of the actor's is the actor as well.
+  const isOwn = actor !== null && reader !== null && sharesAccount(snapshot, reader, actor)
+  const placeOf = (id: string): number => record.rows.findIndex(r => r.id === id)
+  const isEarlier = otherWrites.some(id => placeOf(id) < placeOf(probe.exchangeId))
+  return { kind: isOwn && isEarlier ? 'may_authorise_probe' : 'cause_in_doubt', flip, otherWrites }
+}
+
+/**
+ * Of every read that opened, one that may have authorised the probe speaks first, wherever it stands: no other principal's
+ * read hides it. Else the read `authorityGainEffectOf` weighed speaks. A contested loss of another principal explains nothing.
+ */
+export function contestedGainOf(input: AuthorityGainInput): ContestedGain {
+  const contests = openedWindowsOf(input.snapshot, input.probe).map(w => contestOf(input, w))
+  return (
+    contests.find(c => c.kind === 'may_authorise_probe') ?? contests[0] ?? { kind: 'uncontested' }
+  )
 }
 
 /**

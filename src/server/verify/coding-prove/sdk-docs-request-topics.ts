@@ -138,7 +138,7 @@ export const usersAndFetch = (): readonly string[] =>
     '',
     '`kovo-run --oracle step_up_bypass` takes its stage from the `params` of `kovo.probe` (or `--args`):',
     '',
-    ...paramLines(modeOf('protocol_state', 'step_up_bypass')),
+    ...paramLines(modeOf('step_up_bypass', 'step_up_bypass')),
     '',
     'A `session_elevation` round binds all 7 arms. `statePath` reads `true` for the enrolled user, `wrongFactor` is the',
     '`probe` request plus one wrong factor field, and `identityPath` names the leaf where `enrollmentWitness` and',

@@ -13,6 +13,7 @@ import {
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser.ts'
 import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
+import { answeredExchangeOf } from '../src/server/boundary/browser/wire-tap-delivery.ts'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { BrokerOriginQuiesce } from '../src/server/boundary/transport/broker-origin-quiesce.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -157,6 +158,7 @@ async function harness(t: TestContext) {
       { classify: classifyBrowserHttpRequest, resolvePersona: resolvePersonaForBrowserRequest },
       {
         ...{ broker, grant, tier: 3, allowLocalLab: true, assetScope: undefined },
+        beforeWireSend: async () => undefined,
         ...{ pageOrigin: origin, persona: who, quiesceOf: HOP_LEASE_ONLY },
         brokerScope: { session: `r1-${who}`, runId, ...(forkDial ? { forkDial } : {}) },
         requestGuard: { kind: 'unguarded' },
@@ -166,7 +168,8 @@ async function harness(t: TestContext) {
         xhrBodyBudget: { chars: 0 },
         onDenied: () => undefined,
         onRecord: (_rec, ev, raw) => {
-          if (ev.exchange && !ev.assetHydration) recorder.record(ev.exchange, raw)
+          const exchange = answeredExchangeOf(ev)
+          if (exchange && !ev.assetHydration) recorder.record(exchange, raw)
         },
       },
     )

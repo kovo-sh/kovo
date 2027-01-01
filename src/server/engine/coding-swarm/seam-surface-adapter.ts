@@ -696,7 +696,7 @@ export class RunSurfaceAdapter {
     const authenticated = this.authenticated.has(s.persona)
     const wireObservedServedIdParams = hop?.wireObservedServedIdParams ?? []
     const sighting = {
-      // As the hop was sent: the ledger keeps an action nothing has declared yet (`undeclared2xxActions`).
+      // As the hop was sent: the ledger keeps an action nothing has declared yet (`undeclaredAction`).
       ...(hop === undefined
         ? { origin: identity.origin, ...spelledOperation(identity.operation.key) }
         : hopSpellingOf(hop)),

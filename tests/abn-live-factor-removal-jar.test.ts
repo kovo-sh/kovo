@@ -185,7 +185,7 @@ describe('factor_removal jar round end to end on a benign app', () => {
   it('the jar login consequence slots are gone: the round fails closed before any settlement', async t => {
     const rt = await benignRuntime(t)
     const out = await rt.kernel.runProofScript({
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       mode: 'step_up_bypass',
       args: ARGS,
       script: JAR_SCRIPT,
@@ -202,7 +202,7 @@ describe('factor_removal jar round end to end on a benign app', () => {
       .join('\n')
     assert.ok(bare.includes('guardedFactorless') && !bare.includes('loginCheck'))
     const out = await rt.kernel.runProofScript({
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       mode: 'step_up_bypass',
       args: ARGS,
       script: bare,

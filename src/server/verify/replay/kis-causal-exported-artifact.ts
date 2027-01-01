@@ -76,6 +76,8 @@ function isAnonymousScope(s: unknown): boolean {
       return citesRefusals(s)
     case 'single_tenant_scope_unattested':
       return true
+    case 'authenticated_shared':
+      return isStr(s.outsiderSourceServed)
     case 'unrecognized':
       return false
     default:

@@ -281,6 +281,7 @@ describe('a live persona page inside a lab fork (real Chromium)', () => {
       commit: () => null,
       beforeSend: async () => undefined,
       onUnrecorded: () => undefined,
+      onUnsent: () => undefined,
       onStaticHop: () => undefined,
       onExposedSocketFrame: () => undefined,
       onJarRotated: listener => {

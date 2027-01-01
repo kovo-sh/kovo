@@ -272,6 +272,12 @@ const CODE_MEANINGS: Readonly<Record<string, string>> = {
   economic_conservation: 'Makes or loses money or credit',
   business_logic: 'Breaks a rule of the business',
   protocol_state: 'Skips or repeats a step of a process',
+  jwt_oauth_bypass: 'Accepts a sign-in token the app did not issue',
+  csrf_bypass: 'Another site can act as the user',
+  serial_twin_race: 'Breaks a rule when requests come at once',
+  mixed_op_race: 'Breaks a rule when requests come at once',
+  authority_twin_mass_assign: 'Writes a field the user must not set',
+  prerequisite_omission: 'Skips a required step of a process',
 }
 export const codeLabel = (code: string): CodeLabel => ({
   code,

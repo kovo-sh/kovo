@@ -5,8 +5,8 @@
  * persona while another one served `2xx` there has had none, or on one of several served ids sent together.
  * Nothing is ranked, clipped or gated (Harness Law 3), and no path is guessed: a source route is listed under its mounted
  * spellings, one row each, only on mounts the app named or its handler file's own routes show (`mountedSpellingsOf`).
- * An operation is `(method, path template, wireObservedServedIdParams)`: requests that sent served object ids in different
- * query or body parameters reach different objects, so each distinct set of them is a row of its own, settled by its own rounds.
+ * A row is one `OperationVariantKey` of its operation: requests that sent another undeclared action, or served object ids in
+ * other query or body parameters, do another thing or reach other objects, so each is a row settled by its own rounds.
  */
 import { answersByBaseline } from '../../core/coverage/run-surface-ledger.ts'
 import {
@@ -35,6 +35,12 @@ import {
 import { type ParamName, schemaParamNameOf } from '../../protocol/param-name.ts'
 import { catchAllProjectionOf, showsRoute } from './catch-all-projection.ts'
 import { assertNever } from './seam-contracts.ts'
+import {
+  type OperationVariant,
+  operationVariantsOf,
+  servedIdParamsOfVariant,
+  variantPathOf,
+} from './operation-variants.ts'
 import { withServedIdParams } from './served-id-params.ts'
 import {
   isRedirect,
@@ -45,9 +51,9 @@ import {
 
 /** The families every operation is asked: it stays open until each is settled. */
 const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
-/** The families only an answer that issued a credential asks ({@link issuanceFamiliesOf}). */
-type IssuanceFamily = 'cross_site' | 'protocol_state'
-export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | IssuanceFamily
+/** The families only some answers ask ({@link answerFamiliesOf}). */
+type AnswerFamily = 'cross_site' | 'protocol_state'
+export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | AnswerFamily
 
 /**
  * What one settling verdict answers on its operation:
@@ -120,7 +126,7 @@ export interface ServedOwner {
  */
 export interface OpenOperationRow {
   readonly method: string
-  /** `/template[?declared-branch][#protocol-op]`, spelled as the app serves it. */
+  /** `/template[?declared-branch | ?undeclared-action][#protocol-op]`, spelled as the app serves it. */
   readonly pathTemplate: string
   readonly origin: CanonicalOrigin
   /** {@link UnprovedOperationRow.wireObservedServedIdParams}: the third part of the row's identity. */
@@ -202,55 +208,37 @@ function isSettling(
   }
 }
 
-/** What this run drew and judged on one operation with one set of served-id parameters. */
-interface ServedIdVariant extends Pick<UnprovedOperationRow, 'wireObservedServedIdParams'> {
-  readonly answers: readonly SurfaceAnswer[]
-  readonly proofs: readonly SurfaceProof[]
+/** What this run drew and judged on one variant of an operation. */
+interface JudgedVariant extends OperationVariant {
   readonly settled: SettledCoverage
 }
 
-/**
- * This run's facts on an operation (`null`: nothing named or sent it), split by the served-id parameters of the request
- * behind each, first-seen order. One with no fact of this run is a single variant without parameters.
- */
-function servedIdVariantsOf(
+/** Each variant of an operation (`operationVariantsOf`) with what the rounds that cover it settled. */
+function judgedVariantsOf(
   o: SurfaceOperationRecord | null,
+  declaredBy: readonly SurfaceOperationRecord[],
   arityOf: (elsewhere: readonly string[], tested: readonly ParamName[]) => InputArity,
-): ServedIdVariant[] {
-  const answers = (o?.answers ?? []).filter(a => a.phase !== 'prior_run')
-  const proofs = (o?.proofs ?? []).filter(p => p.phase !== 'prior_run')
-  const keyOf = (fact: SurfaceAnswer | SurfaceProof): string =>
-    JSON.stringify(fact.wireObservedServedIdParams)
-  const sets = new Map([...answers, ...proofs].map(f => [keyOf(f), f.wireObservedServedIdParams]))
-  if (sets.size === 0) sets.set('[]', [])
-  return [...sets].map(([key, wireObservedServedIdParams]) => {
-    const own = {
-      answers: answers.filter(a => keyOf(a) === key),
-      proofs: proofs.filter(p => keyOf(p) === key),
-    }
-    const elsewhere = [...sets.values()]
-      .flat()
-      .filter(name => !wireObservedServedIdParams.includes(name))
-    return {
-      wireObservedServedIdParams,
-      ...own,
-      settled: settledCoverageOf(
-        { ...own, wireObservedServedIdParams },
-        o?.identity.operation ?? null,
-        tested => arityOf(elsewhere, tested),
-      ),
-    }
+): JudgedVariant[] {
+  const variants = operationVariantsOf(o, declaredBy, hasActed)
+  const names = variants.flatMap(v => servedIdParamsOfVariant(v.key))
+  return variants.map(variant => {
+    const own = servedIdParamsOfVariant(variant.key)
+    const elsewhere = names.filter(name => !own.includes(name))
+    const settled = settledCoverageOf(variant, o?.identity.operation ?? null, tested =>
+      arityOf(elsewhere, tested),
+    )
+    return { ...variant, settled }
   })
 }
 
 /**
- * The parameters this run's `input_execution` verdicts tested on `o` whichever served-id parameters its requests carried: one
- * tested beside some of those sets alone is still owed beside another.
+ * The parameters this run's `input_execution` verdicts tested on every variant of `o`: one tested on some of them alone is
+ * still owed on another.
  */
 export function testedInputsOf(o: SurfaceOperationRecord): readonly ParamName[] {
-  const [first = [], ...rest] = servedIdVariantsOf(o, () => ({ kind: 'open_or_schemaless' })).map(
-    v => v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param),
-  )
+  const [first = [], ...rest] = judgedVariantsOf(o, [o], () => ({
+    kind: 'open_or_schemaless',
+  })).map(v => v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param))
   return first.filter(({ plane, name }) =>
     rest.every(tested => tested.some(p => p.plane === plane && p.name === name)),
   )
@@ -341,7 +329,7 @@ function isAccessJudged(
 
 /** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
 function settledCoverageOf(
-  o: Omit<ServedIdVariant, 'settled'>,
+  o: OperationVariant,
   operation: SurfaceOperation | null,
   arityOf: (tested: readonly ParamName[]) => InputArity,
 ): SettledCoverage {
@@ -363,7 +351,7 @@ function settledCoverageOf(
   )
   const isJudged = (persona: string): boolean =>
     isAccessJudged(
-      o.wireObservedServedIdParams,
+      servedIdParamsOfVariant(o.key),
       (accessClaims.get(canonicalPersonaId(persona)) ?? []).map(c => c.addressed),
     )
   const isClosedBy = (c: SettledClaim): boolean => {
@@ -438,47 +426,48 @@ function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
   }
 }
 
-/** Whether the answer's redirect stored a cookie, whatever it says of a sign-in. */
-function redirectStoredCookie({ redirectTarget }: SurfaceAnswer): boolean {
-  const effect = redirectTarget?.effect
-  switch (effect) {
-    case 'session_cookie_issued':
-      return true
-    case 'sign_in_bounce':
+/**
+ * What an answer that bears on a credential asks of its operation. One that issued it, or whose write set a value a later
+ * sign-in used, asks whether the credential's own rules hold (`protocol_state`). A cookie stored by a redirect or a write
+ * also asks whether another site's page can bring that about (`cross_site`): a browser follows the one and submits the
+ * other with no script of the app. A refusal, and a signed-out bounce that stored a visitor cookie, issued nothing.
+ */
+function credentialFamiliesOf(
+  a: SurfaceAnswer,
+  { method, template }: Pick<SurfaceOperation, 'method' | 'template'>,
+): readonly AnswerFamily[] {
+  if (!isServedAnswer(a) && !isTellingRedirect(a, template)) return []
+  const { credentialBearing: bearing } = a
+  switch (bearing.kind) {
     case 'none':
-    case undefined:
-      return false
+      return []
+    case 'issuing_exchange':
+      return ['protocol_state']
+    case 'issued': {
+      const isStored = bearing.carrier !== 'non_cookie'
+      return isStored && (isRedirect(a.status) || isStateChangingMethod(method))
+        ? ['cross_site', 'protocol_state']
+        : ['protocol_state']
+    }
     default:
-      return assertNever(effect, 'RedirectEffect')
+      return assertNever(bearing, 'CredentialBearing')
   }
 }
 
 /**
- * What an answer that issued a credential asks of its operation. Any such answer asks whether the credential's own rules
- * hold (`protocol_state`). A cookie stored by a redirect or a write also asks whether another site's page can bring that
- * about (`cross_site`): a browser follows the one and submits the other with no script of the app. A refusal, and a
- * signed-out bounce that stored a visitor cookie, issued nothing. The ledger holds no fact on how a request was signed in,
- * so a write that issued no cookie is not asked.
+ * What one answer asks beside the families every operation is asked: what its credential does ({@link credentialFamiliesOf}),
+ * and `cross_site` where the app acted on a write that a cookie alone signed in, whatever it answered with: a browser
+ * attaches that cookie to another site's request too.
  */
-function issuanceFamiliesOf(
+function answerFamiliesOf(
   a: SurfaceAnswer,
-  { method, template }: Pick<SurfaceOperation, 'method' | 'template'>,
-): readonly IssuanceFamily[] {
-  if (!isServedAnswer(a) && !isTellingRedirect(a, template)) return []
-  const issued = a.credentialIssued ?? (redirectStoredCookie(a) ? 'cookie' : undefined)
-  switch (issued) {
-    case undefined:
-      return []
-    case 'non_cookie':
-      return ['protocol_state']
-    case 'cookie':
-    case 'both':
-      return isRedirect(a.status) || isStateChangingMethod(method)
-        ? ['cross_site', 'protocol_state']
-        : ['protocol_state']
-    default:
-      return assertNever(issued, 'RecordedCredentialIssuance')
-  }
+  operation: Pick<SurfaceOperation, 'method' | 'template'>,
+): readonly AnswerFamily[] {
+  const isCookieWrite =
+    a.requestAuth === 'cookie_only' &&
+    isStateChangingMethod(operation.method) &&
+    hasActed(a, operation)
+  return [...credentialFamiliesOf(a, operation), ...(isCookieWrite ? ['cross_site' as const] : [])]
 }
 
 /** The families `answers` ask of their operation (`null`: nothing named or sent it), in one fixed order. */
@@ -490,10 +479,10 @@ export function askedProofFamiliesOf({
   readonly operation: Pick<SurfaceOperation, 'method' | 'template'> | null
 }): readonly AskedProofFamily[] {
   const asked = new Set(
-    operation === null ? [] : answers.flatMap(a => issuanceFamiliesOf(a, operation)),
+    operation === null ? [] : answers.flatMap(a => answerFamiliesOf(a, operation)),
   )
-  const byIssuance = (['cross_site', 'protocol_state'] as const).filter(f => asked.has(f))
-  return [...OPEN_ON_EVERY_OPERATION, ...byIssuance]
+  const byAnswer = (['cross_site', 'protocol_state'] as const).filter(f => asked.has(f))
+  return [...OPEN_ON_EVERY_OPERATION, ...byAnswer]
 }
 
 /** What one answer shows the app did with its request: the one reading of it every list of acted operations shares. */
@@ -506,7 +495,7 @@ export function actedBasisOf(
   if (isStateChangingMethod(method) && isSeeOther(a.status) && !isSignInBounce(a))
     return { kind: 'prg_write_3xx' }
   const landing: AuthSinkPathKind | null = authSinkPathKind(a.locationTemplate ?? '')
-  return redirectStoredCookie(a) && landing !== 'login_challenge'
+  return a.redirectTarget?.effect === 'session_cookie_issued' && landing !== 'login_challenge'
     ? { kind: 'credential_issuing_3xx' }
     : { kind: 'not_acted' }
 }
@@ -586,7 +575,7 @@ function proberOwnerPairsOf(
 function openRowOf(
   origin: CanonicalOrigin,
   { key, template }: SurfaceOperation,
-  { wireObservedServedIdParams, answers, proofs, settled }: ServedIdVariant,
+  { key: variant, answers, proofs, settled }: JudgedVariant,
   params: ParamKnowledge,
 ): OpenOperationRow | null {
   const outstandingProofFamilies = settled.outstanding
@@ -602,9 +591,9 @@ function openRowOf(
   ).filter(persona => !servedPersonas.includes(persona))
   return {
     method,
-    pathTemplate: path,
+    pathTemplate: variantPathOf(path, variant),
     origin,
-    wireObservedServedIdParams,
+    wireObservedServedIdParams: servedIdParamsOfVariant(variant),
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
     personaCoverage: personaCoverageOf(answers, template),
     ...(graphqlRefusedPersonas.length > 0 ? { graphqlRefusedPersonas } : {}),
@@ -673,7 +662,7 @@ export function openOperationsOf(
     for (const { operation: at, record } of named) {
       const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
       const spelledBy = [...new Set([...declaredBy, ...(record === null ? [] : [record])])]
-      const variants = servedIdVariantsOf(record, (elsewhere, tested) =>
+      const variants = judgedVariantsOf(record, spelledBy, (elsewhere, tested) =>
         inputArityOf(spelledBy, params, at.template, elsewhere, tested),
       )
       for (const variant of variants) {
@@ -684,7 +673,7 @@ export function openOperationsOf(
           variant.settled.provedParams,
         )
         const row = openRowOf(origin, at, variant, knowledge)
-        if (row !== null) open.set(rowKeyOf({ op: at.key, ...row }), row)
+        if (row !== null) open.set(rowKeyOf({ op: openOpOf(row), ...row }), row)
       }
     }
   }
@@ -724,8 +713,8 @@ export const owingOf = (
   family: AskedProofFamily,
 ): OpenOperationRow[] => rows.filter(r => r.outstandingProofFamilies.includes(family))
 
-/** Whether the row owes a family that only an answer which issued a credential asks ({@link issuanceFamiliesOf}). */
-export const owesIssuance = (r: OpenOperationRow): boolean =>
+/** Whether the row owes a family that only some answers ask ({@link answerFamiliesOf}). */
+export const owesAnswerFamily = (r: OpenOperationRow): boolean =>
   r.outstandingProofFamilies.some(f => f === 'cross_site' || f === 'protocol_state')
 
 /** The acted writes with a family no prove round reached a verdict on. */

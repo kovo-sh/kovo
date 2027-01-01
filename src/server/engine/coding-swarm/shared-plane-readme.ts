@@ -193,7 +193,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
       'operations row per operation and origin, parameters and ids as :id; a ?command= / ?action= of a write, or the query ' +
       'pairs of a script (/page.php?view=a/b.php), have their own row once source or a spec declares it, and so has a branch parameter (?source_id) once kovo-board route ' +
-      'names it. A source route stays as the source spells ' +
+      'names it; until then authEvidence and proofs name the action a write sent as undeclaredAction, and open_operations has ' +
+      'a row per action once the app acted on two or more (the bare path counts as one). A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(open_operations and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
       'base path its served spec or its own redirect named, or under which two routes of the ' +
@@ -203,11 +204,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialIssued?, ' +
-      'graphqlErrors?: {kind, erroredFields}, wireObservedServedIdParams, ' +
+      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialBearing, requestAuth?, ' +
+      'graphqlErrors?: {kind, erroredFields}, undeclaredAction?, wireObservedServedIdParams, ' +
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId, " +
       "baselineEpoch: {kind: 'attested', id} | {kind: 'unread'}}}], " +
-      'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
+      'proofs: [{phase, oracle, persona, attestedOwners, undeclaredAction?, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts, " +
       "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
@@ -235,7 +236,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'open_operations: a proof family no prove of this run settled is still open there (confirmed, refuted or, for access ' +
       'control, sealed for policy review settles it; a reject that faults only its own attempt settles nothing): the OP ' +
       'rows of kovo-board open, claimed ones included; every row is asked authz, input_execution and header_contract; ' +
-      'protocol_state only where a 2xx or redirect issued a credential, cross_site only where a redirect or a write stored a cookie; ' +
+      'protocol_state only where a 2xx or redirect issued a credential or a write set a value a later request was issued one ' +
+      'for (credentialBearing), cross_site only where a redirect or a write stored a ' +
+      'cookie, or the app acted on a write that a cookie alone signed in (requestAuth cookie_only); ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; unsent_source_reads: the other ones; ' +
       'sibling2xxPersonas: answered 2xx by another operation on the same path; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
@@ -257,7 +260,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'stored a cookie and asks for no sign-in) or not_acted; ' +
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
       'redirectTarget: whether the Location leaves the origin, and what its answer did (effect, as in route-ledger.jsonl); ' +
-      "credentialIssued: 'cookie'|'non_cookie'|'both', how its answers handed over a credential (left out: none did); " +
+      "credentialBearing: {kind: 'none'}; {kind: 'issued', carrier: 'cookie'|'non_cookie'|'both'}, how its answers handed " +
+      "over a credential; or {kind: 'issuing_exchange', exchangeId}: this write set a value that the later exchangeId sent " +
+      'and was answered with a credential; ' +
+      "requestAuth: 'cookie_only'|'non_cookie'|'mixed'|'anonymous', what signed the request in, as the host recorded it on " +
+      'the wire (left out: no record says); ' +
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
       'params: undeclared (params=undeclared in kovo-board open): no spec, schema or form names a parameter there or says ' +

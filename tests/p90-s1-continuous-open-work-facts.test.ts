@@ -95,7 +95,12 @@ function harness(t: TestContext) {
     const id = `x${++n}`
     const sent = surface.recordExchange({
       ...{ origin: ORIGIN, method, path, persona, status, exchangeId: id, authenticated: true },
-      ...{ locationTemplate: null, wireObservedServedIdParams: [], attestedOwners: [] },
+      ...{
+        locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
+        wireObservedServedIdParams: [],
+        attestedOwners: [],
+      },
       ...{ universe: { kind: 'canonical' }, workerId: 'w1', roundId: id, liveExemplar: null },
     })
     assert.equal(sent.kind, 'recorded')

@@ -99,7 +99,14 @@ function rootOver() {
   let n = 0
   const answer = (op: string, persona: string, status: number, universe = LIVE): void => {
     const id = `ex-${++n}`
-    const by = { persona, authenticated: true, status, locationTemplate: null, universe }
+    const by = {
+      persona,
+      authenticated: true,
+      status,
+      locationTemplate: null,
+      credentialBearing: { kind: 'none' } as const,
+      universe,
+    }
     const round = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }
     assert.equal(ledger.recordExchange({ ...opOf(op), ...by, ...round }).kind, 'recorded')
   }

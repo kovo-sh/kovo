@@ -48,6 +48,7 @@ function surface(sent: readonly Sent[], source: readonly string[] = [ROOT]) {
       authenticated: true,
       status,
       locationTemplate: null,
+      credentialBearing: { kind: 'none' } as const,
       wireObservedServedIdParams: [],
       attestedOwners: [],
       workerId: 'w1',

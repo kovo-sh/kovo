@@ -1,6 +1,12 @@
+import { assertNever } from '../../../shared/run-status.ts'
 import type { MintedCredentialReachWitness } from '../../core/ports/sealed-effect-witness.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { authorityGainEffectOf, contestedGainOf, type AuthorityGain } from './authority-gain.ts'
+import {
+  authorityGainEffectOf,
+  contestedGainOf,
+  type AuthorityGain,
+  type ContestedGain,
+} from './authority-gain.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
 import { mintedReachEffectOf } from './minted-reach-effect.ts'
 import { rowStateUniverseOf, sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
@@ -66,6 +72,22 @@ const isOutranked = (
     mintedReachEffectOf(snapshot, probe) !== null)
 
 /**
+ * A withdrawal or an opened write is not credited beside a read of the actor's own that a write before the probe may have
+ * opened: that write may be what authorised the probe. An opened read is credited only when the probe alone explains it.
+ */
+function isUndercut(gain: AuthorityGain, contested: ContestedGain): boolean {
+  switch (contested.kind) {
+    case 'uncontested':
+    case 'cause_in_doubt':
+      return false
+    case 'may_authorise_probe':
+      return gain.change !== 'read_opened'
+    default:
+      return assertNever(contested, 'ContestedGain')
+  }
+}
+
+/**
  * Attribute an authority gain to a served-only write or refine a same-fork state delta. A minted reach settled beside a
  * sensor's no-op is never refined, but a flip another write may explain pollutes it as it does a bare answer.
  */
@@ -95,14 +117,17 @@ export function withAuthorityGain(
 
   const input = { snapshot, probe, record }
   const gain = isReach ? null : authorityGainEffectOf(input)
-  if (gain !== null && !isOutranked(snapshot, settled, probe, gain)) {
+  const contested: ContestedGain =
+    run.pollution === 'set_aside' ? { kind: 'uncontested' } : contestedGainOf(input)
+  if (
+    gain !== null &&
+    !isUndercut(gain, contested) &&
+    !isOutranked(snapshot, settled, probe, gain)
+  ) {
     const effect = { ...gain, probeExchangeId: gain.causeExchangeId }
     return { settled: { kind: 'obtained', effect, bearing: settled.bearing }, contested: null }
   }
-  if ((settled.kind !== 'source_only' && !isReach) || run.pollution === 'set_aside')
+  if ((settled.kind !== 'source_only' && !isReach) || contested.kind === 'uncontested')
     return { settled, contested: null }
-  const flip = contestedGainOf(input)
-  if (flip === null) return { settled, contested: null }
-  const others = flip.writesBetween.filter(id => id !== probe.exchangeId)
-  return { settled, contested: flipPollution(flip, others) }
+  return { settled, contested: flipPollution(contested.flip, contested.otherWrites) }
 }

@@ -83,7 +83,13 @@ function rootOver(t: TestContext) {
   let n = 0
   const answer = (op: string, persona: string, status: number): void => {
     const id = `ex-${++n}`
-    const by = { persona, authenticated: true, status, locationTemplate: null }
+    const by = {
+      persona,
+      authenticated: true,
+      status,
+      locationTemplate: null,
+      credentialBearing: { kind: 'none' } as const,
+    }
     const round = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }
     const universe = { kind: 'canonical' } as const
     const out = ledger.recordExchange({ ...opOf(op), ...by, ...round, universe })

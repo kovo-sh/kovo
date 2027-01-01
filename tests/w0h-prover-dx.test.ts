@@ -181,7 +181,7 @@ test('a polluted round names the write behind it and stays refused; a clean one 
 
 test('a defect claim answered like its safe twin is sent to a sink oracle', () => {
   assert.match(
-    hintOf(capsule([PROBE], 'protocol_state')),
+    hintOf(capsule([PROBE], 'serial_twin_race')),
     /\(bare_answer\): prove the claimed defect at its sink .*`file_boundary`/,
   )
   const witness = { kind: 'bare_delta', probeExchangeId: 'p', status: 200 } as const

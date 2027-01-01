@@ -361,6 +361,7 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
             timestamp: 0,
           }),
         ),
+        closeFrameReceived: false,
         closeCode: null,
         closeReason: null,
         error: null,

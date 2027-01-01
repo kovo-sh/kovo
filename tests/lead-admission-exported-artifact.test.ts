@@ -3,10 +3,11 @@
  * refused only on a question its source must answer opens one Tier 2 lead. Every round runs the real `CodingProveHost` ->
  * broker -> live egress -> `exported_artifact_read` kernel, and its capsule is saved, read back and given to the selector.
  *   - handoffs: a file name the owner's requests never spelled (`artifact_capability_url_unproven`), and a round with one
- *     configured tenant (`single_tenant_scope_unattested`), each as CSV text and as a deflated `.xlsx`;
+ *     configured tenant (`single_tenant_scope_unattested`), each as CSV text and as a deflated `.xlsx`, and a source
+ *     record another tenant may read once signed in (`authenticated_shared_scope`);
  *   - the app turns a visitor away with a redirect to its own sign-in portal. No other admission route reads that as a
  *     refusal of the record, so each lead rests on the kernel's judgment alone (`isExportLeftToSource`);
- *   - clean twins the wire itself settles (a published record, a second writer, an outsider who may read the source, a file
+ *   - clean twins the wire itself settles (a published record, a second writer, a file
  *     without the owner's data) stay out, as do a host gap or another causal family that names the same stage.
  * Tier 1 confirms none of them.
  */
@@ -235,9 +236,21 @@ describe('exported artifact: what the kernel leaves to the source opens one Tier
       })
   }
 
+  for (const format of ['csv', 'xlsx'] as const)
+    it(`TP ${format}, an outsider who may read the source: authenticated_shared_scope is admitted`, async t => {
+      const shape = { format, file: 'record_path', twin: 'outsider_reads_source' } as const
+      const { snapshot } = await rejectedRound(t, shape)
+      assert.equal(snapshot.failedStage, 'authenticated_shared_scope')
+      const { leads, drops } = intake(snapshot)
+      assert.deepEqual(drops, {})
+      assert.deepEqual(
+        leads.map(l => [l.admitClass, l.oracle, l.probeExchangeId]),
+        [['control_gap', 'exported_artifact_read', snapshot.claims.probe]],
+      )
+    })
+
   const SETTLED = [
     { twin: 'record_published', afterPlant: '', stage: 'anon_not_auth_guarded' },
-    { twin: 'outsider_reads_source', afterPlant: '', stage: 'outsider_not_refused' },
     { twin: 'file_without_data', afterPlant: '', stage: 'artifact_omits_canary' },
     {
       twin: 'none',

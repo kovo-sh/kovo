@@ -3,7 +3,7 @@
 // A source says only what is. Whether an end is news, the wait knows from `told.mjs`.
 import { endedJobs, peekJob, runningJobs } from './background-job.mjs'
 import { activeRuns } from './active-scans.mjs'
-import { keyPlace, keyReceivedText, keyTurn, MODEL_KEY } from './model-key-state.mjs'
+import { keyPlace, keyReceivedText, keyTurn, MODEL_KEY, toldReceived } from './model-key-state.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { isOpenRouter, keyName } from './model-providers.mjs'
 import { listWorkspace, RpcError } from './rpc.mjs'
@@ -63,8 +63,9 @@ const keySource = (ctx, home) => ({
       case 'received':
         return [over(MODEL_KEY, turn.end, keyReceivedText(home), { came: true })]
       case 'saved': {
-        // Every finished setup has a saved key: that is the end of something only for who has heard that it was open.
-        const isHeardOf = seen.has(MODEL_KEY) || toldMark(home, MODEL_KEY) !== null
+        // Every finished setup has a saved key: that is the end of something only for who has heard that it was open, and not yet that
+        // the key came.
+        const isHeardOf = seen.has(MODEL_KEY) || (toldMark(home, MODEL_KEY) !== null && !toldReceived(home))
         return isHeardOf ? [over(MODEL_KEY, turn.end, `Your ${keyName(place)} is saved.`, { came: true })] : []
       }
       case 'failed': {

@@ -69,10 +69,14 @@ export type WsAssembledMessage = {
 
 type ParsedWsFrame = { fin: boolean; opcode: number; payload: Buffer }
 
+/** What a close frame says: RFC 6455 §5.5.1 lets it carry neither a status code nor a reason. */
+type WsCloseInfo = { readonly code: number | null; readonly reason: string | null }
+const NO_CLOSE_INFO: WsCloseInfo = { code: null, reason: null }
+
 /** How the socket ended. A server's close frame, a socket error and a frame violation can all meet in one session. */
 type SessionEnding = {
-  /** The server's last close frame (`0x8`): status code / UTF-8 reason; both `null` when it sent none. */
-  readonly closeInfo: { readonly code: number | null; readonly reason: string | null }
+  /** The server's last valid close frame (`0x8`), which may name no status code; `null` when it sent none. */
+  readonly closeFrame: WsCloseInfo | null
   /** First transport-level socket error (e.g. a mid-exchange reset). */
   readonly socketError: Error | undefined
 }
@@ -84,7 +88,7 @@ type SessionLife =
   | ({ readonly phase: 'failed'; readonly failure: Error } & SessionEnding)
 const CLOSED = {
   phase: 'closed',
-  closeInfo: { code: null, reason: null },
+  closeFrame: null,
   socketError: undefined,
 } as const satisfies SessionLife
 
@@ -297,9 +301,14 @@ export class WebSocketSession {
     return session
   }
 
-  /** Status code / reason of the server's close frame; both `null` when the server never sent one. */
-  get closeInfo(): { readonly code: number | null; readonly reason: string | null } {
-    return this.life.phase === 'open' ? CLOSED.closeInfo : this.life.closeInfo
+  /** Status code / reason of the server's close frame; both `null` when it named none or never sent one. */
+  get closeInfo(): WsCloseInfo {
+    return (this.life.phase === 'open' ? null : this.life.closeFrame) ?? NO_CLOSE_INFO
+  }
+
+  /** Whether the server sent a valid close frame, with or without a status code; `false` for a dropped socket. */
+  get closeFrameReceived(): boolean {
+    return this.life.phase !== 'open' && this.life.closeFrame !== null
   }
 
   /** Received payload bytes a byte-budget failure released undelivered (`0` when none): counted, never silent. */
@@ -387,9 +396,11 @@ export class WebSocketSession {
       if (frame.opcode === 0xa) continue
       if (frame.opcode === 0x8) {
         // RFC 6455 §5.5.1: an optional 2-byte status code, then an optional UTF-8 reason.
+        // A 1-byte body is neither form: the session is over, but no valid close frame ended it.
+        if (frame.payload.length === 1) return this.end()
         const code = frame.payload.length >= 2 ? frame.payload.readUInt16BE(0) : null
         const reason = frame.payload.length > 2 ? frame.payload.subarray(2).toString('utf8') : null
-        this.end({ closeInfo: { code, reason } })
+        this.end({ closeFrame: { code, reason } })
         return
       }
       this.queue.push(frame)

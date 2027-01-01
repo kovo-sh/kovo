@@ -189,11 +189,12 @@ export async function sendRecordedWsConversation(
 }
 
 /**
- * Whether the app itself ended the conversation: it sent a close frame, or answered the upgrade with a whole HTTP refusal.
- * Otherwise (a broken socket, an upgrade nobody answered, a close by this side alone) it may still be at work on it.
+ * Whether the app itself ended the conversation: it sent a close frame (its status code is optional), or answered the
+ * upgrade with a whole HTTP refusal. Otherwise (a broken socket, an upgrade nobody answered, a close by this side alone) it may
+ * still be at work on it.
  */
 const isFinishedByApp = (res: BrokerWebsocketResult): boolean =>
-  res.closeCode !== null || (res.upgradeStatus !== null && res.upgradeStatus !== 101)
+  res.closeFrameReceived || (res.upgradeStatus !== null && res.upgradeStatus !== 101)
 
 /**
  * An anonymous conversation carries no persona credential: every byte-exact occurrence of an attested credential secret

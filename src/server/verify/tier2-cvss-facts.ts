@@ -6,6 +6,7 @@
  */
 import { assertNever } from '../../shared/run-status.ts'
 import { canonicalRole } from '../core/auth/declared-role-rank.ts'
+import { reachedPersonaOf } from '../core/ports/sealed-effect-witness.ts'
 import {
   assessTenantBoundaryRelation,
   holdsPlatformScope,
@@ -109,7 +110,7 @@ function isCrossTenant(
     case 'credential_takeover':
       return isOfForeignTenant(snapshot, probe, effect.targetPersona, null)
     case 'minted_credential_reach':
-      return isOfForeignTenant(snapshot, probe, effect.counterparty.ownerPersona, null)
+      return isOfForeignTenant(snapshot, probe, reachedPersonaOf(effect.counterparty), null)
     case 'stored_sink_execution':
       return false
     default:

@@ -3,7 +3,7 @@
  * kernel v8 family's one row, so every race / double-spend / conservation label settles here. It settles through the
  * terminal arm, which either
  *   - reads `twins: 'race'`: a host-attested `kovo.sync` burst twin beside its serial twin, its arms carrying no
- *     `mutationCanary` effect witness (that canary race is `protocol_state`'s `mixed_op_race`), through the live
+ *     `mutationCanary` effect witness (that canary race is `mixed_op_race`), through the live
  *     conservation producer (`prove-conservation-producer.ts`), or
  *   - judges a bound readback window. A universal round marks one with `setup` and `probe` the same replay-safe read
  *     (origin, method, URL) by ONE principal, beside a replay-safe `control` read; `roleSlots` then retags the three arms

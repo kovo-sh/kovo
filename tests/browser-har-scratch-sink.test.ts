@@ -197,6 +197,7 @@ async function driveWire(
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: {},
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [...wireSecrets],

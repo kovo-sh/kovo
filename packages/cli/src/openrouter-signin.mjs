@@ -4,7 +4,7 @@
 // The PKCE loopback listener runs in a DETACHED child process (this file is its entry point) for up to 15 minutes.
 // The child owns the PKCE verifier and the key in memory only; it writes non-secret progress to
 // `<kovoHome>/run/openrouter-signin.json` (+ a pidfile). Setup reads that file on every run:
-//   waiting -> needs_human with the same live URL; saved/staged -> the step is done; failure -> recorded durably
+//   waiting -> needs_human with the same live URL; saved -> the step is done; staged -> the key is kept; failure -> recorded durably
 //   (`signin-failure.mjs`), then a fresh listener and a `retry` result that leads with the failure; an ended link ->
 //   a fresh one, and the message says so.
 // Kovo never opens the sign-in page: the message says what it is for, and the user clicks the link.
@@ -32,7 +32,8 @@ const PID_FILE = 'openrouter-signin.pid'
 const LISTENER_START_MS = 10_000
 
 /**
- * @typedef {'save' | 'stage'} SignInSink  save = through the running Kovo server; stage = kept in `pendingKeyFile` over a Windows reboot
+ * @typedef {'save' | 'stage'} SignInSink  save = through the running Kovo server; stage = kept in
+ *   `pendingKeyFile` until that runs
  * @typedef {{ sink: SignInSink, home: string, conn: {url: string, origin: string} | null,
  *   openRouterOrigin?: string, timeoutMs: number }} ListenerConfig
  * @typedef {{source: string, profileId: string, profileName: string, model: string,
@@ -341,12 +342,15 @@ export async function browserSignIn(ctx, home, options) {
   const state = readSignInState(home)
   /** @type {SignInFailure | null} */
   let prior = null
-  if (state && state.sink === options.sink) {
+  // A link from before the server ran still works: its key is kept, and saved by the call after it.
+  if (state && (state.sink === options.sink || state.sink === 'stage')) {
     switch (state.kind) {
       case 'saved':
         stopSignInListener(home)
         return { kind: 'ready', ...state.profile }
       case 'staged':
+        // Else that key has been saved, or removed, since.
+        if (pendingKeyRecord(home) === null) break
         stopSignInListener(home)
         return { kind: 'staged' }
       case 'waiting':

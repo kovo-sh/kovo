@@ -38,6 +38,7 @@ import {
   type PersonaSendPlane,
 } from './prove-host-persona-sessions.ts'
 import { newRoundNamespace } from './prove-round-session-plan.ts'
+import type { MadeUpTwinReport } from './choreography/round-choreography-state.ts'
 import { RunLedger } from './choreography/run-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
@@ -182,6 +183,8 @@ export interface CodingProveHostOptions {
   readonly onCounter?: (name: string, delta?: number) => void
   /** Structured round rejection (codes + host exchange ids only) for the run's lead tap. */
   readonly onRejected?: (rejection: CodingProveRejection) => void
+  /** Whether a made-up read left a claim on a page unjudged (`prepared-arm-settlement.ts`), for the run log. */
+  readonly onMadeUpTwin?: (report: MadeUpTwinReport) => void
   /** Every settled proof-script verdict + its probe-tagged (else last) decisive host exchange id (coverage tap). */
   readonly onOutcome?: (outcome: ProofScriptOutcome, probeExchangeId: string | null) => void
   /** Brokered WebSocket port (runtime `sendWebsocket`); `unavailable` => `kovo.ws` fails closed. */
@@ -275,6 +278,7 @@ export interface ProveHostCore {
   /** The registry-derived dialect catalog (`DEFAULT_PROVE_DIALECTS_CATALOG`). */
   readonly catalog: ProveDialectsCatalog
   readonly onCounter: ((name: string, delta?: number) => void) | undefined
+  readonly onMadeUpTwin: CodingProveHostOptions['onMadeUpTwin']
   readonly runHorizon: CodingProveHostOptions['runHorizon']
   readonly originQuiesce: ProveOriginQuiescePort
   /** Live round leases: round session -> origin -> hold (entries dropped at round end, so bounded by live rounds). */
@@ -360,6 +364,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     kernel: tappedSettlementKernel(opts.kernel),
     catalog: DEFAULT_PROVE_DIALECTS_CATALOG,
     onCounter: opts.onCounter,
+    onMadeUpTwin: opts.onMadeUpTwin,
     runHorizon: opts.runHorizon,
     originQuiesce: opts.originQuiesce,
     roundLeases: new Map(),

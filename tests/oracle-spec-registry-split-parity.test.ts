@@ -129,6 +129,9 @@
  * rest of its spec byte-identical.
  * The K3 `cross_account_enrollment` settlement cutover adds its own route row (`cross_account_enrollment.route.ts`); the
  * probe synonym of its enrollment role and the example's anonymous read after enrollment re-pinned it.
+ * The `protocol_state` row, split into one route row per sub-oracle, is gone: each new row pins its own digest.
+ * The `provesCredentialCheck` declaration (a tenancy confirm never closes the skipped check) re-pinned jwt_oauth_bypass and
+ * step_up_bypass, the rest of each spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -165,7 +168,13 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:anti_abuse_parity', '7c1edc484ab27e63'],
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
-  ['route:protocol_state', '86427ee3713e3a1a'],
+  ['route:jwt_oauth_bypass', '6861fa47a82fec27'],
+  ['route:csrf_bypass', 'afbcb464ae2968a3'],
+  ['route:serial_twin_race', '49241b2358693c6f'],
+  ['route:mixed_op_race', '75933041a1c8b2cf'],
+  ['route:authority_twin_mass_assign', '2cd26b88b081cb3b'],
+  ['route:step_up_bypass', '457cd2eaf7f22aa7'],
+  ['route:prerequisite_omission', '8b4a5d2f9d3df528'],
   ['route:forced_session_invalidation', '5f7e55312a56a003'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
   ['route:cross_account_enrollment', 'b26f942a2e258129'],
@@ -186,7 +195,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '2867f1571c6482b233d13c77cc220bf0218b12ea6ef8f4d54d02971da1b1e015'
+const PRE_SPLIT_REGISTRY_SHA256 = 'fd5555cf3ebfc7a75689ab93ba6507f79b424eddf81197e7f81ca2bd165c8ca8'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

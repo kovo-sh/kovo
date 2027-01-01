@@ -12,7 +12,7 @@ import { SEED_AGAIN } from './lab-database.mjs'
 import { isOtherLabs } from './lab-own-names.mjs'
 import { removeEach } from './persona-test-output.mjs'
 import { THIS_COMPUTER, kovoCommand, userShellQuote } from './user-command.mjs'
-import { assertNever } from './util.mjs'
+import { assertNever, urlOrNull } from './util.mjs'
 
 /**
  * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInStep} SignInStep
@@ -508,7 +508,7 @@ function originToAllow(url, ctx) {
  * @param {string | null} url where it led @param {string | null} project this lab's @returns {Fix[] | null} null for any other address
  */
 function otherFolderFix(url, project) {
-  const at = url === null ? null : URL.parse(url)
+  const at = url === null ? null : urlOrNull(url)
   if (at === null || project === null || !isOtherLabs(project, at.hostname)) return null
   return [{
     text: `The account and its secret are not the problem, so do not remove the persona: the app leads to ${at.origin}, `

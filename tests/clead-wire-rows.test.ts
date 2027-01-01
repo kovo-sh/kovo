@@ -364,6 +364,25 @@ describe('authority flips', () => {
     ])
   })
 
+  test('a stored write body tells two requests apart; one whose blob is gone may be either', async t => {
+    const note = (status: number, author: string) =>
+      rest('member_a', 'POST', '/api/notes', status, JSON.stringify({ author }))
+    const storedFlips = async (after: Hit, lost: number | null): Promise<number> => {
+      const { storage, run, ids } = await recordedRun(t, [note(403, 'guest'), WRITE, after])
+      if (lost !== null)
+        storage.client
+          .prepare("UPDATE broker_exchanges SET req_body_artifact_id = 'gone' WHERE id = ?")
+          .run(ids[lost]!)
+      const events: string[] = []
+      const rows = [...streamRunWireSummaries(storage, run.id, e => events.push(e))]
+      assert.equal(events.includes('request_unreadable'), lost !== null)
+      return authorityFlipsOf(rows).length
+    }
+    assert.equal(await storedFlips(note(201, 'guest'), null), 1)
+    assert.equal(await storedFlips(note(201, 'alice'), null), 0)
+    for (const lost of [0, 2]) assert.equal(await storedFlips(note(201, 'alice'), lost), 1)
+  })
+
   const wide = (status: number, response: string) =>
     gql('member_a', status, '{ invoice(id: 7) { total auditNote } }', response)
   const narrow = (status: number, response: string) => gql('member_a', status, invoice(7), response)

@@ -50,7 +50,7 @@ describe('a live race keeps a sign-in its setup blocks did not make', () => {
         const { origin } = await listen(t, voucherApp(twin, log))
         const rt = await createSeamScanRuntime({ target: origin, personas: MEMBER })
         t.after(() => rt.dispose())
-        const out = await rt.kernel.runProofScript({ oracle: 'protocol_state', script })
+        const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script })
         const dump = JSON.stringify([out, log], null, 1)
         assert.equal(out.confirmed, twin === 'vulnerable', dump)
         if (twin === 'clean')

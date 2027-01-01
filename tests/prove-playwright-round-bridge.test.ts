@@ -224,6 +224,7 @@ function harness(
       session: 'round-jar',
       ...(opts.control ? { sessionGroupRole: 'control' as const } : {}),
     },
+    beforeWireSend: async () => undefined,
     quiesceOf: async origin => {
       const admitted = { ...(await HOP_LEASE_ONLY(origin)) }
       admissions.push(admitted)

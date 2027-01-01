@@ -208,7 +208,7 @@ describe('kovo.sync: host-synchronized heterogeneous and homogeneous barriers', 
   it('proof: arms ride the round lease shared with the serial twin; released at round end', async t => {
     const { host, held, events, seen } = await harness(t)
     await host.runProofScript({
-      oracle: 'protocol_state',
+      oracle: 'serial_twin_race',
       mode: 'serial_twin_race',
       script: `
         await kovo.setup(() => kovo.user('alice').fetch('/fresh/r', { method: 'POST', json: {} }))

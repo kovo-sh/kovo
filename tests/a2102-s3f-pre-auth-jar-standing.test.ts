@@ -190,7 +190,7 @@ function reached(s: KernelInputSnapshotV1): void {
   assert.equal(effect.carrier, 'session_cookie')
   assert.equal(effect.control.kind, 'refused_before_issuance')
   assert.equal(s.facts.find(f => f.exchangeId === effect.control.exchangeId)?.status, 401)
-  assert.equal(effect.counterparty.ownerPersona, 'owner')
+  assert.deepEqual(effect.counterparty, { kind: 'planted_value_served', ownerPersona: 'owner' })
   const settled = thinWireEffectOf(s, WIRE_ONLY)
   assert.ok(settled.kind === 'live_effect', JSON.stringify(settled))
   assert.deepEqual(settled.effect, effect)

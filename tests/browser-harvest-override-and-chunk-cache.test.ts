@@ -159,6 +159,7 @@ function harness(runId: string, respHeaders: Record<string, string>) {
     pageOrigin: APP,
     persona,
     brokerScope: { runId, forkDial },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],

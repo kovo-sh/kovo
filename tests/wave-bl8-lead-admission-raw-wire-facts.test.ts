@@ -91,7 +91,7 @@ test('non-authz capsules are never vetoed by an anonymous 2xx on the exact probe
     ['redirect', 'header_contract', { headerContract: { kind: 'open_redirect' } }],
     ['browser_exec', 'causal_authz', { causal: { family: 'browser_exec' } }],
     ['ssrf_canary', 'causal_authz', { causal: { family: 'oob_custody' } }],
-    ['protocol_state', 'causal_authz', { causal: { family: 'jwt_oauth_bypass' } }],
+    ['race', 'causal_authz', { causal: { family: 'mixed_op_race' } }],
     ['missing_authentication', 'causal_authz', { causal: { family: 'missing_authentication' } }],
   ]
   for (const [name, oracle, family] of nonAuthz) {
@@ -108,6 +108,7 @@ test('access-control / tenancy capsules: exact-target substantive anonymous 2xx 
     ['intra_tenant_rbac', {}],
     ['causal_authz', { causal: { family: 'tenancy_canary' } }],
     ['causal_authz', { causal: { family: 'intra_tenant_rbac' } }],
+    ['causal_authz', { causal: { family: 'jwt_oauth_bypass' } }],
   ]
   for (const [oracle, family] of authz) {
     const res = select([row('k', PUBLIC_DATA, { oracle, family })])

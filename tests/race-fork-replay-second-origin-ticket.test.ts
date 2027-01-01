@@ -117,7 +117,7 @@ async function prove(
 }
 
 describe('a race on the target with a ticket from a second origin', () => {
-  for (const oracle of ['universal', 'protocol_state'])
+  for (const oracle of ['universal', 'serial_twin_race'])
     for (const inSetup of [false, true])
       for (const twin of ['vulnerable', 'clean'] as const)
         it(`${oracle}: the ${twin} target, ticket drawn ${inSetup ? 'in' : 'before'} setup`, async t => {
@@ -130,7 +130,7 @@ describe('a race on the target with a ticket from a second origin', () => {
   it('tickets that lose value as they are drawn never confirm a lawful target', async t => {
     // Each proof round draws three: its live attempt, then its first and its last twin, whose ticket is worth less.
     const usesOf = (n: number): number => (n % 3 === 0 ? 1 : 2)
-    const { out, dump } = await prove(t, 'clean', 'protocol_state', { usesOf })
+    const { out, dump } = await prove(t, 'clean', 'serial_twin_race', { usesOf })
     assert.equal(out.confirmed, false, dump)
   })
 

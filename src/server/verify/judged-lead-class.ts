@@ -31,12 +31,16 @@ export type SealedFamily =
   | 'matrix_sweep'
 
 /** The families no route row answers for: a new one without a case below is a `tsc` error. */
-type RowlessFamily = Exclude<SealedFamily, GeneratedRouteName | ProveSettlementKind>
+type RowlessFamily = Exclude<
+  SealedFamily,
+  GeneratedRouteName | Exclude<ProveSettlementKind, ProtocolStateOracleId>
+>
 
 /** The CWE of a claim no registry names, from the question its review argued. */
 function cweOfQuestion({ kind }: SettledQuestion): CweId {
   switch (kind) {
     case 'access_control':
+    case 'credential_check':
       return 'CWE-284'
     case 'defect':
       return 'CWE-20'
@@ -74,21 +78,11 @@ export function settledClassOf(vulnClass: string): string | null {
     case 'small_domain_transition':
       return 'bfla'
     case 'exported_artifact_read':
-    case 'step_up_bypass':
+    // A row of an older run, sealed before each protocol route had its own name.
+    case 'protocol_state':
       return 'auth_bypass'
-    case 'jwt_oauth_bypass':
-      return 'jwt_forgery'
-    case 'csrf_bypass':
-      return 'csrf'
     case 'blind_exec':
       return 'command_injection'
-    case 'authority_twin_mass_assign':
-      return 'mass_assignment'
-    case 'serial_twin_race':
-    case 'mixed_op_race':
-      return 'race_condition'
-    case 'prerequisite_omission':
-      return 'business_logic'
     case 'dual_tenant_abac':
     case 'temporal_revocation':
     case 'cryptographic_scope_replay':

@@ -167,8 +167,14 @@ export function harness(t: TestContext, platform = 'linux') {
     },
     // Reads the picked folder with git; tests that need it pass the real one (`crlfScripts: undefined`).
     crlfScripts: async (): Promise<string[]> => [],
-    // The browser sign-in is a detached listener; tests must never spawn it.
-    browserSignIn: async (): Promise<Record<string, unknown>> => {
+    // The browser sign-in is a detached listener; tests must never spawn it. A test about the link that is given before Kovo runs
+    // brings a sign-in of its own.
+    browserSignIn: async (
+      _ctx?: unknown,
+      _home?: unknown,
+      options?: { sink: string },
+    ): Promise<Record<string, unknown>> => {
+      if (options?.sink === 'stage') return { kind: 'staged' }
       calls.push('model_key')
       return model
     },

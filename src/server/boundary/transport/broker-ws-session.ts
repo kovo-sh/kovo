@@ -163,6 +163,10 @@ export class BrokerWsSession {
     return this.#session.closeInfo
   }
 
+  get closeFrameReceived(): boolean {
+    return this.#session.closeFrameReceived
+  }
+
   get socketError(): Error | undefined {
     return this.#session.socketError
   }

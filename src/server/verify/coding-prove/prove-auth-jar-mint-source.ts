@@ -5,7 +5,9 @@
  * script resolves (`roundExchangeIdOfResponse`), and only to a row of the running round. That row must be
  *  - a whole `2xx` answer to a state-changing request: a token a read serves may be a standing key no one just minted;
  *  - of the copy of the target the round dials now;
- *  - sent without a persona's vault value: that login is the persona's own session, never a fresh credential.
+ *  - sent without a persona's vault value: that login is the persona's own session, never a fresh credential;
+ *  - on a `kovo.jar()`, sent before any hop that carried a persona's own secret: from that login on the jar may act as the
+ *    persona while its hops are recorded as `anonymous`, so its token would be stated as minted by nobody signed in.
  * `JarBearerCustody.adopt` then applies the freshness rules every jar token meets. A held token is masked out of the
  * recorded row, which was committed before the host knew the leaf held a credential.
  */
@@ -35,6 +37,7 @@ type JarMintSourceGap =
   | 'from_not_round_response'
   | 'from_safe_method'
   | 'from_carried_vault_secret'
+  | 'from_persona_signed_in_jar'
   | 'minted_bearer_universe_split'
   | JarBearerGap
 
@@ -47,6 +50,9 @@ const GAP_MOVE = {
   from_carried_vault_secret:
     "that request carried a user.secret() value, so its token is the persona's own session; send the login on " +
     "kovo.jar({ bearer: '/access_token' }) instead",
+  from_persona_signed_in_jar:
+    "an earlier request of that jar carried a user's own secret, so its token may be that user's; mint it with that " +
+    "user's own fetch (const mint = await user.fetch(url, { method: 'POST' })), or on a jar that never sent the secret",
   minted_bearer_universe_split:
     'the token was minted on another copy of the target than this round now reaches; mint and open the jar on one copy',
   mint_not_whole_2xx: 'the minting response must be a whole 2xx',
@@ -69,11 +75,32 @@ export const JAR_OPTION_HANDLES: RealmSnapshotPolicy = Object.freeze({
     path.length === 1 && path[0] === 'from',
 })
 
+/** What the jar that sent a mint knows of the secrets its hops carried. */
+interface MintJar {
+  /** Its exchanges, in the order they were sent. */
+  readonly exchangeIds: readonly string[]
+  readonly vaultSecretExchangeIds: ReadonlySet<string>
+  readonly personaSecretExchangeIds: ReadonlySet<string>
+}
+
+/** The jar that sent an exchange (`undefined`: none did). */
+type MintJarOf = (exchangeId: string) => MintJar | undefined
+
+/** Why the secrets `jar` sent up to its hop `mintId` leave the token's minter unknown, or `null`. */
+function jarSecretGapOf(jar: MintJar | undefined, mintId: string): JarMintSourceGap | null {
+  if (jar === undefined) return null
+  if (jar.vaultSecretExchangeIds.has(mintId)) return 'from_carried_vault_secret'
+  const before = jar.exchangeIds.slice(0, jar.exchangeIds.indexOf(mintId))
+  return before.some(id => jar.personaSecretExchangeIds.has(id))
+    ? 'from_persona_signed_in_jar'
+    : null
+}
+
 /** The exchange `from` names, or why it can mint nothing. */
 function mintOf(
   state: RoundState,
   from: unknown,
-  carriedVaultSecret: (exchangeId: string) => boolean,
+  jarOf: MintJarOf,
 ): RecordedProveExchange | JarMintSourceGap {
   const id = roundExchangeIdOfResponse(from)
   const mint = typeof id === 'string' ? state.exchanges.find(e => e.exchangeId === id) : undefined
@@ -82,7 +109,7 @@ function mintOf(
   const { status, responseHeaders } = mint
   if (!isWholeOkStatus(status) || status === 206 || carriesBrokerCutMark(responseHeaders))
     return 'mint_not_whole_2xx'
-  return carriedVaultSecret(mint.exchangeId) ? 'from_carried_vault_secret' : mint
+  return jarSecretGapOf(jarOf(mint.exchangeId), mint.exchangeId) ?? mint
 }
 
 /**
@@ -93,14 +120,14 @@ export function adoptMintedBearer(
   state: RoundState,
   custody: JarBearerCustody,
   from: unknown,
-  carriedVaultSecret: (exchangeId: string) => boolean,
+  jarOf: MintJarOf,
   fail: (problem: string) => Error,
 ): string {
   const refuse = (reason: JarMintSourceGap): Error => {
     countBearerOutcome(core, { kind: 'refused', reason })
     return fail(`from: ${reason}: ${GAP_MOVE[reason]}`)
   }
-  const mint = mintOf(state, from, carriedVaultSecret)
+  const mint = mintOf(state, from, jarOf)
   if (typeof mint === 'string') throw refuse(mint)
   const mintedOn = mintedForkScopeOf(state.fork, mint.exchangeId)
   const { forkDial } = forkDialWireOf(activeDialOf(state.fork))

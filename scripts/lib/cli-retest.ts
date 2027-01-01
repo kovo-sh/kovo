@@ -10,7 +10,8 @@
  * refuted the proof over a target that answered), `1` = reproduced, `2` = inconclusive or any setup / transport error.
  *
  * A proof may change what the app stores (a `DELETE`, an upload). In a lab on the user's own computer the retest repeats that
- * by itself, as a scan does; anywhere else only with `--yes`, and without it the retest ends as `2`, never with a verdict.
+ * by itself; anywhere else, a private network and `host.docker.internal` included, only with `--yes`, and without it the
+ * retest ends as `2`, never with a verdict.
  */
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -29,7 +30,7 @@ import {
   personaSecrets,
   resolveRunPersonas,
 } from '../../src/server/boundary/custody/vault.ts'
-import { isLocalLabAutoApprovalOrigin } from '../../src/server/boundary/transport/approval-judge.ts'
+import { classifyHostLiteral } from '../../src/server/boundary/egress/gateway-address.ts'
 import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
 import {
   STATE_CHANGE_APPROVED,
@@ -102,6 +103,13 @@ class RetestSetupError extends Error {
   }
 }
 
+/**
+ * Whether `origin` is this computer by its address or name alone. A name that has to be looked up is not, nor is a private
+ * address: a team's shared server may be there.
+ */
+const isThisComputer = (origin: string): boolean =>
+  classifyHostLiteral(new URL(origin).hostname) === 'loopback'
+
 function parseRetestArgs(argv: readonly string[]): RetestCliOptions & { readonly json: boolean } {
   const { values, positionals } = parseArgs({
     args: [...argv],
@@ -129,7 +137,7 @@ function parseRetestArgs(argv: readonly string[]): RetestCliOptions & { readonly
     personasPath: values.personas ? resolve(values.personas) : null,
     findingId: values['finding-id'] ?? basename(artifactPath, extname(artifactPath)),
     localLab,
-    mayChangeState: values.yes === true || (localLab && isLocalLabAutoApprovalOrigin(origin)),
+    mayChangeState: values.yes === true || (localLab && isThisComputer(origin)),
     json: values.json === true,
   }
 }

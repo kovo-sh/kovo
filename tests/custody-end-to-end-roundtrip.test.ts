@@ -334,6 +334,7 @@ describe('scoped browser', () => {
     await interceptBrowserRequest(route, context, wireTapDeps, {
       ...{ broker, grant: grantOf(persona), tier: 3, allowLocalLab: true, assetScope: undefined },
       ...{ pageOrigin: origin, persona: persona.handle, brokerScope: scope, secrets: [] },
+      beforeWireSend: async () => undefined,
       ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard: UNGUARDED_REQUESTS, timeoutMs: 2_000 },
       ...{ signal: AbortSignal.timeout(2_000), xhrBodyBudget: { chars: 0 } },
       onDenied: d => void denied.push(d.reason.kind === 'policy' ? d.reason.code : d.reason.kind),

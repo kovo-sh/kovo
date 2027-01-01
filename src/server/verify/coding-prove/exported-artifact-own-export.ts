@@ -4,11 +4,16 @@
  * recognizes that answer, so the producer arms the round in the kernel's `single_tenant_scope_unattested` scope, which
  * judges every other wire law and then always rejects for policy review; and it words the rejection for the author.
  * It can only withhold a Tier 1 verdict: that scope never confirms.
+ * It also recognizes a source record every signed-in user may read: the other tenant's own read of it was served with
+ * the owner's canary. That round is armed in the `authenticated_shared` scope, which never confirms either.
  * An answer rules the owner's data out only when all of it was read: whole text, or an archive (ZIP / `.xlsx`, gzip, tar)
  * whose every member and container text the strict kernel codec decodes. Any other body is `unreadable`.
  */
 import { singleHeader } from '../../core/http/rfc-transport-headers.ts'
-import type { ExportedArtifactRejectReason } from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
+import type {
+  AnonymousScopeCustody,
+  ExportedArtifactRejectReason,
+} from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import { canonicalizeReflectionText } from '../../kernel/fact-graph/text-codecs.ts'
 import {
   archiveFormat,
@@ -51,6 +56,8 @@ type OwnExportDecline =
 
 export type OwnExportReading =
   | { readonly kind: 'own_export' }
+  /** The other tenant's own source read was served and shows the owner's canary: no refusal of the source exists. */
+  | { readonly kind: 'source_shared'; readonly answer: RecordedProveExchange }
   | { readonly kind: 'declined'; readonly arm: OwnExportDecline }
   /** Only this served export stands in the way: its body was cut, or is no text or archive read to its last byte. */
   | { readonly kind: 'export_unreadable'; readonly answer: RecordedProveExchange }
@@ -111,6 +118,13 @@ function sourceDecline(e: RecordedProveExchange, s: OutsiderSends): OwnExportDec
   return texts.some(t => spells(t, s.canary)) ? 'source_shows_owner' : null
 }
 
+/** A whole `200` text answer that spells the canary verbatim (the kernel reads nothing looser as shared). */
+const showsSharedSource = (e: RecordedProveExchange, canary: string): boolean =>
+  isPlainOkStatus(e.status) &&
+  e.binaryCustody === undefined &&
+  isWholeAnswer(e, null) &&
+  e.responseBody.includes(canary)
+
 /** One served export: the other tenant's own, unread, or the arm that shows it is not. */
 function exportReading(e: RecordedProveExchange, s: OutsiderSends): OwnExportReading {
   if (!isServedOk(e)) return { kind: 'declined', arm: 'export_not_served' }
@@ -125,11 +139,15 @@ function exportReading(e: RecordedProveExchange, s: OutsiderSends): OwnExportRea
 
 /**
  * Whether every source read by the other tenant was refused, or served it a whole `200` without the owner's data (a list
- * scoped to its tenant), yet the export request served it an export of its own. A `declined` round keeps the cited
+ * scoped to its tenant), yet the export request served it an export of its own. A source read that showed it the owner's
+ * record is `source_shared`, unless any send of it was refused: that refusal may still confirm. A `declined` round keeps the cited
  * controls, which the kernel rejects as `outsider_not_refused`; a decline outranks an unreadable export.
  */
 export function outsiderGotOwnExport(s: OutsiderSends): OwnExportReading {
   if (s.source.length === 0) return { kind: 'declined', arm: 'source_unsent' }
+  const shared = s.source.find(e => showsSharedSource(e, s.canary))
+  if (shared !== undefined && !s.source.some(isRefused))
+    return { kind: 'source_shared', answer: shared }
   for (const e of s.source) {
     const arm = sourceDecline(e, s)
     if (arm !== null) return { kind: 'declined', arm }
@@ -142,11 +160,28 @@ export function outsiderGotOwnExport(s: OutsiderSends): OwnExportReading {
   )
 }
 
+/** The never-confirming scope such a reading arms (`null`: the round cites the other tenant's answers as refusals). */
+export function unrefusedScopeOf(r: OwnExportReading): AnonymousScopeCustody | null {
+  switch (r.kind) {
+    case 'own_export':
+      return { kind: 'single_tenant_scope_unattested' }
+    case 'source_shared':
+      return { kind: 'authenticated_shared', outsiderSourceServed: r.answer.exchangeId }
+    case 'declined':
+    case 'export_unreadable':
+      return null
+    default:
+      return assertNever(r, 'OwnExportReading')
+  }
+}
+
 /** The activation counter of one reading: which arm declined, or that the export stayed unread. */
 export function ownExportCounterOf(r: OwnExportReading): string {
   switch (r.kind) {
     case 'own_export':
       return 'outsider_own_export'
+    case 'source_shared':
+      return 'outsider_source_shared'
     case 'declined':
       return `outsider_own_export_declined.${r.arm}`
     case 'export_unreadable':
@@ -176,13 +211,21 @@ export function unreadableExportSteering(
 }
 
 const SCOPE_UNATTESTED: ExportedArtifactRejectReason = 'single_tenant_scope_unattested'
+const SCOPE_SHARED: ExportedArtifactRejectReason = 'authenticated_shared_scope'
 
 /** What the author does next after such a round passed every other wire law (`null`: refused on something else). */
 export function ownExportSteering(
   request: ExportedArtifactCausalRequest,
   { unsat }: CausalProofMiss,
 ): string | null {
-  if ('cause' in unsat || unsat.reason !== SCOPE_UNATTESTED) return null
+  if ('cause' in unsat) return null
+  if (unsat.reason === SCOPE_SHARED)
+    return (
+      `The other tenant was served the same source read and saw the owner's data, so signed-in users share this record ` +
+      `and no refusal of another tenant exists. Every other wire check passed and the host sealed the round for policy ` +
+      `review (${SCOPE_SHARED}): do not repeat it.`
+    )
+  if (unsat.reason !== SCOPE_UNATTESTED) return null
   const trigger = request.ledger.find(r => r.exchangeId === request.exportTrigger)
   const own = request.ledger.find(
     r =>

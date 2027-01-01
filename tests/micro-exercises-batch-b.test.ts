@@ -45,8 +45,8 @@ const SERVERS_AT_START = listeningServers()
 const ORACLES: Readonly<Record<string, readonly string[]>> = {
   ex17: ['query_differential'],
   ex18: ['oob_custody'],
-  ex19: ['protocol_state'],
-  ex20: ['protocol_state'],
+  ex19: ['csrf_bypass', 'step_up_bypass'],
+  ex20: ['jwt_oauth_bypass'],
   ex21: ['tenancy_canary'],
   ex22: ['timing_dose'],
 }

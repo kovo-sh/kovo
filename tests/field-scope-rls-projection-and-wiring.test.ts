@@ -11,6 +11,7 @@
  * projection, a delete between the privileged read and the 404 masks, a 410 mask and an undecoded JSON body.
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -443,6 +444,7 @@ function round(arms: readonly Arm[], params: Readonly<Record<string, unknown>>, 
   const state = {
     choreography: { ...newRoundChoreographyState(), madeUpTwins },
     hostClock: newRoundOrderClock(),
+    fork: newSharedRoundForkLedger(),
     round: 1,
     exchanges,
     seq: 100,

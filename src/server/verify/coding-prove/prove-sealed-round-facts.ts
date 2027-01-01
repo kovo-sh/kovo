@@ -235,6 +235,8 @@ export interface SealedRoundFacts extends RoundClaimFacts {
   readonly twinKind: ProveTwinKind | 'none'
   /** Whether those twins are a {@link serialFirstLiveRace}. */
   readonly serialFirstRace: boolean
+  /** Whether those twins are a {@link readbackSerialTwinRace}. */
+  readonly readbackSerialRace: boolean
   /** The round's explicit Mode 2 recording ({@link crossSiteClaimOf} reads it). */
   readonly crossSite: CrossSiteSurfaceFact
   /** Host-attested `kovo.sync` barrier releases of the round (PGT-E4 `burstReleasesOf`). */
@@ -350,6 +352,7 @@ export function sealedRoundFactsOf(
     queuedExport: ledgerArmsOf(state).kind === 'derived',
     twinKind: roundTwinsOf(state.proveCalls)?.of ?? 'none',
     serialFirstRace: serialFirstLiveRace(roundTwinsOf(state.proveCalls)),
+    readbackSerialRace: readbackSerialTwinRace(roundTwinsOf(state.proveCalls), state),
     crossSite,
     burstReleases: releases.length,
   }
@@ -371,6 +374,29 @@ export function roundTwinsOf(
 export const serialFirstLiveRace = (
   twins: Extract<ProveCallTwins, { kind: 'twins' }> | null,
 ): boolean => twins?.of === 'race' && twins.runs[0]?.role === 'serial'
+
+/**
+ * Whether `race` twins settle as `serial_twin_race`: the host ran them in place, serial first, or each on its own fork
+ * (no shared budget there, so either order is sound), and no arm carried an own
+ * `mutationCanary` effect witness (one its twin's setup did not mint), so only the conserved readback number can count
+ * their effects.
+ */
+function readbackSerialTwinRace(
+  twins: Extract<ProveCallTwins, { kind: 'twins' }> | null,
+  { exchanges, mints }: Pick<SealedRoundSource, 'exchanges' | 'mints'>,
+): boolean {
+  if (twins === null) return false
+  const handlesOf = (id: string): readonly string[] =>
+    exchanges.find(e => e.exchangeId === id)?.usedHandles ?? []
+  const carriesWitness = (run: (typeof twins.runs)[number]): boolean => {
+    const setup = new Set(handlesOf(run.fresh))
+    return run.arms.some(id =>
+      handlesOf(id).some(h => mints.get(h)?.kind === 'mutationCanary' && !setup.has(h)),
+    )
+  }
+  const isolated = twins.of === 'race' && twins.runs.every(r => r.universe.kind === 'fork')
+  return (serialFirstLiveRace(twins) || isolated) && !twins.runs.some(carriesWitness)
+}
 
 /** {@link SealedSettleSeries} of one recorded series (a member the round did not record is never owned). */
 function sealedSeriesOf(

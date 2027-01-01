@@ -83,6 +83,14 @@ function assertTwins(app: App, check: (typeof CHECKS)[number], status: number): 
   assert.ok(lines.indexOf('bare') < lines.indexOf('made_up'), lines.join())
 }
 
+type Rig = Awaited<ReturnType<typeof rig>>
+
+/** The host judged every page it asked for: neither the run log nor the report says otherwise. */
+function assertNothingUnjudged(rt: Rig): void {
+  assert.deepEqual(rt.notJudged(), [])
+  assert.deepEqual(rt.notJudgedGaps().gaps, [])
+}
+
 describe('clean twin: any cookie opens the board, and the reader was signed in', () => {
   for (const check of CHECKS)
     for (const { name, run } of PROOFS)
@@ -94,6 +102,7 @@ describe('clean twin: any cookie opens the board, and the reader was signed in',
         assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
         if (run.oracle === 'field_scope_rls')
           assert.equal(out.reasonCode, 'anon_public_veto', why(out))
+        assertNothingUnjudged(rt)
         const { signedIn } = boardReads(app)
         assert.ok(
           signedIn.some(w => w.user === 'bob'),
@@ -120,6 +129,7 @@ describe('TP twin: only a real sign-in opens the board', () => {
         assert.ok(rt.leakClaims().length > 0, 'the verdict that claims the leak is stored')
         assert.ok((rt.counters()[TWIN_SENT] ?? 0) > 0)
         assert.equal(rt.counters()[TWIN_UNOBSERVED] ?? 0, 0)
+        assertNothingUnjudged(rt)
       })
 })
 
@@ -218,16 +228,45 @@ function failingBoard(failure: (typeof FAILURES)[number]) {
     ...(failure === 'dropped' ? {} : { failsStrangers }),
   })
   let strangers = 0
+  let isFailing = true
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
     const cookies = req.headers.cookie ?? ''
     const isStranger =
       req.url === '/board' && cookies !== '' && !REAL_SIDS.some(sid => cookies.includes(sid))
     if (isStranger) strangers += 1
+    if (isStranger && !isFailing) {
+      res.writeHead(401, { 'content-type': 'application/json' })
+      return void res.end('{"error":"unauthorized"}')
+    }
     if (isStranger && failure === 'dropped') return void req.socket.destroy()
     if (isStranger && failure === '429 Retry-After') res.setHeader('retry-after', '1')
     app.handler(req, res)
   }
-  return { ...app, handler, strangers: () => strangers }
+  return { ...app, handler, strangers: () => strangers, recover: () => void (isFailing = false) }
+}
+
+/** The run log and the report both name the board, and what the made-up read got, once per claim. */
+function assertPageNotJudged(rt: Rig, failure: (typeof FAILURES)[number]): void {
+  const status = failure === 'dropped' ? null : Number(failure.split(' ')[0])
+  const events = rt.notJudged()
+  assert.ok(events.length > 0)
+  for (const { message, detail } of events) {
+    assert.match(message, /^Not judged: GET \/board \(/)
+    assert.equal(detail?.origin, rt.origin)
+    assert.equal(detail?.path, '/board')
+    if (status === null) assert.equal(typeof detail?.noResponse, 'string')
+    else assert.equal(detail?.status, status)
+  }
+  const { gaps, markdown } = rt.notJudgedGaps()
+  assert.equal(new Set(gaps.map(g => g.vulnClass)).size, gaps.length, 'one gap per claim')
+  assert.ok(gaps.length > 0)
+  const got = status === null ? /no answer \(\w+/ : new RegExp(`HTTP ${status}`)
+  for (const { route, origin, summary } of gaps) {
+    assert.deepEqual([route, origin], ['GET /board', rt.origin])
+    assert.match(summary, /was not judged/)
+    assert.match(summary, got)
+    assert.ok(markdown.includes(summary))
+  }
 }
 
 describe('clean twin: any cookie opens the board, but the made-up read got no usable answer', () => {
@@ -250,7 +289,19 @@ describe('clean twin: any cookie opens the board, but the made-up read got no us
         )
         assert.equal(rt.counters()[TWIN_UNOBSERVED], bare.length)
         assert.equal(rt.counters()[TWIN_SENT] ?? 0, 0)
+        assertPageNotJudged(rt, failure)
       })
+  it('a later proof the app does answer closes the gap', async t => {
+    const app = failingBoard('500')
+    const rt = await rig(t, app, 'both')
+    assert.equal((await rt.kernel.runProofScript(RUNS[0])).reasonCode, 'refuter_unsent')
+    assert.equal(rt.notJudgedGaps().gaps.length, 1)
+    app.recover()
+    const out = await rt.kernel.runProofScript(RUNS[0])
+    assert.equal(out.confirmed, true, why(out))
+    assert.deepEqual(rt.notJudgedGaps().gaps, [])
+    assert.equal(rt.notJudged().length, 1, 'the run log keeps what happened')
+  })
 })
 
 describe('a board that needs no cookie', () => {

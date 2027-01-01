@@ -123,6 +123,7 @@ describe('socket.io WS conversations: recorder frame encoding', () => {
         frame('received', '0{"sid":"s"}', 2),
         frame('received', '44{"message":"refused"}', 3),
       ],
+      closeFrameReceived: false,
       closeCode: null,
       closeReason: null,
       error: null,

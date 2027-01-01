@@ -293,6 +293,35 @@ try { kovo.jar({ bearer: '/access_token', from: login }) } catch (err) { console
     assert.match(lines, /refused kovo\.jar: from: from_carried_vault_secret: /, why)
   })
 
+  const SECRET_LOGIN = "{ method: 'POST', json: { password: a.secret('secret') } }"
+  const OPEN_MINT = `try { kovo.jar({ bearer: '/token', from: mint }); console.log('opened') }
+catch (err) { console.log('refused', err.message) }`
+
+  it("a token minted after a jar sent a user's secret names no anonymous minter: it is refused", async t => {
+    const { lines, why } = await prove(
+      t,
+      `const j = kovo.jar({ bearer: '/access_token' })
+await j.fetch('/oauth/token', ${SECRET_LOGIN})
+const mint = await j.fetch('/api/v1/tokens', { method: 'POST', json: {} })
+console.log('mint', mint.status)
+${OPEN_MINT}`,
+    )
+    assert.match(lines, /^mint 201\nrefused kovo\.jar: from: from_persona_signed_in_jar: /, why)
+  })
+
+  it('twin: a token the same jar minted before that login, with no secret sent, still opens', async t => {
+    const { lines, why } = await prove(
+      t,
+      `const j = kovo.jar({ bearer: '/access_token' })
+await j.fetch('/oauth/token', { method: 'POST', json: { code: 'c-1' } })
+const mint = await j.fetch('/api/v1/tokens', { method: 'POST', json: {} })
+console.log('mint', mint.status)
+await j.fetch('/oauth/token', ${SECRET_LOGIN})
+${OPEN_MINT}`,
+    )
+    assert.match(lines, /^mint 201\nopened$/, why)
+  })
+
   it('a raw Authorization header is refused with the call that carries the token instead', async t => {
     const { lines, why } = await prove(
       t,

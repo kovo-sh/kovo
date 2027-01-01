@@ -55,7 +55,12 @@ function appDeclaring(...ops: string[]) {
       const id = `x${++exchanges}`
       const out = ledger.recordExchange({
         ...{ origin, ...splitOp(op), persona: 'mia', status, authenticated: true },
-        ...{ locationTemplate: null, wireObservedServedIdParams: [], attestedOwners: [] },
+        ...{
+          locationTemplate: null,
+          credentialBearing: { kind: 'none' } as const,
+          wireObservedServedIdParams: [],
+          attestedOwners: [],
+        },
         ...{ exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null },
         universe: { kind: 'canonical' },
       })

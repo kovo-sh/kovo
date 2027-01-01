@@ -602,7 +602,7 @@ const SU_PARAMS = `params: { effect: 'factor_removal', statePath: ['user', 'twoF
 test('step_up_bypass refuses a cross-op guardedFactorless round as unattested factor custody', async t => {
   const rt = await runtimeOver(t, stepUpTarget(), SU_TOKENS)
   const out = await rt.kernel.runProofScript({
-    oracle: 'protocol_state',
+    oracle: 'step_up_bypass',
     mode: 'step_up_bypass',
     script: `
 await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/2fa/setup', { method: 'POST', json: {} }))
@@ -620,7 +620,7 @@ await kovo.probe(() => kovo.user('fay').fetch('/2fa/setup', {
 test("step_up_bypass reads role:'anonControl' as the in-session unauthControl", async t => {
   const rt = await runtimeOver(t, stepUpTarget(), SU_TOKENS)
   const out = await rt.kernel.runProofScript({
-    oracle: 'protocol_state',
+    oracle: 'step_up_bypass',
     mode: 'step_up_bypass',
     script: `
 await kovo.control('wrongFactor', () => kovo.user('fay').fetch('/2fa/remove', { method: 'POST', json: { totp: '000000' } }))
