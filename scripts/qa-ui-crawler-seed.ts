@@ -5,6 +5,7 @@ import { projectReposDir } from '../src/server/remediation/github-repo-sync.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { seedCompleteRun } from './qa-ui-crawler-seed-complete-run.ts'
+import { placeRun } from '../tests/helpers/place-run.ts'
 
 // ============================================================================
 // Stress-Seeded Realistic SQLite Fixture (using Store)
@@ -254,7 +255,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
           : undefined,
       )
     }
-    storage.updateRun(scopeReviewRunId, {
+    placeRun(storage, scopeReviewRunId, {
       phase: 'review',
       status: 'waiting',
     })
@@ -287,7 +288,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       storage.suggestCandidateHost(tmRun, o, 'Project scope', false)
     }
     tmRun = storage.run(threatModelRunId)
-    storage.updateRun(threatModelRunId, {
+    placeRun(storage, threatModelRunId, {
       phase: 'threat_model',
       status: 'running',
       roundNo: 0,
@@ -384,7 +385,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       storage.suggestCandidateHost(invRun, o, 'Project scope', false)
     }
     invRun = storage.run(investigationRunId)
-    storage.updateRun(investigationRunId, {
+    placeRun(storage, investigationRunId, {
       phase: 'investigation',
       status: 'running',
       roundNo: 2,
@@ -591,7 +592,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
     let freshRun = storage.run(freshRunningRunId)
     storage.suggestCandidateHost(freshRun, seedOrigin, 'Project seed', false)
     freshRun = storage.run(freshRunningRunId)
-    storage.updateRun(freshRunningRunId, {
+    placeRun(storage, freshRunningRunId, {
       phase: 'discovery',
       status: 'running',
       roundNo: 0,

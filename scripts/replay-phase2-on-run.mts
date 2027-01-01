@@ -71,6 +71,7 @@ import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-
 import type { ThinWireRefusalReason } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
+import { placeRun } from '../tests/helpers/place-run.ts'
 
 const USAGE = `Usage: node scripts/replay-phase2-on-run.mts (--run-dir <dir> | --db <kovo.sqlite>) [options]
 
@@ -208,7 +209,7 @@ function cloneRunFiles(storage: Store, run: Run, sourceDir: string): void {
 function reopenRun(storage: Store, runId: string): Run {
   for (const table of ['policy_corroborated_assessments', 'source_evidenced_findings'])
     storage.client.prepare(`DELETE FROM ${table} WHERE run_id = ?`).run(runId)
-  storage.updateRun(runId, {
+  placeRun(storage, runId, {
     status: 'running',
     phase: 'investigation',
     spentUsd: 0,

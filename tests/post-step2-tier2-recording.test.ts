@@ -51,6 +51,7 @@ import {
   type Scan,
   type Session,
 } from './helpers/post-loop-close.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const SECRET = 'plantedcookievalue51c2d8e0'
 const states = (steps: readonly { readonly state: { readonly kind: string } }[]) =>
@@ -270,7 +271,7 @@ test('an interrupted review says what was not reached, and an older run has no p
   assert.deepEqual((await served(s)).last.leads[0]?.result, { kind: 'interrupted' })
 
   const superseded = s.open()
-  s.storage.updateRun(s.runId, { status: 'paused' })
+  placeRun(s.storage, s.runId, { status: 'paused' })
   await close(s, () => assert.fail('a session without the run reviews nothing'), {
     session: superseded,
   })

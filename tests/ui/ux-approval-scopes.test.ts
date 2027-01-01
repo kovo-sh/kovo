@@ -32,6 +32,7 @@ import {
 import { RequestAdmissionEngine, tier3ApprovalRequired } from '../../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
+import { placeRun } from '../helpers/place-run.ts'
 
 const ORIGIN = 'https://academy.dyad.sh'
 const OTHER_ORIGIN = 'https://docs.dyad.sh'
@@ -78,7 +79,7 @@ function setupTier3Run(store: Store, origins: string[] = [ORIGIN, OTHER_ORIGIN])
     capabilityTier: 3,
     approvalPolicy: 'auto_review',
   }))
-  store.updateRun(discovered.id, { phase: 'investigation', status: 'running' })
+  placeRun(store, discovered.id, { phase: 'investigation', status: 'running' })
   const approvedRun = store.run(discovered.id)
   const worker = store.makeWorker(
     approvedRun,
@@ -780,7 +781,7 @@ describe('Playwright E2E — Deduped Queue, Scoped Approvals, Blast-Radius Previ
       scopeRevision = run.scopeRevision
       workerId = worker.id
       // Keep run paused so background workers do not mutate our deterministic approval fixtures.
-      seedStore.updateRun(runId, { status: 'paused' })
+      placeRun(seedStore, runId, { status: 'paused' })
 
       // Seed one 2-segment prefix lease + one host non-destructive lease so LeasesPopover displays both.
       seedStore.runsRepo.grantApprovalLease(seedStore.run(runId), {

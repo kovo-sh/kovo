@@ -21,6 +21,7 @@ import type { ServerPlace } from '../src/server/runtime/lab/lab-shared-names.ts'
 import type { Assignment } from '../src/server/store.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const KOVO = 'f00df00df00d'
 const PLAIN = 'http://api:3001'
@@ -330,7 +331,7 @@ test('a retest sends nothing while another lab has the name, and says why in who
   const kovo = await server(t, PLAIN, docker(running).place)
   kovo.store.command({ requestId: randomUUID(), runId: kovo.runId, action: 'stop' })
   const { candidates } = kovo.store.run(kovo.runId)
-  kovo.store.updateRun(kovo.runId, {
+  placeRun(kovo.store, kovo.runId, {
     status: 'complete',
     phase: 'complete',
     approved: [candidates[0]!.id],

@@ -19,6 +19,7 @@ import { seedPricedModel } from './patch-budget-run.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
 import { withEnv } from './with-env.ts'
+import { placeRun } from './place-run.ts'
 
 export const REPO = 'acme/app-a'
 export const ORIGIN = 'https://lab-7.app-a.example'
@@ -155,7 +156,7 @@ export async function advisoryRun(
     store.db.update(findings).set(located).where(eq(findings.id, findingId)).run()
     return findingId
   })
-  store.updateRun(runId, { status: 'stopped' })
+  placeRun(store, runId, { status: 'stopped' })
   return { dir, store, runId, repoDir, outDir: join(dir, 'out'), ids, release }
 }
 

@@ -38,6 +38,7 @@ import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-inpu
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** Shorter than any repo pin: a drain nobody holds disposes the run's resources first. */
 const DRAIN_MS = 1
@@ -93,7 +94,7 @@ async function settledScan(t: TestContext, deadline: 'passed' | 'ahead'): Promis
     execFileSync('git', ['-C', repo, ...identity, ...args], { stdio: 'ignore' })
   const snapshot = JSON.parse(strippedSnapshotRow().snapshotJson)
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId }).saved)
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
 
   const log: Scan['log'][number][] = []
   const binder: Tier2AttorneyBinder = () => ({

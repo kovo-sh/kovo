@@ -21,6 +21,7 @@ import { STORE_COLUMNS } from './fixtures/store-columns.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://app.old-store.example'
 const NOW = 1_700_000_000_000
@@ -383,7 +384,7 @@ test('a run an older Kovo left waiting for a replay finishes: the replay is reti
   const stored = storage.createReplaySpec(run, worker, findingId, spec, [ORIGIN])
   const finding = { ...FINDING, id: findingId, status: 'pending', severity: 'high' } as const
   storage.upsertChainFinding(run, asset.id, finding, stored.id, [ORIGIN])
-  storage.updateRun(run.id, { phase: 'verification', status: 'running' })
+  placeRun(storage, run.id, { phase: 'verification', status: 'running' })
 
   const { promise: finished, resolve } = Promise.withResolvers<void>()
   t.after(

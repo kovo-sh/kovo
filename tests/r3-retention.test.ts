@@ -31,6 +31,7 @@ import {
 } from '../src/server/storage/storage-maintenance.ts'
 import { Store } from '../src/server/store.ts'
 import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://retention.example.test'
 const HOUR_MS = 60 * 60_000
@@ -202,7 +203,7 @@ test('R3-H-16: AppRuntime and StorageMaintenanceController disable automatic exc
 
   const st = runtime.store
   const { runId, run, worker } = setupApprovedRun(st, 'Default Runtime Retention')
-  st.updateRun(runId, { status: 'complete' })
+  placeRun(st, runId, { status: 'complete' })
 
   const now = Date.now()
   const oldEx = recordEx(st, runId, worker.id, run.scopeRevision, '/api/old-transcript', '{"keep":"by-default"}')
@@ -416,7 +417,7 @@ test('R3-H-16: exportRunReceiptBundle is byte-for-byte unchanged after full main
   )
 
   // Mark run terminal and backdate ALL seeded exchanges & evidence past the 14-day TTL!
-  store.updateRun(runId, { status: 'complete' })
+  placeRun(store, runId, { status: 'complete' })
   store.flushNow()
   store.client.prepare('UPDATE broker_exchanges SET created_at = ? WHERE run_id = ?').run(agedTs, runId)
   store.client.prepare(
@@ -577,7 +578,7 @@ test('R3-H-16: TTL pruning and orphan sweeping skip ALL non-terminal runs (runni
     const ex = recordEx(store, setup.runId, setup.worker.id, setup.run.scopeRevision, `/api/term/${c.label}`, `{"term":"${c.label}"}`)
     const art = store.addArtifact(setup.run, setup.worker, 'observation', `Term art ${c.label}`, `term-content-${c.label}`)
     store.flushNow()
-    store.updateRun(setup.runId, { status: c.dbStatus })
+    placeRun(store, setup.runId, { status: c.dbStatus })
     store.client.prepare('UPDATE broker_exchanges SET created_at = ? WHERE id = ?').run(agedTs, ex.id)
     store.client.prepare('UPDATE evidence SET created_at = ? WHERE id = ?').run(agedTs, art.id)
     seededTerminal.push({ label: c.label, runId: setup.runId, exId: ex.id, artId: art.id })

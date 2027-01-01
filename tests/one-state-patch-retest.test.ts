@@ -14,6 +14,7 @@ import {
 } from '../src/server/orchestration/execution-patch-workflow.ts'
 import { replaySpecs } from '../src/server/storage/schema.ts'
 import { patchRunWithLab } from './helpers/held-patch-run.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 type Ctx = Awaited<ReturnType<typeof patchRunWithLab>>
 const labRun = (t: TestContext) => patchRunWithLab(t, { status: 'complete', phase: 'complete' })
@@ -137,7 +138,7 @@ for (const stopped of [false, true])
       const [retest] = retestsOf(ctx)
       assert.equal(retest?.status, 'running')
       if (stopped) {
-        store.updateRun(runId, { status: 'paused' })
+        placeRun(store, runId, { status: 'paused' })
         store.command({ requestId: randomUUID(), runId, action: 'stop' })
         assert.equal(store.worker(retest.id).status, 'canceled')
       }

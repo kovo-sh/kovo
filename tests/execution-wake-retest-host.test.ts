@@ -15,6 +15,7 @@ import { Execution } from '../src/server/execution.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 function setup(t: TestContext, persisted: Pick<Run, 'status' | 'phase'>) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -34,11 +35,11 @@ function setup(t: TestContext, persisted: Pick<Run, 'status' | 'phase'>) {
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
   // The actor is created while the run is complete, so it starts in the terminal `completed` state.
-  store.updateRun(runId, { phase: 'complete', status: 'complete' })
+  placeRun(store, runId, { phase: 'complete', status: 'complete' })
   const execution = new Execution(store, { deterministicOnly: true })
   const actor = execution.ensureRunActor(runId)
   assert.equal(actor.state, 'completed')
-  store.updateRun(runId, persisted)
+  placeRun(store, runId, persisted)
   store.runnable = () => []
   store.runsWithPendingRetests = () => [store.run(runId)]
   store.workerList = () => []

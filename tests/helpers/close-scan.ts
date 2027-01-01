@@ -40,6 +40,7 @@ import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './review-lead-premise-f
 import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
 import { withEnv } from './with-env.ts'
+import { placeRun } from './place-run.ts'
 
 export const REVOKE = '/api/orgs/org-a/api-keys/revoke'
 
@@ -158,7 +159,7 @@ export async function closeScan(
     /** The reviewer's outer edges; without a backend a session streams no review. */
     edges: Pick<Parameters<typeof composeRun>[0], 'backend' | 'profiles'> = { profiles: [] },
   ) => {
-    storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+    placeRun(storage, runId, { status: 'running', phase: 'investigation' })
     return composeRun(
       {
         storage,

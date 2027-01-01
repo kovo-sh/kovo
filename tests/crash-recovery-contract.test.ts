@@ -145,6 +145,7 @@ const moduleUrl = (rel: string): string => new URL(rel, import.meta.url).href
 const CRASHED_WORKER_HOST = `
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
+import { placeRun } from './helpers/place-run.ts'
 const { Store } = await import(${JSON.stringify(moduleUrl('../src/server/store.ts'))})
 const { newProject, newRun, runCommand } = await import(${JSON.stringify(moduleUrl('../src/domain.ts'))})
 const [dir, handoffPath, origin] = process.argv.slice(1)
@@ -304,7 +305,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
             saveProject: false,
             capabilityTier: 2,
           }))
-          seedStore.updateRun(runId, { phase: status === 'complete' ? 'complete' : 'investigation' })
+          placeRun(seedStore, runId, { phase: status === 'complete' ? 'complete' : 'investigation' })
           const run = seedStore.run(runId)
           const asset = run.candidates[0]!
 
@@ -570,7 +571,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
       requestId: randomUUID(), projectId: liveProject.id, goal: 'Fresh live run',
       sourceMode: 'public', capabilityTier: 1, budgetUsd: 5, budgetRequests: 100,
     })).id
-    runtime.store.updateRun(liveRunId, { status: 'running', phase: 'investigation' })
+    placeRun(runtime.store, liveRunId, { status: 'running', phase: 'investigation' })
 
     // The live run's status the instant the lab recovery reaches the container CLI (after its store pass).
     const statusAtRecovery: string[] = []

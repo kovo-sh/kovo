@@ -64,6 +64,7 @@ import * as tables from '../src/server/storage/schema.ts'
 import { cleanupRunFilesOnDisk } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 // Consolidated from tests/fix-m16-runid-vault.test.ts.
 describe('run-id vault threading and batched flush', () => {
@@ -129,7 +130,7 @@ describe('run-id vault threading and batched flush', () => {
       consent: true,
       ...(opts.approvedPersonaIds ? { approvedPersonaIds: opts.approvedPersonaIds } : {}),
     }))
-    store.updateRun(runId, { phase: 'investigation', status: 'running' })
+    placeRun(store, runId, { phase: 'investigation', status: 'running' })
     return store.run(runId)
   }
 
@@ -602,7 +603,7 @@ describe('run-id vault threading and batched flush', () => {
     assert.equal(existsSync(vaultFileA), false, 'Store.deleteRun must remove capability-vaults/<runA>.json')
 
     // Finalizing runB via scheduleFinalReport evicts runB from RAM capabilityVaults
-    store.updateRun(runB.id, { phase: 'verification', status: 'running' })
+    placeRun(store, runB.id, { phase: 'verification', status: 'running' })
     const runBVerifying = store.run(runB.id)
     ;(execution as unknown as { scheduleFinalReport: (r: typeof runBVerifying) => void }).scheduleFinalReport(runBVerifying)
     assert.equal(store.run(runB.id).status, 'complete')

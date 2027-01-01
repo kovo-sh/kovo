@@ -59,6 +59,7 @@ import {
   type Scan,
   type Session,
 } from './helpers/post-loop-close.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 // Node strips types but does not compile JSX.
 registerHooks({
@@ -342,7 +343,7 @@ test('a resumed run shows each pass apart, and what a stopped one never reached'
     scripted(async () => ACQUITS),
   )
   const session = s.open()
-  s.storage.updateRun(s.runId, { status: 'stopped' })
+  placeRun(s.storage, s.runId, { status: 'stopped' })
   await close(s, () => assert.fail('a stopped run is not reviewed'), { session })
   await new Promise(setImmediate) // this close was synchronous; its fork teardown ends just after it
   const { phases } = await get<RunTimeline>(s)
@@ -365,7 +366,7 @@ test('a resumed run shows each pass apart, and what a stopped one never reached'
 
 test('a review under way is running, not failed, until the run stops', async t => {
   const s = await closeScan(t)
-  s.storage.updateRun(s.runId, { status: 'running' })
+  placeRun(s.storage, s.runId, { status: 'running' })
   const { review, plan } = recorded(s)
   const [a] = plan(['a', 'b'])
   review.opened(a!)
@@ -377,7 +378,7 @@ test('a review under way is running, not failed, until the run stops', async t =
   assert.equal(says(live).find(([name]) => name === 'Review the leads')![1], 'running')
   assert.equal(says(live, 1)[0]![1], 'running')
   assert.equal(hasRunningRow(live), true)
-  s.storage.updateRun(s.runId, { status: 'stopped' })
+  placeRun(s.storage, s.runId, { status: 'stopped' })
   const stopped = (await get<RunTimeline>(s)).phases
   assert.equal(leadsIn(stopped)[0]!.status.label, 'did not finish')
   assert.equal(says(stopped, 1)[0]![1], 'some steps failed')

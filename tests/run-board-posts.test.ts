@@ -17,6 +17,7 @@ import {
   type Tier3ApprovalCoordinatorHost,
 } from '../src/server/run-actor.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://app.example.test'
 
@@ -137,7 +138,7 @@ async function settleApproval(
       approvalPolicy: 'strict',
     }),
   )
-  store.updateRun(scoped.id, { phase: 'investigation', status: 'running' })
+  placeRun(store, scoped.id, { phase: 'investigation', status: 'running' })
   const run = store.run(scoped.id)
   const assignment = store.makeWorker(
     run,

@@ -37,6 +37,7 @@ import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { brokerQuiesceLeaseMethods } from './helpers/verify-quiesce-custody.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://parity.example.test'
 
@@ -115,7 +116,7 @@ async function whiteBoxRun(t: TestContext) {
     pathTemplate: '/api/notes/:id',
     source: 'openapi',
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   t.after(() => disposeRunScope(runId))
   const deps: RunComposeDeps = {
     storage,

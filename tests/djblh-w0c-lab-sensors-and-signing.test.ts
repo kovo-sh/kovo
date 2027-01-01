@@ -53,6 +53,7 @@ import {
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const HOST = { kind: 'host_observer' } as const
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -73,7 +74,7 @@ async function driveLiveRun(
     tier: 2,
     budgetRequests: 10,
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   if (bindLab) await bindLab(runId)
   const graph = composeRun(
     {

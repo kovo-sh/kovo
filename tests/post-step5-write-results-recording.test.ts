@@ -23,6 +23,7 @@ import {
 } from '../src/server/observability/post-loop-timeline.ts'
 import { ACQUITS, REVOKE, closeScan, onPath, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, scripted, served, type Scan } from './helpers/post-loop-close.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const SECRET = 'plantedcookievalue51c2d8e0'
 type Kind = PostLoopResultDetail['kind']
@@ -161,7 +162,7 @@ test('a resumed run shows each close apart, and a stopped one claims no success'
   s.seal(stripped())
   await close(s, convicts)
   const session = s.open()
-  s.storage.updateRun(s.runId, { status: 'stopped' })
+  placeRun(s.storage, s.runId, { status: 'stopped' })
   await close(s, () => assert.fail('a stopped run is not reviewed'), { session })
   const { phase, outcome, results, step } = await phaseOf(s)
   const [first, second] = phase.passes.map(pass => pass.attemptId)
