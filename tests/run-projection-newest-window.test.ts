@@ -8,18 +8,10 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { buildBoundedRunProjection } from '../src/server/app/rpc/run-projection.ts'
-import {
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
-  rankScopeAssets,
-} from '../src/server/discovery/surface/subdomain-discovery.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 
 const DEPS = {
-  rankScopeAssets,
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
   tables,
   and,
   desc,

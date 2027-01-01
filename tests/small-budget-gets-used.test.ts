@@ -636,7 +636,7 @@ describe('a budget that is too small is named before the scan spends anything', 
   test('$0.05, $0.15, $1 and $10 with the standard model, dear ones, and ones without a price', async t => {
     const { storage, runId } = await closeScan(t)
     const { projectId } = storage.run(runId)
-    const execution = { runSupervisedBackgroundTask: async () => {} }
+    const execution = {}
     const ctx = createActionContext({
       store: () => storage,
       execution: () => execution as unknown as ReturnType<ActionContext['execution']>,

@@ -1,6 +1,6 @@
 /**
  * `ProjectsRepository` layer: single project-asset (inventory host) add/scope/edit/clear/delete and
- * the `saveCandidate` upsert used by discovery and DNS import.
+ * the `saveCandidate` upsert used by run candidates.
  */
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
@@ -9,10 +9,6 @@ import { assetOriginForEnvironment, shortText } from '../../domain.ts'
 import type { Candidate, projectAsset } from '../../domain.ts'
 import { redact } from '../redact.ts'
 import * as tables from './schema.ts'
-import {
-  isDiscoveryClassifiedAsset,
-  operatorClassifiedSource,
-} from './store-projects-classification.ts'
 import { ProjectsRepositorySettings } from './store-projects-settings.ts'
 
 export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySettings {
@@ -159,18 +155,10 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
         }
       }
 
-      const editedSource =
+      const nextSource =
         input.source !== undefined ? redact(shortText.parse(input.source)) : asset.source
       const nextThirdParty =
         input.thirdParty !== undefined ? Boolean(input.thirdParty) : asset.thirdParty
-      // Only an operator re-classification (a value that differs from the discovered one) pins the
-      // row against discovery reconciliation (`reconcileAssetClassification`); a no-op or label-only
-      // save must keep the automatic third-party → out-of-default-scope guard live.
-      const nextSource =
-        Boolean(nextThirdParty) !== Boolean(asset.thirdParty) &&
-        isDiscoveryClassifiedAsset({ source: editedSource, dnsSource: asset.dnsSource })
-          ? operatorClassifiedSource(editedSource)
-          : editedSource
       const nextIncludeSubdomains =
         project.environment === 'public' && !nextThirdParty && Boolean(asset.includeSubdomains)
       const nextAccessPolicy =

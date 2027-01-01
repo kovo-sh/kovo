@@ -6,10 +6,8 @@ import {
   updateProjectAssetScope,
 } from '../../actions.ts'
 import { cn } from '../../lib/cn.ts'
-import { safeHostname } from '../../shared/origin-host.ts'
 import { FormError, useAction } from '../common.tsx'
 import { formatRelativeTime } from '../shell/AppShell.tsx'
-import { DnsInventoryImport } from '../dns-inventory-import.tsx'
 import { Icon } from '../run/icons.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button, buttonVariants } from '../ui/button.tsx'
@@ -112,7 +110,6 @@ function ScopeSwitch({ checked, label, disabled, onCheckedChange }: {
 
 export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
   const { project, assets } = data
-  const [dnsImportOpen, setDnsImportOpen] = useState(false)
   const [addHostOpen, setAddHostOpen] = useState(false)
   const [assetToEdit, setAssetToEdit] = useState<ProjectLoaderData['assets'][number] | null>(null)
   const [editOrigin, setEditOrigin] = useState('')
@@ -125,11 +122,6 @@ export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
   const [filter, setFilter] = useState<InventoryFilter>('all')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const inventoryAction = useAction()
-
-  function toggleDnsImport() {
-    setDnsImportOpen(open => !open)
-    setNotice('')
-  }
 
   function openEditAsset(asset: ProjectLoaderData['assets'][number]) {
     setEditOrigin(asset.origin)
@@ -466,12 +458,11 @@ export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
             Hosts &amp; Assets <span className="font-normal tabular-nums text-fg-subtle">({assets.length})</span>
           </h2>
           <p className="mt-0.5 text-[12px] text-fg-subtle">
-            Starting hosts, DNS exports, and passively discovered subdomains. Third-party hosted services stay unchecked unless explicitly approved.
+            Starting hosts and hosts you add. Third-party hosted services stay unchecked unless explicitly approved.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Hierarchy: Add host is the tab's primary (bordered, icon, full-strength text);
-              imports are quiet secondary actions. The header's New run stays the page's only filled CTA. */}
+          {/* Add host is the tab's primary action; the header's New run stays the page's only filled CTA. */}
           {assets.length > 0 && (
             <Button
               type="button"
@@ -487,14 +478,6 @@ export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
               Add host
             </Button>
           )}
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={toggleDnsImport}
-            aria-expanded={dnsImportOpen}
-          >
-            Import DNS export
-          </Button>
         </div>
       </div>
 
@@ -507,20 +490,6 @@ export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
         </p>
       )}
       {!addHostOpen && !assetToDelete && !assetToEdit && !bulkDeleteOpen && <FormError error={inventoryAction.error} />}
-
-      {dnsImportOpen && (
-        <div className="mb-3.5">
-          <DnsInventoryImport
-            projectId={project.id}
-            defaultZone={safeHostname(project.seeds[0])}
-            cancel={() => setDnsImportOpen(false)}
-            imported={({ added, existing }) => {
-              setDnsImportOpen(false)
-              setNotice(`Added ${added} ${added === 1 ? 'host' : 'hosts'}. Skipped ${existing} existing.`)
-            }}
-          />
-        </div>
-      )}
 
       {assets.length > 0 && (
         <div
@@ -567,7 +536,7 @@ export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
         <div className="mt-3.5 rounded-card border border-line bg-sunk">
           <EmptyState
             title="No hosts in scope yet"
-            description="Add a starting host or import a DNS export so Kovo knows what belongs to this project."
+            description="Add a starting host so Kovo knows what belongs to this project."
             action={
               <Button
                 type="button"

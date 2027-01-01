@@ -16,20 +16,17 @@ export interface SurfaceMapTimeline {
 type SkipReason =
   | 'already_mapped'
   | 'declared_surface_covers_target'
-  | 'not_public_target'
   | 'no_repository'
   | 'live_requests_not_allowed'
 
 /** The steps that can be skipped as a whole; probes are named after their origin and exist only when attempted. */
 type SkippableStep =
-  | 'subdomains_found'
   | 'mounted_repos_read'
   | 'declared_surface_loaded'
   | 'endpoint_map_saved'
   | 'served_specs_checked'
 
 const SKIPPABLE_STEPS: readonly SkippableStep[] = [
-  'subdomains_found',
   'mounted_repos_read',
   'declared_surface_loaded',
   'endpoint_map_saved',
