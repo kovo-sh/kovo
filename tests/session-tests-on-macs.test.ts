@@ -1,3 +1,4 @@
+// @isolated: runs scripts in this process (helpers/scripts-in-test-process.ts replaces globals)
 /**
  * A coding session's test files on a free tests-only machine (session-tests-run.mts, session-tests-broker.mts): the real
  * session command in a real worktree, the real broker processes, placement, lease ledger and `remote-gate` of

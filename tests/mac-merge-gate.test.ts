@@ -1,3 +1,4 @@
+// @isolated: runs scripts in this process (helpers/scripts-in-test-process.ts replaces globals)
 /**
  * Tests-only machines in a merge gate (scripts/lib/tests-only-gate.mts), over the real gate engine, placement, lease
  * ledger, `remote-gate` and batch delivery with a scripted ssh (helpers/mac-gate-rig.ts). A file such a machine proved

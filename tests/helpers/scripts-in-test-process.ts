@@ -7,8 +7,11 @@
  * do not see each other's, and the test outside sees its own. Modules are shared: a script that keeps state of one run in a
  * module, or reads its environment while it loads, needs a real process.
  *
- * So does a script that gets a signal, ends the process or blocks it for long. A run here has no pid: whoever asks for it,
- * to stop the run, gets an error.
+ * The first run replaces globals of the process for good, so a test file that has runs in here starts with an `@isolated`
+ * line: the gate's runner otherwise has other files in the same process.
+ *
+ * A script also needs a real process if it gets a signal, ends its process, blocks it for long or opens a file by a relative
+ * path. A run here has no pid: whoever asks for it, to stop the run, gets an error.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import childProcess, {
@@ -44,26 +47,6 @@ interface Place extends Output {
 
 const here = new AsyncLocalStorage<Place>()
 
-const { env, cwd } = process
-Object.defineProperty(process, 'env', {
-  configurable: true,
-  enumerable: true,
-  get: () => here.getStore()?.env ?? env,
-})
-process.cwd = () => here.getStore()?.cwd ?? cwd()
-const { homedir } = os
-os.homedir = () => here.getStore()?.env.HOME ?? homedir()
-for (const name of ['stdout', 'stderr'] as const) {
-  const stream = process[name]
-  const write = stream.write
-  stream.write = function (this: NodeJS.WriteStream, ...args: Parameters<typeof write>) {
-    const at = here.getStore()
-    if (!at) return write.apply(this, args)
-    at[name](args[0])
-    return true
-  } as typeof write
-}
-
 /** `(file, args?, options?, ...)` of a child_process call made in a run: its children start in the run's directory. */
 function inItsFolder(call: unknown[]): unknown[] {
   const at = here.getStore()
@@ -74,39 +57,74 @@ function inItsFolder(call: unknown[]): unknown[] {
   options.cwd ??= at.cwd
   return [...call.slice(0, i), options, ...call.slice(given || call[i] === undefined ? i + 1 : i)]
 }
-for (const name of ['execFile', 'execFileSync'] as const)
-  Object.assign(childProcess, {
-    [name]: new Proxy(childProcess[name], {
-      apply: (target, self, call: unknown[]) => Reflect.apply(target, self, inItsFolder(call)),
-    }),
-  })
 type Call<O> = [file: string, argv: readonly string[], options: O]
 const entryOf = (file: string, [script = '', ...argv]: readonly string[]) =>
   file === process.execPath ? (here.getStore()?.startsHere(script, argv) ?? null) : null
-childProcess.spawn = new Proxy(childProcess.spawn, {
-  apply(target, self, call: unknown[]) {
-    const started = inItsFolder(call) as Call<SpawnOptions>
-    const [file, argv, options] = started
-    const entry = entryOf(file, argv)
-    if (!entry) return Reflect.apply(target, self, started)
-    return 'start' in entry ? entry.start(argv.slice(1), options) : startHere(entry, argv, options)
-  },
-})
-childProcess.spawnSync = new Proxy(childProcess.spawnSync, {
-  apply(target, self, call: unknown[]) {
-    const started = inItsFolder(call) as Call<SpawnSyncOptions>
-    const [file, argv, options] = started
-    const entry = entryOf(file, argv)
-    if (!entry || !('main' in entry)) return Reflect.apply(target, self, started)
-    if (options.encoding !== 'utf8') throw new Error(`${argv[0]}: its output is text only`)
-    const said = { stdout: '', stderr: '' }
-    const status = here.run(placeOf(options, collect(said)), () => entry.main(argv.slice(1)))
-    if (typeof status !== 'number')
-      throw new Error(`${argv[0]} is asynchronous: start it as a process`)
-    return { ...said, status, pid: 0, signal: null, output: [null, said.stdout, said.stderr] }
-  },
-})
-syncBuiltinESMExports()
+
+/** From the first run on; outside a run everything answers as before. */
+let installed = false
+function install(): void {
+  if (installed) return
+  installed = true
+  const { env, argv, execArgv, cwd } = process
+  // A module that loads during a run asks whether it is the entry: none is, and no flag of the test runner is there.
+  const ofProcess = { env, argv, execArgv }
+  const ofRun = (at: Place) => ({ env: at.env, argv: [process.execPath], execArgv: [] })
+  for (const name of ['env', 'argv', 'execArgv'] as const)
+    Object.defineProperty(process, name, {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        const at = here.getStore()
+        return (at ? ofRun(at) : ofProcess)[name]
+      },
+    })
+  process.cwd = () => here.getStore()?.cwd ?? cwd()
+  const { homedir } = os
+  os.homedir = () => here.getStore()?.env.HOME ?? homedir()
+  for (const name of ['stdout', 'stderr'] as const) {
+    const stream = process[name]
+    const write = stream.write
+    stream.write = function (this: NodeJS.WriteStream, ...args: Parameters<typeof write>) {
+      const at = here.getStore()
+      if (!at) return write.apply(this, args)
+      at[name](args[0])
+      return true
+    } as typeof write
+  }
+  for (const name of ['execFile', 'execFileSync'] as const)
+    Object.assign(childProcess, {
+      [name]: new Proxy(childProcess[name], {
+        apply: (target, self, call: unknown[]) => Reflect.apply(target, self, inItsFolder(call)),
+      }),
+    })
+  childProcess.spawn = new Proxy(childProcess.spawn, {
+    apply(target, self, call: unknown[]) {
+      const started = inItsFolder(call) as Call<SpawnOptions>
+      const [file, argv, options] = started
+      const entry = entryOf(file, argv)
+      if (!entry) return Reflect.apply(target, self, started)
+      return 'start' in entry
+        ? entry.start(argv.slice(1), options)
+        : startHere(entry, argv, options)
+    },
+  })
+  childProcess.spawnSync = new Proxy(childProcess.spawnSync, {
+    apply(target, self, call: unknown[]) {
+      const started = inItsFolder(call) as Call<SpawnSyncOptions>
+      const [file, argv, options] = started
+      const entry = entryOf(file, argv)
+      if (!entry || !('main' in entry)) return Reflect.apply(target, self, started)
+      if (options.encoding !== 'utf8') throw new Error(`${argv[0]}: its output is text only`)
+      const said = { stdout: '', stderr: '' }
+      const status = here.run(placeOf(options, collect(said)), () => entry.main(argv.slice(1)))
+      if (typeof status !== 'number')
+        throw new Error(`${argv[0]} is asynchronous: start it as a process`)
+      return { ...said, status, pid: 0, signal: null, output: [null, said.stdout, said.stderr] }
+    },
+  })
+  syncBuiltinESMExports()
+}
 
 /** Where a script runs that the current run starts with `options`. */
 const placeOf = (options: SpawnOptions | SpawnSyncOptions, output: Output): Place => ({
@@ -170,6 +188,7 @@ export async function inTestProcess<T>(
   o: Pick<Place, 'env' | 'cwd' | 'startsHere'> & Partial<Output>,
   run: () => Promise<T>,
 ): Promise<{ readonly result: T; readonly stdout: string; readonly stderr: string }> {
+  install()
   const said = { stdout: '', stderr: '' }
   const result = await here.run({ ...collect(said), ...o, env: { ...o.env } }, run)
   return { result, ...said }

@@ -1,3 +1,4 @@
+// @isolated: runs scripts in this process (helpers/scripts-in-test-process.ts replaces globals)
 /**
  * A pre-enqueue check that fails while the kernel review still runs is judged at once: a failure that stands ends the
  * review and is the job's repairable row (scripts/lib/kovo-dispatch-kernel-overlap.mts). A session that has given its

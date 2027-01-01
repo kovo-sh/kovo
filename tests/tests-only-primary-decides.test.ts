@@ -1,3 +1,4 @@
+// @isolated: runs scripts in this process (helpers/scripts-in-test-process.ts replaces globals)
 /**
  * A pool of one ordinary machine (the primary) and one tests-only machine, over the real fan-out CLI: a file the
  * tests-only machine skipped cases of must still get a verdict, because the healthy primary can run it.

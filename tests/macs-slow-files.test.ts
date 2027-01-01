@@ -1,3 +1,4 @@
+// @isolated: runs scripts in this process (helpers/scripts-in-test-process.ts replaces globals)
 /**
  * Tests-only machines take the slow test files of a merge gate (tests-only-work.mts, gate-shard-balance.mts
  * `besideMachines`): on a fake clock (helpers/fake-clock-gate.ts), then in a real gate over a scripted ssh
