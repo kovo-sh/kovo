@@ -20,6 +20,11 @@
  * With a budget (`TestBudget`, the self-check) a taken file may still start here while the budget lasts, and nobody waits for a
  * machine once nothing runs or may start here: see worker-self-check-run.mts.
  *
+ * For a planted fault (`FaultRun`, session-tests-fault.mts) the snapshot is of another tree, and the request is of kind
+ * `fault`. The coordinator then opens the answer at once, so that `end` comes even if no machine does, and nothing starts here
+ * until a machine has the run or the answer has ended. An `open` row with a `red` is then an answer, not a file to run again.
+ * In any other run `red` is not read.
+ *
  * The channel is a folder of the worktree (`SESSION_TESTS_DIR`, git-excluded with the inbox) that `worker-exec`, the
  * parent of the session, opens and removes (`openSessionTests`). It announces each request as one stderr line, and again once
  * the request is withdrawn or its session process is gone. Without the folder everything runs here.
@@ -38,6 +43,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  utimesSync,
 } from 'node:fs'
 import { availableParallelism, constants } from 'node:os'
 import { join, relative, resolve } from 'node:path'
@@ -58,6 +64,8 @@ const isStrings = (v: unknown): v is string[] =>
 
 export interface SessionTestsRequest {
   readonly id: string
+  /** `fault`: the tests of a tree with a planted fault. A session of an older checkout names no kind: `tests`. */
+  readonly kind: 'tests' | 'fault'
   /** The commit of the worktree as it is, and the commit it is compared with (an ancestor). */
   readonly sha: string
   readonly base: string
@@ -73,13 +81,22 @@ export type SessionTestsNotice =
     }
   | { readonly state: 'over'; readonly stream: string; readonly id: string }
 
+/** How a file failed on a machine, by its first failed case; `unloaded`: before any case, as the tree does not load. */
+export interface Red {
+  readonly kind: 'failed' | 'unloaded'
+  readonly text: string
+}
+interface OpenRow {
+  readonly file: string
+  readonly reason: string
+  /** Absent: the file did not run to its end there, or the coordinator is an older one. */
+  readonly red?: Red
+}
+
 export type AnswerLine =
   | { readonly kind: 'taken'; readonly node: string; readonly files: readonly string[] }
   | { readonly kind: 'back' | 'proven'; readonly files: readonly string[] }
-  | {
-      readonly kind: 'open'
-      readonly files: readonly { readonly file: string; readonly reason: string }[]
-    }
+  | { readonly kind: 'open'; readonly files: readonly OpenRow[] }
   | { readonly kind: 'end' }
 
 const ID_RE = /^[0-9a-f]{24}$/
@@ -95,7 +112,8 @@ function readRequest(v: unknown): SessionTestsRequest | null {
   const o = v as Partial<SessionTestsRequest> | null
   if (typeof o?.id !== 'string' || !ID_RE.test(o.id) || !isStrings(o.files)) return null
   if (!SHA_RE.test(String(o.sha)) || !SHA_RE.test(String(o.base))) return null
-  return { id: o.id, sha: String(o.sha), base: String(o.base), files: o.files }
+  const kind = o.kind === 'fault' ? 'fault' : 'tests'
+  return { id: o.id, kind, sha: String(o.sha), base: String(o.base), files: o.files }
 }
 
 /** A request file: the request and the pid of its session process. */
@@ -128,6 +146,12 @@ export function parseSessionTestsNotice(line: string): SessionTestsNotice | null
   return { state, stream, node, worktree, request }
 }
 
+function readRed(v: unknown): { red?: Red } {
+  const { kind, text } = (v ?? {}) as Record<string, unknown>
+  if ((kind !== 'failed' && kind !== 'unloaded') || typeof text !== 'string') return {}
+  return { red: { kind, text } }
+}
+
 /** One line of an answer to a request for `asked`; null: the answer is void. */
 function parseAnswerLine(line: string, asked: ReadonlySet<string>): AnswerLine | null {
   let v: unknown
@@ -149,10 +173,11 @@ function parseAnswerLine(line: string, asked: ReadonlySet<string>): AnswerLine |
       return known(files) ? { kind, files } : null
     case 'open': {
       if (!Array.isArray(files)) return null
-      const rows = files.map(f => ({ file: f?.file as unknown, reason: String(f?.reason ?? '') }))
-      return known(rows.map(r => r.file))
-        ? { kind, files: rows as { file: string; reason: string }[] }
-        : null
+      const rows = files.map(f => ({
+        ...{ file: f?.file as unknown, reason: String(f?.reason ?? '') },
+        ...readRed(f?.red),
+      }))
+      return known(rows.map(r => r.file)) ? { kind, files: rows as OpenRow[] } : null
     }
     default:
       return null
@@ -236,29 +261,50 @@ function git(cwd: string, args: readonly string[], env: Env = process.env): stri
   return r.stdout.trim()
 }
 
-/** The worktree as a commit object on top of HEAD; branch, index and files stay as they are. */
-export function snapshotWorktree(worktree: string, env: Env): string {
+/**
+ * The files of `tree` (the worktree itself, or another checkout of its repository) as a commit object on top of the
+ * worktree's HEAD, in the worktree's repository. Branches, indexes and files stay as they are.
+ */
+export function snapshotWorktree(worktree: string, env: Env, tree = worktree): string {
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-session-tests-'))
   try {
     const index = join(tmp, 'index')
-    // A copy of the real index spares git from hashing every unchanged file.
-    const real = resolve(worktree, git(worktree, ['rev-parse', '--git-path', 'index'], env))
-    if (existsSync(real)) copyFileSync(real, index)
+    // A copy of the tree's own index spares git from hashing every unchanged file.
+    const real = indexOf(tree, env)
+    if (real !== null) {
+      copyFileSync(real, index)
+      // Git trusts a file's size and time only if the file is older than the index. With the copy's own time, a change of the
+      // second in which the index was written would go unseen.
+      const second = Math.floor(statSync(real).mtimeMs / 1000)
+      utimesSync(index, second, second)
+    }
     const who = { NAME: 'kovo-session-tests', EMAIL: 'kovo-session-tests@localhost' }
     const own = {
       ...env,
       GIT_INDEX_FILE: index,
+      GIT_DIR: git(worktree, ['rev-parse', '--absolute-git-dir'], env),
+      GIT_WORK_TREE: tree,
       ...{ GIT_AUTHOR_NAME: who.NAME, GIT_AUTHOR_EMAIL: who.EMAIL },
       ...{ GIT_COMMITTER_NAME: who.NAME, GIT_COMMITTER_EMAIL: who.EMAIL },
     }
-    git(worktree, ['read-tree', '--reset', 'HEAD'], own) // nothing staged under an excluded path comes along
+    git(tree, ['read-tree', '--reset', 'HEAD'], own) // nothing staged under an excluded path comes along
     const excludes = WORKTREE_CHECKPOINT_EXCLUDES.map(p => `:(exclude)${p}`)
-    git(worktree, ['add', '-A', '--', '.', ...excludes], own)
-    const tree = git(worktree, ['write-tree'], own)
-    return git(worktree, ['commit-tree', tree, '-p', 'HEAD', '-m', 'session tests snapshot'], own)
+    git(tree, ['add', '-A', '--', '.', ...excludes], own)
+    const files = git(tree, ['write-tree'], own)
+    return git(tree, ['commit-tree', files, '-p', 'HEAD', '-m', 'session tests snapshot'], own)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
+}
+
+/** The index of the checkout `tree`; null: it has none (a bare copy of the files). */
+function indexOf(tree: string, env: Env): string | null {
+  const r = spawnSync('git', ['-C', tree, 'rev-parse', '--git-path', 'index'], {
+    encoding: 'utf8',
+    env,
+  })
+  const path = r.status === 0 ? resolve(tree, r.stdout.trim()) : null
+  return path !== null && existsSync(path) ? path : null
 }
 
 /** The commit the branch is compared with: its fork point, as in worker-self-check.sh. */
@@ -272,11 +318,21 @@ function baseOf(worktree: string, env: Env): string {
 }
 
 /** Put the request into the channel; null: there is none, or no snapshot could be taken. */
-function ask(worktree: string, files: readonly string[], env: Env, out: Say): string | null {
+function ask(
+  worktree: string,
+  fault: FaultRun | null,
+  files: readonly string[],
+  env: Env,
+  out: Say,
+): string | null {
   if (!existsSync(channelDir(worktree))) return null
   try {
     const id = randomBytes(12).toString('hex')
-    const request = { id, sha: snapshotWorktree(worktree, env), base: baseOf(worktree, env), files }
+    const request: SessionTestsRequest = {
+      ...{ id, kind: fault ? 'fault' : 'tests', files },
+      sha: snapshotWorktree(worktree, env, fault?.tree),
+      base: baseOf(worktree, env),
+    }
     writeFileAtomic(requestPath(worktree, id), JSON.stringify({ ...request, pid: process.pid }))
     return id
   } catch (err) {
@@ -304,8 +360,18 @@ type FileState =
   | { readonly at: 'queued' | 'running' }
   /** A machine has it. */
   | { readonly at: 'handed'; readonly node: string }
-  | { readonly at: 'ran-here'; readonly ok: boolean; readonly output: string }
+  | ({ readonly at: 'ran-here' } & RunHere)
   | { readonly at: 'proven'; readonly node: string }
+  /** Of a fault run only: a machine's failure is the answer. */
+  | { readonly at: 'red'; readonly node: string; readonly red: Red }
+
+interface RunHere {
+  readonly ok: boolean
+  /** What it printed; in a fault run its TAP. */
+  readonly output: string
+  /** What ended it from outside. */
+  readonly signal: NodeJS.Signals | null
+}
 
 const POLL_MS = 50
 
@@ -315,13 +381,34 @@ interface TestBudget {
   readonly ms: number
 }
 
-interface TestFilesResult {
-  readonly here: ReadonlyMap<string, { readonly ok: boolean; readonly output: string }>
+/** The files run on the code of `tree`, whose fault they should notice. */
+interface FaultRun {
+  readonly tree: string
+  /** A folder for the TAP of the files that run here. */
+  readonly scratch: string
+  /** When a request that no coordinator has heard is given up. */
+  readonly unheardMs: number
+}
+
+export interface TestFilesResult {
+  readonly here: ReadonlyMap<string, RunHere>
   /** Files that a machine ran and proved -> its name. */
   readonly proven: ReadonlyMap<string, string>
+  /** Files that failed on a machine, in a fault run; always empty in any other, where they run here again. */
+  readonly red: ReadonlyMap<string, { readonly node: string; readonly red: Red }>
   /** Without a verdict when the budget was spent; always empty without a budget. */
   readonly notRun: readonly string[]
   readonly elapsedMs: number
+}
+
+/** The top of the checkout around `dir` (without one: `dir`), and `dir` as git names it. */
+export function topOf(dir: string, env: Env): { readonly root: string; readonly cwd: string } {
+  const top = spawnSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], {
+    encoding: 'utf8',
+    env,
+  })
+  const cwd = realpathSync(dir)
+  return { root: top.status === 0 ? top.stdout.trim() : cwd, cwd }
 }
 
 /** Run `named` (paths as given from `cwd`); resolves to the exit code. */
@@ -330,15 +417,10 @@ export async function runSessionTests(
   io: { readonly cwd: string; readonly env: Env; readonly out: Say },
 ): Promise<number> {
   const { out } = io
-  const top = spawnSync('git', ['-C', io.cwd, 'rev-parse', '--show-toplevel'], {
-    encoding: 'utf8',
-    env: io.env,
-  })
-  const cwd = realpathSync(io.cwd) // as git names the top level
-  const root = top.status === 0 ? top.stdout.trim() : cwd
+  const { root, cwd } = topOf(io.cwd, io.env)
   const files = [...new Set(named.map(f => relative(root, resolve(cwd, f))))]
   const { here, proven } = await runTestFiles(files, {
-    ...{ root, env: io.env, out, budget: null, showPassed: false },
+    ...{ root, env: io.env, out, budget: null, showPassed: false, fault: null },
     jobs: Number(io.env.KOVO_FAST_TEST_JOBS) || Math.max(1, availableParallelism() - 1),
   })
   const red = [...here].filter(([, r]) => !r.ok)
@@ -367,9 +449,10 @@ export async function runTestFiles(
     readonly budget: TestBudget | null
     /** Print the output of a passing file too. */
     readonly showPassed: boolean
+    readonly fault: FaultRun | null
   },
 ): Promise<TestFilesResult> {
-  const { root, out, budget } = io
+  const { root, out, budget, fault } = io
   const jobs = Math.max(1, io.jobs)
   const state = new Map<string, FileState>(files.map(f => [f, { at: 'queued' }]))
   const asked = new Set(files)
@@ -380,32 +463,44 @@ export async function runTestFiles(
     !budget?.files.has(file) || performance.now() - began < budget.ms
   /** Ends the current wait of the loop below. */
   let wake = () => {}
+  /** A fault run that may still get a machine: nothing starts here. */
+  let waits = fault !== null
+  /** One file is settled; a fault run says so at its end. */
+  const settled: Say = line => void (fault || out(line))
 
   const start = (file: string) => {
     state.set(file, { at: 'running' })
     const t0 = performance.now()
-    const child = spawn(process.execPath, ['--test', '--test-reporter=spec', file], {
-      ...{ cwd: root, env },
+    // One process, as on the machine: a file that does not load is then named with its error.
+    const tap = fault && join(fault.scratch, `${randomBytes(6).toString('hex')}.tap`)
+    const report = tap
+      ? ['--test-isolation=none', '--test-reporter=tap', `--test-reporter-destination=${tap}`]
+      : ['--test-reporter=spec']
+    const child = spawn(process.execPath, ['--test', ...report, file], {
+      ...{ cwd: fault?.tree ?? root, env },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     children.add(child)
     const chunks: Buffer[] = []
     child.stdout.on('data', (c: Buffer) => chunks.push(c))
     child.stderr.on('data', (c: Buffer) => chunks.push(c))
-    const ended = (ok: boolean, why: string) => {
+    const ended = (ok: boolean, why: string, signal: NodeJS.Signals | null = null) => {
       if (!children.delete(child)) return
-      const output = `${Buffer.concat(chunks).toString('utf8')}${why}`
-      state.set(file, { at: 'ran-here', ok, output })
+      const printed = `${Buffer.concat(chunks).toString('utf8')}${why}`
+      const output = tap === null ? printed : existsSync(tap) ? readFileSync(tap, 'utf8') : ''
+      state.set(file, { at: 'ran-here', ok, output, signal })
       const s = ((performance.now() - t0) / 1000).toFixed(1)
       if (ok && io.showPassed) out(output.trimEnd())
-      out(ok ? `ok ${file} (${s}s)` : `FAILED ${file} (${s}s; output below)`)
+      settled(ok ? `ok ${file} (${s}s)` : `FAILED ${file} (${s}s; output below)`)
       wake()
     }
     child.on('error', err => ended(false, `${err.message}\n`))
-    child.on('close', (code, signal) => ended(code === 0, signal ? `ended by ${signal}\n` : ''))
+    child.on('close', (code, signal) =>
+      ended(code === 0, signal ? `ended by ${signal}\n` : '', signal),
+    )
   }
 
-  /** Files that a machine has, or also those it proved, run here after all. */
+  /** Files that a machine has, or also those it settled, run here after all. */
   const takeBack = (which: (file: string, s: FileState) => boolean) => {
     for (const [file, s] of state) if (which(file, s)) state.set(file, { at: 'queued' })
   }
@@ -414,6 +509,7 @@ export async function runTestFiles(
   /** Apply one answer line; false: nothing more is read. */
   const apply = (line: string): boolean => {
     const a = parseAnswerLine(line, asked)
+    waits = false // a machine has the run, or none will
     switch (a?.kind) {
       case 'taken':
         for (const f of a.files)
@@ -424,9 +520,17 @@ export async function runTestFiles(
         takeBack(handed(a.files))
         return true
       case 'open':
-        for (const { file, reason } of a.files)
-          if (state.get(file)?.at === 'handed')
-            out(`${mayStart(file) ? 'runs here again' : 'no verdict'}: ${file} (${reason})`)
+        for (const { file, reason, red } of a.files) {
+          const s = state.get(file)
+          if (s?.at !== 'handed') continue
+          if (fault && red) {
+            state.set(file, { at: 'red', node: s.node, red })
+            continue
+          }
+          // A fault run prints a line per file: of a lost machine the reason is its whole last output.
+          const why = fault ? reason.split(': ', 1)[0] : reason
+          out(`${mayStart(file) ? 'runs here again' : 'no verdict'}: ${file} (${why})`)
+        }
         takeBack(handed(a.files.map(f => f.file)))
         return true
       case 'proven':
@@ -434,7 +538,7 @@ export async function runTestFiles(
           const s = state.get(f)
           if (s?.at !== 'handed') continue // it was started here first: that run decides
           state.set(f, { at: 'proven', node: s.node })
-          out(`ok ${f} (${s.node})`)
+          settled(`ok ${f} (${s.node})`)
         }
         return true
       case 'end':
@@ -442,7 +546,7 @@ export async function runTestFiles(
         return false
       case undefined:
         out('session-tests: the answer is damaged; its files run here')
-        takeBack((_f, s) => s.at === 'handed' || s.at === 'proven')
+        takeBack((_f, s) => s.at === 'handed' || s.at === 'proven' || s.at === 'red')
         return false
     }
   }
@@ -450,6 +554,7 @@ export async function runTestFiles(
   const filesAt = (at: FileState['at']) =>
     [...state].flatMap(([file, s]) => (s.at === at ? [file] : []))
   const startMore = () => {
+    if (waits) return
     while (children.size < jobs) {
       // A machine starts with the last file of its list, so the two meet in the middle.
       const next = filesAt('queued').find(mayStart) ?? (budget && filesAt('handed').find(mayStart))
@@ -464,6 +569,17 @@ export async function runTestFiles(
     rmSync(requestPath(root, id), { force: true })
     rmSync(answerPath(root, id), { force: true })
   }
+  let askedAt = 0
+  let heard = false
+  /** Whether a request that nobody has answered yet can still be answered. */
+  const mayBeAnswered = (request: string, unheardMs: number): boolean => {
+    if (!heard && existsSync(answerPath(root, request))) {
+      heard = true
+      out('session-tests: waits for a free machine')
+    }
+    if (!existsSync(requestPath(root, request))) return false // the channel is closed
+    return heard || performance.now() - askedAt < unheardMs
+  }
   const onSignal = (signal: NodeJS.Signals) => {
     withdraw()
     for (const child of children) child.kill('SIGTERM')
@@ -474,12 +590,18 @@ export async function runTestFiles(
   try {
     startMore() // before the snapshot: no file waits for a machine that may not exist
     const offered = files.filter(f => !budget || budget.files.has(f))
-    if (offered.some(f => state.get(f)?.at === 'queued')) id = ask(root, offered, env, out)
+    if (offered.some(f => state.get(f)?.at === 'queued')) id = ask(root, fault, offered, env, out)
+    askedAt = performance.now()
+    if (id === null) waits = false
     let answer = id === null ? null : lineReader(answerPath(root, id))
     for (;;) {
       if (answer && !answer().every(apply)) answer = null
+      if (waits && fault && id !== null && !mayBeAnswered(id, fault.unheardMs)) {
+        waits = false
+        out('session-tests: nobody answers; the files run here')
+      }
       startMore()
-      if (children.size === 0 && (budget || filesAt('handed').length === 0)) break
+      if (!waits && children.size === 0 && (budget || filesAt('handed').length === 0)) break
       await new Promise<void>(next => {
         const timer = setTimeout(next, POLL_MS)
         wake = () => (clearTimeout(timer), next())
@@ -491,12 +613,14 @@ export async function runTestFiles(
     process.off('SIGINT', onSignal)
   }
 
-  const here = new Map<string, { ok: boolean; output: string }>()
+  const here = new Map<string, RunHere>()
   const proven = new Map<string, string>()
+  const red = new Map<string, { node: string; red: Red }>()
   const notRun: string[] = []
   for (const [file, s] of state)
-    if (s.at === 'ran-here') here.set(file, { ok: s.ok, output: s.output })
+    if (s.at === 'ran-here') here.set(file, s)
     else if (s.at === 'proven') proven.set(file, s.node)
+    else if (s.at === 'red') red.set(file, s)
     else notRun.push(file)
-  return { here, proven, notRun, elapsedMs: performance.now() - began }
+  return { here, proven, red, notRun, elapsedMs: performance.now() - began }
 }
