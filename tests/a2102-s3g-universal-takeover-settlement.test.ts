@@ -144,8 +144,10 @@ const countersOf = ({ counters }: Proved): string[] =>
 function assertSealed(proved: Proved): void {
   const what = `${countersOf(proved).join()} ${proved.why}`
   assert.equal(proved.out.confirmed, false, what)
-  // Beside a tenancy claim, the reset's own claim is named in the verdict's first line.
-  assert.match(proved.out.hint ?? '', /missing_authentication: effect_policy_open/, what)
+  // The verdict is the reset's own claim; where a tenancy claim speaks for the round, its first line names the reset's.
+  if (proved.out.oracle === 'missing_authentication')
+    assert.equal(proved.out.reasonCode, 'effect_policy_open', what)
+  else assert.match(proved.out.hint ?? '', /missing_authentication: effect_policy_open/, what)
   assert.deepEqual(
     countersOf(proved).toSorted(),
     ['sealed.unauthenticated', 'token_origin.first_factor_login'],
