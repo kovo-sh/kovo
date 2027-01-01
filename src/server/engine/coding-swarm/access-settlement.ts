@@ -89,6 +89,16 @@ const servedNameOf = ({ plane, name }: ParamName): string | null => {
   }
 }
 
+/** Which of `servedIdParams`, by schema name, a round varied (none: it named no served id, or the host's record names nothing). */
+export function servedIdsAddressedBy(
+  addressed: ProbedInput,
+  servedIdParams: readonly string[],
+): ReadonlySet<string> {
+  const ids = new Set(servedIdParams.map(schemaParamNameOf))
+  const names = addressed.kind === 'params' ? addressed.params.map(servedNameOf) : []
+  return new Set(names.flatMap(name => (name !== null && ids.has(name) ? [name] : [])))
+}
+
 /**
  * Whether one persona's settling verdicts (`addressed`: what each tested) judge its access to every object a request with
  * `servedIdParams` names. A refusal says nothing of the ids sent beside the one it was drawn by, so each needs a verdict
@@ -101,10 +111,7 @@ function isAccessJudged(
 ): boolean {
   if (addressed.length === 0) return false
   const left = new Set(servedIdParams.map(schemaParamNameOf))
-  const varied = addressed.map(a => {
-    const names = a.kind === 'params' ? a.params.map(servedNameOf) : []
-    return new Set(names.flatMap(name => (name !== null && left.has(name) ? [name] : [])))
-  })
+  const varied = addressed.map(a => servedIdsAddressedBy(a, servedIdParams))
   for (const ids of varied) if (ids.size === 1) for (const id of ids) left.delete(id)
   return left.size <= (varied.some(ids => ids.size === 0) ? 1 : 0)
 }
