@@ -139,7 +139,8 @@ function judge(o: Round): string {
     })
   }
   record('control', 1000, o.controlUrl ?? INERT_URL, o.control ?? served)
-  if (o.controlRead) record('control-read', 1100, null, o.controlRead, undefined, o.sameMs ? 2000 : 1100)
+  if (o.controlRead)
+    record('control-read', 1100, null, o.controlRead, undefined, o.sameMs ? 2000 : 1100)
   if (o.stored) record('control-trigger', 1200, null, served, 'trigger')
   record('probe', o.stored ? 1500 : 2000, LIVE_URL, o.probe ?? (o.stored ? served : echoed))
   if (o.stored) record('probe-trigger', 2000, null, echoed, 'trigger')
