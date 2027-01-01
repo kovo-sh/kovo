@@ -39,6 +39,7 @@ import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
 import { issuancesBehind } from './authority-gain.ts'
 import { conflictingDenialsOf } from './case-denial-lines.ts'
+import { disclosedMintSealOf } from './disclosure-root-cause.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
@@ -163,6 +164,8 @@ export type ReviewIntake =
       readonly suspectedGrantIds: readonly string[]
       /** Every claim the run's leads make on this one effect, `lead`'s own included. */
       readonly claims: readonly EffectClaim[]
+      /** What its conviction's root cause is known by (`disclosure-root-cause.ts`): host routing, never shown. */
+      readonly disclosedMintSeal: string
     }
   | {
       readonly kind: 'refused'
@@ -604,9 +607,8 @@ function chooseWitness(
   const clean = [first, ...others]
   // Another witness of the lead may still show a lower-ranked persona served, so only the attempts that show none drop out.
   const [open, ...rest] = clean.filter(w => !provesNoRoleGap(w, observedDenials))
-  const isRankSettled =
-    clean.some(w => w.wire.kind === 'live_effect') &&
-    ![open, ...rest].some(w => w?.wire.kind === 'live_effect')
+  const isLive = (w: SettledWitness | undefined): boolean => w?.wire.kind === 'live_effect'
+  const isRankSettled = clean.some(isLive) && ![open, ...rest].some(isLive)
   if (open === undefined || isRankSettled)
     return decided(excluded(lead.id, { reason: 'highest_ranked_actor_only' }))
   const witness = argumentWitnessOf([open, ...rest])
@@ -690,6 +692,7 @@ function decideLead(
     ...review,
     shownIdentityKeys: shownIdentityKeysOf(shown),
     ...{ route: caseRouteOf(caseLead), suspectedGrantIds, claims },
+    disclosedMintSeal: disclosedMintSealOf(snapshot, effect),
     case: {
       kind: 'sealed_effect',
       doc,

@@ -29,6 +29,7 @@ import {
   type LeadWitnesses,
   type ReviewIntake,
   type SealedEffectCase,
+  type SourceReviewFactsOfRun,
   type UnifiedIntakeInput,
 } from './unified-intake.ts'
 import { thinWireGapOf, type AbstainAssessment } from './verdict.ts'
@@ -41,11 +42,10 @@ export type IntakePass = Pick<
   | 'snapshotOf'
   | 'observedDenialsOf'
   | 'settledChoices'
-  | 'source'
   | 'effects'
   | 'authority'
   | 'secrets'
->
+> & { readonly source: SourceReviewFactsOfRun }
 
 export const operationOf = (lead: StoredVerificationLead): string =>
   `${lead.method.toUpperCase()} ${lead.pathTemplate}`

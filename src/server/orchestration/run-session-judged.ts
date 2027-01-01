@@ -34,6 +34,7 @@
  * settles on its siblings. A fault of the pass, or of every review it argued, is recorded as `policy.tier2_judged.failed` and swallowed here: the review
  * never changes the CLI exit code.
  */
+import { foldedConvictionKeysOf, standingRootCausesOf } from './judged-root-causes.ts'
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import { tier2CvssOf } from '../verify/tier2-cvss-facts.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
@@ -73,7 +74,6 @@ import {
   oneReviewPerProbeExchange,
   type BoardLeadPost,
   type SettledChoice,
-  type SourceReviewFactsOfRun,
 } from '../verify/policy-corroboration/unified-intake.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
@@ -154,7 +154,7 @@ export const TIER2_JUDGED_EVENT = {
   skipped: 'policy.tier2_judged.skipped',
   leadAbstained: 'policy.tier2_judged.lead_abstained',
   leadJudged: 'policy.tier2_judged.lead_judged',
-  /** `{ leadId, reviewedAs, probeExchangeId }`: another lead's review covers that shared probe exchange. */
+  /** `{ leadId, reviewedAs, probeExchangeId }`: another lead's review covers that probe exchange, or (`rootCause`) its defect. */
   leadDeduplicated: 'policy.tier2_judged.lead_deduplicated',
 } as const
 
@@ -179,7 +179,7 @@ export function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string
 
 /**
  * The keys of the convictions earlier closes of the run recorded on `lead_judged` events, each only while its lead's
- * assessment row is stored.
+ * assessment row is stored, and those of the leads folded into one that stands.
  */
 export function convictedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
   const rows = session.graph.storage.client
@@ -190,7 +190,8 @@ export function convictedKeysOf(session: Tier2JudgedSession): ReadonlySet<string
        WHERE e.run_id = ? AND e.kind = ? AND json_extract(e.detail, '$.convictionKey') IS NOT NULL`,
     )
     .all(session.run.id, TIER2_JUDGED_EVENT.leadJudged)
-  return new Set(rows.map(({ key }) => String(key)))
+  const folded = foldedConvictionKeysOf(session, TIER2_JUDGED_EVENT.leadDeduplicated)
+  return new Set([...rows.map(({ key }) => String(key)), ...folded])
 }
 
 /** The leads of the run a conviction is stored for. */
@@ -450,9 +451,10 @@ const sourceFactsOf = (
   session: Tier2JudgedSession,
   { boardLeads }: Tier2JudgedPlan,
   routes: readonly GridRoute[],
-): SourceReviewFactsOfRun => ({
+): Tier2JudgedPass['source'] => ({
   ...{ boardLeads, routes },
   ...{ acquitted: acquittedKeysOf(session), convicted: convictedKeysOf(session) },
+  rootCauses: standingRootCausesOf(session, TIER2_JUDGED_EVENT.leadJudged),
 })
 
 /**
@@ -567,10 +569,29 @@ export async function startTier2JudgedPass(
         denialsOf ??= observedDenialsReaderOf(session, evidence, routes)
         return denialsOf(lead)
       }
-    const record: Tier2JudgedPass['record'] = (lead, verdict, convictionKey, claims) => {
+    const record: Tier2JudgedPass['record'] = (lead, verdict, convictionKey, claims, standing) => {
       // A verdict arriving after the wall budget closed the pass is dropped (the lead stays internal), never persisted late.
       if (!recording) return
       const { effect } = verdict
+      const { rootCause } = standing
+      if (standing.kind === 'folded') {
+        const { reviewedAs } = standing
+        const { probeExchangeId } = effect
+        reviewEvent(
+          session,
+          TIER2_JUDGED_EVENT.leadDeduplicated,
+          'The conviction of another lead has the same root cause.',
+          {
+            leadId: lead.id,
+            reviewedAs,
+            probeExchangeId,
+            convictionKey,
+            rootCause,
+            ciExitPolicy: 0,
+          },
+        )
+        return
+      }
       const cvss = tier2CvssOf({
         ...{ vulnClass: lead.vulnClass, method: lead.method, effect },
         effectDataClass: verdict.effectDataClass,
@@ -583,8 +604,7 @@ export async function startTier2JudgedPass(
         leadId: lead.id,
         operation: verdict.operation,
         packetSha256: verdict.packetSha256,
-        convictionKey,
-        claims,
+        ...{ convictionKey, claims, rootCause },
         violationCase: verdict.violationCase,
         platformGlobalAuthority: verdict.platformGlobalAuthority,
         executedBranchData: verdict.executedBranchData,
