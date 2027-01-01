@@ -102,12 +102,18 @@ const step = (more: Partial<LoopStepRow>): ReadStep => ({
     ...{ state: { kind: 'succeeded', durationMs: 1 }, ...more },
   },
 })
-const confirmed = (scored: boolean) =>
-  step({ result: { kind: 'confirmed', scored } as LoopStepRow['result'] })
+const confirmed = (scored: boolean, ...also: readonly boolean[]) =>
+  step({
+    result: {
+      ...{ kind: 'confirmed', receiptId: 'r1', scored },
+      alsoConfirmed: also.map((scored, i) => ({ oracle: 'ssti', receiptId: `also-${i}`, scored })),
+    },
+  })
 
 test('confirmations are counted once scored, and unknown when a finished call has no result', () => {
   assert.equal(confirmedIn([]), 0)
   assert.equal(confirmedIn([confirmed(true), confirmed(false)]), 1)
+  assert.equal(confirmedIn([confirmed(true, true, false), confirmed(false, true)]), 3)
   assert.equal(confirmedIn([confirmed(true), step({})]), null)
   assert.equal(confirmedIn([confirmed(true), step({ state: { kind: 'running' } })]), 1)
   assert.equal(confirmedIn([confirmed(true), step({ kind: 'updates_read' })]), 1)
