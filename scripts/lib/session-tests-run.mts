@@ -6,6 +6,7 @@
  * channel folder. The answer file decides what still starts here:
  *
  *   {"kind":"taken","node":"m","files":[..]}        a machine took these files: none of them starts here any more
+ *                                                   again, by another machine: that one runs these (a fault list)
  *   {"kind":"back","files":[..]}                    it will not run these: they run here
  *   {"kind":"proven","files":[..]}                  every case of these ran and passed there
  *   {"kind":"open","files":[{"file":..,"reason":..}]}  it did not prove these: they run here
@@ -70,6 +71,11 @@ export interface SessionTestsRequest {
   readonly sha: string
   readonly base: string
   readonly files: readonly string[]
+  /**
+   * Of a fault list: the test file behind each of `files`, which are generated ones (session-tests-fault-list.mts). Null:
+   * they are the test files.
+   */
+  readonly behind: readonly string[] | null
 }
 export type SessionTestsNotice =
   | {
@@ -113,7 +119,9 @@ function readRequest(v: unknown): SessionTestsRequest | null {
   if (typeof o?.id !== 'string' || !ID_RE.test(o.id) || !isStrings(o.files)) return null
   if (!SHA_RE.test(String(o.sha)) || !SHA_RE.test(String(o.base))) return null
   const kind = o.kind === 'fault' ? 'fault' : 'tests'
-  return { id: o.id, kind, sha: String(o.sha), base: String(o.base), files: o.files }
+  const behind = o.behind ?? null // a session of an older checkout has no lists
+  if (behind !== null && !(isStrings(behind) && behind.length === o.files.length)) return null
+  return { id: o.id, kind, sha: String(o.sha), base: String(o.base), files: o.files, behind }
 }
 
 /** A request file: the request and the pid of its session process. */
@@ -329,7 +337,7 @@ function ask(
   try {
     const id = randomBytes(12).toString('hex')
     const request: SessionTestsRequest = {
-      ...{ id, kind: fault ? 'fault' : 'tests', files },
+      ...{ id, kind: fault ? 'fault' : 'tests', files, behind: fault?.behind ?? null },
       sha: snapshotWorktree(worktree, env, fault?.tree),
       base: baseOf(worktree, env),
     }
@@ -365,7 +373,7 @@ type FileState =
   /** Of a fault run only: a machine's failure is the answer. */
   | { readonly at: 'red'; readonly node: string; readonly red: Red }
 
-interface RunHere {
+export interface RunHere {
   readonly ok: boolean
   /** What it printed; in a fault run its TAP. */
   readonly output: string
@@ -386,6 +394,8 @@ interface FaultRun {
   readonly tree: string
   /** A folder for the TAP of the files that run here. */
   readonly scratch: string
+  /** As in `SessionTestsRequest`. */
+  readonly behind: readonly string[] | null
   /** When a request that no coordinator has heard is given up. */
   readonly unheardMs: number
 }
@@ -465,6 +475,8 @@ export async function runTestFiles(
   let wake = () => {}
   /** A fault run that may still get a machine: nothing starts here. */
   let waits = fault !== null
+  /** The machines that were said to have the run. */
+  const took = new Set<string>()
   /** One file is settled; a fault run says so at its end. */
   const settled: Say = line => void (fault || out(line))
 
@@ -512,9 +524,12 @@ export async function runTestFiles(
     waits = false // a machine has the run, or none will
     switch (a?.kind) {
       case 'taken':
-        for (const f of a.files)
-          if (state.get(f)?.at === 'queued') state.set(f, { at: 'handed', node: a.node })
-        out(`session-tests: ${a.node} took the run`)
+        for (const f of a.files) {
+          const at = state.get(f)?.at
+          if (at === 'queued' || at === 'handed') state.set(f, { at: 'handed', node: a.node })
+        }
+        if (!took.has(a.node)) out(`session-tests: ${a.node} took the run`)
+        took.add(a.node)
         return true
       case 'back':
         takeBack(handed(a.files))

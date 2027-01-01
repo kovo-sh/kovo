@@ -20,6 +20,11 @@
  * hears from here, so the answer is open from the start; and it lets the ordinary requests and the earlier fault requests
  * go first (session-tests-line.mts). Each request has a process and a machine of its own, however many a session has open.
  *
+ * A fault list (`behind`, session-tests-fault-list.mts) may have every machine: they take their batches from one queue. After
+ * each machine it goes to the end of the line for the next. A machine that has to give way leaves the queue as it is, and
+ * the list waits for one again. One that ended without a result for a file gets no more of this list. What is left
+ * once no machine may join goes back to the session.
+ *
  * Trust: the machine gets what a pre-queue shard gets, a commit and a file list, and its text passes `untrustedText` and
  * `quoteUntrusted` before a word of it reaches the session. The job log is a worker's word, so a request names its node
  * only, and the ssh host is the one of our own registry.
@@ -50,7 +55,7 @@ import { SSH_KEEPALIVE_OPTS } from './pool-remote-ship.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
 import { preEnqueuePoolLibs } from './pre-enqueue-shard-run.mts'
 import { spawnShardProcess } from './remote-sharded-gate.mts'
-import { redOnMachine } from './session-tests-fault.mts'
+import { redOfPlanted, redOnMachine } from './session-tests-fault.mts'
 import { joinSessionLine, type SessionLine, sessionLine } from './session-tests-line.mts'
 import {
   type AnswerLine,
@@ -291,6 +296,7 @@ function openAnswer(job: BrokerJob, env: Env): Answer {
 async function placeOne(
   side: TestsOnlySide,
   line: SessionLine,
+  taken: readonly string[],
   env: Env,
   stop: AbortSignal,
 ): Promise<TestsOnlyNode | null> {
@@ -310,7 +316,7 @@ async function placeOne(
         await timer(LINE_POLL_MS)
         continue
       }
-      const [node] = machinesWanted(env) ? [] : await side.place([], 'one')
+      const [node] = machinesWanted(env) ? [] : await side.place(taken, 'one')
       if (node && !stop.aborted) return node
       await node?.release()
       due ??= timer(pollMs)
@@ -329,15 +335,22 @@ async function runThere(
   line: SessionLine,
   side: TestsOnlySide,
   node: TestsOnlyNode,
-  files: readonly string[],
+  /** What no machine has yet, the next one last. Shared by the machines of a fault list. */
+  queue: string[],
   env: Env,
   withdrawn: AbortSignal,
   say: Say,
-): Promise<void> {
+): Promise<{ readonly lost: boolean }> {
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-session-tests-run-'))
   const stop = AbortSignal.any([withdrawn, answer.gone])
-  const queue = [...files].reverse()
-  const batch = () => queue.splice(0, Math.max(1, Math.floor(node.capacity)))
+  const isList = job.request.behind !== null
+  const asked = queue.length
+  const batch = () => {
+    const files = queue.splice(0, Math.max(1, Math.floor(node.capacity)))
+    // Another machine may have been said to have them.
+    if (isList) answer.say({ kind: 'taken', node: node.name, files })
+    return files
+  }
   const wanted = () => {
     try {
       return machinesWanted(env) || line.yields()
@@ -347,6 +360,7 @@ async function runThere(
     }
   }
   const back = () => {
+    if (isList) return // the next machine gets them
     if (queue.length > 0 && !stop.aborted) answer.say({ kind: 'back', files: queue.splice(0) })
   }
   const logPath = join(tmp, 'machine.log')
@@ -363,7 +377,8 @@ async function runThere(
     const rest = fresh.flatMap(file => {
       const left = why.get(file)
       if (left === undefined) return []
-      const red = left.why === 'failed' ? redOnMachine(file, left.reason) : null
+      const own = () => (left.why === 'failed' ? redOnMachine(file, left.reason) : null)
+      const red = isList ? redOfPlanted(left) : own()
       const reason = `${left.why} on ${node.name}: ${left.reason}`
       return [{ file, reason, ...(red ? { red } : {}) }]
     })
@@ -372,7 +387,7 @@ async function runThere(
     if (fresh.length > 0) firstMs ??= ms()
   }
   try {
-    answer.say({ kind: 'taken', node: node.name, files })
+    answer.say({ kind: 'taken', node: node.name, files: [...queue] })
     const { handed, open } = await runOnMachine({
       ...{ side, node, head: batch(), logPath },
       onList: tell,
@@ -394,11 +409,65 @@ async function runThere(
     back() // the run ended before it asked for them
     tell(handed, open)
     say(
-      `node=${node.name} asked=${files.length} handed=${handed.length} open=${open.length} ` +
+      `node=${node.name} asked=${asked} handed=${handed.length} open=${open.length} ` +
         `first_ms=${firstMs ?? '-'} wall_ms=${ms()}`,
     )
+    return { lost: open.some(f => f.why === 'unrun') }
   } finally {
     rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+/** Run a fault list on `first` and on every machine that comes while the list has work that no machine has. */
+async function shareList(
+  first: TestsOnlyNode,
+  o: {
+    readonly line: SessionLine
+    readonly machines: number
+    left(): number
+    run(node: TestsOnlyNode, line: SessionLine): Promise<{ readonly lost: boolean }>
+    /** One machine outside `taken`; null: `over` came first. */
+    place(
+      taken: readonly string[],
+      over: AbortSignal,
+    ): Promise<{ readonly node: TestsOnlyNode; readonly line: SessionLine } | null>
+    readonly stop: AbortSignal
+    readonly say: Say
+  },
+): Promise<void> {
+  const busy = new Map<string, Promise<void>>()
+  const lost = new Set<string>()
+  /** Ends the wait for a machine: one of ours is done, or the work is gone. */
+  let look = new AbortController()
+  const start = (node: TestsOnlyNode, line: SessionLine) => {
+    const run = o
+      .run(node, line)
+      .then(
+        r => void (r.lost && lost.add(node.name)),
+        err => {
+          lost.add(node.name)
+          o.say(`the run on ${node.name} failed: ${errText(err)}`)
+        },
+      )
+      .finally(() => {
+        busy.delete(node.name)
+        look.abort()
+      })
+    busy.set(node.name, run)
+  }
+  start(first, o.line)
+  const drained = setInterval(() => void (o.left() === 0 && look.abort()), LINE_POLL_MS)
+  try {
+    while (o.left() > 0 && !o.stop.aborted && lost.size < o.machines) {
+      look = new AbortController()
+      const over = AbortSignal.any([o.stop, look.signal])
+      const next = await o.place([...busy.keys(), ...lost], over)
+      if (next && o.left() > 0) start(next.node, next.line)
+      else await next?.node.release()
+    }
+  } finally {
+    clearInterval(drained)
+    await Promise.all(busy.values())
   }
 }
 
@@ -409,23 +478,40 @@ async function serveRequest(
   say: Say,
 ): Promise<void> {
   const { repo, request } = job
-  const line = sessionLine(env, request)
+  let line = sessionLine(env, request)
   let answer = request.kind === 'fault' ? openAnswer(job, env) : null
   const stop = answer ? AbortSignal.any([withdrawn, answer.gone]) : withdrawn
   const ref = `${REFS}${process.pid}-${request.id}`
   try {
     await dropDeadRefs(repo, env)
     await fetchSnapshot(job, ref, env)
-    const tests = request.files.filter(f => parseShardTestList(JSON.stringify([f])) !== null)
+    const isTest = (f: string) => parseShardTestList(JSON.stringify([f])) !== null
+    const behind = new Map(request.files.map((f, i) => [f, request.behind?.[i] ?? f]))
+    const tests = [...new Set([...behind].flat())].filter(isTest)
     const range = { repo, baseSha: request.base, tipSha: request.sha, baseRef: 'main' }
     const side = await openTestsOnlySide(range, { files: tests }, say)
-    const files = side ? tests.filter(side.may) : []
+    const may = (f: string | undefined) => f !== undefined && isTest(f) && side?.may(f) === true
+    const files = request.files.filter(f => may(f) && may(behind.get(f)))
     if (!side || files.length === 0) return say('no machine may run any of these files')
-    const node = await placeOne(side, line, env, stop)
+    const first = await placeOne(side, line, [], env, stop)
     line.leave()
-    if (!node) return say('withdrawn before a machine was free')
-    answer ??= openAnswer(job, env)
-    await runThere(job, answer, line, side, node, files, env, stop, say)
+    if (!first) return say('withdrawn before a machine was free')
+    const to = (answer ??= openAnswer(job, env))
+    const queue = [...files].reverse()
+    const run = (node: TestsOnlyNode, at: SessionLine) =>
+      runThere(job, to, at, side, node, queue, env, stop, say)
+    if (request.behind === null) return void (await run(first, line))
+    await shareList(first, {
+      ...{ machines: side.machines, left: () => queue.length, run, stop, say },
+      place: async (taken, over) => {
+        joinSessionLine(env, request, { pid: process.pid, since: Date.now() })
+        const mine = (line = sessionLine(env, request))
+        const node = await placeOne(side, mine, taken, env, over).finally(() => mine.leave())
+        return node && { node, line: mine }
+      },
+      line,
+    })
+    if (queue.length > 0 && !stop.aborted) to.say({ kind: 'back', files: queue })
   } finally {
     line.leave()
     await answer?.end()

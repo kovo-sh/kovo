@@ -10,17 +10,32 @@
  * `passed`, `failed` with the first failed case, or `no answer` with the reason. Several may run at once.
  * Exit: 0 every file passed (the fault was NOT caught), 1 a test failed (caught), 2 usage, 3 no verdict (a file has no
  * answer, or the tree does not load), 128 + n ended by a signal.
+ *
+ * `node scripts/session-tests.mts --fault-list <list>`: many faults in one call, on every tests-only machine that comes free.
+ * One line per fault, `{"patch":"1.patch","files":["tests/a.test.ts"]}`: a `git diff` against this worktree as it is now, its
+ * path from the folder of the list, and the test files to run on it (scripts/lib/session-tests-fault-list.mts). The same
+ * lines per fault as above, then the counts. Everything is printed at the end.
+ * Exit: 0 every fault has a verdict (caught or NOT caught: read the lines), 2 usage, 3 a fault has none, 128 + n as above.
  */
 import { parseArgs } from 'node:util'
 import { runFaultTree } from './lib/session-tests-fault.mts'
+import { runFaultList } from './lib/session-tests-fault-list.mts'
 import { runSessionTests } from './lib/session-tests-run.mts'
 
-function readArgs(): { files: string[]; tree: string | undefined } | null {
+type Args =
+  | { readonly kind: 'files'; readonly files: string[] }
+  | { readonly kind: 'tree'; readonly tree: string; readonly files: string[] }
+  | { readonly kind: 'list'; readonly list: string }
+
+function readArgs(): Args | null {
   try {
-    const options = { 'fault-tree': { type: 'string' } } as const
-    const { values, positionals } = parseArgs({ options, allowPositionals: true })
-    const tree = values['fault-tree']
-    return positionals.length > 0 && tree !== '' ? { files: positionals, tree } : null
+    const options = { 'fault-tree': { type: 'string' }, 'fault-list': { type: 'string' } } as const
+    const { values, positionals: files } = parseArgs({ options, allowPositionals: true })
+    const { 'fault-tree': tree, 'fault-list': list } = values
+    if (list !== undefined)
+      return list !== '' && tree === undefined && files.length === 0 ? { kind: 'list', list } : null
+    if (files.length === 0 || tree === '') return null
+    return tree === undefined ? { kind: 'files', files } : { kind: 'tree', tree, files }
   } catch (err) {
     process.stderr.write(`${(err as Error).message}\n`)
     return null
@@ -30,7 +45,8 @@ function readArgs(): { files: string[]; tree: string | undefined } | null {
 const args = readArgs()
 if (args === null) {
   process.stderr.write(
-    'usage: node scripts/session-tests.mts [--fault-tree <dir>] <test files...>\n',
+    'usage: node scripts/session-tests.mts [--fault-tree <dir>] <test files...>\n' +
+      '       node scripts/session-tests.mts --fault-list <list>\n',
   )
   process.exitCode = 2
 } else {
@@ -39,8 +55,15 @@ if (args === null) {
     env: process.env,
     out: (line: string) => void process.stdout.write(`${line}\n`),
   }
-  process.exitCode =
-    args.tree === undefined
-      ? await runSessionTests(args.files, io)
-      : await runFaultTree(args.tree, args.files, io)
+  const run = () => {
+    switch (args.kind) {
+      case 'files':
+        return runSessionTests(args.files, io)
+      case 'tree':
+        return runFaultTree(args.tree, args.files, io)
+      case 'list':
+        return runFaultList(args.list, io)
+    }
+  }
+  process.exitCode = await run()
 }
