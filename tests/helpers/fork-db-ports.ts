@@ -3,6 +3,7 @@
  * its OWN databases. A fake fork with no database of its own carries {@link NO_FORK_DB}; a lab `LabForkPort` reaches
  * the prove host through the production run binding ({@link boundForkUniverse}), exactly as a live run session's does.
  */
+import { ok } from '../../src/server/core/fx/result.ts'
 import { entropyServes, independentBootOf } from '../../src/server/core/ports/fork-entropy.ts'
 import type { ForkNeed } from '../../src/server/core/ports/fork-entropy.ts'
 import { resolveLabForkStandbyDepth } from '../../src/server/run-safety-budgets.ts'
@@ -77,7 +78,7 @@ export const FRESH_FORK_POD = Object.freeze({
 export const noSiblings = (...appNetworks: readonly string[]) =>
   ({
     ...{ siblings: [], helperImage: 'kovo-relay:local', env: {}, appNetworks },
-    sources: Promise.resolve(new Map()),
+    sources: Promise.resolve(ok(new Map())),
   }) as const
 
 /** A fake fork's own databases, on an engine that runs nothing. */

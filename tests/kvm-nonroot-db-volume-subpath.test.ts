@@ -38,6 +38,7 @@ import { noSiblings } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const exec = promisify(execFile)
 const USER = '70:70'
@@ -132,20 +133,22 @@ async function isolated(
   const ledger: ForkLedger = { runId, created: [] }
   t.after(() => stopForkIsolation(io, ledger))
   const resolver = { kind: 'engine_internal' } as const
-  const { clones } = await startForkIsolation(
-    io,
-    {
-      ...{
-        runId,
-        servers: [server],
-        peers: [],
-        resolver,
-        ...noSiblings('app-a_default'),
-        helperImage,
+  const { clones } = clonedOrThrow(
+    await startForkIsolation(
+      io,
+      {
+        ...{
+          runId,
+          servers: [server],
+          peers: [],
+          resolver,
+          ...noSiblings('app-a_default'),
+          helperImage,
+        },
+        ...{ readyTimeoutMs: 20_000, signal: t.signal },
       },
-      ...{ readyTimeoutMs: 20_000, signal: t.signal },
-    },
-    ledger,
+      ledger,
+    ),
   )
   const [clone] = clones
   assert.ok(clone && clones.length === 1)

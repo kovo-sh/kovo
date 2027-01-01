@@ -15,6 +15,8 @@ import { appOwnMounts } from '../../src/server/runtime/lab/lab-fork-shared-mount
 import { closeStack } from '../../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import { heldMountOf } from '../../src/server/runtime/lab/lab-fork-stack-mounts.ts'
 import { SCRIPTED_HOST } from './whole-inspect.ts'
+import { clonedOrThrow } from './volume-clone-results.ts'
+import { volumeCloneError } from '../../src/server/runtime/lab/lab-fork-volume-clone.ts'
 
 /** No `S_0` came out of the stack: why, as its run would refuse the fork. */
 export class StackNotFrozen extends Error {}
@@ -54,8 +56,9 @@ export async function freezeAndCloneMounts(
   })
   if (frozen.kind === 'refused') throw new StackNotFrozen(`${frozen.reason}: ${frozen.detail}`)
   if (frozen.kind === 'database_refused') throw new StackNotFrozen(frozen.refusal.detail)
+  if (frozen.kind === 'unsettled') throw volumeCloneError(frozen)
   const { app, sources, held: made } = frozen.s0
   held.push(...made.volumes)
   const fork = { runId, sources, helperImage }
-  return appOwnMounts(mounts, app, await cloneStackSources(io, fork, clones, signal))
+  return appOwnMounts(mounts, app, clonedOrThrow(await cloneStackSources(io, fork, clones, signal)))
 }
