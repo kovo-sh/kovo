@@ -219,6 +219,7 @@ function mayCarryIdempotencyKey(step: ReceiptTranscriptEntry['step']): boolean {
  * Why a debit missing after the burst is no race loss yet; `null` when every acknowledged writer owed it by then.
  * c60-64858300c4: a serial write before the burst may itself use up a one-shot operation. When the burst then moves
  * nothing, no readback shows that the operation still debited, so `earlySerial` leaves the missing debit unproven.
+ * "Nothing" is exact: a metered unit may itself be as small as 0.000001, and such a debit shows the operation still ran.
  */
 function missingDebitUnproven(
   acked: readonly ReceiptTranscriptEntry[],
@@ -231,7 +232,7 @@ function missingDebitUnproven(
   const keyed = acked.find(e => mayCarryIdempotencyKey(e.step))
   if (keyed)
     return `Burst exchange ${keyed.exchangeId} may carry an idempotency key every cited write shares, so its 2xx may be a replayed answer that owes no debit; an under-debit is unproven. Repeat the round without the key.`
-  if (earlySerial && burstDebit <= 1e-6)
+  if (earlySerial && burstDebit <= 0)
     return `Serial control ${earlySerial.exchangeId} did not run after the post-burst readback, and the burst moved nothing; the serial write may have used up a one-shot operation, so an under-debit is unproven. Repeat the round with the serial control after the post-burst readback.`
   return null
 }
