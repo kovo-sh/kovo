@@ -206,7 +206,11 @@ test('a boot names the accounts without the address, and the commands that add t
   one.account('bea', 'lab-bea-pass-1', 'login', [one.app, one.data])
   const [again, ...more] = await told(one.firestore())
   assert.deepEqual(more, [])
-  assert.doesNotMatch(again?.message ?? '', /\bbea\b/, 'Bea has the address, and a project id may hold these letters')
+  assert.doesNotMatch(
+    again?.message ?? '',
+    /\bbea\b/,
+    'Bea has the address, and a project id may hold these letters',
+  )
   const [off, ...rest] = await told(NONE)
   assert.deepEqual(rest, [])
   assert.match(off?.message ?? '', /The accounts bea still name it/)
