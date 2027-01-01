@@ -46,6 +46,7 @@ import { recordChainNavigations } from './prove-browser-exec-settlement.ts'
 import { replayWithHarmlessSibling } from './prove-browser-exec-sibling-replay.ts'
 import { sendChainOwnBaseline } from './prove-chain-own-baseline.ts'
 import { settleChainReceipt, withChainHint } from './prove-chain-settlement.ts'
+import { maskForgedSessionSecrets } from './prove-forge-session-ledger.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { withRateLimitRoundOracle, withSettlementPacing } from './prove-rate-limit-probe.ts'
 import { pinRestoreVerificationSlot } from './prove-origin-state-epoch.ts'
@@ -396,7 +397,8 @@ async function runIsolatedRound(
   state.vaultAtomReads = runner.vaultAtomReads
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
   pinRestoreVerificationSlot(state)
-  roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
+  roundOut.scrub = t =>
+    maskForgedSessionSecrets(scrubMintedSecretsFromBody(t, state), state.forgedSessions)
   // SC-1: a quiesce-window round takes its target-origin lease on its first hop there, before it reaches the wire.
   armQuietWindowAtRoundOpen(core, state, input.oracle, hold)
   // The settlement kernel records its evaluations (verdicts untouched), so a raced DB bracket is counted at round end.

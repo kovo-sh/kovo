@@ -451,7 +451,7 @@ export class SourceRouteSink {
       const taken = routeLedger.declareSource([...fresh.values()])
       for (const r of fresh.values()) {
         if (!taken.has(r)) continue
-        routeLedger.recordSourceHandler(r, r.at)
+        routeLedger.recordSourceHandler(r, r.at, r.note)
         routeLedger.recordSourceInputs(r, r.inputs)
         if (fileSpells(load, r)) routeLedger.recordSourceSpelling(r)
       }

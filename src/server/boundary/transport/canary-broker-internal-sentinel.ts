@@ -29,6 +29,8 @@ export type CanaryResponsePlan =
 export interface CanaryReply {
   status: number
   contentType: string
+  /** A declared reply's own `content-disposition` (host-validated); absent: the header is not sent. */
+  contentDisposition?: string
   body: string | Uint8Array
   token: string | null
   receipt?: Pick<

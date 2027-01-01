@@ -208,6 +208,8 @@ export type ConfirmedCapsule =
       readonly path: string
       /** `[high 8.1 · sqli_error]`-style calibration label. */
       readonly label: string
+      /** The calibrated severity `label` spells (`null`: uncalibrated). */
+      readonly severity: Finding['severity'] | null
     }
   | { readonly kind: 'withheld'; readonly reason: CapsuleWithheldReason }
 
@@ -436,7 +438,8 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
     }
     const { capsule, label } = prepared
     if (!this.submit(capsule)) return { kind: 'withheld', reason: 'write_failed' }
-    return { kind: 'written', path: `${KOVO_SHARED_DIR}/${capsule.file}`, label }
+    const severity = confirmationSeverityOf(row.input)
+    return { kind: 'written', path: `${KOVO_SHARED_DIR}/${capsule.file}`, label, severity }
   }
 
   /**
