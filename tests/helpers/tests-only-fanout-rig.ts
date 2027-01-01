@@ -64,6 +64,8 @@ export interface NodeScript {
   readonly dieInSecond?: boolean
   /** Its streamed run prints its receipt only after `<node>:<kind>` ended as often as nodes are named here. */
   readonly holdEnd?: readonly string[]
+  /** Its streamed run finishes its last file only once each `<node>:<kind>` named here ended, and the gate saw that. */
+  readonly holdLastFor?: readonly string[]
   /** This machine asks for no further files until the named one was given some. */
   readonly holdBatchesFor?: string
   /** Its first test run kills this process. */
@@ -200,10 +202,28 @@ const suiteOf = file => {
 const receipts = argv.includes('--batch-receipts') && !me.die
   ? createBatchReceipts({ token: flag('--files-stream'), head: [...files], rowOf: r => r, drift: () => [], write: l => console.log(l) })
   : null
-const finished = list => list.forEach(f => receipts?.settle({ ...suiteOf(f), nowPassingQuarantined: [], missingQuarantined: [] }))
+const finished = list => list.forEach(f => {
+  const row = suiteOf(f)
+  console.log('GATE_FILE_VERDICT ' + JSON.stringify({ file: f, verdict: row.ok ? 'pass' : 'fail' }))
+  receipts?.settle({ ...row, nowPassingQuarantined: [], missingQuarantined: [] })
+})
+const allEnded = names => () => {
+  const ended = readFileSync(runs, 'utf8').split('\\n').filter(Boolean).map(l => JSON.parse(l))
+    .filter(r => r.phase === 'end').map(r => r.node + ':' + r.kind)
+  return names.every(e => ended.includes(e))
+}
 if (kind === 'stream') {
   const token = flag('--files-stream')
-  finished([...files])
+  // With \`holdLastFor\` the last file of a list waits for the next list.
+  let last = () => {}
+  const finish = (list, done) => {
+    last()
+    last = () => {}
+    if (!me.holdLastFor) { finished(list); return done() }
+    finished(list.slice(0, -1))
+    last = () => { finished(list.slice(-1)); done() }
+  }
+  finish([...files], () => {})
   const inbox = process.cwd() + '/.kovo/gate-batches/' + token
   mkdirSync(inbox, { recursive: true })
   if (me.holdBatchesFor) until('a batch of ' + me.holdBatchesFor, () => existsSync(runs + '.' + me.holdBatchesFor))
@@ -217,15 +237,15 @@ if (kind === 'stream') {
     receipts?.deliver(batch)
     if (n === 1 && me.holdSecondFor) seen(me.holdSecondFor)
     if (n === 1 && me.dieInSecond) process.kill(process.pid, 'SIGKILL')
-    finished(batch)
-    console.log('[gate-batch] DONE ' + token + ' ' + n)
+    finish(batch, () => console.log('[gate-batch] DONE ' + token + ' ' + n))
     if (me.die) process.kill(process.pid, 'SIGKILL')
   }
-  if (me.holdEnd) until(me.holdEnd, () => {
-    const ended = readFileSync(runs, 'utf8').split('\\n').filter(Boolean).map(l => JSON.parse(l))
-      .filter(r => r.phase === 'end').map(r => r.node + ':' + r.kind)
-    return me.holdEnd.every(e => ended.includes(e))
-  })
+  if (me.holdLastFor) {
+    until(me.holdLastFor, allEnded(me.holdLastFor))
+    for (const t0 = Date.now(); Date.now() - t0 < 2500; ) nap()
+  }
+  last()
+  if (me.holdEnd) until(me.holdEnd, allEnded(me.holdEnd))
 }
 const suites = files.map(suiteOf)
 const failedFiles = suites.filter(s => !s.ok).map(s => s.file)

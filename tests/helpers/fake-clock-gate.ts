@@ -166,7 +166,7 @@ export function fakeClockGate(o: FakeGate) {
     if (ends.length === 0) {
       const stuck = all.filter(r => hung(r) && r.handed.length > 0)
       if (stuck.length === 0) break
-      for (const r of stuck) lose(r) // no pool shard runs: the gate stops them
+      for (const r of stuck) lose(r) // no pool shard runs: the gate stops them (here at once)
       continue
     }
     const lost = o.lostAt !== undefined && o.lostAt * 1000 > now ? o.lostAt * 1000 : Infinity
