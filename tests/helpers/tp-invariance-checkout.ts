@@ -98,12 +98,13 @@ export function miniCheckout(
     writeFileSync(baseline, before)
     writeFileSync(callLog, '')
     // The checkout's own copy of the CLI: it finds its corpus and its baseline beside itself.
-    const { main } = (await import(pathToFileURL(join(dir, CLI)).href)) as {
+    const script = join(dir, CLI)
+    const { main } = (await import(pathToFileURL(script).href)) as {
       main: (argv: readonly string[], pool: Pool) => Promise<number>
     }
     const shared = await sharedPool(lib)
     const args = ['--no-combos', '--update-baseline', ...flags]
-    const res = await runCliInProcess(argv => main(argv, shared), args, { cwd: dir })
+    const res = await runCliInProcess(argv => main(argv, shared), args, { cwd: dir, script })
     return { ...res, unchanged: readFileSync(baseline, 'utf8') === before }
   }
   return { baseline, update }

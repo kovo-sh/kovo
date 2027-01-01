@@ -19,6 +19,7 @@ import {
   suiteCasesField,
   testsOnlyRules,
 } from '../scripts/lib/tests-only-failures.mts'
+import { ownEnv } from './helpers/run-cli-in-process.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import {
   FILES,
@@ -73,7 +74,7 @@ async function runnerRows(t: TestContext): Promise<readonly SuiteCases[]> {
   const res = await spawnAsync(t, 'bash', [runner, ...args], {
     cwd: root,
     env: {
-      ...process.env,
+      ...ownEnv(),
       KOVO_FAST_TEST_JOBS: '1',
       KOVO_FAST_TEST_TIMINGS: '0',
       KOVO_FAST_TEST_COMPILE_CACHE: '0',

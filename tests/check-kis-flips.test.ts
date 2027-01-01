@@ -75,7 +75,7 @@ function runsDir(
 const cli = (t: TestContext, args: readonly string[], env?: NodeJS.ProcessEnv) =>
   spawnAsync(t, process.execPath, [CLI, ...args], { cwd: REPO_ROOT, signal: t.signal, env })
 const cliHere = (args: readonly string[], env: NodeJS.ProcessEnv = process.env) =>
-  runCliInProcess(main, args, { cwd: REPO_ROOT, env: exactEnv(env) })
+  runCliInProcess(main, args, { cwd: REPO_ROOT, env: exactEnv(env), script: CLI })
 
 interface Report {
   apps: {

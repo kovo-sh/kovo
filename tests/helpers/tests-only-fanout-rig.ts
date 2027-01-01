@@ -32,7 +32,7 @@ import type { SecondRunRow, SuiteCases } from '../../scripts/lib/tests-only-fail
 import { fakeTool } from './fake-tool.ts'
 import { IDLE_PROBE, probeFixture } from './pool-probe-fixture.ts'
 import { serveFromPool } from './pool-served-repo.ts'
-import { exactEnv, runCliInProcess } from './run-cli-in-process.ts'
+import { exactEnv, ownEnv, runCliInProcess } from './run-cli-in-process.ts'
 import { spawnAsync } from './spawn-async.ts'
 
 const CLI = fileURLToPath(new URL('../../scripts/lib/pre-enqueue-sharded.mts', import.meta.url))
@@ -278,7 +278,7 @@ export type Fanned =
  * its own on PATH, so there a shim gives the answer of a shell that finds no command.
  */
 export const missingCiBusy = (): string | null =>
-  spawnSync('sh', ['-c', 'command -v ci-busy']).status === 0 ? 'exit 127' : null
+  spawnSync('sh', ['-c', 'command -v ci-busy'], { env: ownEnv() }).status === 0 ? 'exit 127' : null
 
 const gitIn = (cwd: string, ...args: string[]) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -425,16 +425,11 @@ export function fanoutRig(
     fakeTool(join(dir, tool), `${o.keepsCalls ? kept : ''}${past}${send}\n`)
     return join(dir, tool)
   }
-  const {
-    NODE_TEST_CONTEXT: _c,
-    KOVO_POOL_LEASES_OFF: _l,
-    KOVO_POOL_NODE: _n,
-    ...base
-  } = process.env
+  const { NODE_TEST_CONTEXT: _c, KOVO_POOL_LEASES_OFF: _l, KOVO_POOL_NODE: _n, ...base } = ownEnv()
   const env: NodeJS.ProcessEnv = {
     ...base,
     HOME: dir,
-    PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
+    PATH: `${join(dir, 'bin')}:${base.PATH}`,
     KOVO_STATE_DIR: join(dir, 'state'),
     KOVO_GATE_STATE_DIR: join(dir, 'gate'),
     KOVO_TMPDIR: join(dir, 'tmp'),
@@ -481,7 +476,7 @@ export function fanoutRig(
     const { main } = await import('../../scripts/lib/pre-enqueue-sharded.mts')
     return run(script, input => {
       const ports = { readStdin: () => input, loadSpawn: loadShardsHere }
-      const here = { cwd: local, env: exactEnv(env) }
+      const here = { cwd: local, env: exactEnv(env), script: CLI }
       return runCliInProcess(argv => main(argv, ports), ['pre-enqueue-fanout'], here)
     })
   }

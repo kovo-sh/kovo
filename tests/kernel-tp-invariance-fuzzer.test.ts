@@ -100,7 +100,7 @@ const pool = createCleanTwinPool(1)
 after(() => pool.close())
 /** The CLI's `main` in this process. */
 const runHere = (args: readonly string[]) =>
-  runCliInProcess(argv => main(argv, pool), args, { cwd: ROOT })
+  runCliInProcess(argv => main(argv, pool), args, { cwd: ROOT, script: CLI })
 
 /** The parity corpus, walked once for both entry-builder tests (which only read it; edits go through a clone). */
 const corpus = loadCorpus(ROOT)
