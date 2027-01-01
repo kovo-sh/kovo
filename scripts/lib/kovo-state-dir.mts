@@ -17,7 +17,6 @@
  *   gate            KOVO_GATE_STATE_DIR          ~/.config/kovo         (main-red.lock, merge-logs, ledgers)
  *   ciHeal          KOVO_CI_HEAL_STATE_DIR       <state>                (ci-heal-state.json, ci-heal.pid)
  *   reviewQueue     KOVO_REVIEW_QUEUE_FILE       <state>/review-queue.json
- *   recallQueue     KOVO_RECALL_QUEUE_PATH       <state>/recall-queue.json
  *   warmFarmState   KOVO_WARM_FARM_STATE_DIR     <state>/warm-farm-state
  *   labState        KOVO_LAB_STATE_DIR           <state>/lab-state
  *

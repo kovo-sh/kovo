@@ -15,6 +15,7 @@ import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { placeRun } from '../helpers/place-run.ts'
+import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 import { placeWorker } from '../helpers/place-worker.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
@@ -347,11 +348,13 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 * CI_TIMEOUT_MULT })
       await waitForHydrated(page, 'button', 15_000 * CI_TIMEOUT_MULT)
       await page.getByLabel('Project name').fill('Acme Cloud Workflow QA')
-      await page.getByLabel('Sites').fill('https://app.acme-cloud.example\nhttps://api.acme-cloud.example\nhttps://admin.acme-cloud.example')
+      await page.getByLabel('Sites').fill('https://app.acme-cloud.localhost\nhttps://api.acme-cloud.localhost\nhttps://admin.acme-cloud.localhost')
+      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 * CI_TIMEOUT_MULT })
 
       await waitForHydrated(page, 'button', 15_000 * CI_TIMEOUT_MULT)
+      mountOpenProjectSource(kovo.dataDir, page)
       await page.getByRole('button', { name: 'New run', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor({ state: 'visible', timeout: 10_000 * CI_TIMEOUT_MULT })
@@ -363,9 +366,9 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
 
       const now = Date.now()
       const origins = [
-        'https://app.acme-cloud.example',
-        'https://api.acme-cloud.example',
-        'https://admin.acme-cloud.example',
+        'https://app.acme-cloud.localhost',
+        'https://api.acme-cloud.localhost',
+        'https://admin.acme-cloud.localhost',
       ]
       const candidates = origins.map((origin, i) => ({
         id: `cand-${i + 1}`,
@@ -414,7 +417,7 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
         insertWorker.run(
           'w-tm-done', runId, 'cand-1', 'threat_model', 'complete', goalRev, 's-tm-done',
           20, 6, 44, JSON.stringify(origins),
-          'Baseline capture · app.acme-cloud.example', 'Capture baseline headers and cookies', 'Captured baseline.', now - 150_000,
+          'Baseline capture · app.acme-cloud.localhost', 'Capture baseline headers and cookies', 'Captured baseline.', now - 150_000,
         )
         insertWorker.run(
           'w-inv-done-1', runId, 'cand-2', 'investigation', 'complete', goalRev, 's-inv-done-1',
@@ -450,7 +453,7 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
           meta.workspace_id,
           runId,
           'phase0.stage',
-          'Probed origin liveness for https://api.acme-cloud.example.',
+          'Probed origin liveness for https://api.acme-cloud.localhost.',
           JSON.stringify({
             stage: 'host_fingerprint',
             origin: origins[1],
