@@ -78,7 +78,8 @@ import {
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
 import { isAttestedRefusal } from '../support/canonical-refusal.ts'
-import { controlBindsProbeState, mayChangeObject } from '../support/tenancy-probe-window.ts'
+import { controlBindsProbeState } from '../support/tenancy-probe-window.ts'
+import { targetsExactObject } from '../support/tenancy-secondary-fk-primitives.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
@@ -88,6 +89,7 @@ import { sealedBareGet } from '../support/bare-object-action-get.ts'
 import { oracleFactId, safeSerialize, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   isStaleGenerationEvidence,
+  mutationMayHaveCommitted,
   originQuiesceReject,
   type OriginQuiesceProof,
 } from '../support/tenancy-window-soundness.ts'
@@ -803,11 +805,12 @@ function deniedControl(c: Ctx, after: Ex): Outcome {
 }
 
 /**
- * c60-9e57e66bbd: a refusal of an object that principal_b may have changed (archived, deleted, unshared) between the hit
- * and `D` says nothing about the object the hit read. A grant that created a seat for principal_a by name is the one
- * write left out: it changes what principal_a may read, never what the unrelated `D` may. Every other write that reads
- * as a grant counts, since revoking or restricting one reads the same. Runs after `grantInWindow`, which rules on
- * grants before the hit.
+ * c60-9e57e66bbd: a refusal of an object that a write naming it may have changed (archived, deleted, unshared) between
+ * the hit and `D` says nothing about the object the hit read. A write that never names the handle does not count: an
+ * owner who signs in or saves an unrelated note there leaves a real finding confirmed. A grant that created a seat for
+ * principal_a by name is left out too: it changes what principal_a may read, never what the unrelated `D` may. Every
+ * other write that reads as a grant counts, since revoking or restricting one reads the same. Runs after
+ * `grantInWindow`, which rules on grants before the hit.
  */
 function objectHeldStill(c: Ctx, d: Ex): boolean {
   const seatsProber = (x: Ex, f: FactExchange): boolean =>
@@ -816,7 +819,9 @@ function objectHeldStill(c: Ctx, d: Ex): boolean {
     (requestValues(c, f)?.some(v => normStr(v) === c.a.persona) ?? false)
   const writes = c.pool.filter(x => {
     const f = c.fact(x)
-    return mayChangeObject(x, f, c.h, c.b.tenant) && !seatsProber(x, f)
+    const changes =
+      !f.isReadOperation && mutationMayHaveCommitted(f) && targetsExactObject(x, c.h, f)
+    return changes && !seatsProber(x, f)
   })
   return controlBindsProbeState(c.input.probeExchange, d, writes, c.before)
 }

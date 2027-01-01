@@ -62,17 +62,6 @@ function mayLieInSealedWindow(
     return a === null || (!!ra && v.order(rx, ra) === placement)
   })
 }
-/** A committed-or-uncertain write that names object `id` (any actor), or any such write by the owner's tenant. */
-export const mayChangeObject = (
-  x: TenancyCanaryExchange,
-  f: FactExchange,
-  id: string,
-  ownerTenant: string,
-): boolean =>
-  !f.isReadOperation &&
-  mutationMayHaveCommitted(f) &&
-  (targetsExactObject(x, id, f) || normStr(x.actorTenant) === ownerTenant)
-
 /**
  * A refusal says something about the object the probe read only while that object stayed the same between the two: an
  * owner who archives a public object after the probe makes the later control a 404 on a safe app, and one who publishes
@@ -113,7 +102,8 @@ export function probeStateBound(
   for (const x of pool) {
     const f = graph.exchangesById.get(oracleFactId(x))
     if (!f || f.exchangeId === pf.exchangeId || f.exchangeId === anchorKey) continue
-    if (mayChangeObject(x, f, victimId, victimTenant)) muts.push(f)
+    if (f.isReadOperation || !mutationMayHaveCommitted(f)) continue
+    if (targetsExactObject(x, victimId, f) || normStr(x.actorTenant) === victimTenant) muts.push(f)
   }
   return c => {
     const cf = graph.exchangesById.get(oracleFactId(c))

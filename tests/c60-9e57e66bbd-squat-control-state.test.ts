@@ -40,7 +40,9 @@ interface Pin {
     readonly exchanges?: readonly PinEx[]
   }
 }
-const pinOf = (side: 'unbound-fp' | 'quiet-tp'): Pin =>
+const pinOf = (
+  side: 'unbound-fp' | 'quiet-tp' | 'review-bulk-body-fp' | 'review-unrelated-write-tp',
+): Pin =>
   JSON.parse(
     readFileSync(
       join(
@@ -167,7 +169,13 @@ describe('tenancy_handle_squat: the denied control binds the state the probe rea
       'removes its public share',
       extra(400, { method: 'DELETE', pathAndQuery: `${ITEM}/shares/1` }),
     ],
-    ['changes it by a batch route', extra(400, { ...archive, pathAndQuery: '/api/archive-all' })],
+    [
+      'archives it by a bulk route that names it in the body',
+      extra(400, {
+        ...{ ...archive, pathAndQuery: '/api/items/archive', status: 204, body: '' },
+        requestJson: { ids: [773000002] },
+      }),
+    ],
     ['has the archive in flight at the probe', extra(400, { ...archive, startedAtOffsetMs: 305 })],
     [
       'has the archive in flight at the control',
@@ -178,6 +186,20 @@ describe('tenancy_handle_squat: the denied control binds the state the probe rea
     it(`FP: the owner ${name}`, () => unbound(sequential([...QUIET, change])))
   it('TP: the owner only reads the item in between', () => {
     confirms(sequential([...QUIET, extra(400, { body: `{"id":773000002,"note":"${CANARY}"}` })]))
+  })
+  // R3-05 review: owner traffic that never names the item leaves a real finding confirmed.
+  const note = { method: 'POST', pathAndQuery: '/api/notes', requestJson: { memo: '50% done' } }
+  const unrelated: readonly (readonly [string, Partial<PinEx>])[] = [
+    ['saves a note (303)', { ...note, status: 303, body: '' }],
+    ['saves a note (201)', { ...note, status: 201, body: '{"id":42}' }],
+    ['signs in', { ...note, pathAndQuery: '/api/login', requestJson: { user: 'owner_b' } }],
+    ['signs out', { ...note, pathAndQuery: '/api/logout', status: 204, body: '' }],
+  ]
+  for (const [name, e] of unrelated)
+    it(`TP: the owner ${name} in between`, () => confirms(sequential([...QUIET, extra(400, e)])))
+  it('review pins: a bulk archive by body id rejects, an unrelated 303 write confirms', () => {
+    unbound(sequential(hopsOf(pinOf('review-bulk-body-fp'))))
+    confirms(sequential(hopsOf(pinOf('review-unrelated-write-tp'))))
   })
   it('TP: the owner shares the item with the prober in between, which the outsider never sees', () => {
     const requestJson = { grantee: 'member_a', role: 'viewer' }
