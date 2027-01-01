@@ -1,8 +1,8 @@
 {
   "id": "recall-80bb-webhook-baseline-set-cookie-tp",
   "side": "tp",
-  "archetype": "webhook-readback-redacted-first-cookie",
-  "description": "Confirming twin of the redacted cookie check: the read before the probe sends no cookie and its answer sets the session cookie, which the read after the probe sends. The recorded text is redacted; the broker attested that the sent value is the one the answer set. FP twin: recall-80bb-webhook-redacted-cookie-switch-fp.",
+  "archetype": "webhook-readback-rolled-jar-cookie",
+  "description": "Confirming twin of the redacted cookie check: one client sends both reads and the probe to a receiver that sets its cookie anew on answers. The read before the probe sends no cookie and its answer sets one; the probe sends that one and its answer replaces it; the read after the probe sends the replacement. The recorded requests leave out the cookie the jar added; the broker attested every value. FP twin: recall-80bb-webhook-redacted-cookie-switch-fp.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
@@ -136,10 +136,33 @@
       },
       "status": 204,
       "mediaType": null,
-      "responseHeaders": {},
+      "responseHeaders": {
+        "set-cookie": "[redacted]"
+      },
       "body": "",
       "startedAtOffsetMs": 200,
-      "endedAtOffsetMs": 220
+      "endedAtOffsetMs": 220,
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "app_session",
+            "valueHmac": "5f3a444fd3ddbbd8c7b391de85cb4670b4c537ab38bb0ed250060ad4cbb3998d",
+            "jwsCustody": "non_jws"
+          }
+        ],
+        "setCookieTransitions": [
+          {
+            "kind": "minted",
+            "name": "app_session",
+            "valueHmac": "8807d378dd34ad76d91fad4d9e133b8704bbf72a1e0d53c77c0d28e77415744d"
+          }
+        ],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
     },
     {
       "id": "wbrc_rb",
@@ -151,8 +174,7 @@
       "pathAndQuery": "/hooks/deliveries",
       "persona": null,
       "requestHeaders": {
-        "accept": "application/json",
-        "cookie": "[redacted]"
+        "accept": "application/json"
       },
       "status": 200,
       "mediaType": "application/json",
@@ -165,7 +187,7 @@
           {
             "carrier": "cookie",
             "name": "app_session",
-            "valueHmac": "5f3a444fd3ddbbd8c7b391de85cb4670b4c537ab38bb0ed250060ad4cbb3998d",
+            "valueHmac": "8807d378dd34ad76d91fad4d9e133b8704bbf72a1e0d53c77c0d28e77415744d",
             "jwsCustody": "non_jws"
           }
         ],

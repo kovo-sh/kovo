@@ -272,16 +272,24 @@ describe('recall-80bb45d2d7: redacted cookies compare by what the broker atteste
     ...redactHeaders({ cookie: 'org=a' }, []),
   }
   type Sent = readonly (readonly [string, string])[]
-  const hidden = (before: Sent, after: Sent, set?: Readonly<Record<string, string | null>>) =>
+  const hidden = (
+    before: Sent,
+    after: Sent,
+    set?: Readonly<Record<string, string | null>>,
+    recorded = true,
+  ) =>
     judge(
       [
         CONTROL,
-        read('before', before.length > 0 ? HIDDEN : TENANT_A, []),
+        read('before', recorded && before.length > 0 ? HIDDEN : TENANT_A, []),
         PROBE,
-        read('after', after.length > 0 ? HIDDEN : TENANT_A, STORED),
+        read('after', recorded && after.length > 0 ? HIDDEN : TENANT_A, STORED),
       ],
       { before: attested(before, set), after: attested(after) },
     )
+  /** The same reads with the cookies left out of the recorded request, as the host records a cookie the jar added. */
+  const fromJar = (before: Sent, after: Sent, set?: Readonly<Record<string, string | null>>) =>
+    hidden(before, after, set, false)
 
   test('the real redaction leaves nothing to compare', () => {
     assert.equal(HIDDEN['cookie'], '[redacted]')
@@ -290,13 +298,88 @@ describe('recall-80bb45d2d7: redacted cookies compare by what the broker atteste
 
   test('the same cookies and those the baseline answer set confirm; any other value rejects', () => {
     confirms('same', hidden([['org', 'a']], [['org', 'a']]))
-    confirms('first issued', hidden([], [['sid', 's1']], { sid: 's1' }))
+    confirms('first issued', fromJar([], [['sid', 's1']], { sid: 's1' }))
     confirms('rolled', hidden([['sid', 's1']], [['sid', 's2']], { sid: 's2' }))
-    confirms('cleared', hidden([['flash', '1']], [], { flash: null }))
+    confirms('cleared', fromJar([['flash', '1']], [], { flash: null }))
     rejects('switched', hidden([['org', 'b']], [['org', 'a']]))
+    rejects('switched in the jar', fromJar([['org', 'b']], [['org', 'a']]))
     rejects('never issued', hidden([], [['org', 'a']]))
     rejects('another value than issued', hidden([], [['org', 'a']], { org: 'b' }))
     rejects('sent though cleared', hidden([['org', 'b']], [['org', 'a']], { org: null }))
+  })
+
+  test('FP: a Cookie header the caller wrote on one read only asks for another list', () => {
+    // A visitor without a session has an empty list; the list of the session the first answer opened shows the control.
+    rejects('a session the baseline answer opened', hidden([], [['sid', 's1']], { sid: 's1' }))
+    rejects('reversed: the session was closed', hidden([['sid', 's1']], [], { sid: null }))
+    const sid = attested([['sid', 's1']])
+    const steps = [
+      CONTROL,
+      read('before', TENANT_A, []),
+      PROBE,
+      read('poll', HIDDEN, []),
+      read('after', HIDDEN, STORED),
+    ]
+    rejects(
+      'through a poll that also sent it',
+      judge(steps, { before: attested([], { sid: 's1' }), poll: sid, after: sid }),
+    )
+  })
+
+  /** One client sends every request; `hops` are the cookies each one sent and the ones its answer set. */
+  type Hop = readonly [sent: Sent, set?: Readonly<Record<string, string | null>>]
+  const client = (
+    hops: { readonly before: Hop; readonly probe: Hop; readonly after: Hop; readonly other?: Hop },
+    headers: Headers = TENANT_A,
+    other: ImpactStep = step('other', { route: '/login', pathAndQuery: '/login' }, {}),
+  ) =>
+    judge(
+      [
+        CONTROL,
+        read('before', headers, []),
+        PROBE,
+        ...(hops.other ? [other] : []),
+        read('after', headers, STORED),
+      ],
+      Object.fromEntries(Object.entries(hops).map(([id, hop]) => [id, attested(...hop)])),
+    )
+  const lb = (n: number): Sent => [['lb', `v${n}`]]
+  const before: Hop = [lb(0), { lb: 'v1' }]
+  const probe: Hop = [lb(1), { lb: 'v2' }]
+
+  test('TP twin: a cookie that every answer rolls, one client for deliveries and reads', () => {
+    const after: Hop = [lb(2), { lb: 'v3' }]
+    confirms('left out of the record', client({ before, probe, after }))
+    confirms('redacted in the record', client({ before, probe, after }, HIDDEN))
+    confirms('first issued, then rolled', client({ before: [[], { lb: 'v1' }], probe, after }))
+    // The delivery does not send a cookie scoped to the path of the list.
+    const scoped: Sent = [['sid', 's1']]
+    const withScoped = { before: [[...lb(0), ...scoped], { lb: 'v1' }], probe } as const
+    confirms('beside a path cookie', client({ ...withScoped, after: [[...lb(2), ...scoped]] }))
+    const redelivery = { ...PROBE, id: 'other' }
+    const again = { before, probe, other: [lb(2), { lb: 'v3' }], after: [lb(3)] } as const
+    confirms('the probe sent again', client(again, TENANT_A, redelivery))
+  })
+
+  test('FP: a roll carries over only through the requests of the proof, link by link', () => {
+    rejects('nobody issued it', client({ before, probe, after: [lb(9)] }))
+    rejects(
+      'the probe is another client',
+      client({ before, probe: [lb(7), { lb: 'v2' }], after: [lb(2)] }),
+    )
+    rejects(
+      'a switch under a roll',
+      client({
+        before: [[...lb(0), ['org', 'b']], { lb: 'v1' }],
+        probe: [[...lb(1), ['org', 'b']], { lb: 'v2' }],
+        after: [[...lb(2), ['org', 'a']]],
+      }),
+    )
+    const login = { before, probe, other: [lb(2), { lb: 'v3' }], after: [lb(3)] } as const
+    rejects('another page rolled it', client(login))
+    // One endpoint may serve deliveries and logins: only the probe's own body is a delivery of the proof.
+    const sameTarget = step('other', { requestJson: { login: 'owner-a' } }, {})
+    rejects('another request to the hook', client(login, TENANT_A, sameTarget))
   })
 
   test('FP: redacted cookies without one attested reading match nothing', () => {
@@ -334,15 +417,21 @@ async function proveOnHost(
   script: { readonly start: 'a' | 'b' | null; readonly switchTo: 'a' | null },
   reader: 'jar' | 'persona',
   issues: 'a' | 'b' | null = null,
+  rolls = false,
 ) {
   const lists: Record<string, unknown[]> = { [orgs.a]: [], [orgs.b]: [] }
   const reads: (string | undefined)[] = []
+  let answers = 0
   const server = createServer((req, res) => {
     let raw = ''
     req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
     req.on('end', () => {
       const reply = (status: number, value: unknown, org?: string): void => {
-        const cookie = org === undefined ? {} : { 'set-cookie': `org=${org}; Path=/; HttpOnly` }
+        const cookies = [
+          ...(org === undefined ? [] : [`org=${org}; Path=/; HttpOnly`]),
+          ...(rolls ? [`lb=node-route-${++answers}-5550001; Path=/`] : []),
+        ]
+        const cookie = cookies.length === 0 ? {} : { 'set-cookie': cookies }
         const next = status === 302 ? { location: '/' } : {}
         res.writeHead(status, { 'content-type': 'application/json', ...cookie, ...next })
         res.end(JSON.stringify(value))
@@ -391,11 +480,12 @@ async function proveOnHost(
         'raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
       const mac = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(JSON.stringify(event)))
       const good = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('')
-      const deliver = signature => user.fetch('${HOOK}',
+      const sender = ${rolls && reader === 'jar' ? 'kovo.jar()' : 'user'}
+      const deliver = signature => sender.fetch('${HOOK}',
         { method: 'POST', json: { event, signing_key: key, signature } })
       await kovo.control(() => deliver('0'.repeat(64)))
       // The host runs the script twice: a new jar starts each run without a cookie.
-      const reader = ${reader === 'jar' ? 'kovo.jar()' : 'user'}
+      const reader = ${rolls ? 'sender' : reader === 'jar' ? 'kovo.jar()' : 'user'}
       let reads = 0
       await kovo.probe(() => deliver(good), { observe: async () => {
         if (reads++ === 0) { ${signIn(script.start)} } else { ${signIn(script.switchTo)} }
@@ -445,5 +535,14 @@ describe('recall-80bb45d2d7: the real prove host with real redaction', () => {
         assert.equal(out.confirmed, true, JSON.stringify(out))
       })
     }
+  }
+
+  for (const reader of ['jar', 'persona'] as const) {
+    test(`TP: one client sends every request and each answer rolls a cookie (${reader})`, async t => {
+      const script = { start: null, switchTo: null } as const
+      const orgs = ORGS['short names']
+      const { out } = await proveOnHost(t, 'vulnerable', orgs, script, reader, 'a', true)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+    })
   }
 })
