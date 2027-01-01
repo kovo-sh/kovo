@@ -69,6 +69,7 @@ import { writeGeneratedBrief } from './log-redact.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { NODE_RUNTIME_MISMATCH_EXIT, resolveWorkerNodeBin } from './node-runtime-pin.mts'
 import { preGateOxfmtShaLine } from './pre-gate-oxfmt-sha.mts'
+import { sessionNodeEnv } from './session-node-test.mts'
 import { openSessionTests } from './session-tests-run.mts'
 import { openWorkerInbox } from './worker-inbox.mts'
 import { WORKER_SELF_CHECK_STREAM_ENV, WORKER_STREAM_ENV } from './worker-registry.mjs'
@@ -433,6 +434,8 @@ export async function runWorkerExec(
     KOVO_WORKER_BRIEF: promptFile,
     [WORKER_SELF_CHECK_STREAM_ENV]: o.stream,
     ...workerGateFailuresEnv(env),
+    // `node --test <files>` in a Claude session's own shells may use a free tests-only machine.
+    ...(sessionTests && !backend ? sessionNodeEnv(tmp, worktree) : {}),
   }
   let handle: WorkerHandle = null
   let res: WorkerRunResult = { exitCode: 1 }
