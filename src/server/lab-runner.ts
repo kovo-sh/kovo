@@ -66,7 +66,7 @@ import { S0Ledger } from './runtime/lab/lab-s0-forkability.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
 import { closeLabEgress, newLabLaunchProfile, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
-import { type GiveBack, giveAllBack, isUndecided, LabFailure, On, profileIn, type LabBoot } from './runtime/lab/lab-machine.ts'
+import { type GiveBack, giveAllBack, isUndecided, LabFailure, On, profileIn, type LabBoot, type LabStop } from './runtime/lab/lab-machine.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
   LAB_HEALTH_PATH_DEFAULT,
@@ -308,8 +308,10 @@ export class LabRunner extends LabRunnerBase {
   private readonly wireSensors = new LabRunWireSensors(async (runId, names) => {
     await reapLabLaunchContainers(this.supervisor, undefined, runId, names)
   })
+  /** One object for every stop: a second one during a stop asks for nothing new. */
+  private readonly wholeLab: LabStop = { takeDown: (id, removeContainers) => this.takeDown(id, removeContainers) }
   async stopLabTarget(runId: string): Promise<void> {
-    await this.supervisor.stopLab(runId, { takeDown: (id, removeContainers) => this.takeDown(id, removeContainers) })
+    await this.supervisor.stopLab(runId, this.wholeLab)
   }
 
   /** Takes down all that goes with a lab: its copies first, then its containers, then what listened to them. */

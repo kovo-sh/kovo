@@ -12,7 +12,8 @@
  *   re-enters the same hold (`roundQuiesceLeaseOf`); round end releases it after settlement, under the barrier's
  *   registered `ORIGIN_QUIESCE_HOLD_MAX_MS` revocation ceiling.
  * - Settlement: a window that still settles `foreign_mutations_in_window` (a sibling worker's mutation racing the lease
- *   boundary) rejects the round. The host does not run it again.
+ *   boundary) rejects the round. It is run once more, under a fresh lease, only when every writer is a recorded request
+ *   of another worker (`prove-window-race.ts`).
  * - Burst replay: a settlement that rejected over an exchange inside its burst window ({@link burstContaminatedBy}) is
  *   replayed ONCE under an `exclusive_burst` hold when another worker's traffic really overlapped the round. The first
  *   attempt never pays for that stricter hold, so no oracle name decides who gets it.
@@ -48,6 +49,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { isCreditedSignIn, type RoundSignInCredit } from './prove-sign-in-credit.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
+import { noteWindowRace } from './prove-window-race.ts'
 
 /**
  * The quiet-window hold a proof round of `oracle` takes at round open (`null`: none; unroutable oracles never do):
@@ -180,10 +182,8 @@ export function oracleReadsQuiesceWindow(oracle: string): boolean {
 /** Host reject of a quiet-window round whose exclusive target-origin lease was refused (contested past the wait ceiling). */
 export const QUIET_WINDOW_LEASE_CONTESTED = 'quiesce_lease_contested'
 
-/** How a round attempt holds its origin: by its oracle's own claim, or against every foreign exchange (a burst replay). */
-export type RoundHoldPlan = 'by_claim' | 'exclusive_burst'
-
-const BURST_CLAIM: IsolationClaim = Object.freeze({ kind: 'quiet_window', hold: 'exclusive_burst' })
+/** How a round attempt holds its origin: by its oracle's own claim, or (a replay of a disturbed round) under this hold. */
+export type RoundHoldPlan = 'by_claim' | QuiesceHoldKind
 
 /**
  * Whether an exchange the round never sent voided a burst window of its rejected settlement (the settlement that found it
@@ -210,7 +210,8 @@ export function armQuietWindowAtRoundOpen(
   hold: RoundHoldPlan = 'by_claim',
 ): void {
   if (state.explore) return
-  const claim = hold === 'exclusive_burst' ? BURST_CLAIM : isolationClaimOf(oracle)
+  const claim: IsolationClaim =
+    hold === 'by_claim' ? isolationClaimOf(oracle) : { kind: 'quiet_window', hold }
   // C100 M3: every proof round's hops resolve their isolation witness from this claim (`roundHopQuiesceOf`).
   core.roundIsolation.set(state.session, { phase: 'proving', claim })
   if (core.originQuiesce.kind !== 'bound' || claim.kind !== 'quiet_window') return
@@ -305,7 +306,7 @@ function forkWriteSignInCreditOf(
  */
 export function roundQuiesceWindowOf(
   core: ProveHostCore,
-  state: Pick<RoundState, 'exchanges' | 'session'>,
+  state: Pick<RoundState, 'choreography' | 'exchanges' | 'session'>,
   window: readonly (RecordedProveExchange | undefined)[],
   mode: string,
   family: 'tenancy' | 'rbac',
@@ -323,6 +324,7 @@ export function roundQuiesceWindowOf(
     { judged, verdictControls },
     { ...roundQuiesceScopeOf(core, state.session, 'none'), signInCredit },
   )
+  noteWindowRace(state.choreography, quiesce.race)
   const reject = quiesceWindowReject(quiesce, mode)
   const factLog = evidenceFactLog(core.evidence)
   if (factLog) {

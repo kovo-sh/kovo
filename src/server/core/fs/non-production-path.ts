@@ -56,17 +56,21 @@ const isGuideName = (name: string): boolean => {
 /**
  * Whether a repo-relative path alone says that the file is a test, fixture, seed, documentation or example, or lies in a
  * tree of them. Only a whole directory name or a whole dotted part of the file name counts: `config.example.ts` does,
- * `seeding-plan.ts` does not. The first part of a file name is its subject, so `docs.service.ts` is a module about docs.
+ * `seeding-plan.ts` does not, and a marker may stand last (`.env.example`, `app.yml.sample`). The first part of a file name is its subject, so `docs.service.ts` is a module about docs.
  */
 export function isNonProductionPath(path: string): boolean {
   const dirs = path.split('/')
   const file = dirs.pop() ?? ''
-  const parts = file.split('.').slice(0, -1)
+  const named = file.split('.')
+  const parts = named.slice(0, -1)
+  const suffix = parts.length === 0 ? '' : named.at(-1)!
   const top = dirs[0] ?? (parts.length === 1 ? parts[0] : undefined)
   return (
     isTestFile(file) ||
     [...dirs, ...parts].some(isSupportName) ||
     (top !== undefined && isGuideName(top)) ||
-    parts.slice(1).some(isGuideName)
+    parts.slice(1).some(isGuideName) ||
+    isSupportName(suffix) ||
+    isGuideName(suffix)
   )
 }

@@ -25,6 +25,7 @@
  * no body outlives it.
  */
 import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '../../lead.ts'
+import type { NamedSecret } from '../redact.ts'
 import { drained } from '../core/async/sliced-steps.ts'
 import { CANONICAL_UNIVERSE } from '../core/ids/exchange-universe.ts'
 import { readSurfaceCheckpoint } from '../engine/coding-swarm/seam-surface-checkpoint.ts'
@@ -138,9 +139,10 @@ export interface RunEvidenceHistory {
   readonly facts: SharedFacts
 }
 
-export const createRunEvidenceHistory = (): RunEvidenceHistory => ({
+/** `secrets`: every value the run holds for its personas. */
+export const createRunEvidenceHistory = (secrets: readonly NamedSecret[]): RunEvidenceHistory => ({
   capsules: [],
-  accumulator: createWireLeadAccumulator(),
+  accumulator: createWireLeadAccumulator(secrets),
   tally: { read: 0, evaluated: 0, unreadable: 0, hostGaps: 0 },
   wire: new Map(),
   decoded: new Map(),
@@ -212,7 +214,7 @@ export function readRunEvidence(
   runId: string,
   confirmed: Pick<ConfirmedOperationLedger, 'operations'>,
   routes: () => readonly HeldRoute[] = () => [],
-  history: () => RunEvidenceHistory = createRunEvidenceHistory,
+  history: () => RunEvidenceHistory = () => createRunEvidenceHistory([]),
 ): RunEvidence {
   const past = kept(history)
   const capsules = kept((): readonly CapsuleRow[] => {

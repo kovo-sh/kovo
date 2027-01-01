@@ -179,7 +179,7 @@ fi
 # Share one V8 cache with hermetic children in EVERY run mode, so this sits above the scoped exec: it exports or unsets
 # NODE_COMPILE_CACHE, and buildHermeticTestEnv (runtime-profile.ts) hands that to each child. When over budget, evict the
 # least recently accessed bytecode files first so a cold checkout does not flush the warm dependency cache.
-# ONE cache dir for workers, fast tests, gates and remote runs: $HOME/.cache/kovo/node-compile-cache (node-compile-cache.mts).
+# A checkout on a pool machine brings its own folder in NODE_COMPILE_CACHE; everything else shares one (node-compile-cache.mts).
 FAST_TEST_COMPILE_CACHE_DIR="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-${HOME:-/tmp}/.cache/kovo/node-compile-cache}}"
 if [[ "$FAST_TEST_COMPILE_CACHE_DIR" == 0 || "$FAST_TEST_COMPILE_CACHE_DIR" == off || "${KOVO_NODE_COMPILE_CACHE:-}" == 0 ]] ||
   ! mkdir -p "$FAST_TEST_COMPILE_CACHE_DIR"; then
@@ -187,28 +187,19 @@ if [[ "$FAST_TEST_COMPILE_CACHE_DIR" == 0 || "$FAST_TEST_COMPILE_CACHE_DIR" == o
 else
   export NODE_COMPILE_CACHE="$FAST_TEST_COMPILE_CACHE_DIR"
   # --check-only / --print-* spawn no test child, so they skip the prune (a du + find|sort walk over ~10^5 cache entries). The
-  # walk runs at most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run. Victims go to
-  # batched `xargs rm`. A runner nested in a `node --test` suite never prunes a cache dir it only inherited.
-  (( CHECK_ONLY == 1 )) || [[ -n "${NODE_TEST_CONTEXT:-}" && -z "${KOVO_FAST_TEST_COMPILE_CACHE:-}" ]] || (
+  # walk runs at most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run. A runner
+  # nested in a `node --test` suite never prunes a cache dir it only inherited. A gate slot's folder is trimmed when the
+  # slot is given back (pool-remote-run.mts), never while tests run.
+  (( CHECK_ONLY == 1 )) || [[ "$NODE_COMPILE_CACHE" == */kovo-gate-slot-*/node-compile-cache ]] ||
+    [[ -n "${NODE_TEST_CONTEXT:-}" && -z "${KOVO_FAST_TEST_COMPILE_CACHE:-}" ]] || (
     flock -n 9 || exit 0
     stamp="$NODE_COMPILE_CACHE/.kovo-prune.stamp"
     [[ -n "$(find "$stamp" -maxdepth 0 -mmin -30 2>/dev/null)" ]] && exit 0
     touch -- "$stamp" 2>/dev/null || true
     limit_mb="${KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB:-2048}"
-    floor_mb="${KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB:-0}"
-    [[ "$limit_mb" =~ ^[0-9]+$ && "$floor_mb" =~ ^[0-9]+$ ]] || exit 0
-    limit_kb=$(( (10#$limit_mb > 10#$floor_mb ? 10#$limit_mb : 10#$floor_mb) * 1024 ))
-    used_kb=$(du -skH -- "$NODE_COMPILE_CACHE" | cut -f1) || exit 0
-    (( used_kb > limit_kb )) || exit 0
-    find -H "$NODE_COMPILE_CACHE" -regextype posix-extended -type f -regex '.*/[[:xdigit:]]{8}' \
-      -printf '%A@ %k %p\0' | LC_ALL=C sort -zn | {
-      remaining_kb=$used_kb
-      while (( remaining_kb > limit_kb )) && IFS= read -r -d '' entry; do
-        entry=${entry#* }; (( remaining_kb -= ${entry%% *} ))
-        printf '%s\0' "${entry#* }"
-      done
-      echo "node-compile-cache: evicting $((used_kb - remaining_kb)) KiB at ${limit_kb}-KiB cap ($NODE_COMPILE_CACHE)" >&2
-    } | xargs -0 -r rm -f --
+    [[ "$limit_mb" =~ ^[0-9]+$ ]] || exit 0
+    . scripts/lib/node-compile-cache-prune.sh
+    kovo_prune_compile_cache "$NODE_COMPILE_CACHE" "$((10#$limit_mb * 1024))"
   ) 9>>"$NODE_COMPILE_CACHE/.kovo-prune.lock"
 fi
 

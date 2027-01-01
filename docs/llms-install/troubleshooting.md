@@ -41,6 +41,7 @@ If an update does not work, its error says whether the version before can still 
 `remediation[].command` is `kovo upgrade --back --json`, which puts back the copy that Kovo saved before it changed the
 database. What was done in Kovo since the update is lost to the older version, so it answers `needs_human` first: ask the
 user, and only after a yes run its last `remediation[].command`. Then run the commands it returns, which install and start the version before.
+When `message` says that the key of the AI model has to be given again, tell the user that before the yes; the answer after it says where.
 That version can start the labs again. Kovo keeps a lab off when it cannot tell that the folder at its path is still the lab's:
 relay what `message` says about it. When `kovo lab boot` commands come first in that `remediation[]`, advise the user to settle those labs
 first: run each one only after the user confirmed its folder, then go back again. The last command goes back all the same. The lab's data stays, and after the next update the `kovo lab boot` command named there starts it:

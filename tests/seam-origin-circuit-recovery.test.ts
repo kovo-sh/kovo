@@ -26,6 +26,11 @@ import {
   createSeamSend,
   type SeamBridgeState,
 } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { sendPageHop } from '../src/server/boundary/browser/wire-tap-hop-recovery.ts'
+import {
+  OriginRecoveryGate,
+  originRecoveryGates,
+} from '../src/server/boundary/transport/run-keyed-feed.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -225,5 +230,56 @@ describe('createSeamSend: the prove hop waits, the explore send stays immediate'
       e => e instanceof SeamBrokerRefusal && e.error === 'BROKER_CIRCUIT_OPEN',
     )
     assert.equal(calls, 1, 'an explore send carries no round signal: never waited')
+  })
+
+  it('while the live target is down, a send to a lab copy waits for the copy alone', async t => {
+    const gate = new OriginRecoveryGate()
+    gate.suspect(ORIGIN)
+    t.after(originRecoveryGates.register('run-r19', gate))
+    t.after(() => gate.dispose())
+    const copy = {
+      ...{ forkId: 'fork-a', loopbackOrigin: 'http://127.0.0.1:1', canonicalOrigin: ORIGIN },
+      ...{ s0Epoch: null, templateId: null },
+    }
+    const refused = async (): Promise<never> => {
+      throw originOpen()
+    }
+    const round = { kind: 'no_round', reason: 'test' } as const
+    const seamHop = (forkDial: typeof copy | null, signal: AbortSignal) => {
+      const st = seamState(refused)
+      const sends = createSeamSend(st, new Set(), () => {}, refused)
+      const req = {
+        method: 'GET',
+        url: `${ORIGIN}/x`,
+        hopCustody: 'isolated_prove' as const,
+        round,
+      }
+      return sends.proveSend('anonymous', { ...req, ...(forkDial ? { forkDial } : {}) }, signal)
+    }
+    const pageHop = (forkDial: typeof copy | null, signal: AbortSignal) =>
+      sendPageHop(
+        {
+          ...{ runtime: () => liveHostRuntime, runId: 'run-r19', origin: ORIGIN, forkDial, signal },
+          ...{ pageOrigin: ORIGIN, navigation: { kind: 'top_level_document' } as never },
+          ...{ hasOriginAnswered: () => true, method: 'GET', onWait: () => {} },
+          admission: {
+            hopCustody: 'isolated_prove',
+            round: { kind: 'round', session: 'r' } as never,
+          },
+        },
+        refused,
+      )
+    for (const [plane, hop] of Object.entries({ seamHop, pageHop })) {
+      for (const [dialed, forkDial] of [
+        ['copy', copy],
+        ['live target', null],
+      ] as const) {
+        const signal = AbortSignal.timeout(500)
+        const sent = withEnv({ KOVO_ORIGIN_RESTART_GRACE_MS: '20' }, () => hop(forkDial, signal))
+        await assert.rejects(sent)
+        // The gate never settles here: only the round's own signal ends a wait on it.
+        assert.equal(signal.aborted, forkDial === null, `${plane} to the ${dialed}`)
+      }
+    }
   })
 })

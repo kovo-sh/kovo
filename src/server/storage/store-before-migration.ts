@@ -8,7 +8,8 @@
  * - {@link roomFor} is what a start needs of the disk. Only what surely does not fit is refused: the copy, and a finished change that
  *   does not fit into the database file. The most that a change may need is said once one may have failed on it.
  * - {@link lookAtStore} says what a start would meet, and changes nothing.
- * - {@link goBack} puts the copy in the place of the database and keeps the newer one beside it.
+ * - {@link goBack} puts the copy in the place of the database and keeps the newer one beside it. The files beside the database have no
+ *   copy: they get the form that an older Kovo reads (`files-for-older-kovo.ts`).
  *
  * No clock decides here, as one can be set back between two steps. The copies are in the order of their forms: before the form changes, the
  * one that the database has is saved, and each copy of a later form is removed ({@link removeOthers}). Every start that changes the form
@@ -40,6 +41,10 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
+import { readCredentialKey } from '../core/fs/credential-file.ts'
+import { isOk, tryResult } from '../core/fx/result.ts'
+import { NoRoomForFilesError, readableForOlder } from './files-for-older-kovo.ts'
 import { readStoreSetting, writeStoreSetting } from './repos/telemetry-settings.ts'
 import { openReadOnlySqlite } from './sqlite-read-only.ts'
 import { acquireProcessLock, releaseProcessLock } from './store-facade-open.ts'
@@ -78,7 +83,19 @@ type FreeBytes = (directory: string) => number
  */
 type Since = 'work' | 'served' | 'nothing' | 'unknown'
 
-export interface StoreCopy {
+/**
+ * Does a server with this database find the key of each AI model that is switched on, or, with none on, any key? `missing`: it needs one
+ * again; `never`: nothing tells that Kovo ever got one; `unknown`: the database is damaged.
+ */
+type ModelKey = 'there' | 'missing' | 'never' | 'unknown'
+
+/** `modelsWithKey`: the id of each AI model whose key a server with this database finds, also of one that is switched off. */
+interface ModelKeys {
+  readonly modelKey: ModelKey
+  readonly modelsWithKey: readonly string[]
+}
+
+export interface StoreCopy extends ModelKeys {
   readonly form: number
   readonly file: string
   /** When it was made, in milliseconds since 1970: for the user to read, and nothing goes by it. */
@@ -91,7 +108,7 @@ export interface StoreCopy {
  * `reads`: the form of this server's own, to which it changes an older one.
  * `refusal`: the sentence with which a server of this version would refuse to start on the database; null when it opens it.
  */
-interface StoreDatabase {
+interface StoreDatabase extends ModelKeys {
   readonly kind: 'database'
   readonly form: number
   readonly reads: number
@@ -176,6 +193,20 @@ class NoRoomForLogError extends Error {
         : ` ${mayNeed('With the update that follows, it', missing + update.free + update.copy + update.change, update.free)}`
     super(`${whole}${after}`)
     this.name = 'NoRoomForLogError'
+  }
+}
+
+/** The way back has no room for the files beside the database, and was given up before it changed one or the database. */
+class NoRoomToGoBackError extends Error {
+  override readonly name = 'NoRoomToGoBackError'
+
+  constructor(cause: NoRoomForFilesError) {
+    super(
+      `The disk with Kovo's data is too full to go back: the version before reads some of the files beside the database ` +
+        `only in its own form, and to write them in that needs ${about(cause.bytes, cause.bytes)} of free space. ` +
+        'Nothing was changed: the database and the files are as before.',
+      { cause },
+    )
   }
 }
 
@@ -327,8 +358,50 @@ export const serverListens = (client: DatabaseSync): void =>
 const timesListened = (client: DatabaseSync): number =>
   Number(readStoreSetting({ client }, LISTENED) ?? 0)
 
-/** What tells later what came after a copy: see {@link sinceCopy}. */
+/**
+ * {@link ModelKeys} of this database in the data folder `directory`. The database names the file of each key, and one that was replaced
+ * has none any more. Before form 15 each model named its own.
+ */
+function modelKeysIn(client: DatabaseSync, directory: string): ModelKeys {
+  const byProvider = client
+    .prepare("SELECT 1 FROM pragma_table_info('model_profiles') WHERE name = 'provider_id'")
+    .get()
+  const named = byProvider
+    ? 'SELECT credential_id AS id, EXISTS (SELECT 1 FROM model_profiles AS model WHERE model.enabled = 1 AND ' +
+      'model.provider_id = model_providers.id) AS isOn FROM model_providers'
+    : 'SELECT credential_id AS id, enabled AS isOn FROM model_profiles'
+  const credentials = kovoCredentialsDir(directory)
+  // Whatever it is that is wrong with the file: the server with this database asks for the key again.
+  const isThere = ({ id }: Record<string, unknown>): boolean =>
+    isOk(
+      tryResult(
+        () => readCredentialKey(credentials, String(id)),
+        () => 'no_key' as const,
+      ),
+    )
+  const models = client
+    .prepare(
+      byProvider
+        ? 'SELECT model.id AS model, credential_id AS id FROM model_profiles AS model ' +
+            'JOIN model_providers ON model_providers.id = model.provider_id'
+        : 'SELECT id AS model, credential_id AS id FROM model_profiles',
+    )
+    .all()
+  const modelsWithKey = models.filter(isThere).map(({ model }) => String(model))
+  const keys = client.prepare(named).all()
+  const on = keys.filter(({ isOn }) => isOn === 1)
+  if (on.length > 0 ? on.every(isThere) : keys.some(isThere))
+    return { modelKey: 'there', modelsWithKey }
+  // A database from before the first key names none, but the file of a later one is there.
+  const isGiven =
+    keys.length > 0 ||
+    (existsSync(credentials) && readdirSync(credentials).some(name => name.startsWith('model-')))
+  return { modelKey: isGiven ? 'missing' : 'never', modelsWithKey }
+}
+
+/** What tells later what came after a copy ({@link sinceCopy}), and its key. */
 interface InCopy {
+  readonly keys: ModelKeys
   readonly work: ReadonlySet<unknown>
   readonly listened: number
 }
@@ -341,7 +414,8 @@ function readCopy(path: string, form: number, how: 'all' | 'asked'): InCopy | nu
       if (readForm(copy) !== form) return null
       if (how === 'all' && copy.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok')
         return null
-      return { work: new Set(workIn(copy)), listened: timesListened(copy) }
+      const keys = modelKeysIn(copy, dirname(path))
+      return { work: new Set(workIn(copy)), listened: timesListened(copy), keys }
     } finally {
       copy.close()
     }
@@ -373,8 +447,14 @@ function olderCopies(client: DatabaseSync, path: string): Pick<StoreDatabase, 'c
   const look = (copied: number | undefined, how: 'all' | 'asked'): StoreCopy | null => {
     if (copied === undefined) return null
     const at = copyOf(path, copied)
-    const since = sinceCopy(client, readCopy(at, copied, how))
-    return { form: copied, file: basename(at), madeAt: statSync(at).mtimeMs, since }
+    const read = readCopy(at, copied, how)
+    return {
+      form: copied,
+      file: basename(at),
+      madeAt: statSync(at).mtimeMs,
+      since: sinceCopy(client, read),
+      ...(read?.keys ?? { modelKey: 'unknown', modelsWithKey: [] }),
+    }
   }
   return { copy: look(last, 'all'), older: look(before, 'asked') }
 }
@@ -524,6 +604,7 @@ export function lookAtStore(
       form,
       reads,
       ...olderCopies(client, path),
+      ...modelKeysIn(client, directory),
       refusal: refusal?.message ?? null,
     }
   } finally {
@@ -577,6 +658,12 @@ export function goBack(directory: string): StoreBack {
         'The copy from before the update is damaged, so Kovo left its database as it is.',
       )
     const form = settle(path)
+    // First, as this version reads them too: cut off after the next step, nobody would do it any more.
+    try {
+      readableForOlder(directory)
+    } catch (error) {
+      throw error instanceof NoRoomForFilesError ? new NoRoomToGoBackError(error) : error
+    }
     const kept = keepBeside(path, form)
     renameSync(join(directory, copy.file), path)
     sync(directory)

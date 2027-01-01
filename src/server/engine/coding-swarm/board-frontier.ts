@@ -26,7 +26,7 @@ import {
   type BoardClaimTarget,
   type FrontierOperation,
 } from './board-claim-names.ts'
-import { groupUnsentParamNames, type ParamKnowledge } from './param-frontier.ts'
+import { groupUnsentParamNames, type ParamKnowledge, type TestedParam } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type {
@@ -345,13 +345,24 @@ const anomalyCells = (anomalies: readonly OpenWireAnomaly[]): string[] =>
 /** No state-changing method was sent to the row's path. */
 const NO_WRITE_SENT = 'stateChangingSent=none'
 
-/** `params=undeclared`, or a cell per list that names a declared parameter (none: every declared one was tested). */
+/** `query_differential(body:q,query:sort);xss_stored(body:q)`: each oracle and the parameters a verdict of it tested. */
+function testedByCell(tested: readonly TestedParam[]): string {
+  const oracles = [...new Set(tested.flatMap(p => p.testedBy))]
+  return oracles
+    .map(oracle => {
+      const names = tested.filter(p => p.testedBy.includes(oracle))
+      return `${oracle}(${groupUnsentParamNames(names).join(',')})`
+    })
+    .join(';')
+}
+
+/** `params=undeclared`, or a cell per list that names a declared parameter (none: it declares none to send). */
 function paramCells(params: ParamKnowledge): string[] {
   switch (params.kind) {
     case 'undeclared':
       return ['params=undeclared']
     case 'declared': {
-      const { unsent, exploredOnly } = params
+      const { unsent, exploredOnly, tested } = params
       const { names, unreadRequests } = unsent
       return [
         ...(names.length > 0 ? [`unsentParams=${groupUnsentParamNames(names).join(',')}`] : []),
@@ -360,6 +371,8 @@ function paramCells(params: ParamKnowledge): string[] {
         ...(exploredOnly.length > 0
           ? [`explored_only=${groupUnsentParamNames(exploredOnly).join(',')}`]
           : []),
+        // Each verdict ruled on its own oracle's sink alone.
+        ...(tested.length > 0 ? [`testedBy=${testedByCell(tested)}`] : []),
       ]
     }
     default:

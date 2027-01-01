@@ -10,6 +10,7 @@
  * serve still shows a public object.
  * Pure over the sealed facts; any doubt is `null`.
  */
+import type { NamedSecret } from '../../redact.ts'
 import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { isKernelJudged } from '../leads/lead-refutation.ts'
@@ -21,6 +22,7 @@ import {
 import { guardedDisclosureOf, guardedHandleDecoyOf } from './anonymous-read-corroboration.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
 import { decoyBaselineOf, type DecoyBaseline } from './decoy-selector-control.ts'
+import { presentedCredentialCrossingOf } from './gated-credential.ts'
 import { issuedHandleReachOf } from './issued-handle-reach.ts'
 import { mintedReachEffectOf } from './minted-reach-effect.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
@@ -54,6 +56,11 @@ export type AnonCrossingProof =
   | { readonly kind: 'withheld_object_exposure' }
   /** An exported file passed every wire check but the one only the source can answer. */
   | { readonly kind: 'export_left_to_source' }
+  /**
+   * One value it presented let it in, and nobody was handed that value: the same request was refused without it and with
+   * another one (`gatedCredentialOf`). Whether the source ships the value is the reviewer's to show.
+   */
+  | { readonly kind: 'gated_credential' }
   /** It carried a credential nobody was issued, and the caller without one was refused the same object. */
   | { readonly kind: 'forged_credential' }
   /** The claim IS the anonymous serve, and the same object was denied to another anonymous request. */
@@ -109,9 +116,10 @@ const isExportLeftToSource = (s: KernelInputSnapshotV1): boolean =>
 interface SelectorReadings {
   readonly hasAnonymousWriteEffect: boolean
   readonly isWithheldElsewhere: boolean
-  /** `isForgedCredentialCrossing` (`lead-forged-credential.ts`). */
-  readonly hasForgedCredential: boolean
-  readonly isAnonDeniedOnSameObject: boolean
+  /** The anonymous requests on the probe's operation and path that were refused on authentication. */
+  readonly anonymousRefusals: readonly KisFact[]
+  /** Every value the run holds for its personas. */
+  readonly secrets: readonly NamedSecret[]
 }
 
 /** What shows that the anonymous `probe` crossed a boundary; `null`: it is not anonymous, or nothing does. */
@@ -131,8 +139,10 @@ export function anonCrossingProofOf(
       : { kind: 'decoy_gated_disclosure', bareRefusalId: guarded.decoy.exchangeId }
   }
   if (isExportLeftToSource(snapshot)) return { kind: 'export_left_to_source' }
-  if (read.hasForgedCredential) return { kind: 'forged_credential' }
-  return read.isAnonDeniedOnSameObject && !publicServeRefutes(snapshot)
+  const { anonymousRefusals, secrets } = read
+  const credential = presentedCredentialCrossingOf(snapshot, probe, anonymousRefusals, secrets)
+  if (credential !== null) return { kind: credential }
+  return anonymousRefusals.length > 0 && !publicServeRefutes(snapshot)
     ? { kind: 'anon_denied_same_op' }
     : null
 }

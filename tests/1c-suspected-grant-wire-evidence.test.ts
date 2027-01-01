@@ -178,7 +178,7 @@ describe('TP: a grant only the window ties to the probe is shown, not dropped', 
       scope: 'principal_authority',
       causes: { kind: 'exchanges', ids: ['g'] },
     }
-    assert.deepEqual(told, [{ ...pollution, exchangeIds: ['g'] }])
+    assert.deepEqual(told, [{ ...pollution, exchangeIds: ['g'], undecidedIds: [] }])
     // Every other reader of the scan still counts it as pollution.
     assert.deepEqual(statePollutionOf(round([grant()]), NO_RUN_AUTHORITY), pollution)
   })

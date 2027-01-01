@@ -13,7 +13,15 @@ import {
 import { isOk } from '../../core/fx/result.ts'
 import { LAB_LABELS, removeLabTempDirs, spawnDockerSync } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
-import { type Lab, type LabStop, On, servingIn, stackIn } from '../lab/lab-machine.ts'
+import {
+  isStoppingIn,
+  type Lab,
+  type LabStop,
+  On,
+  onlyContainers,
+  servingIn,
+  stackIn,
+} from '../lab/lab-machine.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
 import { resourcesEmpty, resumeContainer } from './container-supervisor-artifact-helpers.ts'
 import { LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
@@ -633,17 +641,17 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   /** Stops the run's lab, or what `by` knows of the run when it has none. Every caller waits until it is really gone. */
   async stopLab(runId: string, by: LabStop): Promise<void> {
     // A boot that failed by itself first gives back what it took; that end is its own, not this stop's.
-    const own = (s: Lab) => s.kind === 'Stopping' && s.then.kind === 'fail'
+    const own = (s: Lab) => isStoppingIn(s) && s.then.kind === 'fail'
     if (own(this.labs.read(runId))) await this.labs.until(runId, s => !own(s))
     this.labs.send(runId, On.Stop({ by }))
-    const end = await this.labs.until(runId, s => s.kind !== 'Stopping')
+    const end = await this.labs.until(runId, s => !isStoppingIn(s))
     if (end.kind === 'Failed') throw end.failure.error
   }
 
   /** Stops only the containers. A boot is not cancelled: the lab it replaces goes, and it goes on. */
   async stopRun(runId: string): Promise<void> {
     if (this.labs.read(runId).kind === 'Booting') return this.removeReplaced(runId)
-    await this.stopLab(runId, { takeDown: (_, removeContainers) => [removeContainers] })
+    await this.stopLab(runId, onlyContainers)
   }
 
   /**

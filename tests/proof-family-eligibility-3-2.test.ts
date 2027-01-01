@@ -59,6 +59,7 @@ function surface() {
       ledger.snapshot().operations.map(o =>
         askedProofFamiliesOf({
           answers: o.answers,
+          sources: o.sources,
           operation: o.identity.operation,
           observedMounts: [],
         }),
@@ -151,7 +152,7 @@ describe('clean twin: an answer that issued none', () => {
 
   it('an operation nothing reached is asked the three alone', () => {
     assert.deepEqual(
-      askedProofFamiliesOf({ answers: [], operation: null, observedMounts: [] }),
+      askedProofFamiliesOf({ answers: [], sources: [], operation: null, observedMounts: [] }),
       EVERY,
     )
   })

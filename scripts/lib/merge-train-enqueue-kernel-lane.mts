@@ -61,7 +61,10 @@ export function runEnqueueKernelLane(
     (wt): KernelEnqueueDecision => {
       linkModules(repo, wt)
       const special = files.filter(isTrainSpecialPath)
-      const review = trainKernelReview({ worktree: wt, baseRef: KERNEL_REVIEW_BASE, special })
+      const review = trainKernelReview({
+        ...{ worktree: wt, baseRef: KERNEL_REVIEW_BASE, special },
+        env: process.env,
+      })
       if (!review.ok) return refuse(review.kind === 'infra_fault', review.note)
       return { kind: 'enqueue' }
     },

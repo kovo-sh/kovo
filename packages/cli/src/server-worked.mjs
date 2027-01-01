@@ -24,10 +24,12 @@ import { installSource, serverPin } from './version.mjs'
  * @typedef {'started' | 'opened' | 'worked'} Known `opened`: it had the database in its form; `worked`: it was healthy too
  * @typedef {{ pin: ServerPin, reads: number | null, form: number | null, known: Known }} ServerRun
  *   `reads`: the form of its own; `form`: the one that the database had right before that start. null: not known
- * @typedef {{ form: number, madeAt: number, since: 'work' | 'served' | 'nothing' | 'unknown' }} Copy `madeAt`: only for the user to read;
- *   `since`: what came after it was made, see `store-before-migration.ts`; `unknown`: the copy is damaged
- * @typedef {{ kind: 'database', form: number, reads?: number, copy: Copy | null, older: Copy | null,
- *   refusal: string | null }} Database as the server's own program sees it; an older image does not say `reads`
+ * @typedef {{ form: number, madeAt: number, since: 'work' | 'served' | 'nothing' | 'unknown' } & ModelKeys} Copy `madeAt`: only
+ *   for the user to read; `since`: what came after it was made, see `store-before-migration.ts`; `unknown`: the copy is damaged
+ * @typedef {{ modelKey?: 'there' | 'missing' | 'never' | 'unknown', modelsWithKey?: string[] }} ModelKeys does a server with this database
+ *   find the key of its AI model, and the ids of the models whose key it finds
+ * @typedef {{ kind: 'database', form: number, reads?: number, copy: Copy | null, older: Copy | null, refusal: string | null }
+ *   & ModelKeys} Database as the server's own program sees it; an older image does not say `reads` and {@link ModelKeys}
  */
 
 /** @param {string} home */
@@ -82,8 +84,11 @@ const isOwnLast = (state, pin) =>
  */
 const isChangeOf = ({ reads, form }, look) => reads !== null && form !== null && form < reads && (look === null || look.form === reads)
 
+/** Is the update taken back, and only the rest of the way back left? @param {Record<string, any>} state */
+const isTakenBack = ({ server, halfBack }) => server === null && (halfBack ?? null) !== null
+
 /** Was this version started over another one, and is not known to have worked? @param {Record<string, any>} state */
-export const isUnproven = state => (state.servers === undefined
+export const isUnproven = state => !isTakenBack(state) && (state.servers === undefined
   ? (state.formerServers?.from ?? null) !== null
   : isOwnLast(state, serverPin(installSource())) && recorded(state, serverPin(installSource())).at(-1)?.known !== 'worked')
 

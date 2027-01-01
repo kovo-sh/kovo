@@ -86,7 +86,7 @@ describe('(a) what declares the inputs of an operation', () => {
     assert.equal(s.isInputOpen(), true)
   })
 
-  it('clean twin: a spec that lists the same fields closes them, a form beside it or not', () => {
+  it('clean twin: a spec that lists the same fields bounds them, a form beside it or not; refuting each leaves other sinks open', () => {
     for (const withForm of [false, true]) {
       const s = surface()
       if (withForm) s.serveForm()
@@ -95,15 +95,16 @@ describe('(a) what declares the inputs of an operation', () => {
       s.test('title')
       assert.equal(s.isInputOpen(), true, 'one field is still owed')
       s.test('note')
-      assert.equal(s.isInputOpen(), false)
+      assert.equal(s.isInputOpen(), true, 'one oracle speaks for its own sink alone')
     }
   })
 
-  it('clean twin: a typed schema closes them, and a spec read in part does not', () => {
+  it('clean twin: a typed schema bounds them, and a spec read in part does not', () => {
     const s = surface()
     s.ledger.recordDeclaredParams(s.key, paramNamesOf('body', ['title']), ['graphql'])
     s.test('title')
-    assert.equal(s.isInputOpen(), false)
+    assert.deepEqual(s.contract(), { kind: 'authoritative_schema', read: 'whole' })
+    assert.equal(s.isInputOpen(), true)
     s.ledger.recordUnreadParams(s.key)
     assert.deepEqual(s.contract(), { kind: 'authoritative_schema', read: 'partly_unread' })
     assert.equal(s.isInputOpen(), true)

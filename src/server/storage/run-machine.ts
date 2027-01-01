@@ -64,6 +64,7 @@ export type On = AnyOf<typeof On>
 export const No = {
   NotRunning: 'Only running work can be paused.',
   NotPaused: 'This run is not paused.',
+  NotFinished: 'Only running work can be completed.',
   NotWaiting: 'This run does not wait for an approval.',
   Ended: 'This run has already ended.',
 } as const
@@ -75,7 +76,6 @@ const resume = (s: In) =>
 const ends = {
   Stop: (s: In) => Run.Stopped(s),
   Fail: (s: In) => Run.Failed(s),
-  Finish: (_: In, e: { readonly unfinished: UnfinishedChecks }) => Run.Complete(e),
 } as const
 const over = {
   restarted: ignore,
@@ -103,6 +103,7 @@ export const run = machine<typeof Run, typeof On, No>(Run, On, {
       Pause: No.NotRunning,
       HitBudget: ignore,
       Resume: No.NotPaused,
+      Finish: No.NotFinished,
     },
   },
   Running: {
@@ -115,6 +116,7 @@ export const run = machine<typeof Run, typeof On, No>(Run, On, {
       Pause: s => Run.Paused(s),
       HitBudget: s => Run.OverBudget(s),
       Resume: No.NotPaused,
+      Finish: (_, e) => Run.Complete(e),
     },
   },
   Paused: {
@@ -127,6 +129,7 @@ export const run = machine<typeof Run, typeof On, No>(Run, On, {
       Pause: ignore,
       HitBudget: ignore,
       Resume: resume,
+      Finish: No.NotFinished,
     },
   },
   OverBudget: {
@@ -139,6 +142,7 @@ export const run = machine<typeof Run, typeof On, No>(Run, On, {
       Pause: ignore,
       HitBudget: ignore,
       Resume: resume,
+      Finish: No.NotFinished,
     },
   },
   Stopped: over,

@@ -30,6 +30,7 @@ import {
 } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { type HostExchangeFactInput, HostFactLog } from '../src/server/host-fact-log.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { realSeamRun } from './helpers/real-seam-run.ts'
 import { watchedRun } from './helpers/watched-run.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
@@ -105,12 +106,8 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-/** One refutation per proof family every operation is asked. */
-const REFUTED = [
-  ['tenancy_canary', 'public_operation_veto'],
-  ['xss_stored', 'public_operation_veto'],
-  ['header_contract', 'public_operation_veto'],
-] as const
+/** One oracle per proof family every operation is asked. */
+const ORACLES = ['tenancy_canary', 'xss_stored', 'header_contract'] as const
 
 function run(t: TestContext) {
   const { transport, factLog, st } = realSeamRun(
@@ -144,13 +141,16 @@ function run(t: TestContext) {
     const exchangeId = await get(path)
     const receipt = { round1: { exchangeIds: [...controls, exchangeId] }, round2: null }
     declareClosedSchema(ledger, origin, `GET ${path.split('?', 1)[0]}`)
-    for (const [oracle, reasonCode] of REFUTED) {
+    for (const oracle of ORACLES) {
+      const { verdict, reasonCode } = closingVerdictOf(oracle)
       const bumps: string[] = []
       recordProveVerdict(
         { ledger, factLog, servedIdParamsOf, bump: name => void bumps.push(name) },
         {
-          ...({ confirmed: false, round: 1, failedStage: 'kernel_prove' } as const),
-          ...{ oracle, reasonCode, receipt },
+          ...(verdict.kind === 'confirmed'
+            ? ({ confirmed: true, round: 2, receiptId: verdict.receiptId } as const)
+            : ({ confirmed: false, round: 1, failedStage: 'kernel_prove', reasonCode } as const)),
+          ...{ oracle, receipt },
           decisive: {
             probe: {
               ...{ probeMethod: 'GET', dispatch: '', wireRoute: path.split('?', 1)[0]! },

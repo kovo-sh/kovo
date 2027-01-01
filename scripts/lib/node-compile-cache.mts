@@ -1,20 +1,26 @@
 /**
- * Persistent, disk-backed V8 compile cache (Node 26 `NODE_COMPILE_CACHE`) shared by every worker / gate / fast-test /
- * remote spawn. ONE directory everywhere: `$HOME/.cache/kovo/node-compile-cache` (never the RAM-backed `/tmp`) — the
- * same path worker-gate.sh, run-fast-tests.sh and the remote gate / job scripts export, so they all reuse one
- * another's bytecode. `KOVO_NODE_COMPILE_CACHE=0` opts out; an explicitly set `NODE_COMPILE_CACHE` is always respected.
- * Fail-open: an unwritable cache dir leaves the env untouched (Node then just compiles cold) and reports why.
+ * Where Node's on-disk V8 compile cache (`NODE_COMPILE_CACHE`) lives. Entries are keyed by absolute path, so there are
+ * two kinds of folder:
+ *   - a checkout `<dir>/wt` that a remote job or merge gate makes on a pool machine owns `<dir>/node-compile-cache`
+ *     ({@link checkoutCompileCacheShellLines}). `<dir>` is the gate slot, which keeps the folder for the next gate, or
+ *     the one-time `$REMOTE_TMP`, which takes it along;
+ *   - everything else (sessions, local gates, fast tests) shares `$HOME/.cache/kovo/node-compile-cache`, the same path
+ *     worker-gate.sh and run-fast-tests.sh default to ({@link ensureNodeCompileCacheEnv}).
+ * `KOVO_NODE_COMPILE_CACHE=0` opts out; an explicitly set `NODE_COMPILE_CACHE` is respected. Fail-open: an unwritable
+ * folder means Node compiles cold, and one line says why.
  *
- * The hot spawn path never walks the cache (no recursive `statSync` / `du`): size eviction has ONE owner,
- * run-fast-tests.sh's least-recently-accessed prune, which walks the cache at most once per 30 minutes per cache dir
- * (the `.kovo-prune.stamp` sentinel's mtime), never on every spawn.
+ * The spawn path never walks a cache. Size eviction (node-compile-cache-prune.sh) has two callers: run-fast-tests.sh, at
+ * most once per 30 minutes per folder and never for a slot's folder, and the release of a gate slot (pool-remote-run.mts).
  */
 import { accessSync, constants as fsConstants, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-/** `$HOME`-relative location every caller shares (shell callers spell it `$HOME/.cache/kovo/node-compile-cache`). */
+/** `$HOME`-relative shared folder (shell callers spell it `$HOME/.cache/kovo/node-compile-cache`). */
 const NODE_COMPILE_CACHE_HOME_SUBDIR = join('.cache', 'kovo', 'node-compile-cache')
+
+/** Name of a checkout's own folder, beside its `wt`. run-fast-tests.sh knows a slot's folder by this name. */
+export const CHECKOUT_COMPILE_CACHE_DIR = 'node-compile-cache'
 
 export type NodeCompileCacheStatus =
   | { readonly kind: 'enabled'; readonly dir: string }
@@ -27,7 +33,7 @@ export interface NodeCompileCacheResult {
   readonly status: NodeCompileCacheStatus
 }
 
-/** Return `env` with `NODE_COMPILE_CACHE` pointing at the persistent cache, plus what happened (for telemetry). */
+/** Return `env` with `NODE_COMPILE_CACHE` pointing at the shared folder, plus what happened (for telemetry). */
 export function ensureNodeCompileCacheEnv(env: NodeJS.ProcessEnv): NodeCompileCacheResult {
   if (env.KOVO_NODE_COMPILE_CACHE === '0') return { env, status: { kind: 'disabled' } }
   const explicit = env.NODE_COMPILE_CACHE
@@ -54,18 +60,21 @@ export function nodeCompileCacheNotice(status: NodeCompileCacheStatus): string |
 }
 
 /**
- * The remote-shell (POSIX sh) twin of {@link ensureNodeCompileCacheEnv}: evaluated on the pool node, so `$HOME` is
- * the remote home. Same dir, opt-out, explicit-respect and fail-open semantics; no size walk on the spawn path.
+ * POSIX sh lines, run on the pool machine with `$WT` set and before the command starts: the folder of this checkout,
+ * unless the caller set one. Both opt-outs turn the cache off for everything in the checkout.
  */
-export function nodeCompileCacheShellLines(): string[] {
+export function checkoutCompileCacheShellLines(): string[] {
   return [
-    'if [ "${KOVO_NODE_COMPILE_CACHE:-}" != 0 ] && [ -z "${NODE_COMPILE_CACHE:-}" ] && [ -n "${HOME:-}" ]; then',
-    '  ncc_dir="$HOME/.cache/kovo/node-compile-cache"',
-    '  if mkdir -p "$ncc_dir" 2>/dev/null && [ -w "$ncc_dir" ]; then',
-    '    export NODE_COMPILE_CACHE="$ncc_dir"',
-    '  else',
-    '    echo "node-compile-cache: disabled, $ncc_dir unwritable" >&2',
-    '  fi',
+    'ncc_dir="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-${WT%/*}/' +
+      `${CHECKOUT_COMPILE_CACHE_DIR}}}"`,
+    'if [ "${KOVO_NODE_COMPILE_CACHE:-}" = 0 ] || [ "$ncc_dir" = 0 ] || [ "$ncc_dir" = off ]; then',
+    '  ncc_dir=',
+    'elif ! mkdir -p "$ncc_dir" 2>/dev/null || [ ! -w "$ncc_dir" ]; then',
+    '  echo "node-compile-cache: disabled, $ncc_dir unwritable" >&2',
+    '  ncc_dir=',
     'fi',
+    'if [ -n "$ncc_dir" ]; then export NODE_COMPILE_CACHE="$ncc_dir"',
+    // worker-gate.sh and run-fast-tests.sh would fall back to the shared folder: tell Node and them that it is off.
+    'else unset NODE_COMPILE_CACHE; export NODE_DISABLE_COMPILE_CACHE=1 KOVO_FAST_TEST_COMPILE_CACHE=0; fi',
   ]
 }

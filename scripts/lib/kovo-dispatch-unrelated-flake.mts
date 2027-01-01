@@ -11,15 +11,16 @@
  *   - the base verdict is a repairable `fast-test` bounce, and every root-cause worker-gate phase (when a
  *     FAILED_PHASES line exists) is a fast behavioral suite (no typecheck / lint / ratchet / conflict);
  *   - the gate log names >= 1 failing test file, every failing file has flake evidence (`OPEN_HANDLE_HANG`, or
- *     `FLAKY_PASS:` = its isolated retry passed, or pure timeout / load evidence: `TEST_TIMEOUT`, `GATE_FILE_VERDICT
- *     {"verdict":"timeout"}`, a FAIL row whose every case is a `TIMEOUT (>Ns)` / `test timed out after Nms` /
- *     `spawnSync .. ETIMEDOUT` case), and none has a hard-fail line (`FLAKE_RETRY_FAIL:` = failed again in
- *     isolation, or `TEST_FAIL`): a failure that repeats in isolation is deterministic, and repo-wide guard /
- *     ratchet tests fail on branches that never touch them. Timeout evidence never counts beside an assertion /
- *     `ENOBUFS` / `maxBuffer` / tsc line, a non-timeout case, or a case that failed before a wall-cap kill;
+ *     `FLAKY_PASS:` = its isolated retry passed), and none has a hard-fail line (`FLAKE_RETRY_FAIL:` = failed again
+ *     in isolation, or `TEST_FAIL`): a failure that repeats in isolation is deterministic, and repo-wide guard /
+ *     ratchet tests fail on branches that never touch them;
  *   - every failure names a file (gate-failure-naming.mts): a STALE entry or a bare `FAIL:` is the branch's to repair;
  *   - the branch's own changed files are known, and none of them is a failing file or appears anywhere in
  *     the log excerpt.
+ *
+ * A timeout is no flake evidence here: the sharded gate itself re-runs a timed-out file on another host
+ * (sharded-gate-cross-host-retry.mts), so a GATE_FAILED timeout already had its retry. `gateTimeoutFiles` below is the
+ * shared all-timeout classifier of that retry, the pre-enqueue flake recheck and the same-head refusal.
  */
 import { CANCELLED_BY_PARENT_RE } from './flake-ledger-sink.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
@@ -183,9 +184,9 @@ export function thrownTimeoutFiles(text: string): ReadonlySet<string> {
   const rows = [...failBlocks(gateExcerptLines(text))]
   return new Set(rows.filter(([, b]) => b.allTimeout && b.thrown).map(([f]) => f))
 }
-/** Per-file flake evidence: `FLAKY_PASS:` / `OPEN_HANDLE_HANG` always count, then `gateTimeoutFiles`. */
+/** Per-file flake evidence: `FLAKY_PASS:` / `OPEN_HANDLE_HANG`, never a timeout (see module doc). */
 function fileEvidence(text: string): FileEvidence {
-  const flaky = new Set<string>(gateTimeoutFiles(text))
+  const flaky = new Set<string>()
   const hardFail = new Set<string>()
   for (const line of gateExcerptLines(text)) {
     const m = FILE_VERDICT_RE.exec(line)
@@ -260,21 +261,17 @@ interface FlakeRemergeRequest {
 }
 const FLAKE_REMERGE: FlakeRemergeRequest = Object.freeze({ flakeRetry: true })
 
-/** $0 unchanged flake re-merges one auto-repair row may spend before AUTO_REPAIR_STOP (operator brief bound). */
-export const MAX_UNRELATED_FLAKE_REMERGES = 2 // kovo-cap: physical:UNRELATED_FLAKE_REMERGES_2
-
 interface FlakeStepDeps<R> {
-  /** The row spent its MAX_UNRELATED_FLAKE_REMERGES flake re-merges: a repeat flake stops instead of re-merging. */
+  /** A flake re-merge already ran for this row: a repeat flake stops instead of re-merging again. */
   readonly again: boolean
   readonly remerge: (row: FlakeRow, request: FlakeRemergeRequest) => Promise<R>
   readonly say: (line: string) => void
 }
 
 /**
- * Auto-repair step for an `unrelated_gate_flake` bounce: re-merges the unchanged branch through its flake re-arm
- * (AUTO_REPAIR_REMERGE_FLAKE, never a worker) and resolves the merge result; once `again` (the caller's
- * MAX_UNRELATED_FLAKE_REMERGES are spent) it resolves `null` (AUTO_REPAIR_STOP). The queue's once-per-head
- * `flakeRearmSha` may refuse an earlier repeat of the same head.
+ * Auto-repair step for an `unrelated_gate_flake` bounce: the first one re-merges the unchanged branch through its
+ * one flake re-arm (AUTO_REPAIR_REMERGE_FLAKE, never a worker) and resolves the merge result; a repeat resolves `null`
+ * (AUTO_REPAIR_STOP). Bounded to once by `again` here and by the queue's once-per-head `flakeRearmSha`.
  */
 export async function remergeUnrelatedFlake<R>(
   row: FlakeRow,
