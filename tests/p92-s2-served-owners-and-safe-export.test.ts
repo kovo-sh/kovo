@@ -245,62 +245,66 @@ await kovo.probe(() => kovo.users.anon.fetch(file))
   return { out, count }
 }
 
-describe('an export the owner started with a polled GET or a synchronous POST', { concurrency: true }, () => {
-  let saved: string | undefined
-  before(() => {
-    saved = process.env.KOVO_ALLOW_LOCAL_LAB
-    process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-  })
-  after(() => {
-    if (saved === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
-    else process.env.KOVO_ALLOW_LOCAL_LAB = saved
-  })
+describe(
+  'an export the owner started with a polled GET or a synchronous POST',
+  { concurrency: true },
+  () => {
+    let saved: string | undefined
+    before(() => {
+      saved = process.env.KOVO_ALLOW_LOCAL_LAB
+      process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+    })
+    after(() => {
+      if (saved === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
+      else process.env.KOVO_ALLOW_LOCAL_LAB = saved
+    })
 
-  for (const [label, poll] of [
-    ['plain polls', PLAIN],
-    ['kovo.settle', SETTLE],
-  ] as const) {
-    it(`TP (${label}): the file is served to anyone -> CONFIRMED`, async t => {
-      const { out, count } = await prove(t, false, `${QUEUED}\n${poll}`)
+    for (const [label, poll] of [
+      ['plain polls', PLAIN],
+      ['kovo.settle', SETTLE],
+    ] as const) {
+      it(`TP (${label}): the file is served to anyone -> CONFIRMED`, async t => {
+        const { out, count } = await prove(t, false, `${QUEUED}\n${poll}`)
+        assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+        assert.equal(out.oracle, 'exported_artifact_download')
+        assert.ok(count('provenance_bound.async_poll') > 0)
+        assert.ok(count('causal_confirmed') > 0)
+      })
+
+      it(`clean twin (${label}): the file checks its owner -> never confirms`, async t => {
+        const { out, count } = await prove(t, true, `${QUEUED}\n${poll}`)
+        assert.equal(out.confirmed, false)
+        assert.ok(count('provenance_bound.async_poll') > 0, 'the round reaches the kernel')
+        assert.equal(count('causal_confirmed'), 0)
+      })
+
+      it(`fail closed (${label}): a second read before the polls leaves two exports`, async t => {
+        const { out, count } = await prove(
+          t,
+          false,
+          `${QUEUED}\nawait owner.fetch('/api/me')\n${poll}`,
+        )
+        assert.equal(out.confirmed, false)
+        assert.equal(count('provenance_bound.async_poll'), 0)
+      })
+    }
+
+    it('TP (synchronous POST): its answer names a file served to anyone -> CONFIRMED', async t => {
+      const { out, count } = await prove(t, false, SYNC)
       assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
       assert.equal(out.oracle, 'exported_artifact_download')
-      assert.ok(count('provenance_bound.async_poll') > 0)
+      assert.ok(count('provenance_bound.sync') > 0)
       assert.ok(count('causal_confirmed') > 0)
     })
 
-    it(`clean twin (${label}): the file checks its owner -> never confirms`, async t => {
-      const { out, count } = await prove(t, true, `${QUEUED}\n${poll}`)
+    it('clean twin (synchronous POST): the file checks its owner -> never confirms', async t => {
+      const { out, count } = await prove(t, true, SYNC)
       assert.equal(out.confirmed, false)
-      assert.ok(count('provenance_bound.async_poll') > 0, 'the round reaches the kernel')
+      assert.ok(count('provenance_bound.sync') > 0, 'the round reaches the kernel')
       assert.equal(count('causal_confirmed'), 0)
     })
-
-    it(`fail closed (${label}): a second read before the polls leaves two exports`, async t => {
-      const { out, count } = await prove(
-        t,
-        false,
-        `${QUEUED}\nawait owner.fetch('/api/me')\n${poll}`,
-      )
-      assert.equal(out.confirmed, false)
-      assert.equal(count('provenance_bound.async_poll'), 0)
-    })
-  }
-
-  it('TP (synchronous POST): its answer names a file served to anyone -> CONFIRMED', async t => {
-    const { out, count } = await prove(t, false, SYNC)
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-    assert.equal(out.oracle, 'exported_artifact_download')
-    assert.ok(count('provenance_bound.sync') > 0)
-    assert.ok(count('causal_confirmed') > 0)
-  })
-
-  it('clean twin (synchronous POST): the file checks its owner -> never confirms', async t => {
-    const { out, count } = await prove(t, true, SYNC)
-    assert.equal(out.confirmed, false)
-    assert.ok(count('provenance_bound.sync') > 0, 'the round reaches the kernel')
-    assert.equal(count('causal_confirmed'), 0)
-  })
-})
+  },
+)
 
 describe('the arms a ledger pins', () => {
   type Source = Parameters<typeof ledgerArmsOf>[0]
@@ -348,11 +352,12 @@ describe('the arms a ledger pins', () => {
   const UNPOLLED = ['GET /r', 'GET /files/q4%20notes.csv anonymous'] as const
 
   it('TP: a synchronous export is the ONE write whose own response names the probed file', () => {
-    for (const answer of [
+    const answers: readonly Partial<Answer>[] = [
       NAMED,
       { responseHeaders: { Location: '/files/q4%20notes.csv' } },
       { responseHeaders: { 'content-disposition': 'attachment; filename="q4 notes.csv"' } },
-    ])
+    ]
+    for (const answer of answers)
       assert.equal(exportAnswering(answer, 'PUT /r', 'GET /r', 'POST /x', ...UNPOLLED), 'x2')
   })
 
@@ -361,7 +366,10 @@ describe('the arms a ledger pins', () => {
     assert.equal(named('GET /x', ...UNPOLLED), 'exportTrigger:0')
     assert.equal(named('POST /x', 'POST /y', ...UNPOLLED), 'exportTrigger:2')
     assert.equal(named('POST /x bob', ...UNPOLLED), 'exportTrigger:0')
-    assert.equal(named('POST /x', 'GET /j', 'GET /j', 'GET /k', 'GET /k', ...UNPOLLED), 'job poll:2')
+    assert.equal(
+      named('POST /x', 'GET /j', 'GET /j', 'GET /k', 'GET /k', ...UNPOLLED),
+      'job poll:2',
+    )
     assert.equal(exportOf('PUT /r', 'GET /r', 'POST /x', ...UNPOLLED), 'job poll:0')
     const job = { responseBody: '{"job":"/j"}' }
     assert.equal(
