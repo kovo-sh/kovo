@@ -299,7 +299,7 @@ export function exportReportText(
 }
 
 function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsView): string[] {
-  const { report, body, approved, retestsByFinding } = ctx
+  const { run, report, body, approved, retestsByFinding } = ctx
   const { coverage, confirmed, staticVerified, chainConfirmed, priority, plan } = view
   const reportable = [...view.confirmedFindings, ...view.staticVerifiedFindings]
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
