@@ -117,14 +117,16 @@ export function useScopeModel() {
           externalCname: null as string | null,
           dnsSource: null as unknown,
         }))
-      : r.candidates.toSorted((a, b) => (rankOf.get(a.id) ?? 0) - (rankOf.get(b.id) ?? 0)).map(c => ({
-          id: c.id,
-          origin: c.origin,
-          thirdParty: c.thirdParty,
-          source: c.source,
-          externalCname: c.dnsSource?.externalAliases?.[0] ?? null,
-          dnsSource: c.dnsSource ?? null,
-        }))
+      : r.candidates
+          .toSorted((a, b) => (rankOf.get(a.id) ?? 0) - (rankOf.get(b.id) ?? 0))
+          .map(c => ({
+            id: c.id,
+            origin: c.origin,
+            thirdParty: c.thirdParty,
+            source: c.source,
+            externalCname: c.dnsSource?.externalAliases?.[0] ?? null,
+            dnsSource: c.dnsSource ?? null,
+          }))
     const defaults = defaultScopeAssetIds(r, serverRecommendedIds)
     return { discovery, hosts, defaults }
   }, [r, p, serverRecommendedIds, rankedIds])
