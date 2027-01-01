@@ -189,7 +189,10 @@ export async function actOn(
   }
 }
 
-/** Press `control` in the step under way; until it can take a click, whatever the page sends is not the press's. */
+/**
+ * Press `control` in the step under way; until it can take a click, whatever the page sends is not the press's. What the page does
+ * then is for the step to wait for.
+ */
 export async function pressControl(
   page: AuthBrowserPage,
   control: AuthBrowserLocator,
@@ -205,7 +208,7 @@ export async function pressControl(
   })
   await onPage(page, control, on.takes, async (element, leftMs) => {
     press()
-    await element.click({ timeout: leftMs() })
+    await element.click({ timeout: leftMs(), noWaitAfter: true })
   })
 }
 

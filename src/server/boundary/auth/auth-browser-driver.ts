@@ -31,8 +31,19 @@ export interface AuthBrowserElement {
   ): Promise<void>
   /** Focuses the element, then types key by key into whatever holds the focus. */
   type(text: string, options: { readonly timeout: number }): Promise<void>
-  press(key: string, options: { readonly timeout: number }): Promise<void>
-  click(options: { readonly timeout: number }): Promise<void>
+  press(key: string, options: PressOptions): Promise<void>
+  /** Waits, like a click, until the element is there, still and uncovered, also once the mouse is over it. */
+  hover(options: { readonly timeout: number }): Promise<void>
+  click(options: PressOptions): Promise<void>
+}
+
+/**
+ * Unless `noWaitAfter` says otherwise, Playwright's press goes on until the page it opens has begun to arrive, and fails when that
+ * takes longer than its `timeout`. Without that wait, a click does not say either that something took it as the mouse arrived.
+ */
+interface PressOptions {
+  readonly timeout: number
+  readonly noWaitAfter: boolean
 }
 
 export interface AuthBrowserLocator {
