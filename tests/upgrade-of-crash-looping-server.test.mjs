@@ -1,8 +1,8 @@
 /**
  * A server that crashes at each start has no scans to lose, and an upgrade (or going back) is what repairs it. Docker lists its
  * container as running while it waits for the next start, so `kovo upgrade` must not take it for a server at work. A server that runs
- * and does not answer yet still counts as one, unless the server of this version has never been healthy here. What Kovo then advises
- * fits what Docker says, and `kovo login` gives no link that no server would take.
+ * and does not answer yet still counts as one, also when Kovo has never seen it healthy. What Kovo then advises fits
+ * what Docker says, and `kovo login` gives no link that no server would take.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -15,9 +15,17 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { refuseWhileScanning } from '../packages/cli/src/active-scans.mjs'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { sandboxUse } from '../packages/cli/src/sandbox-use.mjs'
-import { cmdLogin, resolveStackConfig, writeState } from '../packages/cli/src/stack.mjs'
+import { cmdBack } from '../packages/cli/src/stack-back.mjs'
+import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
+import {
+  cmdLogin,
+  materializeStack,
+  resolveStackConfig,
+  writeState,
+} from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { encodePayload } from '../packages/cli/src/wire.mjs'
+import { dockerIn } from './helpers/kovo-machines.mjs'
 
 const COMMANDS = [
   { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo' },
@@ -125,18 +133,13 @@ const withScan = health => async url => {
   }
 }
 
-test('a server of this version that was never healthy here has no scans, and any other one that is silent may have', async t => {
+test('a silent server that is up may have scans, whatever Kovo has on record of it', async t => {
   const home = tempHome(t)
   for (const code of ['ECONNRESET', 'timed out']) {
     const silent = [home, 'kovo', dockerWith(home, RUNS), noAnswer(code)]
-    for (const worked of ['none', 'older']) {
-      started(home, { server: 'this', worked })
-      await goesOn(checks(...silent))
-      const { ctx } = computer(...silent)
-      assert.equal((await sandboxUse(ctx, home)).scans.kind, 'none')
-    }
-    // It was healthy; the older one still runs, as no start of this one came so far.
     for (const state of [
+      { server: 'this', worked: 'none' },
+      { server: 'this', worked: 'older' },
       { server: 'this', worked: 'this' },
       { server: 'older', worked: 'none' },
     ]) {
@@ -146,6 +149,58 @@ test('a server of this version that was never healthy here has no scans, and any
       assert.equal((await sandboxUse(ctx, home)).scans.kind, 'unknown')
     }
   }
+})
+
+test('kovo upgrade --back asks for --force when the server of an upgrade --no-wait became healthy, began a scan and went silent', async t => {
+  const home = tempHome(t)
+  started(home, { server: 'older', worked: 'older' })
+  materializeStack(home)
+  signIn(home)
+  let state = NEVER_RAN
+  const stops = []
+  const ok = stdout => ({ code: 0, stdout, stderr: '' })
+  const sandbox = dockerIn({ containers: new Map(), did: [] })
+  const docker = args => {
+    if (args.includes('run') && args.at(-1) === 'look')
+      return ok('{"kind":"database","form":7,"copy":null,"refusal":null}\n')
+    if (args.includes('up')) state = RUNS
+    if (args.slice(-3).join(' ') === 'ps -q kovo') return ok('f00d\n')
+    if (args.includes('stop')) stops.push(args)
+    const isAboutServer =
+      args[0] === 'ps' || args.some(arg => /\{\{json \.State|"Labels"/.test(arg))
+    return (isAboutServer ? dockerWith(home, state) : sandbox)(args)
+  }
+  let request = noAnswer('ECONNREFUSED')
+  const { ctx, config } = computer(home, 'kovo', docker, (...args) => request(...args))
+  ctx.env.KOVO_DISABLE_UPDATE_CHECK = '1'
+  // Not the settings of the computer that runs this test.
+  ctx.readTextFile = () => {
+    throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
+  }
+  assert.equal(await cmdUpgrade(ctx, { dir: home, wait: false }), 0)
+  assert.equal(state, RUNS)
+
+  const healthy = async () => ({ status: 200, headers: {}, text: 'ok' })
+  request = withScan(healthy)
+  await assert.rejects(
+    refuseWhileScanning(ctx, config, {}, { ...COMMANDS[1], say: () => {} }),
+    /^CliError: Active scan\(s\) in progress/,
+  )
+  const degraded = async url =>
+    String(url).endsWith('/health')
+      ? { status: 503, headers: {}, text: '{"status":"degraded"}' }
+      : { status: 401, headers: {}, text: '' }
+  for (const silent of [noAnswer('timed out'), degraded]) {
+    request = silent
+    await assert.rejects(cmdBack(ctx, { dir: home }, null), error => {
+      assert.match(error.message, /^Could not check for active scans \(/)
+      assert.match(error.hint, /--force to go back anyway\.$/)
+      return true
+    })
+    assert.deepEqual(stops, [], 'the server with the scan goes on')
+  }
+  await assert.rejects(cmdBack(ctx, { dir: home, force: true }, null), /only stopped its server/)
+  assert.equal(stops.length, 1)
 })
 
 test('a scan that the server names counts, also when nobody has seen that server healthy', async t => {

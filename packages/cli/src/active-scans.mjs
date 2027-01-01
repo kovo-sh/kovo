@@ -3,13 +3,12 @@ import { redactText } from './fix-prompt.mjs'
 import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection, RpcError } from './rpc.mjs'
 import { machineOf } from './runtime/own-machine.mjs'
 import { databaseWork } from './server-refusal.mjs'
-import { isUpdateOpen } from './server-worked.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import {
   engineHome, ManagedEngineError, readContainerSessionToken, runStackDocker, stackRuntime, UsersDockerDownError,
 } from './stack-engine.mjs'
 import { stackServer } from './stack-owner.mjs'
-import { assertNever, CliError, isNonTerminalRunStatus, isQuestion, readState } from './util.mjs'
+import { assertNever, CliError, isNonTerminalRunStatus, isQuestion } from './util.mjs'
 
 /**
  * The runs that have not ended or still have work under way. An older server does not say (`openRuns`), and a refusal would then
@@ -95,15 +94,8 @@ export async function whyServerOff(ctx, config) {
 }
 
 /**
- * Was the server that was started last of this version, and never healthy here? Then no scan ever began in it.
- * @param {StackConfig} config
- */
-const neverWorked = ({ home, pin }) => isUpdateOpen(home) && JSON.stringify(readState(home).server?.pinned) === JSON.stringify(pin)
-
-/**
- * Which scans has the server not finished (running, queued, waiting, paused, budget-paused)? None when it surely does not run, or when
- * it has never been healthy here and is not now; any other server is asked, however its `/health` is. An insecure or malformed
- * session.json throws, as everywhere else in the CLI.
+ * Which scans has the server not finished (running, queued, waiting, paused, budget-paused)? None when it surely does not run; any
+ * other server is asked, however its `/health` is. An insecure or malformed session.json throws, as everywhere else in the CLI.
  * Session: KOVO_TOKEN > saved session.json for this URL > the container's local session (local stack).
  * @returns {Promise<ScansSeen>}
  */
@@ -133,7 +125,6 @@ export async function detectActiveScans(ctx, config, flags = {}) {
   if (scans.checked) return scans
   // Another program can answer at the address of a server that does not run.
   if (health.ok && (await lookAtServer(ctx, config)).kind === 'off') return NO_SCANS
-  if (!health.ok && conn.url === config.url && neverWorked(config)) return NO_SCANS
   return look === null || scans.wantsSignIn ? scans : { ...scans, docker: dockerSays(look) }
 }
 
