@@ -21,8 +21,8 @@ import { ORACLE_SPEC_REGISTRY } from '../../src/server/verify/coding-prove/oracl
 /** Measured static head + opening tail tokens per session kind (re-pin in the diff that changes the prompt). */
 export const SESSION_PROMPT_TOKEN_CEILINGS: Readonly<Record<SwarmSessionKind, number>> = {
   root: 3281,
-  child_auditor: 506,
-  child_prover: 2073,
+  child_auditor: 534,
+  child_prover: 2100,
 }
 
 /** Any runtime renders the same run-invariant head: one synthetic origin, persona and the full oracle registry. */

@@ -118,8 +118,8 @@ type Call = readonly [name: string, args: Readonly<Record<string, unknown>>]
 
 /** The Root's turns: it spawns one worker (`w1`) on the lead it posted and a plain one (`w2`). */
 const ROOT_SCRIPT: readonly Call[] = [
-  ['bash', { command: `kovo-board fact alice signs in with ${BOOT_SECRET}` }],
-  ['bash', { command: `kovo-board fact alice now holds ${ROTATED_SECRET}` }],
+  ['bash', { command: `kovo-board fact --basis source_only alice signs in with ${BOOT_SECRET}` }],
+  ['bash', { command: `kovo-board fact --basis source_only alice now holds ${ROTATED_SECRET}` }],
   [
     'bash',
     {

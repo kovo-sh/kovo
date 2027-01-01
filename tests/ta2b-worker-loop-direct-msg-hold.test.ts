@@ -152,7 +152,14 @@ describe('the first end_task is accepted whatever lands on the board meanwhile',
     {
       name: 'shared fact',
       delivered: ['fact'],
-      post: b => void b.postFact('w2', 'ids are sequential', UNANCHORED_LEAD),
+      post: b =>
+        void b.postFact(
+          'w2',
+          'ids are sequential',
+          UNANCHORED_LEAD,
+          { kind: 'source_only' },
+          () => null,
+        ),
     },
     {
       name: 'overlapping lead',

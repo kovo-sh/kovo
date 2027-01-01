@@ -98,6 +98,7 @@ import {
   transportOf,
   type NamedRoute,
 } from './surface-spelling.ts'
+import type { RecordedExchange } from './fact-evidence-basis.ts'
 import { tracedSinksOf, type SightedExchange } from './traced-sinks.ts'
 import { openOperationsOf } from './unproved-operations.ts'
 import { unplacedGraphqlRowsOf } from './unplaced-graphql-frontier.ts'
@@ -156,8 +157,11 @@ export class RunSurfaceAdapter {
   private wireIndexOffset = 0
   /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
   private readonly priors: RoutePriorIndex
-  /** The operation and persona of every recorded exchange, which a marker landing names by id. */
-  private readonly sighted = new Map<string, SightedExchange>()
+  /** The operation and persona of every recorded exchange, which a marker landing or a board fact names by id; `op` is as sent. */
+  private readonly sighted = new Map<
+    string,
+    { readonly at: SightedExchange; readonly op: string }
+  >()
   /** The run's marker landings as the last explore round read them (append-only: `MarkupTrace.landings`). */
   private landings: readonly SinkLanding[] = []
   private readonly siblings = new MethodSiblingFrontier()
@@ -281,7 +285,7 @@ export class RunSurfaceAdapter {
    * schema is placed there too.
    */
   private foldIntrospection({ exchange, origin: served, text }: ServedBody): void {
-    const route = this.sighted.get(exchange.exchangeId)?.route
+    const route = this.sighted.get(exchange.exchangeId)?.at.route
     const { opId } = splitOperationSuffix(route)
     const read = readIntrospection(text, { path: exchange.path, opId })
     if (read.kind === 'none') return
@@ -532,7 +536,13 @@ export class RunSurfaceAdapter {
   }
 
   private tracedSinks(): readonly TracedSink[] {
-    return tracedSinksOf(this.landings, id => this.sighted.get(id))
+    return tracedSinksOf(this.landings, id => this.sighted.get(id)?.at)
+  }
+
+  /** The exchange the run recorded under `exchangeId`, whatever its lane (`null`: none). */
+  recordedExchange(exchangeId: string): RecordedExchange | null {
+    const sighted = this.sighted.get(exchangeId)
+    return sighted === undefined ? null : { origin: sighted.at.origin, op: sighted.op }
   }
 
   foldExplore(fold: RouteLedgerFold): RouteLedgerDelta {
@@ -711,8 +721,11 @@ export class RunSurfaceAdapter {
     if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
     const { origin, operation } = identity
     this.sighted.set(s.exchangeId, {
-      ...{ origin, route: operation.key, wireObservedServedIdParams },
-      persona: s.persona,
+      at: {
+        ...{ origin, route: operation.key, wireObservedServedIdParams },
+        persona: s.persona,
+      },
+      op: `${sighting.method} ${sighting.path}`,
     })
     if (hop === undefined) this.counter('route_ledger.universe_unattested')
     else {
