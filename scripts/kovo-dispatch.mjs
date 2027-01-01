@@ -68,6 +68,7 @@ import { nodeExclusiveWaiter } from './lib/kovo-dispatch-exclusive-gate.mts'
 import { awaitDispatchQueue, nodeQueueWaiter, resumeDispatchQueue } from './lib/kovo-dispatch-lease-queue.mts'
 import { probeRepairClaim } from './lib/kovo-dispatch-repair-claim.mts'
 import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter } from './lib/kovo-dispatch-resume.mts'
+import { createDropReport } from './lib/kovo-dispatch-producer-restart.mts'
 import { remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
 import { QUEUE_POLL_MS, QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './lib/kovo-dispatch-lease-queue.mts'
 import { QUEUE_WAIT_TIMEOUT_REASON, ledgerNodeWaitFailures, recordDispatchParkFailure } from './lib/kovo-dispatch-queue-timeout-ledger.mts'
@@ -322,7 +323,10 @@ export async function runKovoDispatch(argv, deps = {}) {
   const executeRecorded = passed === 'admission' ? admittedRun : withMergeTrainPressure(opts.dag ? escalating : admittedRun, pressure)
   const queueCtx = { repoDir, stateDir: dagRunsDir(env), say }
   // AFTER_BRANCH_PRODUCER_FAILED: one watch re-judges the producers for the whole park (dispatch-wide and per node)
-  const producers = { env, repoDir, stateDir: queueCtx.stateDir, say, pollMs: opts.queuePollMs ?? QUEUE_POLL_MS }
+  const drops = createDropReport()
+  const producers = { env, repoDir, stateDir: queueCtx.stateDir, say, pollMs: opts.queuePollMs ?? QUEUE_POLL_MS,
+    now: () => performance.now(), onDropped: drops.add }
+  const sayDropped = () => { const line = drops.line(opts); if (line !== null) say(line) } // the dispatcher's last line
   const park = (signal) => awaitDispatchQueue(opts, queueCtx, signal) // --after-branch / --wait-leases ($0 park)
   const failedExit = QUEUE_WAIT_TIMEOUT_EXIT_CODE
   if (passed) resumeDispatchQueue(queueCtx.stateDir)
@@ -330,7 +334,7 @@ export async function runKovoDispatch(argv, deps = {}) {
   // QUEUE_WAIT_TIMEOUT: a failed park / node wait never spawns a worker; its ledger row surfaces in --status silent_failures
   const recordQueueWait = (jobs, message) => rejected(QUEUE_WAIT_TIMEOUT_REASON, { jobs, message })
   if (queued === QUEUE_WAIT_TIMEOUT_EXIT_CODE) recordDispatchParkFailure(opts.jobs, opts.afterBranches ?? [], queued, recordQueueWait)
-  if (queued !== 0) return queued
+  if (queued !== 0) return (sayDropped(), queued)
   if (opts.dag && !opts.dryRun && (await restartIfChanged('queue')) === 'aborted') return ABORT_EXIT_CODE
   // The single-job plan was cut before the park: its baseSha is the pre-landing HEAD (DAG nodes plan after it).
   const queueGated = Boolean(opts.afterBranches?.length) || opts.waitLeases === true
@@ -396,6 +400,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     }
     const dagCode = await promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say, unlanded })
     signoffs.settle({ repoRoot }) // SIGNOFF_DUE once every implement branch of a milestone is on the mainline
+    sayDropped()
     return dagCode
   }
   deps.compactOutput?.arm()

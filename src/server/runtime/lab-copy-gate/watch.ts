@@ -6,6 +6,9 @@
  * So two are asked that had to speak before the process was gone. The kernel counts a process before it ends it for want of
  * memory. Node says so itself before it gives up, when its heap has no room for one more large piece.
  *
+ * This process can be ended too, before its note is in the journal: by who kills the whole container, or by the kernel while
+ * something else holds the memory. Then nobody knows how the gate ended, and the gate that runs next says just that.
+ *
  * It shares the memory of the gate's container, so this file loads next to nothing but Node's own modules.
  */
 import { once } from 'node:events'
