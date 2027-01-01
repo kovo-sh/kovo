@@ -389,4 +389,40 @@ const session = machineIn<Session, SessionEvent>(
   }),
 )
 
-export const scripts = await Promise.all([wait, row, dagJob, claim, session])
+type Use = Named<{ None: object; Pulling: object; Collecting: object }>
+type Owner = 'Gone' | 'Self' | 'Alive' | 'Foreign' | 'Missing' | 'Nowhere'
+type UseEvent = Named<{ Launched: object; Found: { readonly owner: Owner }; Ended: object }>
+const remote = machineIn<Use, UseEvent>('scripts/lib/remote-job-result.mts', table => ({
+  starts: [stateIn(table, 'None', {})],
+  events: {
+    ...{ Launched: plain, Ended: plain },
+    Found: [
+      ...[{ owner: 'Gone' }, { owner: 'Self' }, { owner: 'Alive' }],
+      ...[{ owner: 'Foreign' }, { owner: 'Missing' }, { owner: 'Nowhere' }],
+    ] as unknown as [{ owner: Owner }],
+  },
+  ends: { None: ['Launched', 'Found'] },
+  laws: [
+    everyStep('A result that this process is at work on is in no second use', s => {
+      if (s.from.kind === 'None' || s.event.kind === 'Ended') return true
+      return s.answer === 'refused'
+    }),
+    everyStep('Our own job pulls its result', s => {
+      if (s.from.kind !== 'None') return s.to.kind !== 'Pulling' || s.from.kind === 'Pulling'
+      return (s.to.kind === 'Pulling') === (s.event.kind === 'Launched')
+    }),
+    everyStep('Nobody collects a result unless its dispatcher is surely gone, or is us', s => {
+      if (s.from.kind !== 'None' || s.event.kind !== 'Found') return true
+      const isOurs = s.event.owner === 'Gone' || s.event.owner === 'Self'
+      return isOurs ? s.to.kind === 'Collecting' : s.answer === 'refused'
+    }),
+    everyStep(
+      'The end of the work lets go of the result',
+      s => s.event.kind !== 'Ended' || s.to.kind === 'None',
+    ),
+    neverIgnored('Launched', 'Found'),
+    neverRefused('Ended'),
+  ],
+}))
+
+export const scripts = await Promise.all([wait, row, dagJob, claim, session, remote])

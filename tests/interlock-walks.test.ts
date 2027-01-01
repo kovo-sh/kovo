@@ -14,7 +14,8 @@ const { storage } = await import('./helpers/interlock-walks/storage.ts')
 const { scripts } = await import('./helpers/interlock-walks/scripts.ts')
 const { labs } = await import('./helpers/interlock-walks/lab.ts')
 const { scan } = await import('./helpers/interlock-walks/scan.ts')
-const machines = [...storage, ...scripts, ...labs, ...scan]
+const { swarm } = await import('./helpers/interlock-walks/swarm.ts')
+const machines = [...storage, ...scripts, ...labs, ...scan, ...swarm]
 
 for (const { file, check } of machines)
   test(`the laws of ${file} hold in every state it can reach`, async t => {

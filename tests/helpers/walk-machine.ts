@@ -28,14 +28,14 @@ export type Samples<E extends Kind> = {
 /** For an event without data. */
 export const plain = [{}] as const
 
-/** A way in which the work of a state can end: it gives the tools that make it end so. */
-export type Endings = Readonly<Record<string, () => object>>
+/** A way in which the work of a state can end: it gives the tools that make it end so, or `nothing` where it never does. */
+export type Endings<S> = Readonly<Record<string, (state: S) => object | typeof nothing>>
 export interface Plan<S extends Kind, E extends Kind> {
   /** The state of something new, and those that only an older record can have. */
   readonly starts: readonly [S, ...S[]]
   readonly events: Samples<E>
   /** Only for a machine whose states have work. */
-  readonly endings?: Endings
+  readonly endings?: Endings<S>
   /** The part of a state that tells it from others, when the rest only counts up for ever. */
   readonly same?: (state: S) => unknown
 }
@@ -111,7 +111,7 @@ const eventsOf = <E extends Kind>(events: object, samples: Samples<E>): E[] => {
 async function endsOfWork<S extends Kind, E extends Kind>(
   { machine }: Table<S, E>,
   state: S,
-  endings: Endings,
+  endings: Endings<S>,
 ): Promise<{ event: Happening; to: S }[]> {
   const job = 'workOf' in machine ? machine.workOf(state) : nothing
   if (job === nothing) return []
@@ -119,9 +119,11 @@ async function endsOfWork<S extends Kind, E extends Kind>(
     throw new Error(`No sample for the end of the work of ${state.kind}`)
   const ends: { event: Happening; to: S }[] = []
   for (const [how, toolsFor] of Object.entries(endings)) {
+    const tools = toolsFor(state)
+    if (tools === nothing) continue
     let to: S
     try {
-      to = (await job.go('a', state, toolsFor() as never, new AbortController().signal))(state)
+      to = (await job.go('a', state, tools as never, new AbortController().signal))(state)
     } catch (error) {
       to = job.crashed(state, error)
     }

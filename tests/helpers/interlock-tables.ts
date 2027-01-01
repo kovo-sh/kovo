@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { extname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import ts from 'typescript-v6'
 import type { Kind } from '../../src/server/interlock/machine.ts'
 import {
   commonLaws,
@@ -37,20 +38,29 @@ registerHooks({
   },
 })
 
-const IMPORT = /import\s+(type\s+)?([^;'"]*?)\s+from\s+['"][^'"]*\bmachine\.ts['"]/g
-const makesMachine = (text: string): boolean =>
-  text.includes('machine.ts') &&
-  [...text.matchAll(IMPORT)].some(
-    ([, type, names]) =>
-      type === undefined && /(^|[\s{,])(machine|liveMachine)\b|\*\s+as\b/.test(names!),
-  )
+/** Whether the code of `path` imports what makes a machine. Text that only looks like an import does not count. */
+const makesMachine = (path: string): boolean => {
+  const text = readFileSync(path, 'utf8')
+  if (!text.includes('machine.ts')) return false
+  return ts.createSourceFile(path, text, ts.ScriptTarget.Latest).statements.some(s => {
+    if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier)) return false
+    const names = s.importClause
+    if (!names?.namedBindings || names.isTypeOnly) return false
+    if (!s.moduleSpecifier.text.startsWith('.')) return false
+    if (new URL(s.moduleSpecifier.text, pathToFileURL(path)).href !== MACHINE) return false
+    if (ts.isNamespaceImport(names.namedBindings)) return true
+    return names.namedBindings.elements.some(
+      e => !e.isTypeOnly && /^(machine|liveMachine)$/.test((e.propertyName ?? e.name).text),
+    )
+  })
+}
 /** The files of the program that make a machine, whether or not anybody thought of its test. */
 export const filesWithMachine = (): string[] =>
   ['src', 'scripts', 'worker', 'tools'].flatMap(folder =>
     readdirSync(join(ROOT, folder), { recursive: true, withFileTypes: true })
       .filter(f => f.isFile() && ['.ts', '.mts', '.tsx'].includes(extname(f.name)))
       .map(f => join(f.parentPath, f.name))
-      .filter(path => !path.includes('node_modules') && makesMachine(readFileSync(path, 'utf8')))
+      .filter(path => !path.includes('node_modules') && makesMachine(path))
       .map(path => relative(ROOT, path)),
   )
 
