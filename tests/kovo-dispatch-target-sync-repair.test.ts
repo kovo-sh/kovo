@@ -6,6 +6,7 @@
  *   - A resolver that stays red names the check, the files and a retry command that really relaunches it (real child).
  *   - Landing on a target (the real `runKovoDispatch`, stubbed run-batch) syncs it at once when main changed a file the
  *     target also changed, and not after an unrelated main landing.
+ *   - A job that starts again in an old work folder keeps the commits its branch got elsewhere.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -25,6 +26,10 @@ import {
   syncTargetBranch,
   type TargetSync,
 } from '../scripts/lib/kovo-dispatch-target-branch.mts'
+import {
+  checkpointDirtyResumes,
+  WORKTREE_CHECKPOINT_EXCLUDES,
+} from '../scripts/lib/kovo-dispatch-timeout-rescue.mjs'
 import { targetSyncJobDetail } from '../scripts/lib/kovo-dispatch-target-sync-report.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
@@ -367,4 +372,97 @@ test('a failed early sync is tried once per run, then left to the next sync a jo
   await early({ targetBranch: TARGET })
   assert.equal(calls, 1)
   assert.ok(f.lines.some(l => l.includes('TARGET_EARLY_SYNC_HELD')))
+})
+
+// ---------------------------------------------------------------------------------------------
+// The checkpoint before a job starts again: a work folder whose branch moved on in another folder is brought forward. Its
+// old files are never committed on top of the newer commits.
+// ---------------------------------------------------------------------------------------------
+
+const JOB_BRANCH = 'agents/job'
+const jobGit = (cwd: string, args: string[]) => {
+  const who = ['-c', 'user.name=t', '-c', 'user.email=t@example.test']
+  const r = spawnSync('git', [...who, ...args], { cwd, encoding: 'utf8' })
+  return { code: r.status ?? 1, stdout: r.stdout.trim(), stderr: r.stderr }
+}
+
+/** `folder` is where the job worked; in `elsewhere` the same branch then got a commit that changes, adds and deletes. */
+function movedBranch(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-restart-checkpoint-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const [repo, folder, elsewhere] = ['repo', 'folder', 'elsewhere'].map(d => join(root, d)) as [
+    string,
+    string,
+    string,
+  ]
+  const ok = (cwd: string, ...args: string[]) => {
+    const r = jobGit(cwd, args)
+    assert.equal(r.code, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout
+  }
+  ok(root, 'init', '-q', '-b', 'main', repo)
+  for (const f of ['changed', 'deleted', 'same']) writeFileSync(join(repo, f), 'old\n')
+  ok(repo, 'add', '.')
+  ok(repo, 'commit', '-q', '-m', 'base')
+  ok(repo, 'worktree', 'add', '-q', '-b', JOB_BRANCH, folder)
+  ok(repo, 'worktree', 'add', '-q', '--force', elsewhere, JOB_BRANCH)
+  writeFileSync(join(elsewhere, 'changed'), 'new\n')
+  writeFileSync(join(elsewhere, 'added'), 'new\n')
+  rmSync(join(elsewhere, 'deleted'))
+  ok(elsewhere, 'add', '-A')
+  ok(elsewhere, 'commit', '-q', '-m', 'moved on')
+  const tip = ok(repo, 'rev-parse', JOB_BRANCH)
+  const checkpoint = () => {
+    const [done] = checkpointDirtyResumes(
+      { pool: 'remote', jobs: [{ stream: 'job', mode: 'implement' }] },
+      {
+        worktreeByBranch: new Map([[JOB_BRANCH, folder]]),
+        worktreeDirty: (wt: string) => jobGit(wt, ['status', '--porcelain']).stdout !== '',
+      },
+      {
+        branchPrefix: 'agents/',
+        git: jobGit,
+        excludes: WORKTREE_CHECKPOINT_EXCLUDES,
+        claim: () => ({ claim: { release() {} } }),
+        isDocsAuthor: () => false,
+      },
+    )
+    return done
+  }
+  return { folder, tip, checkpoint, ok, read: (f: string) => readFileSync(join(folder, f), 'utf8') }
+}
+
+test('a folder without edits of its own only comes forward: nothing is committed', t => {
+  const fx = movedBranch(t)
+  assert.equal(fx.checkpoint()?.error, null)
+  assert.equal(fx.ok(fx.folder, 'rev-parse', 'HEAD'), fx.tip)
+  assert.equal(fx.ok(fx.folder, 'status', '--porcelain'), '')
+  assert.deepEqual([fx.read('changed'), fx.read('added')], ['new\n', 'new\n'])
+  assert.equal(existsSync(join(fx.folder, 'deleted')), false)
+})
+
+test('only the edits made in the folder are committed on top of the newer commits', t => {
+  const fx = movedBranch(t)
+  writeFileSync(join(fx.folder, 'same'), 'edited\n')
+  writeFileSync(join(fx.folder, 'mine'), 'mine\n')
+  assert.equal(fx.checkpoint()?.committed, true)
+  assert.equal(fx.ok(fx.folder, 'rev-parse', 'HEAD~1'), fx.tip)
+  const files = fx.ok(fx.folder, 'diff', '--name-status', fx.tip, 'HEAD')
+  assert.equal(files, 'A\tmine\nM\tsame')
+})
+
+test('an edit to a file that changed on the branch stays in the folder, and nothing is committed', t => {
+  const fx = movedBranch(t)
+  writeFileSync(join(fx.folder, 'changed'), 'edited\n')
+  assert.equal(fx.checkpoint()?.error, 'branch-moved-elsewhere')
+  assert.equal(fx.ok(fx.folder, 'rev-parse', 'HEAD'), fx.tip)
+  assert.equal(fx.read('changed'), 'edited\n')
+})
+
+test('a folder that came forward is committed as usual afterwards', t => {
+  const fx = movedBranch(t)
+  fx.checkpoint()
+  writeFileSync(join(fx.folder, 'changed'), 'edited\n')
+  assert.equal(fx.checkpoint()?.committed, true)
+  assert.equal(fx.ok(fx.folder, 'diff', '--name-status', fx.tip, 'HEAD'), 'M\tchanged')
 })

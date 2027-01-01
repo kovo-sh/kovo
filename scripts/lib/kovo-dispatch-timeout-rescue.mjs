@@ -230,6 +230,20 @@ export function checkpointWorktree(wt, { subject, git, excludes = [] }) {
 }
 
 /**
+ * Bring a folder forward when its branch moved on elsewhere (a merge in another worktree, a fetch). The folder still has
+ * the files of the commit it was last on, the newest line of its own HEAD log, so a checkpoint would undo what came
+ * since. Local edits stay; git refuses when one of them is in a file that changed on the branch.
+ */
+function followMovedBranch(wt, git) {
+  const last = git(wt, ['log', '-g', '-1', '--format=%H', 'HEAD']).stdout.trim()
+  const head = git(wt, ['rev-parse', 'HEAD']).stdout.trim()
+  if (!last || last === head) return null
+  const moved = git(wt, ['read-tree', '-m', '-u', last, 'HEAD'])
+  if (moved.code === 0) return null
+  return { committed: false, error: 'branch-moved-elsewhere', detail: gitFailureDetail(moved) }
+}
+
+/**
  * Auto-checkpoint every dirty, checked-out `<branchPrefix><stream>` resume worktree BEFORE placement, so a
  * retry on a dirty worktree is not pinned local by `localPinReason`. Never for `--pool local` / dry runs.
  * `claim(stream)` -> `{ claim }` | `{ owner }` (probeRepairClaim): a stream whose repair claim another live
@@ -260,7 +274,7 @@ export function checkpointDirtyResumes(
         resumeCheckpointSubject(job.stream),
         isDocsAuthor(job.model ?? ''),
       )
-      r = checkpointWorktree(wt, { subject, git, excludes })
+      r = followMovedBranch(wt, git) ?? checkpointWorktree(wt, { subject, git, excludes })
     } finally {
       probe.claim.release()
     }
