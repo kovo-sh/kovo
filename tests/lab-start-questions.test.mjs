@@ -442,6 +442,8 @@ for (const [system, { make, skip }] of Object.entries(SYSTEMS))
         assert.deepEqual([pc.labs.look(pc.deskProject), hasRun], [[], ran])
         // It was off before, and is off again.
         assert.equal(pc.world.on, false)
+        // The lab of `shop` comes back. Its job would still write here when the test has ended.
+        pc.world.setup = { spawnJob: () => async () => process.pid }
         const up = await pc.cli('up', '--no-wait', '--json')
         assert.equal(up.envelope.status, 'ok', up.said)
         assert.equal(pc.world.on, true)

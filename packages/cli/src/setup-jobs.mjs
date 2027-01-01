@@ -440,7 +440,7 @@ export function dropEndedRestore(ctx, home, repo) {
 export async function startStoppedLabs(ctx, home, deps, skip, which) {
   const { starting, off } = labsComingBack(ctx, home)
   const { app } = setupLabs(ctx, home)
-  /** @type {string[]} */
+  /** @type {string[][]} */
   const [repos, waiting] = [[], []]
   const start = (/** @type {string} */ repo, /** @type {JobTask} */ task) => awaitJob(ctx, home, labJobName(repo), task, {
     spawnJob: deps.spawnJob(ctx, deps), deadline: ctx.now(), yieldOn: () => false, keep: () => true, onRunning: 'report',
