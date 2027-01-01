@@ -539,10 +539,8 @@ export interface LabForkStandbyLoad {
   readonly armed: boolean
   /** Checkouts waiting for a fork. */
   readonly waiting: number
-  /** Forks handed out or being handed over, idle explore forks excluded. */
-  readonly activeNonIdle: number
-  /** Checkouts that arrived within the run's fastest observed fork boot (`0` while none is measured). */
-  readonly arrivalsInFastestBootWindow: number
+  /** Checkouts that arrived within the p90 duration of the run's finished boots of this grade (`0` while none finished). */
+  readonly arrivalsInSlowBootWindow: number
   /** The run's booted unclaimed forks plus its boots in flight. */
   readonly stocked: number
   /** Every boot in flight on this host's queue: not resident yet, so charged against `hostAvailableBytes`. */
@@ -568,14 +566,14 @@ export interface LabForkStandbySizing {
 }
 
 /**
- * Fork stock of a run (booted and booting forks nobody holds): one per waiting checkout, per fork in use and per
- * checkout that arrived within one fastest boot, and at least one while armed. The only ceiling is host memory: the
+ * Fork stock of a run (booted and booting forks nobody holds): one per waiting checkout, one per checkout that arrived
+ * within one slow (p90) boot, and one spare, so at least one while armed. The only ceiling is host memory: the
  * stock together fits what it already holds plus `LAB_FORK_STANDBY_HOST_MEMORY_SHARE` of what the host has left once
  * every boot in flight is charged. Forks in use are never capped.
  */
 export function resolveLabForkStandbyDepth(load: LabForkStandbyLoad): LabForkStandbySizing {
   const { armed, stocked, forkMemoryBytes, hostAvailableBytes } = load
-  const demand = load.waiting + load.activeNonIdle + load.arrivalsInFastestBootWindow
+  const demand = load.waiting + 1 + load.arrivalsInSlowBootWindow
   const wanted = armed ? Math.max(1, demand) : 0
   // An unusable reading proves no room.
   const usable = forkMemoryBytes > 0 && hostAvailableBytes > 0
