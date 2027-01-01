@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { installBrowserContextEgressGuards } from '../src/server/boundary/browser/launch.ts'
 import type { BrowserGuardWebSocketRoute } from '../src/server/boundary/browser/launch.ts'
@@ -21,7 +21,7 @@ import type {
 
 import { ROUTED_SOCKET_SEAL_SCRIPT } from '../src/server/boundary/browser/routed-socket-seal.ts'
 import { WsConnectPermits } from '../src/server/boundary/browser/ws-connect-permits.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 type MessageHandler = (message: string | Buffer) => unknown
 type CloseHandler = (code: number | undefined, reason: string | undefined) => unknown
@@ -449,7 +449,7 @@ describe('the dial of a wss: socket', () => {
   })
 
   /** Permits whose context holds the marker cookies of `app.example`; `jar` is what the browser holds of them. */
-  async function markedPermits(unspentMs?: number) {
+  async function markedPermits(t: TestContext, unspentMs?: number) {
     const permits = new WsConnectPermits(unspentMs)
     const jar = new Set<string>()
     const taking = { until: Promise.resolve() }
@@ -461,10 +461,7 @@ describe('the dial of a wss: socket', () => {
           jar.delete(filter?.name ?? '')
         },
       },
-      {
-        canRead: () => true,
-        scopePolicy: { targetOrigins: ['https://app.example'] },
-      } as unknown as Grant,
+      realGrant(t, { environment: 'public', origins: ['https://app.example'] }).grant,
     )
     return { permits, jar, taking }
   }
@@ -473,9 +470,9 @@ describe('the dial of a wss: socket', () => {
     ...{ resourceType: () => 'image', redirectedFrom: () => null },
   }
 
-  test('a socket whose page ends it before it dials is not connected, and holds nothing back', async () => {
+  test('a socket whose page ends it before it dials is not connected, and holds nothing back', async t => {
     for (const kind of ['permitted', 'unjudged'] as const) {
-      const { permits, jar, taking } = await markedPermits()
+      const { permits, jar, taking } = await markedPermits(t)
       const { promise, resolve: go } = Promise.withResolvers<void>()
       taking.until = promise
       const tap = recordingTap()
@@ -498,8 +495,8 @@ describe('the dial of a wss: socket', () => {
     }
   })
 
-  test('the end of a socket counts from before the scope is asked about it', async () => {
-    const { permits, jar } = await markedPermits()
+  test('the end of a socket counts from before the scope is asked about it', async t => {
+    const { permits, jar } = await markedPermits(t)
     const { page, connects } = fakePageRoute(URL_)
     let route: ((ws: typeof page) => Promise<void> | void) | null = null
     await installBrowserContextEgressGuards(
@@ -519,7 +516,7 @@ describe('the dial of a wss: socket', () => {
 
   test('markers put away for a socket that never dials come back after the time a permit has', async t => {
     const warn = t.mock.method(console, 'warn', () => undefined)
-    const { permits, jar } = await markedPermits(20)
+    const { permits, jar } = await markedPermits(t, 20)
     const alive = setInterval(() => undefined, 1_000)
     t.after(() => clearInterval(alive))
     await permits.markers.putAway(authority)
@@ -531,7 +528,7 @@ describe('the dial of a wss: socket', () => {
 
   test('a turn that lapses while the markers are being taken leaves every one of them in', async t => {
     t.mock.method(console, 'warn', () => undefined)
-    const { permits, jar, taking } = await markedPermits(10)
+    const { permits, jar, taking } = await markedPermits(t, 10)
     taking.until = new Promise(done => setTimeout(done, 60))
     await permits.markers.putAway(authority)
     assert.equal(await permits.markers.mustAskAgain(image), true)
@@ -540,13 +537,13 @@ describe('the dial of a wss: socket', () => {
     assert.throws(() => permits.markers.admitForward(late), /unrelayed_hop_refused/)
   })
 
-  test('a ws: socket waits for nobody and leaves the markers where they are', async () => {
-    const { permits, jar } = await markedPermits()
+  test('a ws: socket waits for nobody and leaves the markers where they are', async t => {
+    const { permits, jar } = await markedPermits(t)
     await permits.markers.putAway(authority)
     const { page, connects } = fakePageRoute('ws://app.example/live')
     await relayTappedWebSocket(page, permitted(permits), 'no')
     assert.equal(connects(), 1)
-    const other = await markedPermits()
+    const other = await markedPermits(t)
     const plain = fakePageRoute('ws://app.example/live')
     await relayTappedWebSocket(plain.page, permitted(other.permits), 'no')
     assert.deepEqual([plain.connects(), other.jar.size, jar.size], [1, 3, 0])

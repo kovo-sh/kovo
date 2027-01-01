@@ -1,26 +1,22 @@
 /**
  * Proof: a path-level admission denial (operator `explicit_denylist` on one canonical spec location) must not end the
  * runtime spec walk for the whole origin, while an origin-wide denylist entry (same `explicit_denylist` reason code)
- * still stops it at the first request and reports the origin under `stops`. The stub broker runs every request through
- * the real `RequestAdmissionEngine` + `RequestBroker.enforceAdmission` (-> `toBrokerDenied`), so the thrown
- * `BrokerDenied` is exactly what production raises, and serves a structural spec at `/v3/api-docs`, a later direct
- * location on the same origin. The clean twin (no denylist) shows the stub otherwise finds the spec.
+ * still stops it at the first request and reports the origin under `stops`. The requests go through the real broker, whose
+ * admission engine holds the denylist, to an app on this computer that serves a structural spec at `/v3/api-docs`, a later
+ * direct location on the same origin. The clean twin (no denylist) shows the walk otherwise finds the spec.
  */
 import assert from 'node:assert/strict'
-import { after, describe, it } from 'node:test'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { describe, it, type TestContext } from 'node:test'
 import {
   RequestAdmissionEngine,
-  type AdmissionDecision,
   type AdmissionExplicitDenylist,
 } from '../src/server/boundary/transport/request-admission.ts'
-import {
-  runRuntimeDeclaredSpecDiscovery,
-  type RuntimeSpecDiscoveryParams,
-} from '../src/server/discovery/providers/runtime-spec-discovery.ts'
-import { realRunStore } from './helpers/real-run-store.ts'
+import { runRuntimeDeclaredSpecDiscovery } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
-const ORIGIN = 'http://127.0.0.1:9'
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const OPENAPI = JSON.stringify({
   openapi: '3.0.0',
@@ -32,81 +28,60 @@ const OPENAPI = JSON.stringify({
   },
 })
 
-interface CoverageSummary {
-  readonly static_coverage: string
-  readonly specs: readonly { readonly path: string }[]
-  readonly stops: readonly { readonly origin: string; readonly reason: string }[]
+/** The real broker; `attempted` lists each location it was asked for, sent or refused. */
+class AskedBroker extends SealedRunBroker {
+  readonly attempted: string[] = []
+
+  override executeHttp(...args: Parameters<SealedRunBroker['executeHttp']>) {
+    this.attempted.push(args[0].pathAndQuery)
+    return super.executeHttp(...args)
+  }
 }
 
-type EnforceSeam = {
-  enforceAdmission(d: AdmissionDecision, req: { pathAndQuery: string }, grant: Grant): void
-}
-
-async function discover(denylist: AdmissionExplicitDenylist) {
-  const engine = new RequestAdmissionEngine({ explicitDenylist: denylist, env: {} })
-  const admissionGrant = {
-    origin: ORIGIN,
-    tier: 1,
-    allowLocalLab: true,
-    canRead: (o: string) => o === ORIGIN,
-    audit: () => {},
-  } as unknown as Grant
-  const seam = new RequestBroker() as unknown as EnforceSeam
-  const served: Record<string, string> = { '/v3/api-docs': OPENAPI }
-  const attempted: string[] = []
-  const { store, events } = realRunStore(after, { runs: ['run-path-deny'] })
-  const params = {
-    storage: store,
-    runId: 'run-path-deny',
-    scopeRevision: 0,
-    tier: 1,
-    budgetRequests: 0,
-    broker: {
-      async executeHttp(req: { pathAndQuery: string }) {
-        attempted.push(req.pathAndQuery)
-        const decision = engine.admit(
-          { origin: ORIGIN, method: 'GET', pathAndQuery: req.pathAndQuery },
-          admissionGrant,
-        )
-        seam.enforceAdmission(decision, req, admissionGrant)
-        const body = served[req.pathAndQuery] ?? 'not found'
-        return {
-          status: req.pathAndQuery in served ? 200 : 404,
-          body,
-          bodyBytes: body.length,
-          bodyTruncated: false,
-          finalOrigin: ORIGIN,
-          pathAndQuery: req.pathAndQuery,
-        }
-      },
-    },
-    grant: { canRead: (o: string) => o === ORIGIN },
+async function discover(
+  t: TestContext,
+  denylistOf: (origin: string) => AdmissionExplicitDenylist = () => ({}),
+) {
+  const { origin } = await listenDisposable(t, (req, res) => {
+    const found = req.url === '/v3/api-docs'
+    res.writeHead(found ? 200 : 404).end(found ? OPENAPI : 'not found')
+  })
+  const { grant, run, assignmentId, stored } = realGrant(t, {
+    origins: [origin],
+    capabilityTier: 1,
+  })
+  const broker = new AskedBroker({
+    admissionEngine: new RequestAdmissionEngine({ explicitDenylist: denylistOf(origin) }),
+  })
+  t.after(() => broker.closeTransport())
+  const returned = await runRuntimeDeclaredSpecDiscovery({
+    ...{ storage: stored.store, runId: run.id, scopeRevision: run.scopeRevision, assignmentId },
+    ...{ tier: run.capabilityTier, budgetRequests: 0, broker, grant },
     signal: AbortSignal.timeout(4_000),
-    assignmentId: 'asg-path-deny',
     onExchange: () => 'ex',
     requestTimeoutMs: 1_000,
     handoff: {
-      liveOrigins: [ORIGIN],
+      liveOrigins: [origin],
       staticRowsByOrigin: {},
       prepassRequestsUsed: 0,
       observedPathsByOrigin: {},
       rootServiceDescPathsByOrigin: {},
     },
-  } as unknown as RuntimeSpecDiscoveryParams
-  await runRuntimeDeclaredSpecDiscovery(params)
-  const summary = events('discovery.static_coverage')[0]?.detail as unknown as CoverageSummary
-  return { summary, attempted }
+  })
+  const [reported] = stored.events('discovery.static_coverage')
+  assert.deepEqual(reported?.detail, returned, 'the stored summary is the one the walk returned')
+  return { origin, summary: returned, attempted: broker.attempted }
 }
 
 describe('runtime spec discovery under a path-level admission denial', () => {
-  it('clean twin: with no denial the served /v3/api-docs spec is projected', async () => {
-    const { summary } = await discover({})
+  it('clean twin: with no denial the served /v3/api-docs spec is projected', async t => {
+    const { summary } = await discover(t)
     assert.equal(summary.static_coverage, 'runtime_spec')
     assert.equal(summary.specs[0]!.path, '/v3/api-docs')
   })
 
-  it('a denylisted /openapi.json does not stop probing the other spec locations on the origin', async () => {
-    const { summary, attempted } = await discover({ pathPrefixes: ['/openapi.json'] })
+  it('a denylisted /openapi.json does not stop probing the other spec locations on the origin', async t => {
+    const { summary, attempted } = await discover(t, () => ({ pathPrefixes: ['/openapi.json'] }))
     assert.ok(attempted.includes('/openapi.json'), 'the denied location was attempted first')
     assert.ok(
       attempted.includes('/v3/api-docs'),
@@ -116,11 +91,11 @@ describe('runtime spec discovery under a path-level admission denial', () => {
     assert.equal(summary.specs[0]!.path, '/v3/api-docs')
   })
 
-  it('an origin-wide denylist entry (same reason code) still stops the walk and is reported under stops', async () => {
-    const { summary, attempted } = await discover({ origins: [ORIGIN] })
+  it('an origin-wide denylist entry (same reason code) still stops the walk and is reported under stops', async t => {
+    const { origin, summary, attempted } = await discover(t, o => ({ origins: [o] }))
     assert.deepEqual(attempted, ['/openapi.json'], 'the walk ends at the first origin-wide denial')
     assert.equal(summary.static_coverage, 'none')
     assert.deepEqual(summary.specs, [])
-    assert.deepEqual(summary.stops, [{ origin: ORIGIN, reason: 'broker_denied' }])
+    assert.deepEqual(summary.stops, [{ origin, reason: 'broker_denied' }])
   })
 })

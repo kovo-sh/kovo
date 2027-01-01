@@ -13,7 +13,7 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { createHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser.ts'
 import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
@@ -27,7 +27,6 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -52,6 +51,7 @@ import {
 import { PROVE_OOB_DRAIN_MS } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
@@ -328,13 +328,6 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
 const APP = 'https://app.fixture.test'
 const FOREIGN = 'https://evil.fixture.test'
 
-const grant = {
-  canRead: (origin: string) => origin === APP,
-  audit: () => undefined,
-  scopePolicy: undefined,
-  secrets: [],
-} as unknown as Grant
-
 /** A fake page whose main frame is on `parentOrigin` with an (unsandboxed) `about:srcdoc` child frame `srcdoc`. */
 function srcdocPage(parentOrigin: string): FakeCdpBrowserPage {
   const fake = new FakeCdpBrowserPage({
@@ -353,7 +346,7 @@ function srcdocPage(parentOrigin: string): FakeCdpBrowserPage {
 describe('(b) caller-minted attestation nonce + #fragment', () => {
   const NONCE = 'script-minted-nonce-0123456789abcdef'
 
-  function harness() {
+  function harness(t: TestContext) {
     const seen: BrowserVisitRequest[] = []
     const port = createBrowserPort({
       openBrowser: async () => ({
@@ -386,6 +379,7 @@ describe('(b) caller-minted attestation nonce + #fragment', () => {
         close: async () => undefined,
       }),
     })
+    const { grant } = realGrant(t, { environment: 'public', origins: [APP] })
     const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
     const visit = (path: string, opts: { attest?: boolean; attestationNonce?: string } = {}) =>
       runtime.visitPage('owner', `${APP}${path}`, {
@@ -396,8 +390,8 @@ describe('(b) caller-minted attestation nonce + #fragment', () => {
     return { seen, visit }
   }
 
-  it('the script-minted nonce reaches the attestor and the srcdoc payload attests the visit', async () => {
-    const { seen, visit } = harness()
+  it('the script-minted nonce reaches the attestor and the srcdoc payload attests the visit', async t => {
+    const { seen, visit } = harness(t)
     const r = await visit('/notes/7?tab=raw#preview', { attestationNonce: NONCE })
     assert.equal(seen[0]?.attestationNonce, NONCE)
     assert.equal(
@@ -410,8 +404,8 @@ describe('(b) caller-minted attestation nonce + #fragment', () => {
     assert.equal(r.c8Attestation?.frameOrigin, APP)
   })
 
-  it('plain attest mints a fresh host nonce a planted payload cannot know (never attests)', async () => {
-    const { seen, visit } = harness()
+  it('plain attest mints a fresh host nonce a planted payload cannot know (never attests)', async t => {
+    const { seen, visit } = harness(t)
     const r = await visit('/', { attest: true })
     assert.match(seen[0]?.attestationNonce ?? '', /^kovo_att_[0-9a-f]{32}$/)
     assert.equal(r.c8Attested, false)
@@ -420,8 +414,8 @@ describe('(b) caller-minted attestation nonce + #fragment', () => {
     assert.equal(plain.c8Attested, false)
   })
 
-  it('a weak caller nonce fails fast at the grant binder', async () => {
-    const { seen, visit } = harness()
+  it('a weak caller nonce fails fast at the grant binder', async t => {
+    const { seen, visit } = harness(t)
     for (const attestationNonce of ['short', '', ` ${NONCE}`, `${NONCE} `])
       await assert.rejects(
         visit('/', { attestationNonce }),

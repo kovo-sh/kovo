@@ -10,9 +10,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import '../src/server/remediation/github-connector.ts'
-import { Store } from '../src/server/store.ts'
 import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
@@ -23,11 +21,10 @@ import {
   createSignedUrlHandlerRepo,
   SIGNED_URL_HANDLER_REF,
 } from './helpers/signed-url-handler-repo.ts'
-import { attestedPersonas, fakeBrokerPersonaAttestation } from './helpers/prove-host-test-ports.ts'
-import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
-const ORIGIN = 'http://127.0.0.1:9'
-const TOKEN = 'Bearer upload-member-token-5550001111'
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 /** An unbounded (no signed content-length) S3 SigV4 PUT URL, signed one minute ago. */
 function presignedUrl(bucket: string): string {
@@ -42,48 +39,26 @@ function presignedUrl(bucket: string): string {
   )
 }
 
-/** The unpatched mint endpoint: every presign returns an unbounded PUT URL on the handler's bucket. */
-const broker = {
-  executeHttp: async (req: { origin: string; method: string; pathAndQuery: string }) => {
-    const body = JSON.stringify({ uploadUrl: presignedUrl('uploads-bucket'), method: 'PUT' })
-    return {
-      ...req,
-      finalOrigin: req.origin,
-      redirectOrigins: [],
-      personaHandle: 'alice',
-      ...fakeBrokerPersonaAttestation('alice'),
-      status: 200,
-      mediaType: 'application/json',
-      reqHeaders: { authorization: TOKEN },
-      respHeaders: { 'content-type': 'application/json' },
-      setCookies: [],
-      bodyPreview: body,
-      body,
-      bodySha256: '',
-      bodyBytes: body.length,
-      bodyTruncated: false,
-      durationMs: 1,
-    }
-  },
-  releaseRoundSessionJar: () => 0,
-}
-
-const grant = {
-  origin: ORIGIN,
-  tier: 2,
-  canRead: (o: string) => o === ORIGIN,
-  audit: () => undefined,
-  personas: new Map([['alice', { handle: 'alice', tenantRef: 't-a', privilege: 'member' }]]),
-} as unknown as Grant
-
 test('Verify-Fix retest of a signed-URL artifact attests over the repos mount; no repo fails closed', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-replay-signed-url-'))
-  const storage = new Store(join(dir, 'data'))
-  t.after(() => {
-    storage.close()
-    rmSync(dir, { recursive: true, force: true })
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  // The unpatched mint endpoint: every presign returns an unbounded PUT URL on the handler's bucket.
+  const { origin } = await listenDisposable(t, (_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ uploadUrl: presignedUrl('uploads-bucket'), method: 'PUT' }))
   })
-  const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN], environment: 'local-lab' })
+  const { broker, grant, run, stored } = realGrant(t, {
+    origins: [origin],
+    capabilityTier: 2,
+    personas: [
+      {
+        ...{ handle: 'alice', tenantRef: 't-a', authKind: 'bearer' },
+        secret: 'upload-member-token-5550001111',
+      },
+    ],
+  })
+  const { store: storage } = stored
+  const runId = run.id
   const findingId = randomUUID()
   const artifact = buildPersistedProveArtifact({
     proof: {
@@ -92,7 +67,7 @@ test('Verify-Fix retest of a signed-URL artifact attests over the repos mount; n
         "await kovo.probe(() => kovo.user('alice').fetch('/presign', { method: 'POST', json: { filename: 'r.bin' } }))",
       args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
     },
-    targetOrigin: ORIGIN,
+    targetOrigin: origin,
     personas: provePersonasOfGrant(grant),
     createdAt: Date.now(),
   })
@@ -107,8 +82,8 @@ test('Verify-Fix retest of a signed-URL artifact attests over the repos mount; n
 
   const retest = (repos: string | undefined) =>
     retestReplaySpec({
-      spec: { kind: 'http_chain', origin: ORIGIN, steps: [] },
-      broker: broker as never,
+      spec: { kind: 'http_chain', origin, steps: [] },
+      broker,
       grant,
       signal: AbortSignal.timeout(4_000),
       storage,
