@@ -187,10 +187,7 @@ describe('assessBusinessLogicImpact: an extra poll overlapping the probe never h
   }
 
   for (const [name, steps] of [
-    [
-      'the baseline poll already served the probe value',
-      polled('pre', span(4, 290, 305), shipped),
-    ],
+    ['the baseline poll already served the probe value', polled('pre', span(4, 290, 305), shipped)],
     [
       'the bracketed after-read no longer serves the polled value',
       polled('post', span(6, 305, 320), shipped, pending),
