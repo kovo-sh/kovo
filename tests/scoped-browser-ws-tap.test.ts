@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { installBrowserContextEgressGuards } from '../src/server/boundary/browser/launch.ts'
 import type { BrowserGuardWebSocketRoute } from '../src/server/boundary/browser/launch.ts'
@@ -21,7 +21,7 @@ import type {
 
 import { ROUTED_SOCKET_SEAL_SCRIPT } from '../src/server/boundary/browser/routed-socket-seal.ts'
 import { WsConnectPermits } from '../src/server/boundary/browser/ws-connect-permits.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 type MessageHandler = (message: string | Buffer) => unknown
 type CloseHandler = (code: number | undefined, reason: string | undefined) => unknown
@@ -448,6 +448,13 @@ describe('the dial of a wss: socket', () => {
     spend()
   })
 
+  // One run for all of them: opening one takes longer than a permit waits here, and a timer that an earlier test left
+  // running has to fire where the next one counts warnings.
+  const { grant } = realGrant(
+    { after: done => after(done as () => unknown) },
+    { environment: 'public', origins: ['https://app.example'] },
+  )
+
   /** Permits whose context holds the marker cookies of `app.example`; `jar` is what the browser holds of them. */
   async function markedPermits(unspentMs?: number) {
     const permits = new WsConnectPermits(unspentMs)
@@ -461,10 +468,7 @@ describe('the dial of a wss: socket', () => {
           jar.delete(filter?.name ?? '')
         },
       },
-      {
-        canRead: () => true,
-        scopePolicy: { targetOrigins: ['https://app.example'] },
-      } as unknown as Grant,
+      grant,
     )
     return { permits, jar, taking }
   }

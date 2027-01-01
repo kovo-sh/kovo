@@ -18,6 +18,11 @@ import {
   recordBrowserAttestation,
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
+import {
+  prewriteTwinOfControl,
+  storedTwinParityDrift,
+} from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
+import { capturePrewriteTwins } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
 import type { ArmedVisitFacts } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -32,12 +37,13 @@ import {
   settleBrowserExecRoundWithRenderSweep,
 } from './helpers/browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
-import { liveRound } from './helpers/live-witness-round.ts'
+import { liveRound, silentSweep } from './helpers/live-witness-round.ts'
 import { openTestWriteSeal } from './helpers/prove-browser-custody.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PROBE_PATH = '/items/9'
 let loadSeq = 0
+const fpOf = (persona: string) => (persona === 'anonymous' ? null : `fp-${persona}`)
 
 /** One render of `path`: verified callbacks, rejected binding calls and the hydration outcome. */
 interface Render {
@@ -143,7 +149,7 @@ function exchange(state: RoundState, persona: string, path: string, plantHandle?
     actorPersona: persona,
     actorTenant: 'tenant-a',
     actorRole: null,
-    credentialFingerprint: `fp-${persona}`,
+    credentialFingerprint: fpOf(persona),
     usedHandles: write ? [plantHandle] : [],
   })
 }
@@ -158,7 +164,10 @@ async function round(o: {
   /** No manual probe: every post-write sweep visit is served this document instead. */
   readonly sweptDocument?: string
   readonly counters?: string[]
+  /** Who plants (absent: alice); `anonymous` rides no credential. */
+  readonly writer?: 'alice' | 'anonymous'
 }) {
+  const writer = o.writer ?? 'alice'
   const state = newState()
   const mint = mintBrowserExecNonce(state, 'run-twin-guards', Date.now())
   for (const r of o.prewrite) exchange(state, 'bob', r.path)
@@ -186,8 +195,8 @@ async function round(o: {
         }
       },
     },
-    personas: ['alice', 'bob'],
-    credentialOf: p => `fp-${p}`,
+    personas: ['alice', 'bob', 'anonymous'],
+    credentialOf: fpOf,
     declaredPrivilegeOf: () => 'low',
     log: undefined,
     budget: { remainingMs: () => 30_000 },
@@ -195,7 +204,7 @@ async function round(o: {
     emitCounter: name => void o.counters?.push(name),
   }
   const hop = {
-    persona: 'alice',
+    persona: writer,
     method: 'POST',
     resolvedUrl: new URL(`${ORIGIN}/items`),
     query: {},
@@ -210,13 +219,14 @@ async function round(o: {
     'every pre-write page was captured',
   )
   if (o.control) manualVisit(state, 'control', mint.nonce, o.control, o.control.persona)
-  exchange(state, 'alice', '/items', mint.handle)
+  exchange(state, writer, '/items', mint.handle)
   planted = true
   if (o.sweptDocument === undefined)
     manualVisit(state, 'probe', mint.nonce, { path: PROBE_PATH, fires: true })
   const input = { oracle: 'xss_stored', script: '' }
-  const host = browserExecTestHost(p => `fp-${p}`)
-  return settleBrowserExecRoundWithRenderSweep(state, input, host, sweep, () => 'low')
+  const host = browserExecTestHost(fpOf)
+  const privilege = writer === 'anonymous' ? 'anon' : 'low'
+  return settleBrowserExecRoundWithRenderSweep(state, input, host, sweep, () => privilege)
 }
 
 type Outcome = Awaited<ReturnType<typeof round>>
@@ -304,16 +314,48 @@ describe('StoredTwinParityDrift facts carry both exact fingerprints', () => {
   const probe = { persona: 'bob', page: page('/items/:id'), queryKeys: [] }
 
   it('names the first drifted dimension beside the reject', async () => {
-    for (const [control, dimension, twin] of [
-      [{ path: '/items/1', persona: 'dave' }, 'persona', { ...probe, persona: 'dave' }],
-      [{ path: '/feed' }, 'route_template', { ...probe, page: page('/feed') }],
-      [{ path: '/items/1?b=1&a=2&a=3' }, 'query_shape', { ...probe, queryKeys: ['a', 'a', 'b'] }],
+    const drifted = 'browser_exec_twin_parity_drift'
+    for (const [control, dimension, twin, reason] of [
+      [{ path: '/items/1', persona: 'dave' }, 'persona', { ...probe, persona: 'dave' }, drifted],
+      [
+        { path: '/feed' },
+        'route_template',
+        { ...probe, page: page('/feed') },
+        'clean_twin_not_same_page',
+      ],
+      // The route never hides another difference: only a pair that differs in nothing else reaches the kernel.
+      [
+        { path: '/feed?a=1' },
+        'query_shape',
+        { ...probe, page: page('/feed'), queryKeys: ['a'] },
+        drifted,
+      ],
+      [
+        { path: '/items/1?b=1&a=2&a=3' },
+        'query_shape',
+        { ...probe, queryKeys: ['a', 'a', 'b'] },
+        drifted,
+      ],
     ] as const) {
       const out = await round({ prewrite: [], control })
-      assertRejected(out, 'browser_exec_twin_parity_drift')
+      assertRejected(out, reason)
       assert.deepEqual(out.facts, { kind: 'stored_twin_parity_drift', dimension, probe, twin })
       assert.match(out.hint ?? '', new RegExp(`differ in ${dimension}`))
     }
+  })
+
+  it('a side that names no single page is its own dimension, never a route difference', () => {
+    const nav = (path: string, entry: 'visit' | 'session', to: string) => ({
+      ...{ persona: 'bob', committedUrls: [`${ORIGIN}${path}`] as const, entry, callback: null },
+      ...{ finalPageUrl: `${ORIGIN}${to}`, documentLoad: null },
+    })
+    const placed = nav('/feed', 'visit', '/feed')
+    const unplaced = nav('/feed', 'session', '/items/1')
+    for (const pair of [
+      [placed, unplaced],
+      [unplaced, placed],
+    ] as const)
+      assert.equal(storedTwinParityDrift(...pair, 'nonce')?.dimension, 'unattributable_page')
   })
 
   it('a swept render served another route than its twin counts the drifted dimension, unpaired', async () => {
@@ -324,5 +366,81 @@ describe('StoredTwinParityDrift facts carry both exact fingerprints', () => {
       counters.includes('coding_prove.browser_render_sweep.twin_parity_drift.route_template'),
       counters.join(),
     )
+  })
+})
+
+describe('a live control page of another route', () => {
+  const round = (bobRead: readonly string[], rejected = 0) => {
+    const before = bobRead.map(path => ({ persona: 'bob', method: 'GET', path, status: 200 }))
+    const first = { persona: 'alice', method: 'GET', path: '/', status: 200 }
+    const controlPage = { calls: 0, rejected, path: '/wallets' }
+    return liveRound('bob', 1, undefined, {
+      ...{ probePath: '/posts/9', before: [first, ...before], controlPage },
+    })
+  }
+
+  it("is judged on the host's settled pre-write render of it, and the kernel rejects the pair", async () => {
+    const { out } = await round(['/wallets'])
+    assertRejected(out, 'clean_twin_not_same_page')
+    assert.ok(out.facts?.kind === 'stored_twin_parity_drift')
+    assert.equal(out.facts.dimension, 'route_template')
+  })
+
+  it('without that render, or once it called the binding, it never reaches the kernel', async () => {
+    assertRejected((await round([])).out, 'browser_exec_twin_parity_drift')
+    assertRejected((await round(['/wallets'], 1)).out, 'browser_exec_twin_parity_drift')
+  })
+
+  it('a render captured after the planting write never stands in for the control', async () => {
+    for (const plantedFirst of [false, true]) {
+      const state = newState()
+      const mint = mintBrowserExecNonce(state, 'run-twin-order', Date.now())
+      exchange(state, 'bob', '/feed')
+      manualVisit(state, 'control', mint.nonce, { path: '/feed' })
+      const control = state.browserAttestations[0]!
+      const { sweep } = silentSweep()
+      assert.ok(sweep.kind === 'bound')
+      if (plantedFirst) exchange(state, 'alice', '/items', mint.handle)
+      const host = { ...sweep, exchanges: state.exchanges, attestationNonce: mint.nonce }
+      const twins = await capturePrewriteTwins(host, 'alice', 'POST /items')
+      assert.ok(twins)
+      const held = { nonce: mint.nonce, twins, harmlessSibling: null }
+      assert.equal(prewriteTwinOfControl(state, control, held), null, 'not planted after it')
+      if (plantedFirst) continue
+      exchange(state, 'alice', '/items', mint.handle)
+      assert.equal(prewriteTwinOfControl(state, control, held)?.persona, 'bob')
+    }
+  })
+})
+
+describe('an anonymous writer', () => {
+  it('TP twin: has the signed-in viewer as a distinct one: the host twin is captured and the round confirms', async () => {
+    const out = await round({ writer: 'anonymous', prewrite: [{ path: PROBE_PATH }] })
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.deepEqual(out.receipt?.['navigationIds'], HOST_TWIN)
+  })
+
+  it('clean twin: a page that fires before the anonymous write rejects (0 FP)', async () => {
+    const prewrite = [{ path: PROBE_PATH, fires: true }]
+    assertRejected(await round({ writer: 'anonymous', prewrite }), 'clean_twin_fired')
+  })
+
+  it('never has the anonymous visitor nor an unattested label as a viewer', async () => {
+    const viewersOf = async (personas: readonly string[], credentialOf = fpOf) => {
+      const state = newState()
+      const mint = mintBrowserExecNonce(state, 'run-anon', Date.now())
+      for (const p of personas) exchange(state, p, '/feed')
+      const { sweep, visits } = silentSweep(credentialOf, 0, personas)
+      assert.ok(sweep.kind === 'bound')
+      const host = { ...sweep, exchanges: state.exchanges, attestationNonce: mint.nonce }
+      const twins = await capturePrewriteTwins(host, 'anonymous', 'POST /items')
+      return { visits: visits.length, seen: personas.filter(p => (twins?.of(p).size ?? 0) > 0) }
+    }
+    assert.deepEqual(await viewersOf(['anonymous', 'bob']), { visits: 1, seen: ['bob'] })
+    assert.deepEqual(await viewersOf(['anonymous', 'anon']), { visits: 0, seen: [] })
+    // An anonymous session the host does hold a credential for is still no second person beside the visitor.
+    const held = () => 'fp-shared'
+    assert.deepEqual(await viewersOf(['anonymous', 'bob'], held), { visits: 0, seen: [] })
+    assert.deepEqual(await viewersOf(['anonymous', 'bob'], () => null), { visits: 0, seen: [] })
   })
 })

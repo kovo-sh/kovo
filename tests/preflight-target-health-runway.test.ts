@@ -64,7 +64,14 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: ledger.sends403, sends: ledger.sends }),
     authenticatedPersonaSends: () => authenticatedPersonaSends(ledger.sendsByPersona, PERSONAS),

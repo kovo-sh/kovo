@@ -4,25 +4,14 @@
  * rows and the run's checkpoint. No internal mock.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
-import { after, before, describe, it } from 'node:test'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { parseRepoRelativePath } from '../src/server/core/path/repo-relative-path.ts'
-import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import { groupSdlDocuments } from '../src/server/discovery/route-ir/graphql-sdl-groups.ts'
 import { renderFrontierItem } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { groupUnsentParamNames } from '../src/server/engine/coding-swarm/param-frontier.ts'
-import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   asPriorRun,
@@ -31,16 +20,11 @@ import {
   writeSurfaceCheckpoint,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { createRouteHopTap } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { paramNamesOf } from '../src/server/protocol/param-name.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { realRunStore } from './helpers/real-run-store.ts'
-import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { checkRunGate } from './helpers/run-gate-check.ts'
+import { appAndForkCopy, type Lane, type LaneRequest, seamLanes } from './helpers/seam-lanes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-const brokerStore = primedEventStore('dj2-board-unsent-params', after)
 
 /** SYNTHETIC: every value sent here starts with it, and none may reach a row or a checkpoint. */
 const VALUE = 'sentinelvalue'
@@ -84,7 +68,7 @@ const SDL = `type Query { me: String }
 input ItemInput { title: String, ownerId: ID, visibility: String }
 type Mutation { updateItem(id: ID!, input: ItemInput!): String  archiveItem(reason: String): String }`
 
-const server = createServer((req, res) => {
+const app = appAndForkCopy({ before, after }, () => (req, res) => {
   req.resume()
   req.on('end', () => {
     const isPage = req.url === '/form'
@@ -93,51 +77,6 @@ const server = createServer((req, res) => {
     res.end(isPage ? FORM_PAGE : answer)
   })
 })
-let origin = ''
-before(async () => {
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-})
-after(async () => {
-  server.closeAllConnections()
-  await new Promise<void>(resolve => server.close(() => resolve()))
-})
-
-function egressCtx(factLog: HostFactLog): V9EgressCtx {
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(),
-  }
-  let n = 0
-  return {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({ rejectUnauthorized: false, storage: brokerStore }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: 'run-dj2-board', scopeRevision: 1 },
-    assignmentId: 'asg-dj2-board',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
-}
 
 const specRows = () =>
   extractDeclaredRouteIR({
@@ -149,9 +88,8 @@ const json = (value: unknown) => ({
   body: JSON.stringify(value),
 })
 
-function run(ledger = new RunSurfaceLedger()) {
-  const factLog = new HostFactLog()
-  const counters = new Map<string, number>()
+function run(t: TestContext, ledger = new RunSurfaceLedger()) {
+  const { origin } = app
   const adapter = new RunSurfaceAdapter({
     target: origin,
     ledger,
@@ -159,24 +97,23 @@ function run(ledger = new RunSurfaceLedger()) {
     personas: [{ id: 'anonymous', authenticated: false }],
     onAnomaly: () => {},
   })
-  const transport = createV9BrokerTransport(egressCtx(factLog))
-  const seam = createTestExecutionSeam({
-    storage: realRunStore(after, { runs: ['run-dj2-board'] }).store,
-    swarmRuntime: { factLog, persistSwarmLead: () => {} },
-    v9Transport: transport,
-  })
-  const st = createTestSeamBridgeState('run-dj2-board', seam, counters)
   const tap = createRouteHopTap(name => assert.fail(name))
   tap.subscribe((hop, sent) => {
     adapter.recordHop(hop)
     adapter.recordSentParams(hop, sent)
   })
-  const { send } = createSeamSend(st, new Set(), tap.record, transport)
-  const post = async (path: string, req: Partial<RuntimeHttpRequest> = {}): Promise<void> => {
-    const round = { kind: 'no_round', reason: 'test' } as const
-    const res = await send('anonymous', { method: 'POST', ...req, url: `${origin}${path}`, round })
-    assert.equal(res.status, 200)
-  }
+  const { send } = seamLanes(t, app, tap.record)
+  const sendOn =
+    (lane: Lane) =>
+    async (path: string, req: LaneRequest = {}): Promise<void> => {
+      const res = await send(lane, path, req)
+      assert.equal(res.status, 200)
+    }
+  /**
+   * `post`: the shared exploring send. What the grant refuses there goes out in a proof round (`prove`), or, where a name must
+   * count as explored, while exploring on a fork (`postOnFork`): a proof round's request leaves its names open.
+   */
+  const [post, prove, postOnFork] = [sendOn('explore'), sendOn('prove'), sendOn('exploreFork')]
   /** Every board row, less the origin and the port-dependent exchange ids. */
   const rows = (): string[] =>
     adapter.frontier().map(item => renderFrontierItem(item, 'open').replace(` @${origin}`, ''))
@@ -190,15 +127,15 @@ function run(ledger = new RunSurfaceLedger()) {
     row(op)
       .split('\t')
       .filter(c => c.startsWith('unsentParams=') || c.startsWith('unreadRequests='))
-  return { adapter, ledger, post, rows, row, cells }
+  return { adapter, ledger, post, prove, postOnFork, rows, row, cells }
 }
 
 const ITEM = 'POST /items/:id'
 const UPDATE = 'POST /graphql#gql:mutation:updateItem'
 
 describe('an operation a spec declares', () => {
-  it('lists what no request sent, nested fields by path, query and body apart', async () => {
-    const s = run()
+  it('lists what no request sent, nested fields by path, query and body apart', async t => {
+    const s = run(t)
     s.adapter.seedDeclaredRoutes(specRows())
     assert.deepEqual(s.cells(ITEM), [
       'unsentParams=query:sortBy,header:x-trace,body:title,body:sortBy,body:meta.{source,locale,tz}',
@@ -211,8 +148,8 @@ describe('an operation a spec declares', () => {
     assert.deepEqual(s.cells(ITEM), ['unsentParams=header:x-trace,body:title,body:meta.tz'])
   })
 
-  it('differs from an operation nothing declares only in its parameter cell, once all were sent', async () => {
-    const [declared, bare] = [run(), run()]
+  it('differs from an operation nothing declares only in its parameter cell, once all were sent', async t => {
+    const [declared, bare] = [run(t), run(t)]
     declared.adapter.seedDeclaredRoutes(specRows())
     bare.adapter.seedDeclaredRoutes(specRows().map(r => ({ ...r, paramSlots: [] })))
     const names = (s: ReturnType<typeof run>) => s.rows().map(r => r.split('\t')[1])
@@ -234,19 +171,20 @@ describe('an operation a spec declares', () => {
     assert.deepEqual(declared.adapter.tally().openWork, bare.adapter.tally().openWork)
   })
 
-  it('counts a request it could not read instead of calling its names absent', async () => {
-    const s = run()
+  it('counts a request it could not read instead of calling its names absent', async t => {
+    const s = run(t)
     s.adapter.seedDeclaredRoutes(specRows())
     const part = { name: 'title', value: 'x'.repeat(262_145) }
-    await s.post('/items/7', { multipartParts: [part] })
-    await s.post('/items/7', { ...json(0), body: '{"title":' })
+    await s.prove('/items/7', { multipartParts: [part] })
+    await s.prove('/items/7', { ...json(0), body: '{"title":' })
     const [unsent, unread] = s.cells(ITEM)
     assert.match(unsent!, /body:title/)
     assert.equal(unread, 'unreadRequests=2')
   })
 
-  it('lists them under the mount that serves the route', async () => {
-    const s = run()
+  it('lists them under the mount that serves the route', async t => {
+    const s = run(t)
+    const { origin } = app
     const mounted = s.ledger.recordMount({ kind: 'served_spec', origin, path: '/api' })
     assert.equal(mounted.kind, 'recorded')
     const [route] = specRows()
@@ -276,8 +214,8 @@ describe('an operation a spec declares', () => {
 })
 
 describe('operations a schema or a form declares', () => {
-  it('reads GraphQL arguments through variables, for each root field of a request', async () => {
-    const s = run()
+  it('reads GraphQL arguments through variables, for each root field of a request', async t => {
+    const s = run(t)
     const file = parseRepoRelativePath('schema.graphql')
     assert.ok(file.kind !== 'rejected')
     s.adapter.seedDeclaredGraphql(
@@ -288,20 +226,20 @@ describe('operations a schema or a form declares', () => {
         }),
       ),
     )
-    await s.post('/graphql', json({ query: '{ me }' }))
+    await s.prove('/graphql', json({ query: '{ me }' }))
     assert.deepEqual(s.cells(UPDATE), [
       'unsentParams=graphql_arg:id,graphql_arg:input.{title,ownerId,visibility}',
     ])
     const query = `mutation M($i: ItemInput!) { updateItem(id: "7", input: $i) archiveItem(reason: "x") }`
-    await s.post('/graphql', json({ query, variables: { i: { title: VALUE } } }))
+    await s.postOnFork('/graphql', json({ query, variables: { i: { title: VALUE } } }))
     assert.deepEqual(s.cells(UPDATE), ['unsentParams=graphql_arg:input.{ownerId,visibility}'])
     assert.deepEqual(s.cells('POST /graphql#gql:mutation:archiveItem'), [])
-    await s.post('/graphql', json({ query: 'mutation { updateItem(' }))
+    await s.postOnFork('/graphql', json({ query: 'mutation { updateItem(' }))
     assert.equal(s.cells(UPDATE).length, 1, 'an unparsed document names no root field')
   })
 
-  it("lists a page form's fields before and after its first submit", async () => {
-    const s = run()
+  it("lists a page form's fields before and after its first submit", async t => {
+    const s = run(t)
     await s.post('/form', { method: 'GET' })
     assert.deepEqual(s.cells('POST /settings'), [
       'unsentParams=body:title,body:perm[:id],body:visibility',
@@ -316,11 +254,11 @@ describe('operations a schema or a form declares', () => {
 
 describe('what is kept', () => {
   it('round-trips declared names, sent ones too, and another run starts with none sent', async t => {
-    const s = run()
+    const s = run(t)
     s.adapter.seedDeclaredRoutes(specRows())
     await s.post('/form', { method: 'GET' })
     await s.post('/settings', json({ title: VALUE }))
-    await s.post('/settings', { ...json(0), body: '{' })
+    await s.prove('/settings', { ...json(0), body: '{' })
     // A map keyed by data, and a name nothing declares.
     await s.post('/items/7', json({ title: VALUE, [EMAIL]: VALUE, undeclaredname: VALUE }))
     const saved = JSON.stringify(surfaceCheckpointOf(s.ledger.snapshot()))
@@ -336,7 +274,7 @@ describe('what is kept', () => {
     const resumedAs = (surface: typeof read.surface) => {
       const ledger = new RunSurfaceLedger()
       ledger.restore(surface)
-      const next = run(ledger)
+      const next = run(t, ledger)
       next.adapter.seedDeclaredRoutes(specRows())
       return next
     }
@@ -370,3 +308,5 @@ describe('what is kept', () => {
     assert.equal(grouped.length, 7)
   })
 })
+
+it('the run of these cases still refuses what its operator did not allow', checkRunGate)

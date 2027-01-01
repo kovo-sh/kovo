@@ -193,14 +193,15 @@ describe('reviewer contract', () => {
   // The class of the cited defect a conviction may name, in `system` and the tool, had 12 live decoy reviews: no false positive,
   // but too few to settle the rate. The credential minted above the actor's own tier, and the token an unguarded read handed the
   // actor, which is no grant, in `system` and the claim check alone, have had no live run yet: they are held for one before they merge.
-  // The same holds for the kind of a missing fact, in the tool, and the omitted exchanges a reviewer read, in the claim check.
+  // The same holds for the kind of a missing fact, in the tool, and the omitted exchanges a reviewer read, in the claim check,
+  // and for the recorded response type that the claim check's PROBE guide names: no rule of that text changed with it.
   // So does the explicit exemption or open mode that runs before the cited restriction, in `system` and the claim check.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
       '3398addaf35d6934d332e2b257a296f92800edd56514c73c847bdbbc6a472bb3',
       '71ec09e1b508436858cecebeb1882ccc2329315d5fe65e645eae273a4d8c99b1',
-      'c8ab5355616c32a2f7e7347b32a0725a25b07cc3e98558608cc4b1c36bebfd1b',
+      '4818e976366ab9e51f9b654a10f002a7c091ac364bb5cd2f099c15f70c56c174',
     ])
   })
 })

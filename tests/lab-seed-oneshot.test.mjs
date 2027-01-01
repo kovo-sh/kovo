@@ -107,6 +107,8 @@ function seedEngine(f, seedExit) {
         return ok('{"kovo_default":{}}\n')
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
+      // No service was started again by its restart policy.
+      if (cmd.includes('{{.RestartCount}}')) return ok('')
       if (['network', 'cp', 'exec', 'volume', 'info'].includes(args[0])) return ok()
       return assert.fail(`unexpected docker ${cmd}`)
     },

@@ -1,0 +1,120 @@
+name: Browser tests
+
+# Runs the test files outside tests/ui/ that need a real Chromium. Merge gates and verify.yml hide the browser from them,
+# so they skip there and run only here: once a day, or by hand.
+on:
+  schedule:
+    - cron: '23 11 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Commit to test (default: the commit the workflow was started on)'
+        required: false
+        type: string
+      only:
+        description: 'Extended regex that narrows the file list, to find the merge that broke one test'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Every step's scripts stay on the runner.
+env:
+  KOVO_POOL_OFF: '1'
+
+jobs:
+  browser-tests:
+    name: Browser tests (part ${{ matrix.part }}/4)
+    runs-on: ubuntu-24.04
+    # Stops a hang only: the runner prints its list of failing files at the end.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          # run-fast-tests.sh compares the quarantine caps with origin/main, which a depth-1 clone does not have.
+          fetch-depth: 0
+      # Checking out a commit creates no branch, but some suites compare against a local `main`.
+      - name: Create local main
+        run: |
+          git checkout --detach
+          git branch -f main origin/main
+      - name: Choose the test files of this part
+        env:
+          ONLY: ${{ inputs.only }}
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          all="$RUNNER_TEMP/browser-tests-all.txt"
+          part="$RUNNER_TEMP/browser-tests-part.txt"
+          grep -rlE --include='*.test.ts' 'launchPlaywrightChromium|launchDefaultChromium|chromiumGap' tests \
+            | { grep -v '^tests/ui/' || true; } | LC_ALL=C sort > "$all"
+          if [[ -n "$ONLY" ]]; then
+            grep -E -e "$ONLY" "$all" > "$all.only" || { echo '::error::`only` matches no browser test file, or is not a valid regex.'; exit 1; }
+            mv "$all.only" "$all"
+          fi
+          awk -v part="$PART" 'NR % 4 == part % 4' "$all" > "$part"
+          echo "$(wc -l < "$part") of $(wc -l < "$all") files:"
+          cat "$part"
+          if [[ ! -s "$part" && -z "$ONLY" ]]; then
+            echo '::error::No browser test file was found for this part.'
+            exit 1
+          fi
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.14.0'
+          cache: npm
+      - run: npm ci
+      - run: npm run worker:install
+      - name: Resolve Playwright version for cache key
+        id: pw-version
+        run: |
+          PW_VER="$(node -p "const l = require('./package-lock.json'); l.packages?.['node_modules/playwright-core']?.version || l.packages?.['node_modules/@playwright/test']?.version || 'unknown'")"
+          echo "version=${PW_VER}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium browser
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
+      - name: Install Playwright Chromium system dependencies
+        run: |
+          # Remove pre-installed Microsoft APT repo to prevent upstream packages.microsoft.com 403 flakes on Ubuntu 24.04 runners.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          npx playwright install-deps chromium
+      - name: Install Playwright Chromium browser (cache miss)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+      - name: Enable unprivileged userns for Chromium sandbox (Ubuntu 24.04)
+        run: |
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      # These tests skip when Chromium cannot start, so without this step a run in which all of them skip would be green.
+      - name: Start Chromium with the production launch options
+        run: |
+          node --input-type=module <<'JS'
+          const { buildPlaywrightChromiumLaunchOptions, launchPlaywrightChromium } =
+            await import('./src/server/boundary/browser/launch.ts')
+          const browser = await launchPlaywrightChromium(buildPlaywrightChromiumLaunchOptions())
+          console.log(`Chromium ${browser.version()} started`)
+          await browser.close()
+          JS
+      - name: Run the browser tests of this part
+        env:
+          KOVO_FAST_TEST_ALLOW_CHROMIUM: '1'
+        run: |
+          set -euo pipefail
+          args=()
+          while IFS= read -r file; do args+=(--file "$file"); done < "$RUNNER_TEMP/browser-tests-part.txt"
+          if (( ${#args[@]} == 0 )); then
+            echo 'The `only` input left this part without files.'
+            exit 0
+          fi
+          bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 "${args[@]}"
