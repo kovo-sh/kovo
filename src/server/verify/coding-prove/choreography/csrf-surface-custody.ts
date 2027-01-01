@@ -218,19 +218,7 @@ async function warmControlJar(
     for (let hops = 0; ; hops++) {
       let res: { readonly status: CsrfSurfaceStatus; readonly next: URL | null }
       try {
-        // Re-read per send: the round's own hop may take the origin's lease while an earlier send was in flight.
-        const lease = await heldLeaseOf(core, state, origin, dial)
-        const sent = await core.sendFn(
-          ANONYMOUS_PERSONA,
-          {
-            ...{ method: 'GET', url: current, headers, session, caller: state.caller },
-            round: { kind: 'round', session: state.session },
-            ...{ ...lease, ...forkDialWireOf(dial) },
-            // The warm-up rides its round's custody (an explore round's canonical warm-up is shared recon).
-            hopCustody: hopCustodyOf(core, state.explore, dial),
-          },
-          effectiveRoundSignal(state.signal),
-        )
+        const sent = await sendWarmUp(core, state, { url: current, dial, session, headers })
         res = {
           status: csrfSurfaceStatus({ headers: sent.headers ?? {}, body: sent.body ?? '' }),
           next: attestedRedirectTarget(sent, current),
@@ -253,6 +241,33 @@ async function warmControlJar(
     }
   }
   return fallback ?? { kind: 'unarmed' }
+}
+
+/** One credential-free `GET` on the round's ephemeral jar `session`, never recorded as an exchange of the round. */
+export async function sendWarmUp(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: {
+    readonly url: string
+    readonly dial: HopDial
+    readonly session: string
+    readonly headers: RawCallerHeaders
+  },
+): ReturnType<ProveHostCore['sendFn']> {
+  const { url, dial, session, headers } = hop
+  // Re-read per send: the round's own hop may take the origin's lease while an earlier send was in flight.
+  const lease = await heldLeaseOf(core, state, new URL(url).origin, dial)
+  return core.sendFn(
+    ANONYMOUS_PERSONA,
+    {
+      ...{ method: 'GET', url, headers, session, caller: state.caller },
+      round: { kind: 'round', session: state.session },
+      ...{ ...lease, ...forkDialWireOf(dial) },
+      // The warm-up rides its round's custody (an explore round's canonical warm-up is shared recon).
+      hopCustody: hopCustodyOf(core, state.explore, dial),
+    },
+    effectiveRoundSignal(state.signal),
+  )
 }
 
 /** The round's held quiesce lease on `origin` (the warm-up rides it: a held exclusive hold never admits a lease-less send). */

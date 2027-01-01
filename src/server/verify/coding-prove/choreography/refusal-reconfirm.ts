@@ -16,7 +16,7 @@ import { replayableReadOf } from '../prove-replayable-read.ts'
 import { isHttp2xx } from '../prove-request-targets.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import { sendCounted } from './anon-control.ts'
+import { sendCounted } from './public-page-twins.ts'
 
 /** Live counter: refusals the host asked again after a probe that got past them. */
 export const REFUSAL_RECONFIRMED = 'coding_prove.neg_control.refusal_reconfirmed'
