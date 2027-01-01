@@ -3,6 +3,7 @@ import {
   ContainerSupervisor,
   getSharedContainerSupervisor,
 } from '../sandbox/container-supervisor.ts'
+import type { LabPrimaryData } from './lab-launch-profile.ts'
 import type {
   LabContainerStore,
   LabRecoveryResult,
@@ -93,24 +94,6 @@ export function assertLabRunnerAllowed(environment: string): void {
     throw new LabRequiresHostDockerError(dockerHost)
   assertLocalLabOptIn()
 }
-
-/**
- * Where a run's primary service writes its DB state, recorded at primary launch. `volume` = per-run named volume
- * (`baselineVolume` is the frozen pre-patch volume once a patch rebuild ran); `tmpfs` = ephemeral data dir (dies with
- * its container); `none` = the primary holds no DB state (sidecar DBs are never swapped by a patch rebuild).
- */
-export type LabPrimaryData =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'volume'
-      readonly volumeName: string
-      readonly volumeNonce: string
-      readonly dataDir: string
-      readonly baselineVolume: string | null
-      /** Non-root uid:gid the primary runs as: it owns the volume's data, so a clone copies it as the same user. */
-      readonly user: string
-    }
-  | { readonly kind: 'tmpfs'; readonly dataDir: string }
 
 export type LabPrimaryVolume = LabPrimaryData & { readonly kind: 'volume' }
 

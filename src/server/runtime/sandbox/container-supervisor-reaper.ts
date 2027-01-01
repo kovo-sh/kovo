@@ -539,7 +539,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       name !== '' && engine(args).trim().split(/\s+/).includes(name)
     const containers: string[] = []
     const runs = new Map(
-      [...new Set([...this.labs.ids(), ...this.ledgeredRunIds()])].map(runId => [
+      [...new Set([...this.labs.known(), ...this.ledgeredRunIds()])].map(runId => [
         runId,
         { state: stackIn(this.labs.read(runId)), claims: this.ownedArtifacts(runId) },
       ]),

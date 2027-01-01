@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type RequestListener, type Server } from 'node:http'
+import { createServer, type RequestListener } from 'node:http'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Execution } from '../src/server/execution.ts'
@@ -51,7 +51,6 @@ function scriptedContainers(t: TestContext) {
   const engine = bootedLabEngine(t)
   const images = new Map<string, { patched: boolean }>()
   const apps = new Map<string, { patched: boolean; state: AppState }>()
-  const proxies: Server[] = []
   let proxyDir = ''
   const refused: string[] = []
   const hooks = {
@@ -60,9 +59,6 @@ function scriptedContainers(t: TestContext) {
     onStart: (): void => {},
   }
   let builds = 0
-  t.after(() => {
-    for (const proxy of proxies) proxy.close().closeAllConnections()
-  })
   /** The app behind the lab's origin: the one container the lab proxy dials. */
   const serving = () => apps.get(readFileSync(join(proxyDir, 'target'), 'utf8').split(':')[0] ?? '')
   const answer: RequestListener = (req, res) => {
@@ -94,7 +90,10 @@ function scriptedContainers(t: TestContext) {
       for (const file of ['proxy.sock', 'fork.sock']) {
         const proxy = createServer(answer)
         await new Promise<void>(up => proxy.listen(join(proxyDir, file), up))
-        proxies.push(proxy)
+        t.after(() => {
+          proxy.close()
+          proxy.closeAllConnections()
+        })
       }
       return engine.docker(
         args.filter(arg => arg !== 'dev.kovo.role=proxy'),

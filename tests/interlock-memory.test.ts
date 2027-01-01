@@ -142,7 +142,7 @@ test('an expected failure and a bug each have their own next state, and only the
   await turn()
   assert.deepEqual([doors.read('a').kind, doors.read('b').kind], ['Shut', 'Jammed'])
   assert.deepEqual(bugs, [bug])
-  assert.deepEqual(doors.ids(), ['b'], 'an id back in its first state is forgotten')
+  assert.deepEqual(doors.known(), ['b'], 'an id back in its first state is forgotten')
 })
 test('what must change with a state can refuse it: an event throws, an outcome counts as a bug', async () => {
   const { doors, moves, bugs } = open((_, to) => {

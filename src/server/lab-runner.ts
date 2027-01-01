@@ -55,7 +55,7 @@ import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
 import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
-import { bootedLabForks } from './runtime/lab/lab-fork-adapter-booted.ts'
+import { bootedLabForks, labForkTemplateOf } from './runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkCoordinatorDeps, LabForkPort } from './runtime/lab/lab-fork-coordinator.ts'
 import { hostForkIo } from './runtime/lab/lab-fork-cloned-server.ts'
 import { HOST_FORK_SNAPSHOTS } from './runtime/lab/lab-fork-snapshot-host.ts'
@@ -65,7 +65,7 @@ import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
 import { S0Ledger } from './runtime/lab/lab-s0-forkability.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
-import { closeLabEgress, labForkTemplateOf, newLabLaunchProfile, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
+import { closeLabEgress, newLabLaunchProfile, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
 import { isUndecided, LabFailure, On, profileIn, type LabBoot } from './runtime/lab/lab-machine.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
@@ -334,7 +334,7 @@ export class LabRunner extends LabRunnerBase {
 
   /** Stops every lab, then lets go of what runs without one still hold. */
   async stopAll(): Promise<void> {
-    const runIds = new Set([...this.supervisor.labs.ids(), ...this.adoptedSentinels.keys()])
+    const runIds = new Set([...this.supervisor.labs.known(), ...this.adoptedSentinels.keys()])
     const stopped = await Promise.allSettled([...runIds].map(runId => this.stopLabTarget(runId)))
     this.adoptedLabTargets.clear()
     try {

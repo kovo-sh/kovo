@@ -229,9 +229,7 @@ async function booted(
 }
 
 /** The booted run as the supervisor tracks it: the primary service the data volume clone is named after. */
-async function activeState(
-  t: TestContext,
-): Promise<PlainStack> {
+async function activeState(t: TestContext): Promise<PlainStack> {
   const { server: forwarder } = await listenDisposable(t, (_req, res) => res.end())
   return {
     handle: {

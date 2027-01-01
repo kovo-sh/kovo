@@ -158,14 +158,13 @@ test('a Stop cancels the Start that waits for the old lab to go', async t => {
 
 test('a lab that could not be stopped cleanly is not listed, its Stop says why, and it can be started again', async t => {
   const lab = await runningLab(t)
-  const { supervisor } = lab.runner
-  const settle = t.mock.method(supervisor, 'settleRunRecord', () => {
-    throw new Error('the record cannot be settled')
-  })
-  await assert.rejects(lab.stop(), /the record cannot be settled/)
+  const takeDown = async (_: string, removeContainers: () => Promise<void>) => {
+    await removeContainers()
+    throw new Error('a copy is stuck')
+  }
+  await assert.rejects(lab.runner.supervisor.stopLab(runId, { takeDown }), /a copy is stuck/)
   assert.equal(lab.runner.getTarget(runId), undefined)
   assert.equal(lab.runner.supervisor.labs.read(runId).kind, 'Failed')
-  settle.mock.restore()
   await lab.stop()
   assertWholeLab(lab, await lab.start())
 })

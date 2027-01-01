@@ -215,7 +215,8 @@ export abstract class ContainerSupervisorRegistry {
   }
   /** Whether it still will once the stop that is under way has ended. */
   private keepsRun(runId: string): boolean {
-    return this.ledger.has(runId) || ['Booting', 'Running'].includes(this.labs.read(runId).kind)
+    const { kind } = this.labs.read(runId)
+    return this.ledger.has(runId) || kind === 'Booting' || kind === 'Running'
   }
 
   /** Same pid in the same pid namespace (a record without a namespace is matched on pid alone). */
@@ -338,7 +339,7 @@ export abstract class ContainerSupervisorRegistry {
   }
 
   listActiveRuns(): SupervisedTargetState[] {
-    return this.labs.ids().flatMap(runId => this.getActiveRun(runId) ?? [])
+    return this.labs.known().flatMap(runId => this.getActiveRun(runId) ?? [])
   }
 
   /** The booted lab answers: from here on it is listed, and only a stop ends it. */

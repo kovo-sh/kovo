@@ -84,7 +84,7 @@ export function keep<S extends Kind, E extends Kind, No extends string, Tools>(
   return Object.freeze({
     read,
     /** The ids with a state of their own. */
-    ids: (): readonly string[] => [...states.keys()],
+    known: (): readonly string[] => [...states.keys()],
     /** The state after the event, or the reason why not. */
     send: (id: string, event: E): Result<S, No> => change(id, now => m.decide(now, event)),
     /** The first state that fits, from now on. */
