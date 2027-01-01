@@ -27,7 +27,6 @@ import type { SpawnSyncReturns } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { verdictFlipCaseIds } from '../check-verdict-flip.ts'
 import {
   type PinnedGraderRun,
   runBasePinnedGrader,
@@ -43,6 +42,7 @@ import { caseDelta, replayedCases } from './proof-gt-replay-delta.mts'
 import { PROOF_GT_REPLAY_EXITS } from './proof-gt-replay-exits.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { kernelLaneOf } from './kernel-lane.mts'
+import { verdictFlipCaseIds } from './verdict-flip-trailers.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
 type SpawnText = (

@@ -22,12 +22,10 @@ import type { ParsedDiffHunk } from './check-contract-change.ts'
 import { KERNEL_TEST_RE } from './test-tiers.ts'
 import { GATE_GIT_READ_FAILED_EXIT, gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
 import { gateExits } from './lib/merge-infra-verdict.mts'
-import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './lib/git-commit-trailers.mts'
+import { verdictFlipCaseIds } from './lib/verdict-flip-trailers.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CORPUS_DIR = 'tests/parity/corpus/'
-/** A `Verdict-flip:` trailer VALUE: `<case>[,<case>...] <reason>` (the key is read by the one trailer grammar). */
-const VERDICT_FLIP_VALUE_RE = /^(\S{2,})[ \t]+(\S.{5,})$/
 const KERNEL_TAG_LINE_RE = /^\s*(?:\/\/|\/\*|\*)\s*@kernel\b/i
 const KERNEL_TAG_HEADER_LINES = 40
 const NO_PREFIX_CONFIG = ['-c', 'diff.mnemonicPrefix=false', '-c', 'diff.noprefix=false'] as const
@@ -167,22 +165,6 @@ function isKernelSuiteAtBase(rootDir: string, baseRef: string, file: string): bo
 function pinCaseId(file: string): string {
   const base = file.slice(file.lastIndexOf('/') + 1)
   return base.endsWith('.test.ts') ? base.slice(0, -'.test.ts'.length) : base.replace(/\.json$/, '')
-}
-
-/**
- * Every case id named by a `Verdict-flip:` git trailer over `range` (comma-separated lists split), read with the one
- * trailer grammar (`git-commit-trailers.mts`): subject lines, indented lines and body prose never authorize, and every
- * trailer paragraph counts (not only git's last one). An unreadable log names no case (fail closed: unauthorized).
- * Also read by the pre-enqueue Proof-GT replay (pre-enqueue-proof-gt-replay.mts), where it names lost recorded cases.
- */
-export function verdictFlipCaseIds(rootDir: string, range: string): Set<string> {
-  const ids = new Set<string>()
-  const commits = parseCommitTrailerLog(gateGitRead(rootDir, ['log', ...COMMIT_BODY_LOG_ARGS, range]), 'Verdict-flip')
-  for (const value of (commits ?? []).flatMap(c => c.values)) {
-    const m = VERDICT_FLIP_VALUE_RE.exec(value)
-    if (m) for (const id of m[1]!.split(',')) if (id) ids.add(id)
-  }
-  return ids
 }
 
 function isSuitePath(file: string): boolean {
