@@ -417,6 +417,9 @@ export async function shardsHere(
   }
 }
 
+/** The last fan-out here. Its blocking git calls could hold up the ssh timer of one beside it. */
+let lastHere: Promise<unknown> = Promise.resolve()
+
 /** `probes`: node -> probe line (null: offline). Unnamed nodes are idle. */
 export function fanoutRig(
   t: TestContext,
@@ -535,14 +538,17 @@ export function fanoutRig(
         ...{ cwd: local, env, signal: t.signal, input },
       }),
     )
-  /** The same two `main`s in this process; what runs on a node is still a process. */
+  /** The same two `main`s in this process, one fan-out at a time; what runs on a node is still a process. */
   const fanoutHere = async (script: Script) => {
     const { main } = await import('../../scripts/lib/pre-enqueue-sharded.mts')
     return run(script, input => {
       const loadSpawn = () => shardsHere(script)
       const ports = { readStdin: () => input, signalTarget: new EventEmitter(), loadSpawn }
       const at = { cwd: local, env, script: CLI }
-      return runCliBeside(argv => main(argv, ports), ['pre-enqueue-fanout'], at)
+      const start = () => runCliBeside(argv => main(argv, ports), ['pre-enqueue-fanout'], at)
+      const ended = lastHere.then(start)
+      lastHere = ended.catch(() => undefined)
+      return ended
     })
   }
   const record = (): SecondRunRow[] => {
