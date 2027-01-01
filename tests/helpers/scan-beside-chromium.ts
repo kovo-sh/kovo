@@ -29,8 +29,11 @@ import { realGrant } from './real-grant.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
 
-/** A name under which a loopback server is no trustworthy origin over plain `http:`, as a lab on another machine. */
-export const PLAIN_HTTP_HOST = 'app-a.test'
+/**
+ * A lab container's name, which a lab target may have. Over plain `http:` it is no trustworthy origin, unlike loopback
+ * and `*.localhost`.
+ */
+export const PLAIN_HTTP_HOST = 'app-a'
 
 export type SameSite = 'Strict' | 'Lax' | 'None'
 export const SAME_SITE_LEVELS = ['Strict', 'Lax', 'None', undefined] as const
