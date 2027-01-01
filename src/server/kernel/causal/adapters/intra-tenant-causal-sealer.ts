@@ -522,6 +522,24 @@ function plantedSmallDomainMiss(
   return null
 }
 
+/**
+ * QA-f79484f9e n4: the dependent child's create, unless the host surely places it before every denial of the proof. A
+ * later one may be the grant that seats the prober (a membership row under `P1`), which the earlier denial never saw,
+ * so it stays unnamed and the quiet windows read it like any uncited write. The older twin's creates need no check:
+ * `LINKED_CUSTODY` already holds both before this child.
+ */
+function childCreateAfterDenial(
+  p: FactEvidenceProjection,
+  target: SmallDomainTarget<CustodyArm>,
+  denials: readonly CustodyArm[],
+): string | null {
+  if (target.kind !== 'existence' || target.link === undefined) return null
+  const { childCreate } = target.link
+  return denials.every(denial => p.view.order(childCreate.ref, denial.ref) === 'before')
+    ? null
+    : childCreate.fact.exchangeId
+}
+
 const PEER_NOT_OWNER = all(
   need({ kind: 'neg_control', a: 'owner', ctrl: 'peer', dimension: 'principal' }, 'peer_is_owner'),
 )
@@ -657,7 +675,13 @@ export function smallDomainTransition(
       : c.kind === 'capability_dominance'
         ? [c.dominance.served, c.dominance.denied]
         : []
-  const named = new Set([...cited, ...peerArms.map(a => a.fact.exchangeId), ...controlIds])
+  // The served dominance witness is no denial: no window holds it against a later write.
+  const denialIds = c.kind === 'capability_dominance' ? [c.dominance.denied] : controlIds
+  const denials = [arms.anonControl, ctrl, ...peerArms, ...denialIds.map(id => cite.arm(id))]
+  const late = childCreateAfterDenial(p, target, denials)
+  const named = new Set(
+    [...cited, ...peerArms.map(a => a.fact.exchangeId), ...controlIds].filter(id => id !== late),
+  )
   const effect = sealedEffect(named)
   const ctx = {
     arms: {
