@@ -192,6 +192,7 @@ describe('kovo-board route', () => {
           method: 'POST',
           pathTemplate: '/templates/preview',
           at: `${VIEW}:44`,
+          inputs: [],
           note: 'auth',
         },
         {
@@ -199,6 +200,7 @@ describe('kovo-board route', () => {
           method: 'DELETE',
           pathTemplate: '/orders/:slug',
           at: 'app/orders.py:2',
+          inputs: [],
           note: 'csrf + session',
         },
       ],

@@ -370,6 +370,7 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
     event: (_runId: string | null, kind: string) => {
       if (kind !== KIS_TELEMETRY) failures.push(kind)
     },
+    recordProofAttempt: () => {},
     run: (id: string) => ({ id, approvedPersonaIds: [] }),
   })
   const vault = new Map(

@@ -202,7 +202,7 @@ async function reviewed(t: TestContext, kind: Parameters<typeof pagesApp>[0]) {
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.deepEqual(kis.failures, [])
   const snapshots = kis.rows.map(row => ({ id: row.id, snapshot: kis.read(row)! }))
-  const leads = createWireLeadAccumulator()
+  const leads = createWireLeadAccumulator([])
   for (const row of snapshots) leads.add(row)
   return {
     out,

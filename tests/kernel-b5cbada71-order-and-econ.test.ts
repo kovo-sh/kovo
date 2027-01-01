@@ -169,6 +169,7 @@ describe('n1 webhookReadbackBound requires a bindable id, host-span order, origi
   })
   const readback = (o: Partial<ImpactStep> = {}): ImpactStep =>
     step({
+      requestHeaders: {}, // recorded and empty: an unrecorded plane never binds a readback
       pathAndQuery: `/api/events/${EVT}`,
       startedAt: 200,
       endedAt: 210,
@@ -184,6 +185,7 @@ describe('n1 webhookReadbackBound requires a bindable id, host-span order, origi
   })
   // c60-08da60764a: the identical readback served without the id, after the refused control and before the delivery.
   const baseline = step({
+    requestHeaders: {}, // recorded and empty: an unrecorded plane never binds a readback
     pathAndQuery: `/api/events/${EVT}`,
     startedAt: 50,
     endedAt: 60,

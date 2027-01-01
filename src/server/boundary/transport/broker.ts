@@ -67,6 +67,7 @@ import { type RedeemedTokenRegistration, type RedeemedTokenScope, targetCopyOf }
 import { isRedeemedTokenAdmitted, vaultSecretValues } from './broker-redeemed-admission.ts'
 import { type CompanionProofHop, probeOnOwnSession } from './broker-renewal-proof.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
+import type { RecoveredCredential } from './broker-reauth-recovery.ts'
 
 // Public surface re-exported from the split broker modules (every symbol `broker.ts` exported before the split).
 export {
@@ -561,7 +562,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     options: {
       bypassConcurrency: boolean
       preResolvedAddresses?: PublicAddress[] | undefined
-      reauthAttempted?: boolean
+      /** The exchange is not recovered again; a retry says which login it was given. */
+      reauthAttempted?: boolean | RecoveredCredential
       refreshedPersonaHeaders?: Record<string, string>
       /** Host read that asks what the app takes (`credential-place.ts`): send exactly these credentials. */
       credentialPlace?: CredentialPlace

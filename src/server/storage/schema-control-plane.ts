@@ -15,6 +15,11 @@ import {
   text,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core'
+import {
+  NOT_RECORDED,
+  type ProofAttempts,
+  type UnfinishedChecks,
+} from '../../shared/unfinished-checks.ts'
 import type { AccessPolicySnapshot } from '../../access-policy.ts'
 import type {
   ApprovalPolicy,
@@ -279,6 +284,16 @@ export const runs = sqliteTable(
     spentTokens: integer('spent_tokens').default(0).notNull(),
     spentRequests: integer('spent_requests').default(0).notNull(),
     turnsUsed: integer('turns_used').default(0).notNull(),
+    /** Every proof attempt of the run that ended, all sessions together (`recordProofAttempt`). */
+    proofAttempts: text('proof_attempts', { mode: 'json' })
+      .$type<ProofAttempts>()
+      .default(NOT_RECORDED)
+      .notNull(),
+    /** What a complete run lost. Part of its state (`run-machine.ts`). */
+    unfinishedChecks: text('unfinished_checks', { mode: 'json' })
+      .$type<UnfinishedChecks>()
+      .default(NOT_RECORDED)
+      .notNull(),
     maxRpsPerOrigin: integer('max_rps_per_origin').default(5).notNull(),
     workerConcurrency: integer('worker_concurrency').default(6).notNull(),
     workerMaxTurns: integer('worker_max_turns').default(150).notNull(),

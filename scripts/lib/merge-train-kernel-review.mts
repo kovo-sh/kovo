@@ -143,8 +143,8 @@ type CheckerChild = {
   readonly trusted: boolean
 }
 
-function runChild(c: CheckerChild, label: string): ChildReview {
-  const env = ensureKovoTmpEnv()
+function runChild(c: CheckerChild, label: string, callerEnv: NodeJS.ProcessEnv): ChildReview {
+  const env = ensureKovoTmpEnv(callerEnv)
   const timeout = childTimeoutMs(env)
   if (typeof timeout === 'string') return { kind: 'error', note: `${label}: ${timeout}` }
   let raw: SpawnSyncReturns<string> | null = null
@@ -199,6 +199,8 @@ export function trainKernelReview(opts: {
   readonly worktree: string
   readonly baseRef: string
   readonly special: readonly string[]
+  /** The caller's environment: where the checker may run (the pool registry) and its time limit. */
+  readonly env: NodeJS.ProcessEnv
   readonly script?: string
 }): TrainKernelReview {
   const script = opts.script ?? CHECK_KERNEL_REVIEW_SCRIPT
@@ -210,7 +212,7 @@ export function trainKernelReview(opts: {
     remote: [CHECKER_REL, ...range, '--json', ...extra],
     trusted: script === CHECK_KERNEL_REVIEW_SCRIPT,
   })
-  let res = runChild(child([]), label)
+  let res = runChild(child([]), label, opts.env)
   // Covered = reviewed by R3-05 or adjudicated by one of the checker's fail-closed equivalence predicates
   // (oxfmt format-equivalent, type-only emit-equivalent, dead-export deletion) -- exactly the files
   // check-kernel-review.ts removes from `kernelFilesTouched`. The train must agree with the checker,
@@ -226,7 +228,7 @@ export function trainKernelReview(opts: {
   }
   if (res.kind === 'review' && res.review.ok && uncovered(res.review).length) {
     const widen = opts.special.flatMap(path => ['--widen', path])
-    res = runChild(child(widen), `${label} (widened manifest)`)
+    res = runChild(child(widen), `${label} (widened manifest)`, opts.env)
   }
   if (res.kind === 'unplaced') return infraFault(res.note, 'unplaced')
   if (res.kind === 'error') return infraFault(res.note)
@@ -260,7 +262,8 @@ export function reviewCandidateRange(opts: {
       `could not read the candidate diff for R3-05: ${fault?.detail ?? diff.kind} (${fault?.fault ?? 'no_verdict'})`,
     )
   const special = diff.stdout.split('\0').filter(Boolean).filter(opts.isSpecial)
-  return trainKernelReview({ worktree: opts.worktree, baseRef: opts.base, special, script })
+  const { worktree, base: baseRef } = opts
+  return trainKernelReview({ worktree, baseRef, special, env: process.env, script })
 }
 
 const LAND_WORKTREE_PREFIX = 'kovo-merge-batch-land-'

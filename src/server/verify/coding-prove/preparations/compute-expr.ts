@@ -129,6 +129,7 @@ const mintSiblingChallenge = (
     openDelim: mc.openDelim,
     closeDelim: mc.closeDelim,
     template: mc.template,
+    operator: mc.challenge.operator,
     mode: vulnClass,
   })
 
@@ -226,6 +227,7 @@ async function replayStoredSibling(
     openDelim: first.mc.openDelim,
     closeDelim: first.mc.closeDelim,
     template: first.mc.template,
+    operator: first.mc.challenge.operator,
     mode: vulnClass,
     disjointFrom: first.mc.factors,
   })

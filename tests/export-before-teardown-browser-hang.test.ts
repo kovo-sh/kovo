@@ -106,6 +106,7 @@ test('what the teardown still changes reaches the files: a late ending, and the 
   const { summary } = filesIn(outDir)
   assert.equal(summary['stopReason'], 'engine_error')
   assert.deepEqual(summary['fixtureSnapshot'], restored)
+  assert.ok(!('unfinishedChecks' in summary), 'only a complete run has an account')
   assert.deepEqual(
     teardownSteps(store, runId).map(({ step, state }) => [step, state]),
     [

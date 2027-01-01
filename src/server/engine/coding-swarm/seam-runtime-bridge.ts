@@ -117,6 +117,7 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts 
   readonly hopTap: RouteHopTap
   /** Where the engine binds the credit of an agent's fork-checkout waits (`fork-wait-stalls.ts`). */
   readonly forkWaits: ForkWaitPort
+  readonly recordProofAttempt: MinimalSwarmRuntime['recordProofAttempt']
   readonly transcript: RuntimeTranscriptPort
   /** The run's live turn driver as the swarm LLM port (`null`: the engine fails the run closed). */
   readonly llm: SwarmLlmPort | null
@@ -532,6 +533,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     broker: { send, factLogCount: () => factLog.size },
     hopTap,
     forkWaits,
+    recordProofAttempt: end => seam.storage.recordProofAttempt(run.id, end),
     timeline,
     loopTimeline,
     kernel: forkWaits.observeKernel(

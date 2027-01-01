@@ -331,7 +331,7 @@ type TwinResult = { readonly admitted: boolean; readonly fabricated: boolean }
 
 /** The production pre-close Tier 1 path: every sealed row through the streaming accumulator. */
 function tier1LeadsOf(rows: readonly SealedKisRow[]) {
-  const acc = createWireLeadAccumulator()
+  const acc = createWireLeadAccumulator([])
   for (const row of rows) acc.add(row)
   return acc.select([]).leads
 }

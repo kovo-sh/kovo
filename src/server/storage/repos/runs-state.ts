@@ -5,7 +5,8 @@
  */
 import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { Candidate } from '../../../domain.ts'
-import { deriveRunActivity, type RunActivity } from '../../run-status.ts'
+import { NO_LOSSES, type AttemptEnd } from '../../../shared/unfinished-checks.ts'
+import { assertNever, deriveRunActivity, type RunActivity } from '../../run-status.ts'
 import { ok, type Result } from '../../core/fx/result.ts'
 import type { LlmReservation } from '../../core/ports/llm-spend.ts'
 import { AssignmentNotFoundError, RunNotFoundError } from '../../core/ports/oob-drain.ts'
@@ -336,8 +337,24 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .get()
   }
 
-  /** Everything of a run but its state: `status` and `phase` change through `send` only. */
-  updateRun(runId: string, state: Omit<Partial<Run>, 'status' | 'phase'>) {
+  /** Adds one proof attempt that ended to the run's count; a fair try ends the row of losses. A run of an older version is not counted: its start is unknown. */
+  recordProofAttempt(runId: string, end: AttemptEnd): void {
+    const column = tables.runs.proofAttempts
+    const plus = (name: string) => sql`${`$.${name}`}, json_extract(${column}, ${`$.${name}`}) + 1`
+    const ended =
+      end === 'fairTry'
+        ? [sql`'$.atEnd', json(${JSON.stringify(NO_LOSSES)})`]
+        : [plus(end), plus(`atEnd.${end}`)]
+    const counts = sql.join([plus('checks'), ...ended], sql`, `)
+    this.session.db
+      .update(tables.runs)
+      .set({ proofAttempts: sql`json_set(${column}, ${counts})` })
+      .where(and(eq(tables.runs.id, runId), sql`json_extract(${column}, '$.kind') = 'counted'`))
+      .run()
+  }
+
+  /** Everything of a run but its state: `status`, `phase` and what it lost change through `send` only. */
+  updateRun(runId: string, state: Omit<Partial<Run>, 'status' | 'phase' | 'unfinishedChecks'>) {
     this.assertTenantRun(runId)
     const updated = this.session.db
       .update(tables.runs)

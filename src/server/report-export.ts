@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import type { Finding, ReportBody } from '../domain.ts'
+import { unfinishedNote } from '../shared/unfinished-checks.ts'
 import {
   capabilityTierLabel,
   checkLabels,
@@ -302,6 +303,7 @@ function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsVie
   const { coverage, confirmed, staticVerified, chainConfirmed, priority, plan } = view
   const reportable = [...view.confirmedFindings, ...view.staticVerifiedFindings]
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+  const lost = unfinishedNote(run)
   const threat = (body.threatModel ?? []).filter(e => approved.has(e.origin))
   const owasp = (body.owaspCoverage ?? []).filter(x => approved.has(x.origin))
   const counts = [
@@ -314,6 +316,7 @@ function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsVie
     '',
     counts.join(' · '),
     ...(coverage ? [coverage] : []),
+    ...(lost === null ? [] : [lost]),
     '',
     body.goal,
     '',

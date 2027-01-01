@@ -18,6 +18,7 @@ import type {
 import type { CoverageGapReport } from './coverage-gaps/coverage-gaps.ts'
 import type { CompositeRetestClass } from '../../../shared/composite-retest-meta.ts'
 import type { PortableCoverageSummary } from '../../../shared/coverage-summary.ts'
+import type { UnfinishedChecks } from '../../../shared/unfinished-checks.ts'
 import type { ProofReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { brokerExchanges } from '../../storage/schema.ts'
@@ -242,6 +243,8 @@ export interface ProofReceiptExportPayload {
   coverageGaps: CoverageGapReport
   /** C39-W0-E plain host coverage summary of the run's latest report (counts only; absent on legacy reports). */
   coverageSummary?: PortableCoverageSummary
+  /** Which checks a complete run could not finish; omitted for every other run. */
+  unfinishedChecks?: UnfinishedChecks
 }
 
 export interface SignedProofReceiptBundle {

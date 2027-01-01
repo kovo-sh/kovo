@@ -579,20 +579,30 @@ export function selectRuntime(state, setting, kvm) {
         ? { setting: 'vm', engine: 'vm' }
         : { setting: 'vm', engine: 'native', fallback: kvm.reason }
   const reopen = isPassed(state.steps.runtime) && linuxEngine(state) !== runtime.engine
-  return { ...(reopen ? reopenFromRuntime(state) : state), runtime }
+  return { ...(reopen ? reopenFrom(state, 'runtime') : state), runtime }
 }
 
 /**
- * The runtime step and every later one are open again; the app, the "later" for the key and its provider stay.
- * @param {SetupState} state
+ * `first` and every later step are open again; the app, the "later" for the key and its provider stay.
+ * @param {SetupState} state @param {SetupStep} first @returns {SetupState}
  */
-function reopenFromRuntime(state) {
+function reopenFrom(state, first) {
   const steps = { ...state.steps }
-  for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('runtime'))) steps[step] = { status: 'pending' }
+  for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf(first))) steps[step] = { status: 'pending' }
   const { restart, ...rest } = state
   const place = state.steps.model_key.status === 'done' ? placeInUse(state) : null
   const choice = place === null || isOpenRouter(place) ? {} : { modelProvider: place }
   return { ...choice, ...rest, steps, restartPending: false }
+}
+
+/**
+ * {@link reopenFrom} that keeps when the lab last booted, so a lab whose files are unchanged since is booted again without asking
+ * ({@link lastLabBoot}). @param {SetupState} state @param {SetupStep} first @returns {SetupState}
+ */
+function reopenWithLab(state, first) {
+  const { lab_boot: boot } = state.steps
+  const labBootedAt = boot.status === 'done' ? boot.at : state.labBootedAt
+  return { ...reopenFrom(state, first), ...(labBootedAt === undefined ? {} : { labBootedAt }) }
 }
 
 /**
@@ -632,19 +642,39 @@ export function withoutLeftLab(state, path) {
 
 /**
  * Pure transition: the sandbox and everything in it are gone (the server, its saved key, the lab), so setup goes through the
- * normal steps again from `runtime` on, with the same choice of sandbox. When the lab last booted is kept, so a lab
- * whose files are unchanged since is booted again without asking ({@link lastLabBoot}).
+ * normal steps again from `runtime` on, with the same choice of sandbox.
  * @param {SetupState} state @param {string} platform @returns {SetupState}
  */
 export function reopenLostSandbox(state, platform) {
-  const { lab_boot: boot } = state.steps
-  const labBootedAt = boot.status === 'done' ? boot.at : state.labBootedAt
   return {
-    ...reopenFromRuntime(state),
+    ...reopenWithLab(state, 'runtime'),
     // A sandbox from before Kovo had its VM is native Docker, without a recorded choice.
     ...(platform === 'linux' && state.runtime === undefined ? { runtime: { setting: 'native', engine: 'native' } } : {}),
-    ...(labBootedAt === undefined ? {} : { labBootedAt }),
   }
+}
+
+/**
+ * Leave setup's notes to the version before an update. With `isKeyGone` its server has no model key, so the key step is open again: it
+ * would else say that Kovo is ready, and not save the key it is given. A failed sign-in goes when it names its provider, because a version
+ * from before that field refuses the whole file. Everything else that is new it reads over. Once more does nothing.
+ * @param {string} home @param {boolean} isKeyGone @returns {boolean} does setup ask for the key, from this call or from one before it?
+ */
+export function leaveNotesToEarlier(home, isKeyGone) {
+  let state
+  try {
+    state = loadSetupState(home, 0)
+  } catch (error) {
+    // Notes that cannot be read: each version says that itself.
+    if (error instanceof CliError) return false
+    throw error
+  }
+  const { signInFailure, ...rest } = state
+  const readable = signInFailure?.provider === undefined ? state : rest
+  const isReopened = isKeyGone && state.steps.model_key.status === 'done'
+  const next = isReopened ? { ...reopenWithLab(readable, 'model_key'), modelKeyChoice: /** @type {const} */ ('ask') } : readable
+  if (next !== state) saveSetupState(home, next)
+  const { start, model_key: key } = next.steps
+  return isKeyGone && isPassed(start) && !isPassed(key) && next.modelKeyChoice !== 'skip'
 }
 
 /**

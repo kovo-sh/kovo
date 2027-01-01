@@ -165,7 +165,7 @@ test('1. the streaming accumulator selects bit-exactly like selectWireLeads whil
   for (const [i, sc] of scenarios.entries()) {
     const want = selectWireLeads({ rows: sc.rows(), confirmed: [] })
     assert.deepEqual(Object.fromEntries(want.drops), sc.drops, `scenario ${i}`)
-    const acc = createWireLeadAccumulator()
+    const acc = createWireLeadAccumulator([])
     for (const r of sc.rows()) {
       acc.add(r)
       // The caller releases the hydrated capsule right after `add`: nothing the selector reads may still point at it.
