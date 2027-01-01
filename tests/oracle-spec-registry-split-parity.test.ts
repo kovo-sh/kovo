@@ -132,6 +132,8 @@
  * The `protocol_state` row, split into one route row per sub-oracle, is gone: each new row pins its own digest.
  * The `provesCredentialCheck` declaration (a tenancy confirm never closes the skipped check) re-pinned jwt_oauth_bypass and
  * step_up_bypass, the rest of each spec byte-identical.
+ * The `--mode read` note and example naming the owner readback, one response format for every reader and the credential-free
+ * `kovo.users.anon` probe re-pinned missing_authentication, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -163,7 +165,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:file_boundary', '75b3620e123576f2'],
   ['route:auth_state_machine', 'd689c30816d0969f'],
   ['route:header_contract', '21dc8aca4d5fa9cb'],
-  ['route:missing_authentication', 'fc46043630d482e1'],
+  ['route:missing_authentication', '036b528c558ea41b'],
   ['route:exported_artifact_download', '080e787b132f0e58'],
   ['route:anti_abuse_parity', '7c1edc484ab27e63'],
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
@@ -195,7 +197,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'fd5555cf3ebfc7a75689ab93ba6507f79b424eddf81197e7f81ca2bd165c8ca8'
+const PRE_SPLIT_REGISTRY_SHA256 = '2dd4b55ff5ab0a9160787b926829f99e3de763f52ca9b36e16bef331599266a3'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
