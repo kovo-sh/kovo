@@ -13,6 +13,7 @@ import {
   type MintIsolatedSessionHandler,
   type ServedIsolatedLogin,
 } from '../../broker-session-isolation.ts'
+import type { ForkBounce } from '../auth/fork-session-contracts.ts'
 import { type ReauthOutcome, reauthErrorClass } from '../auth/session-liveness.ts'
 import { ASKED_BY_HOST } from '../auth/sign-in-marks.ts'
 import type { UnisolatableReason } from '../auth/isolated-mint-target.ts'
@@ -20,10 +21,13 @@ import type { CredentialGeneration, RefreshTrigger } from '../auth/persona-auth-
 import type { BrokerReauthHandler } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 
+export type RecoveredCredential = 'rotated' | 'current' | ForkBounce
+
 /**
  * `recovered`: retry with `rebuilt` persona headers (`null` = the persona's current credential); `credential`: this
- * recovery `rotated` the login, or the `current` one already postdates the rejected request. `unconfigured`: the
- * broker-wide re-auth has no replayable refresh for the persona. `aborted`: the caller signal fired first, or the
+ * recovery `rotated` the login, the `current` one already postdates the rejected request, or it is the first on its fork ({@link ForkBounce}): the
+ * fork had refused its clone's copy of the shared session. `unconfigured`: the broker-wide re-auth has no replayable
+ * refresh for the persona. `aborted`: the caller signal fired first, or the
  * re-auth deadline did and the renewal runs on. `unisolatable`: the persona has no login of its own to replay (`why`).
  * `session_lives`: the account's check page still serves the session, so nothing was renewed. `throttled`: the app let
  * nobody sign in just now, which judged nothing. `failed`: declined (`errorClass` null) or threw (its secret-free class).
@@ -32,7 +36,7 @@ export type PersonaRecoveryOutcome =
   | {
       readonly kind: 'recovered'
       readonly rebuilt: Record<string, string> | null
-      readonly credential: 'rotated' | 'current'
+      readonly credential: RecoveredCredential
     }
   | { readonly kind: 'unconfigured' }
   | { readonly kind: 'aborted' }
@@ -49,7 +53,7 @@ export const SESSION_LIVES: PersonaRecoveryOutcome = { kind: 'session_lives' }
 /** A recovery retrying with `rebuilt` persona headers (`null` = the persona's current credential). */
 export const recoveredWith = (
   rebuilt: Record<string, string> | null,
-  credential: 'rotated' | 'current' = 'current',
+  credential: RecoveredCredential = 'current',
 ): PersonaRecoveryOutcome => ({ kind: 'recovered', rebuilt, credential })
 
 /** The handler's typed {@link ReauthOutcome} as a recovery (a refreshed credential is rebuilt by the caller). */

@@ -452,8 +452,10 @@ function stampOf(
 function windowsOf() {
   const began = new Map<string, number>()
   const on = (key: string, origin: string) => `${key}\0${origin}`
-  const windows = new PersonaSessionWindows(({ personaKey, origin }) =>
-    Math.max(began.get(personaKey) ?? 0, began.get(on(personaKey, origin)) ?? 0),
+  const windows = new PersonaSessionWindows(
+    ({ personaKey, origin }) =>
+      Math.max(began.get(personaKey) ?? 0, began.get(on(personaKey, origin)) ?? 0),
+    () => false,
   )
   return Object.assign(windows, {
     renewed: (key: string) => void began.set(key, windows.tick()),
