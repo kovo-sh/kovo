@@ -22,6 +22,7 @@ import {
   copyRepoTreeWithoutSymlinks,
   isFixAfterInChangedHunks,
   safeReadRepoFile,
+  type RepoReadFailure,
 } from './patch-workflow-git.ts'
 import { patchSyntaxPlan, type PatchSyntaxPlan } from './patch-syntax-plan.ts'
 import { patchText } from './patch-text.ts'
@@ -226,6 +227,12 @@ const failApplicability = (error: string, output?: string): PatchApplicabilityRe
   error,
 })
 
+const CITED_READ_ERROR: Readonly<Record<RepoReadFailure, string>> = {
+  absent: 'does not exist',
+  not_regular: 'is not a regular file',
+  unreadable: 'could not be read',
+}
+
 export async function verifyPatchApplicability(params: {
   repoRoot: string
   repo: string
@@ -253,20 +260,17 @@ export async function verifyPatchApplicability(params: {
       `Sensitive path denied: ${primaryRelFile}`,
     )
   }
-  const originalCitedContent = primaryRelFile ? safeReadRepoFile(repoRoot, primaryRelFile) : null
-  if (fixBefore.trim() && codeLocations.length > 0) {
-    const primary = codeLocations[0]!
-    if (originalCitedContent === null)
-      return failApplicability(
-        `Referenced file ${primary.file} does not exist in ${repo}.`,
-        `File not found: ${primary.file}`,
-      )
-    if (!originalCitedContent.includes(fixBefore))
-      return failApplicability(
-        `fixBefore does not match ${primary.file} verbatim.`,
-        'fixBefore mismatch',
-      )
-  }
+  const citedRead = primaryRelFile ? safeReadRepoFile(repoRoot, primaryRelFile) : null
+  // A patch may create the cited file, so without `fixBefore` only an unreadable one is refused.
+  if (citedRead && !citedRead.ok && (fixBefore.trim() || citedRead.error === 'unreadable'))
+    return failApplicability(
+      `Referenced file ${primaryRelFile} ${CITED_READ_ERROR[citedRead.error]} in ${repo}.`,
+    )
+  if (citedRead?.ok && fixBefore.trim() && !citedRead.value.includes(fixBefore))
+    return failApplicability(
+      `fixBefore does not match ${primaryRelFile} verbatim.`,
+      'fixBefore mismatch',
+    )
 
   const workDir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-patch-check-'))
   try {
@@ -304,10 +308,12 @@ export async function verifyPatchApplicability(params: {
       if (deletedPaths.has(primaryRelFile)) {
         fixAppliedToCitedFile = fixAfter !== undefined && fixAfter.trim() === ''
       } else {
-        const patchedRaw = safeReadRepoFile(workDir, primaryRelFile)
-        const patched = patchedRaw === null ? null : patchText(patchedRaw)
-        // `originalCitedContent` is admitted verbatim above; only the post-apply comparison reads the LF view.
-        const original = originalCitedContent === null ? null : patchText(originalCitedContent)
+        const patchedRead = safeReadRepoFile(workDir, primaryRelFile)
+        if (!patchedRead.ok && patchedRead.error === 'unreadable')
+          throw new Error(`Patched file ${primaryRelFile} could not be read.`)
+        const patched = patchedRead.ok ? patchText(patchedRead.value) : null
+        // `citedRead` is admitted verbatim above; only the post-apply comparison reads the LF view.
+        const original = citedRead?.ok ? patchText(citedRead.value) : null
         if (patched !== null && original !== null && patched.lf !== original.lf) {
           fixAppliedToCitedFile =
             fixAfter !== undefined

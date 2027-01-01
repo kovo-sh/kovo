@@ -9,7 +9,8 @@ import { z } from 'zod'
 import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
 import { isPatchWithheldPath } from './patch-path-custody.ts'
 import { parseRipgrepJsonRecords } from './patch-search-records.ts'
-import { safeReadRepoFile } from './patch-workflow-git.ts'
+import { mapResult, type Result } from '../core/fx/result.ts'
+import { safeReadRepoFile, type RepoReadFailure } from './patch-workflow-git.ts'
 import { admitRawRepoRelPath, type RepoRelPath } from './patch-workflow-types.ts'
 import { execOnPatchedRepoCopy } from './patch-workflow-validate.ts'
 import type { RegistryPolicy } from './repo-exec.ts'
@@ -67,26 +68,32 @@ export interface RepoFileLines {
   readonly content: string
 }
 
-/** Read exactly the requested lines through the repo jail; `null` when the file is absent or refused. */
+/** Read exactly the requested lines through the repo jail. */
 export function readRepoFileLines(
   ctx: Pick<AuthorToolContext, 'repoRoot' | 'onCounter'>,
   file: RepoRelPath,
   range: { startLine?: number; endLine?: number } = {},
-): RepoFileLines | null {
-  const raw = safeReadRepoFile(ctx.repoRoot, file)
-  if (raw === null) return null
-  const rows = raw.split('\n')
-  const startLine = range.startLine ?? 1
-  const endLine = Math.min(range.endLine ?? rows.length, rows.length)
-  const bounded = boundToolText(rows.slice(startLine - 1, endLine).join('\n'), ctx.onCounter)
-  return {
-    file,
-    totalLines: rows.length,
-    startLine,
-    endLine,
-    truncated: bounded.truncated,
-    content: bounded.text,
-  }
+): Result<RepoFileLines, RepoReadFailure> {
+  return mapResult(safeReadRepoFile(ctx.repoRoot, file), raw => {
+    const rows = raw.split('\n')
+    const startLine = range.startLine ?? 1
+    const endLine = Math.min(range.endLine ?? rows.length, rows.length)
+    const bounded = boundToolText(rows.slice(startLine - 1, endLine).join('\n'), ctx.onCounter)
+    return {
+      file,
+      totalLines: rows.length,
+      startLine,
+      endLine,
+      truncated: bounded.truncated,
+      content: bounded.text,
+    }
+  })
+}
+
+const READ_TOOL_ERROR: Readonly<Record<RepoReadFailure, string>> = {
+  absent: 'file not found or not a regular file',
+  not_regular: 'file not found or not a regular file',
+  unreadable: 'file could not be read',
 }
 
 /** Spawn ripgrep, collecting stdout up to the registered byte ceiling (the process is stopped past it). */
@@ -146,9 +153,9 @@ export async function runAuthorTool(
     }
     const lines = readRepoFileLines(ctx, file, req)
     return JSON.stringify(
-      lines
-        ? { tool: 'read', ...lines }
-        : { tool: 'read', file, error: 'file not found or not a regular file' },
+      lines.ok
+        ? { tool: 'read', ...lines.value }
+        : { tool: 'read', file, error: READ_TOOL_ERROR[lines.error] },
     )
   }
   if (req.tool === 'rg') {
