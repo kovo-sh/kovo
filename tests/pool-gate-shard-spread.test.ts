@@ -14,8 +14,8 @@
  *  - `selectShardFloorNode` refuses a call that omits a held-shard count (never a silent 0).
  *  - the last try of a sharded gate (`idleNode`) takes the least loaded calm node the gate runs nothing on, never an
  *    overloaded one: its whole load plus one task is at or under one per core, while a pre-queue check needs room for a
- *    whole shard there. Its new lease books that one core, until a whole shard goes on there; one it already holds keeps its lease, which counts as no load, and a pick that waits records no gate
- *    demand. `othersLoad` judges that node once nothing of the try is in the CPU window any more;
+ *    whole shard there. Its new lease books that one core, until a whole shard goes on there; one it already holds keeps
+ *    its lease, which counts as no load, and a pick that waits records no gate demand. `othersLoad` judges that node once nothing of the try is in the CPU window any more;
  *  - the straggler guard (pool-headroom-straggler) skips on a known hot reading and never on a missing one.
  * Real scheduler / headroom / ranking code; the lease ledger is an in-memory stand-in whose leases start 10 minutes
  * ago (past LAUNCH_CPU_DECAY_MS).

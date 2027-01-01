@@ -381,7 +381,8 @@ export function selectCheckFloorNode(
   { lastPlacedAt, cleanHeldShards, checksByNode, shardCores },
 ) {
   requireHeldCounts('selectCheckFloorNode', { cleanHeldShards })
-  if (!(shardCores > 0)) throw new TypeError('selectCheckFloorNode: shardCores must be billed cores')
+  if (!(shardCores > 0))
+    throw new TypeError('selectCheckFloorNode: shardCores must be billed cores')
   const { rows, rejected, floorChecks } = floorRows(nodes, inflightByNode, {
     lastPlacedAt,
     cleanHeldShards,

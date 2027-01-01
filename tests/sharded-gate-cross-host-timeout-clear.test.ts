@@ -882,7 +882,8 @@ test('the last try waits for the calm node, not the overloaded idle one, and run
   const { r, runs, log } = await gate(
     t,
     {
-      'kovo-worker-1': { timeout: TIMED },
+      // Node 2 is idle by the last try: its own shard ended before the first timeout.
+      'kovo-worker-1': { timeout: TIMED, waitFor: 'first-ended-kovo-worker-2' },
       'kovo-worker-2': { timeout: [TIMED[2]] },
       'kovo-worker-3': { waitFor: 'retry-ended-kovo-worker-2' },
     },
