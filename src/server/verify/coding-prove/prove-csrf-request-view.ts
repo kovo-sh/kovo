@@ -7,6 +7,7 @@ import {
   attestedCsrfDigestOf,
   csrfTokenDigest,
 } from '../../boundary/transport/broker-csrf-attestation.ts'
+import { observedCustodyText } from '../../core/http/body-observation.ts'
 import { orderedJsonReading, type WireJsonNode } from '../../core/json/wire-json.ts'
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import { requestPayloadOf, type RequestPayload } from '../../protocol/wire-payload.ts'
@@ -45,19 +46,47 @@ export function jsonNodeOf(v: unknown): WireJsonNode {
  * The request body as the target received it: the raw wire text decoded losslessly (every repeated JSON key, form
  * field or named `multipart/form-data` part of a header-declared boundary kept, in order; file parts keep their raw
  * text), the host-encoded `requestJson` only when the wire text has no JSON reading (no wire bytes, or WebSocket frames
- * the host encoded), else `opaque` (non-empty, undecoded: any unread leaf may be a token; an unparseable multipart
- * envelope stays opaque, never a partial field set) / `absent`. A form grammar applies only under its declared media type.
- * A byte-transport body is read from its structured wire parts, never its recorded transcript ({@link wireBodyViewOf}).
+ * the host encoded). A form grammar applies only under its declared media type. A byte-transport body is read from its
+ * structured wire parts, never its recorded transcript ({@link wireBodyViewOf}).
+ *   - `empty`: the request sent no body;
+ *   - `decoded`: every field is readable;
+ *   - `opaque_binary`: the host holds the sent content, but no field grammar reads it (raw bytes, a file part, an
+ *     unparseable envelope, undeclared text): any unread leaf may be a token, and no partial field set is ever returned;
+ *   - `unobserved`: a body was sent, but the record holds none of its content (only a digest, or only its framing headers).
  */
-type RequestBodyView =
-  | { readonly kind: 'json'; readonly node: WireJsonNode; readonly folded: unknown }
+export type RequestBodyReading =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'decoded'; readonly body: DecodedRequestBody }
+  | { readonly kind: 'opaque_binary' }
+  | { readonly kind: 'unobserved' }
+
+type DecodedRequestBody =
+  | { readonly format: 'json'; readonly node: WireJsonNode; readonly folded: unknown }
   | {
-      readonly kind: 'form'
+      readonly format: 'form'
       readonly pairs: readonly (readonly [string, string])[]
       readonly folded: Record<string, string | string[]>
     }
-  | { readonly kind: 'opaque' }
-  | { readonly kind: 'absent' }
+
+const formReading = (pairs: readonly (readonly [string, string])[]): RequestBodyReading => ({
+  kind: 'decoded',
+  body: { format: 'form', pairs, folded: foldWirePairs(pairs) },
+})
+
+/** What two readable bodies are compared by; `null`: the body was not read, so it shows nothing about its fields. */
+export function bodyFormatOf(reading: RequestBodyReading): 'empty' | 'json' | 'form' | null {
+  switch (reading.kind) {
+    case 'empty':
+      return 'empty'
+    case 'decoded':
+      return reading.body.format
+    case 'opaque_binary':
+    case 'unobserved':
+      return null
+    default:
+      return assertNever(reading, 'RequestBodyReading')
+  }
+}
 
 type BodyExchange = Pick<
   RecordedRoundExchange,
@@ -67,23 +96,26 @@ type BodyExchange = Pick<
 const headerOf = (ex: Pick<BodyExchange, 'requestHeaders'>, name: string): string | undefined =>
   Object.entries(ex.requestHeaders).find(([k]) => k.toLowerCase() === name)?.[1]
 
+/** The request's own framing headers declare a body (RFC 9112 §6), whatever the record kept of it. */
+const declaresBody = (ex: BodyExchange): boolean =>
+  Number(headerOf(ex, 'content-length') ?? 0) > 0 ||
+  headerOf(ex, 'transfer-encoding') !== undefined
+
 /**
  * A byte-transport body as sent: `multipart` parts that are all plain text fields are the form, in order. One binary or
  * file part (its bytes / filename are unread and may hold a token), or a raw byte body, makes the whole body opaque.
  */
-function wireBodyViewOf({ multipartParts }: ProveWireBody): RequestBodyView {
+function wireBodyViewOf({ multipartParts }: ProveWireBody): RequestBodyReading {
   const pairs: (readonly [string, string])[] = []
   for (const p of multipartParts ?? []) {
     if (p.value === undefined || p.contentBase64 !== undefined || p.filename !== undefined)
-      return { kind: 'opaque' }
+      return { kind: 'opaque_binary' }
     pairs.push([p.name, p.value])
   }
-  return multipartParts === undefined
-    ? { kind: 'opaque' }
-    : { kind: 'form', pairs, folded: foldWirePairs(pairs) }
+  return multipartParts === undefined ? { kind: 'opaque_binary' } : formReading(pairs)
 }
 
-export function requestBodyViewOf(ex: BodyExchange): RequestBodyView {
+export function requestBodyViewOf(ex: BodyExchange): RequestBodyReading {
   const sent = replayProveWireBody(ex)
   if (sent.multipartParts !== undefined || sent.bodyBase64 !== undefined)
     return wireBodyViewOf(sent)
@@ -92,34 +124,36 @@ export function requestBodyViewOf(ex: BodyExchange): RequestBodyView {
   if (payload.kind !== 'not_json') {
     const node = jsonPayloadNodeOf(payload)
     const folded = payload.kind === 'json_unique' ? payload.wire.value : payload.wire.lastWins
-    if (node !== undefined) return { kind: 'json', node, folded }
+    if (node !== undefined) return { kind: 'decoded', body: { format: 'json', node, folded } }
   }
   const host = ex.requestJson
-  if (host !== undefined) return { kind: 'json', node: jsonNodeOf(host), folded: host }
-  if (typeof wire !== 'string' || wire.length === 0) return { kind: 'absent' }
+  if (host !== undefined)
+    return { kind: 'decoded', body: { format: 'json', node: jsonNodeOf(host), folded: host } }
+  if (typeof wire !== 'string' || wire.length === 0)
+    return { kind: declaresBody(ex) ? 'unobserved' : 'empty' }
   const media = requestMediaTypeOf(ex.requestHeaders)
-  if (media === 'application/x-www-form-urlencoded') {
-    const pairs = queryPairsOf(new URLSearchParams(wire))
-    return { kind: 'form', pairs, folded: foldWirePairs(pairs) }
-  }
+  if (media === 'application/x-www-form-urlencoded')
+    return formReading(queryPairsOf(new URLSearchParams(wire)))
   const envelope =
     media === 'multipart/form-data'
       ? decodeMultipartEnvelope(headerOf(ex, 'content-type'), wire)
       : null
-  if (envelope === null || envelope.boundarySource !== 'header') return { kind: 'opaque' }
-  const pairs = envelope.parts.flatMap(p => (p.name === null ? [] : [[p.name, p.rawBody] as const]))
-  return { kind: 'form', pairs, folded: foldWirePairs(pairs) }
+  if (envelope === null || envelope.boundarySource !== 'header')
+    return { kind: observedCustodyText(wire) === null ? 'unobserved' : 'opaque_binary' }
+  return formReading(
+    envelope.parts.flatMap(p => (p.name === null ? [] : [[p.name, p.rawBody] as const])),
+  )
 }
 
 /**
  * The request body as one JSON value (the legacy single-reading projection protocol-state settlement reads): the
  * parsed JSON, else a decoded `application/x-www-form-urlencoded` body or the named parts of a header-declared
- * `multipart/form-data` envelope (a field sent more than once keeps every value, in order), else `undefined`. Carrier
- * custody never reads it: it reads {@link requestBodyViewOf} losslessly.
+ * `multipart/form-data` envelope (a field sent more than once keeps every value, in order), else `undefined`. A reader
+ * that words or decides on an unread body reads {@link requestBodyViewOf}, which tells the three other cases apart.
  */
 export function requestJsonOf(ex: BodyExchange): unknown {
-  const view = requestBodyViewOf(ex)
-  return view.kind === 'json' || view.kind === 'form' ? view.folded : undefined
+  const reading = requestBodyViewOf(ex)
+  return reading.kind === 'decoded' ? reading.body.folded : undefined
 }
 
 /**
@@ -142,11 +176,13 @@ export function nodeLeaves(root: WireJsonNode, rootPath: string): (readonly [str
   return out
 }
 
-/** Every non-empty string leaf a request body presents (none for an opaque or absent body). */
-export function bodyLeaves(view: RequestBodyView): string[] {
-  if (view.kind === 'json') return nodeLeaves(view.node, '$').map(([v]) => v)
-  if (view.kind === 'form') return view.pairs.map(([, v]) => v).filter(v => v.length > 0)
-  return []
+/** Every non-empty string leaf a request body presents (none for an empty or unread one: {@link bodyFormatOf}). */
+export function bodyLeaves(reading: RequestBodyReading): string[] {
+  if (reading.kind !== 'decoded') return []
+  const { body } = reading
+  return body.format === 'json'
+    ? nodeLeaves(body.node, '$').map(([v]) => v)
+    : body.pairs.map(([, v]) => v).filter(v => v.length > 0)
 }
 
 /**
@@ -191,10 +227,12 @@ export function requestCarriers(ex: RecordedRoundExchange): Carriers {
   }
   for (const [k, v] of queryPairsOfPathAndQuery(ex.pathAndQuery))
     add(`q:${k}`, { value: v, scalar: true })
-  const body = requestBodyViewOf(ex)
-  if (body.kind === 'form')
+  const reading = requestBodyViewOf(ex)
+  if (reading.kind !== 'decoded') return out
+  const { body } = reading
+  if (body.format === 'form')
     for (const [k, v] of body.pairs) add(`b:${k}`, { value: v, scalar: true })
-  if (body.kind === 'json' && isObjectNode(body.node))
+  if (body.format === 'json' && isObjectNode(body.node))
     for (const [k, v] of body.node.members)
       add(
         `b:${k}`,

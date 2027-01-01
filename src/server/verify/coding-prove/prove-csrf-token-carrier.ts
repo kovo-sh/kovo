@@ -47,6 +47,7 @@ import {
   type CsrfArmReader,
 } from './prove-csrf-cross-persona-replay.ts'
 import {
+  bodyFormatOf,
   bodyLeaves,
   brokerAddedNoToken,
   carrierIdentity,
@@ -398,7 +399,7 @@ const hostBoundToken = (ex: RecordedRoundExchange): boolean => ex.wireRequest?.c
  */
 function probePresentedLeaves(probe: RecordedRoundExchange): readonly string[] | undefined {
   const body = requestBodyViewOf(probe)
-  if (body.kind === 'opaque') return undefined
+  if (bodyFormatOf(body) === null) return undefined
   const headers = Object.entries(probe.requestHeaders).filter(
     ([k]) => !Object.hasOwn(FRAMING_HEADERS, k.toLowerCase()) && k.toLowerCase() !== 'cookie',
   )
@@ -632,13 +633,13 @@ function omissionDenials(
   want: Carriers,
 ): { readonly pinned: ReadonlySet<string>; readonly authDenied: ReadonlySet<string> } {
   const [pinned, authDenied] = [new Set<string>(), new Set<string>()]
-  const bodyKind = requestBodyViewOf(control).kind
+  const format = bodyFormatOf(requestBodyViewOf(control))
   const accepted = outcomeIsOk(foldOutcome(control)) || exchangeIsPostRedirectGet(control)
-  if (!accepted || bodyKind === 'opaque') return { pinned, authDenied }
+  if (!accepted || format === null) return { pinned, authDenied }
   for (const ex of state.exchanges) {
     if (ex.seq === control.seq || !brokerAddedNoToken(ex)) continue
     if (!sameCredential(control, ex) || !sameOperationFrame(control, ex)) continue
-    if (requestBodyViewOf(ex).kind !== bodyKind) continue
+    if (bodyFormatOf(requestBodyViewOf(ex)) !== format) continue
     const got = requestCarriers(ex)
     const omitted = [...want.keys()].filter(k => !got.has(k))
     if (omitted.length !== 1 || [...got.keys()].some(k => !want.has(k))) continue

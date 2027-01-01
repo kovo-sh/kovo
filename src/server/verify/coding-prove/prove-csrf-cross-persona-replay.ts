@@ -27,6 +27,7 @@ import {
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import {
   brokerAddedNoToken,
+  bodyFormatOf,
   carrierIdentity,
   requestBodyViewOf,
   requestCarriers,
@@ -100,8 +101,8 @@ function replaysControlValues(
   want: Carriers,
   candidateKeys: ReadonlySet<string>,
 ): boolean {
-  const body = requestBodyViewOf(control).kind
-  if (body === 'opaque' || requestBodyViewOf(hop).kind !== body) return false
+  const format = bodyFormatOf(requestBodyViewOf(control))
+  if (format === null || bodyFormatOf(requestBodyViewOf(hop)) !== format) return false
   if (!brokerAddedNoToken(hop) || !sameOperationFrame(control, hop)) return false
   const got = requestCarriers(hop)
   const omitted = [...want.keys()].filter(k => !got.has(k))

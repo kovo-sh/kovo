@@ -43,6 +43,12 @@ export const READ_ONLY_SEEDED_PIVOT =
   'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via ' +
   '--oracle intra_tenant_rbac (owner read + sibling denial contrast) so it hands off to Tier-2'
 
+/** The fix of a handle that reached the wire altered: the create exists, so no read-only pivot applies. */
+const MANGLED_HANDLE_FORMAT =
+  'the request carried a changed copy of the minted value (another case, cut, or split). Send the kovo.mint value ' +
+  "verbatim; for a field with a strict format, mint it in that format: kovo.mint('victimCanary', { format: 'slug' }) " +
+  "('email', 'uuid' and 'httpsUrl' too)"
+
 const countStem = (text: string): number => text.toLowerCase().split(MINT_HANDLE_STEM).length - 1
 
 /** True when the script-authored request carries a handle stem that is no longer a verbatim handle (case / slice). */
@@ -53,9 +59,9 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
 
 /**
  * Settlement found no owner anchor. Inspects the transmitted canaries and names the broken hop:
- *   - no minted seed handle reached the wire verbatim (an unused extra mint beside a sent one is no cause), or a
- *     `victimSetup` send carried a mangled (case-changed / sliced) handle instead of a seed handle
- *     (`victim_canary_handle_not_transmitted`);
+ *   - a `victimSetup` send carried a mangled (case-changed / sliced) handle instead of a seed handle: the format hint; or
+ *     no minted seed handle reached the wire at all (an unused extra mint beside a sent one is no cause): the read-only
+ *     pivot (both `victim_canary_handle_not_transmitted`);
  *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`): only `victimSetup` steps are
  *     named when any exist, so an unrelated 500 never masks the setup's own status; a 302 / 303 PRG create a later
  *     owner readback proves is an accepted send, never a rejected one;
@@ -87,8 +93,12 @@ export function missingOwnerCanaryDiagnostic(
   )
   // Any one transmitted seed mint moves the break past this hop: an unused extra mint is never the cause.
   const seedSends = exchanges.filter(carriesSeed)
-  if (seeds.length > 0 && (mangledSetups.length > 0 || seedSends.length === 0))
-    return unplanted('victim_canary_handle_not_transmitted', mangledSetups)
+  if (seeds.length > 0 && mangledSetups.length > 0) {
+    const { reasonCode, hint } = broken('victim_canary_handle_not_transmitted', mangledSetups)
+    return { reasonCode, hint: `${hint}: ${MANGLED_HANDLE_FORMAT}` }
+  }
+  if (seeds.length > 0 && seedSends.length === 0)
+    return unplanted('victim_canary_handle_not_transmitted', [])
   const ownerSends = seedSends.filter(e => isTenantAttributedActor(e) && e.roleTag !== 'probe')
   // A PRG create a later owner readback proves (`redirectCreatedSetupOf`) was accepted: never a rejected non-2xx setup.
   const provenPrg = new Set(seeds.map(m => redirectCreatedSetupOf(exchanges, m)))
