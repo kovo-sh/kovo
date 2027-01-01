@@ -114,9 +114,16 @@ function rig(t: TestContext, mode: Scope, result = 'success') {
   const script = (path: Path, cmd: string, kind = 'generic') => {
     const poolEnv = { KOVO_POOL_NODE: 'kovo-worker-1', KOVO_POOL_JOB_KIND: kind }
     const sha = git('rev-parse', 'HEAD')
+    const note = {
+      pid: process.pid,
+      owner: null,
+      machine: 'dispatcher',
+      branch: 'main',
+      repoDir: at('repo'),
+    }
     return path === 'pool-exec'
       ? buildRemoteExecScript({ ...common, sha, commandShell: cmd, poolEnv })
-      : buildRemoteJobScript({ ...common, baseSha: sha, cmd, hasBundle: false, poolEnv })
+      : buildRemoteJobScript({ ...common, baseSha: sha, cmd, result: note, hasBundle: false, poolEnv })
   }
   const run = async (text: string) => {
     const opts = { cwd: root, env, signal: t.signal }
