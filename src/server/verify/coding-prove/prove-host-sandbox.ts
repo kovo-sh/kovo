@@ -611,6 +611,10 @@ export function openRoundSandbox(
       bindArms([...Object.entries(single), ...controls.map((id): SlotArm => ['control', id])]),
     view,
     isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
+    isSinkHandle: handle => {
+      const kind = state.mints.get(handle)?.kind
+      return kind === 'browserExecNonce' || kind === 'oobCanary'
+    },
     record: () => {}, // settlement reads the phase ledger (`state.phases`), never this per-call tap
     afterControl: (control, slot) =>
       protocolStateDiffAfterControl(sendCore, state, input, control, slot),

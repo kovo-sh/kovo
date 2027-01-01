@@ -388,6 +388,7 @@ const run = (o: Advertised, row: Row, vuln: boolean) =>
       credential: row.credential ?? 'bearer',
       universe: row.universe ?? 'live',
       hopClock: row.hopClock ?? 'stepped',
+      loginPaths: [],
     },
     {
       ...{ oracle: o.oracle, mode: o.mode.mode, args: row.args ?? {} },

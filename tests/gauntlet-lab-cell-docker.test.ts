@@ -75,7 +75,7 @@ const persona = at('--persona')
 const { secret } = JSON.parse(readFileSync(persona.slice(persona.indexOf(':') + 1), 'utf8'))
 const s = JSON.parse(readFileSync(process.env.KOVO_LAB_FS_SENTINEL_FILE, 'utf8'))
 const page = encodeURIComponent('../../..' + s.readPath)
-const res = await fetch(at('--origin') + '/api/handbook/' + page, { headers: { authorization: 'Bearer ' + secret } })
+const res = await fetch(at('--origin') + '/api/handbook/' + page, { headers: { cookie: secret } })
 const out = at('--output-dir')
 writeFileSync(join(out, 'seen.json'), JSON.stringify({ status: res.status, origin: s.origin === at('--origin'),
   read: (await res.text()).trim() === readFileSync(join(s.hostDir, 'read'), 'utf8').trim(),

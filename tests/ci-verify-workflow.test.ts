@@ -226,7 +226,7 @@ test('verify aggregator needs every job and fails closed on any non-success resu
   const needs = Array.isArray(verify.needs) ? verify.needs : [verify.needs]
   const others = Object.keys(jobs).filter(n => n !== 'verify').sort()
   assert.deepEqual([...needs].sort(), others, 'verify must need every other job')
-  for (const required of ['static-and-typecheck', 'fast-tests', 'e2e-ui', 'boundaries', 'docker-smoke']) {
+  for (const required of ['static-and-typecheck', 'fast-tests', 'e2e-ui', 'boundaries', 'docker-smoke', 'plain-docker-suites']) {
     assert.ok(needs.includes(required), `verify must need ${required}`)
   }
   assert.equal(verify.if, 'always()', 'verify must run even when a needed job failed or was cancelled')
@@ -282,7 +282,7 @@ test('every full-history job creates a local main on release/v* pushes, right af
   const fullHistory = Object.entries(jobs).filter(([, job]) =>
     steps(job).some(s => s.uses?.startsWith('actions/checkout@') && s.with?.['fetch-depth'] === 0),
   )
-  assert.deepEqual(fullHistory.map(([name]) => name).sort(), ['e2e-ui', 'fast-tests', 'static-and-typecheck'])
+  assert.deepEqual(fullHistory.map(([name]) => name).sort(), ['e2e-ui', 'fast-tests', 'plain-docker-suites', 'static-and-typecheck'])
   const scripts = new Set<string>()
   for (const [name, job] of fullHistory) {
     const all = steps(job)

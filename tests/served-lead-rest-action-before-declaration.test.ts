@@ -63,7 +63,7 @@ function servedOps(ledger: RunSurfaceLedger, route: string): string[] {
   return servedLeadRowsOf(
     open,
     () => true,
-    () => ledger.snapshot().operations,
+    () => ledger.snapshot(),
   ).map(r => r.op)
 }
 

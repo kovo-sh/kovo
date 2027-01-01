@@ -11,10 +11,10 @@ import {
   replayDifferentialArm,
   replayRequestOf,
 } from '../src/server/verify/coding-prove/prove-control-replay.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -168,10 +168,7 @@ describe('replay request builder and spine refusals', () => {
 
   const refusalOf = async (srcs: readonly [RecordedProveExchange, RecordedProveExchange]) => {
     const counters: string[] = []
-    const core = { onCounter: (name: string) => counters.push(name) } as Pick<
-      ProveHostCore,
-      'onCounter'
-    > as ProveHostCore
+    const core = testProveHostCore({ onCounter: name => counters.push(name) })
     const family = 'query_differential'
     const [t, f] = srcs
     const out = await replayDifferentialArm(core, {} as RoundState, {

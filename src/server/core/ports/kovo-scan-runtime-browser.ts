@@ -160,6 +160,11 @@ export interface RuntimeBrowserDocumentHop {
    * cites); absent when the visit had no run recorder. Never fabricated: only a recorded exchange carries one.
    */
   readonly exchangeId?: string
+  /**
+   * Lowercased names of the persona headers the broker left out of this hop, which carried none of the persona's
+   * credentials: a browser sends only cookies when it loads a document. Absent = none were left out.
+   */
+  readonly withheldPersonaHeaders?: readonly string[]
 }
 
 /**

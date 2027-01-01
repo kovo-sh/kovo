@@ -12,6 +12,7 @@ import {
   withoutMarkers,
 } from '../src/server/boundary/browser/browser-credentials-mode.ts'
 import { CookiesUnknown } from '../src/server/boundary/browser/cors-fulfill-parity.ts'
+import type { LoopbackForwardHop } from '../src/server/boundary/egress/gateway-types.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { realGrant, type RealPersona, type SignedIn } from './helpers/real-grant.ts'
@@ -504,7 +505,7 @@ describe("the host's marker cookies", () => {
   const origin = 'https://app-a.test'
   const attached = (cookie: string, type?: string, headers: Record<string, string> = { origin }) =>
     attachedCookiesOf(
-      request({ ...headers, ...(cookie === '' ? {} : { cookie }) }, type) as never,
+      request({ ...headers, ...(cookie === '' ? {} : { cookie }) }, type),
       new URL(`https://${HOST}/items`),
       origin,
     )
@@ -548,7 +549,8 @@ describe("the host's marker cookies", () => {
     return { jar, markers }
   }
   const socket = new URL(`https://${HOST}/socket`)
-  const forward = (kind: string, url = socket) => ({ kind, url }) as never
+  const forward = (kind: 'tunnel' | 'request', url = socket): LoopbackForwardHop =>
+    kind === 'tunnel' ? { kind, url } : { kind, method: 'GET', url }
 
   test('are away while a socket dials, one socket of a host at a time, and back once the proxy saw it', async t => {
     const { jar, markers } = await marked(t)
@@ -560,22 +562,18 @@ describe("the host's marker cookies", () => {
     const release = await second
     assert.equal(jar.size, 0, 'the second socket dials without them too')
     // A request paused meanwhile is asked again, once every dial is over.
-    const again = markers.mustAskAgain(request({ origin }) as never)
+    const again = markers.mustAskAgain(request({ origin }))
     release()
     assert.equal(await again, true)
     assert.equal(jar.size, 3)
-    assert.equal(
-      await markers.mustAskAgain(request({ cookie: headerOf('Strict') }) as never),
-      false,
-    )
-    assert.equal(await markers.mustAskAgain(request({}, 'document') as never), false)
+    assert.equal(await markers.mustAskAgain(request({ cookie: headerOf('Strict') })), false)
+    assert.equal(await markers.mustAskAgain(request({}, 'document')), false)
   })
 
   test('a request paused while they are away is unknown, never cookie-less', async t => {
     const { markers } = await marked(t)
     const url = new URL(`https://${HOST}/items`)
-    const cookiesOf = (paused: ReturnType<typeof request>) =>
-      attachedCookiesOf(paused as never, url, origin)
+    const cookiesOf = (paused: ReturnType<typeof request>) => attachedCookiesOf(paused, url, origin)
     const before = request({ origin })
     markers.read(before, before.headers())
     assert.equal(cookiesOf(before), 'none')
@@ -625,10 +623,7 @@ describe("the host's marker cookies", () => {
     const paused = request({ origin })
     assert.equal(await markers.mustAskAgain(paused), false)
     assert.equal(await markers.sendBack(paused), null)
-    assert.throws(
-      () => attachedCookiesOf(paused as never, new URL(paused.url()), origin),
-      CookiesUnknown,
-    )
+    assert.throws(() => attachedCookiesOf(paused, new URL(paused.url()), origin), CookiesUnknown)
   })
 
   test("a window's navigation is told from a frame's", () => {
@@ -637,7 +632,7 @@ describe("the host's marker cookies", () => {
         {
           ...request({ origin, cookie: headerOf('None') }, 'document'),
           ...{ isNavigationRequest: () => true, frame },
-        } as never,
+        },
         new URL(`https://${HOST}/items`),
         origin,
       )

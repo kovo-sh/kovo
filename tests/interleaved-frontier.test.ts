@@ -118,7 +118,11 @@ describe('the open work', () => {
       s.line('GET /notes/:id'),
       `OP\tGET /notes/:id @${ORIGIN}\topen\tgetStatuses=500/404\tstateChangingSent=none`,
     )
-    assert.doesNotMatch(s.line('GET /plain'), /stateChangingSent/)
+    assert.match(
+      s.line('GET /plain'),
+      /\tstateChangingSent=none\t/,
+      'a path with no id is no exception',
+    )
     for (const path of ['/items/7', '/notes/7']) s.answer(`DELETE ${path}`, 'mia', 405)
     assert.doesNotMatch(s.line('GET /items/:id'), /stateChangingSent/)
     assert.ok(!s.names().includes('GET /notes/:id'))
