@@ -18,6 +18,7 @@ import {
   type Tier2VerifiedCvss31,
 } from './cvss-v31.ts'
 import { settledClassOf } from './judged-lead-class.ts'
+import { storedRoundOf } from './leads/stored-sink-outranked-writer.ts'
 import { firstDeltaOf, readbackDeltaOf } from './policy-corroboration/readback-delta.ts'
 import type { LiveEffectWitness } from './policy-corroboration/thin-wire-effect.ts'
 import {
@@ -112,7 +113,7 @@ function isCrossTenant(
     case 'minted_credential_reach':
       return isOfForeignTenant(snapshot, probe, reachedPersonaOf(effect.counterparty), null)
     case 'stored_sink_execution':
-      return false
+      return storedWriterFactsOf(snapshot).crossTenant
     default:
       return assertNever(effect, 'LiveEffectWitness')
   }
@@ -143,14 +144,33 @@ function changedNothing(
   return snapshot === null || probe === undefined || readbackDeltaOf(snapshot, probe) === null
 }
 
+/**
+ * The actor of a stored script is whoever sent the write that planted it, never the viewer whose page load is the probe. An
+ * account of no declared privilege stays unattested, whatever role its persona row names. A visitor without an account
+ * belongs to no tenant, so reaching one crosses none.
+ */
+function storedWriterFactsOf(
+  snapshot: KernelInputSnapshotV1 | null,
+): Pick<Tier2CvssFacts, 'actorTier' | 'crossTenant'> {
+  const round = snapshot === null ? null : storedRoundOf(snapshot)
+  if (snapshot === null || round === null) return { actorTier: 'unattested', crossTenant: false }
+  const { writer, write, view } = round
+  return {
+    actorTier: writer === 'undeclared' ? 'unattested' : actorTierOf(snapshot, write),
+    crossTenant:
+      view.actorPersona !== null &&
+      !isAnonymousKisFact(snapshot, view) &&
+      isOfForeignTenant(snapshot, write, view.actorPersona, view.actorTenant ?? null),
+  }
+}
+
 function tier2CvssFactsOf(
   { method, effect, effectDataClass, snapshot }: JudgedAttempt,
   vulnClass: string,
 ): Tier2CvssFacts {
   const base = { vulnClass, effectDataClass }
-  // The probe is the viewer's page load, never the request that planted the script: its writer is unattested.
   if (effect.kind === 'stored_sink_execution')
-    return { ...base, method: 'POST', actorTier: 'unattested', crossTenant: false }
+    return { ...base, method: 'POST', ...storedWriterFactsOf(snapshot) }
   const probe = snapshot?.facts.find(f => f.exchangeId === effect.probeExchangeId)
   const isAttested = snapshot !== null && probe !== undefined
   return {
