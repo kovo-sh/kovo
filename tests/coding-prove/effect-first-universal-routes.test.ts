@@ -34,6 +34,7 @@ import {
   type ProveWitnessKind,
   type SealedRoundFacts,
   sealedRoundFactsOf,
+  NO_CLAIM_FACTS,
   SILENT_HOST_SENSORS,
 } from '../../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { createHostFactLog } from '../../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
@@ -337,7 +338,7 @@ function factsOf(
     [],
     NON_AUTHZ_PREMISE_MINTS,
     NO_CROSS_SITE_SURFACE,
-    { paramNames: new Set(params), ownerCanaryServedIn: new Set(), signedInJar: null },
+    { ...NO_CLAIM_FACTS, paramNames: new Set(params) },
     SILENT_HOST_SENSORS,
   )
 }

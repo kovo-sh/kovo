@@ -190,12 +190,15 @@ export interface RoundClaimFacts {
   readonly ownerCanaryServedIn: ReadonlySet<string>
   /** What the `kovo.jar()` the probe signed in held before it (`null`: the probe signed in no such jar). */
   readonly signedInJar: PreProbeJarStanding | null
+  /** Whether the probe named the planted `fsSentinel` file and sent no write nonce (`probeReadsFsSentinel`). */
+  readonly readsFsSentinel: boolean
 }
 
 export const NO_CLAIM_FACTS: RoundClaimFacts = Object.freeze({
   paramNames: new Set<string>(),
   ownerCanaryServedIn: new Set<string>(),
   signedInJar: null,
+  readsFsSentinel: false,
 })
 
 /** The digest of a round no physical sensor watched. */

@@ -128,6 +128,7 @@ function factsOf(hops: readonly Hop[], shape: RoundShape = {}): SealedRoundFacts
       paramNames: new Set(params),
       ownerCanaryServedIn: new Set(shows.flatMap(slot => idOf(slot) ?? [])),
       signedInJar: null,
+      readsFsSentinel: false,
     },
     SILENT_HOST_SENSORS,
   )
