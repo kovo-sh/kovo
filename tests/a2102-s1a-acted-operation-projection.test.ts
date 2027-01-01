@@ -3,7 +3,8 @@
  * projection, adapter, ledger and board):
  *   - a verdict on access control hides no other open claim of an operation the app acted on;
  *   - a `GET` that issued a session by redirect is listed like a write, and gives its lead a row;
- *   - a bounce to a login challenge, a plain read of one persona and a settled write are named nowhere.
+ *   - a plain read of one persona is listed like any other;
+ *   - a bounce to a login challenge and a settled write are named nowhere.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -156,7 +157,7 @@ describe('a write the app acted on', () => {
 })
 
 describe('a read served to one persona', () => {
-  it('TP: is named while it owes a credential claim or shows a marker another persona stored', () => {
+  it('TP: is named beside the writes, in the order served', () => {
     const s = surface()
     s.send('GET /token', 'mia', 200, { setCookie: COOKIE })
     const writeExchangeId = s.send('PATCH /profile', 'bob', 200)
@@ -177,10 +178,11 @@ describe('a read served to one persona', () => {
     )
   })
 
-  it('clean twin: a plain one is left to the counts', () => {
+  it('TP: a plain one is named with its open claims, as the counts have it', () => {
     const s = surface()
     for (const path of ['/about', '/profile', '/help']) s.send(`GET ${path}`, 'mia', 200)
-    assert.equal(s.named(), '')
+    const ALL = '(authz,input_execution,header_contract)'
+    assert.equal(s.named(), `GET /about ${ALL}; GET /profile ${ALL}; GET /help ${ALL}`)
     assert.equal(s.adapter.tally().openWork.unprovedReadsCount, 3)
   })
 })

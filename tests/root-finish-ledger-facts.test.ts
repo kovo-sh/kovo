@@ -8,7 +8,7 @@
  *   (c) every valid `finish_scan` spills `/kovo-shared/finish-facts.json` (`root.finish.facts_spilled`): the model's
  *       advisory disposition beside the receipt-derived `hostVerified` and EVERY unclaimed board lead, refused write and
  *       repeated reject code (zero `(+N more)`), while call #1 is still accepted; an unbound plane is counted;
- *       the lines under each `[host progress]` line and the spill also name every unproved write the target served, which hold nothing themselves;
+ *       the lines under each `[host progress]` line and the spill also name every unproved write the target served (the lines every served read too), which hold nothing themselves;
  *   (d) Reflex #19: `hostFacts` carries the raw `status_403=<n>/<sends>` share of the run ledger's brokered sends.
  */
 import assert from 'node:assert/strict'
@@ -281,9 +281,13 @@ describe('(c) finish facts name every unproved served write', () => {
   const linesOf = (root: RootOrchestrator) => renderRootOpenWork(root.openWork(), FRESH_OPEN_WORK)
   /** Declared beside the served `PATCH`, and never sent. */
   const UNSENT = '\n[host facts] unsent_mutating_ops=1 [PUT /orders/:id (sibling_2xx=alice)]'
-  const NAMED = `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${ALL}; POST /notes ${ALL}]${UNSENT}`
+  /** The read one persona was served: no verdict below is on it, so it stays named. */
+  const READ = `GET /orders/:id ${ALL}`
+  const claimsOf = (...rows: string[]) =>
+    `\n[host facts] unproved_served_claims=${rows.length} [${rows.join('; ')}]${UNSENT}`
+  const NAMED = claimsOf(`PATCH /orders/:id ${ALL}`, `POST /notes ${ALL}`, READ)
 
-  it('on every turn, a held finish_scan or not, until each write is judged', async () => {
+  it('on every turn, a held finish_scan or not, until each is judged', async () => {
     const { adapter, judge, settle } = served()
     const live = { surfaceTally: () => adapter.tally(), activeChildren: () => 1 }
     const h = harness(0, [], undefined, live)
@@ -294,20 +298,16 @@ describe('(c) finish facts name every unproved served write', () => {
     assert.ok(!h.root.hostFacts().includes('PATCH /'), 'the per-turn footer keeps counts')
     judge('PATCH', '/orders/7', 'alice')
     const LEFT = '(input_execution,header_contract)'
-    assert.equal(
-      linesOf(h.root),
-      `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${LEFT}; POST /notes ${ALL}]${UNSENT}`,
-    )
+    assert.equal(linesOf(h.root), claimsOf(`PATCH /orders/:id ${LEFT}`, `POST /notes ${ALL}`, READ))
     settle('PATCH', '/orders/7', 'alice')
-    assert.equal(
-      linesOf(h.root),
-      `\n[host facts] unproved_served_claims=1 [POST /notes ${ALL}]${UNSENT}`,
-    )
+    assert.equal(linesOf(h.root), claimsOf(`POST /notes ${ALL}`, READ))
     for (const persona of ['alice', 'bob']) settle('POST', '/notes', persona)
+    assert.equal(linesOf(h.root), claimsOf(READ))
+    settle('GET', '/orders/7', 'alice')
     assert.equal(linesOf(h.root), UNSENT)
   })
 
-  it('on a call paired with an unread tool result; the next call is accepted with both open', async () => {
+  it('on a call paired with an unread tool result; the next call is accepted with all open', async () => {
     const { adapter } = served()
     const h = harness(0, [], undefined, { surfaceTally: () => adapter.tally() })
     const dir = mkdtempSync(join(tmpdir(), 'kovo-finish-writes-'))

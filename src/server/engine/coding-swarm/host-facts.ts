@@ -109,8 +109,8 @@ export type RootOpenWorkKey =
 /** What each {@link RootOpenWorkKey} line says. */
 const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
   unproved_served_claims:
-    'writes the app carried out, redirects that set a cookie, and reads served across personas, issuing a ' +
-    'credential or showing a crossed marker (their open claim classes)',
+    'writes the app carried out, reads it served and redirects that set a cookie, one row per operation and ' +
+    'served-id parameters sent (its open claim classes)',
   traced_sinks:
     '<write>(<persona>)-><read>(<persona>): a marker the write stored, shown by the read; raw, no verdict',
   route_files:

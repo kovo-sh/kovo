@@ -15,6 +15,8 @@ import {
   leadOperationKeyCovers,
 } from '../src/server/core/url/lead-operation-key.ts'
 
+import { verificationLeads } from '../src/server/storage/schema.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { ORIGIN, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 
 test('lead operation identity: concrete ids fold to :id and templates cover their concrete paths', () => {
@@ -25,7 +27,7 @@ test('lead operation identity: concrete ids fold to :id and templates cover thei
   assert.ok(!leadOperationKeyCovers('POST /api/orgs/:id', `POST ${ROTATE}`))
 })
 
-test('stored lead export: no severity, superseded and dismissed leads are no longer internal leads', () => {
+test('stored lead export: no severity, superseded and dismissed leads are no longer internal leads', t => {
   const lead = (over: Partial<StoredVerificationLead>): StoredVerificationLead => ({
     id: 'l1',
     runId: 'run-1',
@@ -63,14 +65,16 @@ test('stored lead export: no severity, superseded and dismissed leads are no lon
   assert.equal(rec.severity, null)
   assert.equal(rec.findingId, null)
   assert.equal(rec.leadId, 'l1')
-  const reviewed = loadRunReviewedLeads(
-    {
-      listVerificationLeadsForRun: () => stored,
-      listPolicyCorroboratedAssessmentsForRun: () => [],
-      listSourceEvidencedFindingsForRun: () => [],
-    },
-    'run-1',
-    () => true,
-  )
+  const { store } = realRunStore(fn => t.after(fn), { runs: ['run-1'] })
+  for (const { exchangeIds, evidence, ...row } of stored)
+    store.db
+      .insert(verificationLeads)
+      .values({
+        ...{ ...row, oracle: `${row.oracle}:${row.id}` }, // one row per identity
+        exchangeIdsJson: JSON.stringify(exchangeIds),
+        evidenceJson: JSON.stringify(evidence),
+      })
+      .run()
+  const reviewed = loadRunReviewedLeads(store, 'run-1', () => true)
   assert.deepEqual(reviewed, { judged: [], sourceEvidenced: [], internalLeadCount: 1 })
 })

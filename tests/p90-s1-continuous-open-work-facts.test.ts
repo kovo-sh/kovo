@@ -1,6 +1,6 @@
 /**
  * The Root reads its open work on every turn, before any `finish_scan` (< 5s, $0):
- *   - each served write and each read served across personas with an open claim is named with its open claim
+ *   - each served write and each served read with an open claim is named with its open claim
  *     classes under the `[host progress]` line, by changed row afterwards, and none of them holds a `finish_scan`;
  *   - each file with a registered route shows how many operations are registered there beside the line ranges `bash`
  *     results really served a session, so one registered route never reads as a covered file.
@@ -166,13 +166,16 @@ const finish = (root: RootOrchestrator) =>
 describe('open claims on served operations', () => {
   const ALL = '(authz,input_execution,header_contract)'
 
-  test('a write and a cross-persona read are named before finish_scan, whose call #1 is accepted', async t => {
+  test('a write and each served read are named before finish_scan, whose call #1 is accepted', async t => {
     const h = harness(t)
     assert.equal(h.turn('unproved_served_claims'), null)
     for (const persona of ['alice', 'bob']) h.answer('GET', '/orders/7', persona, 200)
     h.answer('POST', '/notes', 'alice', 201)
-    h.answer('GET', '/profile', 'alice', 200) // one persona alone: no cross-persona read
-    assert.equal(h.turn('unproved_served_claims'), `2 [POST /notes ${ALL}; GET /orders/:id ${ALL}]`)
+    h.answer('GET', '/profile', 'alice', 200) // one persona alone is named too
+    assert.equal(
+      h.turn('unproved_served_claims'),
+      `3 [POST /notes ${ALL}; GET /orders/:id ${ALL}; GET /profile ${ALL}]`,
+    )
     assert.equal((await finish(h.root)).kind, 'finished')
     assert.deepEqual(
       h.counters.filter(c => /held|refused/.test(c)),
