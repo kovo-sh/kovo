@@ -32,6 +32,7 @@ import type {
 import { registerCanaryRelayBinding, unregisterCanaryRelayBinding } from '../../core/ports/canary-relay-binding.ts'
 import { oobRelayModulePort, type CanaryRow } from '../../core/ports/storage-boundary-ports.ts'
 import { canaryImdsBaseUrl, canaryImdsListenerConfig, canaryListenerHosts } from '../../core/config/canary-host.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { attempt, stageFault, stageOk } from '../../core/result/stage-result.ts'
 import type { StageFailure, StageResult } from '../../core/result/stage-result.ts'
 import { assertValidRunId } from '../../run-context.ts'
@@ -132,9 +133,11 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     super()
     this.defaultStorage = options.storage
     this.now = options.now ?? (() => Date.now())
-    const configuredPublic = oobRelayModulePort().normalizePublicBaseUrl(
+    const fromEnv = oobRelayModulePort().normalizePublicBaseUrl(
       process.env.KOVO_CANARY_PUBLIC_URL ?? process.env.KOVO_CANARY_BASE_URL,
     )
+    // An invalid URL is no base yet: `startListener` refuses it, and without a listener no callback can arrive.
+    const configuredPublic = isErr(fromEnv) ? null : fromEnv.value
     registerLabDnsSink(this)
     this.adoptPublicBaseUrl(configuredPublic)
     this.dnsDomain = inferDnsDomain(options.dnsDomain, configuredPublic)
@@ -346,7 +349,11 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     const resolvedPublic = oobRelayModulePort().normalizePublicBaseUrl(
       options.publicBaseUrl ?? process.env.KOVO_CANARY_PUBLIC_URL ?? process.env.KOVO_CANARY_BASE_URL,
     )
-    this.adoptPublicBaseUrl(resolvedPublic)
+    if (isErr(resolvedPublic))
+      throw new Error(
+        'The canary public URL is not a valid http(s) URL. Correct KOVO_CANARY_PUBLIC_URL (or KOVO_CANARY_BASE_URL).',
+      )
+    this.adoptPublicBaseUrl(resolvedPublic.value)
     const imdsBase = canaryImdsBaseUrl(options.imdsBaseUrl)
     if (imdsBase) this.configuredImdsBaseUrl = imdsBase
     this.dnsDomain = inferDnsDomain(options.dnsDomain, this.configuredPublicBase())

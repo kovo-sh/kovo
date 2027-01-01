@@ -7,14 +7,14 @@
  * One decrementing decoded-byte budget (the caller's registered ceiling) is shared by every member of one body, stored
  * members included, so a nested or self-similar archive terminates on the budget alone (no depth or ratio heuristic);
  * the walk keeps its own explicit stack, so nesting depth never reaches the JS call stack.
- * A body that opens with an archive magic (or carries a readable ZIP directory) but cannot be read whole (corrupt
+ * A body that opens with an archive magic (or ends in a ZIP end record, whatever bytes precede the archive) but cannot be read whole (corrupt
  * directory, encrypted entry, ZIP64, a codec other than stored / deflate, a corrupt or over-budget stream, a cut tar) is
  * `unscannable`: the caller must withhold its bytes, never mark them clean.
  */
 import { gunzip, isGzipMagic } from './archive-gzip.ts'
 import { isTarHeader, parseTar } from './archive-tar.ts'
 import { inflateRaw } from './inflate.ts'
-import { parseZipDirectory } from './zip-directory.ts'
+import { parseZipDirectory, type ZipDirectoryReject } from './zip-directory.ts'
 
 export type ArchiveMemberScan =
   /** Every member's exact bytes (empty when the body is no archive). */
@@ -22,6 +22,8 @@ export type ArchiveMemberScan =
   | { readonly kind: 'unscannable' }
 
 const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04]
+/** An end record alone: an archive of no members and no comment, so nothing in it is hidden from a raw-byte scan. */
+const ZIP_EMPTY_ARCHIVE_BYTES = 22
 const ZIP_STORED = 0
 const ZIP_DEFLATE = 8
 const ZIP_ENCRYPTED_FLAGS = 0x41 // traditional (bit 0) or strong (bit 6) encryption
@@ -40,9 +42,19 @@ const spend = (w: Walk, n: number): void => {
   w.remaining -= n
 }
 
+/**
+ * Whether bytes the directory parser rejected are still a ZIP: they open with a local header (a cut download), or an end
+ * record closes them (a self-extracting stub or other prefix, a duplicate name, a header mismatch).
+ */
+function isRejectedZip(b: Uint8Array, detail: ZipDirectoryReject): boolean {
+  if (ZIP_MAGIC.every((c, k) => b[k] === c)) return true
+  const hasEndRecord = detail !== 'eocd_missing' && detail !== 'too_short'
+  return hasEndRecord && b.length > ZIP_EMPTY_ARCHIVE_BYTES
+}
+
 function zipMembers(b: Uint8Array, w: Walk): readonly Uint8Array[] | null {
   const dir = parseZipDirectory(b)
-  if (!dir.ok) return ZIP_MAGIC.every((c, k) => b[k] === c) ? unscannable() : null
+  if (!dir.ok) return isRejectedZip(b, dir.detail) ? unscannable() : null
   if (dir.zip64) return unscannable()
   return dir.entries.map(e => {
     if (e.flags & ZIP_ENCRYPTED_FLAGS) return unscannable()

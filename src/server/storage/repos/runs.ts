@@ -22,7 +22,7 @@ import type { z } from 'zod'
 import {
   defaultBudgetRequests, defaultBudgetUsd, defaultLabBudgetRequests, defaultMaxRpsPerOrigin,
   defaultPublicBudgetRequests, defaultWorkerConcurrency, defaultWorkerMaxTurns,
-  type ApprovalPolicy, type ApprovalScope, type ApprovedEndpointPattern,
+  type ApprovalPolicy, type ApprovalChoice, type ApprovedEndpointPattern,
   type CapabilityTier, type Finding, type ReportBody, type RunCommand, type RunCoverageSummary, type newRun,
 } from '../../../domain.ts'
 import { canResumeRun, isTerminalRunStatus } from '../../run-status.ts'
@@ -482,15 +482,9 @@ export class RunsRepository extends RunsScopeRepository {
   decideApproval(
     run: Run,
     approvalId: string,
-    decision: 'approved' | 'denied',
-    scope?: ApprovalScope,
-    leaseOptions?: {
-      expiresInMs?: number | undefined
-      maxUses?: number | undefined
-      crossPersona?: boolean | undefined
-    },
+    choice: ApprovalChoice,
   ): ApprovalRequest {
-    return decideApprovalRequest(this.host, run, approvalId, decision, scope, leaseOptions)
+    return decideApprovalRequest(this.host, run, approvalId, choice)
   }
 
   // --- Run Creation, Workers, Scope Revocation, Reports & Commands ---
@@ -702,11 +696,7 @@ export class RunsRepository extends RunsScopeRepository {
           injectHintCommand(this.host, run, input)
           break
         case 'decide_approval':
-          this.decideApproval(run, input.approvalId, input.decision, input.scope, {
-            expiresInMs: input.expiresInMs,
-            maxUses: input.maxUses,
-            crossPersona: input.crossPersona,
-          })
+          this.decideApproval(run, input.approvalId, input)
           break
         case 'set_approval_policy':
           this.setApprovalPolicy(run, input.approvalPolicy)

@@ -4,9 +4,13 @@
  * the mint.
  */
 import { REDACTED } from '../../../secret-redaction.ts'
+import { observedCustodyText } from '../../core/http/body-observation.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { hostPartFields } from '../../kernel/support/host-part-fields.ts'
+import type { DecodedRequest } from '../../protocol/operation-types.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { ReadWindow } from './readback-delta.ts'
 import { isGrantOnWire } from './state-pollution.ts'
 import {
   decodedRequestOf,
@@ -15,6 +19,7 @@ import {
   objectArgsOf,
   probeReachOf,
   requestTextOf,
+  statusMayHaveLanded,
 } from './wire-facts.ts'
 
 /** The request headers say it carried a body (no headers recorded: it may have). */
@@ -24,10 +29,21 @@ const declaresBody = ({ requestHeaders }: KisFact): boolean =>
   headerCI(requestHeaders, 'transfer-encoding') !== '' ||
   Number(headerCI(requestHeaders, 'content-length')) !== 0
 
+/**
+ * The multipart body the prover sent, recorded part by part as plain text. No protocol reads that record as arguments, yet
+ * it holds every byte sent; a part that was only hashed, or is not declared text, leaves the whole body unread.
+ */
+const isTextPartRecord = ({ requestBody: body }: KisFact, decoded: DecodedRequest): boolean =>
+  decoded.transport === 'rest' &&
+  decoded.fidelity.kind === 'exact' &&
+  typeof body === 'string' &&
+  observedCustodyText(body) !== null &&
+  hostPartFields(body) !== null
+
 /** Everything a request sent, as folded text; `null`: some of it cannot be read. */
 export function sentTextOf(f: KisFact): string | null {
   const decoded = decodedRequestOf(f)
-  const args = objectArgsOf(f, decoded)
+  const args = objectArgsOf(f, decoded) ?? (isTextPartRecord(f, decoded) ? {} : null)
   if (args === null) return null
   const { requestBody: body } = f
   if (body === undefined || body === null || body === '') {
@@ -40,17 +56,23 @@ export function sentTextOf(f: KisFact): string | null {
   return `${requestTextOf(f)}\n${JSON.stringify(args).toLowerCase()}`
 }
 
-/** The prober's own `attacker_mutation` mints (folded) that its probe sent and no other recorded request carries. */
+/**
+ * The prober's own `attacker_mutation` mints (folded) that its probe sent and no other recorded request carries, but for one
+ * that cannot have put it in the read `after`: refused, and sent once that read had ended (the host's own anonymous control
+ * re-sends an upload whole, mint included).
+ */
 export function probeOnlyMintsOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
+  { after, precedes }: Pick<ReadWindow, 'after' | 'precedes'>,
 ): readonly string[] {
   const own = snapshot.canaries
     .filter(c => c.purpose === EFFECT_MINT && c.ownerPersona === probe.actorPersona)
     .map(c => c.value.trim().toLowerCase())
     .filter(mint => mint !== '' && requestTextOf(probe).includes(mint))
   if (own.length === 0) return []
-  const others = snapshot.facts.filter(f => f !== probe).map(sentTextOf)
+  const isTooLate = (f: KisFact): boolean => !statusMayHaveLanded(f.status) && precedes(after, f)
+  const others = snapshot.facts.filter(f => f !== probe && !isTooLate(f)).map(sentTextOf)
   return own.filter(mint => others.every(text => text !== null && !text.includes(mint)))
 }
 

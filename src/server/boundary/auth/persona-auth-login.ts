@@ -96,7 +96,7 @@ import { openMailedLink } from './sign-in-mailed-link.ts'
 import type { PageJudge } from './sign-in-on-page.ts'
 import {
   accountTyping,
-  asksAddressAgain,
+  asksToSignInAgain,
   assertDeclaredField,
   noFormOn,
   pressHandOff,
@@ -211,6 +211,8 @@ export async function browserLoginStrategy(
   let openedPage = blocks.openPage()
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
+  // The origins of the pages it was typed into.
+  const typedAt = new Set<string>()
   const wroteAnything = (): boolean =>
     browsing.kind !== 'none' && (browsing.wroteBefore || browsing.browser.writes.wroteAnything())
   const typedSecrets = () => typed.filter(value => value !== email)
@@ -441,6 +443,7 @@ export async function browserLoginStrategy(
         writes.beforeTyping()
         observer.observeTyping()
         typed.push(value)
+        typedAt.add(new URL(opened().page.url()).origin)
         codeTyped ||= how === 'key_by_key'
       },
     })
@@ -693,16 +696,13 @@ export async function browserLoginStrategy(
       const failed = await failedReturn(at)
       if (failed !== null) throw failed
     }
-    // Structural completion check (vendor-agnostic): still on the login origin with the sign-in form rendered means
-    // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
-    if (
-      (proof.kind === 'mailed' && (await asksAddressAgain(page, loginTarget.url, emailField))) ||
-      (new URL(page.url()).origin === loginTarget.url.origin && (await forms.rendered()))
-    ) {
+    const asks = { loginUrl: loginTarget.url, typedAt, emailField, forms }
+    if (await asksToSignInAgain(page, proof, asks)) {
       await assertKeptCookies()
+      const atProvider = responderOf(new URL(page.url()).origin) === 'identity_provider'
       const otherwise =
         'Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based persona instead'
-      throw askedAgain(proof, { ...signedInAt, otherwise })
+      throw askedAgain(proof, { ...signedInAt, otherwise, atProvider })
     }
 
     const cookieRecords = await appCookies()

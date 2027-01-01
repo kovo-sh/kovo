@@ -1,4 +1,5 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
+import { assertNever } from '../../run-status.ts'
 import type { DeclaredParam, ParamName } from '../../protocol/param-name-types.ts'
 import { s0EpochOf, type S0Epoch } from '../ids/state-plane.ts'
 import type {
@@ -76,6 +77,36 @@ export interface GraphqlErrorReading {
 export type RequestAuthCarrier = 'cookie_only' | 'non_cookie' | 'mixed' | 'anonymous' | 'unattested'
 
 /**
+ * What a signed-out request presented that an app could read as a key: the names (never a value) of its headers that are
+ * neither transport, request shaping nor anti-forgery, and of its recorded credential parameters. A cookie the server
+ * hands any visitor is none. `bare`: nothing. `carrierNames`: lowercased, sorted and distinct, never empty.
+ */
+export type AnonymousCarrierFootprint =
+  | { readonly kind: 'bare' }
+  | { readonly kind: 'presented'; readonly carrierNames: readonly string[] }
+
+/** The carriers a footprint names (`[]`: a bare request). */
+export function carrierNamesOf(f: AnonymousCarrierFootprint): readonly string[] {
+  switch (f.kind) {
+    case 'bare':
+      return []
+    case 'presented':
+      return f.carrierNames
+    default:
+      return assertNever(f)
+  }
+}
+
+/** Whether `a` presented only carriers `b` did too, and left at least one of them out. */
+export function presentsFewerCarriers(
+  a: AnonymousCarrierFootprint,
+  b: AnonymousCarrierFootprint,
+): boolean {
+  const [mine, theirs] = [carrierNamesOf(a), new Set(carrierNamesOf(b))]
+  return mine.length < theirs.size && mine.every(name => theirs.has(name))
+}
+
+/**
  * What an answer has to do with a credential, never a value of one. `issued`: the answers of its row handed one over
  * (`responseCredentialIssuance`). `issuing_exchange`: its request set a value that the later exchange `exchangeId` sent and
  * was answered with a credential (`credentialLinkReader`). `none`: neither, or no tapped hop shows it.
@@ -115,6 +146,8 @@ export interface SurfaceSighting {
   readonly credentialBearing: CredentialBearing
   /** What signed the request in. Left out: `unattested`, or the row predates the field. */
   readonly requestAuth?: Exclude<RequestAuthCarrier, 'unattested'> | undefined
+  /** What a signed-out request presented. Left out: the request was signed in, no record says, or the row predates the field. */
+  readonly anonymousCarriers?: AnonymousCarrierFootprint | undefined
   /** Left out: no GraphQL answer with errors, no tapped hop shows it, or the row predates the field. */
   readonly graphqlErrors?: GraphqlErrorReading | undefined
   /**
@@ -224,8 +257,8 @@ interface SentAction {
 }
 
 /**
- * One distinct `(universe, persona, request credential carrier, status, redirect target, undeclared action, served-id
- * parameters, attested owners)` answer and the first exchange that showed it.
+ * One distinct `(universe, persona, request credential carrier, signed-out carriers, status, redirect target, undeclared
+ * action, served-id parameters, attested owners)` answer and the first exchange that showed it.
  */
 export interface SurfaceAnswer extends SurfaceSighting, SentAction {
   readonly phase: SurfacePhase
@@ -293,6 +326,11 @@ export interface SurfaceOperationRecord extends OperationParams {
   readonly paramSlots: readonly DeclaredParamSlot[]
   /** The first concrete path this run saw answer `2xx`, including the transport of a placed GraphQL operation. */
   readonly liveExemplar: string | null
+  /**
+   * The operation's `2xx` paths, on the target or a lab fork, as evidence of a numeric mount (`numericSlotPathOf`): one per
+   * number, and no more than the two that already prove it a record id. Read by mount inference alone, never exported.
+   */
+  readonly mountPaths: readonly string[]
 }
 
 export type SurfaceRejection =

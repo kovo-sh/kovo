@@ -6,6 +6,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
+import { tryRecordEvent } from '../core/fx/try-store.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
 import { uncoveredOriginsOf } from '../core/scope/uncovered-origins.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
@@ -258,11 +259,7 @@ export function buildV9LiveSeam(
   const { wireCatalog, findingSink, approvedOrigins, routes, repoDir: v9RepoDir } = session
   const onEvent: SeamEventSink = (kind, message, detail) => {
     if (isSeamCounter(kind)) host.trace.count(kind)
-    try {
-      host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail })
-    } catch {
-      /* ignore */
-    }
+    tryRecordEvent(host.storage, run.id, kind, message, { assignmentId: assignment.id, ...detail })
   }
   // The run's ONE stall-credited horizon: the turn driver credits discarded provider waits, every run-limit check reads it.
   // Capped only inside a hard stop the run's driver armed (CLI `--timeout-sec`); an arena cell clamps in `armedCellConfig`.

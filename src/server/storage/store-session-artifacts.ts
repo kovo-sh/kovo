@@ -3,7 +3,7 @@
  * I/O, tenant-partitioned blob reads/writes, and run cleanup file collection/filtering.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parseBlobRef } from '../core/ids/custody-ids.ts'
 import {
@@ -16,6 +16,7 @@ import { StoreSessionCore } from './store-session-core.ts'
 import {
   artifactShardFile,
   cleanupRunFilesOnDisk,
+  isOnDisk,
   isSafePathSegment,
   readArtifactFileOnDisk,
   tenantBlobFile,
@@ -112,12 +113,12 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
 
     // 1. Tenant-partitioned content-addressed layout: artifacts/<tenantId>/blobs/<bucket>/<blobId>.txt
     const partitioned = tenantBlobFile(this.directory, resolvedTenant, blobId)
-    if (existsSync(partitioned)) return readFileSync(partitioned)
+    if (isOnDisk(partitioned)) return readFileSync(partitioned)
 
     // 2. Run-sharded layout for the authorized run (default tenant or legacy pre-migration run).
     if (runId && isSafePathSegment(runId)) {
       const runScoped = artifactShardFile(this.directory, runId, blobId, 'blobs')
-      if (existsSync(runScoped)) return readFileSync(runScoped)
+      if (isOnDisk(runScoped)) return readFileSync(runScoped)
     }
 
     // 3. DB-indexed same-tenant run lookup (never scans other tenants' directories via readdirSync).
@@ -136,12 +137,12 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
     for (const row of sameTenantRuns) {
       if (!isSafePathSegment(row.runId)) continue
       const candidate = artifactShardFile(this.directory, row.runId, blobId, 'blobs')
-      if (existsSync(candidate)) return readFileSync(candidate)
+      if (isOnDisk(candidate)) return readFileSync(candidate)
     }
 
     // 4. Legacy flat path fallback during migration (only when owned by this tenant or unowned in default).
     const flat = join(this.directory, 'artifacts', blobId + '.txt')
-    if (existsSync(flat)) {
+    if (isOnDisk(flat)) {
       if (sameTenantRuns.length > 0) {
         return readFileSync(flat)
       }

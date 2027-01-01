@@ -6,6 +6,7 @@
  * host callback, seeded chain-step settlement, threat-model entries, Wave-2 round telemetry).
  */
 import { On } from '../storage/run-machine.ts'
+import { tryRecordEvent } from '../core/fx/try-store.ts'
 import { isLocalLabAutoApprovalOrigin, type CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import { projectLabGateway } from '../boundary/custody/lab-gateway.ts'
@@ -197,7 +198,8 @@ export function buildV9Grant(
     audit: (action, target, status, meta) => {
       const d = auditMetaDetail(meta, secrets), what = [d.method, d.path, 'on'].filter(Boolean).join(' ')
       const message = `v9 broker ${action}: ${what === 'on' ? '' : `${what} `}${target.slice(0, 180)}${d.reason ? ` (${d.reason.slice(0, 180)})` : ''}`
-      try { host.storage.event(run.id, `broker.${action}`, message, { assignmentId, origin: target, ...(status !== undefined ? { status } : {}), ...d }) } catch { /* ignore if closed */ }
+      const detail = { assignmentId, origin: target, ...(status !== undefined ? { status } : {}), ...d }
+      tryRecordEvent(host.storage, run.id, `broker.${action}`, message, detail)
     },
   }
 }
