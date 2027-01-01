@@ -57,7 +57,11 @@ function brain(view: SynthRequestView): PlannedSynthReply {
   const turn = view.conversationTurn
   if (view.toolNames.includes('spawn_worker')) {
     if (turn === 0)
-      return call('spawn', 'spawn_worker', { area: RECORDS, brief: `verify ${RECORDS}` })
+      return call('spawn', 'spawn_worker', {
+        duty: 'prover',
+        area: RECORDS,
+        brief: `verify ${RECORDS}`,
+      })
     if (turn === 1) return { kind: 'text', label: 'wait', text: 'waiting for the worker' }
     return call('finish', 'finish_scan', { disposition: 'verified', summary: 'area settled' })
   }

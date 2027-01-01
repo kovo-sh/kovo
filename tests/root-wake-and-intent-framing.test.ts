@@ -65,7 +65,7 @@ describe('a new lead wakes a parked Root', () => {
       coordinator: [
         () => act('spawn_worker', { area: 'src', brief: 'go', duty: 'auditor' }),
         waiting,
-        () => act('spawn_worker', { area: 'src', brief: 'go', lead: 2 }),
+        () => act('spawn_worker', { area: 'src', brief: 'go', duty: 'prover', lead: 2 }),
         waiting,
         req => {
           wokenOn.push(news(req))

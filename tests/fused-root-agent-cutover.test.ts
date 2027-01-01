@@ -211,7 +211,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       assert.equal(id, ROOT, 'a solo Root run serves the Root conversation only')
       if (turn === 0)
         return reply('', [bash('kovo-run', "await kovo.user('alice').fetch('/api/items/2')")])
-      if (turn === 1) return reply('', [['spawn_worker', { area: 'src/api', brief: 'b' }]])
+      if (turn === 1)
+        return reply('', [['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'b' }]])
       if (turn < 6) return reply('', [bash('ls /kovo-scratch')])
       if (turn === 6) return reply('I have reviewed the main surface and will summarize next.')
       return reply('', [['finish_scan', { disposition: 'verified', summary: 'covered' }]])
@@ -376,12 +377,12 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const [first, ...facts] = progressOf(1)
     assert.ok(first!.endsWith('/route-coverage.json'))
     assert.deepEqual(facts, [`${UNSENT}3 (rows: .unsent_source_reads in route-coverage.json)`])
-    // After a session's first footer only the runway, the coverage file pointer and
+    // After a session's first footer only the runway, the worker counts, the coverage file pointer and
     // changed facts ride the line (delta footer).
     const delta = appended(rootTurns, 2)
     assert.match(
       delta,
-      / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 open_work\(/,
+      / · left=\S+ \(\d+%\) \/ \S+ active_children=0 idle_worker_slots=0 route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 open_work\(/,
     )
     const [line, ...changed] = progressOf(2)
     assert.deepEqual(changed, [`${UNSENT}4 +1 -0`])

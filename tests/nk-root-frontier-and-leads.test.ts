@@ -54,7 +54,7 @@ function rootHarness() {
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
   })
   const spawn = async (args: object): Promise<void> => {
-    const raw = JSON.stringify({ area: 'src/api', brief: 'prove it', ...args })
+    const raw = JSON.stringify({ duty: 'prover', area: 'src/api', brief: 'prove it', ...args })
     const call = { name: 'spawn_worker', arguments: raw }
     const out = await root.dispatch({ id: 'c', type: 'function', function: call })
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w\d+ /)

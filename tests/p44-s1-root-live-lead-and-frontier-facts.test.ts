@@ -74,7 +74,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   const ROUND =
     "await kovo.user('bob').fetch('/openapi.json'); await kovo.user('bob').fetch('/api/items/7')"
   const rootCalls: readonly Call[] = [
-    ['spawn_worker', { area: 'src/api', brief: 'sweep the handlers' }],
+    ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'sweep the handlers' }],
     ['bash', { command: 'kovo-run', stdin: ROUND }],
     ['bash', { command: 'kovo-board fact idle' }],
     ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
@@ -140,7 +140,12 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   const next = progress.find(c => c.includes(' open_leads=1 '))
   assert.ok(next, progress.join('\n---\n'))
   assert.match(progress[0]!, / idle_worker_slots=0 /)
-  assert.doesNotMatch(next, /idle_worker_slots/, 'an unchanged zero is not repeated')
+  assert.match(
+    next,
+    / idle_worker_slots=0 active_provers=1 /,
+    'an unchanged slot count is repeated',
+  )
+  assert.doesNotMatch(next, /max_children/, 'any other unchanged count is not')
   assert.match(next, / live_routes=2 /)
   assert.deepEqual(
     next.split('\n').slice(1),
@@ -206,7 +211,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
       type: 'function',
       function: {
         name: 'spawn_worker',
-        arguments: JSON.stringify({ area: 'src/items', brief: 'b', ...args }),
+        arguments: JSON.stringify({ duty: 'prover', area: 'src/items', brief: 'b', ...args }),
       },
     })
   const failLaunch = (fails: boolean) => void (launchFails = fails)

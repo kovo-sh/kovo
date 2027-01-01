@@ -5574,7 +5574,6 @@
   "tests/wire-web-response-request-init-dx.test.ts": 200,
   "tests/wire-web-response-trailers-dx.test.ts": 300,
   "tests/witness-multiplexed-rpc-victim-seeding.test.ts": 100,
-  "tests/wl-cleanup-and-subdomains.test.ts": 100,
   "tests/wl-presign-and-cookie-ablation.test.ts": 100,
   "tests/wl-retention-and-vault.test.ts": 100,
   "tests/worker-attributed-telemetry.test.ts": 300,

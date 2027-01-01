@@ -169,10 +169,14 @@ describe('area workers through the real engine', () => {
       }
       switch (turn) {
         case 0:
-          return reply('', [['spawn_worker', { area: 'src/api', brief: 'sweep the handlers' }]])
+          return reply('', [
+            ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'sweep the handlers' }],
+          ])
         case 1:
           await posted.opened
-          return reply('', [['spawn_worker', { area: 'src/api', brief: 'settle it', lead: 2 }]])
+          return reply('', [
+            ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'settle it', lead: 2 }],
+          ])
         case 2:
           await bothOpen.opened
           finish.open()
@@ -216,7 +220,7 @@ describe('spawn arguments and framing', () => {
     kind: 'model_authored',
   }).event
   const parse = (args: Readonly<Record<string, unknown>>) =>
-    parseSpawnFocus(args, board, () => null, 'black_box')
+    parseSpawnFocus({ duty: 'prover', ...args }, board, () => null, 'black_box')
 
   it('spawns with or without a lead, and refuses any mode', () => {
     for (const args of [{}, { mode: null }, { lead: null }, { lead: 0 }])
@@ -240,7 +244,7 @@ describe('spawn arguments and framing', () => {
       required: readonly string[]
     }
     assert.equal('mode' in properties, false)
-    assert.deepEqual(required, ['area', 'brief'])
+    assert.deepEqual(required, ['area', 'brief', 'duty'])
     const briefOf = (args: Readonly<Record<string, unknown>>): string => {
       const focus = parse(args)
       return typeof focus === 'string' ? assert.fail(focus) : focusedWorkerBrief(focus, null, 'B')

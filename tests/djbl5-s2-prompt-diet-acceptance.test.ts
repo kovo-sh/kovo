@@ -141,6 +141,7 @@ const fullFacts: RootFooterFacts = {
   spendUsd: 2.5,
   secondsLeft: 300,
   activeChildren: 2,
+  activeAuditors: 1,
   openLeads: { authz: 1, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 4,
@@ -228,8 +229,9 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.ok(footer.endsWith(' route_coverage=/kovo-shared/route-coverage.json'), footer)
     assert.equal(footer.includes(origin), false, footer)
-    // Spend moved (left only) and nothing else: the delta is the runway, the lab copy still being prepared
+    // Spend moved (left only) and nothing else: the delta is the runway, the worker and lead counts, the lab copy still being prepared
     // and the coverage file pointer.
+    const leads = 'open_leads=1 (authz=1 non_authz=0 untagged=0)'
     const pointer =
       'lab_copy=preparing(12s; kovo-run waits for it, spawn_worker and source reading do not) ' +
       'route_coverage=/kovo-shared/route-coverage.json'
@@ -237,7 +239,8 @@ describe('typed Root footer legend + delta footer', () => {
     const spent = renderRootFooter(spentFacts)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(spentFacts), first.state).text,
-      `${spent.slice(0, spent.indexOf(' active_children='))} ${pointer}`,
+      `${spent.slice(0, spent.indexOf(' active_children='))} active_children=2 ${leads} ` +
+        `idle_worker_slots=2 active_auditors=1 active_provers=1 ${pointer}`,
     )
     const changed = renderRootFooterDelta(
       rootFooterSegments({ ...fullFacts, activeChildren: 3, idleSlots: 1, boardLeads: 0 }),
@@ -245,7 +248,8 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.equal(
       changed.text,
-      `${left} active_children=3 idle_worker_slots=1 ${pointer} board_leads=none`,
+      `${left} active_children=3 ${leads} idle_worker_slots=1 active_auditors=1 active_provers=2 ` +
+        `${pointer} board_leads=none`,
     )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(

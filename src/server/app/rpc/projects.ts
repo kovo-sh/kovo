@@ -120,10 +120,6 @@ function bulkRemoveProjectAssets(
   return store().projectsRepo.bulkRemoveProjectAssets(data)
 }
 
-function importProjectDns({ store }: ActionContext, data: Parameters<Store['importProjectDns']>[0]) {
-  return store().importProjectDns(data)
-}
-
 function importSpec({ store }: ActionContext, data: z.output<typeof importProjectSpec>) {
   const db = store()
   if (data.origin) {
@@ -168,7 +164,6 @@ export const projectsRpc = Object.freeze({
   updateProjectAssetScope,
   bulkUpdateProjectAssetScope,
   bulkRemoveProjectAssets,
-  importProjectDns,
   importSpec,
   readProjectSpec,
   removeProjectSpec,

@@ -178,6 +178,7 @@ const ZERO: RootFooterFacts = {
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,
+  activeAuditors: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 3,
@@ -200,7 +201,7 @@ const ZERO: RootFooterFacts = {
 }
 
 describe('footer segments', () => {
-  test('raw counts render at zero; an unchanged delta is the runway and the coverage file pointer', () => {
+  test('raw counts render at zero; an unchanged delta is the runway, the worker counts and the coverage file pointer', () => {
     const footer = renderRootFooter(ZERO)
     for (const seg of [
       'proves_run=0 (authz=0 non_authz=0)',
@@ -216,7 +217,7 @@ describe('footer segments', () => {
     const { state } = renderRootFooterDelta(rootFooterSegments(ZERO), FRESH_ROOT_FOOTER)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(ZERO), state).text,
-      'left=$10.00 (100%) / 300s route_coverage=/kovo-shared/route-coverage.json',
+      'left=$10.00 (100%) / 300s active_children=0 idle_worker_slots=3 route_coverage=/kovo-shared/route-coverage.json',
     )
   })
 

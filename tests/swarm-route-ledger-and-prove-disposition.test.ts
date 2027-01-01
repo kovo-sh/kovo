@@ -535,6 +535,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     spendUsd: 0,
     secondsLeft: null,
     activeChildren: 0,
+    activeAuditors: 0,
     openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
     servedLeads: [],
     maxChildren: 2,

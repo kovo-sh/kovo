@@ -111,7 +111,7 @@ describe('Root [host progress] raw facts', () => {
       runId: 'p46-root-facts',
       agents: 2,
       root: [
-        () => reply(['spawn_worker', { area: 'src', brief: 'sweep' }]),
+        () => reply(['spawn_worker', { duty: 'prover', area: 'src', brief: 'sweep' }]),
         () => reply(bash('kovo-board fact one')),
         () => {
           workerHeld.resolve()

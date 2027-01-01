@@ -7,7 +7,6 @@ export const runLabelText = /* @__PURE__ */ z.string().trim().max(160).nullable(
 export const goalText = /* @__PURE__ */ z.string().trim().min(1).max(8000)
 export const maxScopeHosts = 500
 export const maxProjectSeeds = 100
-export const maxDnsExportBytes = 4 * 1024 * 1024
 export const maxSpecBytes = 2 * 1024 * 1024
 
 export const defaultWorkerMaxTurns = 150

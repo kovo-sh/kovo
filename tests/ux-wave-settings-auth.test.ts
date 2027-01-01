@@ -12,11 +12,9 @@ import {
   addCandidate,
   DEFAULT_PROVIDER,
   importProjectSpec,
-  maxDnsExportBytes,
   newRun,
 } from '../src/domain.ts'
 import { parseCurlOrHeaderInput, tokenizeCurlArgs } from '../src/shared/curl-parse.ts'
-import { parseDnsInventory } from '../src/shared/passive-dns.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import {
   checkModelConnection,
@@ -669,27 +667,3 @@ test('C2: testPersonaAuth flags identical 200 SPA shells as inconclusive and fol
   assert.match(ssoRes.authHint, /redirect -> https:\/\/idp\.external\.example\/login/)
 })
 
-test('C3: DNS export size limit errors report 4 MiB (maxDnsExportBytes) and preview copy clarifies Needs approval', () => {
-  // 200 KiB valid zone (> old 128 KiB text, < 4 MiB limit) succeeds
-  const lines = ['$ORIGIN example.com.']
-  for (let i = 0; i < 6_000; i += 1) {
-    lines.push(`h${i} 300 IN A 93.184.216.34`)
-  }
-  const bigValid = lines.join('\n')
-  assert.ok(Buffer.byteLength(bigValid) > 128 * 1024)
-  assert.ok(Buffer.byteLength(bigValid) < maxDnsExportBytes)
-  const parsed = parseDnsInventory('example.com', bigValid)
-  assert.equal(parsed.candidates.length, 6_000)
-
-  // > 4 MiB document fails with "4 MiB" (never "128 KiB")
-  const oversized = 'a'.repeat(maxDnsExportBytes + 1)
-  assert.throws(
-    () => parseDnsInventory('example.com', oversized),
-    err => err instanceof Error && /4 MiB/.test(err.message) && !/128 KiB/.test(err.message),
-  )
-
-  const uiSrc = readFileSync(join(process.cwd(), 'src/components/dns-inventory-import.tsx'), 'utf8')
-  assert.ok(!uiSrc.includes('128 KiB'), 'dns-inventory-import.tsx must not reference stale 128 KiB limit')
-  assert.match(uiSrc, /Needs approval/)
-  assert.match(uiSrc, /all listed hosts/)
-})

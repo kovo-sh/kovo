@@ -24,6 +24,7 @@ import type { MigrationContext } from './store-session.ts'
  * by raw SQL so a pre-upgrade store without them still reads; the tier token and CVSS grade of
  * `policy_corroborated_assessments` likewise).
  * Allowed by `Store.verifySchema()` on reopened DBs so existing user data dirs remain valid without relaxing drift detection on any unexpected column.
+ * For old stores only, nothing new goes here: a new column is a numbered step and a Drizzle column (`applyAdditiveStoreTables` says why).
  */
 export const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<
   Record<string, Readonly<Record<string, true>>>

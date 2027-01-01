@@ -42,6 +42,7 @@ const facts = (anchoredDirs: AnchoredDirShare): RootFooterFacts => ({
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,
+  activeAuditors: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 2,
@@ -99,7 +100,7 @@ describe('anchored_dirs=<A>/<T>', () => {
       segments.filter(s => s.key === 'anchored_dirs').map(s => s.text),
       ['anchored_dirs=1/9'],
     )
-    const left = 'left=$10.00 (100%) / 300s'
+    const left = 'left=$10.00 (100%) / 300s active_children=0 idle_worker_slots=2'
     const { state } = renderRootFooterDelta(segments, FRESH_ROOT_FOOTER)
     assert.equal(renderRootFooterDelta(segments, state).text, `${left} ${POINTER}`)
     assert.equal(

@@ -45,7 +45,7 @@ describe('deleted spawn cages', () => {
     }).event
     const parse = (args: Readonly<Record<string, unknown>>) =>
       parseSpawnFocus(args, board, () => null, 'black_box')
-    const focus = parse({ lens: 'nope', lead: lead.seq })
+    const focus = parse({ duty: 'prover', lens: 'nope', lead: lead.seq })
     assert.deepEqual(focus, {
       duty: 'prover',
       source: 'black_box',
@@ -55,7 +55,10 @@ describe('deleted spawn cages', () => {
       packet: null,
     })
     for (const mode of ['prover', 'finder'])
-      assert.match(String(parse({ mode, lead: lead.seq })), /there is no mode argument$/)
+      assert.match(
+        String(parse({ duty: 'prover', mode, lead: lead.seq })),
+        /there is no mode argument$/,
+      )
   })
 })
 

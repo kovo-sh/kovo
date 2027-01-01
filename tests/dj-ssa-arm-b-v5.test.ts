@@ -79,7 +79,10 @@ const act = (...calls: readonly Call[]): SwarmLlmResponse => ({
   usage: { inputTokens: 20, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 },
 })
 const bash = (command: string): Call => ['bash', { command }]
-const spawn = (more: object): Call => ['spawn_worker', { area: 'src', brief: 'go', ...more }]
+const spawn = (more: object): Call => [
+  'spawn_worker',
+  { duty: 'prover', area: 'src', brief: 'go', ...more },
+]
 const end = (): Call => ['end_task', { summary: 'done' }]
 const waiting = (): SwarmLlmResponse => ({ ...act(), text: 'Waiting.', finishReason: 'stop' })
 const textOf = (messages: readonly SwarmLlmMessage[]): string =>
@@ -324,7 +327,7 @@ describe('a prover forked from its auditor', () => {
       required: string[]
     }
     assert.equal(properties['fork_from']?.type, 'string')
-    assert.deepEqual(required, ['area', 'brief'])
+    assert.deepEqual(required, ['area', 'brief', 'duty'])
   })
 })
 

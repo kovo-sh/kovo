@@ -12,7 +12,6 @@ import {
   maxBudgetRequests,
   maxBudgetUsd,
   minBudgetUsd,
-  maxDnsExportBytes,
   maxProjectSeeds,
   maxRpsPerOriginCeiling,
   maxSpecBytes,
@@ -389,13 +388,6 @@ export const projectAsset = addCandidate.extend({
   requestId: id,
   projectId: id,
   prepared: preparedObservation.optional(),
-})
-
-export const importDnsInventory = z.object({
-  requestId: id,
-  projectId: id,
-  zone: assetOrigin,
-  document: z.string().min(1).max(maxDnsExportBytes),
 })
 
 export const importProjectSpec = z.object({

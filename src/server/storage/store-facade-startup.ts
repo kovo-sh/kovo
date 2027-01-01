@@ -54,6 +54,7 @@ function ensureKernelInputSnapshotTables(ctx: MigrationContext): void {
  * so unexpected / injected schema drift still fails closed in `Store.verifySchema()`.
  * Atomic: every repair step (and the trigger reinstall) commits together or rolls back together, so
  * a mid-repair failure never leaves a half-repaired DB with dropped confirmation triggers.
+ * For old stores only, no new column goes here: see `applyAdditiveStoreTables`.
  */
 export function repairKnownSchemaDrift(
   client: DatabaseSync,

@@ -256,16 +256,9 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
   ) {
     return this.session.transaction(
       () => {
-        // Only classifier-backed callers (DNS evidence) may refresh a stored classification; bare worker suggestions never do.
-        const reclassified =
-          dnsSource !== undefined &&
-          this.projects.reconcileRunCandidateClassification(run.id, origin, {
-            thirdParty,
-            dnsSource,
-          }).changed
         const currentRun = this.run(run.id)
         if (currentRun.candidates.some(candidate => candidate.origin === origin)) {
-          return { added: false, origin, ...(reclassified ? { reclassified: true as const } : {}) }
+          return { added: false, origin }
         }
         const asset = this.projects.saveCandidate(
           currentRun.projectId,
@@ -300,7 +293,6 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
           added: true,
           id: asset.id,
           origin: asset.origin,
-          ...(reclassified ? { reclassified: true as const } : {}),
         }
       },
       { behavior: 'immediate' },
@@ -323,8 +315,8 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
   }
 
   /**
-   * Canonical server-side gate for every dynamic/automatic scope admission (Phase-0 subdomain
-   * auto-admit, local-lab runner boot, etc.). Enforces operator-declined persistence (`R2-H-5`),
+   * Canonical server-side gate for every dynamic/automatic scope admission (local-lab
+   * runner boot, etc.). Enforces operator-declined persistence (`R2-H-5`),
    * refuses third-party origins, bumps `scopeRevision`, and emits `asset.auto_admitted`.
    */
   admitDynamicOrigin(input: {
