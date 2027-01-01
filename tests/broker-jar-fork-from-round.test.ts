@@ -10,6 +10,8 @@
  * A fork is jar-only: it rides the persona's existing upstream session (never an isolated `control` login).
  */
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
+import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page-jar.ts'
@@ -29,10 +31,10 @@ import {
 import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
 import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
@@ -94,10 +96,11 @@ function harness() {
 
 /** A structural proof round whose real round tap keys the round jar under `ASSIGNMENT`. */
 function roundTap() {
-  const core = {
+  const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun(RUN)
+  const core = testProveHostCore({
     runId: RUN,
-    originQuiesce: { kind: 'bound', assignmentOf: () => ASSIGNMENT },
-  } as unknown as ProveHostCore
+    originQuiesce: barrierQuiescePort(barrier, ASSIGNMENT),
+  })
   const state = { session: 'r1:7', exchanges: [], seq: 0 } as unknown as RoundState
   const tap = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
   /** The page scope a `user.newPage()` opened in the calling async context rides. */
