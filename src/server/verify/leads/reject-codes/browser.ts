@@ -27,6 +27,8 @@ const HOST = {
   // An armed visit was never observed settled (budget closed / settle cycle unreadable): its silent binding proves nothing.
   browser_exec_probe_hydration_unsettled: 'inconclusive',
   browser_exec_twin_hydration_unsettled: 'inconclusive',
+  // The probe's own document answered no 2xx: the page under test never rendered, so nothing was judged.
+  browser_exec_probe_document_unserved: 'inconclusive',
   // A live page's own script surface (route handler, nonce-carrying URL or typed value) could have delivered the nonce.
   browser_exec_live_witness_self_tainted: 'script_defect',
   browser_exec_unsupported_class: 'taxonomy_unclassified',
