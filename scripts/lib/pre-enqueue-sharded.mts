@@ -110,9 +110,10 @@ type Fanned = { plan: ShardPlan; result: PreEnqueueResult }
 type FanoutResult = InfraVerdict<Fanned | null>
 type SpawnShard = typeof import('./remote-sharded-gate.mts').spawnShardProcess
 type ShardHandle = ReturnType<SpawnShard>
-/** What the CLI takes from its process: its stdin, and the start of a shard's `remote-gate`. */
+/** What the CLI takes from its process: its stdin, the signals that cancel it, and the start of a shard's `remote-gate`. */
 export interface FanoutPorts {
   readonly readStdin: () => string
+  readonly signalTarget: NodeJS.EventEmitter
   readonly loadSpawn: () => Promise<SpawnShard>
 }
 
@@ -158,7 +159,7 @@ const onShardLease = <T,>(id: string, run: () => Promise<T>) => holdShardLease(i
 async function dispatchPreEnqueue(
   req: UnplacedRequest,
   from: Primary,
-  loadSpawn: FanoutPorts['loadSpawn'],
+  { loadSpawn, signalTarget }: FanoutPorts,
 ): Promise<FanoutResult> {
   const nodes = shardNodes(process.env)
   let primary: Node | null = from.kind === 'placed' ? from.node : null
@@ -258,8 +259,8 @@ async function dispatchPreEnqueue(
     say(formatPlanOverlapLine('fail', clock.planMs, fanMs, phasesMs))
     return settledWith(conclusive({ plan, result: { ...failure, sharded, phasesMs } }))
   }
-  process.on('SIGTERM', cancel)
-  process.on('SIGINT', cancel)
+  signalTarget.on('SIGTERM', cancel)
+  signalTarget.on('SIGINT', cancel)
   /** The primary; null: the check was cancelled before it came. */
   const arrived: Promise<Node | null> =
     from.kind === 'placed'
@@ -920,7 +921,7 @@ export async function main(argv: readonly string[], ports: FanoutPorts): Promise
   if (command !== 'pre-enqueue-fanout' || !shas || !gateFailures)
     throw new Error('invalid pre-enqueue fanout invocation')
   const from: Primary = dir ? { kind: 'awaited', dir } : { kind: 'placed', node: req.primary }
-  return dispatchPreEnqueue({ ...req, gateFailures }, from, ports.loadSpawn).then(
+  return dispatchPreEnqueue({ ...req, gateFailures }, from, ports).then(
     result => {
       if (dir !== null) replyToCoordinator(dir, JSON.stringify(result))
       else process.stdout.write(`${JSON.stringify(result)}\n`)
@@ -937,6 +938,7 @@ const invokedAs = process.argv[1]
 if (invokedAs && existsSync(invokedAs) && realpathSync(invokedAs) === CLI)
   void main(process.argv.slice(2), {
     readStdin: () => readFileSync(0, 'utf8'),
+    signalTarget: process,
     loadSpawn: async () => (await import('./remote-sharded-gate.mts')).spawnShardProcess,
   }).then(code => {
     process.exitCode = code

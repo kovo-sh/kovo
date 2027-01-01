@@ -475,7 +475,8 @@ export function fanoutRig(
   const fanoutHere = async (script: Script) => {
     const { main } = await import('../../scripts/lib/pre-enqueue-sharded.mts')
     return run(script, input => {
-      const ports = { readStdin: () => input, loadSpawn: loadShardsHere }
+      const signalTarget = new EventEmitter()
+      const ports = { readStdin: () => input, signalTarget, loadSpawn: loadShardsHere }
       const here = { cwd: local, env: exactEnv(env), script: CLI }
       return runCliInProcess(argv => main(argv, ports), ['pre-enqueue-fanout'], here)
     })
