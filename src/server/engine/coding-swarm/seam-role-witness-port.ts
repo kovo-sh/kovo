@@ -130,7 +130,8 @@ export interface SeamKernelSnapshots {
    * Seal the standing rejection of one settled proof as a non-codec capsule (`kernel_direct`: a codec-less kernel judged
    * it; `kernel_capsule_lost`: a kernel judged it, but its capsule was not saved; `host_gap`: none did), unless a kernel
    * capsule already holds the round; and every open claim of the round (`effect_policy_open`) whatever holds it, its AuthZ
-   * ones in one capsule (`sealedClaims`) that also stands for a sibling's mere attempt defect. Called once per final verdict, never from inside a settlement arm. Resolves once its capsules are saved.
+   * ones in one capsule (`sealedClaims`) that also stands for a sibling's mere attempt defect. Called once per final
+   * verdict, never from inside a settlement arm. Resolves once its capsules are saved.
    */
   readonly captureHostGap: (round: RejectedRoundGap) => Promise<void>
   /**
@@ -361,8 +362,8 @@ export function seamKernelSnapshotPort(
     const isOwnOpen =
       rejected.reasonCode === EFFECT_POLICY_OPEN && openClaims.includes(rejected.oracle)
     // A round some kernel judged keeps that judgment apart from its open claims.
-    const isFolded = kind === 'host_gap' && (isOwnOpen || rejection === 'folds_into_open_claim')
-    const isOwnSealed = kind !== 'capsule' && !isFolded
+    const isDefectFolded = kind === 'host_gap' && rejection === 'folds_into_open_claim'
+    const isOwnSealed = kind !== 'capsule' && !isDefectFolded && !(kind === 'host_gap' && isOwnOpen)
     if (isOwnSealed) await seal(kind, rejected, true)
     // A capsule of another claim never stands in for an open one: no kernel judged that policy, and its review needs it.
     // Every evaluation counts, not the strongest alone: two cores may each leave a claim of one probe open.
@@ -380,13 +381,12 @@ export function seamKernelSnapshotPort(
     const capsules = unheld.filter(oracle => oracle === own || !authz.includes(oracle))
     for (const oracle of capsules) {
       const claims = oracle === own ? authz : []
-      const isLinked =
-        oracle === rejected.oracle || (rejection === 'folds_into_open_claim' && oracle === own)
+      const isLinked = oracle === rejected.oracle || (isDefectFolded && oracle === own)
       const gap = { ...rejected, oracle, reasonCode: EFFECT_POLICY_OPEN }
-      await seal('host_gap', gap, isFolded && isLinked, claims)
+      await seal('host_gap', gap, isLinked, claims)
     }
     const siblings = authz.filter(oracle => oracle !== own)
-    const folded = isFolded && !isOwnOpen ? [...siblings, rejected.oracle] : siblings
+    const folded = isDefectFolded ? [...siblings, rejected.oracle] : siblings
     folded.forEach(() => bump('coding_prove.universal.authz_kis_cross_oracle_deduped'))
   }
   return { port, linkage, captureHostGap, saved: saves.drain, close: saves.close }

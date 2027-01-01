@@ -353,6 +353,16 @@ describe('the run port stores every open AuthZ claim of a round once', () => {
     assert.equal(r.folded, 0)
   })
 
+  it('the verdict of a judged round links to the open capsule of its own claim', async () => {
+    const own = { oracle: 'access_control', reasonCode: 'missing_privileged_control' }
+    const r = await seal({ ...own, openClaims: ['access_control'], rejection: 'own_capsule' }, true)
+    assert.deepEqual(named(r), [
+      ['access_control', 'kernel_direct', 'missing_privileged_control', undefined],
+      ['access_control', 'host_gap', OPEN, undefined],
+    ])
+    assert.deepEqual(r.linked, { kind: 'linked', kisId: r.rows[1]!.id })
+  })
+
   it('a claim of another family keeps a capsule of its own', async () => {
     const r = await seal({
       ...{ oracle: 'query_differential', reasonCode: 'missing_mutation_canary' },
