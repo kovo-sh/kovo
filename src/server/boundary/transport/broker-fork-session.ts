@@ -128,7 +128,8 @@ export const forkPageAnswer = (
 
 /**
  * The recovery of one fork hop, and whether its answer is evidence. `void`: a signed-out answer in the persona's name.
- * `session_doubt`: a refusal after a redirected write, which either ended the session or found none; no role is denied.
+ * `session_doubt`: no role is denied, because nothing shows the persona was signed in: a signed-out answer on a fork it
+ * wrote nothing on, or a refusal after a redirected write, which either ended the session or found none.
  */
 export interface ForkSentinelResult {
   readonly recovery: PersonaRecoveryOutcome | null
@@ -194,13 +195,17 @@ export async function runForkSessionSentinel(
 }
 
 /**
- * Whether a refusal on a fork with a redirected write may be the answer to somebody not signed in there: it is, until a
- * page proves that the clone held the session. The doubt is this fork's alone, so no loss is settled for its siblings.
+ * Whether an answer may be the one to somebody not signed in on the fork: a signed-out answer where the session wrote
+ * nothing, or any refusal after a redirected write. It is, until a page proves that the clone held the session: a route
+ * that takes no cookie answers a live session the same way. The doubt is this answer's alone, so its siblings keep theirs.
  */
 async function refusesNobody(x: PersonaSessionSentinel, carry: ForkCarry): Promise<boolean> {
   const { latches, key } = carry
   const { status } = x.exchange
-  if (status < 400 || status >= 500 || !latches.onlyRedirected(key)) return false
+  const unproven = latches.onlyRedirected(key)
+    ? status >= 400 && status < 500
+    : x.signal.expired && !latches.isTouched(key)
+  if (!unproven) return false
   // The comparison's own reads arrive here without `autoReauth`: they never start another one.
   if (x.autoReauth) await comparePages(x, carry, 'unisolatable_static_persona')
   return latches.carryOf(key).kind !== 'carried'
@@ -320,7 +325,7 @@ async function ensureForkSession(
   return latches.carryOf(key)
 }
 
-/** An expired answer no login healed: `lost` when the clones never held the session, unless a page proves they do. */
+/** An expired answer no login healed: `lost` only when the page of the sign-in shows the clones never held the session. */
 async function settleUnhealed(
   x: PersonaSessionSentinel,
   carry: ForkCarry | null,
@@ -419,9 +424,10 @@ function carryVerdict(
       // Apps may refuse a dead session in other words than none, and a broken server differs by itself.
       return expired || status >= 500 ? UNDECIDED : { kind: 'carried' }
     case 'same': {
-      // Anybody may see a visited page; a sign-in page answered like nobody's shows nobody is signed in.
+      // Anybody may see a visited page, and a route that takes no cookie refuses everybody: neither says a word about the
+      // session. A sign-in page answered like nobody's shows nobody is signed in.
       const signedOut = status < 300 || status === 401 || status === 403
-      return expired || (page === 'signed_in' && signedOut) ? lost : UNDECIDED
+      return page === 'signed_in' && (expired || signedOut) ? lost : UNDECIDED
     }
     case 'varies':
     case 'unreadable':

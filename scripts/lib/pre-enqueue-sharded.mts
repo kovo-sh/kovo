@@ -41,7 +41,7 @@ import {
   watchForPrimary,
 } from './pre-enqueue-mac-first.mts'
 import { checksOnMacs, checksOnTheWorker, checksOnWorker } from './pre-enqueue-mac-checks.mts'
-import { macPlaces } from './pre-enqueue-mac-places.mts'
+import { lateProbe, macPlaces } from './pre-enqueue-mac-places.mts'
 import { leaseClock, macWait, takeMac } from './pre-enqueue-mac-wait.mts'
 import { joinShardLine, shardLineBoard } from './pre-enqueue-shard-line.mts'
 import {
@@ -74,6 +74,7 @@ import {
 } from './tests-only-failures.mts'
 import { treeGateArgv, treeTestsCmd } from './tests-only-gate.mts'
 import { nodeTrust, sshSession } from './tests-only-trust.mts'
+import { openMachineWake } from './tests-only-wake.mts'
 import {
   drainsSiblings,
   failedFilesLine,
@@ -649,14 +650,12 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
       ? {
           slots,
           pollMs,
-          probe: async (held, limit) => {
+          wake: openMachineWake({ nodes: macs.map(n => n.name), env: process.env, say }),
+          probe: lateProbe({
+            ...{ lib, line, say, pending: pendingLeases, wait: shardWait },
             // The checks step is the longest single piece of work: a machine it waits for is not for tests.
-            const open = peers().filter(n => !early.waitsFor(n.name))
-            if (!open.length) return []
-            const got = await placePreEnqueuePeers(lib, open, held, limit, line, say, shardWait)
-            for (const p of got.picks) pendingLeases.add(p.leaseId)
-            return got.picks.map(({ node, host, leaseId }) => ({ node: { node, host }, leaseId }))
-          },
+            open: () => peers().filter(n => !early.waitsFor(n.name)),
+          }),
           release: id => {
             pendingLeases.delete(id)
             work.push(onShardLease(id, async () => undefined))

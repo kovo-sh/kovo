@@ -13,7 +13,8 @@
  *   - Join: once the pool shards run, each gets the longest queued work it may run as its head, then pulls more
  *     (`BatchDispatch.takeLongest`). It gets files only while the rest of the queue takes longer than they do, plus a
  *     second run (`QueueJudgment.pays`): near the end of a run that is short work, then none.
- *   - Come back: while queued work would still pay, the gate looks for machines that ended their run or became free later.
+ *   - Come back: while queued work would still pay, the gate looks for machines that ended their run or became free later,
+ *     as soon as one is given back (tests-only-wake.mts) and on a timer.
  *     One that left a file open, for whatever reason, does not come back to this gate.
  *   - Run: the pre-queue check's own streamed test-only shard (`treeGateArgv`, `gate-batch-dispatch.mts` markers).
  *   - Proof: `openFiles` (tests-only-failures.mts) over everything the machine was handed. A file it does not prove is
@@ -84,6 +85,7 @@ import {
   type QueueNow,
   soonerOnPool,
 } from './tests-only-work.mts'
+import { type MachineWake, openMachineWake } from './tests-only-wake.mts'
 
 const SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
 type Say = (line: string) => void
@@ -141,6 +143,8 @@ export interface TestsOnlySide {
   may(file: string): boolean
   /** Lease `every` machine outside `taken` that is free now, or just `one` of them. */
   place(taken: readonly string[], want: 'every' | 'one'): Promise<TestsOnlyNode[]>
+  /** Ends a wait for one of these machines once one is given back; the caller closes it. */
+  wake(): MachineWake
   /** Whether this gate wants one more machine from now on (`machinesWanted`). */
   waits(on: boolean): void
   /** `receipts`: the run prints one per finished list too. */
@@ -184,7 +188,7 @@ interface GateSide {
   /** Run `files` in a new pool shard; false: no pool node took them. */
   rerun(files: readonly string[], from: { readonly name: string }): Promise<boolean>
   spawn(argv: readonly string[], logPath: string): ShardHandle
-  /** One wait between two rounds of placement; ends early with the gate. */
+  /** The timer between two rounds of placement; ends early with the gate. */
   wait(): Promise<void>
   say: Say
 }
@@ -432,12 +436,13 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
     else if (!(await gate.rerun(again.flat(), node))) stranded++
   }
 
-  /** Run what pays on `node`, or give it back. */
-  const start = (side: TestsOnlySide, node: TestsOnlyNode) => {
+  /** Run what pays on `node`, or give it back (false). */
+  const start = (side: TestsOnlySide, node: TestsOnlyNode): boolean => {
     const head = gate.live() ? take(node) : null
     if (!head) {
       taking.delete(node)
-      return void node.release()
+      void node.release()
+      return false
     }
     here.add(node.name)
     gate.say(`TESTS_ONLY_JOIN node=${node.name} head=${head.length}`)
@@ -453,22 +458,33 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
       })
     runs.add(running)
     void running.finally(() => runs.delete(running))
+    return true
   }
 
   const join = async () => {
     const side = await gate.open()
     if (!side) return taking.clear()
     may = f => side.may(f)
-    for (const node of gate.planned) start(side, node)
+    /** Every machine of `nodes` was given back unused: two gates that did so would wake each other without end. */
+    const unused = (nodes: readonly TestsOnlyNode[]) =>
+      nodes.length > 0 && nodes.map(node => start(side, node)).every(started => !started)
+    let timed = unused(gate.planned)
     const wantsOne = () => here.size + away.size < side.machines && wanted()
+    const wake = side.wake()
+    let due: Promise<void> | null = null
     try {
       while (gate.live() && away.size < side.machines) {
         side.waits(wantsOne())
-        await gate.wait()
+        due ??= gate.wait()
+        if (timed) await due
+        if (timed) wake.looks()
+        if (timed || (await wake.wait(due)) === 'due') due = null
+        timed = false
         if (!gate.live() || !wantsOne()) continue
-        for (const node of await side.place([...here, ...away], 'every')) start(side, node)
+        timed = unused(await side.place([...here, ...away], 'every'))
       }
     } finally {
+      wake.close()
       side.waits(false)
     }
   }
@@ -668,6 +684,7 @@ export async function openTestsOnlySide(
   return {
     machines: entries.length,
     may: f => !barred.has(f) && !f.startsWith(UI_SUITES),
+    wake: () => openMachineWake({ nodes: entries.map(n => n.name), env: process.env, say }),
     waits(on) {
       if (on === (since !== null)) return
       since = on ? Date.now() : null
