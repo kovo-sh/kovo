@@ -31,6 +31,7 @@ import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const at = toCanonicalOrigin(ORIGIN)!
 const REJECTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
+const CONFIRMED: ProofSettlementState = { kind: 'confirmed', receiptId: 'rc' }
 const UNARMED: ProofSettlementState = { kind: 'host_unarmed', outcome: 'open' }
 const ALL = ['authz', 'input_execution', 'header_contract']
 
@@ -166,6 +167,8 @@ describe('the open operations', () => {
     s.judge('PATCH /orders/7', 'max', 'header_contract')
     assert.deepEqual(open(), [[4, ['input_execution']]])
     s.judge('PATCH /orders/7', 'max', 'xss_stored')
+    assert.deepEqual(open(), [[5, ['input_execution']]], 'a refutation rules out one sink alone')
+    s.judge('PATCH /orders/7', 'max', 'query_differential', CONFIRMED)
     assert.deepEqual(open(), [])
   })
 

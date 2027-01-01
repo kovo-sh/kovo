@@ -225,7 +225,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
       "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
-      'exploredOnly: [{plane, name, sources}]}}], ' +
+      'exploredOnly: [{plane, name, sources}], tested: [{plane, name, sources, testedBy: [oracle]}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, siblingActedPersonas, siblingReadOwners: [{prober, attestedOwner}], ' +
       'handlerFileSiblingsActed: [op]}], unsent_source_reads: [the same fields], ' +
@@ -245,8 +245,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'control, sealed for policy review settles it for the persona that sent it, and a signed-out verdict ' +
       'only requests with the anonymousCarriers it was sent with; a reject that faults only its own attempt settles nothing): the OP ' +
       'rows of kovo-board open, claimed ones included; every row is asked authz, input_execution and header_contract; ' +
-      'protocol_state only where a 2xx or redirect issued a credential or a write set a value a later request was issued one ' +
-      'for (credentialBearing), cross_site only where a redirect or a write stored a ' +
+      'protocol_state only where a 2xx or redirect issued a credential, a write set a value a later request was issued one ' +
+      'for (credentialBearing), or the host itself signed in (sources auth_custody), cross_site only where a redirect or a write stored a ' +
       'cookie, or the app acted on a write that a cookie alone signed in (requestAuth cookie_only); ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; unsent_source_reads: the other ones; ' +
       'siblingActedPersonas: whom the app acted for (actedBasis) on another operation of the same path; ' +
@@ -285,15 +285,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
       'params: undeclared (params=undeclared in kovo-board open): no spec, schema or form names a parameter there or says ' +
-      'there is none, so read the handler for the ones it takes; declared with both lists empty: each was tested, or it ' +
+      'there is none, so read the handler for the ones it takes; declared with every list empty: it ' +
       'takes none beside path ids and credentials; unsent: parameters a spec, GraphQL schema or page form declares there that no ' +
       '2xx / 3xx explore request sent and no settled prove tested (a 400 / 401 / 403 / 422 leaves them listed), printed by ' +
       'kovo-board open as unsentParams= (body fields meta.source and meta.locale read body:meta.{source,locale}); ' +
       'exploredOnly (explored_only= there): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
-      'input_execution stays outstanding until every declared parameter has one, ' +
-      'and always where nothing declares any, a spec row there has paramRead partial, its GraphQL schema was read only in part, ' +
-      'or two or more path ids or undeclared ' +
-      'parameters are left (a round that names no parameter shows one of them at most); unreadRequests: requests there whose ' +
+      'tested (testedBy=query_differential(body:q) there): the oracles whose input_execution prove settled on it, each for its ' +
+      'own sink alone, so another input oracle may still confirm there; input_execution stays outstanding until a prove of it ' +
+      'is confirmed on the operation, however many were refuted; unreadRequests: requests there whose ' +
       'parameter names the host could not all read)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },

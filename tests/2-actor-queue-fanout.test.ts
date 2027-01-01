@@ -111,7 +111,7 @@ describe('an access verdict answers for its own persona', () => {
     s.judge('PATCH /orders/7', 'mia', CONFIRMED)
     assert.deepEqual(s.openServed(), ['PATCH /orders/:id'])
     s.judge('PATCH /orders/7', 'max', UNARMED)
-    s.judge('PATCH /orders/7', 'max', REJECTED, 'xss_stored')
+    s.judge('PATCH /orders/7', 'max', CONFIRMED, 'xss_stored')
     s.judge('PATCH /orders/7', 'max', REJECTED, 'open_redirect')
     assert.deepEqual(s.openServed(), ['PATCH /orders/:id'], 'no kernel judged access as max')
     assert.deepEqual(s.unjudged('PATCH /orders/:id'), ['max'])

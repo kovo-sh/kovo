@@ -29,6 +29,7 @@ import {
   type MinimalSwarmRuntime,
   type SwarmLlmPort,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
@@ -122,12 +123,7 @@ function harness(t: TestContext) {
   ): void => {
     const out = surface.recordProve({
       ...{ origin: ORIGIN, method, path, persona, oracle },
-      ...{
-        reasonCode: 'public_operation_veto',
-        attestedOwners: [],
-        wireObservedServedIdParams: [],
-      },
-      verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
+      ...{ attestedOwners: [], wireObservedServedIdParams: [], ...closingVerdictOf(oracle) },
     })
     assert.equal(out.kind, 'recorded')
   }
@@ -145,7 +141,7 @@ function harness(t: TestContext) {
     assert.ok(lines.length <= 1, text)
     return lines[0]?.slice(head.length) ?? null
   }
-  /** Settle every family of an operation whose inputs a spec bounds. */
+  /** Settle every family of an operation whose inputs a spec declares. */
   const settle = (method: string, path: string, persona: string): void => {
     declareClosedSchema(surface, ORIGIN, `${method} ${path}`)
     for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])

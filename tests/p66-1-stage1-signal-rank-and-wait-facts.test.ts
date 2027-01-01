@@ -14,6 +14,7 @@ import {
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { plainRejectHintOf } from '../src/server/verify/coding-prove/prove-reject-plain-text.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
@@ -65,13 +66,7 @@ function rootOver(dirs: readonly string[] = []) {
     assert.equal(out.kind, 'recorded')
   }
   const prove = (op: string, persona = 'mia', oracle = 'intra_tenant_rbac'): void => {
-    const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-    const by = {
-      oracle,
-      persona,
-      verdict,
-      reasonCode: 'public_operation_veto',
-    }
+    const by = { oracle, persona, ...closingVerdictOf(oracle) }
     assert.equal(
       ledger.recordProve({
         attestedOwners: [],
