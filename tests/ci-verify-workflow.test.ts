@@ -219,6 +219,14 @@ test('fast-tests installs ripgrep before the suites, mirroring the worker image 
   assert.match(dockerfile, /apt-get install[^\n]*\bripgrep\b/, 'worker image is the runtime ripgrep contract CI mirrors')
 })
 
+test('plain-docker-suites lifts the userns restriction before the suites, as the preflight of `kovo up` demands', () => {
+  const plain = steps(loadWorkflow().jobs['plain-docker-suites'])
+  const lift = plain.findIndex(s => /sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0/.test(s.run ?? ''))
+  const suites = plain.findIndex(s => /mac-docker-suites\.mts/.test(s.run ?? ''))
+  assert.ok(lift >= 0 && suites >= 0 && lift < suites, 'the restriction must be lifted before the suites run')
+  assert.equal(plain[lift]!.if, undefined, 'the restriction must be lifted on every run')
+})
+
 test('verify aggregator needs every job and fails closed on any non-success result', () => {
   const { jobs } = loadWorkflow()
   const verify = jobs.verify
