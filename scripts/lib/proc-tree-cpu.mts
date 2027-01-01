@@ -8,7 +8,8 @@
  * reparented away leaves the tree (callers clamp the resulting drop).
  *
  * macOS (`ps -axo pid,ppid,pgid,time`, host-counters.mts) keeps no time of reaped children, so there a root's ticks are what
- * its tree was seen to burn, added up over the calls: what a child burns between the last call and its end is lost.
+ * its tree was seen to burn, added up over the calls: what a child burns between the last call and its end is lost. A
+ * root the last call did not have starts, as on Linux, with all that its live members ever burnt.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { hostSystem, readMacProcessTable } from './host-counters.mts'
@@ -75,7 +76,7 @@ export function procTreeTicks(roots: ReadonlySet<number>): Map<number, number> {
       at = procs.get(at)?.ppid ?? 0
     if (!roots.has(at)) continue
     // A pid that burnt less than before is a new process under an old number.
-    const before = mac ? (macBurnt.get(pid) ?? 0) : 0
+    const before = mac && macTotals.has(at) ? (macBurnt.get(pid) ?? 0) : 0
     const grown = ticks < before ? ticks : ticks - before
     out.set(at, (out.get(at) ?? (mac ? (macTotals.get(at) ?? 0) : 0)) + grown)
     burnt.set(pid, ticks)
