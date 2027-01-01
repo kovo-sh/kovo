@@ -12,6 +12,8 @@
  *     be had is no comparison: its refusal is the caller's own, and the next caller tries again.
  *   - Nor is a fork that answered no read while the live target did: that is `not_started`, and the next caller compares
  *     another one.
+ *   - A fork that dials the live target is no clone that kept silent: it breaks the checkout's own `soundness` contract
+ *     ({@link refuseLiveDial}) before any read, and whoever waits for the comparison gets that breach.
  *   - The copies of an installed lab are each compared where they are made (`lab-fork-adapter-installed.ts`).
  */
 import { assertNever } from '../../shared/run-status.ts'
@@ -42,6 +44,7 @@ import type {
 } from '../runtime/lab/lab-fork-parity.ts'
 import { forkRefusal } from '../runtime/lab/lab-s0-forkability.ts'
 import type { Run } from '../store.ts'
+import { refuseLiveDial } from '../verify/coding-prove/prove-fork-checkout.ts'
 import { forkHopDialOf } from '../verify/coding-prove/prove-fork-round-ledger.ts'
 import type { DbBoundForkPort, RunForkUniverse } from './run-fork-prewarm.ts'
 
@@ -191,6 +194,7 @@ export function withForkParity(universe: RunForkUniverse, run: ParityRun): RunFo
     const out = await port.fork(run.signal, 'explore', { kind: 'fresh_state' })
     if (out.kind !== 'forked') return out
     const { fork } = out
+    await refuseLiveDial(fork, run.origin)
     try {
       const reading = await port.forkability(run.signal)
       const attested =

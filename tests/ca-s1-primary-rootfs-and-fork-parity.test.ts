@@ -25,6 +25,7 @@ import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { CapturedWireFrame } from '../src/server/core/ports/run-graph.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
@@ -347,7 +348,12 @@ interface SignIn {
 }
 
 /** A run whose live target and forks are servers of their own, read through the real broker. */
-async function openRun(t: TestContext, live: App, clone: App, signIn: SignIn | null = null) {
+async function openRun(
+  t: TestContext,
+  live: App,
+  clone: App | 'live_dial',
+  signIn: SignIn | null = null,
+) {
   const serve = (app: App, seen: string[]) => {
     let nth = 0
     return listenDisposable(t, (req, res) => {
@@ -357,7 +363,8 @@ async function openRun(t: TestContext, live: App, clone: App, signIn: SignIn | n
     })
   }
   const seen = { live: [] as string[], clone: [] as string[] }
-  const [target, fork] = [await serve(live, seen.live), await serve(clone, seen.clone)]
+  const target = await serve(live, seen.live)
+  const fork = clone === 'live_dial' ? target : await serve(clone, seen.clone)
   const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     mintIsolatedSession: async ({ universe }) => {
@@ -517,6 +524,19 @@ describe('the forks of a run', () => {
       // Each caller had a copy of its own compared, and given back.
       assert.deepEqual(r.counts, { forks: 2, disposed: 2 })
     }
+  })
+
+  test('whose clone dials the live target break the isolation contract, and nothing is read', async t => {
+    const r = await openRun(t, installed, 'live_dial')
+    const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+    const breached = /verify\.prove_fork\.dial_isolated/
+    await withContractScope(scope, async () => {
+      await assert.rejects(r.port.prewarm(t.signal), breached)
+      await assert.rejects(r.port.fork(t.signal, 'prove', FRESH), breached)
+    })
+    assert.throws(() => scope.assertClean(), breached)
+    assert.deepEqual(r.seen.live, [])
+    assert.deepEqual(r.counts, { forks: 2, disposed: 2 })
   })
 
   test('whose clone only limits the rate of its first reads are handed out after another try', async t => {
