@@ -90,13 +90,16 @@ function whyOf(losses: Losses): string {
     : `: ${because.map(({ count, why }) => `${count} ${why}`).join(', ')}`
 }
 
-/** The warning about a run that ended in lost attempts: nothing after them got a fair try. `null`: it did not. */
+/**
+ * The warning about a run that ended in lost attempts: nothing after them got a fair try. `null`: it did not, or only its own
+ * end cut them, as it may in any run.
+ */
 export function endedInLossesNote(run: EndedRun): string | null {
   const account = run.unfinishedChecks
   if (!isComplete(run) || account.kind !== 'some') return null
   const { checks, atEnd } = account
   const last = lostIn(atEnd)
-  if (last === 0) return null
+  if (last === atEnd.scanEnding) return null
   const which = last === 1 ? 'The last' : `The last ${last}`
   const attempts = checks === 1 ? 'The only proof attempt' : `${which} of ${checks} proof attempts`
   return `${attempts} could not be finished${whyOf(atEnd)}. Kovo may have missed problems.`
@@ -114,7 +117,8 @@ export function unfinishedNote(run: EndedRun): string | null {
     case 'some': {
       const lost = lostIn(account)
       const cut = `${lost} of ${account.checks} proof attempts ${lost === 1 ? 'was' : 'were'} cut off`
-      return endedInLossesNote(run) ?? `${cut}${whyOf(account)}. Kovo went on afterwards.`
+      const wentOn = lostIn(account.atEnd) === 0 ? ' Kovo went on afterwards.' : ''
+      return endedInLossesNote(run) ?? `${cut}${whyOf(account)}.${wentOn}`
     }
     default:
       return assertNever(account, 'Unhandled account of lost checks')

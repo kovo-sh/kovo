@@ -391,6 +391,16 @@ test('the sentence names one cause, or how many proof attempts each cause took',
       ...([70, { timeLimit: 1 }, {}] as const),
       `1 of 70 proof attempts was cut off because it ran out of time. ${WENT_ON}`,
     ],
+    // The scan's own end cuts attempts in any run: a fact, no warning.
+    [
+      ...([39, { scanEnding: 2 }, { scanEnding: 2 }] as const),
+      '2 of 39 proof attempts were cut off because the scan was ending.',
+    ],
+    [
+      ...([39, { originOutage: 4, scanEnding: 1 }, { originOutage: 4, scanEnding: 1 }] as const),
+      'The last 5 of 39 proof attempts could not be finished: 4 because the target stopped answering, ' +
+        `1 because the scan was ending. ${MISSED}`,
+    ],
   ]
   for (const [checks, lost, atEnd, sentence] of cases)
     assert.equal(noteOf(checks, lost, atEnd), sentence)
