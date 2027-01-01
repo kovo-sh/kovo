@@ -364,7 +364,12 @@ describe('seam bridge deadline + shutdown order', () => {
     assert.equal(bridge.config.deadlineMs, 1_700_000_000_000)
     const ws = await openProvisioned(bridge.runtime, 'w1', new AbortController().signal)
     await ws.sandbox.execBash({ command: 'true' }) // the worker's workspace lease is held until shutdown
-    await bridge.runtime.transcript.recordTurn({ sessionId: 'w1', turnIndex: 0, role: 'assistant', content: 'pending' })
+    await bridge.runtime.transcript.recordTurn({
+      sessionId: 'w1',
+      turnIndex: 0,
+      role: 'assistant',
+      content: 'pending',
+    })
     assert.deepEqual(turns, [], 'the turn is still pending')
     closing = true
     void bridge.close()
