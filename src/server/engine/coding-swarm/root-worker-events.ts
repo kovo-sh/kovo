@@ -16,7 +16,7 @@
  */
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
-import { keep } from '../../interlock/memory.ts'
+import { keepOne } from '../../interlock/memory.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
 import { shouldWakeRoot, type RootWakeEvent, type RootWakeSlots } from './root-wake-state.ts'
 import type { SwarmBoard } from './swarm-board.ts'
@@ -95,19 +95,9 @@ interface WorkerProgress {
   readonly reportedQuiet: boolean
 }
 
-/** A run has one main session, so its reports have one state. */
-const ROOT = 'root'
-
 export class RootWorkerEvents implements RootWorkerEventsPort {
   private readonly s: WorkerEventsSource
-  private readonly reports = keep(reportsMachine, {
-    born: Reports.None(),
-    together: () => {},
-    tools: {},
-    crashed: (_, error) => {
-      throw error // no state of the reports has work
-    },
-  })
+  private readonly reports = keepOne(reportsMachine, Reports.None())
   private batches = 0
   /** Every running worker. */
   private readonly progress = new Map<string, WorkerProgress>()
@@ -119,13 +109,9 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
     this.s = source
   }
 
-  private get state(): Reports {
-    return this.reports.read(ROOT)
-  }
-
   /** Settled reports the next batch hands over. */
   get queued(): number {
-    return waitingIn(this.state).length
+    return waitingIn(this.reports.read()).length
   }
 
   /** `workerId` started. */
@@ -143,7 +129,7 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
 
   settled(report: SettledWorkerReport): void {
     this.progress.delete(report.workerId)
-    this.reports.send(ROOT, On.Arrived({ report }))
+    this.reports.send(On.Arrived({ report }))
     this.wake()
   }
 
@@ -183,7 +169,7 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
   }
 
   peekEvents(): PendingWorkerEventBatch | null {
-    const { state } = this
+    const state = this.reports.read()
     if (state.kind === 'Formed') return state.batch
     if (state.kind === 'Shown') return null
     const quietWorkers = this.newlyQuiet()
@@ -202,20 +188,20 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
       heldLeads: this.heldLeads(),
       quietWorkers,
     }
-    this.reports.send(ROOT, On.BatchFormed({ batch }))
+    this.reports.send(On.BatchFormed({ batch }))
     return batch
   }
 
   eventsShown(): void {
-    this.reports.send(ROOT, On.BatchShown())
+    this.reports.send(On.BatchShown())
   }
 
   eventsRead(): void {
-    this.reports.send(ROOT, On.BatchRead())
+    this.reports.send(On.BatchRead())
   }
 
   conversationOpened(): void {
-    this.reports.send(ROOT, On.ConversationOpened())
+    this.reports.send(On.ConversationOpened())
   }
 
   private heldLeads(): PendingWorkerEventBatch['heldLeads'] {
@@ -230,7 +216,7 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
   }
 
   hasUncollectedEvents(): boolean {
-    return this.state.kind !== 'None'
+    return this.reports.read().kind !== 'None'
   }
 
   async parkUntilEvent(signal: AbortSignal, slots: () => RootWakeSlots): Promise<void> {
@@ -241,7 +227,7 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
   }
 
   dispose(): void {
-    this.reports.send(ROOT, On.RunOver())
+    this.reports.send(On.RunOver())
     this.progress.clear()
     this.wake()
   }

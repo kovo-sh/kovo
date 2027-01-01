@@ -87,7 +87,13 @@ function workerInShell(
   } = {},
 ) {
   const answer = o.answer ?? new Promise<SwarmLlmResponse>(() => {})
-  const llm = llmOf(() => answer)
+  const state: { handlers: RelayedToolHandlers | null; asked: boolean; releasing: boolean } = {
+    ...{ handlers: null, asked: false, releasing: false },
+  }
+  const llm = llmOf(() => {
+    state.asked = true
+    return answer
+  })
   const rounds: {
     readonly signal: AbortSignal
     readonly sessionEnd: AbortSignal
@@ -107,9 +113,6 @@ function workerInShell(
     },
   })
   const release = Promise.withResolvers<void>()
-  const state: { handlers: RelayedToolHandlers | null; releasing: boolean } = {
-    ...{ handlers: null, releasing: false },
-  }
   const scratchDir = tempDir()
   const shared = join(scratchDir, 'shared')
   mkdirSync(shared)
@@ -260,7 +263,7 @@ describe('sub-worker: the drain gives one up', () => {
     const clock = virtualHostRuntime(1_000)
     const answer = Promise.withResolvers<SwarmLlmResponse>() // the provider ignores the abort
     const f = workerInShell({ answer: answer.promise, hostRuntime: clock })
-    await until(() => f.state.handlers !== null)
+    await until(() => f.state.asked)
     f.run.abort()
     const drained = f.pool.drain()
     await clock.advance(SWARM_DRAIN_FLUSH_GRACE_MS)
@@ -286,7 +289,7 @@ describe('sub-worker: the drain gives one up', () => {
     const clock = virtualHostRuntime(1_000)
     const answer = Promise.withResolvers<SwarmLlmResponse>()
     const f = workerInShell({ answer: answer.promise, hostRuntime: clock })
-    await until(() => f.state.handlers !== null)
+    await until(() => f.state.asked)
     f.pool.stop('w1', 'covered')
     answer.resolve(served('last words'))
     await until(() => f.state.releasing) // and the workspace hangs
