@@ -75,7 +75,7 @@ async function harness(t: TestContext) {
     store.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const { runId } = await setupApprovedRun(store, { seeds: ['https://app-a.example'] })
+  const { runId } = await setupApprovedRun(store, { seeds: ['https://app-a.localhost'] })
   const repoRoot = join(dir, 'repo')
   mkdirSync(join(repoRoot, 'src/handlers'), { recursive: true })
   const lines = Array.from({ length: 120 }, (_, i) => `export const line${i + 1} = ${i + 1}`)
