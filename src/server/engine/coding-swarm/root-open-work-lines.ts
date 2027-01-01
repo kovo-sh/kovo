@@ -6,7 +6,7 @@
  * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards. The one that
  * grows with an app's whole schema is stated by count and by the `route-coverage.json` field that holds every row.
  */
-import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { TracedSink } from './board-frontier.ts'
@@ -14,7 +14,7 @@ import type { RootOpenWorkKey } from './host-facts.ts'
 import type { UnsentMutatingRow } from './method-sibling-frontier.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
-import { ownerCellsOf, siblingReadOwnerCells, type OpenWorkRow } from './open-work-rows.ts'
+import { isAskedBare, ownerCellsOf, siblingReadOwnerCells, type OpenWorkRow } from './open-work-rows.ts'
 import { rangesText } from './source-read-ranges.ts'
 import type { RouteFileRow, RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
 import {
@@ -118,11 +118,9 @@ export const unsentNamesOf = (
 
 const bareRows = (names: readonly string[]): NamedRows => new Map(names.map(name => [name, '']))
 
-/** ` untested=anonymous` while no signed-out request was answered on the row (`''`: one was, whatever it drew). */
-const untestedAnonymousOf = ({ answeringPersonas }: OpenOperationRow): string =>
-  Object.keys(answeringPersonas).some(p => canonicalPersonaId(p) === ANONYMOUS_PERSONA)
-    ? ''
-    : ` untested=${ANONYMOUS_PERSONA}`
+/** ` untested=anonymous` while no bare signed-out request was answered on the row (`''`: one was, whatever it drew). */
+const untestedAnonymousOf = (row: OpenOperationRow): string =>
+  isAskedBare(row) ? '' : ` untested=${ANONYMOUS_PERSONA}`
 
 /**
  * Every acted write, then every acted read, whoever was served it. A row is one operation with the served-id parameters it

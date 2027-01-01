@@ -82,6 +82,16 @@ const legacyAnswerFields = {
   credentialIssued: issuance.optional(),
   /** A row saved before it named what signed its request in holds none. */
   requestAuth: z.enum(['cookie_only', 'non_cookie', 'mixed', 'anonymous']).optional(),
+  /** A row saved before it named what a signed-out request presented holds none, and is never read as a bare one. */
+  anonymousCarriers: z
+    .discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('bare') }),
+      z.strictObject({
+        kind: z.literal('presented'),
+        carrierNames: z.array(text).min(1).readonly(),
+      }),
+    ])
+    .optional(),
   /** A row saved before it read a GraphQL answer's errors holds none. */
   graphqlErrors: z
     .strictObject({ kind: z.enum(['refused', 'partial']), erroredFields: z.array(text).readonly() })

@@ -46,6 +46,7 @@ import {
   type AttestedSightingUniverse,
   type CredentialBearing,
   type GraphqlErrorReading,
+  type AnonymousCarrierFootprint,
   type RequestAuthCarrier,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { responseCredentialIssuance } from '../../core/http/credential-response.ts'
@@ -121,6 +122,8 @@ export interface RouteHop {
   readonly redirectTarget: RedirectTargetFact | null
   /** What signed the request in, off the broker's own record of the hop. */
   readonly requestAuth: RequestAuthCarrier
+  /** What a signed-out request presented (`null`: it was signed in, or no record says). */
+  readonly anonymousCarriers: AnonymousCarrierFootprint | null
   /** How the answer handed its caller a credential, never its value; which later exchange a write enabled is not known yet. */
   readonly credentialBearing: CredentialBearing
   /** The methods a `405` / `OPTIONS` answer's `Allow` header names (`allowedMethodsOf`; `[]`: it declared none). */
@@ -225,6 +228,7 @@ export interface AnsweredHop {
   readonly responseBody: string
   readonly exchangeId: string
   readonly requestAuth: RequestAuthCarrier
+  readonly anonymousCarriers: AnonymousCarrierFootprint | null
   readonly operationKeyOf: (exchangeId: string) => string | null
   readonly servedIdParamsOf: ServedIdParamsOf
 }
@@ -507,6 +511,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
       part => scrubWireRoute(part, mints) ?? UNROUTABLE_EXPLORE_ROUTE,
     ),
     requestAuth: h.requestAuth,
+    anonymousCarriers: h.anonymousCarriers,
     credentialBearing: issuedCredentialOf(
       responseCredentialIssuance({
         ...{ method, status, headers: h.responseHeaders },

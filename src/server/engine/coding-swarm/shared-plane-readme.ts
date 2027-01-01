@@ -209,6 +209,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
       'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialBearing, requestAuth?, ' +
+      "anonymousCarriers?: {kind: 'bare'} | {kind: 'presented', carrierNames}, " +
       'graphqlErrors?: {kind, erroredFields}, undeclaredAction?, wireObservedServedIdParams, ' +
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId, " +
       "baselineEpoch: {kind: 'attested', id} | {kind: 'unread'}}}], " +
@@ -217,7 +218,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts, " +
       "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
-      'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, ' +
+      'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, anonymousCarriers, personaCoverage, ' +
       'graphqlRefusedPersonas?, actedBasis: {kind}, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
@@ -272,6 +273,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'and was answered with a credential; ' +
       "requestAuth: 'cookie_only'|'non_cookie'|'mixed'|'anonymous', what signed the request in, as the host recorded it on " +
       'the wire (left out: no record says); ' +
+      'anonymousCarriers: what a signed-out request presented that the app could read as a key: bare, or the names of its ' +
+      'headers and credential parameters (left out: signed in, or no record says); untested=anonymous and ' +
+      'untestedPersonas=anonymous stay until a bare one is answered; ' +
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
       'params: undeclared (params=undeclared in kovo-board open): no spec, schema or form names a parameter there or says ' +
