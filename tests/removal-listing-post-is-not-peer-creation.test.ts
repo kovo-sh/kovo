@@ -254,6 +254,12 @@ describe('a same-tenant removal credits a peer creation, never a peer listing PO
   const list = (path: string, json: unknown) => step('tx_ls', 'control', B, 'GET', path, 200, json)
   const made201 = (json: unknown, path = '/api/notes') => mk(201, path, json, title)
 
+  const ORDER = '/api/orders/o_1'
+  const fields = { item_id: 'it_3', qty: 2 }
+  const order = { id: 'o_1', order_id: 'o_1', ...fields, owner_id: 'u_8f21c0' }
+  const ordered = (json: unknown, earlier: readonly ImpactStep[] = [], path = '/api/orders') =>
+    chainOf(order, ORDER, mk(201, path, json, fields), earlier)
+
   const credited: [string, ReturnType<typeof chainOf>][] = [
     ['a record addressed by its uuid', chainOf(two, '/api/notes/3f2b8c1e-7a4d', made201(two))],
     [
@@ -321,6 +327,30 @@ describe('a same-tenant removal credits a peer creation, never a peer listing PO
     ['a repeated form field', chainOf(record, NOTE, raw('title=Shared+plan&tag=a&tag=b', FORM))],
     ['a bracketed form field', chainOf(record, NOTE, raw('note%5Btitle%5D=Shared+plan', FORM))],
     [
+      'an order beside the id of an item listed earlier',
+      ordered({ order_id: 'o_1', ...fields }, [list('/api/items', [{ id: 'it_3' }])]),
+    ],
+    [
+      'an order named by its resource id above its buyer',
+      ordered({ order_id: 'o_1', ...fields, user: author }),
+    ],
+    [
+      'a record beside a project the request refers to',
+      chainOf(
+        record,
+        NOTE,
+        mk(
+          201,
+          '/api/notes',
+          { note: record, project: { id: 'p_1' } },
+          {
+            ...title,
+            project: { id: 'p_1' },
+          },
+        ),
+      ),
+    ],
+    [
       'a value the app trims',
       chainOf(record, NOTE, mk(200, '/api/notes', record, { title: ' Shared plan ' })),
     ],
@@ -342,6 +372,38 @@ describe('a same-tenant removal credits a peer creation, never a peer listing PO
     [
       'a copy served beside its source',
       chainOf(record, NOTE, made201({ note: { ...record, id: 'n_b2' }, source: record })),
+    ],
+    [
+      'an invoice that names the order by a foreign key',
+      ordered({ invoice_id: 'inv_2', order_id: 'o_1', ...fields }, [], '/api/invoices'),
+    ],
+    [
+      'a reorder above its source',
+      ordered({ order_id: 'o_2', ...fields, source: { order_id: 'o_1', ...fields } }),
+    ],
+    [
+      'a reorder beside earlier orders',
+      ordered({ order_id: 'o_2', ...fields, history: [{ order_id: 'o_1', ...fields }] }),
+    ],
+    [
+      'an order an earlier listing served',
+      ordered({ order_id: 'o_1', ...fields }, [list('/api/orders', [{ order_id: 'o_1' }])]),
+    ],
+    [
+      'a reply with a client-chosen id beside the note it answers',
+      chainOf(
+        inTeam,
+        NOTE,
+        mk(
+          201,
+          '/api/notes',
+          { note: { id: 'n_b2' }, parent: inTeam },
+          {
+            id: 'n_b2',
+            team_id: 't_5',
+          },
+        ),
+      ),
     ],
     [
       'an export on another collection that lists the one matching note',

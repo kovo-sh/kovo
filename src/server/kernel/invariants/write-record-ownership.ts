@@ -215,12 +215,21 @@ export function writeRecordOwnership(args: {
     // `/teams/5/notes` is a collection of `/notes/7` too, so only the collection's own name is compared.
     const name = (path: readonly string[]): string => `/${path.at(-1) ?? ''}`
     const ownCollection = samePath(name(pathOf(c).split('/')), name(at.slice(0, idAt)))
+    const sentObjects = servedObjects(stepBodyJson(c), idsOf)
     const beside = (): ServedObject | null => {
-      const records = objects.filter(o => o.own && !o.nested)
-      const others = records.filter(o => !o.ids.has(id))
+      // A record may name itself only by its resource id (`{"order_id": "o_1", "item_id": "it_3"}`).
+      const records = objects.filter(o => !o.nested)
       const isCreated = (o: ServedObject): boolean => {
-        const mine =
-          others.length > 0 ? held(o.value) : new Set([...heldByRecord, ...held(o.value)])
+        const row = new Set([...heldByRecord, ...held(o.value)])
+        // The request names it apart from the record's own fields (`{"title": .., "project": {"id": ..}}`): a reference.
+        const referenced = (x: ServedObject): boolean =>
+          sentObjects.some(
+            s =>
+              [...x.ids].some(v => s.ids.has(v)) &&
+              [...fieldFacts(flattenJson(s.value))].every(f => !row.has(f)),
+          )
+        const others = records.filter(x => !x.ids.has(id) && (x.own || !o.own) && !referenced(x))
+        const mine = others.length > 0 ? held(o.value) : row
         // Rows of one list were created together.
         return (
           mine.size > 0 &&
@@ -231,13 +240,17 @@ export function writeRecordOwnership(args: {
         )
       }
       return (
-        records.find(o => o.ids.has(id) && (saysCreated || o.list === null) && isCreated(o)) ?? null
+        records.find(
+          o => o.ids.has(id) && (o.list === null || (saysCreated && o.own)) && isCreated(o),
+        ) ?? null
       )
     }
     const sole =
       saysCreated || (ownCollection && heldByRecord.size > 0) ? soleRecord(objects, id) : null
     const made = sole ?? (ownCollection ? beside() : null)
     if (made === null) return false
+    // Another resource id beside the record's (`item_id`) names another object, which may well have been served before.
+    const madeIds = made.own ? [...made.ids] : [id]
     // A table-local number names this record at its own address and as a row of its collection. Elsewhere in a path above
     // it (or nested in another record) it may be an author or a parent, so there it must hold what the creation sent.
     const addresses = at.map((_, i) => at.slice(0, i + 1).join('/'))
@@ -260,7 +273,7 @@ export function writeRecordOwnership(args: {
         s.id !== c.id &&
         outcomeIsOk(foldStatus(s.status)) &&
         hostOrder(s, c) !== 'after' &&
-        selfReadJsonReadings(s).some(json => [...made.ids].some(v => serves(s, json, v))),
+        selfReadJsonReadings(s).some(json => madeIds.some(v => serves(s, json, v))),
     )
   }
   // c60-9cadf70954: a removal readback (2xx -> 404/410, or a 200 collection without the row) shows only that a record
