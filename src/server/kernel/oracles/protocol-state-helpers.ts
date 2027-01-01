@@ -13,6 +13,7 @@ import type {
   TimelineEpoch,
   WindowPlacement,
 } from '../evidence-view/types.ts'
+import { decodePartLenient } from '../support/decoded-request-plane.ts'
 import { asJson, canonicalJson } from '../support/json-leaves.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
 import {
@@ -421,14 +422,9 @@ type ProbeWrite = ProtocolExchange & {
   readonly requestHeaders?: Readonly<Record<string, string>> | null
 }
 
-/** R3-05: the canary rides the request target (raw or percent/`+`-decoded) or a header; malformed escapes fail closed. */
+/** R3-05: the canary rides the request target (raw or percent/`+`-decoded) or a header; a broken escape stays literal. */
 function carriedOutsideBody(probe: ProbeWrite, canary: string): boolean {
-  let decoded: string
-  try {
-    decoded = decodeURIComponent(probe.pathAndQuery.split('+').join(' '))
-  } catch {
-    return true
-  }
+  const decoded = decodePartLenient(probe.pathAndQuery, 'form')
   const hs = Object.entries(probe.requestHeaders ?? {}).flat()
   const c = canary.toLowerCase()
   return [probe.pathAndQuery, decoded, ...hs].some(x => String(x).toLowerCase().includes(c))

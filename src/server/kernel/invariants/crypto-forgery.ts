@@ -52,6 +52,7 @@ import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-creden
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { hasDuplicateJsonKeyInRaw } from '../support/v8-family-evidence.ts'
 import * as HO from '../support/host-order.ts'
+import { decodePartLenient } from '../support/decoded-request-plane.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import {
   entryIsPostRedirectGet,
@@ -357,15 +358,9 @@ function familyAlignedSegs(raw: string): { raw: string[]; fam: string[] } {
       .toLowerCase() || '/'
   return { raw: norm.split('/'), fam: routeFamily(path).split('/') }
 }
-/** Same concrete `:id` slot value (raw or percent-decoded); an undecodable mismatch is a conflict (fail closed). */
-const sameIdSlot = (a: string, b: string): boolean => {
-  if (a === b) return true
-  try {
-    return decodeURIComponent(a) === decodeURIComponent(b)
-  } catch {
-    return false
-  }
-}
+/** Same concrete `:id` slot value, percent-decoded (a broken escape stays literal). */
+const sameIdSlot = (a: string, b: string): boolean =>
+  decodePartLenient(a, 'literal') === decodePartLenient(b, 'literal')
 /** R3-05 review: a `.`/`..` segment (raw or `%2e`/`%2f`/`%5c`-encoded; segs are lowercased) re-targets the path (fail closed). */
 const hasDotSeg = (segs: readonly string[]): boolean =>
   segs.some(s =>

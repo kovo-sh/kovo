@@ -12,6 +12,7 @@
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
 import { bindEvidence, type EvidenceBindingRequirement } from './evidence-binding.ts'
+import { decodePartLenient } from './decoded-request-plane.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
 import {
   type ArmsView,
@@ -214,12 +215,7 @@ export function prerequisiteRequestShape(
     const head = f.slice(0, 4)
     return JSON.stringify(depth === 'names' ? [...head, names.sort()] : head)
   }
-  let path = f[2]!.split('?')[0]!.split('#')[0]!
-  try {
-    path = decodeURIComponent(path)
-  } catch {
-    // A malformed escape keeps its raw spelling (it can only fail to match, never match more).
-  }
+  let path = decodePartLenient(f[2]!.split('?')[0]!.split('#')[0]!, 'literal')
   while (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1)
   const route = [f[0], path.toLowerCase()]
   if (depth === 'route') return JSON.stringify(route)

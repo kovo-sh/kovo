@@ -78,11 +78,11 @@ const hexNibble = (code: number): number =>
         : -1
 
 /**
- * Lenient per-part decode used only inside `unreadable.segmentPairs` (never a confirmed reading): strict
- * `DecodedParamPlane` decode first; if malformed, decodes `+` (in `form` mode) and valid `%XX` UTF-8 runs while
+ * Lenient decode of one URL part (path, segment or `segmentPairs` half), as a server that keeps broken escapes reads it:
+ * strict `DecodedParamPlane` decode first; if malformed, decodes `+` (in `form` mode) and valid `%XX` UTF-8 runs while
  * preserving malformed `%` and invalid UTF-8 substrings literally.
  */
-function decodePartLenient(raw: string, plus: UrlencodedPlusReading): string {
+export function decodePartLenient(raw: string, plus: UrlencodedPlusReading): string {
   if (raw.length === 0) return ''
   const alone = planeEntries(parsePlane(raw.replaceAll('=', '%3D'), plus))
   if (alone?.length === 1) return alone[0]![0]

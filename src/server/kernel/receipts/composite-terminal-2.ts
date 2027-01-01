@@ -15,6 +15,7 @@ import {
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { clockSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
+import { decodePartLenient } from '../support/decoded-request-plane.ts'
 import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stableCanonicalJson } from '../support/signed-url-exchange.ts'
 import { reqPlane } from '../support/transcript-host-view.ts'
@@ -655,13 +656,7 @@ export const ROLE_MUTATION_PROTECTED_EFFECT_HINT =
 /** Canonical lowercase path segments: <=3 percent-decode rounds (fail-closed on over-encoding/NUL/root-escape), `..` resolved. */
 export function canonicalPathSegments(rawPath: string | null | undefined): string[] | null {
   let p = (rawPath ?? '').replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[?#]/, 1)[0]!
-  for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(p); i++) {
-    try {
-      p = decodeURIComponent(p)
-    } catch {
-      return null
-    }
-  }
+  for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(p); i++) p = decodePartLenient(p, 'literal')
   if (/%[0-9a-f]{2}/i.test(p) || p.includes('\0')) return null
   const out: string[] = []
   for (const seg of p.replace(/\\/g, '/').toLowerCase().split('/')) {
