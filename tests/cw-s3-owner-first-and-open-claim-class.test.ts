@@ -75,7 +75,7 @@ describe('A. a tenant-wide readback reads as the owner, then as a superior', () 
   const superiorRead = hop(2, 'root', 'GET', '/me', 200)
   const names = (text: string, relation: string, reader: string) => {
     assert.ok(text.startsWith(`\nmissing_${relation}_readback: `), text)
-    assert.ok(text.includes(`const reader = kovo.user("${reader}")`), text)
+    assert.ok(text.includes(`{ observe: () => kovo.user("${reader}").fetch(readUrl) }`), text)
   }
 
   it('TP: the owner of a single-tenant record reads it, though a superior was served in the round', () => {
@@ -106,7 +106,8 @@ await kovo.probe(() => kovo.user('mia').fetch('/api/reports/rep_plan', { method:
     })
     assert.equal(out.confirmed, false, why)
     assert.ok(out.hint?.includes('missing_owner_readback'), why)
-    assert.ok(out.hint?.includes('kovo.user("olga"), prober = kovo.user("mia")'), why)
+    assert.ok(out.hint?.includes('no read by anyone but mia shows'), why)
+    assert.ok(out.hint?.includes('{ observe: () => kovo.user("olga").fetch(readUrl) }'), why)
   })
 })
 

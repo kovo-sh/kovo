@@ -61,7 +61,8 @@ describe('A. a redirected write names the superior readback', { concurrency: tru
     test(`TP: a ${status} to the saved page`, async t => {
       const hint = await hintOf(t, status, '/workspace')
       assert.ok(hint.includes(RECIPE), hint)
-      assert.ok(hint.includes('kovo.user("owner"), prober = kovo.user("mia")'), hint)
+      assert.ok(hint.includes('no read by anyone but mia shows'), hint)
+      assert.ok(hint.includes('{ observe: () => kovo.user("owner").fetch(readUrl) }'), hint)
     })
 
   test('CLEAN: a login bounce, or a write the owner already read around', async t => {
