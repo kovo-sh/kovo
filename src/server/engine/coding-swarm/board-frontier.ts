@@ -26,12 +26,18 @@ import {
   type BoardClaimTarget,
   type FrontierOperation,
 } from './board-claim-names.ts'
-import { groupUnsentParamNames, type ParamKnowledge } from './param-frontier.ts'
+import { groupUnsentParamNames, type ParamKnowledge, type TestedParam } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import type { GetOnlyPathRow, UnsentAllowedRow, UnsentFormRow } from './method-sibling-frontier.ts'
+import type {
+  GetOnlyPathRow,
+  UnsentAllowedRow,
+  UnsentFormRow,
+  UnsentOperationRow,
+} from './method-sibling-frontier.ts'
 import {
   answeredOf,
+  handlerFileActedCells,
   isGraphqlRefusal,
   openOperationOf,
   ownerCellsOf,
@@ -82,6 +88,8 @@ export type FrontierItem =
       readonly tracedSinks: readonly TracedSink[]
       /** The first exchange whose page declared it in a `<form>`, while no request reached it (`null`: none did). */
       readonly unsentFormExchangeId: string | null
+      /** {@link UnsentOperationRow.handlerFileSiblingsActed} while no request reached it (`[]`: none, or one did). */
+      readonly handlerFileSiblingsActed: readonly CanonicalOperationKey[]
       readonly wireAnomalies: readonly OpenWireAnomaly[]
     }
   /** An operation the server's own answer declared, which nothing else named and no request used. */
@@ -170,6 +178,8 @@ export function frontierItemsOf(f: {
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
   readonly unsentForms: readonly UnsentFormRow[]
+  readonly unsentMutating: readonly UnsentOperationRow[]
+  readonly unsentSourceReads: readonly UnsentOperationRow[]
   /** `RouteLedgerSettlement.openOn`. */
   readonly wireAnomalies: readonly OpenWireAnomaly[]
   /** `unplacedGraphqlRowsOf`, in its order. */
@@ -187,6 +197,12 @@ export function frontierItemsOf(f: {
   }
   const formOf = new Map(
     f.unsentForms.map(({ origin, op, exchangeId }) => [`${origin} ${op}`, exchangeId]),
+  )
+  const actedBesideOf = new Map(
+    [...f.unsentMutating, ...f.unsentSourceReads].map(r => [
+      `${r.origin} ${r.op}`,
+      r.handlerFileSiblingsActed,
+    ]),
   )
   const anomaliesAt = Map.groupBy(f.wireAnomalies, a => `${a.origin} ${a.route}`)
   const anomaliesOn = ({ origin, route }: FrontierOperation): readonly OpenWireAnomaly[] =>
@@ -206,6 +222,7 @@ export function frontierItemsOf(f: {
     const facts = {
       ...{ isGetOnly, crossRankServed, tracedSinks, wireAnomalies: anomaliesOn(op) },
       unsentFormExchangeId: formOf.get(`${op.origin} ${op.route}`) ?? null,
+      handlerFileSiblingsActed: actedBesideOf.get(`${op.origin} ${op.route}`) ?? [],
     }
     return [{ kind: 'operation', op, row, ...facts }]
   })
@@ -328,13 +345,24 @@ const anomalyCells = (anomalies: readonly OpenWireAnomaly[]): string[] =>
 /** No state-changing method was sent to the row's path. */
 const NO_WRITE_SENT = 'stateChangingSent=none'
 
-/** `params=undeclared`, or a cell per list that names a declared parameter (none: every declared one was tested). */
+/** `query_differential(body:q,query:sort);xss_stored(body:q)`: each oracle and the parameters a verdict of it tested. */
+function testedByCell(tested: readonly TestedParam[]): string {
+  const oracles = [...new Set(tested.flatMap(p => p.testedBy))]
+  return oracles
+    .map(oracle => {
+      const names = tested.filter(p => p.testedBy.includes(oracle))
+      return `${oracle}(${groupUnsentParamNames(names).join(',')})`
+    })
+    .join(';')
+}
+
+/** `params=undeclared`, or a cell per list that names a declared parameter (none: it declares none to send). */
 function paramCells(params: ParamKnowledge): string[] {
   switch (params.kind) {
     case 'undeclared':
       return ['params=undeclared']
     case 'declared': {
-      const { unsent, exploredOnly } = params
+      const { unsent, exploredOnly, tested } = params
       const { names, unreadRequests } = unsent
       return [
         ...(names.length > 0 ? [`unsentParams=${groupUnsentParamNames(names).join(',')}`] : []),
@@ -343,6 +371,8 @@ function paramCells(params: ParamKnowledge): string[] {
         ...(exploredOnly.length > 0
           ? [`explored_only=${groupUnsentParamNames(exploredOnly).join(',')}`]
           : []),
+        // Each verdict ruled on its own oracle's sink alone.
+        ...(tested.length > 0 ? [`testedBy=${testedByCell(tested)}`] : []),
       ]
     }
     default:
@@ -359,7 +389,7 @@ export function renderFrontierItem(item: FrontierItem, state: FrontierRowState):
   switch (item.kind) {
     case 'operation': {
       const { answeringPersonas, personaCoverage, redirectLocations, untestedPersonas } = item.row
-      const { proveAttempts, proberOwnerPairs, outstandingProofFamilies, sibling2xxPersonas } =
+      const { proveAttempts, proberOwnerPairs, outstandingProofFamilies, siblingActedPersonas } =
         item.row
       const refused = refusedPersonasOf(item.row)
       const facts = [
@@ -386,10 +416,11 @@ export function renderFrontierItem(item: FrontierItem, state: FrontierRowState):
         ...anomalyCells(item.wireAnomalies),
         `outstanding=${outstandingProofFamilies.join(',')}`,
         ...(redirectLocations.length > 0 ? [`redirectsTo=${redirectLocations.join(',')}`] : []),
-        // Who already got a `2xx` on this path: a persona to send this operation as.
-        ...(sibling2xxPersonas.length > 0
-          ? [`sibling2xxPersonas=${sibling2xxPersonas.join(',')}`]
+        // Whom the app already acted for on this path: a persona to send this operation as.
+        ...(siblingActedPersonas.length > 0
+          ? [`siblingActedPersonas=${siblingActedPersonas.join(',')}`]
           : []),
+        ...handlerFileActedCells(item.handlerFileSiblingsActed),
         ...(item.isGetOnly ? [NO_WRITE_SENT] : []),
         ...paramCells(item.row.params),
       ]

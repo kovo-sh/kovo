@@ -2,10 +2,9 @@
  * The round exchange ledger (`layer: verify`): the one commit every channel that records into a round goes through
  * ({@link RoundExchangeCommit}), and its jar-rotation listeners. Nothing here sends.
  */
-import type { GraphqlWsEnd } from '../../boundary/transport/ws-broker.ts'
 import { assertNever } from '../../run-status.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { HostHop, withHostHop, type HostHopSpan } from './prove-host-hop.ts'
+import { HostHop, withHostHop, type HostHopSpan, type WriteAcceptance } from './prove-host-hop.ts'
 import { recordHostOrder } from './prove-host-order.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { hostMintedExchangeId, type RoundState } from './prove-round-state.ts'
@@ -29,22 +28,6 @@ interface PersonaSent {
   readonly usedHandles: ReadonlySet<string>
   readonly roleTag: string | null
 }
-
-/**
- * Whether the target accepted what a persona hop carried. An HTTP hop is judged by its status; a WebSocket one by its
- * conversation, never by the upgrade alone: a refused upgrade, or a conversation that failed after its `101`, planted
- * nothing, so a retried create can still own the canary.
- */
-export type WriteAcceptance =
-  | { readonly kind: 'http'; readonly status: number }
-  | { readonly kind: 'ws_refused'; readonly status: number }
-  | {
-      readonly kind: 'ws_unsettled'
-      readonly end:
-        | Exclude<GraphqlWsEnd, { readonly kind: 'server_complete' | 'client_stop' }>
-        | { readonly kind: 'transport_error' }
-    }
-  | { readonly kind: 'ws_conversation' }
 
 /**
  * One hop as {@link commitRoundExchange} commits it, by recording channel:
@@ -159,12 +142,13 @@ export function commitRoundExchange(
 ): RecordedRoundExchange {
   const seq = ++state.seq
   const exchangeId = commitIdOf(core, state, c, seq)
+  const hop = new HostHop(hopSpanOf(c))
   if (c.channel === 'http' || c.channel === 'page' || c.channel === 'ws') {
     const acceptance: WriteAcceptance =
       c.channel === 'ws' ? c.acceptance : { kind: 'http', status: c.status }
+    hop.stampAcceptance(acceptance)
     attributeSentCanaries(core, state, c, acceptance, exchangeId, seq)
   }
-  const hop = new HostHop(hopSpanOf(c))
   const { span } = hop
   const recorded = withHostHop(c.build({ exchangeId, seq }), hop)
   if (span.kind === 'stamped') recordHostOrder(state, exchangeId, span.sentOrder, span.doneOrder)

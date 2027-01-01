@@ -18,7 +18,8 @@
  * run-wide scan cited it for its words alone, or the capsule's own scan found one that shares only a scope with the probe,
  * or only made the record it addresses, or whose token the actor read off the app, or that an anonymous caller sent before an
  * anonymous probe it is not linked to, or is an earlier step of the actor's own chain or an edit of what the probed user may do,
- * neither of which helped the actor on the wire (`wordTieReaderOf` decides all of these). The review intake shows its raw
+ * neither of which helped the actor on the wire (`wordTieReaderOf` decides all of these), or is a write to a role the wire
+ * cannot place (`AuthorityReading`). The review intake shows its raw
  * exchange to the reviewer (`WindowGrantReading`); every other reader counts it as pollution.
  */
 import { isDeepStrictEqual } from 'node:util'
@@ -347,6 +348,8 @@ export interface PollutionFact {
 /** A pollution no recorded fact says helped the probe's actor: the raw exchanges behind it, for a reviewer to weigh. */
 export interface SuspectedGrantFact extends PollutionFact {
   readonly exchangeIds: readonly string[]
+  /** Those of them that are a write to a role the wire cannot place (`undecided_authority`). */
+  readonly undecidedIds: readonly string[]
 }
 
 /** What polluted a lead's witnesses, for the run timeline: each distinct code, the raw events behind it and what kept them. */
@@ -459,6 +462,9 @@ function capsulePollutionOf(
       run.windowGrants.onSuspected({
         ...pollution,
         exchangeIds: behind.map(f => f.exchangeId),
+        undecidedIds: kept.flatMap(({ grant, tie }) =>
+          tie === 'undecided_authority' ? [grant.exchangeId] : [],
+        ),
       })
       return null
     default:

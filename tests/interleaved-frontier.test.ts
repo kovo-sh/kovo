@@ -14,6 +14,7 @@ import {
   renderFrontierItem,
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { crossPersonaOps, unjudgedPersonasOn } from './helpers/open-rows.ts'
@@ -75,8 +76,7 @@ function surface() {
       assert.equal(ledger.recordExchange({ ...spelled(op), ...by, ...round }).kind, 'recorded')
     },
     judge: (op: string, persona: string, oracle: string) => {
-      const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-      const proof = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
+      const proof = { oracle, persona, ...closingVerdictOf(oracle) }
       const out = ledger.recordProve({
         attestedOwners: [],
         wireObservedServedIdParams: [],
@@ -157,7 +157,7 @@ describe('the open work', () => {
     s.allow('/uploads', ['GET', 'DELETE'])
     const names = s.names()
     for (const op of [...SPEC, 'GET /uploads', 'DELETE /uploads']) assert.ok(names.includes(op), op)
-    assert.match(s.line('PUT /settings'), /\tsibling2xxPersonas=root(\t|$)/)
+    assert.match(s.line('PUT /settings'), /\tsiblingActedPersonas=root(\t|$)/)
     assert.equal(new Set(names).size, names.length, 'every row has a name of its own')
     // The reads, the admin's read, the spec's writes, `OPTIONS /uploads` and the two methods it allows.
     assert.equal(names.length, 100 + 1 + SPEC.length + 3, 'nothing is clipped')

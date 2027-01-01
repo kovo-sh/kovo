@@ -35,6 +35,7 @@ import {
 import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -144,15 +145,14 @@ describe('(a) open work stands until it is settled', () => {
         })
         assert.equal(sent.kind, 'recorded')
       },
-      /** A refutation in every family, on an operation whose inputs a spec bounds. */
+      /** A closing verdict in every family (`closingVerdictOf`), on an operation whose inputs a spec declares. */
       settle: (method: string, path: string, persona: string): void => {
         declareClosedSchema(ledger, ORIGIN, `${method} ${path}`)
         for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract']) {
           const out = ledger.recordProve({
             ...{ origin: ORIGIN, method, path, persona, oracle },
             ...{ attestedOwners: [], wireObservedServedIdParams: [] },
-            reasonCode: 'public_operation_veto',
-            verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
+            ...closingVerdictOf(oracle),
           })
           assert.equal(out.kind, 'recorded')
         }
@@ -168,7 +168,7 @@ describe('(a) open work stands until it is settled', () => {
     s.adapter.seedDeclaredRoutes([{ method: 'DELETE', pathTemplate: '/notes' }])
     for (let turn = 0; turn < 3; turn += 1) {
       const text = s.turn()
-      assert.match(text, / unsent_mutating_ops=1 \(sibling_2xx=1\) /)
+      assert.match(text, / unsent_mutating_ops=1 /)
       assert.match(text, / probed_unserved_ops=1 /)
       assert.match(text, / open_work\(unsent_mutating_ops=1 unproved_2xx_reads=1 /)
     }
@@ -176,7 +176,7 @@ describe('(a) open work stands until it is settled', () => {
     assert.deepEqual(s.named().trim().split('\n'), [
       '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) ' +
         'coverage=single_persona_2xx served=ada untested=anonymous,bob proves=0]',
-      '[host facts] unsent_mutating_ops=1 [DELETE /notes (sibling_2xx=ada)]',
+      '[host facts] unsent_mutating_ops=1 [DELETE /notes (sibling_acted=ada)]',
       `[host facts] probed_unserved_ops=1 [GET /admin ${refused}]`,
     ])
     assert.deepEqual(s.frontier().unsentMutating, ['DELETE /notes'])
@@ -195,8 +195,10 @@ describe('(a) open work stands until it is settled', () => {
     assert.equal(s.named(), '')
     assert.deepEqual(Object.values(s.frontier()).flat(), [])
     const { operations } = s.adapter.coverage()
-    const verdicts = operations.flatMap(o => o.proofs.map(p => p.verdict.kind))
-    assert.ok(verdicts.length > 0 && !verdicts.includes('confirmed'), 'no finding came of it')
+    const confirmed = operations.flatMap(o =>
+      o.proofs.flatMap(p => (p.verdict.kind === 'confirmed' ? [p.oracle] : [])),
+    )
+    assert.deepEqual(confirmed, ['xss_stored', 'xss_stored'], 'only an input claim needs a finding')
   })
 
   test('a guessed path every persona drew 404 on is no open work', () => {

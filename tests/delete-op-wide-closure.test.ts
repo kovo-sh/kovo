@@ -72,7 +72,7 @@ function surface() {
                 [
                   `${i.row.method} ${i.row.pathTemplate}`,
                   i.row.personaCoverage,
-                  i.row.sibling2xxPersonas,
+                  i.row.siblingActedPersonas,
                 ],
               ]
             : [],
@@ -205,7 +205,7 @@ describe('a write refused for its input', () => {
     s.hop('GET /notes/7', 'cy', 200)
     s.hop(OP, 'bob', 403)
     const { row } = s.row('PUT /notes/:id')
-    assert.deepEqual([row.personaCoverage, row.sibling2xxPersonas], ['unserved', ['cy']])
+    assert.deepEqual([row.personaCoverage, row.siblingActedPersonas], ['unserved', ['cy']])
   })
 })
 
@@ -256,7 +256,7 @@ describe('a verdict answers its own family and scope', () => {
     )
   })
 
-  it('refuting xss_stored on one field leaves oob_custody on another owed; a sole field closes only under a schema', () => {
+  it('refuting xss_stored on one field leaves oob_custody on another owed, and so does one on a sole field, schema or not', () => {
     const two = served(['title', 'callback'])
     two.settle('xss_stored', REFUTED, 'public_operation_veto')
     const { row } = two.row(WRITE)
@@ -269,6 +269,8 @@ describe('a verdict answers its own family and scope', () => {
     const owed = ['authz', 'input_execution', 'header_contract']
     assert.deepEqual(one.row(WRITE).row.outstandingProofFamilies, owed, 'nothing bounds its fields')
     declareClosedSchema(one.ledger, A, WRITE)
+    assert.deepEqual(one.row(WRITE).row.outstandingProofFamilies, owed, 'nor its other sinks')
+    one.settle('oob_custody', CONFIRMED, 'confirmed')
     assert.deepEqual(one.row(WRITE).row.outstandingProofFamilies, ['authz', 'header_contract'])
   })
 

@@ -104,7 +104,7 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
         }),
       },
     )
-    assert.deepEqual(w, { kind: 'single_worker_transcript', reason: 'test' })
+    assert.deepEqual(w, { kind: 'single_worker_transcript', reason: 'test', race: 'none' })
   })
 
   it('own hops only => quiesced, epoch span = own mutations, kernel accepts', () => {

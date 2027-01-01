@@ -9,7 +9,12 @@ import { cookieHeaderPairs, vaultCookieScopeOf, type VaultCookieScope } from './
 import type { NamedSecret } from './redact.ts'
 import { attachRefCountedWaiter, type RefCountedFlight } from './core/async/ref-counted-flight.ts'
 import { assertNever } from '../shared/run-status.ts'
-import { onSiblingClones, type ForkLoginLatches, type SessionIntent } from './boundary/auth/fork-session-contracts.ts'
+import {
+  onSiblingClones,
+  shouldLatchForkLogin,
+  type ForkLoginLatches,
+  type SessionIntent,
+} from './boundary/auth/fork-session-contracts.ts'
 import { forkSessionKey, resolveIsolatedSessionKey } from './boundary/auth/broker-session-keys.ts'
 import type { IsolatedMintResult, UnisolatableReason } from './boundary/auth/isolated-mint-target.ts'
 import { ASKED_BY_HOST, type SignInAsker } from './boundary/auth/sign-in-marks.ts'
@@ -605,7 +610,10 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   // sibling fork of its `S_0` proved that the clones hold no copy. An auth mutation keeps the credential it mutated.
   const held = ownKey === null ? isolatedSessions.cached(mintKey) : null
   const latchKey = { runId, s0Epoch: req.forkDial?.s0Epoch ?? null, personaHandle }
-  const latched = ownKey === null && held === null && params.forkLogins.requiresLogin(latchKey, req)
+  // A page may have proven since the latch was set that the clones carry the session after all: then nobody signs in.
+  const carryKind = params.forkLogins.carryOf({ ...latchKey, forkId: req.forkDial?.forkId ?? '' }).kind
+  const latched = ownKey === null && held === null && params.forkLogins.requiresLogin(latchKey, req) &&
+    shouldLatchForkLogin({ carryKind, retryStatus: null, lostInClone: true })
   const leftVault = ownKey === null && held === null && frozen === null && vaultKey !== null && req.forkDial !== undefined &&
     params.s0Vault.requiresForkLogin(vaultKey, req.forkDial, req) ? { key: vaultKey, dial: req.forkDial } : null
   if (ownKey === null && ((held === null && !latched && leftVault === null) || req.authMutation)) return shared

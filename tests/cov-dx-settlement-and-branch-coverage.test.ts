@@ -35,6 +35,7 @@ import { openOpOf } from '../src/server/engine/coding-swarm/unproved-operations.
 import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ProveRejectionFacts } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
 import { tappedHop } from './helpers/route-hops.ts'
@@ -403,6 +404,16 @@ describe('a verdict retires its own proof family only', () => {
     declareClosedSchema(s.ledger, A, 'GET /items/7')
     assert.deepEqual(s.outstanding(), [[OP, ['authz', 'input_execution', 'header_contract']]])
     s.reject('/items/7', 'xss_stored')
+    assert.deepEqual(
+      s.outstanding(),
+      [[OP, ['authz', 'input_execution', 'header_contract']]],
+      'another input sink is still untried',
+    )
+    const confirmed = s.ledger.recordProve({
+      ...{ origin: A, method: 'GET', path: '/items/7', oracle: 'xss_stored', persona: 'anonymous' },
+      ...{ attestedOwners: [], wireObservedServedIdParams: [], ...closingVerdictOf('xss_stored') },
+    })
+    assert.equal(confirmed.kind, 'recorded')
     assert.deepEqual(s.openSource(), [OP], 'a script-execution verdict says nothing about access')
     assert.deepEqual(s.outstanding(), [[OP, ['authz', 'header_contract']]])
     s.reject('/items/7')

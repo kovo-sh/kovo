@@ -13,10 +13,14 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { constants as osConstants } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
 import { MAC_PROCS_JS } from './host-counters.mts'
-import { nodeCompileCacheShellLines } from './node-compile-cache.mts'
+import {
+  CHECKOUT_COMPILE_CACHE_DIR,
+  checkoutCompileCacheShellLines,
+} from './node-compile-cache.mts'
 import { GATE_JOB_KINDS } from './pool-headroom-limits.mts'
 import { shellQuote } from './shell-quote.mts'
 
@@ -455,40 +459,36 @@ export function remoteWorktreeCleanupLines(faultExit: number): string[] {
     `    printf '\\n%s%s (staging: %s)\\n' ${shellQuote(REMOTE_WORKTREE_CLEANUP_FAILED)} "$WT" "$REMOTE_TMP" >&2`,
     '    KEEP_TMP=1',
     `    if [ "$rc" -eq 0 ]; then rc=${faultExit}; fi`,
+    '  else wt_reaped=1; fi',
+  ]
+}
+
+/**
+ * What a slot's compile cache may keep between two gates: the share each slot added to the shared folder's limit when
+ * all gates wrote there (2048 MB + 200 MB per slot), so all slots together stay below that limit.
+ */
+const GATE_SLOT_CACHE_MB = 200
+
+/**
+ * Run in the EXIT trap after disposing of the worktree, with the slot lease still held on fd 9. A slot that keeps its
+ * checkout keeps its compile cache, trimmed here once no process is left in the checkout; a disposed slot takes it along.
+ */
+export function remoteGateSlotReleaseLines(): string[] {
+  // Read here, not on import: a tool that copies only the imported modules (run-babysitter.mjs alone) has no .sh file.
+  const prune = readFileSync(new URL('./node-compile-cache-prune.sh', import.meta.url), 'utf8')
+  return [
+    '  if [ -n "$SLOT_DIR" ]; then',
+    `    slot_cache="$SLOT_DIR/${CHECKOUT_COMPILE_CACHE_DIR}"`,
+    '    if [ ! -e "$SLOT_DIR/wt" ] && [ ! -L "$SLOT_DIR/wt" ]; then',
+    '      rm -rf -- "$slot_cache" || true',
+    '      rmdir -- "$SLOT_DIR" 2>/dev/null || true',
+    '    elif [ "$wt_reaped" = 1 ] && [ -d "$slot_cache" ]; then',
+    `      bash -c ${shellQuote(`${prune}kovo_prune_compile_cache "$1" "$2"`)} kovo-cache-trim ` +
+      `"$slot_cache" ${GATE_SLOT_CACHE_MB * 1024} >&2 || echo "node-compile-cache: could not trim $slot_cache" >&2`,
+    '    fi',
     '  fi',
   ]
 }
-
-const GATE_SLOT_CACHE_MB = 200
-const FAST_TEST_CACHE_BASE_MB = 2048
-
-/** Match worker-gate and fast tests, with room for each stable checkout plus shared dependencies. */
-export function remoteGateCacheLines(): string[] {
-  return [
-    'gate_cache_default="$HOME/.cache/kovo/node-compile-cache"',
-    'export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$gate_cache_default}"',
-    'if [ "${KOVO_NODE_COMPILE_CACHE:-}" = 0 ]; then',
-    '  export NODE_DISABLE_COMPILE_CACHE=1 KOVO_FAST_TEST_COMPILE_CACHE=0',
-    'else',
-    '  case "${KOVO_FAST_TEST_COMPILE_CACHE:-}" in',
-    '    0|off) ;;',
-    '    *) export NODE_COMPILE_CACHE="${KOVO_FAST_TEST_COMPILE_CACHE:-$NODE_COMPILE_CACHE}"',
-    '       export KOVO_FAST_TEST_COMPILE_CACHE="$NODE_COMPILE_CACHE" ;;',
-    '  esac',
-    'fi',
-    `gate_cache_slot_mb=$((slots * ${GATE_SLOT_CACHE_MB}))`,
-    'export KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB="$gate_cache_slot_mb"',
-    `gate_cache_mb=$((${FAST_TEST_CACHE_BASE_MB} + gate_cache_slot_mb))`,
-    'export KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB="${KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB:-$gate_cache_mb}"',
-  ]
-}
-
-/** Run in the EXIT trap after disposing of the worktree, with the slot lease still held on fd 9. */
-export const REMOTE_GATE_SLOT_RELEASE_LINES = [
-  '  if [ -n "$SLOT_DIR" ] && [ ! -e "$WT" ] && [ ! -L "$WT" ]; then',
-  '    rmdir -- "$SLOT_DIR" 2>/dev/null || true',
-  '  fi',
-]
 
 /**
  * Link the shared checkout's node_modules into $WT. Self-heal first: a nested `<dep>/node_modules` symlink is always
@@ -548,7 +548,7 @@ const MEMORY_SCOPE_EXIT_LINES: readonly string[] = [
  * Run `cmd` in $WT as its own session / process group (BH7-08), record the group leader with `cmdPidLine` (the
  * rescue kit's CMD_PID file line) for the SIGTERM rescue, and turn INT / TERM / HUP into a whole-group kill
  * (TERM, 3s, KILL) that exits 128+signal through the EXIT trap. Leaves `cmd_rc` set and `set +e` active.
- * Every remote command inherits the persistent on-disk `NODE_COMPILE_CACHE` (see node-compile-cache.mts).
+ * Every remote command gets the compile cache folder of its checkout (see node-compile-cache.mts).
  * `setsid`, `env` and `systemd-run --scope` each exec the next one, so CMD_PID stays the pid and group of the command.
  */
 export function remoteProcessGroupRunLines(
@@ -561,7 +561,7 @@ export function remoteProcessGroupRunLines(
   const enter = scoped ? `cd "$WT" && set -f && IFS='\n' && exec` : 'cd "$WT" && exec'
   const prefix = scoped ? '$mem_argv ' : ''
   return [
-    ...nodeCompileCacheShellLines(),
+    ...checkoutCompileCacheShellLines(),
     'CMD_PID=""',
     'on_signal() {',
     '  sig_rc=$1',
