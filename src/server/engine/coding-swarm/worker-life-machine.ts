@@ -87,7 +87,7 @@ const quiet = {
   RoundEnded: ignore,
   Stop: 'not_running',
   SessionEnded: ignore,
-  Ended: ignore,
+  Ended: 'not_running', // it settles once
   RunOver: () => Life.Unknown(),
 } as const
 const active = { ...quiet, Stop: 'already_stopping', Ended: () => Life.Over() } as const
@@ -100,7 +100,7 @@ export const lifeMachine = liveMachine<
 >(Life, On, {
   Unknown: {
     work: nothing,
-    on: { ...quiet, Launched: () => Life.Running({ rounds: 0 }), Ended: 'not_running' },
+    on: { ...quiet, Launched: () => Life.Running({ rounds: 0 }) },
   },
   Running: {
     work: nothing,
