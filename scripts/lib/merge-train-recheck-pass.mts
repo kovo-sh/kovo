@@ -17,7 +17,12 @@ import { readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeFileAtomic } from './atomic-write.mts'
-import { type BootIdentity, bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
   childVerdict,
@@ -32,6 +37,7 @@ import {
   type ScopedSpawnSeams,
   spawnScopedChild,
 } from './post-merge-review-spawn.mts'
+import { readStateRecord } from './state-record-read.mts'
 
 const QUEUED_RECHECK_SCRIPT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -59,21 +65,11 @@ type PassEnd =
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
-function readPassRecord(file: string): PassRecord | null {
-  let text: string
-  try {
-    text = readFileSync(file, 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw err
-  }
-  const raw = JSON.parse(text) as { pid?: unknown; owner?: unknown; again?: unknown } | null
-  if (!Number.isSafeInteger(raw?.pid)) throw new Error('record names no pid')
-  return {
-    pid: raw!.pid as number,
-    owner: parseBootIdentity(raw!.owner),
-    again: raw!.again === true,
-  }
+function decodePassRecord(value: unknown): PassRecord | null {
+  const raw = value as { pid?: unknown; owner?: unknown; again?: unknown } | null
+  const pid = raw?.pid
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return null
+  return { pid, owner: parseBootIdentity(raw!.owner), again: raw!.again === true }
 }
 
 /**
@@ -133,7 +129,8 @@ export function createRecheckPass(
 
   const finish = (end: PassEnd): void => {
     // A child that never started may have no output file: its spawn error says all there is.
-    const completed = end.kind === 'child' && end.exit.kind === 'spawn_error' ? false : relayOutput()
+    const completed =
+      end.kind === 'child' && end.exit.kind === 'spawn_error' ? false : relayOutput()
     const verdict =
       end.kind === 'child'
         ? childVerdict(end.exit, 'queued recheck', c => (c === 0 ? c : null))
@@ -198,11 +195,14 @@ export function createRecheckPass(
     look()
   }
 
+  const unreadable = (why: string) =>
+    o.log(`QUEUED_RECHECK_RECORD_UNREADABLE pass=${pass} ${why} (no earlier pass taken over)`)
   try {
-    const left = readPassRecord(recordFile)
-    if (left !== null) adopt(left)
+    const left = readStateRecord(recordFile, decodePassRecord)
+    if (left.kind === 'parsed') adopt(left.value)
+    else if (left.kind === 'unreadable') unreadable(left.why)
   } catch (err) {
-    o.log(`QUEUED_RECHECK_RECORD_UNREADABLE pass=${pass} ${messageOf(err)}`)
+    unreadable(messageOf(err))
   }
 
   return () => {

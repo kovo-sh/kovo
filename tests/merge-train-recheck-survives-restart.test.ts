@@ -30,7 +30,9 @@ import { createPostLandingRecheck } from '../scripts/lib/merge-train-standing-co
 import type { ScopeProbe } from '../scripts/lib/post-merge-review-spawn.mts'
 
 const CONSUMER = new URL('../scripts/lib/merge-train-standing-consumer.mts', import.meta.url).href
-const store = await import(new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href)
+const store = await import(
+  new URL('../scripts/lib/merge-train-queue-store.mts', import.meta.url).href
+)
 
 type Fact = { kind: string; pid?: number }
 type Entry = { branch: string; sha: string; state: string; status?: string; preEnqueue?: Fact }
@@ -135,6 +137,7 @@ function rig(t: TestContext) {
         detached: true,
         stdio: ['ignore', 'ignore', 'inherit'],
       })
+      t.after(() => daemon.kill('SIGKILL'))
       const exited = once(daemon, 'exit')
       await until(ready, () => `the recheck never got to its hold (exit=${daemon.exitCode})`, t)
       process.kill(-daemon.pid!, 'SIGKILL')
@@ -171,8 +174,16 @@ test('the daemon goes away during a pass: the verdict is written, its output log
   next.afterCycle({ landings: 1 }) // one more pass is due already
   assert.equal(f.ticket().state, 'queued')
   writeFileSync(f.release, '')
-  await until(() => summaries(lines).length === 2, () => lines.join('\n'), t)
-  await until(() => !existsSync(f.record('all')), () => 'a third pass runs', t)
+  await until(
+    () => summaries(lines).length === 2,
+    () => lines.join('\n'),
+    t,
+  )
+  await until(
+    () => !existsSync(f.record('all')),
+    () => 'a third pass runs',
+    t,
+  )
   const out = lines.join('\n')
   assert.match(out, /^QUEUED_RECHECK FAILED branch=agents\/app-a .*settled=CONFLICT_DEFERRED/m)
   assert.equal(f.ticket().state, 'failed', out)
@@ -188,7 +199,11 @@ test('a pass that ended while no daemon ran: the next daemon logs its output', a
   f.holdAt('merge-tree')
   const pid = await f.killedDaemon('all', 'r.afterCycle({ landings: 1 })', f.held)
   writeFileSync(f.release, '')
-  await until(() => !ownerAlive(pid, null), () => 'the recheck never ended', t)
+  await until(
+    () => !ownerAlive(pid, null),
+    () => 'the recheck never ended',
+    t,
+  )
   assert.equal(f.ticket().status, 'CONFLICT_DEFERRED', 'the verdict counts with no daemon at all')
   const lines: string[] = []
   f.consumer(lines)
@@ -209,7 +224,11 @@ test('a new daemon starts no second check for a ticket whose re-check still runs
   const next = f.consumer(lines)
   next.onQueue(f.entries())
   writeFileSync(f.release, '')
-  await until(() => summaries(lines).length === 1, () => lines.join('\n'), t)
+  await until(
+    () => summaries(lines).length === 1,
+    () => lines.join('\n'),
+    t,
+  )
   assert.match(lines.join('\n'), /^PRE_ENQUEUE_RECHECK still_unverified branch=agents\/app-a /m)
   assert.equal(f.ticket().preEnqueue!.kind, 'unverified')
   next.onQueue(f.entries()) // a start would put its record there before it returns
@@ -234,7 +253,11 @@ test('a re-check that died after the restart is noticed and its ticket checked a
   })
   writeFileSync(f.release, '')
   next.onQueue(f.entries())
-  await until(() => summaries(lines).length === 1, () => lines.join('\n'), t)
+  await until(
+    () => summaries(lines).length === 1,
+    () => lines.join('\n'),
+    t,
+  )
   assert.match(summaries(lines)[0]!, /unverified_rechecked=1$/)
 })
 
@@ -255,7 +278,11 @@ for (const host of ['scoped', 'plain'] as const)
       platform: 'linux',
     })
     next.afterCycle({ landings: 1 })
-    await until(() => summaries(lines).length === 1, () => lines.join('\n'), t)
+    await until(
+      () => summaries(lines).length === 1,
+      () => lines.join('\n'),
+      t,
+    )
     assert.equal(f.ticket().status, 'CONFLICT_DEFERRED', lines.join('\n'))
     assert.equal(existsSync(argv), host === 'scoped')
     if (host === 'scoped')
