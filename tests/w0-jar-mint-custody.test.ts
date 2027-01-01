@@ -5,7 +5,9 @@
  *    an account of their own, the sealed capsule names the mint without the token or its identity claims, and every
  *    forged, read-served, refused, cut, echoed or vault-held source binds nothing;
  *  - on one round: the raw token leaves the recorded row the moment the jar holds it, and a mint on another copy of the
- *    target refuses.
+ *    target refuses;
+ *  - after an unrelated event stream was cut: a `from` token still opens a jar, a login the jar sends itself does not,
+ *    and a token refused for any reason is never registered with the broker.
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, it, type TestContext } from 'node:test'
@@ -17,6 +19,7 @@ import {
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RedeemedForkScope } from '../src/server/boundary/transport/broker-redeemed-tokens.ts'
+import { carriesBrokerCutMark } from '../src/server/core/http/stream-horizon.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { openRoundAuthJars } from '../src/server/verify/coding-prove/prove-auth-jar-transition.ts'
 import { bindDiffPageResponse } from '../src/server/verify/coding-prove/prove-diff.ts'
@@ -24,6 +27,7 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { capsuleCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { normalizeUserFetchCall } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -88,12 +92,21 @@ async function startApp(t: Pick<TestContext, 'after'>) {
         live.add(token)
         return send(200, { access_token: token })
       }
+      if (route === 'GET /config.js') return send(200, { apiToken: STANDING_KEY })
+      // Streams that never end: the broker stops reading once they fall silent, and marks the response cut.
+      const stream = (status: number, data: unknown): void => {
+        res.writeHead(status, { 'content-type': 'text/event-stream' })
+        res.write(`data: ${JSON.stringify(data)}\n\n`)
+      }
+      if (route === 'GET /events') return stream(200, { ready: true })
       // `b` is signed in, and owns nothing here.
       if (authorization === `Bearer ${VAULT_B}`) return send(403, { error: 'forbidden' })
       if (!live.has(authorization?.replace(/^Bearer /, '') ?? ''))
         return send(401, { error: 'unauthenticated' })
       if (route === 'POST /api/v1/tokens') return send(201, { token: fresh() })
       if (route === 'GET /api/v1/tokens') return send(200, { token: STANDING_KEY })
+      if (route === 'POST /api/v1/tokens/standing') return send(201, { token: STANDING_KEY })
+      if (route === 'POST /api/v1/tokens/stream') return stream(201, { token: fresh() })
       if (route === 'POST /api/v1/tokens/refused') return send(422, { token: fresh() })
       if (route === 'POST /api/v1/tokens/cut') return send(201, `{"token":"${fresh()}`)
       if (route === 'POST /api/v1/tokens/echo') return send(201, { token: body['want'] })
@@ -383,7 +396,9 @@ async function openRound(t: TestContext) {
   })
   const factLog = new HostFactLog()
   const recordedIds = new Set<string>()
+  const counters = new Map<string, number>()
   const core = buildProveHostCore({
+    onCounter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     ...{ runId, targetOrigin: origin },
     personas: [
@@ -441,17 +456,20 @@ async function openRound(t: TestContext) {
     csrfProofMode: () => 'token_allowed',
     ...{ frameAt: () => recorded => recorded, gate: op => op(), cleanupWarnings: [] },
   })
-  /** A mint as `a`, and the response object the script would hold for it. */
-  const mint = async () => {
+  /** A request as `a` (by default a mint), and the response object the script would hold for it. */
+  const mint = async (url = '/api/v1/tokens', json: object = {}, method = 'POST') => {
     const recorded = await dispatchExchange(core, state, 'a', {
-      ...{ method: 'POST', url: '/api/v1/tokens', json: {} },
+      ...{ method, url, ...(method === 'GET' ? {} : { json }) },
     })
     const response = Object.freeze({ status: recorded.status })
     bindDiffPageResponse(response, recorded.exchangeId)
     return { recorded, response }
   }
   const rowOf = (id: string) => state.exchanges.find(e => e.exchangeId === id)
-  return { core, state, factLog, open, mint, rowOf, seen }
+  /** Whether the broker would admit `token` on this round: it was registered here. */
+  const isRegistered = (token: string): boolean =>
+    broker.bindRedeemedBearer(scope(state.session, origin, { kind: 'canonical' }), token) !== null
+  return { core, state, factLog, open, mint, rowOf, seen, origin, counters, isRegistered }
 }
 
 describe('custody on one round', () => {
@@ -555,4 +573,118 @@ describe('custody on one round', () => {
         false,
       )
   })
+})
+
+describe('an unrelated event stream was cut earlier in the run', () => {
+  type Round = Awaited<ReturnType<typeof openRound>>
+
+  /** Read the endless stream of the live target: the broker itself cuts and marks it. */
+  const cutLiveStream = async ({ mint }: Round): Promise<void> => {
+    const { recorded } = await mint('/events', {}, 'GET')
+    assert.ok(carriesBrokerCutMark(recorded.responseHeaders), 'the broker cut the stream')
+  }
+  /** The same cut response, answered by a sibling fork. */
+  const cutForkStream = async ({ factLog, origin }: Round): Promise<void> => {
+    const fork = { kind: 'fork', forkId: 'kovo_fork_000000000000000a' } as const
+    const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, 'GET', fork)
+    dispatch.admitted()
+    dispatch.recorded(
+      factLog.recordExchange({
+        ...{ exchangeId: 'sibling:x1', method: 'GET', origin, pathAndQuery: '/events' },
+        ...{ status: 200, rawResponseBody: 'data: {"ready":true}\n\n' },
+        responseHeaders: { 'content-type': 'text/event-stream', 'x-kovo-truncated': '1' },
+      }),
+    )
+  }
+
+  for (const [where, cut] of [
+    ['the live target', cutLiveStream],
+    ['a sibling fork', cutForkStream],
+  ] as const)
+    it(`TP-1: a token minted after a cut on ${where} is held, masked, sent and sealed`, async t => {
+      const round = await openRound(t)
+      await cut(round)
+      const { recorded, response } = await round.mint()
+      const { token } = recorded.responseJson as { token: string }
+      const jar = round.open({ bearer: '/token', from: response })
+      assert.ok(round.isRegistered(token))
+      const label = '[redacted:kovo.jar:jar-1:bearer]'
+      assert.deepEqual(round.rowOf(recorded.exchangeId)?.responseJson, { token: label })
+      const read = (await jar.fetch('/api/v1/items/42')) as RecordedProveExchange
+      assert.equal(read.status, 200)
+      assert.equal(round.seen.at(-1)?.authorization, `Bearer ${token}`)
+      const { mintedBearers } = capsuleCustodyOf(round.factLog, 'a', undefined)
+      assert.deepEqual(
+        [...mintedBearers].map(([persona, p]) => [persona, p.mintExchangeId, p.mintActorPersona]),
+        [[read.actorPersona, recorded.exchangeId, 'a']],
+      )
+    })
+
+  it('TP-1, end to end: the sealed capsule names the mint', async t => {
+    const { capsules, counters, why } = await prove(
+      t,
+      `await kovo.users.anon.fetch('/events')\n${API_TOKEN}\n${probeWrite('narrow')}`,
+    )
+    assert.ok((counters['coding_prove.auth_jar.bearer_minted'] ?? 0) > 0, why)
+    assert.equal(capsules.flatMap(mintsOf)[0]?.provenance.mintActorPersona, 'a', why)
+  })
+
+  it('FP-1: a token an earlier readable response carried is not fresh, and is never registered', async t => {
+    const round = await openRound(t)
+    await round.mint('/config.js', {}, 'GET')
+    await cutLiveStream(round)
+    const { response } = await round.mint('/api/v1/tokens/standing')
+    assert.throws(
+      () => round.open({ bearer: '/token', from: response }),
+      /from: minted_bearer_not_fresh: /,
+    )
+    assert.equal(round.isRegistered(STANDING_KEY), false)
+  })
+
+  it('FP-2: a mint whose own response was cut binds nothing', async t => {
+    const round = await openRound(t)
+    const { recorded, response } = await round.mint('/api/v1/tokens/stream')
+    assert.ok(carriesBrokerCutMark(recorded.responseHeaders), 'the broker cut the mint')
+    const token = /minted-token-[\w-]+/.exec(recorded.responseBody)?.[0]
+    assert.ok(token)
+    for (const bearer of ['/token', '/0/token'])
+      assert.throws(() => round.open({ bearer, from: response }), /from: mint_not_whole_2xx: /)
+    assert.equal(round.isRegistered(token), false)
+  })
+
+  it('FP-3: a login the jar sends itself is still refused, and its token is never registered', async t => {
+    for (const isCut of [true, false]) {
+      const round = await openRound(t)
+      if (isCut) await cutLiveStream(round)
+      const jar = round.open({ bearer: '/access_token' })
+      const login = (await jar.fetch('/oauth/token', {
+        ...{ method: 'POST', json: { code: 'c-1' } },
+      })) as RecordedProveExchange
+      const body = round.factLog.getExchange(login.exchangeId)?.rawResponseBody ?? ''
+      const { access_token: token } = JSON.parse(body) as { access_token: string }
+      assert.match(token, /^[\w-]+\.[\w-]+\.[\w-]+$/, 'the fact log holds the raw token')
+      const refused = 'coding_prove.auth_jar.bearer_refused.minted_bearer_prefix_unread'
+      assert.equal(round.counters.get(refused) ?? 0, isCut ? 1 : 0)
+      assert.equal(round.isRegistered(token), !isCut)
+    }
+  })
+
+  const ECHOED = 'caller-chosen-value-001122'
+  const refusals = [
+    ['minted_bearer_custody_refused', VAULT_A, '/api/v1/tokens/session', {}, 'POST'],
+    ['minted_bearer_request_echo', ECHOED, '/api/v1/tokens/echo', { want: ECHOED }, 'POST'],
+    ['from_safe_method', STANDING_KEY, '/api/v1/tokens', {}, 'GET'],
+  ] as const
+  for (const [reason, token, url, json, method] of refusals)
+    it(`FP-4: ${method} ${url} is still refused as ${reason}, and nothing is registered`, async t => {
+      const round = await openRound(t)
+      await cutLiveStream(round)
+      const { recorded, response } = await round.mint(url, json, method)
+      assert.ok(recorded.status < 300)
+      assert.throws(
+        () => round.open({ bearer: '/token', from: response }),
+        new RegExp(`from: ${reason}: `),
+      )
+      assert.equal(round.isRegistered(token), false)
+    })
 })

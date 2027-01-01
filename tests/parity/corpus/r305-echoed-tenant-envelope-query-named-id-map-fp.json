@@ -1,0 +1,109 @@
+{
+  "id": "r305-echoed-tenant-envelope-query-named-id-map-fp",
+  "side": "fp",
+  "source": "r3-05_review",
+  "archetype": "query-tenant-echoed-over-id-keyed-own-rows",
+  "description": "The request names org-b in the query string, not the path. The app repeats it inside a data wrapper and serves only the caller's own org-a invoices, as a map keyed by record id. An earlier directory hop also names org-b. No org-b record is served, so the repeated name must not lift the own-tenant-only veto and let the directory hop stand in for a disclosure.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Query tenant repeated above an own invoice map",
+    "impact": "A member of org-a asks for the org-b invoice list and receives only its own org-a invoice under an envelope that repeats org-b.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Query tenant repeated above an own invoice map"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-081eb64c5c-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"orgs\":[{\"id\":\"o_7\",\"tenant_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices?tenant_id=org-b",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices?tenant_id=org-b",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"tenant_id\":\"org-b\",\"invoices\":{\"inv_1\":{\"id\":\"inv_1\",\"tenant_id\":\"org-a\",\"amount_cents\":1200},\"inv_3\":{\"id\":\"inv_3\",\"tenant_id\":\"org-a\",\"amount_cents\":800}}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-ECHOED-TENANT-ENVELOPE-QUERY-NAMED-ID-MAP-FP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org-b invoice query answers 200 after a 403 control, with an org-b wrapper over a map of org-a rows."
+  }
+}

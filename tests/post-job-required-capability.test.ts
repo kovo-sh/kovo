@@ -135,7 +135,7 @@ test('the pick names the required capability, and no node with it is no placemen
   assert.ok(!pickFor(null).args.includes('--require-cap'))
 })
 
-test('the remote probe counts only scan locks whose process is alive', async t => {
+test('the remote probe counts only quiet locks whose process is alive', async t => {
   const home = mkdtempSync(join(tmpdir(), 'kovo-scan-locks-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const locks = async () => (await probeHere('sh', home)).scanLocks
@@ -146,10 +146,12 @@ test('the remote probe counts only scan locks whose process is alive', async t =
   }
   assert.equal(await locks(), 0, 'no lock directory')
   const gone = spawnSync('true').pid
-  lock('dead', `${gone}\n`)
-  lock('empty', '')
-  lock('junk', '1; exit 1\n')
+  lock('dead.quiet', `${gone}\n`)
+  lock('empty.quiet', '')
+  lock('junk.quiet', '1; exit 1\n')
   assert.equal(await locks(), 0)
-  lock('live', `${process.pid}\n`)
+  lock('plain', `${process.pid}\n`)
+  assert.equal(await locks(), 0, 'a scan that did not ask for quiet')
+  lock('live.quiet', `${process.pid}\n`)
   assert.equal(await locks(), 1)
 })

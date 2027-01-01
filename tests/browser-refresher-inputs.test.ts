@@ -8,6 +8,7 @@ import { eq } from 'drizzle-orm'
 import { BrowserSessionRefreshBlockedError } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { runs } from '../src/server/storage/schema.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { APP, refresherInputsStore as setup } from './helpers/refresher-inputs-store.ts'
 
 test('a write of an older active run bars its path from every refresh, before any browser opens', async t => {
@@ -37,7 +38,7 @@ test('a finished run, a refused write and a write elsewhere bar no refresh', asy
   const older = startRun(2_000)
   const newer = startRun(3_000)
   write(finished, '/settings')
-  store.db.update(runs).set({ status: 'stopped' }).where(eq(runs.id, finished)).run()
+  placeRun(store, finished, { status: 'stopped' })
   write(older, '/settings', 403)
   write(older, '/profile')
   assert.deepEqual(inputs(newer).modifiedPaths, [`${APP}/profile`])

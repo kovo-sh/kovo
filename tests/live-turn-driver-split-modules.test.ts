@@ -3,7 +3,8 @@
  * `scripts/mutate-fp-guards.mts` maps them to a suite, and the driver path that still exports their public symbols.
  */
 import assert from 'node:assert/strict'
-import { rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createStallCreditedRunTimeHorizon } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
@@ -19,6 +20,7 @@ import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { withEnv } from './helpers/with-env.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -177,4 +179,19 @@ test('a cassette may name the seed origin, then the approved candidates, each on
     resolveCassetteOrigins({ ...deps, run: { ...deps.run, approved, candidates } })
   assert.deepEqual(origins(['b', 'seed']), [seed, 'https://b.test'])
   assert.deepEqual(origins([]), [seed, 'https://b.test', 'https://a.test'])
+})
+
+test('a driver records no cassette when the seed origins of its project cannot be read', async t => {
+  const { deps } = await rig(t)
+  const dir = storeScratchDir('kovo-cassette-origins-')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const record = (name: string, projectId: string): string => {
+    const path = join(dir, name)
+    using _env = withEnv({ KOVO_LLM_CASSETTE_RECORD: path, KOVO_LLM_CASSETTE_PLAYBACK: undefined })
+    driver.createV9TurnDriver({ ...deps, run: { ...deps.run, projectId } })
+    return path
+  }
+  assert.ok(existsSync(record('known.jsonl', deps.run.projectId)))
+  assert.throws(() => record('gone.jsonl', 'no-such-project'), /Project not found/)
+  assert.equal(existsSync(join(dir, 'gone.jsonl')), false)
 })

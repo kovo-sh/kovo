@@ -18,6 +18,7 @@ import { findings } from '../../src/server/storage/schema.ts'
 import type { Store } from '../../src/server/store.ts'
 import { advisoryRun, ORIGIN, OUTSIDER, SEARCH, type AdvisoryFixture } from './advisory-run.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
+import { placeRun } from './place-run.ts'
 
 /** The run is over: each finding cites the exchange that showed it, the report is saved, and the row is terminal. */
 export function settle({ store, runId, ids }: AdvisoryFixture, status: 'complete' | 'stopped') {
@@ -35,7 +36,7 @@ export function settle({ store, runId, ids }: AdvisoryFixture, status: 'complete
     store.db.update(findings).set({ finding }).where(eq(findings.id, id)).run()
   }
   store.writeReport(store.run(runId), false)
-  store.updateRun(runId, { phase: 'complete', status })
+  placeRun(store, runId, { phase: 'complete', status })
   return store.run(runId)
 }
 
@@ -120,7 +121,7 @@ export async function assertHungCloseCostsNoFile(
   openBrowser: (engine: Execution, signal: AbortSignal) => Promise<void>,
   hang: (pid: number) => void,
 ): Promise<void> {
-  const fixture = await advisoryRun(t, [SEARCH])
+  const fixture = await advisoryRun(t, [SEARCH], undefined, 'running')
   const { store, runId, outDir } = fixture
   const engine = new Execution(store)
   t.after(async () => {

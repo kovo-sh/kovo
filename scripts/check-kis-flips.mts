@@ -243,8 +243,9 @@ function render(report: Report): string {
   return lines.join('\n')
 }
 
-function main(): number {
+function run(args: string[]): number {
   const { values, positionals } = parseArgs({
+    args,
     options: {
       sqlite: { type: 'string', multiple: true },
       'runs-dir': { type: 'string' },
@@ -287,11 +288,16 @@ function main(): number {
   return values['fail-on-regression'] && report.totals.regressions > 0 ? 1 : 0
 }
 
-try {
-  process.exitCode = main()
-} catch (error) {
-  process.stderr.write(
-    `check-kis-flips: ${redact(error instanceof Error ? error.message : String(error))}\n${USAGE}\n`,
-  )
-  process.exitCode = 2
+/** The CLI on `argv`; returns its exit code. */
+export function main(argv: readonly string[]): number {
+  try {
+    return run([...argv])
+  } catch (error) {
+    process.stderr.write(
+      `check-kis-flips: ${redact(error instanceof Error ? error.message : String(error))}\n${USAGE}\n`,
+    )
+    return 2
+  }
 }
+
+if (import.meta.main) process.exitCode = main(process.argv.slice(2))

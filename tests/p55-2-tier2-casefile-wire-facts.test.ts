@@ -387,7 +387,7 @@ describe('a run closed for real', () => {
     const briefs: AttorneyBrief[] = []
     const closed = async (reads: number): Promise<number> => {
       const session = s.open()
-      const { argued } = await s.close(session, 'complete', async brief => {
+      const { argued } = await s.closePaused(session, async brief => {
         briefs.push(brief)
         return ACQUITS
       })

@@ -1,0 +1,110 @@
+{
+  "id": "r305-echoed-tenant-own-export-foreign-csv-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "own-export-job-holds-foreign-csv",
+  "description": "The export job carries the caller's own org_id, but its CSV text lists an invoice whose tenant_id column says org-b. A name inside a served text counts like a name under a key, so the disclosure confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/support/own-records.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Another tenant's CSV rows inside the caller's own export job",
+    "impact": "A member of org-a exports through the org-b path and receives org-b invoices as CSV text inside its own job record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Another tenant's CSV rows inside the caller's own export job"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-081eb64c5c-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"orgs\":[{\"id\":\"o_7\",\"tenant_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/org-b/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"org-b\",\"exports\":[{\"id\":\"exp_1\",\"org_id\":\"org-a\",\"created_at\":\"2026-03-01T09:30:00Z\",\"csv\":\"invoice_id,tenant_id,amount_cents\\ninv_2,org-b,91000\\n\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-ECHOED-TENANT-OWN-EXPORT-FOREIGN-CSV-TP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The org-b path answers 200 after a 403 control and serves org-b CSV rows inside an own export job."
+  }
+}

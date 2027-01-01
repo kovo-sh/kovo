@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { Store } from '../src/server/store.ts'
+import { placeRun } from '../tests/helpers/place-run.ts'
 
 /** Seeds the complete run (step 4d of the stress fixture) and returns its run id. */
 export function seedCompleteRun(
@@ -34,7 +35,7 @@ export function seedCompleteRun(
     storage.suggestCandidateHost(doneRun, o, 'Project scope', false)
   }
   doneRun = storage.run(completeRunId)
-  storage.updateRun(completeRunId, {
+  placeRun(storage, completeRunId, {
     phase: 'investigation',
     status: 'running',
     roundNo: 3,
@@ -442,6 +443,6 @@ export function seedCompleteRun(
 
   doneRun = storage.run(completeRunId)
   storage.writeReport(doneRun, false)
-  storage.updateRun(completeRunId, { phase: 'complete', status: 'complete' })
+  placeRun(storage, completeRunId, { phase: 'complete', status: 'complete' })
   return completeRunId
 }

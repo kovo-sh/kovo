@@ -14,6 +14,7 @@ import { findings, reports } from '../../src/server/storage/schema.ts'
 import type { Store } from '../../src/server/store.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { withEnv } from './with-env.ts'
+import { placeRun } from './place-run.ts'
 
 export const REPO = 'acme/app'
 export const FINDING_TITLE = 'Cross-tenant invoice read on GET /api/invoices/:id'
@@ -117,7 +118,7 @@ export async function seedPatchRun(storage: Store, leftUsd: number) {
   const located = { codeLocations, replaySpecId }
   storage.db.update(findings).set(located).where(eq(findings.id, findingId)).run()
   storage.recordLlmSpend(runId, { usd: budgetUsd - leftUsd })
-  storage.updateRun(runId, { status: 'stopped' })
+  placeRun(storage, runId, { status: 'stopped' })
   const scope = run.candidates.filter(c => run.approved.includes(c.id))
   const body = {
     ...{ goal: 'Check invoices', capabilityTier: 2, scope, scopeRevision: run.scopeRevision },
