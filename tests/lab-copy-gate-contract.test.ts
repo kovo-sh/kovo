@@ -58,11 +58,12 @@ test('the gate loads no installed package: nothing is installed beside it', () =
   )
 })
 
-test('each of the four requests is read as it is', () => {
+test('each of the requests is read as it is', () => {
   for (const request of [
     { kind: 'freeze', lab: 'kovo-lab-app-a' },
     { kind: 'copy', frozen: ID },
     { kind: 'read', copy: ID },
+    { kind: 'lost', lab: 'kovo-lab-app-a' },
     { kind: 'remove', what: { kind: 'copy', copy: ID } },
     { kind: 'remove', what: { kind: 'frozen', frozen: ID } },
     { kind: 'remove', what: { kind: 'lab', lab: 'kovo-lab-app-a' } },
@@ -80,6 +81,7 @@ test('a request with a field, a kind or a value of its own is refused', () => {
     { kind: 'read', lab: 'kovo-lab-app-a' },
     { kind: 'freeze', lab: '../kovo' },
     { kind: 'freeze', lab: '--all' },
+    { kind: 'lost', lab: '--all' },
     { kind: 'freeze', lab: ['kovo-lab-app-a'] },
     { kind: 'copy', frozen: `${ID}\n` },
     { kind: 'copy', frozen: ID.toUpperCase() },
@@ -331,7 +333,9 @@ test('a journal that is not wholly in its form is not used at all', t => {
   }
   assert.equal(new Journal(dir).whole, false, 'there is none yet')
   const good = read({ paused: [APP], made: [made] })
-  assert.deepEqual([good.whole, good.paused, good.made], [true, [APP], [made]])
+  assert.deepEqual([good.whole, good.paused, good.made, good.work], [true, [APP], [made], null])
+  const work = { lab: 'app-a', since: 1.5 }
+  assert.deepEqual(read({ paused: [], made: [], work }).work, work)
   const reading = read({ paused: [`kovo-copy-${ID}-app`], made: [] })
   assert.ok(reading.whole, 'a gate that was killed while it read a copy')
   for (const bad of [
@@ -342,6 +346,8 @@ test('a journal that is not wholly in its form is not used at all', t => {
     { paused: [APP], made: [{ ...made, name: `kovo-copy-${'cd'.repeat(16)}-data0` }] },
     { paused: [APP], made: [{ ...made, name: `kovo-copy-${ID}-` }] },
     { paused: [APP], made: [{ ...made, kind: 'secret' }] },
+    { paused: [APP], made: [], work: { lab: '../a', since: 1 } },
+    { paused: [APP], made: [], work: { lab: 'app-a' } },
     { paused: [APP] },
     [],
   ]) {

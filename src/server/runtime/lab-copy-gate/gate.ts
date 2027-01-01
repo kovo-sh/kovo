@@ -1,12 +1,14 @@
 /**
  * The lab copy gate (`layer: runtime`): the one program that turns a request of Kovo's server into calls to the engine.
- * It answers four requests (`src/domain/lab-copies.ts`), one after the other, and trusts neither the server nor anything a
+ * It answers the requests of `src/domain/lab-copies.ts`, one after the other, and trusts neither the server nor anything a
  * lab says.
  *
  * What a copy needs is kept in memory only, since it holds the lab's settings. So a gate that starts lets go on what an
- * earlier one left paused, removes all that one made, and knows no frozen data and no copy.
+ * earlier one left paused, removes all that one made, and knows no frozen data and no copy. It asks the engine whether that one
+ * ran out of its memory, for the caller who got no answer.
  */
 import { randomBytes } from 'node:crypto'
+import { hostname } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import { isCopyId, isFrozenId, readLabCopyRequest } from '../../../domain/lab-copies.ts'
 import type {
@@ -15,7 +17,9 @@ import type {
   LabCopyAnswer,
   LabCopyRemoval,
   LabCopyRequest,
+  LabName,
 } from '../../../domain/lab-copies.ts'
+import { LAB_COPY_GATE_MEMORY_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { readCopy, startCopy } from './copy.ts'
 import type { Copy, CopySetup } from './copy.ts'
@@ -45,6 +49,9 @@ function newId<T extends FrozenId | CopyId>(is: (value: unknown) => value is T):
   return id
 }
 
+/** The requests that take turns. */
+type LabCopyWork = Exclude<LabCopyRequest, { readonly kind: 'lost' }>
+
 export class LabCopyGate {
   readonly #setup: GateSetup
   readonly #journal: Journal
@@ -52,6 +59,8 @@ export class LabCopyGate {
   readonly #frozen = new Map<string, Frozen>()
   /** Each copy with the frozen data it was started from. */
   readonly #copies = new Map<string, { readonly copy: Copy; readonly from: FrozenId }>()
+  /** The lab an earlier gate was at work on when it ran out of its memory, until this one freezes that lab. */
+  #ranOutOn: LabName | null = null
   readonly #stopping = new AbortController()
   #turn: Promise<unknown> = Promise.resolve()
 
@@ -71,10 +80,24 @@ export class LabCopyGate {
   recover(): Promise<void> {
     const work = this.#turn.then(async () => {
       await this.#shop.resume(this.#leftPaused())
+      await this.#lookBack()
       await this.#shop.removeEverything()
     })
     this.#turn = work.catch(() => {})
     return work
+  }
+
+  /** Finds out whether an earlier gate ran out of its memory. Without an answer of the engine nobody is told that it did. */
+  async #lookBack(): Promise<void> {
+    const { work } = this.#journal
+    if (work === null) return
+    try {
+      // Docker gives a container the start of its id as its name.
+      if (await this.#shop.engine.ranOutOfMemory(hostname(), work.since)) this.#ranOutOn = work.lab
+    } catch (err) {
+      this.#setup.log('end_not_known', err)
+    }
+    this.#journal.idle()
   }
 
   /** What an earlier gate may have left paused. Without a journal to say so, it may be any lab a gate could have frozen. */
@@ -96,19 +119,35 @@ export class LabCopyGate {
   }
 
   /**
-   * The answer to one request body. Requests take turns: `begins` is called when this one has its turn, and `signal` fires
-   * when nobody waits for it any more.
+   * The answer to one request body, as JSON. Requests take turns: `begins` is called when this one has its turn, and `signal`
+   * fires when nobody waits for it any more. An answer with rows is large, so it is written within the turn too: a gate that runs
+   * out of memory over it was at work on this lab, and not on the next.
    */
-  answer(body: string, signal: AbortSignal, begins: () => void): Promise<LabCopyAnswer> {
+  answer(body: string, signal: AbortSignal, begins: () => void): Promise<Buffer> {
+    const written = (answer: LabCopyAnswer): Buffer => Buffer.from(JSON.stringify(answer))
     const read = readLabCopyRequest(body)
-    if (read.kind === 'malformed_request') return Promise.resolve(read)
+    if (read.kind === 'malformed_request') return Promise.resolve(written(read))
+    if (read.request.kind === 'lost') return Promise.resolve(written(this.#becameOf(read.request.lab)))
+    const { request } = read
     const either = AbortSignal.any([signal, this.#stopping.signal])
-    const mine = this.#turn.then(() => {
+    const mine = this.#turn.then(async () => {
       if (!either.aborted) begins()
-      return this.#answered(read.request, either)
+      try {
+        return written(await this.#answered(request, either))
+      } finally {
+        this.#journal.idle()
+      }
     })
-    this.#turn = mine
+    this.#turn = mine.catch(() => {})
     return mine
+  }
+
+  #becameOf(lab: LabName): LabCopyAnswer {
+    if (this.#ranOutOn !== lab) return { kind: 'not_known' }
+    const reason =
+      'The helper that makes private copies of a lab ran out of its memory ' +
+      `(${LAB_COPY_GATE_MEMORY_BYTES / 2 ** 20} MB) while it worked on this lab.`
+    return { kind: 'out_of_memory', reason }
   }
 
   /** Whether `frozen` is of the containers its lab has now. The same name may be another app's by now. */
@@ -116,7 +155,7 @@ export class LabCopyGate {
     return isDeepStrictEqual(recordedLab(this.#setup.recordFile, recorded.lab), recorded)
   }
 
-  async #answered(request: LabCopyRequest, signal: AbortSignal): Promise<LabCopyAnswer> {
+  async #answered(request: LabCopyWork, signal: AbortSignal): Promise<LabCopyAnswer> {
     try {
       signal.throwIfAborted()
       return await this.#do(request, signal)
@@ -131,12 +170,14 @@ export class LabCopyGate {
     }
   }
 
-  async #do(request: LabCopyRequest, signal: AbortSignal): Promise<LabCopyAnswer> {
+  async #do(request: LabCopyWork, signal: AbortSignal): Promise<LabCopyAnswer> {
     const { recordFile } = this.#setup
     switch (request.kind) {
       case 'freeze': {
         const id = newId(isFrozenId)
         const lab = recordedLab(recordFile, request.lab)
+        if (this.#ranOutOn === lab.lab) this.#ranOutOn = null
+        this.#journal.working(lab.lab)
         return this.#making(id, signal, async () => {
           const { frozen, answer } = await freeze(this.#shop, lab, id, this.#setup, signal)
           return { answer, keep: () => this.#frozen.set(id, frozen) }
@@ -149,6 +190,7 @@ export class LabCopyGate {
           throw new Refused('unknown_frozen', 'The gate holds no frozen data under this id.')
         if (!this.#isOfToday(frozen))
           throw new Refused('unknown_frozen', 'The lab was started anew since its data was frozen.')
+        this.#journal.working(frozen.recorded.lab)
         return this.#making(id, signal, async () => {
           const { copy, answer } = await startCopy(this.#shop, this.#setup, frozen, id, signal)
           return { answer, keep: () => this.#copies.set(id, { copy, from: request.frozen }) }
@@ -161,6 +203,7 @@ export class LabCopyGate {
           throw new Refused('unknown_copy', 'The gate runs no copy under this id.')
         if (!this.#isOfToday(from))
           throw new Refused('unknown_copy', 'The lab was started anew since this copy was made.')
+        this.#journal.working(from.recorded.lab)
         return readCopy(this.#shop, known.copy, signal)
       }
       case 'remove':

@@ -153,9 +153,9 @@ const AT_COPY = {
   unknown_frozen: true,
   unknown_copy: true,
 } as const
-/** Every refusal that stands for the whole run. `data_locked` is of the moment and has a test of its own. */
+/** Every refusal that stands for the whole run. `data_locked` is of the moment and `out_of_memory` answers no freeze and no copy: both have tests of their own. */
 const EVERY_REFUSAL = { ...AT_FREEZE, ...AT_COPY } satisfies Record<
-  Exclude<LabCopyRefusalKind, 'data_locked'>,
+  Exclude<LabCopyRefusalKind, 'data_locked' | 'out_of_memory'>,
   true
 >
 
@@ -363,6 +363,54 @@ test('a gate that restarted is asked to freeze again, and the new copies are of 
   await fresh.dispose()
   await copies.disposeRun('run-a')
   assert.deepEqual(gate.held(), [])
+})
+
+for (const at of ['freeze', 'first copy', 'later copy', 'read'] as const)
+  test(`a gate that ran out of memory over a ${at} is not asked again by that run, and its report says why`, async t => {
+    const heard: string[] = []
+    t.after(recordRunForkLaunches('run-a', (_kind, text) => void heard.push(text)))
+    const { gate, copies } = await lab(t)
+    const port = copies.portFor('run-a', gate.at)
+    if (at === 'later copy' || at === 'read') {
+      const { sql } = forked(await port.fork(never, FRESH))
+      gate.dies(at === 'read' ? 'read' : 'copy', 'out_of_memory')
+      assert.ok(sql.kind === 'copy_rows')
+      if (at === 'read') await assert.rejects(sql.read(never), /The fake says out_of_memory/)
+    } else gate.dies(at === 'freeze' ? 'freeze' : 'copy', 'out_of_memory')
+
+    const detail = 'The fake says out_of_memory.'
+    const before = (): number => gate.asked.filter(kind => /freeze|copy|read/.test(kind)).length
+    const outs = [await port.fork(never, FRESH)]
+    const worked = before()
+    outs.push(await port.fork(never, FRESH), await port.fork(never, OWN_BOOT))
+    // A run that had copies is never told that its lab has none for good.
+    const hadCopies = at === 'later copy' || at === 'read'
+    const reason = hadCopies ? 'fork_volume_clone_failed' : 'run_has_no_lab'
+    for (const out of outs) assert.deepEqual(out, { kind: 'unavailable', reason, detail })
+    assert.equal(before(), worked, 'nothing is tried again')
+    assert.equal(gate.asked.filter(kind => kind === 'freeze').length, 1)
+    assert.deepEqual(
+      heard.filter(text => text.startsWith('Kovo could not')),
+      ['Kovo could not make a private copy of the lab: The fake says out_of_memory'],
+    )
+    await copies.disposeRun('run-a')
+    assert.deepEqual(gate.held(), [])
+    // Another scan tries for itself.
+    forked(await copies.portFor('run-b', gate.at).fork(never, FRESH))
+  })
+
+test('a gate that was lost for another reason is asked again by the next proof', async t => {
+  serverLog(t)
+  const { gate, copies } = await lab(t)
+  const port = copies.portFor('run-a', gate.at)
+  forked(await port.fork(never, FRESH))
+  gate.dies('copy', 'not_known')
+  const out = await port.fork(never, FRESH)
+  assert.ok(out.kind === 'unavailable')
+  assert.match(out.detail ?? '', /does not answer/)
+  await port.fork(never, FRESH) // finds out that the gate forgot the lab
+  forked(await port.fork(never, FRESH))
+  assert.equal(gate.asked.filter(kind => kind === 'freeze').length, 2)
 })
 
 test('the rows of a copy the gate forgot are refused, and the lab is frozen again', async t => {

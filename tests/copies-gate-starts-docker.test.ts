@@ -290,7 +290,7 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
   test('a gate that dies while the lab stands still starts again, and the lab goes on', async () => {
     const kill = `for (const pid of require('node:fs').readdirSync('/proc').filter(Number)) {
       const args = require('node:fs').readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0')
-      if (args[0].endsWith('node') && args[1]?.endsWith('/main.ts')) process.kill(Number(pid), 'SIGKILL')
+      if (args[0].endsWith('node') && args.some(arg => arg.endsWith('/main.ts'))) process.kill(Number(pid), 'SIGKILL')
     }`
     await whileStill(async () => {
       await docker('exec', gate, 'node', '-e', kill)
@@ -301,6 +301,8 @@ describe('the lab copy gate as kovo starts it', { skip }, () => {
       assert.equal(await inspect(gate, '{{.RestartCount}}'), '1')
       await delay(100)
     }
+    // It ended with 137, as one without memory does, but the engine names no lack of it: nobody guesses.
+    expectKind(await ask(server, { kind: 'lost', lab: lab.project }), 'not_known')
     assert.deepEqual(await copiesNow(), [])
   })
 
