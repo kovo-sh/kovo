@@ -1,4 +1,5 @@
-// `kovo status`: setup progress, a running setup or job, and whether a finished setup is still live and can still scan.
+// `kovo status`: setup progress, a running setup or job, and whether a finished setup is still live and can still scan. It only looks:
+// what is off stays off, and it waits for nothing that starts (`onlyLooking`).
 import { agentExitCode } from './agent-envelope.mjs'
 import { chosenAppEmit } from './chosen-app-emit.mjs'
 import { withGuide } from './guide.mjs'
@@ -36,6 +37,7 @@ import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
 import { serverStatus, unfinishedUpdate } from './server-pin.mjs'
 import { unfinishedStart } from './stack-back.mjs'
 import { setupDeps } from './setup-deps.mjs'
+import { onlyLooking, whyNotStarted } from './stack-engine.mjs'
 import { capital } from './util.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
@@ -85,7 +87,8 @@ const withCodeLink = (emit, ctx, home) => (status, message, data = {}, fixes = [
  * What `kovo status` says, given to `plainEmit`: `kovo wait` ends with the same answer.
  * @param {object} overrides setup port overrides for hermetic tests @param {Function} plainEmit
  */
-export async function answerStatus(ctx, flags, overrides, plainEmit) {
+export async function answerStatus(caller, flags, overrides, plainEmit) {
+  const ctx = onlyLooking(caller)
   const deps = { ...setupDeps, ...overrides }
   const home = resolveHome(ctx, flags.dir)
   const elsewhere = activeSetupRun(home) ? [] : await elsewhereWarnings(ctx, home)
@@ -159,9 +162,11 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
     if (found.kind === 'stopped') rests = labStoppedAnswer(ctx, found)
     if (found.kind === 'error') rests = labUnknownAnswer(found.reason)
   }
-  // Without the server the answer is about Kovo, and asking Docker could start its machine.
+  /** Setup's lab, when Docker is off although something answers as the server. @param {unknown} error */
+  const notAsked = error => ({ kind: /** @type {const} */ ('error'), reason: `${whyNotStarted(error)}.`, fixes: [] })
+  // Without the server the answer is about Kovo.
   if (health?.ok && data.next.step === 'lab_boot' && appRepo(state) !== null)
-    restsBy(await setupLabWay(ctx, home, state, appRepo(state), deps))
+    restsBy(await setupLabWay(ctx, home, state, appRepo(state), deps).catch(notAsked))
   if (work !== null && rests === null) {
     markFailureShown(ctx, home, state, work.step, { kind: 'crash' })
     // Nothing runs any more (e.g. after a restart): polling status would wait forever, so send the agent to setup.
@@ -194,11 +199,11 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
         ...(await labsOffWarnings(ctx, engineOf, home, [appRepo(state)], rests === null ? null : appRepo(state))),
       ]
     }
-    const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS) : null
+    const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS).catch(notAsked) : null
     if (live !== null) restsBy(live)
     const booted = labRecorded(state)
     if (live?.kind === 'live' && booted !== null && stopsToAsk(ctx, home, booted))
-      restsBy((await labHeld(ctx, home, booted, deps)) ?? live)
+      restsBy((await labHeld(ctx, home, booted, deps).catch(notAsked)) ?? live)
     if (live !== null && !['live', 'stopped', 'error'].includes(live.kind)) {
       const command = STEP_COMMAND_RESUME
       const [down, message] = live.kind === 'part_off'
@@ -252,7 +257,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
     return emit('ok', unfinished, { ...data, complete: false, next }, updateFixes, says)
   }
   // Setup's last check, as setup remembers it: only setup starts a scan worker.
-  const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home) : null
+  const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home).catch(error => whyNotStarted(error) && null) : null
   /** The question that setup would ask now: one about the folder of the lab. That the user stopped the lab is none. */
   const isAsked = rests?.next.kind === 'needs_human' && rests.live.kind !== 'lab_stopped'
   if (data.complete && worker === null && !isAsked) {

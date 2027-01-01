@@ -162,20 +162,24 @@ export function computer(t, platform, system) {
  * What QEMU does for Kovo here: it answers on its socket, and ends when the guest is told to power off, unless `$2` is there; before it
  * answers that, a file beside the socket says that it ends. The ports of
  * this computer that it holds are in a file beside the socket, and as QEMU does it, it also says so when it gave one back. A port that
- * another program holds has a file there too (`world.takePort`).
+ * another program holds has a file there too (`world.takePort`). `info usernet` lists its own, as QEMU prints them.
  */
 const FAKE_QEMU = `${UNTIL_THE_TEST_ENDS}
 const [, socket, stays] = process.argv
 const { existsSync, rmSync, writeFileSync } = require('node:fs')
 rmSync(socket, { force: true })
-const ports = new Set()
+const ports = new Map()
 const monitor = line => {
+  if (line === 'info usernet')
+    return 'Hub -1 (net0):\\r\\n  Protocol[State]    FD  Source Address  Port   Dest. Address  Port RecvQ SendQ\\r\\n' +
+      [...ports].map(([from, to]) =>
+        '  TCP[HOST_FORWARD]  12       127.0.0.1 ' + from + '       10.0.2.15 ' + to + '     0     0\\r\\n').join('')
   const [command, , rule] = line.split(' ')
   const port = Number(rule?.split(':')[2]?.replace('-', ''))
   const isTaken = existsSync(socket + '.taken-' + port)
   const had = command === 'hostfwd_remove' ? ports.delete(port) : ports.has(port) || isTaken
-  if (command === 'hostfwd_add') ports.add(port)
-  writeFileSync(socket + '.ports', JSON.stringify([...ports]))
+  if (command === 'hostfwd_add' && !had) ports.set(port, Number(rule.split(':').at(-1)))
+  writeFileSync(socket + '.ports', JSON.stringify([...ports.keys()]))
   if (command === 'hostfwd_remove') return 'host forwarding rule for ' + rule + (had ? ' removed' : ' not found') + '\\r\\n'
   return had ? "could not set up host forwarding rule '" + rule + "'\\r\\n" : ''
 }

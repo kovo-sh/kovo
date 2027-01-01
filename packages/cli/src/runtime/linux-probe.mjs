@@ -1,7 +1,7 @@
 // Finding a Docker engine on Linux: which one answers, with which client, and what it lacks. Only looks: nothing is installed,
 // started or stopped here (`linux.mjs` does that).
 import { join } from 'node:path'
-import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer, notStarted } from './docker-answer.mjs'
 import { BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, managedDocker, programRuns } from './linux-clients.mjs'
 import { engineEnv } from './linux-engine.mjs'
 import { NEVER_RAN, usersDockerMissing } from './last-docker.mjs'
@@ -201,6 +201,18 @@ export async function lackedPlugin(ctx) {
 
 /** For a first setup. @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
 export const detect = async ctx => describe(ctx, await probe(ctx, NEVER_RAN))
+
+/**
+ * The Docker that Kovo runs in, for a command that only looks.
+ * @param {RuntimeCtx} ctx @param {import('./last-docker.mjs').LastDocker} last
+ * @returns {Promise<DetectResult | import('./docker-answer.mjs').NotStarted>}
+ */
+export async function look(ctx, last) {
+  const found = await probe(ctx, last)
+  if (found.kind !== 'stopped') return describe(ctx, found)
+  const isOn = await engineRunsOn(ctx, linuxPaths(ctx.homedir).dataRoot)
+  return notStarted(isOn ? "Kovo's Docker is on, and it does not answer" : "Kovo's Docker is off")
+}
 
 /** @param {RuntimeCtx} ctx @param {Probe} found @returns {Promise<DetectResult>} */
 export async function describe(ctx, found) {

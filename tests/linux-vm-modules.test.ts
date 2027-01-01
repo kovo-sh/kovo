@@ -147,6 +147,120 @@ test('the Docker forward is one ssh master with a private socket, and it is take
   assert.ok(!existsSync(p.dockerSocket) && !existsSync(p.sshControl))
 })
 
+/**
+ * QEMU's own socket, which serves one session at a time. `rules`: where it forwards each port of this computer to; `others`: the ports of
+ * another program; `said`: every monitor command.
+ */
+function monitorOf(rules: Map<number, number>, others: Set<number> = new Set()) {
+  const said: string[] = []
+  const monitor = (line: string): string => {
+    said.push(line)
+    if (line === 'info usernet') {
+      const row = ([from, to]: [number, number]) =>
+        `  TCP[HOST_FORWARD]  12       127.0.0.1 ${from}       10.0.2.15 ${to}     0     0\r\n`
+      const head =
+        '  Protocol[State]    FD  Source Address  Port   Dest. Address  Port RecvQ SendQ\r\n'
+      return `Hub -1 (net0):\r\n${head}${[...rules].map(row).join('')}`
+    }
+    const [, command, from, to] =
+      /^hostfwd_(add|remove) net0 tcp:127\.0\.0\.1:(\d+)(?:-:(\d+))?$/.exec(line)!
+    const port = Number(from)
+    if (command === 'remove')
+      return `host forwarding rule for tcp:127.0.0.1:${port} ${rules.delete(port) ? 'removed' : 'not found'}\r\n`
+    if (rules.has(port) || others.has(port))
+      return `could not set up host forwarding rule 'tcp:127.0.0.1:${port}-:${to}'\r\n`
+    rules.set(port, Number(to))
+    return ''
+  }
+  let last: Promise<void> = Promise.resolve()
+  const connectUnix = async () => {
+    const before = last
+    let end = () => {}
+    last = new Promise(resolve => (end = resolve))
+    await before
+    const on: Record<string, (chunk: string) => void> = {}
+    const say = (message: unknown) => setImmediate(() => on.data?.(`${JSON.stringify(message)}\n`))
+    say({ QMP: {} })
+    const write = (text: string) => {
+      const { execute, id, arguments: asked } = JSON.parse(text)
+      const state = execute === 'query-status' ? { status: 'running' } : {}
+      say({
+        id,
+        return: execute === 'human-monitor-command' ? monitor(asked['command-line']) : state,
+      })
+    }
+    return {
+      write,
+      on: (event: string, cb: (chunk: string) => void) => (on[event] = cb),
+      destroy: () => end(),
+    }
+  }
+  return { said, connectUnix }
+}
+
+/** The VM runs, and Kovo has written down these forwards of it. */
+function forwarding(t: TestContext, forwards: object[], qemu: ReturnType<typeof monitorOf>) {
+  const { p, ctx } = computer(t)
+  writeFileSync(p.disk, '')
+  writeFileSync(p.runState, JSON.stringify({ sshPort: 2222, accel: 'kvm', forwards }))
+  return {
+    ctx: { ...ctx, net: { connectUnix: qemu.connectUnix } },
+    p,
+    recorded: () => JSON.parse(readFileSync(p.runState, 'utf8')).forwards,
+  }
+}
+const DASHBOARD = { hostPort: 8000, guestPort: 8000 }
+
+test("two of Kovo's processes that forward the same port at the same time both have it, and a third one's stays on record", async t => {
+  const rules = new Map<number, number>()
+  const qemu = monitorOf(rules)
+  const { ctx, p, recorded } = forwarding(t, [], qemu)
+  // Each has read that there is no rule before one of them makes it.
+  const wanted = [DASHBOARD, DASHBOARD, { hostPort: 3000, guestPort: 3000 }]
+  let reads = 0
+  let allRead = () => {}
+  const all = new Promise<void>(resolve => (allRead = resolve))
+  const readFile = async (path: string, encoding: 'utf8') => {
+    const text = await ctx.fs.readFile(path, encoding)
+    if (path === p.runState && ++reads <= wanted.length) {
+      if (reads === wanted.length) allRead()
+      await all
+    }
+    return text
+  }
+  const both = { ...ctx, fs: { ...ctx.fs, readFile } }
+  const done = await Promise.all(wanted.map(forward => vm.forwardPort(both, forward)))
+  assert.deepEqual(done, [{ kind: 'ok' }, { kind: 'ok' }, { kind: 'ok' }])
+  const byPort = (a: typeof DASHBOARD, b: typeof DASHBOARD) => b.hostPort - a.hostPort
+  assert.deepEqual(recorded().sort(byPort), [DASHBOARD, wanted[2]])
+  assert.deepEqual(
+    qemu.said.filter(line => line.includes('remove')),
+    [],
+    'nobody takes the rule of the other',
+  )
+})
+
+test('a rule that QEMU has already is no error when it is the wanted one, and any other port is taken and stays as it is', async t => {
+  // Killed between the rule and the record of it.
+  const lost = forwarding(t, [], monitorOf(new Map([[8000, 8000]])))
+  assert.deepEqual(await vm.forwardPort(lost.ctx, DASHBOARD), { kind: 'ok' })
+  assert.deepEqual(lost.recorded(), [DASHBOARD])
+
+  // A rule of Kovo's that leads elsewhere stays, above all its own way into the VM: QEMU starts with it, and nobody wrote it down.
+  const rules = new Map([[2222, 22]])
+  const ssh = forwarding(t, [], monitorOf(rules))
+  const refused = await vm.forwardPort(ssh.ctx, { hostPort: 2222, guestPort: 2222 })
+  assert.equal(refused.kind, 'taken')
+  assert.match(refused.reason, /^port forward 2222->2222: could not set up host forwarding rule /)
+  assert.deepEqual([[...rules], ssh.recorded()], [[[2222, 22]], []])
+
+  const taken = forwarding(t, [], monitorOf(new Map([[3000, 3000]]), new Set([8000])))
+  const { kind, reason } = await vm.forwardPort(taken.ctx, DASHBOARD)
+  assert.equal(kind, 'taken')
+  assert.match(reason, /could not set up host forwarding rule 'tcp:127\.0\.0\.1:8000-:8000'/)
+  assert.deepEqual(taken.recorded(), [])
+})
+
 test('the entry point hands out the very functions of its siblings, and none imports it back', () => {
   for (const name of ['cloudInitSeed', 'GUEST_NET_ID', 'livePid', 'qemuArgs'])
     assert.equal(vm[name], qemu[name], name)

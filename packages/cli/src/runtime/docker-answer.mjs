@@ -14,3 +14,11 @@ export function engineAnswer({ code, stdout }) {
   const version = String(stdout ?? '').trim()
   return code === 0 && version !== '' ? { kind: 'answers', version } : { kind: 'silent' }
 }
+
+/**
+ * @typedef {{ kind: 'not_started', reason: string }} NotStarted Kovo's own Docker does not answer a command that only looks, which
+ *   starts nothing. `reason`: a clause without its period
+ */
+
+/** @param {string} reason @returns {NotStarted} */
+export const notStarted = reason => ({ kind: 'not_started', reason })

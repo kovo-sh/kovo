@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { knownAmount } from '../terminal-progress.mjs'
-import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer, notStarted } from './docker-answer.mjs'
 import { downloadErrorText } from './download-error.mjs'
 import { usersDockerBlocked, usersDockerMissing } from './last-docker.mjs'
 import { hiddenMarker, hideDistro, registerResumeTask, removeStartMenu, RESUME_TASK, unregisterResumeTask } from './windows-desktop.mjs'
@@ -143,6 +143,26 @@ async function detectDistro(ctx) {
 
 /** For a first setup: a Docker Desktop that runs is reused. @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
 export const detect = async ctx => (await detectDesktop(ctx)) ?? detectDistro(ctx)
+
+/**
+ * The Docker that Kovo runs in, for a command that only looks. {@link detect} starts the distro, and so does every other `wsl` command
+ * in it: nothing is asked in a distro that is off.
+ * @param {RuntimeCtx} ctx @param {import('./last-docker.mjs').LastDocker} last
+ * @returns {Promise<Ready | ReturnType<typeof usersDockerMissing> | import('./docker-answer.mjs').NotStarted>}
+ */
+export async function look(ctx, last) {
+  const desktop = last.kind === 'own' ? null : await detectDesktop(ctx)
+  if (desktop !== null) return desktop
+  if (last.kind === 'users') return usersDockerMissing()
+  const isOn = await distroRuns(ctx)
+  if (isOn === null) return notStarted("WSL did not say whether Kovo's WSL distro is on")
+  if (!isOn) return notStarted("Kovo's WSL distro is off")
+  const runtime = wslRuntime()
+  const [command, ...args] = runtime.dockerArgv([...ENGINE_VERSION_ARGS])
+  return engineAnswer(await run(ctx, command, args)).kind === 'answers'
+    ? runtime
+    : notStarted("Kovo's WSL distro is on, and its Docker does not answer")
+}
 
 /**
  * Uniform runtime port: `detect` already starts the kovo distro's dockerd idempotently (kovo-dockerd-up waits for

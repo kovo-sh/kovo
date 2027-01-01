@@ -27,6 +27,12 @@ export { runtimeCommandContext, runWindowsPowerShell } from './command-context.m
 /** @typedef {Extract<Awaited<ReturnType<typeof linux.install | typeof macos.install | typeof windows.install>>, {kind:'ready'}>
  *   | import('./linux-vm-runtime.mjs').VmReady} ReadyRuntime */
 
+/**
+ * @typedef {ReturnType<typeof import('../util.mjs').createContext>} Ctx
+ * @typedef {Ctx & { readonly onlyLooks: true }} LookingCtx the context of a command that only looks (`onlyLooking` in
+ *   `../stack-engine.mjs`): every Docker command of it ends at {@link runtimeNow}, and {@link runtimeFor} does not take it
+ */
+
 /** Setup only looks into the machine that it is leaving. @returns {Promise<never>} */
 const noRestart = async () => {
   throw new Error('the machine needs a restart, which would end what runs in it')
@@ -62,10 +68,11 @@ function hostFor(ctx, interactive) {
  * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`). Every start of Kovo's own
  * Docker goes through here, so here Kovo asks before it and looks after it (`lab-without-record.mjs`): Docker may start a lab together
  * with itself of which Kovo does not know the folder.
- * @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive
+ * @param {Ctx & { onlyLooks?: never }} ctx @param {boolean} interactive
  * @param {() => void} [onStart] called when nothing holds the start back
  */
 export function runtimeFor(ctx, interactive, onStart = () => {}) {
+  if ('onlyLooks' in ctx) throw new Error('A command that only looks starts no Docker.')
   const runtime = systemRuntime(ctx, interactive)
   /** @template {() => Promise<{ kind: string }>} F @param {F} start @returns {F} */
   const starting = start => /** @type {F} */ (async () => {
@@ -80,6 +87,27 @@ export function runtimeFor(ctx, interactive, onStart = () => {}) {
     return result
   })
   return { ...runtime, ensureRunning: starting(runtime.ensureRunning), install: starting(runtime.install) }
+}
+
+/**
+ * The Docker that {@link runtimeFor} would bring up, as it is now: it starts and repairs nothing, and waits for nothing that starts.
+ * @param {LookingCtx} ctx @param {string} home
+ * @returns {Promise<ReadyRuntime | import('../stack-engine.mjs').EngineNotReady>}
+ */
+export async function runtimeNow(ctx, home) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  const last = lastDocker(ctx, home)
+  switch (ctx.platform) {
+    case 'linux':
+      return selectedLinuxEngine(home) === 'vm' ? createVmRuntime(VM_PORTS).look(linuxHost(ctx)) : linux.look(linuxHost(ctx), last)
+    case 'darwin':
+      return macos.look({ ...host, homedir }, last)
+    case 'win32':
+      return windows.look({ ...host, homedir, arch: arch() }, last)
+    default:
+      throw new CliError(`Kovo has no sandbox runtime for ${ctx.platform}.`, { exitCode: 4 })
+  }
 }
 
 /**

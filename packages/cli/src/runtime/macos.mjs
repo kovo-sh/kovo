@@ -14,7 +14,7 @@
 // This path is first exercised on a real Mac by a human, so every step logs verbosely to `~/.kovo/logs/runtime.log`.
 import { join } from 'node:path'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
-import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer, notStarted } from './docker-answer.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
 import { NEVER_RAN, OWN_DOCKER, usersDockerBlocked, usersDockerMissing } from './last-docker.mjs'
 import { repairClient } from './macos-client-repair.mjs'
@@ -98,8 +98,22 @@ export const stayIn = last => ({
   install: async (/** @type {RuntimeCtx} */ ctx) => prepareVm(ctx, await installWith(ctx, PINNED_ASSETS, last)),
 })
 
-/** @param {RuntimeCtx} ctx @param {LastDocker} last @returns {Promise<DetectResult>} */
-async function detectIn(ctx, last) {
+/**
+ * The Docker that Kovo runs in, for a command that only looks.
+ * @param {RuntimeCtx} ctx @param {LastDocker} last @returns {Promise<DetectResult | import('./docker-answer.mjs').NotStarted>}
+ */
+export const look = (ctx, last) => detectIn(ctx, last, async () => {
+  const paths = macPaths(ctx)
+  if (!(await exists(ctx, paths.colima))) return noEngine(ctx, paths)
+  return notStarted(`Kovo's virtual machine is ${(await vmRuns(ctx)) ? 'on, and its Docker does not answer' : 'off'}`)
+})
+
+/**
+ * @template [N=never] @param {RuntimeCtx} ctx @param {LastDocker} last
+ * @param {(ctx: RuntimeCtx, paths: MacPaths) => Promise<DetectResult | N>} [none] what to say when Kovo's own Docker does not answer
+ * @returns {Promise<DetectResult | N>}
+ */
+async function detectIn(ctx, last, none = noEngine) {
   const paths = macPaths(ctx)
   log(ctx, 'detect: looking for a working Docker engine')
   const found = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
@@ -116,7 +130,7 @@ async function detectIn(ctx, last) {
             `install docker buildx v${BUILDX_VERSION} and compose ${COMPOSE_VERSION} into ${paths.plugins} (never ~/.docker).`,
       }
     case 'none':
-      return last.kind === 'users' ? usersDockerMissing() : noEngine(ctx, paths)
+      return last.kind === 'users' ? usersDockerMissing() : none(ctx, paths)
     default:
       throw new Error(`unknown engine probe ${JSON.stringify(found)}`)
   }

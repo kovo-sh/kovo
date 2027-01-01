@@ -4,7 +4,9 @@
 // Long work reports through `ctx.notice({ kind: 'progress', ... })`, which the setup runtime job publishes.
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
+import { ENGINE_VERSION_ARGS, engineAnswer, notStarted } from './docker-answer.mjs'
 import { clientsInstalled, installClients, kovoClientsReady } from './linux.mjs'
+import { engineEnv, run } from './linux-host.mjs'
 import * as vm from './linux-vm.mjs'
 import { updateKovo } from '../install-behind.mjs'
 import { ensureVmArtifacts } from './vm-artifacts.mjs'
@@ -21,7 +23,7 @@ const MB = 1024 * 1024
  *   serverReachesDocker(): Promise<boolean | null>,
  * }} VmHost the runtime host context (`runtime/index.mjs`)
  * @typedef {import('./linux.mjs').ClientReady & {
- *   publish(forward: { hostPort: number, guestPort: number }): Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>,
+ *   publish(forward: { hostPort: number, guestPort: number }): Promise<import('./linux-vm.mjs').ForwardResult>,
  *   unpublishAll(): Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>,
  * }} VmReady
  * @typedef {VmReady & { session: import('./linux-vm-session.mjs').VmSession, restart: import('./sick-vm.mjs').Restart }} VmStarted
@@ -32,7 +34,8 @@ const MB = 1024 * 1024
  * @typedef {{ cpus: number, memoryMb: number, diskGb: number }} VmSize
  * @typedef {{
  *   vmStatus: typeof vm.vmStatus, startVm: typeof vm.startVm, stopVm: typeof vm.stopVm, removeVm: typeof vm.removeVm,
- *   forwardPort: typeof vm.forwardPort, closeForwards: typeof vm.closeForwards, ensureVmArtifacts: typeof ensureVmArtifacts,
+ *   forwardPort: typeof vm.forwardPort, closeForwards: typeof vm.closeForwards, reconnect: typeof vm.reconnect,
+ *   ensureVmArtifacts: typeof ensureVmArtifacts,
  *   clientsInstalled: typeof clientsInstalled, installClients: (ctx: VmHost) => Promise<void>,
  *   net: () => import('./linux-vm.mjs').VmNet, size: () => VmSize,
  * }} VmPorts
@@ -52,6 +55,7 @@ export const VM_PORTS = Object.freeze({
   removeVm: vm.removeVm,
   forwardPort: vm.forwardPort,
   closeForwards: vm.closeForwards,
+  reconnect: vm.reconnect,
   ensureVmArtifacts,
   clientsInstalled,
   installClients: ctx => installClients(ctx),
@@ -115,6 +119,21 @@ export function createVmRuntime(ports) {
       if (status.kind !== 'running') return { kind: 'missing', state: 'stopped', plan: 'The Kovo VM is stopped; Kovo will start it.' }
       if (!(await ports.clientsInstalled(host))) return PROGRAMS_DAMAGED
       return ready(host)
+    },
+    /**
+     * The VM for a command that only looks: it is not started, and nobody waits for one that starts.
+     * @param {VmHost} host @returns {Promise<VmReady | VmMissing | import('./docker-answer.mjs').NotStarted>}
+     */
+    async look(host) {
+      const status = await ports.vmStatus(vmCtx(host))
+      if (status.kind === 'absent') return NO_DISK
+      if (!(await ports.clientsInstalled(host))) return PROGRAMS_DAMAGED
+      if (status.kind === 'stopped') return notStarted("Kovo's virtual machine is off")
+      const found = ready(host)
+      const [command, ...args] = found.dockerArgv([...ENGINE_VERSION_ARGS])
+      const answers = async () => engineAnswer(await run(host, command, args, engineEnv(host, found.dockerHost))).kind === 'answers'
+      if ((await answers()) || ((await ports.reconnect(vmCtx(host))) && (await answers()))) return found
+      return notStarted("Kovo's virtual machine is on, and its Docker does not answer")
     },
     /**
      * Start the installed VM when it is stopped (e.g. after a host reboot) or attach to the running one (clock resync,
