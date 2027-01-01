@@ -1,4 +1,4 @@
-import { requireCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -19,14 +19,14 @@ import {
   isPrefixApprovalPattern,
   newRun,
   runCommand,
-} from '../../src/domain.ts'
-import { StateChangeApprovalLedger, authorizeStateChange } from '../../src/server/boundary/transport/approval-judge.ts'
+} from '../src/domain.ts'
+import { StateChangeApprovalLedger, authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   deriveOperatorPrefixPattern
-} from '../../src/server/approval-pattern.ts'
-import { RequestAdmissionEngine, tier3ApprovalRequired } from '../../src/server/boundary/transport/request-admission.ts'
-import { Store } from '../../src/server/store.ts'
-import { placeRun } from '../helpers/place-run.ts'
+} from '../src/server/approval-pattern.ts'
+import { RequestAdmissionEngine, tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
+import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://academy.dyad.sh'
 const OTHER_ORIGIN = 'https://docs.dyad.sh'

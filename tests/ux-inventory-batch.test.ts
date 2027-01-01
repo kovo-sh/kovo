@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { Store } from '../../src/server/store.ts'
+import { Store } from '../src/server/store.ts'
 
 describe('Project host scope: bulk store operations', { timeout: 120_000 }, () => {
   describe('Store transactional bulk inventory operations', () => {
@@ -48,11 +48,14 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
         thirdParty: false,
         includeSubdomains: false,
       })
-      assert.deepEqual(store.project(proj.id).defaultScope, ['https://app.gamma.example', 'https://academy.gamma.example'])
+      assert.deepEqual(store.project(proj.id).defaultScope, [
+        'https://app.gamma.example',
+        'https://academy.gamma.example',
+      ])
 
-      const events = store.client.prepare(
-        `SELECT detail FROM events WHERE kind = 'inventory.asset_scope_updated'`,
-      ).all() as Array<{ detail: string }>
+      const events = store.client
+        .prepare(`SELECT detail FROM events WHERE kind = 'inventory.asset_scope_updated'`)
+        .all() as Array<{ detail: string }>
       assert.equal(events.length, 1, 'exactly one audit event for the single newly approved host')
       assert.equal(JSON.parse(events[0]!.detail).origin, 'https://academy.gamma.example')
     })
@@ -90,7 +93,11 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
         })
         addedIdsA.push(res.id)
       }
-      assert.deepEqual(store.project(projA.id).defaultScope, ['https://app.alpha.example'], 'discovered hosts must start unapproved')
+      assert.deepEqual(
+        store.project(projA.id).defaultScope,
+        ['https://app.alpha.example'],
+        'discovered hosts must start unapproved',
+      )
       const foreignAssetB = store.addProjectAsset({
         requestId: randomUUID(),
         projectId: projB.id,
@@ -125,8 +132,12 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
 
       // Verify third-party assets did NOT get includeSubdomains=true while first-party assets did
       const detailA = store.projectDetail(projA.id)
-      const firstPartyEnabled = detailA.assets.filter(a => addedIdsA.includes(a.id) && !a.thirdParty && a.includeSubdomains)
-      const thirdPartyEnabled = detailA.assets.filter(a => addedIdsA.includes(a.id) && a.thirdParty && a.includeSubdomains)
+      const firstPartyEnabled = detailA.assets.filter(
+        a => addedIdsA.includes(a.id) && !a.thirdParty && a.includeSubdomains,
+      )
+      const thirdPartyEnabled = detailA.assets.filter(
+        a => addedIdsA.includes(a.id) && a.thirdParty && a.includeSubdomains,
+      )
       assert.equal(firstPartyEnabled.length, 18)
       assert.equal(thirdPartyEnabled.length, 0)
 
@@ -134,14 +145,23 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
       // (secret.beta was approved at manual add time — Inventory → Add host auto-approves first-party
       // hosts — and Project A's bulk operations must leave that untouched.)
       const detailB = store.projectDetail(projB.id)
-      assert.deepEqual(detailB.project.defaultScope, ['https://app.beta.example', 'https://secret.beta.example'])
+      assert.deepEqual(detailB.project.defaultScope, [
+        'https://app.beta.example',
+        'https://secret.beta.example',
+      ])
       assert.equal(detailB.assets.length, 2)
 
       // Verify exactly 1 bulk audit event emitted for the 20-host approval
-      const bulkEventsAfterApprove = store.client.prepare(
-        `SELECT kind, message, detail FROM events WHERE kind = 'inventory.assets_scope_bulk_updated'`,
-      ).all() as Array<{ kind: string; message: string; detail: string }>
-      assert.equal(bulkEventsAfterApprove.length, 1, '20 hosts must emit exactly 1 summary audit event')
+      const bulkEventsAfterApprove = store.client
+        .prepare(
+          `SELECT kind, message, detail FROM events WHERE kind = 'inventory.assets_scope_bulk_updated'`,
+        )
+        .all() as Array<{ kind: string; message: string; detail: string }>
+      assert.equal(
+        bulkEventsAfterApprove.length,
+        1,
+        '20 hosts must emit exactly 1 summary audit event',
+      )
       assert.match(bulkEventsAfterApprove[0]!.message, /Approved 20 hosts/)
 
       // 2. Bulk unapprove all 20 hosts in 1 transaction
@@ -164,11 +184,15 @@ describe('Project host scope: bulk store operations', { timeout: 120_000 }, () =
       assert.equal(removed.removedCount, 10)
       assert.deepEqual(removed.ignoredIds, [foreignAssetB.id])
       assert.equal(store.projectDetail(projA.id).assets.length, 11, '1 seed + 10 remaining hosts')
-      assert.equal(store.projectDetail(projB.id).assets.length, 2, 'Foreign project asset must NOT be deleted')
+      assert.equal(
+        store.projectDetail(projB.id).assets.length,
+        2,
+        'Foreign project asset must NOT be deleted',
+      )
 
-      const deleteEvents = store.client.prepare(
-        `SELECT kind, message FROM events WHERE kind = 'inventory.assets_bulk_deleted'`,
-      ).all() as Array<{ kind: string; message: string }>
+      const deleteEvents = store.client
+        .prepare(`SELECT kind, message FROM events WHERE kind = 'inventory.assets_bulk_deleted'`)
+        .all() as Array<{ kind: string; message: string }>
       assert.equal(deleteEvents.length, 1, 'Bulk removal must emit 1 summary audit event')
       assert.match(deleteEvents[0]!.message, /Removed 10 hosts/)
     })
