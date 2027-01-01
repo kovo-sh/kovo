@@ -77,8 +77,10 @@ const PROOF = `
     observe: w => customer.fetch('/wallets/' + w.id),
   })`
 
-async function prove() {
-  const rt = await createSeamScanRuntime({
+/** The one prove host of the run, which remembers what earlier proofs had. */
+let runtime: ReturnType<typeof createSeamScanRuntime> | null = null
+const runtimeOfRun = (): NonNullable<typeof runtime> =>
+  (runtime ??= createSeamScanRuntime({
     target: origin,
     personas: {
       member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-1' } },
@@ -86,20 +88,19 @@ async function prove() {
     forkUniverse,
     resolve: async host => await lookup(host, { all: true }),
     maxDurationMs: 600_000,
+  }))
+
+async function prove() {
+  const rt = await runtimeOfRun()
+  const out = await rt.kernel.runProofScript({
+    ...{ oracle: 'economic_conservation', script: PROOF },
+    // The product's own ceiling: how fast a loaded computer is decides no case here.
+    timeoutMs: MAX_PROVE_ROUND_TIMEOUT_MS,
   })
-  try {
-    const out = await rt.kernel.runProofScript({
-      ...{ oracle: 'economic_conservation', script: PROOF },
-      // The product's own ceiling: how fast a loaded computer is decides no case here.
-      timeoutMs: MAX_PROVE_ROUND_TIMEOUT_MS,
-    })
-    return {
-      confirmed: out.confirmed,
-      reason: out.reasonCode ?? null,
-      detail: JSON.stringify(out),
-    }
-  } finally {
-    await rt.dispose()
+  return {
+    confirmed: out.confirmed,
+    reason: out.reasonCode ?? null,
+    detail: JSON.stringify(out),
   }
 }
 
@@ -153,6 +154,7 @@ async function answer(word: string): Promise<unknown> {
       await runner.recoverOnStartup().catch(() => {})
       return { asked: engine.splice(0).length }
     case 'end':
+      await (await runtime)?.dispose()
       await runner.disposeAttachForks(RUN)
       return { engine }
     default:

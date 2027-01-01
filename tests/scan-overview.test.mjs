@@ -204,6 +204,29 @@ test('a scan that failed or was stopped, and one with nothing to judge and no li
   assert.doesNotMatch(lines.join('\n'), /Requests/)
 })
 
+test('a scan that lost its private copies says so in one sentence, and an agent shows it again', async t => {
+  const scan = await recordedRun(t)
+  begun(scan)
+  const at = 2 * MINUTE
+  const reason =
+    'Kovo could not make a private copy of the lab: The helper ran out of its memory (512 MB)'
+  const used = scan.dataAt(at, RUNNING, { labCopies: { kind: 'used', copies: 3, refusals: [] } })
+  const lost = scan.dataAt(at, RUNNING, {
+    labCopies: { kind: 'lost', copies: 3, reason, refusals: [] },
+  })
+  assert.ok(!scan.lines(used).some(line => line.includes('private cop')))
+  const said = scan.lines(lost)
+  assert.ok(said.every(line => line.length <= 72))
+  assert.equal(
+    said.slice(said.indexOf('') + 1).join(' '),
+    `Tests ran in 3 private copies of the lab, and later ones on the lab itself. ${reason}.`,
+  )
+  assert.equal(shownScans(scan.home, [used]).overviewChanged, true)
+  assert.equal(shownScans(scan.home, [used]).overviewChanged, false)
+  assert.equal(shownScans(scan.home, [lost]).overviewChanged, true)
+  assert.equal(shownScans(scan.home, [lost]).overviewChanged, false)
+})
+
 test('what an older server does not say is left out', t => {
   const run = { id: 'abcdefgh-1', status: 'running', phase: 'investigation' }
   const said = data => scanBlock(tempHome(t), [data], { kind: 'plain' })

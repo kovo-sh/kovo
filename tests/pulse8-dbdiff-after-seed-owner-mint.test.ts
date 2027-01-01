@@ -266,6 +266,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     },
     locate: (canaries, ownership, signal, cells) => lab.locate(canaries, ownership, signal, cells),
     captureScope: signal => lab.captureScope(signal),
+    streamScope: signal => lab.streamScope(signal),
     digestScope: signal => lab.digestScope(signal),
     drainSessions: scope => lab.drainSessions(scope),
     locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
