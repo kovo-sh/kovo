@@ -286,7 +286,7 @@ export function ProjectNewRunSheet({
       maxRpsPerOrigin: maxRps,
     } }), async result => {
       onClose()
-      await navigate({ to: '/runs/$runId', params: { runId: result.id } })
+      await navigate({ to: '/runs/$runId', params: { runId: result.id }, state: { reviewError: result.reviewError } })
     })
   }
 
