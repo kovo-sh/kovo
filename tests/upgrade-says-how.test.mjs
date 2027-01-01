@@ -1519,7 +1519,10 @@ test('the disk is too full for the files of the accounts: --back says how much r
   const start = `kovo up --dir ${pc.home}`
   assert.match(message, /^Kovo did not go back: The disk with Kovo's data is too full/)
   assert.match(message, /Nothing was changed: the database and the files are as before\./)
-  assert.ok(message.includes(`The server is stopped, and \`${start}\` starts this version`), message)
+  assert.ok(
+    message.includes(`The server is stopped, and \`${start}\` starts this version`),
+    message,
+  )
   assert.equal(pc.docker.on, false)
   assert.deepEqual(bytesIn(pc.docker.data), before)
   const named = Number(/needs about ([\d.]+) MB of free space/.exec(message)?.[1]) * 1e6

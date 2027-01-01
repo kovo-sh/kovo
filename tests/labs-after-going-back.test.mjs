@@ -320,9 +320,7 @@ function withRefusal(pc) {
 for (const update of ['healthy', 'sick', 'not on record'])
   test(`an update that left the database alone is taken back in two tries: neither speaks of a key or changes setup's notes (${update})`, async t => {
     const pc =
-      update === 'not on record'
-        ? await computer(t, 'macOS', 7)
-        : await justInstalled(t, 'rests')
+      update === 'not on record' ? await computer(t, 'macOS', 7) : await justInstalled(t, 'rests')
     withRefusal(pc)
     pc.world.healthy = update === 'healthy'
     if (update !== 'not on record') await pc.up()

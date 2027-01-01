@@ -145,9 +145,12 @@ export function readableForOlder(directory: string): void {
     // Of a credential and its two kinds of session files, the one that was written last counts: each keeps its time.
     rewriteFilesDurable(files)
   } catch (error) {
-    if (!['ENOSPC', 'EDQUOT'].includes(String((error as NodeJS.ErrnoException).code))) throw error
+    const { code } = error as NodeJS.ErrnoException
+    if (code !== 'ENOSPC' && code !== 'EDQUOT') throw error
     const { bsize } = statfsSync(directory)
     const blocks = files.map(({ body }) => Math.ceil(Buffer.byteLength(body) / bsize))
-    throw new NoRoomForFilesError(blocks.reduce((sum, some) => sum + some, 0) * bsize, { cause: error })
+    throw new NoRoomForFilesError(blocks.reduce((sum, some) => sum + some, 0) * bsize, {
+      cause: error,
+    })
   }
 }
