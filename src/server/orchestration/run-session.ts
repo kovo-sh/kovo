@@ -33,7 +33,6 @@ import {
   buildV9Grant,
   computeV9DeadlineMs,
   projectV9Principals,
-  resolveV9RepoDir,
   type LiveRunGraph,
   type LiveRunSession,
   type LiveRunSessionClose,
@@ -70,8 +69,7 @@ import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
 import { createConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
 import { priorConfirmedOperationsOf } from './run-session-leads.ts'
 import { adoptV9RunWorldState } from '../engine/run-world-state.ts'
-import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
-import { projectReposDir } from '../remediation/github-connector.ts'
+import { sessionSourceOf } from '../engine/multirepo-layout.ts'
 import { buildSessionStaticSurface, type SessionStaticSurface } from './session-static-surface.ts'
 import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-handoff.ts'
 import { peekSharedLabRunner } from '../lab-runner.ts'
@@ -494,15 +492,7 @@ export function openRunSession(
       },
     },
   })
-  const repoReading = resolveV9RepoDir(storage, run.projectId)
-  if (repoReading.kind === 'unreadable')
-    storage.event(
-      run.id,
-      'run.white_box_repo_unreadable',
-      'The mounted repository could not be read; this run continues without white-box source.',
-      { errorName: repoReading.errorName },
-    )
-  const repoDir = repoReading.kind === 'mounted' ? repoReading.dir : null
+  const { repoDir, mountedRepos } = sessionSourceOf(storage, run)
   const routes = bootstrapV9Routes(storage, run)
   // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL).
   const statics = buildSessionStaticSurface({
@@ -510,7 +500,7 @@ export function openRunSession(
     run,
     assignmentId: assignment.id,
     repoDir,
-    mountedRepos: phase0MountedRepos(projectReposDir(storage.directory, run.projectId), undefined),
+    mountedRepos,
     deadlineMs,
   })
   // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.

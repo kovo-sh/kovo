@@ -43,6 +43,25 @@ export const READ_ONLY_SEEDED_PIVOT =
   'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via ' +
   '--oracle intra_tenant_rbac (owner read + sibling denial contrast) so it hands off to Tier-2'
 
+/**
+ * A seed the owner sent and the app accepted, which settlement still bound to no owner. Nothing is missing from the
+ * script's mints, so the hint names the accepted step and the readback that anchors it, never another mint.
+ */
+export function unanchoredSeedHintOf(
+  accepted: readonly RecordedProveExchange[],
+  exchanges: readonly RecordedProveExchange[],
+): string {
+  const steps = accepted.map(e => stepOf(exchanges, e)).join(', ')
+  const queued = accepted.some(e => e.status === 202)
+    ? ' A 202 only queues the write: it anchors nothing until a readback shows the canary.'
+    : ''
+  return (
+    `the app accepted the owner's canary at ${steps}, but the host could not anchor it to an object of that owner; ` +
+    `minting another canary changes nothing.${queued} Before the probe, have the same owner read the created object ` +
+    'back with a 2xx that returns the canary, then probe that object'
+  )
+}
+
 /** The fix of a handle that reached the wire altered: the create exists, so no read-only pivot applies. */
 const MANGLED_HANDLE_FORMAT =
   'the request carried a changed copy of the minted value (another case, cut, or split). Send the kovo.mint value ' +
@@ -70,8 +89,9 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
- *   - no seed mint at all, with no bound adopted value (`missing_host_victim_canary`): the round may claim the wrong
- *     family, so this one adds `NON_AUTHZ_PIVOT`.
+ *   - no seed mint at all, with no bound adopted value, or a seed the app accepted from its owner that settlement could
+ *     not anchor ({@link unanchoredSeedHintOf}) (`missing_host_victim_canary`, worded apart): the round may claim the
+ *     wrong family, so both add `NON_AUTHZ_PIVOT`.
  */
 export function missingOwnerCanaryDiagnostic(
   canaries: readonly ProveCanaryMint[],
@@ -119,6 +139,12 @@ export function missingOwnerCanaryDiagnostic(
       ? broken('victim_owner_not_tenant_attributed', untenanted)
       : broken('victim_canary_not_owner_sent', seedSends)
   }
-  const { reasonCode, hint } = unplanted('missing_host_victim_canary', [])
+  const code = 'missing_host_victim_canary'
+  const accepted = ownerSends.filter(e => isHttp2xx(e.status) || provenPrg.has(e))
+  if (accepted.length > 0) {
+    const hint = `${code}: ${unanchoredSeedHintOf(accepted, exchanges)}\n${NON_AUTHZ_PIVOT}`
+    return { reasonCode: code, hint }
+  }
+  const { reasonCode, hint } = unplanted(code, [])
   return { reasonCode, hint: `${hint}\n${NON_AUTHZ_PIVOT}` }
 }

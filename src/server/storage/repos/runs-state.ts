@@ -166,12 +166,12 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
 
   /**
    * Delete a single run and all of its child rows atomically in one SQLite transaction,
-   * then remove on-disk run artifacts and worker session files.
+   * then remove on-disk run artifacts and worker session files. `leftOnDisk`: the paths that could not be removed.
    */
   deleteRun(
     runId: string,
     inTxPrecondition: RunDeletePrecondition | null = null,
-  ): { deleted: boolean; projectId: string; runId: string } {
+  ): { deleted: boolean; projectId: string; runId: string; leftOnDisk: string[] } {
     this.session.flushNow()
     const committed = this.session.transaction(
       () => {
@@ -212,14 +212,14 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       },
       { behavior: 'immediate' },
     )
-    if (!committed) return { deleted: false, projectId: '', runId }
-    this.session.cleanupRunFilesOnDisk(
+    if (!committed) return { deleted: false, projectId: '', runId, leftOnDisk: [] }
+    const leftOnDisk = this.session.cleanupRunFilesOnDisk(
       runId,
       committed.sessionIds,
       committed.flatArtifactIds,
       committed.tenantBlobFiles,
     )
-    return { deleted: true, projectId: committed.projectId, runId }
+    return { deleted: true, projectId: committed.projectId, runId, leftOnDisk }
   }
 
   workerList(runId: string) {

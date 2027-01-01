@@ -24,7 +24,11 @@ import {
   SyntheticWireTargetError,
   translateSyntheticWireTarget,
 } from '../../protocol/wire-target.ts'
-import type { AblationNotSentReason, ChainValueHandle } from './prove-chain-types.ts'
+import {
+  swapHandles,
+  type AblationNotSentReason,
+  type ChainValueHandle,
+} from './prove-chain-types.ts'
 import {
   type NonceRecipient,
   replaceHandlesRaw,
@@ -197,9 +201,6 @@ export function synthesizeChainDecoy(value: string): string | null {
     })
     .join('')
 }
-
-const swapHandles = (text: string, swaps: ReadonlyMap<string, string>): string =>
-  [...swaps].reduce((acc, [from, to]) => acc.replaceAll(from, to), text)
 
 /**
  * Send the decoy-first ablation control of one proof hop before its real request (no-op for an explore round or a

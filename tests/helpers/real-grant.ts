@@ -74,6 +74,8 @@ export type RealPersona = {
       readonly jsonLogin?: {
         readonly email: string
         readonly extraBodyFields?: Readonly<Record<string, string | boolean>>
+        /** The page its sign-in is checked on. */
+        readonly verifyPath?: string
       }
     }
 )

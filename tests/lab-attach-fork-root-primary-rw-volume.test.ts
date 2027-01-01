@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
-import { readLabRunRecord } from '../src/server/lab-runner.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   ATTACH_RUN,
@@ -20,6 +19,7 @@ import {
 } from './helpers/attach-fork-primary-engine.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
 const CLONE_FAILED = { kind: 'unavailable', reason: 'fork_volume_clone_failed' } as const

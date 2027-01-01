@@ -55,17 +55,15 @@ interface Harness {
 }
 
 function recordingPage(uploads: UploadCall[]): PlaywrightPage {
-  const page = {
+  const other = (): never => assert.fail('a file step uses no other call of the page')
+  return {
     url: () => `${ORIGIN}/upload`,
-    setInputFiles: async (
-      selector: string,
-      files: PlaywrightFilePayload[],
-      options: { strict: true; timeout: number },
-    ) => {
+    setInputFiles: async (selector, files, options) => {
       uploads.push({ selector, files, options })
     },
+    ...{ on: other, goto: other, waitForTimeout: other, title: other, evaluate: other },
+    close: other,
   }
-  return page as unknown as PlaywrightPage
 }
 
 function visitResult(actionResults: BrowserVisitResult['actionResults']): BrowserVisitResult {

@@ -160,7 +160,8 @@ describe('lab state dir trust', () => {
         'linked.json:symlink',
         'planted.json:world_writable',
       ])
-      assert.equal(facade.readLabRunRecord(stateDir, 'run-ok-1')?.runId, 'run-ok-1')
+      const kept = facade.readLabRunRecord(stateDir, 'run-ok-1')
+      assert.equal(kept.ok && kept.value.runId, 'run-ok-1')
     }),
   )
 })

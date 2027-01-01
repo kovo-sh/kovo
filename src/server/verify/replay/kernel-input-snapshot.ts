@@ -92,6 +92,11 @@ import {
   type KisZeroMutationPostPlane,
   type SealedZeroMutationPostRead,
 } from './kis-zero-mutation-post-codec.ts'
+import {
+  decodeKisUnfetchedListing,
+  type KisUnfetchedListingPlane,
+  type UnfetchedListing,
+} from './kis-unfetched-listing-codec.ts'
 import { upcastKisCausalCapsule } from './kis-causal-capsule-upcast.ts'
 import { recordKernelCall, replayKernelRecord, replayRecordWith } from './kis-kernel-record.ts'
 import {
@@ -290,6 +295,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly jarTakeovers?: readonly SealedJarTakeoverFact[]
   /** The `POST`s the host saw change nothing (`kis-zero-mutation-post-codec.ts`); absent: none, or an older capsule. */
   readonly zeroMutationPostReads?: readonly SealedZeroMutationPostRead[]
+  /** The prober's parent listing the host left unread (`kis-unfetched-listing-codec.ts`); absent: none, or an older capsule. */
+  readonly unfetchedListing?: UnfetchedListing
   /** COUNCIL-ARM-IDENTITY W1: the post-W1 arm-identity stamp every capture family writes; absent = a pre-W1 capsule. */
   readonly armIdentitySchemaVersion?: typeof KIS_ARM_IDENTITY_SCHEMA_VERSION
 }
@@ -385,7 +392,8 @@ export interface KisCaptureMeta extends Partial<CapsuleCustody> {
 /** The metadata of a capture whose round may hold a takeover; every other capture accepts none, so none is dropped. */
 export interface KisWriteCaptureMeta extends KisCaptureMeta, KisJarTakeoverPlane {}
 /** The metadata of a capture that also seals the round's `POST` reads (host-gap rounds and the AuthZ cores). */
-export interface KisReadbackCaptureMeta extends KisWriteCaptureMeta, KisZeroMutationPostPlane {}
+export interface KisReadbackCaptureMeta
+  extends KisWriteCaptureMeta, KisZeroMutationPostPlane, KisUnfetchedListingPlane {}
 
 // Capture (native kernel input -> snapshot)
 export type OracleExchange = TenancyCanaryExchange | IntraTenantRbacExchange
@@ -560,6 +568,8 @@ export function readKernelInputSnapshot(
   if (decodeKisJarTakeovers(parsed).kind === 'malformed')
     return { ok: false, reason: 'invalid_capsule' }
   if (decodeKisZeroMutationPostReads(parsed).kind === 'malformed')
+    return { ok: false, reason: 'invalid_capsule' }
+  if (decodeKisUnfetchedListing(parsed).kind === 'malformed')
     return { ok: false, reason: 'invalid_capsule' }
   // systemic-7f3a7c1298: every kernel-input arm (facts, causal ledger, header-contract arms, scenario arms) reads an
   // explicit identity: a stamped capsule's stripped one `fact_log_unbound`, only an unstamped one `legacy_pre_w1`.

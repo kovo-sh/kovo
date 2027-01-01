@@ -13,9 +13,9 @@ import { createForkCloneVolume } from '../src/server/runtime/lab/lab-attach-fork
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {
   ContainerSupervisor,
-  readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { readLabRunRecord } from './helpers/lab-run-record.ts'
 
 const RUN = 'run-attach-resume'
 const PID = 4242

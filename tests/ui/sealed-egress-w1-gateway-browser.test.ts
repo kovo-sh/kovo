@@ -31,6 +31,7 @@ import {
 import { WsConnectPermits } from '../../src/server/boundary/browser/ws-connect-permits.ts'
 import { CANONICAL_TARGET_DIAL } from '../../src/server/core/ports/universe-dial.ts'
 import { createCrossSiteLoopbackProxy } from '../../src/server/boundary/browser/cross-site-proxy.ts'
+import { noLabTarget } from '../helpers/admit-any-forward.ts'
 import { openExactOriginProxy } from '../helpers/exact-origin-proxy.ts'
 import { defaultEgressBoundary } from '../../src/server/boundary/egress/spi.ts'
 import type { EgressLoopbackProxy } from '../../src/server/boundary/egress/gateway-types.ts'
@@ -347,6 +348,7 @@ describe('plaintext tunnel gate', () => {
       const proxy = await defaultEgressBoundary.createLoopbackProxy({
         targetDial: CANONICAL_TARGET_DIAL,
         ...grant,
+        labTargetOrigin: noLabTarget,
         allowConnectPort: () => true,
         admitForward: seal(guard).admit,
       })

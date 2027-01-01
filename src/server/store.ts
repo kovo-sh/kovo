@@ -8,6 +8,7 @@ import { purgeExpiredArtifacts } from './storage/artifact-ttl.ts'
 import type { DbWriteOptions } from './storage/db-context.ts'
 import type { ArtifactTtlPurgeRequest, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
 import type { NamedSecret } from './redact.ts'
+import { tryResult, type Result } from './core/fx/result.ts'
 import type { RealStore } from './core/ports/boundary-storage.ts'
 import { OobDrainCoordinator } from './core/ports/oob-drain.ts'
 import { listStoredProjectPersonas } from './storage/store-facade-personas.ts'
@@ -212,6 +213,17 @@ const STORE_MIGRATIONS: readonly MigrationStep[] = buildStoreMigrations({ instal
  */
 export type StorePart<K extends keyof Store> = Pick<Store, K> & RealStore
 
+/** Requests that were sent but are in no row: their evidence is missing and `spent_requests` is too low. */
+export interface ExchangesNotSaved {
+  kind: 'exchanges_not_saved'
+  count: number
+  cause: unknown
+}
+
+export function describeStoreCloseFailure({ count, cause }: ExchangesNotSaved): string {
+  return `store-close: ${count} exchange(s) were not saved: ${cause instanceof Error ? cause.message : String(cause)}`
+}
+
 /** Puts the seal on the class: type checker only, there is no such field at run time. */
 export interface Store extends RealStore {}
 
@@ -265,6 +277,7 @@ export class Store {
   /** `true` when opened with `readOnly: true`: every write path fails with SQLITE_READONLY. */
   readonly readOnly: boolean
   private readonly emitter = new EventEmitter()
+  private closed?: Result<void, ExchangesNotSaved>
   private ftsAvailable = false
   /** True whenever the FTS5 virtual table exists, even if the active mode is `off`. */
   private ftsTableExists = false
@@ -376,8 +389,18 @@ export class Store {
     }
   }
 
-  close() {
-    try { this.flushNow() } catch { /* teardown is best-effort */ }
+  /** Always closes, and says what it could not save. A second call closes nothing and gives the same answer. */
+  close(): Result<void, ExchangesNotSaved> {
+    return (this.closed ??= this.closeOnce())
+  }
+
+  get isClosed(): boolean { return this.closed !== undefined }
+
+  private closeOnce(): Result<void, ExchangesNotSaved> {
+    const saved = tryResult(
+      () => this.flushNow(),
+      cause => ({ kind: 'exchanges_not_saved' as const, count: this.session.unsavedExchanges(), cause }),
+    )
     try { this.client.close() } catch { /* ignore */ }
     releaseProcessLock(this.processLock)
     const registry = (globalThis as Record<symbol, Map<string, Store> | undefined>)[STORE_SINGLETON_SYMBOL]
@@ -385,6 +408,7 @@ export class Store {
     if (registry?.get(resolvedDir) === this) {
       registry.delete(resolvedDir)
     }
+    return saved
   }
 
   // --- Shared DbSession Facade ---

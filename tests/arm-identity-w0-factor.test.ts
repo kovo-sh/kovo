@@ -3,7 +3,12 @@
  * goes through the one spent-step record; a code is drawn as its request is sent, with the period and digits its
  * `otpauth://` seed names; and a `factors_only` substitution refuses every other secret by itself.
  */
-import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type {
+  AuthBrowserContext,
+  AuthBrowserDriver,
+  AuthBrowserLocator,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -44,7 +49,7 @@ import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
-import { inFormField } from './helpers/auth-browser-driver-fake.ts'
+import { inFormField, type FakeField } from './helpers/auth-browser-driver-fake.ts'
 import { totpCodeAt } from './helpers/totp-code.ts'
 
 const SECRET = 'JBSWY3DPEHPK3PXP'
@@ -128,36 +133,34 @@ function otpSignInBrowser(origin: string, codes: string[]): AuthBrowserDriver {
           : 'password'
     const count = async () => (kind === step || (kind === 'submit' && step !== 'done') ? 1 : 0)
     const advance = async () => void (step = step === 'password' ? 'otp' : 'done')
-    const self = {
+    const self: AuthBrowserLocator & FakeField = {
       ...{ count, first: () => self, and: () => self, filter: () => self },
       waitFor: settledWaitFor(count),
       ...inFormField,
       fill: async () => undefined,
-      pressSequentially: async (value: string) => void codes.push(value),
+      pressSequentially: async value => void codes.push(value),
       ...{ click: advance, press: advance },
     }
     return self
   }
-  const page = {
+  const page: AuthBrowserPage = {
     ...{ goto: async () => undefined, waitForTimeout: async () => undefined },
     ...{ waitForLoadState: async () => undefined, close: async () => undefined },
     url: () => `${origin}/${step === 'done' ? 'home' : 'login'}`,
-    ...{ frames: () => [], evaluate: async () => [], getByRole: fakeRoleButtons, locator },
+    evaluate: async (): Promise<any> => [],
+    ...{ frames: () => [], getByRole: fakeRoleButtons, locator },
   }
   const cookie = {
     name: 'sid',
     value: 'signed-in-cookie-1234567890abcdef',
     domain: 'app-a.example',
   }
-  const context = {
+  const context: AuthBrowserContext = {
     ...{ route: async () => undefined, newPage: async () => page },
     storageState: async () => ({ cookies: [], origins: [] }),
     ...{ cookies: async () => [cookie], close: async () => undefined },
   }
-  return {
-    newContext: async () => context,
-    close: async () => undefined,
-  } as unknown as AuthBrowserDriver
+  return { newContext: async () => context, close: async () => undefined }
 }
 
 function signInFixture(t: TestContext, totpSeed: string) {

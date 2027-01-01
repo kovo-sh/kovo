@@ -1,0 +1,4 @@
+{
+  "id": "v007-fp-auth-state-machine-pending-bigint-fp",
+  "signature": "surviving_evaluator/auth_state_machine:control_not_paired+denied_commit_intervening_mutation"
+}

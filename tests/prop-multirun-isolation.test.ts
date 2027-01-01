@@ -1129,7 +1129,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
     deleteTriggered = true
     // Second idempotent delete must also succeed cleanly without disturbing runB
     const secondDelete = store.deleteRun(runA.id)
-    assert.deepEqual(secondDelete, { deleted: false, projectId: '', runId: runA.id })
+    assert.deepEqual(secondDelete, { deleted: false, projectId: '', runId: runA.id, leftOnDisk: [] })
   })()
 
   await Promise.all([writerTask, deleteTask])
@@ -1138,7 +1138,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   await new Promise<void>(resolve => setImmediate(resolve))
 
   assert.equal(deleteTriggered, true)
-  assert.deepEqual(deleteResult, { deleted: true, projectId: project.id, runId: runA.id })
+  assert.deepEqual(deleteResult, { deleted: true, projectId: project.id, runId: runA.id, leftOnDisk: [] })
   assert.equal(unhandled.length, 0, `expected zero unhandled rejections, got: ${unhandled.map(String).join('; ')}`)
 
   // Verify runA is completely purged from SQLite and disk

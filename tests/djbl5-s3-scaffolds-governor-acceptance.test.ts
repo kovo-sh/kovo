@@ -9,11 +9,7 @@
  *    deny-set; `x-csrftoken` is a sensitive header.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { describe, test } from 'node:test'
 import { isSensitiveHttpHeaderName, SENSITIVE_HTTP_HEADER_RE } from '../src/secret-redaction.ts'
 import { RUN_SHARED_COOLDOWN_POLICY } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import {
@@ -22,16 +18,14 @@ import {
 } from '../src/server/core/http/credential-headers.ts'
 import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../src/server/engine/coding-swarm/index.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
 import {
   releaseRunProviderCircuit,
   runProviderCircuit,
   runProviderCircuitSnapshot,
 } from '../src/server/engine/run-provider-circuit.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { PROTOCOL_FRAMING_HEADERS } from '../src/server/protocol/operation-ir.ts'
-import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { realScanSeam } from './helpers/real-scan-seam.ts'
 
 function sharedRouter() {
   const clock = { t: 1_000_000 }
@@ -115,52 +109,22 @@ describe('M7 governor: one fault episode never double-escalates', () => {
   })
 })
 
-const dirs: string[] = []
-after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
-
-function seamHarness(onComplete: (result: unknown) => void): V9Option7ExecutionSeam {
-  const dir = mkdtempSync(join(tmpdir(), 'djbl5-s3-seam-'))
-  dirs.push(dir)
-  const seam = {
-    hostRuntime: liveHostRuntime,
-    v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-    storage: {
-      event: () => undefined,
-      run: (id: string) => ({ id, approvedPersonaIds: ['victim'], budgetUsd: 5, spentUsd: 0 }),
-    },
-    frontierStore: NO_FRONTIER_STORE,
-    getMetrics: ZERO_SEAM_METRICS,
-    v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
-    allowedOrigins: ['http://app.test:8080'],
-    principals: [
-      {
-        id: 'victim',
-        tenantId: 'tenant-a',
-        role: 'admin',
-        privilegeTier: 'high',
-        authState: 'active',
-        multiTenant: false,
-      },
-    ],
-    swarmRuntime: {
-      persistSwarmLead: () => {},
-      factLog: new HostFactLog(),
-      personas: new Map([['victim', {}]]),
-    },
-    transcript: { directory: dir, sessionId: 'session-1' },
-    onComplete: (result: unknown) => onComplete(result),
-  }
-  return seam as unknown as V9Option7ExecutionSeam
-}
-
 describe('live circuit telemetry', () => {
-  test('the completed run result carries the run circuit live snapshot, not hardcoded zeros', async () => {
-    const runId = 'djbl5-s3-live-circuit'
-    let projected: {
-      circuitBreakerSnapshot?: ReturnType<typeof runProviderCircuitSnapshot>
-    } | null = null
+  test('the completed run result carries the run circuit live snapshot, not hardcoded zeros', async t => {
+    const { seam, run } = realScanSeam(t, {
+      ...{ origins: ['http://app.localhost:8080'], budgetUsd: 5 },
+      personas: [
+        {
+          handle: 'victim',
+          tenantRef: 'tenant-a',
+          privilege: 'admin',
+          authKind: 'bearer',
+          secret: 'tokenOfVictim42',
+        },
+      ],
+    })
+    const runId = run.id
+    const projected: Parameters<NonNullable<typeof seam.onComplete>>[0][] = []
     const engine: KovoEngine = {
       id: 'circuit-engine',
       async run(_rt, cfg) {
@@ -182,12 +146,18 @@ describe('live circuit telemetry', () => {
     }
     try {
       const ok = await runCodingSwarmOnSeam(
-        seamHarness(r => void (projected = r as never)),
-        { id: runId } as never,
+        {
+          ...seam,
+          onComplete: r => {
+            projected.push(r)
+            seam.onComplete?.(r)
+          },
+        },
+        run,
         engine,
       )
       assert.equal(ok, true)
-      const snap = projected!.circuitBreakerSnapshot!
+      const snap = projected[0]!.circuitBreakerSnapshot!
       assert.equal(snap.providers.flash?.state, 'OPEN')
       assert.ok(snap.totals.trips >= 1, 'the shared circuit trip is reported')
     } finally {

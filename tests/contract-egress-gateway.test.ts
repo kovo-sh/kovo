@@ -17,7 +17,7 @@
  *     Wave-2B migration allowlist (strictly forbidding `persona-auth.ts`, `scoped-browser.ts`, and any
  *     new file from bypassing `EgressGateway`).
  */
-import { admitAnyForward } from './helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -436,6 +436,7 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: true,
       allowOrigin: labOrigins,
       // B5: local-lab DNS names reach loopback/private only as explicitly granted origins.
@@ -517,6 +518,7 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLocalLab: false,
       allowOrigin: () => true,
       resolveHost: async host => {

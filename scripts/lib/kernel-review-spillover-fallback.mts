@@ -1,5 +1,5 @@
 /**
- * The R3-05 reviewer model: ONE setting (`KERNEL_REVIEWER_SETTING`, KERNEL-REVIEWER a), and what happens when the
+ * The R3-05 reviewer model: ONE setting (`KERNEL_REVIEWER_SETTING`), and what happens when the
  * reviewer it names cannot run. One review runs one reviewer; the two models never both review by default.
  *
  * `opus`: the fresh Opus session. `neon`: Gemini Neon High on whichever AgY node of `neonNodes` has room first
@@ -24,8 +24,8 @@ export const KERNEL_REVIEW_MODEL = 'claude-opus-5-6'
 /** Concrete versioned reviewer ID of an AgY `--model neon` review (`gemini-4-neon` at effort `high`). */
 export const KERNEL_REVIEW_NEON_MODEL = 'gemini-4-neon-high'
 export type KernelReviewerSetting = 'opus' | 'neon'
-/** THE kernel reviewer (KERNEL-REVIEWER a, 2026-12-29): Neon High, Opus only when Neon cannot run. Nothing else names one. */
-export const KERNEL_REVIEWER_SETTING: KernelReviewerSetting = 'neon'
+/** THE kernel reviewer: Opus for every kernel diff (operator, 2027-01-01; it was Neon High before). Nothing else names one. */
+export const KERNEL_REVIEWER_SETTING: KernelReviewerSetting = 'opus'
 
 /** The `reason` of a reviewer that runs because memory ended the session before it. */
 const SESSION_OOM = 'session_oom'

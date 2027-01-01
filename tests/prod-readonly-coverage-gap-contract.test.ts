@@ -14,16 +14,20 @@ import { describe, test } from 'node:test'
 import { runCommand } from '../src/domain.ts'
 import { BrokerDenied, RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { buildCoverageGapReport } from '../src/server/app/export/coverage-gaps/coverage-gaps.ts'
-import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { composeRun } from '../src/server/app/compose/compose-run.ts'
+import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { permitted } from '../src/server/orchestration/execution-grants.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
 
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
 
-type Ctx = { after(fn: () => void): void }
+type Ctx = { after(fn: () => unknown): void }
 
 function makeBroker(): RequestBroker {
   return new RequestBroker({
@@ -121,17 +125,24 @@ const SINKS: readonly Sink[] = [
   },
   {
     name: 'v9 live-seam grant audit',
-    build(_t, storage, runId) {
+    build(t, storage, runId) {
       const assignment = workerFor(storage, runId)
-      const host = {
-        storage,
-        canaryBroker: {},
-        signal: new AbortController().signal,
-        permitted: () => true,
-      } as unknown as LiveRunGraph
+      const broker = makeBroker()
+      const canaryBroker = new CanaryBroker({ storage })
+      t.after(() => {
+        canaryBroker.closeOob()
+        return disposeRunScope(runId)
+      })
+      const graph = composeRun(
+        {
+          ...{ storage, broker, canaryBroker, personaAuth: new PersonaAuthManager(), profiles: [] },
+          ...{ signal: new AbortController().signal, maxDurationMs: 60_000, permitted },
+        },
+        storage.run(runId),
+      )
       return {
         grant: buildV9Grant(
-          host,
+          graph,
           storage.run(runId),
           assignment.id,
           new Map(),
@@ -139,7 +150,7 @@ const SINKS: readonly Sink[] = [
           'prove_only',
           UNTRACKED_DISPOSABLE_OBJECTS,
         ),
-        broker: makeBroker(),
+        broker,
       }
     },
   },

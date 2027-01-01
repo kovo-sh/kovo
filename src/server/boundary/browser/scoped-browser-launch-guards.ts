@@ -159,7 +159,7 @@ export async function installScopedBrowserEgressGuards(
   // HTTP routing is owned by WireTap (fulfill-only, 100% broker-routed), so only the init-script and socket
   // surfaces are handed to the canonical guard; it never installs a second `context.route` handler here.
   const routeWebSocket = context.routeWebSocket?.bind(context)
-  const addInitScript = (script: string): Promise<void> => context.addInitScript(script)
+  const addInitScript = (script: string): Promise<unknown> => context.addInitScript(script)
   const guardSurface = { addInitScript, ...(routeWebSocket ? { routeWebSocket } : {}) }
   await installBrowserContextEgressGuards(guardSurface, {
     blockedReason: 'Blocked by Kovo scope.',

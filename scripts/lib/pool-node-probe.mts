@@ -99,6 +99,8 @@ interface PoolProbeOpts {
   readonly sshTimeoutMs?: number
   /** Called with each node's state as it answers, ahead of the slowest node. */
   readonly onNode?: (state: PoolNodeState) => void
+  /** Where the fixed probe source is looked up. */
+  readonly env?: NodeJS.ProcessEnv
   readonly deps?: {
     readonly local?: LocalProbeDeps
     readonly exec?: SshExec
@@ -381,10 +383,11 @@ export async function probePool({
   nodes: listed = loadPoolConfig(),
   sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS,
   onNode,
+  env = process.env,
   deps = {},
 }: PoolProbeOpts = {}): Promise<{ probedAt: number; nodes: PoolNodeState[] }> {
   const nodes = withCurrentLifecycle(listed)
-  const source = probeSource(process.env)
+  const source = probeSource(env)
   if (source.kind === 'fixed')
     return { probedAt: Date.now(), nodes: nodes.map(n => fixedProbe(n, source.lines)) }
   const reap = deps.reap ?? (underTestRunner() ? null : await defaultOrphanReap()) // e: rate-limited per node

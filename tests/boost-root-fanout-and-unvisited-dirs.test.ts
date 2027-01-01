@@ -51,6 +51,7 @@ const facts = (anchoredDirs: AnchoredDirShare): RootFooterFacts => ({
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },
   confirmed: { authz: 0, nonAuthz: 0 },
+  policySealedFootholds: null,
   transportErrorUnresolved: 0,
   rejectSplit: {
     policySealed: 0,

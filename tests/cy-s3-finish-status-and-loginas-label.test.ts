@@ -35,7 +35,7 @@ const NOW = 1_000_000
 function rootWithOpenLead(t: TestContext, confirmed: number) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cy-s3-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const counters: string[] = []
   const host: RootOrchestrationHost = {
     launch: () => assert.fail('no spawn expected'),

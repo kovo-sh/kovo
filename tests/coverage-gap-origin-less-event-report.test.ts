@@ -14,11 +14,11 @@ import { reportCanaryStageFailure } from '../src/server/boundary/transport/canar
 import { PersonaAuthLifecycle } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
 import type { CustodyHost } from '../src/server/boundary/transport/persona-custody-host.ts'
 import { stageFault } from '../src/server/core/result/stage-result.ts'
-import type { ExecutionContext } from '../src/server/orchestration/execution-contract.ts'
 import { ensureRunPersonasAuthenticated } from '../src/server/orchestration/execution-lanes.ts'
 import { exportReportMarkdown, exportRunReceiptBundle } from '../src/server/report-export.ts'
 import { Store } from '../src/server/store.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
+import { Execution } from '../src/server/execution.ts'
 
 const ORIGIN = 'https://gap-origin.example.test'
 const OUT_OF_SCOPE = 'https://elsewhere.example.test'
@@ -46,8 +46,9 @@ function approvedRun(t: test.TestContext): { store: Store; runId: string } {
       handle: 'member',
       roleLabel: 'Member',
       originAllowlist: [ORIGIN],
-      authKind: 'bearer',
-      secret: 'gap-origin-bearer-0001',
+      authKind: 'login',
+      secret: 'gap-origin-password-0001',
+      loginConfig: { adapter: 'json', email: 'member@app-a.example', loginUrl: `${ORIGIN}/login` },
     }),
   )
   const { id: runId } = store.createRun(
@@ -73,31 +74,14 @@ function approvedRun(t: test.TestContext): { store: Store; runId: string } {
   return { store, runId }
 }
 
-/** The run's sign-in lane with a persona login that rejects: the production lane pauses the run and records why. */
+/** The run's sign-in lane, whose login nobody answers: the production lane pauses the run and records why. */
 async function failPersonaSignIn(store: Store, runId: string): Promise<void> {
-  const tasks: Promise<unknown>[] = []
-  const ctx = {
-    storage: store,
-    runAuthInFlight: new Map(),
-    runAuthStarted: new Map(),
-    threatModeling: new Map([[runId, new AbortController()]]),
-    personaAuth: {
-      startRunRefreshers: () => Promise.reject(new Error('login form rejected the account')),
-      stopRunRefreshers: () => {},
-    },
-    spawnRunTask: (
-      _runId: string,
-      _name: string,
-      fn: (signal: AbortSignal) => Promise<unknown>,
-    ) => {
-      const promise = fn(new AbortController().signal)
-      tasks.push(promise)
-      return { started: true, promise }
-    },
-    scheduleWake: () => {},
-  } as unknown as ExecutionContext
-  ensureRunPersonasAuthenticated(ctx, store.run(runId))
-  await Promise.all(tasks)
+  const execution = new Execution(store, { deterministicOnly: true })
+  ensureRunPersonasAuthenticated(execution, store.run(runId))
+  const signIn = execution.runAuthInFlight.get(runId)
+  while (execution.runAuthInFlight.get(runId) === signIn)
+    await new Promise(resolve => setTimeout(resolve, 5))
+  await execution.stop()
   assert.equal(store.run(runId).status, 'paused')
 }
 
