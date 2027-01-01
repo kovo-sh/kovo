@@ -15,7 +15,7 @@ import {
 import { nextRegion, offersRegion } from '../packages/cli/src/model-region.mjs'
 import { promptOpenRouterKey } from '../packages/cli/src/openrouter-auth.mjs'
 import { pendingKeyFile, runDir, signInStatePath } from '../packages/cli/src/openrouter-signin.mjs'
-import { initialSetupState, resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
+import { initialSetupState, reopenLostSandbox, resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
 import { CliError } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import {
@@ -1693,6 +1693,16 @@ for (const [noted, asked] of [
     const h = await metInDashboard(t)
     assert.equal(h.state().modelProvider, undefined)
   })
+
+  for (const lost of ['its model is deleted', 'the sandbox is gone with its data'])
+    test(`noted ${noted}, asked ${asked}, met in the dashboard, then ${lost}: the next key runs in ${asked}`, async t => {
+      const h = await metInDashboard(t)
+      h.remove(h.own)
+      if (lost !== 'its model is deleted')
+        writeFileSync(h.stateFile, JSON.stringify(reopenLostSandbox(h.state(), 'linux')))
+      const out = await h.pipe(THIRD)
+      assert.deepEqual(regionsOn(h), [asked], out.stdout)
+    })
 
   test(`noted ${noted}, asked ${asked}, met, a plain setup, then the dashboard says ${noted}: the next key keeps ${noted}`, async t => {
     const h = await metInDashboard(t)
