@@ -352,7 +352,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'anchored_dirs', text: renderAnchoredDirs(f.anchoredDirs) },
     { key: 'route_ledger', text: renderRouteLedger(f.surface) },
     { key: 'unsent_operations', text: `unsent_operations=${f.surface.unsent}` },
-    ...counted('probed_unserved_ops', f.surface.probedUnserved),
+    ...counted('probed_unserved_ops', f.surface.probedUnserved.length),
     { key: 'live_routes', text: `live_routes=${f.surface.live}` },
     { key: 'verbs_sent', text: renderVerbsSent(f.surface) },
     { key: 'declared_spec_ops', text: `declared_spec_ops=${f.surface.declaredSpecOps}` },
@@ -377,13 +377,17 @@ export interface RootFooterDeltaState {
 }
 
 /**
- * The segments every delta repeats unchanged: the live worker and open lead counts the Root spawns or waits by, a lab
- * copy still being prepared, and the file behind the counts.
+ * The segments every delta repeats unchanged: the live worker and open lead counts the Root spawns or waits by, the work
+ * still left (`open_work`, unsent writes, sent operations never served; each elided at zero), a lab copy still being
+ * prepared, and the file behind the counts.
  */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
     case 'active_children':
     case 'open_leads':
+    case 'open_work':
+    case 'unsent_mutating_ops':
+    case 'probed_unserved_ops':
     case 'idle_worker_slots':
     case 'active_auditors':
     case 'active_provers':
@@ -402,7 +406,7 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
  * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do the
- * live worker and open lead counts, the `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`);
+ * live worker, open lead and open work counts, the `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`);
  * every other unchanged segment is stated once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
  */
 export function renderRootFooterDelta(

@@ -93,6 +93,8 @@ describe('Root untouched-surface raw facts', () => {
         untriedServedWrites: [],
         untriedFamilyWrites: [],
         unprovedServedReads: [],
+        unsentMutating: [],
+        probedUnservedOps: [],
         unsentForms: [],
         unsentAllowed: [],
         unprovedRedirectOps: [],

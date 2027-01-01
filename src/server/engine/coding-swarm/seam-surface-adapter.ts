@@ -529,7 +529,6 @@ export class RunSurfaceAdapter {
       paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       tracedSinks: this.tracedSinks(),
-      personas: this.personas,
       rankOf: persona => this.ranks.get(persona) ?? null,
     })
   }

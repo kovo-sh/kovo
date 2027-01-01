@@ -140,11 +140,11 @@ describe('(a) how far the run got on an operation', () => {
       assert.equal(h.stateOf(op), 'probed_unserved', `${status}`)
     }
     const probed = h.adapter.tally()
-    assert.deepEqual([probed.wireSent, probed.probedUnserved, probed.unsent], [1, 1, 0])
+    assert.deepEqual([probed.wireSent, probed.probedUnserved.length, probed.unsent], [1, 1, 0])
     h.send('POST /orders/7', 'ada', 200)
     assert.equal(h.stateOf(op), 'acted')
     const acted = h.adapter.tally()
-    assert.deepEqual([acted.wireSent, acted.probedUnserved, acted.unsent], [1, 0, 0])
+    assert.deepEqual([acted.wireSent, acted.probedUnserved.length, acted.unsent], [1, 0, 0])
   })
 
   it('reads a write that redirects as acted, and a bounce to a sign-in as unserved', t => {
@@ -171,17 +171,18 @@ describe('(b) untested=anonymous', () => {
     const h = harness(t)
     h.send('GET /orders', 'ada', 200)
     h.send('POST /orders', 'ada', 201)
-    const OPEN = '(authz,input_execution,header_contract)'
+    const OPEN = '(authz,input_execution,header_contract) coverage=single_persona_2xx served=ada'
+    const UNASKED = `${OPEN} untested=anonymous,bob proves=0`
     assert.deepEqual(h.rootRows(), {
-      'POST /orders': `${OPEN} untested=anonymous`,
-      'GET /orders': `${OPEN} untested=anonymous`,
+      'POST /orders': UNASKED,
+      'GET /orders': UNASKED,
     })
     const shown = renderRootOpenWork(rootOpenWorkOf(h.adapter.tally(), []), FRESH_OPEN_WORK)
-    assert.ok(shown.includes(`GET /orders ${OPEN} untested=anonymous`), shown)
+    assert.ok(shown.includes(`GET /orders ${UNASKED}`), shown)
     h.send('GET /orders', 'anonymous', 401)
     assert.deepEqual(h.rootRows(), {
-      'POST /orders': `${OPEN} untested=anonymous`,
-      'GET /orders': OPEN,
+      'POST /orders': UNASKED,
+      'GET /orders': `${OPEN} untested=bob proves=0`,
     })
   })
 })

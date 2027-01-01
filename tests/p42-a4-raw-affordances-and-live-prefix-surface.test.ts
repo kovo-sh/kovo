@@ -77,7 +77,11 @@ test('one engine run delivers the live route count and the file holding the path
     / max_children=0 .* live_routes=4 .* route_coverage=\S*route-coverage\.json$/,
   )
   const served = ['/openapi.json', '/ctx/api/items', '/ctx/api/items/:id', '/ctx/api/users']
-    .map(path => `GET ${path} (authz,input_execution,header_contract) untested=anonymous`)
+    .map(
+      path =>
+        `GET ${path} (authz,input_execution,header_contract) ` +
+        'coverage=single_persona_2xx served=bob untested=anonymous proves=0',
+    )
     .join('; ')
   assert.deepEqual(facts, [
     `[host facts] unproved_served_claims=4 [${served}]`,
