@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   type RenewalProofInput,
-  settleUnprovenRenewal,
+  settleHopRenewals,
 } from '../src/server/boundary/transport/broker-renewal-proof.ts'
 import {
   type IdentityReader,
@@ -270,7 +270,7 @@ describe('asking the app whose cookie it is', () => {
   })
   async function settle(over: Partial<RenewalProofInput>) {
     const log: string[] = []
-    await settleUnprovenRenewal({
+    await settleHopRenewals({
       runKey: RUN,
       store: { personaHandle: 'bob', jarId: 'jar-b', origin: ORIGIN },
       ledger: {
@@ -278,6 +278,7 @@ describe('asking the app whose cookie it is', () => {
         prove: (_store, _sent, exchangeId) => log.push(`prove by ${exchangeId}`) > 0,
         refute: () => void log.push('refute'),
       },
+      companion: null,
       reads: record(baseline(steady({ id: 7 }, { id: 8 }))),
       wouldSend: () => new Map([['sid', v]]),
       ask: async (path, only) => {
