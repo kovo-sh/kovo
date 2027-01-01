@@ -370,7 +370,8 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
     'budget are idle. Then start provers on the leads as they arrive.',
   child_auditor:
     'Act on your brief now: read your area depth first and post each lead as you find it.',
-  child_prover: 'Act on your brief now: settle its lead live, then the related open ones, then open work ' +
+  child_prover:
+    'Act on your brief now: settle its lead live, then the related open ones, then open work ' +
     '(`kovo-board open`).',
 }
 
