@@ -139,7 +139,8 @@ async function sessionApp(t: Hook, revokedStillAccepted: boolean) {
 /**
  * A run whose one account, `handle`, is signed in to a session app that revokes a session on `POST /logout`, and signs in
  * again whenever the broker asks. `reauthAfterRevocation` holds each sign-in that answered a credentialed 401 after a logout
- * (each round's first sign-in answers none): what masks an enforced revocation. `renewals`: how often the run's own session was renewed.
+ * (each round's first sign-in answers none): what masks an enforced revocation. `renewals`: how often the run's own session
+ * was renewed.
  */
 export async function revocableSessionRun(t: Hook, handle: string, revokedStillAccepted: boolean) {
   const { origin, login, wire } = await sessionApp(t, revokedStillAccepted)
