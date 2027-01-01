@@ -1,5 +1,5 @@
 /**
- * PROOF, fails on purpose: an emergency stop must leave the workers of a run as a pause does. Real `Execution`, `Store`,
+ * An emergency stop must leave the workers of a run as a pause does. Real `Execution`, `Store`,
  * commands, coding swarm and `GlobalKillSwitch`, tripped with what `POST /api/ops/kill-switch` passes; the model, the target
  * and the worker container are scripted.
  */

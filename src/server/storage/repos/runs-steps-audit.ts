@@ -368,9 +368,6 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
         statusOf(to),
       )
     },
-    tools: {},
-    failed: () => {},
-    crashed: () => {},
   })
 
   send(runId: string, event: On): Run {

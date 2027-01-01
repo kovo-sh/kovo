@@ -5,16 +5,7 @@ import {
   type LegacyResumableNonTerminalRunStatusAlias,
   type LegacyTerminalRunStatusAlias,
 } from '../run-status.ts'
-import {
-  type AnyOf,
-  events,
-  ignore,
-  machine,
-  nothing,
-  oneOf,
-  states,
-  words,
-} from '../interlock/machine.ts'
+import { type AnyOf, events, ignore, machine, oneOf, states, words } from '../interlock/machine.ts'
 
 export const Phase = words({
   consent: 'Consent',
@@ -71,7 +62,6 @@ const ends = {
   Finish: () => Run.Complete(),
 } as const
 const over = {
-  work: nothing,
   restarted: ignore,
   on: {
     Enter: No.Ended,
@@ -86,10 +76,8 @@ const over = {
   },
 } as const
 
-/** The engine still does a run's work itself, so no state owes any here. */
-export const run = machine<typeof Run, typeof On, No, object>(Run, On, {
+export const run = machine<typeof Run, typeof On, No>(Run, On, {
   Waiting: {
-    work: nothing,
     restarted: ignore,
     on: {
       ...ends,
@@ -102,7 +90,6 @@ export const run = machine<typeof Run, typeof On, No, object>(Run, On, {
     },
   },
   Running: {
-    work: nothing,
     restarted: ignore, // `recover()` sends Pause, with the rest of the crash repair
     on: {
       ...ends,
@@ -115,7 +102,6 @@ export const run = machine<typeof Run, typeof On, No, object>(Run, On, {
     },
   },
   Paused: {
-    work: nothing,
     restarted: ignore,
     on: {
       ...ends,
@@ -128,7 +114,6 @@ export const run = machine<typeof Run, typeof On, No, object>(Run, On, {
     },
   },
   OverBudget: {
-    work: nothing,
     restarted: ignore,
     on: {
       ...ends,
