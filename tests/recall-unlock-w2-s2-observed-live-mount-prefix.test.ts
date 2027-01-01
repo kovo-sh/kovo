@@ -89,6 +89,7 @@ describe('dynamic surfacing', () => {
       bytes: 2,
       preview: '{}',
       bodyDigest: `sha256:${seq}`,
+      universe: { kind: 'canonical' as const },
       foreignCanaryHits: [],
     })
     const plane = tmp()

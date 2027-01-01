@@ -138,6 +138,7 @@ async function fixture(t: TestContext, clean: boolean) {
           persona,
           status,
           exchangeId,
+          universe: { kind: 'canonical' as const },
           foreignCanaryHits: [],
           preview: responseBody,
           bytes: Buffer.byteLength(responseBody),

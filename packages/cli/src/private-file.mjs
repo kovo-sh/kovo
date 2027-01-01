@@ -8,7 +8,7 @@
 // on win32 only; everywhere else they are real errors. A virus scanner or a busy disk can keep a file open for longer than a
 // reader does, so a write that must not get lost ({@link MUST_LAND_MS}) waits longer than one that only shows progress.
 import { randomUUID } from 'node:crypto'
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 
 /** Error codes Windows returns while another process holds the file open; transient there, real errors elsewhere. */
 const WIN32_TRANSIENT = new Set(['EPERM', 'EACCES', 'EBUSY'])
@@ -84,4 +84,25 @@ export function writePrivateFile(file, text, port = HOST, budgetMs = WIN32_RETRY
  */
 export function readPrivateFile(file, port = HOST) {
   return retryWhileOpen(() => port.read(file), port)
+}
+
+/** @typedef {{ file: string, owner: string }} Unreadable a file that this user may not read, and whose it is */
+
+/**
+ * The first of these files that is there and that this user may not read: `sudo kovo` leaves such files of root's in the user's own folder.
+ * On Windows the system says that only to who opens the file, and there is no `sudo`: none. @param {string[]} files
+ * @returns {Unreadable | null}
+ */
+export function firstUnreadable(files) {
+  for (const file of files) {
+    try {
+      accessSync(file, constants.R_OK)
+    } catch (error) {
+      if (error?.code === 'ENOENT') continue
+      const uid = error?.code === 'EACCES' ? statSync(file, { throwIfNoEntry: false })?.uid : null
+      if (uid === null) throw error
+      if (uid !== undefined) return { file, owner: uid === 0 ? 'root' : `the user with the number ${uid}` }
+    }
+  }
+  return null
 }

@@ -32,6 +32,7 @@ import {
   rememberLabFolder,
 } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
+import { isStartedByUp, planOf } from '../packages/cli/src/lab-now.mjs'
 import { beginStart, stopRunningLabs } from '../packages/cli/src/lab-stop.mjs'
 import { labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
@@ -843,13 +844,10 @@ test('kovo down of a lab that lost its policies holds it, and its next typed boo
   const project = labProjectName(pc.desk)
   drop(pc, pc.desk)
   await pc.kovo('setup')
-  const { labs } = await stopRunningLabs(
-    { now: () => 0, sleep: async () => {} },
-    pc.engine,
-    pc.home,
-    true,
-  )
-  assert.equal(labs.find(({ name }) => name === pc.desk).returns, false)
+  const clock = { now: () => 0, sleep: async () => {}, platform: 'linux' }
+  const { labs } = await stopRunningLabs(clock, pc.engine, pc.home, true)
+  assert.ok(labs.some(({ repo }) => repo === pc.desk))
+  assert.equal(isStartedByUp(planOf(clock, pc.home, pc.desk)), false)
   assert.ok(pc.look(project).every(({ networks }) => LOCK in networks))
   await pc.kovo('lab', 'boot', '--repo', pc.desk, '--same-app')
   assert.deepEqual([pc.policies(project), pc.runs(project)], [POLICIES, true])

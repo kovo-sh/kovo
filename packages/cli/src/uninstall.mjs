@@ -8,6 +8,7 @@ import { stopAllJobs } from './background-job.mjs'
 import { BYTES, isFile, replaceShellFile, withoutPathBlocks } from './install-layout.mjs'
 import { canonicalPath, pathWithin } from './path-containment.mjs'
 import { rememberedLabFolders } from './lab-folders.mjs'
+import { mayNotRead, unreadableLabs } from './lab-own-files.mjs'
 import { bootedLabs } from './lab-record.mjs'
 import { elsewhereAfterUninstall } from './kovo-elsewhere.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
@@ -461,6 +462,7 @@ function labApps(ctx, home) {
     const { app } = loadSetupState(home, ctx.now())
     if (app !== null && app.kind !== 'url') apps.add(app.path)
     for (const { restore } of bootedLabs(home)) if (restore !== null) apps.add(restore.root)
+    for (const { unread } of unreadableLabs(home)) ctx.err(`[kovo] Kovo may not name every app that it tested: ${mayNotRead(unread)}.`)
   } catch (error) {
     ctx.err(`[kovo] Could not look up the apps Kovo tested: ${redactText(error?.message ?? error)}`)
   }

@@ -166,9 +166,20 @@ const disclosureSteps = (outsiderStatus: number): Step[] => [
   },
   { id: 'anon', who: 'anonymous', path: PREVIEW, status: 401, response: { error: 'login' } },
 ]
-/** The same round of an app that refused the viewer this very read before the plant. */
+/**
+ * The same round of an app that refused the viewer this very read after the plant. A refusal before it proves nothing:
+ * the planting write may itself be the grant (recall-c28b099e79).
+ */
 const viewerRefused = (steps: readonly Step[]): Step[] =>
-  steps.map(s => (s.id === 'low' ? { ...s, status: 403, response: { error: 'no' } } : s))
+  steps.flatMap(s => {
+    const refused = {
+      who: 'viewer',
+      path: PREVIEW,
+      status: 403,
+      response: { error: 'no' },
+    } as const
+    return s.id === 'plant' ? [s, { id: 'refused', ...refused }] : [s]
+  })
 async function hostDisclosure(steps: readonly Step[], spec: SensitiveDisclosureCausalSpec) {
   const r = hostRound(steps)
   const out = await settleSensitiveDisclosureCausal(r.core, r.state, spec)

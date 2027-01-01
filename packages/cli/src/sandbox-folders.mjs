@@ -8,7 +8,7 @@ import { LAB_COPY_LABEL } from './lab-copy-leftovers.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
 import { labProjectOf } from './lab-scope.mjs'
-import { heldLabs, letLabsGo, runningLabJobs, stopRunningLabs } from './lab-stop.mjs'
+import { heldLabs, isStartingLabs, letLabsGo, stopRunningLabs } from './lab-stop.mjs'
 import { askFirst } from './lab-without-record.mjs'
 import { closeMachineFolders, machineFolders, openMachineFolders } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
@@ -55,7 +55,7 @@ export async function stopLabs(ctx, config) {
  * What an end of Kovo's machine would interrupt, as a clause; null when nothing.
  * @param {StackConfig} config @param {() => Promise<import('./runtime/linux.mjs').ScanUse>} scanUse
  */
-export const whyNotNow = async (ctx, config, scanUse) => (runningLabJobs(config.home, ctx.now()).length > 0
+export const whyNotNow = async (ctx, config, scanUse) => (isStartingLabs(config.home, ctx.now())
   ? 'a lab is being started in it'
   : scanInTheWay(await scanUse()) ?? whyStaysOn(await usersOwnInMachine(ctx, config, isKovos(config))))
 

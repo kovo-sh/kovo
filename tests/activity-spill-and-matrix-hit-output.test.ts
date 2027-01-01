@@ -65,6 +65,7 @@ const ex = (
   bytes,
   preview: '{}',
   bodyDigest: `sha256:${exchangeId}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
   ...extra,
 })

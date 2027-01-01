@@ -104,22 +104,6 @@ const isOutranked = (
     issuedReachOf(snapshot, probe) !== null)
 
 /**
- * A withdrawal or an opened write is not credited beside a read of the actor's own that a write before the probe may have
- * opened: that write may be what authorised the probe. An opened read is credited only when the probe alone explains it.
- */
-function isUndercut(gain: AuthorityGain, contested: ContestedGain): boolean {
-  switch (contested.kind) {
-    case 'uncontested':
-    case 'cause_in_doubt':
-      return false
-    case 'may_authorise_probe':
-      return gain.change !== 'read_opened'
-    default:
-      return assertNever(contested, 'ContestedGain')
-  }
-}
-
-/**
  * Attribute an authority gain to a served-only write or refine a same-fork state delta. A minted reach settled beside a
  * sensor's no-op is never refined, but a flip another write may explain pollutes it as it does a bare answer.
  */
@@ -153,7 +137,8 @@ export function withAuthorityGain(
     run.pollution === 'set_aside' ? { kind: 'uncontested' } : contestedGainOf(input)
   if (
     gain !== null &&
-    !isUndercut(gain, contested) &&
+    // A write before the probe that may be what authorised it leaves no change of the probe's to credit.
+    contested.kind !== 'may_authorise_probe' &&
     !isOutranked(snapshot, settled, probe, gain)
   ) {
     const effect = { ...gain, probeExchangeId: gain.causeExchangeId }
