@@ -205,12 +205,18 @@ export function parseResponsesRequest(input: ParseResponsesRequestInput): SynthR
   }
 }
 
+/** What {@link PrefixMonitor} reads of a request. */
+export type PrefixView = Pick<
+  SynthRequestView,
+  'sessionKey' | 'conversationTurn' | 'prefixHeadHash' | 'itemHashes'
+>
+
 /** Per-session KV-prefix tracker: a later turn must extend (never rewrite) the previous turn's item prefix. */
 export class PrefixMonitor {
   readonly #last = new Map<string, { turn: number; head: string; items: readonly string[] }>()
 
   /** Returns true when this request drifted from the session's previously observed stable prefix. */
-  observe(view: SynthRequestView): boolean {
+  observe(view: PrefixView): boolean {
     // A turn-0 request (no assistant items yet) opens a fresh conversation — e.g. a wave-2 branch whose brief changed —
     // and resets the baseline. Otherwise the system prompt + tool head must stay byte-stable; a retry or branch
     // compaction (`0 < conversationTurn <= prev.turn`) may rewrite later history but must keep the first item pinned;
