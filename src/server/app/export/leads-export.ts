@@ -21,16 +21,11 @@ import {
 import { redactExportJson } from '../../core/redact/redact-export.ts'
 import type { RedactionPolicy } from '../../redact.ts'
 import type {
-  StandingPolicyCorroboratedAssessment,
   StoredAssessmentGrade,
   StoredCitedSpan,
   StoredPolicyCorroboratedAssessment,
 } from '../../storage/repos/policy-corroborated-assessments.ts'
-import {
-  openSourceEvidence,
-  standingReviewedLeads,
-  type ReviewedLeadStores,
-} from '../../storage/repos/reviewed-leads.ts'
+import { openSourceEvidence, standingReviewedLeads } from '../../storage/repos/reviewed-leads.ts'
 import type {
   StoredSourceEvidencedFinding,
   StoredSourceEvidenceWireWitness,
@@ -39,6 +34,12 @@ import type {
 import { assertNever } from '../../../shared/run-status.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { cweOfJudgedClass } from '../../verify/judged-lead-class.ts'
+import type { StorePart } from '../../store.ts'
+import {
+  attributedAssessmentsOf,
+  type ActorPersonaStore,
+  type AttributedAssessment,
+} from './judged-actor-persona.ts'
 import { codeSpan, inline } from './report-export-markdown.ts'
 
 /** One internal investigation lead (debug RPC only). */
@@ -98,6 +99,8 @@ export interface JudgedLeadExportRecord extends JudgedGradeFields {
   readonly method: string
   readonly pathTemplate: string
   readonly operationKey: string
+  /** The persona the host recorded as the sender of the judged request; `'unattested'` when none is on record. */
+  readonly actorPersona: string
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
   readonly steelmanDefense: string
   readonly packetSha256: string
@@ -176,7 +179,7 @@ export function buildStoredLeadRecord(lead: StoredVerificationLead): UnverifiedL
 
 /** Project one persisted Judged assessment into its exported Tier 2 record (span text is never stored). */
 export function buildJudgedLeadExportRecord(
-  assessment: StandingPolicyCorroboratedAssessment,
+  assessment: AttributedAssessment,
 ): JudgedLeadExportRecord {
   return {
     tier: assessment.exportedTier,
@@ -192,6 +195,7 @@ export function buildJudgedLeadExportRecord(
     method: assessment.method,
     pathTemplate: assessment.pathTemplate,
     operationKey: assessment.operationKey,
+    actorPersona: assessment.actorPersona,
     label: assessment.label,
     steelmanDefense: assessment.steelmanDefense,
     packetSha256: assessment.packetSha256,
@@ -263,13 +267,16 @@ export function selectInternalLeads(
 }
 
 /** The run's advisory stores (the `Store` facade). */
-export interface RunLeadStores extends ReviewedLeadStores {
-  listVerificationLeadsForRun(runId: string): StoredVerificationLead[]
-}
+export type RunLeadStores = ActorPersonaStore &
+  StorePart<
+    | 'listPolicyCorroboratedAssessmentsForRun'
+    | 'listSourceEvidencedFindingsForRun'
+    | 'listVerificationLeadsForRun'
+  >
 
 /** What every user-facing surface reads: the two reviewed tiers, and the internal leads as a count. */
 export interface RunReviewedLeads {
-  readonly judged: readonly StandingPolicyCorroboratedAssessment[]
+  readonly judged: readonly AttributedAssessment[]
   readonly sourceEvidenced: readonly StoredSourceEvidencedFinding[]
   readonly internalLeadCount: number
 }
@@ -283,7 +290,7 @@ export function loadRunReviewedLeads(
   const { judged, sourceEvidenced: reviewed } = standingReviewedLeads(stores, runId, inScope)
   const stored = stores.listVerificationLeadsForRun(runId).filter(l => inScope(l.origin))
   return {
-    judged,
+    judged: attributedAssessmentsOf(stores, runId, judged, stored),
     sourceEvidenced: openSourceEvidence(reviewed),
     // A dismissed Tier 3 row still promoted its lead: the operator settled it, so it is not back under investigation.
     internalLeadCount: selectInternalLeads(stored, judged, reviewed).length,
