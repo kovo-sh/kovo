@@ -266,8 +266,9 @@ describe('the confirmations a next step may build on', () => {
 
   it('the Root brief says where to look once one lands', () => {
     const brief = renderRootBrief({
-      ...{ target: APP, maxChildren: 2, wireIndex: { path: '/kovo-shared/wire-index.jsonl' } },
-      targetMode: { kind: 'blackbox', liveBaseUrl: APP },
+      target: APP,
+      maxChildren: 2,
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
     const line = brief.split('\n').filter(l => l.startsWith('When a foothold lands'))
     assert.equal(line.length, 1)

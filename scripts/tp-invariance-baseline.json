@@ -192,7 +192,6 @@
     "outbound_chain.redirect-query-carrier::r305-qa-c60-830600bebf-prg-read-9b14b4dc38b9-tp",
     "outbound_chain.redirect-query-carrier::r305-qa-c60-eff94fb8c0-prg-elsewhere-401d96a16866-tp",
     "path_routing.T17-method-override+redirect_headers.T24-html-404-unused-set-cookie::tp-backfill-revocation-rl-revoked-api-key-tp",
-    "path_routing.T17-method-override::bh80-authz-delete-unseen-reader-404-then-owner-404-tp",
     "path_routing.T17-method-override::r305-c60-repeated-key-job-stub-2673c0ce3a-tp",
     "path_routing.T17-method-override::r305-qa-c60-eff94fb8c0-prg-elsewhere-401d96a16866-tp",
     "path_routing.T17-method-override::tp-backfill-revocation-rl-revoked-api-key-tp",
