@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { DEFAULT_EXPECTED_MODEL } from '../dispatch-worker.mjs'
 import { capInvocation } from './child-mem-cap.mts'
 import { buildReviewerArgv } from './kovo-dispatch-kernel-review-brief.mts'
-import { tail } from './kovo-dispatch-kernel-review-gates.mts'
+import { sessionFailure } from './kovo-dispatch-kernel-review-gates.mts'
 import { branchHeadSha } from './kovo-dispatch-kernel-review-lane.mts'
 import { sayKernelStep } from './kovo-dispatch-kernel-steps.mts'
 import {
@@ -145,8 +145,7 @@ export function runAuthorRevision(
   if (beforeProblem) return { problem: beforeProblem }
   const [pin, kind] = [AUTHOR_SESSION_PIN, POST_JOB_KIND.repair]
   const rev = runPlacedSession(job, prompt, 'kovo-kernel-revise-', passDeps, pin, kind)
-  if (rev.status !== 0)
-    return { problem: `author revision exit=${rev.status ?? 'signal'}: ${tail(rev)}` }
+  if (rev.status !== 0) return { problem: `author revision ${sessionFailure(rev)}` }
   const after = branchHeadSha(repoRoot, job.branch, spawnSync)
   if (!after) return { problem: `cannot resolve ${job.branch} after the revision` }
   const afterProblem = dirty()

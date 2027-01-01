@@ -18,7 +18,7 @@ import {
   reviewerSessionJson,
 } from './kernel-reviewer-sessions.mts'
 import { kernelReviewerLine } from './kovo-dispatch-kernel-review-brief.mts'
-import { kernelGatesFailure, tail } from './kovo-dispatch-kernel-review-gates.mts'
+import { kernelGatesFailure, sessionFailure } from './kovo-dispatch-kernel-review-gates.mts'
 import {
   type HeadMoved,
   hostReviewCommit,
@@ -195,7 +195,11 @@ export function runReviewPass(
     // A failed session is never retried as notes: without a reproduced finding it stays a failed session below.
     if (rev.status === 0 || !settled.notes) return settled
   }
-  if (rev.status !== 0) return failed(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
+  if (rev.status !== 0) {
+    const said = verdict.kind === 'verdict' ? verdict.verdict.verdict : verdict.kind
+    const note = rev.pullBackFault === undefined ? '' : ` (verdict ${said})`
+    return failed(`reviewer ${sessionFailure(rev)}${note}`)
+  }
   // From `before`, also in an unbound chain: a foreign commit landed mid-session is no head this reviewer judged.
   const moved = headMoved(before)
   if (moved) return failed(`branch moved during the review: ${moved}`)

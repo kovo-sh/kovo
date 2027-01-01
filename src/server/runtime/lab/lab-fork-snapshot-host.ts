@@ -42,7 +42,7 @@ import type { LabRunExtServices } from './lab-run-ext-services.ts'
 import { isPeerAddressOn, peerRoutesForStack } from './lab-podman-peer-route.ts'
 import type { GuestPeerRoute, GuestPeerRoutes } from './lab-podman-peer-route.ts'
 import { probeAndCleanupStaleUnixSocket } from './lab-socket-dir.ts'
-import { isRfc1918Ipv4 } from './sandbox-rule-add-host.ts'
+import { isPeerBridgeIpv4 } from './sandbox-rule-add-host.ts'
 import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { probeHostVmCapability } from './vm/vm-capability.ts'
@@ -263,7 +263,7 @@ function ownServicesOf(
 function addressLossOf(route: RelayedPeerRoute, ip: string): string | null {
   switch (route.kind) {
     case 'live_bridge_relay':
-      return isRfc1918Ipv4(ip) ? null : `peer IP ${ip} is not a private address`
+      return isPeerBridgeIpv4(ip) ? null : `peer IP ${ip} is not a private or TEST-NET address`
     case 'podman_rootless_netns_relay':
       return isPeerAddressOn(route, ip)
         ? null
