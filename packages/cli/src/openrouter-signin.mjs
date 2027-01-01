@@ -11,7 +11,9 @@
 // Kovo never opens the sign-in page: the message says what it is for, and the user clicks the link.
 // The code comes back in one of two ways (`SignInWay`): the browser calls the listener, or, where a browser cannot reach this computer
 // (SSH, a container), the page shows the code and the user brings it. Without the verifier nobody can use that code, and it works once.
-import { mkdirSync, rmSync } from 'node:fs'
+// The file is of the newest listener. One that lost its place, because the computer slept until its link had ended for example, writes
+// nothing any more: each look at whose file it is and the write after it are one turn (`inFileTurn`).
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentWaits, WAIT_COMMAND } from './agent-wait.mjs'
@@ -26,7 +28,7 @@ import { loadOffAnswer, resolveConnection } from './rpc.mjs'
 import { isPlace, OPENROUTER_PLACE, OTHER_PROVIDERS } from './model-providers.mjs'
 import { HOST_PROCESSES, isSameProcess, isSurelySameProcess, processMark } from './process-identity.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
-import { mtimeOrNull } from './setup-lock.mjs'
+import { acquireLockFile, lockRecord, mtimeOrNull } from './setup-lock.mjs'
 import { SIGN_IN_STAGES } from './setup-state.mjs'
 import { recordSignInFailure, supersedeSignInFailure } from './signin-failure.mjs'
 import { CliError, createContext } from './util.mjs'
@@ -34,6 +36,7 @@ import { CliError, createContext } from './util.mjs'
 const STATE_FILE = 'openrouter-signin.json'
 const PID_FILE = 'openrouter-signin.pid'
 const CODE_FILE = 'openrouter-signin-code'
+const CLAIM_FILE = 'openrouter-signin.claim'
 /** How long setup waits for a fresh listener to publish its sign-in URL. */
 const LISTENER_START_MS = 10_000
 
@@ -42,14 +45,15 @@ const LISTENER_START_MS = 10_000
  *   `pendingKeyFile` until that runs
  * @typedef {'callback' | 'code'} SignInWay  how the code comes back: the browser calls the listener, or the user brings it
  * @typedef {{ sink: SignInSink, way: SignInWay, home: string, conn: {url: string, origin: string} | null,
- *   openRouterOrigin?: string, timeoutMs: number }} ListenerConfig
+ *   openRouterOrigin?: string, timeoutMs: number, madeAt: number }} ListenerConfig `madeAt`: when setup started it, in milliseconds: a
+ *   later one takes the place of an earlier one
  * @typedef {{source: string, profileId: string, profileName: string, model: string,
  *   credit: import('./openrouter-auth.mjs').CreditStatus}} SavedProfile
  * @typedef {({kind:'waiting', pid:number, sink:SignInSink, url:string, expiresAt:number}
  *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile}
  *   | {kind:'staged', pid:number, sink:'stage'}
  *   | ({kind:'needs_human', pid:number, sink:SignInSink, action:string, url:string|null} & SignInFailure)
- *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)) & {way: SignInWay}
+ *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)) & {way: SignInWay, madeAt?: number}
  *   & import('./process-identity.mjs').ProcessMark} ListenerState
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
  * @typedef {({kind:'ready'} & SavedProfile) | {kind:'staged'}
@@ -99,10 +103,46 @@ export function isPidAlive(pid) {
   }
 }
 
-function writeState(home, state) {
+/** A look at the lock file while another process has its turn, which takes one read and one write. */
+const TURN_LOOK_MS = 10
+const turnCell = new Int32Array(new SharedArrayBuffer(4))
+
+/**
+ * Look at the sign-in's file and change it, one process at a time. One that died in its turn is taken over.
+ * @template T @param {string} home @param {() => T} change @returns {T}
+ */
+function inFileTurn(home, change) {
   mkdirSync(runDir(home), { recursive: true, mode: 0o700 })
-  writePrivateFile(signInStatePath(home), `${JSON.stringify(state)}\n`)
+  for (;;) {
+    const turn = acquireLockFile(join(runDir(home), CLAIM_FILE), lockRecord(process.pid, Date.now()), 'held')
+    if (turn.kind === 'acquired') {
+      try {
+        return change()
+      } finally {
+        turn.release()
+      }
+    }
+    Atomics.wait(turnCell, 0, 0, TURN_LOOK_MS)
+  }
 }
+
+/** What the file says of the listener that wrote it: its process, which one of that number, and when setup started it. */
+const writerOf = ({ pid, identity, processStart, madeAt }) => JSON.stringify([pid, identity, processStart, madeAt])
+
+/**
+ * A listener writes how it stands, unless the file is another one's by now.
+ * @param {string} home @param {ListenerState} state @param {boolean} isFirst its first word: it takes the place of an older one then
+ * @returns {boolean} whether the file is its own
+ */
+const writeState = (home, state, isFirst) =>
+  inFileTurn(home, () => {
+    const there = readSignInState(home)
+    const isOwn = there !== null && writerOf(there) === writerOf(state)
+    const isFree = there === null || (there.madeAt ?? 0) < (state.madeAt ?? 0)
+    if (!isOwn && !(isFirst && isFree)) return false
+    writePrivateFile(signInStatePath(home), `${JSON.stringify(state)}\n`)
+    return true
+  })
 
 /** @returns {ListenerState | null} */
 export function readSignInState(home) {
@@ -202,6 +242,14 @@ export const osProcessPort = { kill: (pid, sig) => process.kill(pid, sig), isAli
  * @param {string} home @returns {boolean} whether a listener was stopped; a process that only has its number is left alone
  */
 export function stopSignInListener(home, port = osProcessPort) {
+  // No turn without a run folder: then no listener was ever there.
+  const isStopped = existsSync(runDir(home)) && inFileTurn(home, () => endListener(home, port))
+  forgetKeyLine(home)
+  return isStopped
+}
+
+/** @param {string} home @param {Pick<typeof osProcessPort, 'kill' | 'isAlive'>} port @returns {boolean} whether one was stopped */
+function endListener(home, port) {
   const state = readSignInState(home)
   let isStopped = false
   // One whose link has ended ends by itself.
@@ -219,7 +267,6 @@ export function stopSignInListener(home, port = osProcessPort) {
   rmSync(signInStatePath(home), { force: true })
   rmSync(pidPath(home), { force: true })
   rmSync(codePath(home), { force: true })
-  forgetKeyLine(home)
   return isStopped
 }
 
@@ -309,7 +356,12 @@ export async function readStagedModel(ctx, home) {
 export async function runSignInListener(ctx, config, pid = process.pid) {
   const { home, sink, way } = config
   const mark = processMark(pid)
-  const publish = state => writeState(home, { pid, ...mark, sink, way, ...state })
+  let isFirst = true
+  const publish = state => {
+    const isWritten = writeState(home, { pid, ...mark, madeAt: config.madeAt, sink, way, ...state }, isFirst)
+    isFirst = false
+    return isWritten
+  }
   const at = () => new Date(ctx.now()).toISOString()
   /** @param {import('./openrouter-auth.mjs').ConnectNeedsHuman | import('./openrouter-auth.mjs').ConnectBlocked} r */
   const fail = r =>
@@ -326,7 +378,10 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
       openRouterOrigin: config.openRouterOrigin,
       timeoutMs: config.timeoutMs,
       ...(way === 'code' ? { takeCode: () => takeSignInCode(home, pid) } : {}),
-      publishUrl: url => publish({ kind: 'waiting', url, expiresAt: ctx.now() + config.timeoutMs }),
+      publishUrl: url => {
+        // Ends this listener. Nobody reads why: the file is not its own.
+        if (!publish({ kind: 'waiting', url, expiresAt: ctx.now() + config.timeoutMs })) throw new CliError('A newer sign-in waits.')
+      },
     })
     if (prepared.kind !== 'prepared') return fail(prepared) // prepareOpenRouter already answered the tab
     answer = prepared.answer
@@ -447,6 +502,7 @@ export async function browserSignIn(ctx, home, options) {
     conn: options.conn,
     openRouterOrigin: options.openRouterOrigin,
     timeoutMs: options.timeoutMs ?? SIGN_IN_TIMEOUT_MS,
+    madeAt: ctx.now(),
   }
   const pid = (options.spawnListener ?? spawnDetached)(ctx, config)
   mkdirSync(runDir(home), { recursive: true, mode: 0o700 })

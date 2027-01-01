@@ -309,7 +309,7 @@ export async function startLab(t: TestContext, manifest: object, serve: Serve) {
   return {
     ...{ repo, home, project, server, stages, write, boot, container, sql },
     restore: () => labRestore({ ...clock, runner }, input),
-    stop: () => restLab(clock, engine, home, project, 'end'),
+    stop: () => restLab(clock, engine, home, project, { stopped: 'by the test' }),
     down: () => labDown(engine, home, project, 'remove'),
   }
 }
