@@ -8,11 +8,17 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import type { WireCredentialProvenance } from '../src/server/core/ports/kernel-host-ports.ts'
+import type {
+  HostWireAuthCustody,
+  WireBindingHmac,
+  WireCredentialAtom,
+  WireCredentialProvenance,
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   personaPrivilegeLookup,
   storedWriterPrivilegeOf,
   writerAuthorityPrivilege,
+  type StoredWriteWire,
 } from '../src/server/verify/coding-prove/prove-persona-privilege.ts'
 
 const personas = [
@@ -45,16 +51,30 @@ const personaWire: WireCredentialProvenance = {
   vaultCookieNames: ['sid'],
 }
 
+const BARE: HostWireAuthCustody = {
+  wireCredentialAtoms: [],
+  setCookieTransitions: [],
+  livenessAblatedAtomHmac: null,
+  hostPersonaBinding: { kind: 'unbound' },
+  vaultSecretAbsent: true,
+}
+
+/** A write whose custody is bare, beside `wire` as its credential record. */
+const recorded = (wire: WireCredentialProvenance): StoredWriteWire => ({
+  wireAuthCustody: BARE,
+  wireCredentialProvenance: wire,
+})
+
 describe('stored writer privilege (4-state, fail closed)', () => {
   it('admin persona is privileged; member persona is low; opaque role is undeclared', () => {
-    assert.equal(storedWriterPrivilegeOf(personas, 'boss', personaWire), 'privileged')
-    assert.equal(storedWriterPrivilegeOf(personas, 'bob', personaWire), 'low')
-    assert.equal(storedWriterPrivilegeOf(personas, 'opaque', personaWire), 'undeclared')
+    assert.equal(storedWriterPrivilegeOf(personas, 'boss', recorded(personaWire)), 'privileged')
+    assert.equal(storedWriterPrivilegeOf(personas, 'bob', recorded(personaWire)), 'low')
+    assert.equal(storedWriterPrivilegeOf(personas, 'opaque', recorded(personaWire)), 'undeclared')
   })
 
   it('a wire-credential-free unauthenticated write is anon (configured or bare alias)', () => {
-    assert.equal(storedWriterPrivilegeOf(personas, 'anonymous', credentialFree), 'anon')
-    assert.equal(storedWriterPrivilegeOf([], 'anonymous', credentialFree), 'anon')
+    assert.equal(storedWriterPrivilegeOf(personas, 'anonymous', recorded(credentialFree)), 'anon')
+    assert.equal(storedWriterPrivilegeOf([], 'anonymous', recorded(credentialFree)), 'anon')
   })
 
   it('a credential-carrying or unrecorded anonymous write is never anon', () => {
@@ -77,13 +97,39 @@ describe('stored writer privilege (4-state, fail closed)', () => {
       { ...credentialFree, personaHandle: 'bob' },
     ]
     for (const wire of carrying) {
-      assert.equal(storedWriterPrivilegeOf(personas, 'anonymous', wire), 'undeclared')
+      assert.equal(storedWriterPrivilegeOf(personas, 'anonymous', recorded(wire)), 'undeclared')
     }
     assert.equal(storedWriterPrivilegeOf(personas, 'anonymous', null), 'undeclared')
   })
 
+  it('the custody alone attests it: the host records no credential names of an anonymous hop', () => {
+    assert.equal(storedWriterPrivilegeOf(personas, 'anonymous', { wireAuthCustody: BARE }), 'anon')
+    const hmac = 'a'.repeat(64) as unknown as WireBindingHmac
+    const atom = (carrier: 'cookie' | 'header', name: string) =>
+      ({ carrier, name, valueHmac: hmac }) as unknown as WireCredentialAtom
+    const notBare: readonly HostWireAuthCustody[] = [
+      { ...BARE, wireCredentialAtoms: [atom('cookie', 'sid')] },
+      { ...BARE, wireCredentialAtoms: [atom('header', 'authorization')] },
+      { ...BARE, hostPersonaBinding: { kind: 'persona', personaHandle: 'bob', atomHmacs: [] } },
+      { ...BARE, livenessAblatedAtomHmac: hmac },
+      { ...BARE, vaultSecretAbsent: false },
+    ]
+    for (const wireAuthCustody of notBare)
+      assert.equal(
+        storedWriterPrivilegeOf(personas, 'anonymous', { wireAuthCustody }),
+        'undeclared',
+      )
+    // A recorded exchange the broker projected no custody for, with or without a credential record.
+    assert.equal(storedWriterPrivilegeOf(personas, 'anonymous', {}), 'undeclared')
+    const named = { wireCredentialProvenance: credentialFree }
+    assert.equal(storedWriterPrivilegeOf(personas, 'anonymous', named), 'undeclared')
+  })
+
   it('an unknown persona id is undeclared, never anon, even on a credential-free wire', () => {
-    assert.equal(storedWriterPrivilegeOf(personas, 'stranger', credentialFree), 'undeclared')
+    assert.equal(
+      storedWriterPrivilegeOf(personas, 'stranger', recorded(credentialFree)),
+      'undeclared',
+    )
     assert.equal(storedWriterPrivilegeOf(personas, 'stranger', null), 'undeclared')
     assert.equal(personaPrivilegeLookup(personas)('stranger'), 'undeclared')
     assert.equal(personaPrivilegeLookup([])('anonymous'), 'anon')
