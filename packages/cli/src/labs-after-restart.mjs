@@ -4,27 +4,34 @@
 // to the stand-ins and to the allowed hosts fail. A lab of which nothing runs is none of this: nobody can tell a shutdown from a
 // `docker stop` or from a restart weeks ago, so it stays off, unless it is noted as one that has to come back.
 //
-//   every start of Kovo   notes each lab that runs by halves as one that has to come back, and `startStoppedLabs` (`setup-jobs.mjs`) gives
-//                         each of those a job of its own. One that Kovo may not start stops ({@link settleRestarted})
-//   before each restore   the job of a lab waits until the labs before it have started, or failed to ({@link turnOf}): one at a time, so
-//                         that each finds the memory that those before it left. Nobody else has to start it, whatever becomes of them
+//   every start of Kovo   notes each lab that runs by halves as one that has to come back, and `startStoppedLabs` (`setup-jobs.mjs`) lets
+//                         each of those wait for its turn. One that Kovo may not start stops ({@link settleRestarted})
+//   before each restore   a lab waits until the one before it has started, or failed to ({@link labBefore}): one at a time, so that each
+//                         finds the memory that those before it left. That it waits is a note in its own record (`giveTurn`) and no job, as
+//                         nothing of it is at work: what somebody does with the lab meanwhile goes first, and ends the wait. One job
+//                         starts each at its turn ({@link startInTurn})
 //   after each restore    a lab that did not come back whole stops ({@link stopHalfLab}), and when the memory was not enough for one, the
 //                         labs still waiting stay off ({@link leaveOthersOff})
 //   until then            `kovo status` and `kovo doctor` name a lab that runs by halves ({@link halfLabs})
-import { isStillJob, isWaiting, JOB_POLL_MS, JOB_STARTING, publishJob, readJob, runningJobs, takeJob } from './background-job.mjs'
+import {
+  dropCrashed, JOB_POLL_MS, leaveJob, publishJob, readJob, runningJobs, startJob, takeJob,
+} from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { saidOf } from './full-disk.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, hasNoStartRecord, isKeptByUninstall, isOwnFolder, isStoppedByDown, isStoppedByUser, markComesBack,
+  clearStoppedByDown, endTurn, hasNoStartRecord, hasTurn, isKeptByUninstall, isOwnFolder, isStoppedByDown, isStoppedByUser, labsInLine,
+  markComesBack,
 } from './lab-folders.mjs'
-import { labJobOf } from './lab-held-files.mjs'
+import { labJobOf, LABS_JOB } from './lab-held-files.mjs'
 import { labRunning } from './lab-helpers.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { readLabRecord, recordedLabs } from './lab-record.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { labFolder, runningLabJobs, stopAndHold } from './lab-stop.mjs'
-import { reasonOf, stopCommand } from './nested-labs.mjs'
-import { appRepo } from './setup-job-poll.mjs'
+import { inOrder, reasonOf, stopCommand } from './nested-labs.mjs'
+import { appRepo, labJobName } from './setup-job-poll.mjs'
+import { appendSetupLog } from './setup-log.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { assertNever, CliError, isQuestion } from './util.mjs'
 
@@ -157,52 +164,110 @@ export async function stopHalfLab(ctx, engine, home, repo, { isChosen, isOutOfMe
 }
 
 /**
- * The lab that comes before the one of `own`, whose job only restores it: setup's own app, one that is being restored, and one that has
- * waited for longer. Setup's own app waits for nobody, and nobody waits for the boot of another app.
- * @param {Ctx} ctx @param {string} home @param {{ repo: string, startedAt: number }} own
- * @returns {string | null} its app folder; null: it is the turn of this one
+ * The app folders of these labs in the order in which they come back: setup's own app first. @param {string | null} app
+ * @param {string[]} repos in the order of `inOrder`
  */
-function labBefore(ctx, home, own) {
+export const ownFirst = (app, repos) => [...repos.filter(repo => repo === app), ...repos.filter(repo => repo !== app)]
+
+/**
+ * The lab whose start the one of `repo` waits for: setup's own app, or one that is being restored. Setup's own app waits for nobody, and
+ * nobody waits for the boot of another app.
+ * @param {Ctx} ctx @param {string} home @param {string} repo @returns {string | null} its app folder; null: this one can start
+ */
+function labBefore(ctx, home, repo) {
   const { app } = setupLabs(ctx, home)
-  if (own.repo === app) return null
-  const line = runningLabJobs(home, ctx.now()).flatMap(name => {
-    const job = readJob(home, name)
-    if (job?.kind !== 'running' || (job.task.kind !== 'lab_restore' && job.task.kind !== 'lab_boot')) return []
-    const { task: { kind, repo }, startedAt, progress } = job
-    // One that has said nothing yet counts as one that waits, or two that cannot write on a full disk would wait for each other.
-    const hasBegun = !isWaiting(job) && progress.label !== JOB_STARTING.label
-    return kind === 'lab_restore' || repo === app ? [{ repo, startedAt, rank: repo === app ? 0 : hasBegun ? 1 : 2 }] : []
-  })
-  // Of two that began in the same millisecond, the path decides.
-  const [first] = [{ ...own, rank: 2 }, ...line.filter(({ repo }) => repo !== own.repo)].sort((a, b) =>
-    a.rank - b.rank || a.startedAt - b.startedAt || (a.repo < b.repo ? -1 : 1))
-  return first.repo === own.repo ? null : first.repo
+  if (repo === app) return null
+  for (const name of runningLabJobs(home, ctx.now())) {
+    const task = readJob(home, name)?.task
+    if (task?.kind === 'lab_restore' || (task?.kind === 'lab_boot' && task.repo === app)) return task.repo
+  }
+  return null
 }
 
 /**
- * Wait until it is the turn of the lab that this job restores ({@link labBefore}). Each look asks who is before it now: one that is stopped
- * or killed holds up nobody.
- * @param {Ctx} ctx @param {string} home @param {string} name
- * @param {import('./background-job.mjs').JobOwner & { task: { repo: string } }} own
- * @param {(progress: import('./background-job.mjs').JobProgress) => void} onProgress
- * @returns {Promise<'here' | 'taken'>} `taken`: this job is over, somebody else has written down how ({@link leaveOthersOff})
+ * Start the next lab that waits, if it is its turn. The look at who waits comes before the look at who starts, and a lab waits until its
+ * job is recorded: so two that do this at once start one lab.
+ * @param {Ctx} ctx @param {string} home @param {import('./background-job.mjs').SpawnJob} spawnJob
+ * @returns {Promise<'taken' | 'not_yet' | 'nobody_waits'>} `taken`: that one waits no more
  */
-export async function turnOf(ctx, home, name, { pid, startedAt, task: { repo } }, onProgress) {
-  /** @type {string | null} */
-  let told = null
+export async function takeTurn(ctx, home, spawnJob) {
+  const [repo] = ownFirst(setupLabs(ctx, home).app, inOrder(home, labsInLine(home).map(lab => lab.repo)))
+  if (repo === undefined) return 'nobody_waits'
+  if (labBefore(ctx, home, repo) !== null) return 'not_yet'
+  const project = labProjectName(repo)
+  const isDue = () => hasTurn(home, project)
+  try {
+    const { kind } = await startJob(ctx, home, labJobOf(project), { kind: 'lab_restore', repo, sameApp: null }, spawnJob, isDue)
+    if (kind === 'busy') return 'not_yet'
+  } catch (error) {
+    // The others do not wait for one that cannot be started.
+    endTurn(home, project)
+    throw error
+  }
+  endTurn(home, project)
+  return 'taken'
+}
+
+/**
+ * The background job that starts the labs that wait, each at its turn. It ends once none waits any more. Those that start have jobs of
+ * their own, so whatever becomes of one of them, the next one follows.
+ * @param {Ctx} ctx @param {string} home @param {number} startedAt of this job @param {import('./background-job.mjs').SpawnJob} spawnJob
+ */
+export async function startInTurn(ctx, home, startedAt, spawnJob) {
+  const own = { pid: process.pid, startedAt }
+  const nobodyWaits = () => labsInLine(home).length === 0
   for (;;) {
-    if (told !== null && !isStillJob(home, name, { pid, startedAt })) return 'taken'
-    const before = labBefore(ctx, home, { repo, startedAt })
-    if (before === null) {
-      // From here on the others wait for this one.
-      if (told !== null) onProgress({ label: 'starting the lab', step: 0, total: null })
-      return 'here'
+    let turn
+    try {
+      turn = await takeTurn(ctx, home, spawnJob)
+    } catch (error) {
+      const reason = redactText(saidOf(error, () => home), { max: Number.POSITIVE_INFINITY })
+      appendSetupLog(home, `lab_turn=error reason=${JSON.stringify(reason)}`)
+      turn = 'taken'
     }
-    if (before !== told) onProgress({ label: `waiting until the lab of ${before} has started`, step: 0, total: null, waitsFor: before })
-    told = before
+    if (turn === 'nobody_waits' && leaveJob(home, LABS_JOB, own, ctx.now(), nobodyWaits)) return
+    if (turn !== 'taken') await ctx.sleep(JOB_POLL_MS)
+  }
+}
+
+/**
+ * The turns have been given: start the first one here, if nobody is before it, and the job for the rest.
+ * @param {Ctx} ctx @param {string} home @param {import('./background-job.mjs').SpawnJob} spawnJob
+ */
+export async function beginTurns(ctx, home, spawnJob) {
+  await takeTurn(ctx, home, spawnJob)
+  const isDue = () => labsInLine(home).length > 0
+  while (isDue()) {
+    dropCrashed(home, LABS_JOB, ctx.now())
+    const { kind } = await startJob(ctx, home, LABS_JOB, { kind: 'labs' }, spawnJob, isDue)
+    if (kind !== 'busy') return
     await ctx.sleep(JOB_POLL_MS)
   }
 }
+
+/**
+ * The labs that wait for their turn. Nothing of them has been started yet.
+ * @typedef {{ kind: 'waits', repo: string, before: string | null } | { kind: 'left', repo: string }} WaitingLab `before`: the lab that it
+ *   waits for, as an app folder; `left`: the job that would start it was killed, for example by a restart of the computer
+ * @param {Ctx} ctx @param {string} home @returns {WaitingLab[]}
+ */
+export function waitingLabs(ctx, home) {
+  const isAtWork = runningJobs(home, ctx.now()).includes(LABS_JOB)
+  return ownFirst(setupLabs(ctx, home).app, inOrder(home, labsInLine(home).map(({ repo }) => repo)))
+    .map(repo => (isAtWork ? { kind: 'waits', repo, before: labBefore(ctx, home, repo) } : { kind: 'left', repo }))
+}
+
+/** What a lab waits for, as a clause. @param {Extract<WaitingLab, { kind: 'waits' }>} lab */
+export const waitsText = ({ before }) =>
+  (before === null ? 'it waits for its turn' : `it waits until the lab of ${before} has started`)
+
+/** What `kovo status` and `kovo setup` say of each. @param {Ctx} ctx @param {string} home @returns {{ code: string, message: string }[]} */
+export const waitingWarnings = (ctx, home) => waitingLabs(ctx, home).map(lab => ({
+  code: 'lab_waits',
+  message: lab.kind === 'waits'
+    ? `The lab of ${lab.repo} has not started yet: ${waitsText(lab)}. Kovo starts it by itself then.`
+    : `The lab of ${lab.repo} still has to come back. The next \`kovo setup --json\` starts it.`,
+}))
 
 /**
  * The sandbox had not enough memory for the lab of `full`, so there is none for these either. Each ends like a restore that failed: it
@@ -230,14 +295,15 @@ export async function leaveOthersOff(ctx, engine, home, full, repos) {
 }
 
 /**
- * The labs that run without the helpers Kovo adds to them, with the command that starts each as a whole. Not one that has a job. It
- * changes nothing.
+ * The labs that run without the helpers Kovo adds to them, with the command that starts each as a whole. Not one that has a job, or that
+ * Kovo starts at its turn. It changes nothing.
  * @param {Ctx} ctx @param {() => Pick<LabEngine, 'docker'>} engineOf @param {string} home
  * @param {string | null} skip the app folder of the lab of which the answer speaks itself
  * @returns {Promise<{ what: string, next: string }[]>}
  */
 export async function halfLabs(ctx, engineOf, home, skip) {
-  const jobs = runningLabJobs(home, ctx.now())
+  const waiting = waitingLabs(ctx, home).flatMap(({ kind, repo }) => (kind === 'waits' ? [labJobName(repo)] : []))
+  const jobs = [...runningLabJobs(home, ctx.now()), ...waiting]
   const found = await Promise.all(startedLabs(home, skip).filter(project => !jobs.includes(labJobOf(project))).map(async project => {
     const stand = await standOf(engineOf(), home, project)
     if (stand.kind !== 'half') return []

@@ -3,9 +3,10 @@
  * real one does; the jobs that start Kovo itself are stand-ins. Kovo's server answers.
  */
 import { spawnSync } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { JOB_SCHEMA, publishJob, readJob } from '../../packages/cli/src/background-job.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from '../../packages/cli/src/lab-boot.mjs'
-import { beginStart } from '../../packages/cli/src/lab-stop.mjs'
+import { beginStart, isStartingLabs, runningLabJobs } from '../../packages/cli/src/lab-stop.mjs'
 import { identityOf } from '../../packages/cli/src/process-identity.mjs'
 import { RUNTIME_JOB } from '../../packages/cli/src/setup-job-poll.mjs'
 import { labJobName, runJobTask } from '../../packages/cli/src/setup-jobs.mjs'
@@ -54,13 +55,13 @@ export const portsOf = runs => ({
 /**
  * @returns {any[]} the tasks of the jobs. `pc.world.starts` says what becomes of the start of a lab: `killed before it begins`,
  *   `killed once it has begun`, `fails before it begins`, `fails once it has begun`; else the lab runs. The call that starts a job goes
- *   on when that has ended, or waits for its turn
+ *   on when that has ended, or waits for a lab. A command of `pc.cli` ends once every lab has started whose turn had come
  */
 export function withJobs(pc) {
   const jobs = []
   const spawnJob = (ctx, deps) => async (home, name, task, startedAt) => {
     jobs.push(task)
-    if (task.repo === undefined) {
+    if (task.repo === undefined && task.kind !== 'labs') {
       const result = { kind: 'ready', origin: 'http://always:3000', warnings: [], note: null }
       publishJob(home, name, jobOf(task, { startedAt, kind: 'finished', result }))
       return process.pid
@@ -82,7 +83,7 @@ export function withJobs(pc) {
       return READY
     }
     const ports = { ...deps, labBoot: start, labRestore: start }
-    const { pauses } = runUntilItWaits(ctx, home, name, own =>
+    const { pauses } = runUntilItWaits(ctx, name, own =>
       runJobTask(own, home, name, task, ports, startedAt),
     )
     if ((await Promise.race([pauses, isKilled])) === 'killed')
@@ -93,6 +94,14 @@ export function withJobs(pc) {
     ...pc.world.setup,
     ...portsOf(async repo => pc.labs.runs(labProjectName(repo))),
     spawnJob,
+  }
+  const { cli } = pc
+  pc.cli = async (...args) => {
+    const answer = await cli(...args)
+    const now = Date.now
+    while (isStartingLabs(pc.home, now()) && runningLabJobs(pc.home, now()).length === 0)
+      await delay(5)
+    return answer
   }
   return jobs
 }

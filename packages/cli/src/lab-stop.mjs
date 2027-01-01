@@ -9,10 +9,11 @@ import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
   clearStoppedByDown, clearStoppedByUser, dropHeld, dropRestoreOfOther, forgetHeldInUpdate, forgetTakenSinceUpdate, hasNoStartRecord,
-  hasStartRecord, heldInUpdate, heldRestarts, heldSwaps, hold, isOwnFolder, isRestorable, labsHeldInUpdate, labsToBringBack, markComesBack,
+  endTurn, hasStartRecord, heldInUpdate, heldRestarts, heldSwaps, hold, isOwnFolder, isRestorable, labsHeldInUpdate, labsInLine,
+  labsToBringBack, markComesBack,
   markKeptByUninstall, markLetGo, markStoppedByDown, noteBackFromUpdate, placeAt, recordStart, rememberedLabFolders, takenInSameFolder,
 } from './lab-folders.mjs'
-import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
+import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf, LABS_JOB } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { forgetStanding } from './lab-state.mjs'
@@ -32,8 +33,9 @@ import { assertNever, CliError, isQuestion } from './util.mjs'
  * @typedef {'dependents_first' | 'all_at_once'} StopOrder `dependents_first`: a service before those it depends on, so that each can
  *   still use them while it ends; when several ignore the stop signal, their grace periods add up. `all_at_once`: the lab runs no
  *   longer than the longest grace period
- * @typedef {{ name: string, stop: LabStop, returns: boolean }} StoppedLab `name`: its app folder, else its compose project;
- *   `returns`: the next start of Kovo brings it back
+ * @typedef {{ name: string, stop: LabStop | { kind: 'had_waited' }, returns: boolean }} StoppedLab `name`: its app folder, else its
+ *   compose project; `returns`: the next start of Kovo brings it back; `had_waited`: nothing of it ran, its turn to come back was still
+ *   to come
  * @typedef {{ project: string, repo: string | null, stop: LabStop }} KeptLab `repo`: its app folder, when Kovo knows it
  */
 
@@ -42,6 +44,7 @@ const STOPPED_BY_DOWN = 'The lab was stopped with `kovo down`.'
 
 /** @type {LabStop} */
 const STOPPED = Object.freeze({ kind: 'stopped' })
+const HAD_WAITED = Object.freeze({ kind: /** @type {const} */ ('had_waited') })
 
 /**
  * Stop one lab, which starts only through Kovo from then on, and comes back with its next start: first a boot or restore under way, and
@@ -63,14 +66,27 @@ export async function stopLab(ctx, engine, home, project, repo) {
 export const stopAndHold = async (engine, home, project) =>
   held(engine, home, project, await stopContainers(engine, project, 'dependents_first'))
 
+/** @param {Clock} ctx */
+const stopPort = ctx => ({ ...osProcessPort, kill: (/** @type {number} */ pid) => osProcessPort.kill(pid, 'SIGTERM'), ...clockOf(ctx) })
+
+/**
+ * No lab waits for its turn any more, and nothing starts the next one. They still have to come back, with the next start of Kovo.
+ * @param {Clock} ctx @param {string} home @returns {Promise<string[]>} the app folders of those that waited
+ */
+async function endTurns(ctx, home) {
+  const waited = labsInLine(home)
+  // First: a job that did not end starts nothing either then.
+  for (const { project } of waited) endTurn(home, project)
+  await endJob(home, LABS_JOB, stopPort(ctx), () => STOPPED_BY_DOWN, 'told')
+  return waited.map(({ repo }) => repo)
+}
+
 /**
  * @param {Clock} ctx @param {string} home @param {string} project @param {string} reason for the calls that wait for that job
  * @returns {Promise<{ kind: 'idle' | 'ended' } | { kind: 'failed', reason: string }>}
  */
 async function endLabJob(ctx, home, project, reason) {
-  const job = labJobOf(project)
-  const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), ...clockOf(ctx) }
-  const ended = await endJob(home, job, port, () => reason, 'told')
+  const ended = await endJob(home, labJobOf(project), stopPort(ctx), () => reason, 'told')
   if (ended.kind === 'outlived')
     return { kind: 'failed', reason: `its background job (process ${ended.record.pid}) is still running` }
   return { kind: ended.kind }
@@ -535,8 +551,11 @@ export async function letLabsGo(ctx, engine, home, ownEngine) {
   return { kind: 'done', left }
 }
 
-/** The background jobs that boot or restore a lab now. @param {string} home @param {number} now */
+/** The background jobs that boot or restore a lab now. A lab that waits for its turn has none. @param {string} home @param {number} now */
 export const runningLabJobs = (home, now) => runningJobs(home, now).filter(name => name.startsWith(LAB_JOB_PREFIX))
+
+/** Is a lab being started, or does one wait for its turn? @param {string} home @param {number} now */
+export const isStartingLabs = (home, now) => runningJobs(home, now).some(name => name === LABS_JOB || name.startsWith(LAB_JOB_PREFIX))
 
 /** @param {string} name of a lab's job */
 const projectOfJob = name => `${LAB_PROJECT_PREFIX}${name.slice(LAB_JOB_PREFIX.length)}`
@@ -591,12 +610,13 @@ export function labFolder(ctx, home, project) {
 }
 
 /**
- * Stop every running lab of this Kovo (`kovo down`), and note which ones the next start brings back.
+ * Stop every running lab of this Kovo (`kovo down`), and note which ones the next start brings back. None waits for its turn any more.
  * @param {Clock} ctx @param {Engine} engine @param {string} home
  * @param {boolean} ownEngine nobody else has labs in this Docker; else only a lab this Kovo has written down is its own, or is starting
  * @returns {Promise<{ kind: 'done', labs: StoppedLab[] } | { kind: 'failed', reason: string }>}
  */
 export async function stopRunningLabs(ctx, engine, home, ownEngine) {
+  const waited = new Set(await endTurns(ctx, home))
   const running = await findLabs(ctx, engine, home, 'running')
   if (running.kind === 'failed') return running
   /** @type {StoppedLab[]} */
@@ -621,10 +641,14 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
   }
   for (const project of running.projects) await stopOne(project)
   // Another command, or the job that starts Kovo, can have started one meanwhile.
-  const started = () => runningLabJobs(home, ctx.now()).map(projectOfJob).filter(project => !stuck.has(project))
-  for (let more = started(); more.length > 0; more = started()) for (const project of more) await stopOne(project)
+  const started = async () => {
+    for (const repo of await endTurns(ctx, home)) waited.add(repo)
+    return runningLabJobs(home, ctx.now()).map(projectOfJob).filter(project => !stuck.has(project))
+  }
+  for (let more = await started(); more.length > 0; more = await started()) for (const project of more) await stopOne(project)
   await dropEndedStarts(ctx, home, null)
-  return { kind: 'done', labs }
+  const neverRan = [...waited].filter(repo => !labs.some(({ name }) => name === repo))
+  return { kind: 'done', labs: [...labs, ...neverRan.map(name => ({ name, stop: HAD_WAITED, returns: true }))] }
 }
 
 /**
@@ -633,6 +657,7 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
  * @returns {Promise<{ kind: 'done', labs: KeptLab[] } | { kind: 'failed', reason: string }>}
  */
 export async function stopAndKeepLabs(ctx, engine, home, isOurs) {
+  await endTurns(ctx, home)
   const found = await findLabs(ctx, engine, home, 'all')
   if (found.kind === 'failed') return found
   /** @type {KeptLab[]} */

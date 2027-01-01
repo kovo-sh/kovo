@@ -29,7 +29,7 @@ import {
   stepJobStatus, unreadRestoreWarnings, withLastStart, workNow,
 } from './setup-jobs.mjs'
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
-import { halfLabs } from './labs-after-restart.mjs'
+import { halfLabs, waitingWarnings } from './labs-after-restart.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
 import { serverStatus, unfinishedUpdate } from './server-pin.mjs'
@@ -117,14 +117,15 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const emitWorking = (/** @type {string} */ progress, /** @type {Record<string, any>} */ about) => {
     const said = signIn.kind === 'none' ? progress : `${progress} ${signIn.reason}`
     const all = { ...data, ...about, ...signInData }
+    const waiting = waitingWarnings(ctx, home)
     if (awaitsCode) {
       // As in the answer of setup: the user answers in the chat, so the agent has nothing to wait for.
       const { reason, action } = signIn
       const command = isPassed(state.steps.model_key) ? FINISH_MODEL_KEY : STEP_COMMAND_RESUME
       const answer = { ...all, next: { kind: 'needs_human', step: 'model_key', reason, action, command } }
-      return emit('ok', said.replace(` ${WAIT_UNTIL_OVER}`, ''), answer, [PASTE_CODE])
+      return emit('ok', said.replace(` ${WAIT_UNTIL_OVER}`, ''), answer, [PASTE_CODE], waiting)
     }
-    return emit('ok', flags.json && !said.includes(WAIT_UNTIL_OVER) ? `${said} ${WAIT_UNTIL_OVER}` : said, all, [WAIT_FIX])
+    return emit('ok', flags.json && !said.includes(WAIT_UNTIL_OVER) ? `${said} ${WAIT_UNTIL_OVER}` : said, all, [WAIT_FIX], waiting)
   }
   if (run && work?.kind === 'running') {
     // Records of the parked steps describe the previous run, not this one.
@@ -182,6 +183,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
       labSays = [
         ...(unfinished === null ? [] : [{ code: 'update_unfinished', message: unfinished }]),
         ...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))),
+        ...waitingWarnings(ctx, home),
         ...(await labsLeftOffWarnings(ctx, engineOf, home, null)),
         ...(await halfLabs(ctx, engineOf, home, labRecorded(state)))
           .map(({ what, next }) => ({ code: 'lab_part_off', message: `${capital(what)}. ${next}` })),

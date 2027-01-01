@@ -30,6 +30,7 @@ import {
   stoppedData,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
+import { waitingWarnings } from './labs-after-restart.mjs'
 import { labsLeftOffWarnings, settleBefore } from './nested-labs.mjs'
 import { hasLeft } from './lab-folders.mjs'
 import { tellLabNews } from './lab-news.mjs'
@@ -642,6 +643,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     // The job that has just started Kovo says it, too.
     const others = whyOthersOff(home, off, app).filter(reason => !told.some(text => text.includes(reason)))
     tellLabWarnings(others.map(message => ({ code: 'lab_stays_off', message })))
+    tellLabWarnings(waitingWarnings(local, home))
     tellLabWarnings(await labsLeftOffWarnings(local, engineOf, home, app))
     tellLabWarnings(await offWarnings())
   }

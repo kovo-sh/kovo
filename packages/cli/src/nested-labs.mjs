@@ -19,8 +19,8 @@ import { markRead, readJob, runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
-  folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isStoppedByUser, isYesFor, labsToBringBack, leadsNow, mayLeadAway,
-  placeAt, startedLabFile, stoppedByDownAt, wasStarted,
+  folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isStoppedByUser, isYesFor, labsToBringBack, lastStartAt, leadsNow,
+  mayLeadAway, placeAt, startedLabFile, stoppedByDownAt, wasStarted,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
@@ -246,12 +246,14 @@ export async function labsDueWarnings(ctx, engineOf, home, repo) {
 }
 
 /**
- * Why the last job of this lab did not bring it back; null when it did, when `kovo lab down` ended it, or when it was no restore.
+ * Why the last job of this lab did not bring it back; null when it did, when it was no restore, or when it was given up on purpose and that
+ * has been said.
  * @param {string} home @param {string} project
  */
 function whyNotBack(home, project) {
   const job = readJob(home, labJobOf(project))
-  if (job?.kind !== 'finished' || job.task.kind !== 'lab_restore' || ['ready', 'cancelled'].includes(job.result.kind)) return null
+  if (job?.kind !== 'finished' || job.task.kind !== 'lab_restore' || job.result.kind === 'ready') return null
+  if (job.result.kind === 'cancelled' && job.read === true) return null
   const result = /** @type {{ hint?: string, reason?: string }} */ (job.result)
   return result.hint ?? result.reason ?? null
 }
@@ -305,26 +307,17 @@ const LIES = {
 }
 
 /**
- * Whether the path of this lab still leads where it led, and no lab stands whose folder lies inside this one's or around it. Of two that
- * are being started, the first one goes on. When it may run, the others start only through Kovo from here on.
- * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo @param {SameApp | null} sameApp
- * @returns {Promise<StartCheck>}
+ * The labs whose folders lie inside this one's or around it, and why this one may not run beside them: one stands. Of two that are being
+ * started, the first one goes on. One that waits for its turn is off.
+ * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo
+ * @returns {Promise<{ others: { lab: Lab, how: Exclude<Lies, 'apart'> }[], taken: Extract<StartCheck, { kind: 'refused' }> | null }>}
  */
-export async function mayRunHere(ctx, engine, home, repo, sameApp) {
-  // Asked again after a build, and once the containers run: by then the path can lead elsewhere.
-  const elsewhere = refusal(await whyAsk(ctx, () => engine, home, repo, { sameApp }))
-  if (elsewhere !== null) return elsewhere
+async function labsAround(ctx, engine, home, repo) {
   const [mine, ...known] = knownLabs(ctx, home, repo)
   const near = known.map(lab => ({ lab, how: lies(home, mine, lab) }))
   const others = near.flatMap(({ lab, how }) => (how === 'apart' ? [] : [{ lab, how }]))
-  if (others.length === 0) return { kind: 'free' }
-  let stands
-  try {
-    stands = await standsOf(ctx, engine, home, others.map(({ lab }) => lab))
-  } catch (error) {
-    if (isQuestion(error)) throw error
-    return { kind: 'refused', reason: `Kovo could not check which labs run, so it did not start this one: ${reasonOf(error)}.`, fixes: [] }
-  }
+  if (others.length === 0) return { others, taken: null }
+  const stands = await standsOf(ctx, engine, home, others.map(({ lab }) => lab))
   const own = jobAt(ctx, home, mine.project)
   for (const { lab, how } of others) {
     const stand = stands.get(lab.project)
@@ -338,9 +331,44 @@ export async function mayRunHere(ctx, engine, home, repo, sameApp) {
     const does = stand.kind === 'starting' ? 'is being started' : 'runs or starts by itself'
     const reason = `The app folder ${repo} ${LIES[how]} that ${does}: ${lab.project}, in ${lab.repo}. Kovo runs one of the two at a time ` +
       `and did not start this lab. ${text} with \`${command}\`, then start this one again.`
-    return { kind: 'refused', reason, fixes: [{ text, command }] }
+    return { others, taken: { kind: 'refused', reason, fixes: [{ text, command }] } }
   }
-  for (const { lab, how } of others) {
+  return { others, taken: null }
+}
+
+/**
+ * Why a lab that Kovo brings back by itself stays off at its turn: somebody has started another one in its folder or around it since. Null
+ * when there is none, and when Docker does not say: then its start does.
+ * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo @returns {Promise<string | null>}
+ */
+export async function whyGivesWay(ctx, engine, home, repo) {
+  try {
+    return (await labsAround(ctx, engine, home, repo)).taken?.reason ?? null
+  } catch (error) {
+    if (isQuestion(error)) throw error
+    return null
+  }
+}
+
+/**
+ * Whether the path of this lab still leads where it led, and no lab stands whose folder lies inside this one's or around it
+ * ({@link labsAround}). When it may run, the others start only through Kovo from here on.
+ * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo @param {SameApp | null} sameApp
+ * @returns {Promise<StartCheck>}
+ */
+export async function mayRunHere(ctx, engine, home, repo, sameApp) {
+  // Asked again after a build, and once the containers run: by then the path can lead elsewhere.
+  const elsewhere = refusal(await whyAsk(ctx, () => engine, home, repo, { sameApp }))
+  if (elsewhere !== null) return elsewhere
+  let around
+  try {
+    around = await labsAround(ctx, engine, home, repo)
+  } catch (error) {
+    if (isQuestion(error)) throw error
+    return { kind: 'refused', reason: `Kovo could not check which labs run, so it did not start this one: ${reasonOf(error)}.`, fixes: [] }
+  }
+  if (around.taken !== null) return around.taken
+  for (const { lab, how } of around.others) {
     try {
       await startOnlyThroughKovo(engine, home, lab.project)
     } catch (error) {
@@ -628,7 +656,7 @@ function refusedFolder(ctx, home, repo, runs = false) {
 export function labsComingBack(ctx, home) {
   const labs = labsToBringBack(home).map(({ repo }) => ({ repo, place: whyHeld(ctx, home, repo) ?? refusedFolder(ctx, home, repo) }))
   return {
-    starting: outerFirst(labs.flatMap(({ repo, place }) => (place === null ? [repo] : []))),
+    starting: inOrder(home, labs.flatMap(({ repo, place }) => (place === null ? [repo] : []))),
     off: labs.flatMap(({ repo, place }) => (place === null ? [] : [{ repo, reason: place.reason }])),
   }
 }
@@ -761,6 +789,18 @@ export function withSaid(result, said) {
   }
 }
 
-/** App folders, a folder before those inside it: of two that come back at once, the first one runs. @param {string[]} repos */
-const outerFirst = repos =>
-  repos.map(repo => ({ repo, depth: folderOf(repo).real.length })).sort((a, b) => a.depth - b.depth).map(({ repo }) => repo)
+/**
+ * App folders in the order in which their labs come back, a folder before those inside it. Of two labs that lie so, only the first one
+ * runs: that is the one that was started last, as the user has moved on from the other.
+ * @param {string} home @param {string[]} repos
+ */
+export function inOrder(home, repos) {
+  /** @type {Lab[]} */
+  const order = []
+  const startedAt = (/** @type {Lab} */ { project }) => lastStartAt(home, project)
+  for (const lab of repos.map(repo => labAt(labProjectName(repo), repo)).sort((a, b) => a.at.real.length - b.at.real.length)) {
+    const at = order.findIndex(other => lies(home, lab, other) !== 'apart' && startedAt(lab) > startedAt(other))
+    order.splice(at < 0 ? order.length : at, 0, lab)
+  }
+  return order.map(({ repo }) => repo)
+}

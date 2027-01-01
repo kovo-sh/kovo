@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { LAB_COMPOSE_FILE, labProjectName } from '../../packages/cli/src/lab-boot.mjs'
 import { readLabRecord } from '../../packages/cli/src/lab-record.mjs'
 import { beginStart } from '../../packages/cli/src/lab-stop.mjs'
+import { startApart } from '../../packages/cli/src/nested-labs.mjs'
 import { jobDeps, runJobTask } from '../../packages/cli/src/setup-jobs.mjs'
 import { createContext } from '../../packages/cli/src/util.mjs'
 import { recordLab } from './lab-computer.mjs'
@@ -75,7 +76,7 @@ async function main({ home, name, task, startedAt, homedir, platform, tookMs }) 
     ...{ kovoProject: 'kovo', docker: ask('docker'), compose: ask('compose') },
     sandbox: { now: Date.now, sleep, homedir, env: {}, err: () => {}, runner: ask('sandbox') },
   }
-  const start = async (_ctx, { repo }) => {
+  const begin = async repo => {
     const project = labProjectName(repo)
     const begun = await beginStart(engine, home, project, repo, LAB_COMPOSE_FILE)
     if (begun.kind === 'failed') throw new Error(begun.reason)
@@ -83,6 +84,15 @@ async function main({ home, name, task, startedAt, homedir, platform, tookMs }) 
     await ask('up')(repo)
     return READY
   }
+  const refused = ({ reason, fixes }) => ({
+    ...{ kind: 'failed', stage: 'start', fixBy: 'kovo', services: [], logs: [], hint: reason },
+    ...{ fixes, baseImageRegistries: [], credentialChecks: [], blockedHosts: [] },
+    buildHosts: { kind: 'not_built' },
+  })
+  // The real look at the folders and at the labs around this one.
+  const otherFolder = task.kind === 'lab_restore' ? 'refuse' : 'start'
+  const start = (own, { repo, sameApp = null }) =>
+    startApart(own, { engine, home, repo, otherFolder, sameApp }, refused, () => begin(repo))
   const ctx = createContext({
     ...{ env: { PATH: `${homedir}/no-programs` }, homedir, cwd: homedir, platform, sleep },
     ...{ runner: ask('runner'), stdout: () => {}, stderr: () => {} },

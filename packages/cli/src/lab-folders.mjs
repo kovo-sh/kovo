@@ -5,6 +5,9 @@
 //                              (`labs-after-restart.mjs`), or a start is under way. Each start of Kovo brings it back, or names it as staying off,
 //                              until a start that began has ended (`runJobTask`), the user stops the lab, or Kovo leaves the Docker it is in. It holds
 //                              the app folder, or nothing when Kovo does not know it
+//   <project>.waits-for-turn  Kovo brings this lab back when its turn comes (`labs-after-restart.mjs`), and has started nothing of it yet.
+//                              It counts only beside `.stopped-by-down`. It goes when its turn comes, when somebody starts the lab before
+//                              that, and with `.stopped-by-down`; `kovo down` ends every turn, and the labs still have to come back
 //   <project>.stopped-by-user  `kovo lab stop` stopped this lab: Kovo brings it back only once somebody asks for it. It goes when a start
 //                              begins, or when the lab is removed
 //   <project>.kept-by-uninstall  a plain `kovo uninstall` kept this lab; setup restores it once its app is chosen again. It holds when the
@@ -42,6 +45,7 @@ import { isUpdateOpen } from './server-worked.mjs'
 
 const FOLDER = '.folder'
 const STOPPED = '.stopped-by-down'
+const TURN = '.waits-for-turn'
 const STOPPED_BY_USER = '.stopped-by-user'
 const KEPT = '.kept-by-uninstall'
 const STARTED_IN = '.started-in'
@@ -59,13 +63,20 @@ const LEFT_OFF = 'left-while-off'
 /** @param {string} home @param {string} name */
 const file = (home, name) => join(home, 'labs', name)
 
-/** The labs that have a file with this ending: project and content. @param {string} home @param {string} ending */
+/**
+ * The labs that have a file with this ending: project and content. One that another process removes meanwhile has none any more.
+ * @param {string} home @param {string} ending @returns {{ project: string, repo: string }[]}
+ */
 function marked(home, ending) {
   if (!existsSync(join(home, 'labs'))) return []
-  return readdirSync(join(home, 'labs'))
-    .filter(name => name.endsWith(ending))
-    .sort()
-    .map(name => ({ project: name.slice(0, -ending.length), repo: readFileSync(file(home, name), 'utf8') }))
+  return readdirSync(join(home, 'labs')).filter(name => name.endsWith(ending)).sort().flatMap(name => {
+    try {
+      return [{ project: name.slice(0, -ending.length), repo: readFileSync(file(home, name), 'utf8') }]
+    } catch (error) {
+      if (error?.code === 'ENOENT') return []
+      throw error
+    }
+  })
 }
 
 /**
@@ -117,7 +128,19 @@ export const stoppedByDownAt = (home, project) =>
   Math.floor(statSync(file(home, `${project}${STOPPED}`), { throwIfNoEntry: false })?.mtimeMs ?? 0)
 
 /** A start of the lab has ended, or the user moved on from it. @param {string} home @param {string} project */
-export const clearStoppedByDown = (home, project) => rmSync(file(home, `${project}${STOPPED}`), { force: true })
+export function clearStoppedByDown(home, project) {
+  rmSync(file(home, `${project}${STOPPED}`), { force: true })
+  endTurn(home, project)
+}
+
+/** Kovo brings this lab back when its turn comes. @param {string} home @param {string} project */
+export const giveTurn = (home, project) => writeFileDurable(file(home, `${project}${TURN}`), '', 0o600)
+
+/** The lab waits no more: it is being started, or nobody starts it now. @param {string} home @param {string} project */
+export const endTurn = (home, project) => rmSync(file(home, `${project}${TURN}`), { force: true })
+
+/** Does this lab wait for its turn? @param {string} home @param {string} project */
+export const hasTurn = (home, project) => existsSync(file(home, `${project}${TURN}`)) && isStoppedByDown(home, project)
 
 /** Call before the stop, so that nothing brings back a lab whose stop ended halfway. @param {string} home @param {string} project */
 export function markStoppedByUser(home, project) {
@@ -143,7 +166,7 @@ export function isRestorable(home, project) {
  */
 export function markKeptByUninstall(home, project, bootedAt) {
   writeFileDurable(file(home, `${project}${KEPT}`), bootedAt ?? '', 0o600)
-  rmSync(file(home, `${project}${STOPPED}`), { force: true })
+  clearStoppedByDown(home, project)
 }
 
 /** The kept lab runs again, or a boot replaces it. @param {string} home @param {string} project */
@@ -162,6 +185,9 @@ export const keptLabBootedAt = (home, project) =>
  */
 export const labsToBringBack = home =>
   marked(home, STOPPED).filter(({ project, repo }) => repo !== '' && isRestorable(home, project) && !isStoppedByUser(home, project))
+
+/** Those of them that wait for their turn now. @param {string} home */
+export const labsInLine = home => labsToBringBack(home).filter(({ project }) => hasTurn(home, project))
 
 /**
  * What tells a folder from another one that has its path later: its file number, and when it was made, because a number is given out
@@ -209,6 +235,10 @@ export function lastStart(home, project) {
   const at = statSync(file(home, `${project}${STARTED_IN}`), { bigint: true, throwIfNoEntry: false })
   return at === undefined ? null : `${at.ino} ${at.mtimeNs}`
 }
+
+/** When the last start of this lab began, in milliseconds; 0 when nothing says so. @param {string} home @param {string} project */
+export const lastStartAt = (home, project) =>
+  statSync(file(home, `${project}${STARTED_IN}`), { throwIfNoEntry: false })?.mtimeMs ?? 0
 
 /**
  * What the last start wrote down; nothing of it from an older Kovo. @param {string} home @param {string} project

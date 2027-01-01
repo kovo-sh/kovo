@@ -90,7 +90,7 @@ export function harness(t: TestContext, platform = 'linux') {
     spawnJob:
       (ctx: unknown, deps: unknown) =>
       async (jobHome: string, name: string, task: unknown, startedAt: number) => {
-        const { ends, pauses } = runUntilItWaits(ctx as JobClock, jobHome, name, own =>
+        const { ends, pauses } = runUntilItWaits(ctx as JobClock, name, own =>
           jobs.runJobTask(own, jobHome, name, task, deps, startedAt),
         )
         await pauses

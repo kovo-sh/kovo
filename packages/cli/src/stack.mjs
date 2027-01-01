@@ -302,6 +302,10 @@ async function stopLabsToo(ctx, config) {
     const next = returns
       ? 'The next `kovo up` or `kovo setup --json` starts it again.'
       : 'To start it again, run `kovo lab boot --json` for its app.'
+    if (stop.kind === 'had_waited') {
+      ctx.err(`[kovo] The lab of ${name} had not started again yet. ${next}`)
+      continue
+    }
     ctx.err(`[kovo] Stopped the lab of ${name}. Its containers and data were kept. ${next}`)
   }
   return failures

@@ -12,8 +12,8 @@ import { forgetEndedSessions } from './lab-down.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
 import { keptText, lostByStop } from './lab-stop-loses.mjs'
 import {
-  clearStoppedByUser, hasNoStartRecord, isStoppedByUser, isYesFor, labFilePlace, leadsNow, markStoppedByUser, mayLeadAway,
-  neverLooked, wasStarted, yesTo,
+  clearStoppedByDown, clearStoppedByUser, hasNoStartRecord, isStoppedByUser, isYesFor, labFilePlace, leadsNow, markStoppedByUser,
+  mayLeadAway, neverLooked, wasStarted, yesTo,
 } from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
@@ -393,6 +393,8 @@ export async function cmdLabDown(caller, flags, overrides = {}) {
     const emit = labCommandEmit(plainEmit, lab, { command: 'down', flags, positionals: [], folderFlag: '--repo' })
     const project = labProjectName(repo)
     const retry = [remediation('Retry removing the lab', flags.purge ? 'kovo lab down --purge --json' : 'kovo lab down --json')]
+    // First, so that nothing starts it once its job has ended, whatever the removal does.
+    clearStoppedByDown(home, project)
     // A boot or restore under way holds the lab (its background job): stop it before removing what it is using.
     const stop = await deps.stopLabJob(home, repo)
     if (stop.kind === 'failed') return emit('error', stop.reason, {}, retry)

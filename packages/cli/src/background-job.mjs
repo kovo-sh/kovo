@@ -46,9 +46,8 @@ export const JOB_POLL_MS = 500
  * @typedef {{ label: string, step: number, total: number | null }} StageProgress
  * @typedef {StageProgress | (StageProgress & { build: import('./lab-build-progress.mjs').BuildStatus })
  *   | (StageProgress & { amount: import('./terminal-progress.mjs').Amount })
- *   | (StageProgress & { database: string }) | (StageProgress & { waitsFor: string })} JobProgress `amount`: only where it is known;
- *   `database`: what the new server does on its database meanwhile, as a clause (`databaseWork`); `waitsFor`: the job has started nothing
- *   yet, because the lab of this app folder comes first
+ *   | (StageProgress & { database: string })} JobProgress `amount`: only where it is known; `database`: what the new server does on its
+ *   database meanwhile, as a clause (`databaseWork`)
  * @typedef {import('./setup-jobs.mjs').JobTask} JobTask
  * @typedef {import('./setup-jobs.mjs').JobResult} JobResult every result a job stores: writers and readers share this one type
  * @typedef {{ schema: typeof JOB_SCHEMA, pid: number, identity: string | null, task: JobTask, startedAt: number }} JobOwner
@@ -327,22 +326,10 @@ export function dropRead(home, name, now, which) {
   else removeEnded(home, name, view.record, now)
 }
 
-/** Has this job started nothing yet? @param {JobRecord} record */
-export const isWaiting = record => record.kind === 'running' && 'waitsFor' in record.progress
-
-/**
- * Is job `name` still this very one? Not once {@link takeJob} has taken it, or somebody has ended it.
- * @param {string} home @param {string} name @param {Pick<JobOwner, 'pid' | 'startedAt'>} own
- */
-export function isStillJob(home, name, own) {
-  const record = storedJob(home, name)?.record
-  return record?.kind === 'running' && jobMark(name, record) === jobMark(name, own)
-}
-
 /**
  * Take job `name` for this process, which goes on with it after the job it runs now: whoever polls sees the next job
  * running before this one ends. False when the job has a record (it runs, or its end is unread) or is being started. The end of another
- * version gives way, and so does one on purpose that has been said, and a job that only waits for its turn ({@link isStillJob}).
+ * version gives way, and so does one on purpose that has been said.
  * @param {string} home @param {string} name @param {JobTask} task @param {number} startedAt @returns {boolean}
  */
 export function takeJob(home, name, task, startedAt) {
@@ -351,11 +338,8 @@ export function takeJob(home, name, task, startedAt) {
   const release = claim(home, name, startedAt)
   if (release === null) return false
   try {
-    const stored = storedJob(home, name)
-    const waits = stored !== null && isWaiting(stored.record)
-    if (waits) publishJob(home, name, firstRecord(task, startedAt, process.pid))
-    else if (makeRoom(home, name)) recordStarted(home, name, task, startedAt, process.pid)
-    else return false
+    if (!makeRoom(home, name)) return false
+    recordStarted(home, name, task, startedAt, process.pid)
     return true
   } finally {
     release()
@@ -399,14 +383,12 @@ export function seenStop(ctx, home, name) {
   return view.record.result
 }
 
-/** @param {JobTask} task @param {number} startedAt @param {number} pid @returns {RunningRecord} */
-const firstRecord = (task, startedAt, pid) =>
-  ({ schema: JOB_SCHEMA, pid, identity: identityOf(pid), task, startedAt, kind: 'running', progress: JOB_STARTING })
-
 /** Write the first record of a job, unless its process already published its own (call under the job's claim). */
 function recordStarted(home, name, task, startedAt, pid) {
+  const owner = { schema: JOB_SCHEMA, pid, identity: identityOf(pid), task, startedAt }
+  const record = /** @type {RunningRecord} */ ({ ...owner, kind: 'running', progress: JOB_STARTING })
   try {
-    writeFileSync(jobPath(home, name), recordText(firstRecord(task, startedAt, pid)), { mode: 0o600, flag: 'wx' })
+    writeFileSync(jobPath(home, name), recordText(record), { mode: 0o600, flag: 'wx' })
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') throw error
   }
@@ -415,15 +397,18 @@ function recordStarted(home, name, task, startedAt, pid) {
 /**
  * Start job `name` unless it has a record, or somebody else is starting it, and wait for nothing.
  * @param {{ now: () => number }} ctx @param {string} home @param {string} name @param {JobTask} task @param {SpawnJob} spawnJob
- * @returns {Promise<{ kind: 'started', pid: number, startedAt: number } | { kind: 'there' | 'busy' }>} `busy`: somebody has the claim
+ * @param {() => boolean} isDue asked once nobody else can start it any more: whether it is still to be started
+ * @returns {Promise<{ kind: 'started', pid: number, startedAt: number } | { kind: 'there' | 'not_due' | 'busy' }>} `busy`: somebody has
+ *   the claim
  */
-export async function startJob(ctx, home, name, task, spawnJob) {
+export async function startJob(ctx, home, name, task, spawnJob, isDue) {
   const view = viewJob(home, name)
   if (view.kind === 'outdated') removeEnded(home, name, view.record, ctx.now())
   const release = claim(home, name, ctx.now())
   if (release === null) return { kind: 'busy' }
   try {
     if (!makeRoom(home, name)) return { kind: 'there' }
+    if (!isDue()) return { kind: 'not_due' }
     const startedAt = ctx.now()
     const pid = await spawnJob(home, name, task, startedAt)
     recordStarted(home, name, task, startedAt, pid)
@@ -431,6 +416,32 @@ export async function startJob(ctx, home, name, task, spawnJob) {
   } finally {
     release()
   }
+}
+
+/**
+ * The end of a job whose end is no news: its record goes, unless there is more to do. Nobody can start the next one between that look and
+ * the removal, so whoever leaves it work and finds its record there knows that it does that work.
+ * @param {string} home @param {string} name @param {Pick<JobOwner, 'pid' | 'startedAt'>} own @param {number} now
+ * @param {() => boolean} isOver @returns {boolean} false: it goes on, also because somebody has the claim
+ */
+export function leaveJob(home, name, { pid, startedAt }, now, isOver) {
+  const release = claim(home, name, now)
+  if (release === null) return false
+  try {
+    if (!isOver()) return false
+    const record = storedJob(home, name)?.record
+    if (record?.kind === 'running' && record.pid === pid && record.startedAt === startedAt)
+      retryWhileOpen(() => rmSync(jobPath(home, name), { force: true }))
+    return true
+  } finally {
+    release()
+  }
+}
+
+/** Forget a job that was killed and whose end is no news. @param {string} home @param {string} name @param {number} now */
+export function dropCrashed(home, name, now) {
+  const view = viewJob(home, name)
+  if (view.kind === 'crashed') removeEnded(home, name, view.record, now)
 }
 
 /**
@@ -490,7 +501,7 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
     const reportNow = view.kind === 'running' && ((onRunning === 'report' && !startedHere) || yieldOn(view.record.progress))
     if (reportNow && ctx.now() >= minUntil)
       return { kind: 'running', progress: view.record.progress, startedAt: view.record.startedAt }
-    const start = view.kind === 'absent' || view.kind === 'stopped' ? await startJob(ctx, home, name, task, spawnJob) : null
+    const start = view.kind === 'absent' || view.kind === 'stopped' ? await startJob(ctx, home, name, task, spawnJob, () => true) : null
     if (start?.kind === 'started') {
       startedHere = true
       seen.add(jobMark(name, start))
@@ -582,7 +593,12 @@ export async function endJob(home, name, port, reasonOf, said) {
   const until = port.now() + JOB_WAIT_MS
   for (;;) {
     const view = viewJob(home, name)
-    if (view.kind !== 'running') return { kind: 'idle' }
+    if (view.kind !== 'running') {
+      // Whoever has the claim may be starting it right now, and its record comes next.
+      if (lockHolder(claimPath(home, name), process.pid, 'held') === null || port.now() >= until) return { kind: 'idle' }
+      await port.sleep(END_POLL_MS)
+      continue
+    }
     const { record } = view
     const release = claim(home, name, port.now(), ENDING)
     if (release === null) {

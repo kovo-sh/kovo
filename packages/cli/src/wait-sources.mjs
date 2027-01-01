@@ -12,6 +12,7 @@ import { runTurn } from './run-hold.mjs'
 import { connect, isServerGone, lookAtRun, RUN_LOOK_MS, serverGoneText } from './runs.mjs'
 import { runLine } from './scan-overview.mjs'
 import { forgetScanEnd, goneScan, isOldEnd, isScanAtWork, lostScan, readScan, scanEnd, untoldScans } from './scan-record.mjs'
+import { waitingLabs, waitsText } from './labs-after-restart.mjs'
 import { appRepo, labJobName, RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { jobAim, jobTurn } from './setup-job-report.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
@@ -134,7 +135,7 @@ const jobSource = (ctx, home) => ({
     for (const name of runningJobs(home, now)) {
       const [task, poll] = [readJob(home, name)?.task, peekJob(home, name, now)]
       // It ended between the two looks: the next one says how.
-      if (task === undefined || poll?.kind !== 'running') continue
+      if (task === undefined || poll?.kind !== 'running' || task.kind === 'labs') continue
       const aim = jobAim(task)
       const turn = jobTurn(aim.step, poll)
       if (turn.kind !== 'working') continue
@@ -142,9 +143,15 @@ const jobSource = (ctx, home) => ({
       const what = id === 'setup' || aim.repo === null ? turn.what : `the lab of ${aim.repo}`
       atWork.set(id, going(id, what, { onUser: turn.onUser, job: { step: aim.step, poll } }))
     }
+    for (const lab of waitingLabs(ctx, home)) {
+      const id = idOf(labJobName(lab.repo))
+      if (lab.kind === 'waits' && !atWork.has(id)) atWork.set(id, going(id, `the lab of ${lab.repo} (${waitsText(lab)})`, {}))
+    }
     if (run !== null && !atWork.has('setup'))
       atWork.set('setup', going('setup', `the setup that is running (step: ${run.step ?? 'starting'})`, {}))
     const ended = endedJobs(home).flatMap(({ name, task, end, poll, isRead, isStopped }) => {
+      // Of a job that started labs in turn there is nothing to say: those it left, `kovo status` names.
+      if (task.kind === 'labs') return []
       const [id, aim] = [idOf(name), jobAim(task)]
       // The setup at work reads the ends of its own jobs.
       if (atWork.has(id) || (isStopped && !seen.has(id))) return []
