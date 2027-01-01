@@ -223,7 +223,7 @@ describe('info/exclude', () => {
     writeFileSync(join(gitDir, 'commondir'), '../..\n')
     mkdirSync(join(common, 'info'))
     writeFileSync(join(common, 'info', 'exclude'), '/node_modules') // no trailing newline
-    assert.deepEqual(ensureInfoExcludes(wt), ['/.kovo-inbox.jsonl*'])
+    assert.deepEqual(ensureInfoExcludes(wt), ['/.kovo-inbox.jsonl*', '/.kovo-session-tests/'])
     assert.deepEqual(ensureInfoExcludes(wt), [])
     assert.equal(
       readFileSync(join(common, 'info', 'exclude'), 'utf8'),
