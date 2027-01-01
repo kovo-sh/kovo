@@ -1139,7 +1139,11 @@ test('the region of the next model, for each region before, at its provider, off
       `${what}: wider in silence`,
     )
     if (provider === NO_REGION) continue
-    assert.deepEqual(next('any', { isAsked: true }), { region: 'any', said: null }, what)
+    const wide = next('any', { isAsked: true })
+    assert.equal(wide.region, 'any', what)
+    const isLimited = [used, there, other].some(region => !['any', '-'].includes(region))
+    assert.equal(wide.said !== null, isLimited, `${what}: ${wide.said}`)
+    if (isLimited) assert.match(wide.said, /^The AI model is not limited to hosts in the .+ any more, as you asked\.$/)
     if (provider === US)
       assert.deepEqual(next('us', { isAsked: true }), { region: 'us', said: null }, what)
   }
