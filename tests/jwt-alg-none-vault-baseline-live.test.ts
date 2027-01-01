@@ -96,7 +96,10 @@ await kovo.control('baseline', () => kovo.user(who).fetch(base + '/me'))
 await kovo.control(() => me('kovo-invalid-probe'))
 await kovo.control('unauthControl', () => me(null))
 await kovo.probe(() => me(forged))`
-const READ_HEADER = READ.replace("{ authorization: 'Bearer ' + token }", "{ 'x-auth-token': token }")
+const READ_HEADER = READ.replace(
+  "{ authorization: 'Bearer ' + token }",
+  "{ 'x-auth-token': token }",
+)
 const READ_QUERY = `
 const { base, who, forged } = kovo.args
 const me = token => kovo.user('anonymous').fetch(base + '/me' + (token === null ? '' : '?access_token=' + token))
