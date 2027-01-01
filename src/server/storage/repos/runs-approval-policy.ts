@@ -161,7 +161,8 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
               status: 'approved',
               decidedBy: 'operator',
               decidedAt: now,
-              policyNote: 'Batch-approved once by operator (Approve all pending; no durable lease).',
+              policyNote:
+                'Batch-approved once by operator (Approve all pending; no durable lease).',
             })
             .where(eq(tables.approvalRequests.id, req.id))
             .run()
