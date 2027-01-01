@@ -12,8 +12,8 @@
  * guard that knows only the method takes for a write. It is asked of each change there instead, before that begins its turn
  * (`lab-data-turns.ts`). Every request to another host keeps the ordinary WireTap pipeline.
  */
+import { answerLabVendorHop } from '../egress/lab-vendor-hop.ts'
 import {
-  answerLabVendorHop,
   LabVendorSession,
   matchLabVendorHost,
   NO_LAB_VENDOR_ROUTES,

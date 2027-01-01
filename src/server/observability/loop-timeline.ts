@@ -78,6 +78,8 @@ const stopCauseSchema = z.discriminatedUnion('kind', [
     status: z.enum(['finished', 'empty_response']),
   }),
   z.strictObject({ kind: z.literal('stopped_by_root') }),
+  /** An attempt sibling proved its lead. */
+  z.strictObject({ kind: z.literal('sibling_confirmed') }),
   z.strictObject({ kind: z.literal('run_stopped'), status: z.enum(['budget', 'aborted']) }),
   z.strictObject({
     kind: z.literal('infra_outage'),
@@ -159,7 +161,13 @@ const resultSchema = z.discriminatedUnion('kind', [
 ])
 type LoopResult = z.infer<typeof resultSchema>
 
-const cutOffSchema = z.enum(['run_stopped', 'budget_spent', 'deadline_passed', 'stopped_by_root'])
+const cutOffSchema = z.enum([
+  'run_stopped',
+  'budget_spent',
+  'deadline_passed',
+  'stopped_by_root',
+  'sibling_confirmed',
+])
 /** What cut an agent off. */
 export type AgentCutOff = z.infer<typeof cutOffSchema>
 /** `empty_replies`: the provider kept answering with nothing. */
@@ -169,7 +177,7 @@ const outcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('succeeded'), result: resultSchema }),
   /** `facts`: of a tool call only. */
   z.strictObject({ kind: z.literal('failed'), error: stepErrorSchema, facts: callFields.facts }),
-  /** Cut off by the end of the run or by the Root, which is no failure of the step. */
+  /** Cut off by the end of the run or a stop asked of the agent alone, which is no failure of the step. */
   z.strictObject({ kind: z.literal('stopped'), reason: stopReasonSchema }),
 ])
 type LoopOutcome = z.infer<typeof outcomeSchema>
@@ -685,7 +693,8 @@ class AgentRecorder implements LoopAgentRecorder {
           ? { kind: 'succeeded', result: { kind: 'agent_stopped' } }
           : { kind: 'stopped', reason: 'empty_replies' }
       case 'stopped_by_root':
-        return { kind: 'stopped', reason: 'stopped_by_root' }
+      case 'sibling_confirmed':
+        return { kind: 'stopped', reason: cause.kind }
       case 'run_stopped':
         return {
           kind: 'stopped',

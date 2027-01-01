@@ -904,7 +904,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
     },
     finishSession: (_path: string | undefined, session: unknown) => session,
     async browserHostSafety() {
-      return { safe: true, addresses: ['127.0.0.1'] }
+      return { ok: true, value: { safe: true, addresses: ['127.0.0.1'] } }
     },
     async createFormLoopbackProxy() {
       return {

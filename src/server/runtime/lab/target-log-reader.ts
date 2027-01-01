@@ -14,6 +14,7 @@
  *     (`target-log-sql-arm.ts`, crash-safe). Postgres logs to the DB container's stderr, MySQL / MariaDB to
  *     `mysql.general_log`, and Kovo's own sessions are never logged; SQLite has no server query log
  *     (`sqlite_no_server_query_log`).
+ * `source: 'all'` keeps the server lines when the SQL channel alone fails, and says why in `sqlUnavailableReason`.
  * Fail closed: no sanitizer is `sanitizer_unavailable`, no resolvable target `no_lab_target`, a timed-out engine call
  * `read_timeout`, any other engine failure `read_error`; a caller abort propagates.
  */
@@ -151,6 +152,12 @@ class TargetLogUnavailable extends Error {
   }
 }
 
+/** Why the SQL channel of a `source: 'all'` read failed, when its own read threw. */
+function sqlFailureReason(err: unknown, timedOut: boolean): SqlLogUnavailableReason {
+  if (err instanceof TargetLogUnavailable && err.reason === 'log_driver_none') return err.reason
+  return timedOut ? 'read_timeout' : 'read_error'
+}
+
 // ------------------------------------------------------------------------------------------------ cursor + time
 
 export interface CursorState {
@@ -193,6 +200,24 @@ function rfc3339Ns(token: string): bigint | null {
   if (!Number.isFinite(ms)) return null
   return BigInt(ms) * NS_PER_MS + BigInt(frac.padEnd(9, '0').slice(0, 9))
 }
+
+/** The length of `line`'s leading engine stamp, its separator included (0: unstamped). */
+function stampLength(line: string): number {
+  const space = line.indexOf(' ')
+  const token = space === -1 ? line : line.slice(0, space)
+  return rfc3339Ns(token) === null ? 0 : Math.min(token.length + 1, line.length)
+}
+
+/**
+ * `sanitize` over what the container wrote, never over the stamp the engine put before it: an SQL literal an earlier
+ * line left open would mask the stamp too, and the line could no longer be ordered or polled.
+ */
+const sanitizeAfterStamp =
+  (sanitize: LogLineSanitize): LogLineSanitize =>
+  (line, clipped) => {
+    const at = stampLength(line)
+    return line.slice(0, at) + sanitize(line.slice(at), clipped)
+  }
 
 /** Stamps every line by its first token; an unstamped line inherits the previous stamp (0 at the start). */
 function stampLines(channel: Channel, lines: readonly string[]): TimedLine[] {
@@ -533,7 +558,9 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     const argv = ['logs', '--timestamps', '--tail', String(tail + 1), container]
     assertSandboxRuleArgv(argv, 'lab')
     const out = await engine.run(argv, signal, TARGET_LOG_READ_MAX_BYTES)
-    const stream = createLogLineStream(sanitize, { headTruncated: out.truncated })
+    const stream = createLogLineStream(sanitizeAfterStamp(sanitize), {
+      headTruncated: out.truncated,
+    })
     const lines = stampLines(channel, [...stream.push(out.bytes), ...stream.end(false)])
     return { lines: lines.slice(-tail), truncated: out.truncated || lines.length > tail }
   }
@@ -638,7 +665,13 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       }
       let sql: SqlStatus | null = null
       if (source !== 'server') {
-        sql = await readSql(facts.dbConnections, sanitizer, tail, sig)
+        try {
+          sql = await readSql(facts.dbConnections, sanitizer, tail, sig)
+        } catch (err) {
+          signal?.throwIfAborted()
+          if (source === 'sql') throw err
+          sql = { status: 'unavailable', reason: sqlFailureReason(err, timeout.aborted) }
+        }
         if (sql.status === 'unavailable' && source === 'sql')
           return {
             available: false,

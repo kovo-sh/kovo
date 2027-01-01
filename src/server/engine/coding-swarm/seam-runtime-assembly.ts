@@ -57,7 +57,11 @@ import { readTurnUsage } from '../../core/usage/turn-usage.ts'
 import { stripSyntheticOperationFragment } from '../../protocol/wire-target.ts'
 import { setContentType, wireBodyTextOf } from '../../protocol/request-body-encoder.ts'
 import { type RequestCustody, type SentParams, sentParamsOf } from '../../protocol/sent-params.ts'
-import { requestAuthCarrierOf, requestCustodyOf } from './prove-probed-input.ts'
+import {
+  anonymousCarriersOf,
+  requestAuthCarrierOf,
+  requestCustodyOf,
+} from './prove-probed-input.ts'
 import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
@@ -515,7 +519,9 @@ export function createSeamSend(
     const answered = { persona, req, proveHop, status, responseHeaders: headers, exchangeId }
     const page = { pageUrl: res.landedUrl ?? req.url, responseBody: res.bodyText ?? '' }
     const fact = st.seam.swarmRuntime?.factLog?.getExchange(exchangeId)
-    const read = { operationKeyOf, servedIdParamsOf, requestAuth: requestAuthCarrierOf(fact) }
+    const anonymousCarriers = anonymous ? anonymousCarriersOf(fact) : null
+    const requestAuth = requestAuthCarrierOf(fact)
+    const read = { operationKeyOf, servedIdParamsOf, requestAuth, anonymousCarriers }
     const hop = routeHopOf({ ...answered, ...page, ...read }, st.bump)
     if (hop !== null) observe(hop, sentParamsOfHop(req, url, requestCustodyOf(fact), st.bump))
     return toRuntimeResponse(st, res)

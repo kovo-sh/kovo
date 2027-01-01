@@ -200,6 +200,7 @@ const sibling = (name: string, user: string, subpath: string | null): OpaqueSibl
   },
   ...{ netnsOwner: { kind: 'primary' }, inheritedLabels: [], mounts: [mountOf(subpath)] },
   readiness: { kind: 'process_up' },
+  volatility: { kind: 'on_disk' },
 })
 
 /** One copy of the volume into the guest, as the pod made it. */

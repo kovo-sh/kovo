@@ -163,9 +163,10 @@ Palette: Views, Runs, Findings, Workers, Hosts and core Actions are built in. Ad
 - Queue decisions go through the **shared decision store** (also used by the coordinator's pinned approvals and the
   consent sheet): `const q = useDecisions()` → `q.sections`, `q.openCount`, `q.decideCount`, `q.get(key)`,
   `q.canAct(key, act)`, `q.decide(key, act, { command?, message? })`, `q.reopen(key)`, `actionsFor(item)`,
-  `ACTIONS[act]` (label/tone/icon for stamps), `approvalCommand(id, 'approve'|'deny')`.
+  `ACTIONS[act]` (label/tone/icon for stamps), `decideOnceCommand(id, 'approve'|'deny')`,
+  `approveCommand(id, scope)`, `denyCommand(id, scope)`. An approval always names its scope.
   With a `command` the decision stamps now and **sends when the 6 s undo window closes** (Undo/Z sends nothing).
-  Suggested mapping: approval A/D → `approvalCommand`; follow-up "Queue follow-up" → `inject_hint` with the
+  Suggested mapping: approval A/D → `approveCommand` / `denyCommand`; follow-up "Queue follow-up" → `inject_hint` with the
   coverage summary and `targetAssetId` when known; findings A/D/F → local.
 - Toasts: `const toast = useToast()`; `toast.show(text, { icon, sub, tone: 'error' })`;
   `toast.undoable({ message, icon, sub, commit, undo })` for any other irreversible action (stop, approve-all, scope
