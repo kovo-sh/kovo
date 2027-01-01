@@ -428,7 +428,7 @@ interface FaultRun {
   readonly behind: readonly string[] | null
   /** When a request that no coordinator has heard is given up. */
   readonly unheardMs: number
-  /** The files start here once no machine has had them for so long. It ends nothing: a machine may still come. */
+  /** The files wait for a machine for so long in all, then start here. It ends nothing: a machine may still come. */
   readonly waitMs: number
 }
 
@@ -516,8 +516,8 @@ export async function runTestFiles(
   let id: string | null = null
   /** What a fault run started here, in order. */
   const startedHere: string[] = []
-  /** Since when no machine has the files that wait for one. */
-  let waitsSince = began
+  /** When the files were first offered to the machines. */
+  let askedAt = began
   /** The machines that were said to have the run. */
   const took = new Set<string>()
   /** One file is settled; a fault run says so at its end. */
@@ -593,7 +593,6 @@ export async function runTestFiles(
       case 'waits':
         takeBack(handed(null)) // what it does not name, no machine will run
         for (const f of a.files) if (state.get(f)?.at === 'queued') state.set(f, { at: 'waiting' })
-        waitsSince = performance.now()
         return true
       case 'open':
         for (const { file, reason, red } of a.files) {
@@ -649,12 +648,12 @@ export async function runTestFiles(
       out('session-tests: waits for a free machine')
     }
     if (!existsSync(requestPath(root, request))) return false // the channel is closed
-    return heard || performance.now() - waitsSince < unheardMs
+    return heard || performance.now() - askedAt < unheardMs
   }
   /** Why the files that wait for a machine start here now; null: they wait on. */
   const waitIsOver = (run: FaultRun): string | null => {
     if (id === null || !mayBeAnswered(id, run.unheardMs)) return 'nobody answers'
-    return performance.now() - waitsSince < run.waitMs ? null : 'no machine is free yet'
+    return performance.now() - askedAt < run.waitMs ? null : 'no machine is free yet'
   }
   const onSignal = (signal: NodeJS.Signals) => {
     withdraw()
@@ -668,7 +667,7 @@ export async function runTestFiles(
     const offered = files.filter(f => !budget || budget.files.has(f))
     if (fault || offered.some(f => state.get(f)?.at === 'queued'))
       id = ask(root, fault, offered, env, out)
-    waitsSince = performance.now()
+    askedAt = performance.now()
     if (id === null) takeBack(isWaiting)
     let answer = id === null ? null : lineReader(answerPath(root, id))
     for (;;) {

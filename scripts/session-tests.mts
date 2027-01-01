@@ -13,7 +13,7 @@
  * answer, or the tree does not load), 128 + n ended by a signal.
  *
  * `node scripts/session-tests.mts --fault-list <list>`: many faults in one call, on every tests-only machine that comes free,
- * and here, a few at a time, whenever none has had the list for about a minute.
+ * and here, a few at a time, from about a minute on, whenever none has the list.
  * One line per fault, `{"patch":"1.patch","files":["tests/a.test.ts"]}`: a `git diff` against this worktree as it is now, its
  * path from the folder of the list, and the test files to run on it (scripts/lib/session-tests-fault-list.mts). The same
  * lines per fault as above, then how many files ran here and on which machine, and the counts. The verdicts are printed at the
