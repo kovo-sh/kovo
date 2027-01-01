@@ -581,6 +581,22 @@ function mayHaveRegisteredKey(
   )
 }
 
+/** `e` is the request of `probe` sent again: operation, origin, query, headers and every body byte are equal. */
+function repeatsDelivery(
+  e: WebhookTranscriptEntry,
+  probe: WebhookTranscriptEntry,
+  fallbackOrigin: string,
+): boolean {
+  const body = SC.stepBodyText(e.step)
+  return (
+    body !== null &&
+    body === SC.stepBodyText(probe.step) &&
+    operationKey(e) === operationKey(probe) &&
+    evaluateOriginParity(e, probe).ok &&
+    !requestPlaneParityGap(planeExchange(e, fallbackOrigin), planeExchange(probe, fallbackOrigin))
+  )
+}
+
 /**
  * The recorded steps as the effect check reads them. A cited read may show that the delivery id was absent only inside the
  * window `control < read < probe` (sealed host order), after every other recorded request to the hook that may have run
@@ -588,7 +604,7 @@ function mayHaveRegisteredKey(
  * about the probe. Uncited steps stay in the list, because any earlier read that held the id still vetoes.
  */
 function recordedSteps(
-  { entries, citedExchangeIds }: WebhookCausalInput,
+  { entries, citedExchangeIds, target }: WebhookCausalInput,
   control: WebhookTranscriptEntry,
   probe: WebhookTranscriptEntry,
 ): RecordedStep[] {
@@ -604,6 +620,7 @@ function recordedSteps(
       cited && strictlyBefore(e, probe) && [control, ...deliveries].every(d => strictlyBefore(d, e))
     return {
       ...{ step: e.step, cited, followsEveryDelivery },
+      isProbeDelivery: e === probe || repeatsDelivery(e, probe, target.origin),
       wireAuthCustody: e.wireAuthCustody ?? null,
     }
   })

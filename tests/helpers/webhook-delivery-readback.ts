@@ -112,4 +112,7 @@ export const citingReadback = (cited: readonly string[]): string[] => [
 
 /** `steps` as one receipt cites them all, with no other delivery to the hook recorded beside them. */
 export const citedSteps = (steps: readonly ImpactStep[]): RecordedStep[] =>
-  steps.map(step => ({ step, cited: true, followsEveryDelivery: true, wireAuthCustody: null }))
+  steps.map(step => ({
+    ...{ step, cited: true, followsEveryDelivery: true, wireAuthCustody: null },
+    isProbeDelivery: step.arm === 'probe',
+  }))

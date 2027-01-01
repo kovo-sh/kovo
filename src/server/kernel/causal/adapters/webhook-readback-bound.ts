@@ -34,6 +34,8 @@ export interface RecordedStep {
   readonly cited: boolean
   /** No other recorded delivery to the hook may have run between this step and the probe, or across this step. */
   readonly followsEveryDelivery: boolean
+  /** The step is the probe, or the probe's exact request sent again. */
+  readonly isProbeDelivery: boolean
   /** The cookies the broker saw on the wire, by run-scoped HMAC; `null`: the host attested none for this exchange. */
   readonly wireAuthCustody: Readonly<HostWireAuthCustody> | null
 }
@@ -295,13 +297,6 @@ export function webhookReadbackBound(
     sameOriginGet(other) &&
     sentOf(other) === sent &&
     (other.actor?.handle ?? null) === (read.actor?.handle ?? null)
-  /** `step` is the probe, or the same delivery sent again. */
-  const isProbeDelivery = (step: ImpactStep): boolean =>
-    step === probe ||
-    ((step.method ?? '').toUpperCase() === (probe.method ?? '').toUpperCase() &&
-      normalizeExchangeOrigin(step) === pOrigin &&
-      sentOf(step) !== null &&
-      sentOf(step) === sentOf(probe))
   /**
    * `readback` asked for the list of `baseline` ({@link sameHeaders}, {@link sameJar}), directly or through the same read
    * sent again in between: each poll must itself continue an earlier read, whole, so one that also sent a cookie of its
@@ -323,7 +318,7 @@ export function webhookReadbackBound(
       )
       .toSorted((a, b) => (a.step.startedAt ?? 0) - (b.step.startedAt ?? 0))
     for (const next of between) {
-      if (next.wireAuthCustody !== null && isProbeDelivery(next.step))
+      if (next.wireAuthCustody !== null && next.isProbeDelivery)
         for (const r of reads) carryOver(r, next)
       else if (mayRepeat(next.step, readback.step, sent) && continues(next))
         reads.push(listRead(next))
