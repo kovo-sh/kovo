@@ -24,6 +24,7 @@ import { projectDetailWithRollups, workspaceSummaryWithRollups } from './storage
 import { BoundaryRowsRepository } from './storage/repos/boundary-rows.ts'
 import { ModelProfilesRepository } from './storage/repos/model-profiles.ts'
 import { ModelProvidersRepository } from './storage/repos/model-providers.ts'
+import { sweepPublicProjectFiles } from './storage/store-facade-migrations-mvp-cleanup.ts'
 import { sweepRetiredModelCredentials } from './storage/store-facade-migrations-providers.ts'
 import { TeamAuthRepository } from './storage/repos/team-auth.ts'
 import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.ts'
@@ -369,6 +370,8 @@ export class Store {
         listProjectPersonas: projectId => listStoredProjectPersonas(this, projectId),
         busyDeadlineMs: options.busyDeadlineMs,
       })
+      // v22 post-commit half: remove the files of the public projects that the committed migration deleted.
+      if (!this.readOnly) sweepPublicProjectFiles(this.session)
       this.projectsRepo = new ProjectsRepository(this.session)
       this.findingsRepo = new FindingsRepository(this.session)
       this.runsRepo = new RunsRepository(this.session, this.projectsRepo, this.findingsRepo)

@@ -115,9 +115,9 @@ function seedProjectWithAssetsAndModels(dataDir: string, assetCount = 30, profil
 
     db.prepare(`
       INSERT INTO projects (
-        id, workspace_id, tenant_id, name, environment, seeds, default_scope,
+        id, workspace_id, tenant_id, name, seeds, default_scope,
         lab_config, sandbox_write_allowlist, created_at
-      ) VALUES (?, ?, 'default', ?, 'public', ?, ?, NULL, '[]', ?)
+      ) VALUES (?, ?, 'default', ?, ?, ?, NULL, '[]', ?)
     `).run(
       projectId,
       ws.id,
@@ -129,9 +129,8 @@ function seedProjectWithAssetsAndModels(dataDir: string, assetCount = 30, profil
 
     const insertAsset = db.prepare(`
       INSERT INTO project_assets (
-        id, project_id, origin, source, third_party, include_subdomains,
-        prepared, dns_source, access_policy
-      ) VALUES (?, ?, ?, ?, ?, 0, NULL, NULL, NULL)
+        id, project_id, origin, source, third_party, access_policy
+      ) VALUES (?, ?, ?, ?, ?, NULL)
     `)
     for (let i = 0; i < origins.length; i += 1) {
       insertAsset.run(

@@ -595,3 +595,39 @@ export const ranOn = (runs: readonly RigRun[], node: string): string[] =>
 /** The first list `node` was handed in the stream. */
 export const headOf = (runs: readonly RigRun[], node: string): readonly string[] =>
   runs.find(r => r.node === node && r.kind === 'stream' && r.phase === 'start')?.files ?? []
+
+/** The check passed, and every file of the plan ran. */
+export const passed = (out: Fanned, why: string) => {
+  assert.ok(out.kind === 'conclusive' && out.value.result.ok, why)
+  assert.deepEqual([...(out.value.result.ran ?? [])].sort(), FILES)
+}
+
+/** Pools for `firstOnMac`, which asks once for each of these objects. */
+export const ALL_FREE = {}
+export const NO_LINUX = { probes: { [LINUX]: null } } as const
+const firstFiles = new Map<object, Promise<string>>()
+/** The file the tests-only machine gets first in a new rig made with `o`. */
+export function firstOnMac(
+  t: TestContext,
+  o: Parameters<typeof fanoutRig>[1] = ALL_FREE,
+): Promise<string> {
+  const known = firstFiles.get(o)
+  if (known) return known
+  const asked = fanoutRig(t, o)
+    .fanoutHere({})
+    .then(({ runs }) => {
+      const [file] = headOf(runs, MAC)
+      assert.ok(file, 'the tests-only node got a shard')
+      return file
+    })
+  firstFiles.set(o, asked)
+  return asked
+}
+
+/** The file the tests-only machine gets first, and a row of it with every case skipped. */
+export const allSkipped = async (t: TestContext, pool: Parameters<typeof fanoutRig>[1]) => {
+  const file = await firstOnMac(t, pool)
+  const counts = { tests: 4, pass: 0, skipped: 4, todo: 0, skippedNames: null }
+  const row: SuiteCases = { file, ok: true, ...counts, reason: '' }
+  return { file, row, skips: { rows: { [file]: row } } }
+}

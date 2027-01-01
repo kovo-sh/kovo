@@ -7,18 +7,11 @@ export const STORE_COLUMNS: {
   readonly form: number
   readonly tables: Readonly<Record<string, string>>
 } = {
-  form: 21,
+  form: 22,
   tables: {
     api_dependencies:
       'consumer_endpoint_id created_at id observed_transitions persona_handle producer_endpoint_id resource_key ' +
       'run_id sample_resource_id_hash tested_bola',
-    approval_leases:
-      'created_at created_by cross_persona expires_at id last_used_at lease_scope max_uses method origin ' +
-      'persona_handle route_pattern run_id scope_revision source_approval_id status updated_at uses',
-    approval_requests:
-      'assignment_id created_at decided_at decided_by expires_at fail_safe_reason host_floor id method origin ' +
-      'original_judge_decision original_risk_level path_and_query persona_handle policy_note rationale ' +
-      'request_preview risk_level run_id scope_revision status',
     assignments:
       'approval_parked_at asset_id attempt checks created_at goal_revision id input_assignment_id lease ' +
       'lease_expires_at max_turns objective outcome parent_fact_ids phase requests_used run_id scope_revision ' +
@@ -99,11 +92,10 @@ export const STORE_COLUMNS: {
       'calibrated_severity ci_exit_policy cited_spans_json created_at cvss_score cvss_vector effect_data_class ' +
       'exported_tier id label lead_id method operation_key origin packet_sha256 path_template run_id steelman_defense ' +
       'verified_cited_defect_class',
-    project_assets:
-      'access_policy dns_source id include_subdomains origin prepared project_id source third_party',
+    project_assets: 'access_policy id origin project_id source third_party',
     project_specs: 'content created_at id kind name origin project_id',
     projects:
-      'created_at default_scope environment id lab_config lab_data_stores lab_gateway lab_listed_hosts ' +
+      'created_at default_scope id lab_config lab_data_stores lab_gateway lab_listed_hosts ' +
       'lab_sign_in_providers lab_vendor_routes name sandbox_write_allowlist seeds tenant_id workspace_id',
     replay_specs:
       'assignment_id attempt_count created_at finding_id goal_revision id last_verification_diff proof_artifact_id ' +
@@ -120,9 +112,9 @@ export const STORE_COLUMNS: {
     runs:
       'allow_web_search approval_policy approved approved_endpoint_patterns approved_persona_ids asset_origins ' +
       'auth_origins budget_requests budget_usd candidates capability_tier coordinator_id created_at declined_origins ' +
-      'dynamic_step_budget environment_mode goal goal_revision id judging_usd label max_rps_per_origin ' +
+      'dynamic_step_budget goal goal_revision id judging_usd label max_rps_per_origin ' +
       'multi_trial_enabled original_goal phase phase0_completed_at project_id proof_attempts reserved_usd review_plan round_no ' +
-      'route_denylist scope_revision session_epoch source_mode spent_requests spent_tokens spent_usd status tenant_id ' +
+      'scope_revision session_epoch spent_requests spent_tokens spent_usd status tenant_id ' +
       'turns_used unfinished_checks worker_concurrency worker_max_turns workspace_id',
     second_order_canaries:
       'assignment_id created_at id injected_endpoint injected_origin injected_param injected_persona marker run_id ' +
