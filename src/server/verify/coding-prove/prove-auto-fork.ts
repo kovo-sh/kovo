@@ -338,9 +338,10 @@ export async function runInProveFork(
     }
     if (now.universe.kind === 'uncommitted') installProveFork(core, state, out, 'explicit')
   }
-  const { universe, raceTwins } = state.fork
-  // A race replay pass runs the whole script on its twin's own fork: `kovo.fork` joins it.
-  if (raceTwins.kind === 'replaying' && universe.kind === 'fork_scope') return run()
+  const { universe, raceTwins, sibling } = state.fork
+  // A race replay pass, or a harmless sibling's, runs the whole script on its twin's own fork: `kovo.fork` joins it.
+  const wholeScript = raceTwins.kind === 'replaying' || sibling.kind === 'harmless_sibling'
+  if (wholeScript && universe.kind === 'fork_scope') return run()
   switch (universe.kind) {
     case 'prove_auto_fork':
     case 'fork_settling':
