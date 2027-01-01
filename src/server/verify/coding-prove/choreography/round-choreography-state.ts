@@ -29,9 +29,10 @@ export interface MadeUpTwinReport {
 }
 
 /**
- * What the round learned from asking for a probe's page with made-up credentials. `settled`: the target answered, and
- * `isPublic` when it served the owner's planted value, so any cookie opens the page. `unobserved`: the send failed, or the
- * target answered it `429` / `5xx`, so whether any cookie opens the page is unknown (`answer`: what came back).
+ * What the round learned from asking for a probe's page with made-up credentials, and then, where those did not open it,
+ * with the cookies the start page hands a visitor. `settled`: the target answered, and
+ * `isPublic` when it served the owner's planted value, so the page is public. `unobserved`: the send failed, or the
+ * target answered it `429` / `5xx`, so whether the page is public is unknown (`answer`: what came back).
  */
 export type MadeUpTwinOutcome =
   | {
@@ -56,7 +57,7 @@ export interface RoundChoreographyState {
   readonly transcript: CandidateTranscriptOverlay
   /** The operations a `raw429` hop of the round measured (`prove-rate-limit-probe.ts` `hopRetryAfterPolicyOf`). */
   readonly measuredLimits: Set<string>
-  /** The one made-up twin asked per probe, by the probe's exchange id (`anon-control.ts` `sendMadeUpTwin`). */
+  /** What the page twins of a probe settled, by the probe's exchange id (`public-page-twins.ts` `sendPageTwins`). */
   readonly madeUpTwins: Map<string, MadeUpTwinOutcome>
   /** The (claim, probe) pairs whose made-up read was reported (`prepared-arm-settlement.ts`): a tactic pass repeats none. */
   readonly reportedTwins: Set<string>
