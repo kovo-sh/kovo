@@ -12,6 +12,7 @@ import type {
   HostWireAuthCustody,
   NecessityCookie,
   NecessityProof,
+  NecessityStatus,
   RefusalProof,
   SetCookieTransition,
   WireAuthCustodyPlane,
@@ -147,13 +148,17 @@ const sealNecessityCookie = (c: Readonly<Record<string, unknown>>): NecessityCoo
         ...{ name: c.name, valueHmac: c.valueHmac, rootHmac: c.rootHmac },
       }) as NecessityCookie)
     : null
+/** The {@link NecessityStatus} values. Any other status may come from a proxy, a limit or a missing preference. */
+const SIGNED_OUT: Readonly<Record<NecessityStatus, true>> = Object.freeze({ 200: true, 401: true })
+const isSignedOut = (status: unknown): status is NecessityStatus =>
+  typeof status === 'number' && Object.hasOwn(SIGNED_OUT, status)
 function sealNecessityProof(p: Readonly<Record<string, unknown>>): NecessityProof | null {
   const withheld = isRecord(p.withheld) ? sealNecessityCookie(p.withheld) : null,
     renewed = sealAll(p.renewed, sealNecessityCookie),
     steady = sealAll(p.steady, c => sealAtom({ carrier: 'cookie', ...c })),
     { status, proofExchangeId } = p
   if (!withheld || !renewed || !steady || !nonBlank(proofExchangeId)) return null
-  if (typeof status !== 'number' || !Number.isInteger(status)) return null
+  if (!isSignedOut(status)) return null
   const sent = steady.map(({ name, valueHmac }) => Object.freeze({ name, valueHmac }))
   return Object.freeze({
     ...{ withheld, renewed, steady: Object.freeze(sent), status, proofExchangeId },
@@ -165,8 +170,8 @@ const bagOf = (xs: readonly (readonly string[])[]): string =>
 /**
  * Seal the reads that showed each of several renewed `cookies` is needed: one stored read per cookie, that left out this
  * one and carried every steady cookie at its value on this hop and every other renewed one, under one value each in all of
- * them. Without a whole set a mere preference may ride among them. Anything else: `null`. Whether each `status` is an
- * answer at all is the caller's reading ({@link necessityStatusesOf}), as `basis` is in {@link renewedWithin}.
+ * them, and was answered as a signed-out caller. Without a whole set a mere preference may ride among them, and every rule
+ * that reads the sealed session would take its turns for the session's. Anything else: `null`.
  */
 function sealNecessity(
   raw: unknown,
@@ -344,9 +349,6 @@ export function sharesSealedLineage(a: SealedWireAuthCustody, b: SealedWireAuthC
   }
   return reaches(a, b) || reaches(b, a)
 }
-/** The status of every read that showed a renewed cookie of `c` is needed (none: at most one was renewed). */
-export const necessityStatusesOf = (c: SealedWireAuthCustody): readonly number[] =>
-  ((c && renewalOf(c.hostPersonaBinding))?.necessityProofs ?? []).map(p => p.status)
 /** What {@link renewedWithin} reads of an exchange. */
 interface CustodyHop {
   readonly wireAuthCustody: SealedWireAuthCustody

@@ -26,7 +26,11 @@ import {
 } from './persona-identity-reads.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { RawHttpResponse } from './broker-types.ts'
-import type { NecessityProof, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
+import type {
+  NecessityProof,
+  NecessityStatus,
+  WireBindingHmac,
+} from '../../core/ports/kernel-host-ports.ts'
 import {
   type CookieAtom,
   isUnnamedProof,
@@ -323,14 +327,30 @@ type Necessity =
   | { readonly kind: 'unknown' }
 
 /**
- * Leave out each of several renewed cookies in turn, beside the steady ones: an answer that still names somebody, or none
- * at all, refutes them. Sent before the renewed ones ride alone: a preference among them would name the persona there too.
+ * The status of `answer` when the app took the caller for a signed-out one (`null`: it did not, or something else may have
+ * answered). A page served with a `200` must be the very one it gives the steady cookies alone, `signedOut`: a page that
+ * only leaves the name out may do so because a preference is missing.
+ */
+function signedOutStatus(
+  answer: IdentityAnswer,
+  signedOut: IdentityAnswer,
+): NecessityStatus | null {
+  const { status, body } = answer
+  if (status === 401) return status
+  const isSamePage = body !== null && signedOut.status === status && signedOut.body === body
+  return status === 200 && isSamePage ? status : null
+}
+
+/**
+ * Leave out each of several renewed cookies in turn, beside the steady ones: any answer but that of a signed-out caller
+ * ({@link signedOutStatus}) refutes them. Sent before the renewed ones ride alone: a preference among them would name the persona there too.
  */
 async function askEachNeeded(
   x: HopRenewalInput,
   companion: CompanionProofInput,
   page: string,
   { steady, renewed }: OpenCompanion,
+  signedOut: IdentityAnswer,
 ): Promise<Necessity> {
   const proofs: NecessityProof[] = []
   const cookieOf = ({ name, valueHmac, root }: RenewedCookie) => ({
@@ -340,10 +360,11 @@ async function askEachNeeded(
     const others = renewed.filter(r => r !== withheld)
     const only = [...steady, ...others]
     const answer = await companion.askCompanion(page, only, { rides: 'partial' })
-    const { status, exchangeId } = answer
+    const { exchangeId } = answer
     if (!rodeAlone(answer.atoms, only)) return { kind: 'unknown' }
     const isNamed = companion.reads.namesAnyPersona(x.runKey, x.store.origin, answer)
-    if (!isSettledStatus(status) || isNamed) return { kind: 'refuted', status }
+    const status = signedOutStatus(answer, signedOut)
+    if (status === null || isNamed) return { kind: 'refuted', status: answer.status }
     if (exchangeId === null) return { kind: 'unknown' }
     proofs.push({
       ...{ withheld: cookieOf(withheld), renewed: others.map(cookieOf) },
@@ -385,7 +406,7 @@ async function settleCompanion(
   }
   // Known from here on, whatever the renewed cookies say: their session may be over already.
   ledger.noteNonAuthSteady(store, open.cookies.steady)
-  const needed = await askEachNeeded(x, companion, page, open)
+  const needed = await askEachNeeded(x, companion, page, open, without)
   if (needed.kind === 'refuted') settle(needed.status, null)
   if (needed.kind !== 'each_needed') return false
   const alone = await askCompanion(page, open.renewed, { rides: 'renewed', names })

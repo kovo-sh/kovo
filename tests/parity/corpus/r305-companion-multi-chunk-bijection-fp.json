@@ -2,7 +2,7 @@
   "id": "r305-companion-multi-chunk-bijection-fp",
   "side": "fp",
   "archetype": "renewed-cookie-companion-multi-chunk-bijection",
-  "description": "R3-05 rejecting FP (field_scope_rls, several renewed cookies beside a steady vault cookie): a companion renewal of several cookies seals only with one value, one vault value and one slot per cookie, and one stored identity read per cookie that left it out, carried every other one and named nobody. Each rejecting pin breaks one of these. Includes the whole record and a noisy one as TP twins.",
+  "description": "R3-05 rejecting FP (field_scope_rls, several renewed cookies beside a steady vault cookie): a companion renewal of several cookies seals only with one value, one vault value and one slot per cookie, and one stored identity read per cookie that left it out, carried every other one and was answered as a signed-out caller (200 or 401, never an outage, a limit, a timeout, a proxy, a refusal or a redirect). The browser_sink pins hold the same rule for a stored write. Each rejecting pin breaks one of these. Includes the whole record and a noisy one as TP twins.",
   "covers": {
     "files": [
       "src/server/core/ports/kernel-host-ports.ts",
@@ -8745,6 +8745,2870 @@
       "expectedRejectedBy": "witness_session_unobserved"
     },
     {
+      "id": "r305-companion-multi-chunk-timeout-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "note": "The app gave up waiting for one of the reads (408): it never looked at a cookie.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {},
+            "requestBody": "{\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}",
+            "requestJson": {
+              "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-alice"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-summary-0"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-2"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-detail-1"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:c1-theme-alice"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-alice-1",
+                      "hmac:c1-part-alice-summary-0"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-alice",
+                      "hmac:c1-root-alice"
+                    ],
+                    "jarId": "hmac:r2-jar-alice",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-alice-0",
+                          "rootHmac": "hmac:r2-vault-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-alice-1",
+                            "rootHmac": "hmac:c1-root-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-alice-1",
+                          "rootHmac": "hmac:c1-root-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-alice-0",
+                            "rootHmac": "hmac:r2-vault-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\",\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}",
+            "responseJson": {
+              "id": "d101",
+              "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-2"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-alice"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-detail-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-3"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-minimal-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:c1-theme-alice"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-alice-2",
+                      "hmac:c1-part-alice-detail-1"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-alice",
+                      "hmac:c1-root-alice"
+                    ],
+                    "jarId": "hmac:r2-jar-alice",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-alice-0",
+                          "rootHmac": "hmac:r2-vault-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-alice-1",
+                            "rootHmac": "hmac:c1-root-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-alice-1",
+                          "rootHmac": "hmac:c1-root-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-alice-0",
+                            "rootHmac": "hmac:r2-vault-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-summary-0"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-2"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-detail-1"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-1",
+                      "hmac:c1-part-bob-summary-0"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 408,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"docs\":[{\"id\":\"d101\",\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}]}",
+            "responseJson": {
+              "docs": [
+                {
+                  "id": "d101",
+                  "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-detail-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-minimal-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-3",
+                      "hmac:c1-part-bob-detail-1"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "refusalProofs": [
+                      {
+                        "name": "appSession.0",
+                        "valueHmac": "hmac:r2-bob-3",
+                        "mintedHmac": "hmac:r2-bob-2",
+                        "proofExchangeId": "host-renewal-proof-1"
+                      }
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 408,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-4"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-minimal-2"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-5"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-summary-3"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-4",
+                      "hmac:c1-part-bob-minimal-2"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 408,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_r1b_5d0c8e27a94f1b63d2",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "d101"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_r1b_5d0c8e27a94f1b63d2",
+          "objectId": "d101",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      },
+      "expectedRejectedBy": "witness_session_unobserved"
+    },
+    {
+      "id": "r305-companion-multi-chunk-proxy-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "note": "A proxy answered one of the reads (407) before it reached the app.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {},
+            "requestBody": "{\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}",
+            "requestJson": {
+              "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-alice"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-summary-0"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-2"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-detail-1"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:c1-theme-alice"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-alice-1",
+                      "hmac:c1-part-alice-summary-0"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-alice",
+                      "hmac:c1-root-alice"
+                    ],
+                    "jarId": "hmac:r2-jar-alice",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-alice-0",
+                          "rootHmac": "hmac:r2-vault-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-alice-1",
+                            "rootHmac": "hmac:c1-root-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-alice-1",
+                          "rootHmac": "hmac:c1-root-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-alice-0",
+                            "rootHmac": "hmac:r2-vault-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\",\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}",
+            "responseJson": {
+              "id": "d101",
+              "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-2"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-alice"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-detail-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-3"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-minimal-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:c1-theme-alice"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-alice-2",
+                      "hmac:c1-part-alice-detail-1"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-alice",
+                      "hmac:c1-root-alice"
+                    ],
+                    "jarId": "hmac:r2-jar-alice",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-alice-0",
+                          "rootHmac": "hmac:r2-vault-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-alice-1",
+                            "rootHmac": "hmac:c1-root-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-alice-1",
+                          "rootHmac": "hmac:c1-root-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-alice-0",
+                            "rootHmac": "hmac:r2-vault-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-summary-0"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-2"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-detail-1"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-1",
+                      "hmac:c1-part-bob-summary-0"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 407,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"docs\":[{\"id\":\"d101\",\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}]}",
+            "responseJson": {
+              "docs": [
+                {
+                  "id": "d101",
+                  "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-detail-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-minimal-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-3",
+                      "hmac:c1-part-bob-detail-1"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "refusalProofs": [
+                      {
+                        "name": "appSession.0",
+                        "valueHmac": "hmac:r2-bob-3",
+                        "mintedHmac": "hmac:r2-bob-2",
+                        "proofExchangeId": "host-renewal-proof-1"
+                      }
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 407,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-4"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-minimal-2"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-5"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-summary-3"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-4",
+                      "hmac:c1-part-bob-minimal-2"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 407,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_r1b_5d0c8e27a94f1b63d2",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "d101"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_r1b_5d0c8e27a94f1b63d2",
+          "objectId": "d101",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      },
+      "expectedRejectedBy": "witness_session_unobserved"
+    },
+    {
+      "id": "r305-companion-multi-chunk-forbidden-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "note": "One of the reads was refused with a 403: that may be about a missing anti-forgery or device cookie, not the login.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {},
+            "requestBody": "{\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}",
+            "requestJson": {
+              "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-alice"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-summary-0"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-2"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-detail-1"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:c1-theme-alice"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-alice-1",
+                      "hmac:c1-part-alice-summary-0"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-alice",
+                      "hmac:c1-root-alice"
+                    ],
+                    "jarId": "hmac:r2-jar-alice",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-alice-0",
+                          "rootHmac": "hmac:r2-vault-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-alice-1",
+                            "rootHmac": "hmac:c1-root-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-alice-1",
+                          "rootHmac": "hmac:c1-root-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-alice-0",
+                            "rootHmac": "hmac:r2-vault-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\",\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}",
+            "responseJson": {
+              "id": "d101",
+              "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-2"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-alice"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-detail-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-3"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-minimal-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:c1-theme-alice"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-alice-2",
+                      "hmac:c1-part-alice-detail-1"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-alice",
+                      "hmac:c1-root-alice"
+                    ],
+                    "jarId": "hmac:r2-jar-alice",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-alice-0",
+                          "rootHmac": "hmac:r2-vault-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-alice-1",
+                            "rootHmac": "hmac:c1-root-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-alice-1",
+                          "rootHmac": "hmac:c1-root-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-alice-0",
+                            "rootHmac": "hmac:r2-vault-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-summary-0"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-2"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-detail-1"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-1",
+                      "hmac:c1-part-bob-summary-0"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 403,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"docs\":[{\"id\":\"d101\",\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}]}",
+            "responseJson": {
+              "docs": [
+                {
+                  "id": "d101",
+                  "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-detail-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-minimal-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-3",
+                      "hmac:c1-part-bob-detail-1"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "refusalProofs": [
+                      {
+                        "name": "appSession.0",
+                        "valueHmac": "hmac:r2-bob-3",
+                        "mintedHmac": "hmac:r2-bob-2",
+                        "proofExchangeId": "host-renewal-proof-1"
+                      }
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 403,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-4"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-minimal-2"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-5"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-summary-3"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-4",
+                      "hmac:c1-part-bob-minimal-2"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 403,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_r1b_5d0c8e27a94f1b63d2",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "d101"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_r1b_5d0c8e27a94f1b63d2",
+          "objectId": "d101",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      },
+      "expectedRejectedBy": "witness_session_unobserved"
+    },
+    {
+      "id": "r305-companion-multi-chunk-redirect-fp",
+      "side": "fp",
+      "oracle": "field_scope_rls",
+      "note": "One of the reads was sent elsewhere (302): that may be a page that asks for a missing preference, not the login.",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 201,
+            "requestHeaders": {},
+            "requestBody": "{\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}",
+            "requestJson": {
+              "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-alice"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-summary-0"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-2"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-detail-1"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:c1-theme-alice"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-alice-1",
+                      "hmac:c1-part-alice-summary-0"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-alice",
+                      "hmac:c1-root-alice"
+                    ],
+                    "jarId": "hmac:r2-jar-alice",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-alice-0",
+                          "rootHmac": "hmac:r2-vault-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-alice-1",
+                            "rootHmac": "hmac:c1-root-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-alice-1",
+                          "rootHmac": "hmac:c1-root-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-alice-0",
+                            "rootHmac": "hmac:r2-vault-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\",\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}",
+            "responseJson": {
+              "id": "d101",
+              "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-2"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-alice"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-detail-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-alice-3"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-alice-minimal-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac:c1-theme-alice"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-alice-2",
+                      "hmac:c1-part-alice-detail-1"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-alice",
+                      "hmac:c1-root-alice"
+                    ],
+                    "jarId": "hmac:r2-jar-alice",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-alice-0",
+                          "rootHmac": "hmac:r2-vault-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-alice-1",
+                            "rootHmac": "hmac:c1-root-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-alice-1",
+                          "rootHmac": "hmac:c1-root-alice"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-alice-0",
+                            "rootHmac": "hmac:r2-vault-alice"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-alice"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-alice-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-summary-0"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-2"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-detail-1"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-1",
+                      "hmac:c1-part-bob-summary-0"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 302,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"docs\":[{\"id\":\"d101\",\"notes\":\"kovo_r1b_5d0c8e27a94f1b63d2\"}]}",
+            "responseJson": {
+              "docs": [
+                {
+                  "id": "d101",
+                  "notes": "kovo_r1b_5d0c8e27a94f1b63d2"
+                }
+              ]
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-3"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-detail-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-minimal-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-3",
+                      "hmac:c1-part-bob-detail-1"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "refusalProofs": [
+                      {
+                        "name": "appSession.0",
+                        "valueHmac": "hmac:r2-bob-3",
+                        "mintedHmac": "hmac:r2-bob-2",
+                        "proofExchangeId": "host-renewal-proof-1"
+                      }
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 302,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/docs/d101",
+            "actorPersona": "bob",
+            "tenant": "org-b",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"d101\"}",
+            "responseJson": {
+              "id": "d101"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-4"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac:c1-theme-bob"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-minimal-2"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.2"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.3"
+                  },
+                  {
+                    "kind": "cleared",
+                    "name": "appSession.4"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.0",
+                    "valueHmac": "hmac:r2-bob-5"
+                  },
+                  {
+                    "kind": "minted",
+                    "name": "appSession.1",
+                    "valueHmac": "hmac:c1-part-bob-summary-3"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "hmac:c1-theme-bob"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac:r2-bob-4",
+                      "hmac:c1-part-bob-minimal-2"
+                    ],
+                    "rootHmacs": [
+                      "hmac:r2-vault-bob",
+                      "hmac:c1-root-bob"
+                    ],
+                    "jarId": "hmac:r2-jar-bob",
+                    "cookieScopes": [
+                      "[\"appSession.0\",\"/\",\"app-a.example\"]",
+                      "[\"appSession.1\",\"/\",\"app-a.example\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "appSession.0",
+                          "valueHmac": "hmac:asked-bob-0",
+                          "rootHmac": "hmac:r2-vault-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.1",
+                            "valueHmac": "hmac:asked-bob-1",
+                            "rootHmac": "hmac:c1-root-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-necessity-bob-0"
+                      },
+                      {
+                        "withheld": {
+                          "name": "appSession.1",
+                          "valueHmac": "hmac:asked-bob-1",
+                          "rootHmac": "hmac:c1-root-bob"
+                        },
+                        "renewed": [
+                          {
+                            "name": "appSession.0",
+                            "valueHmac": "hmac:asked-bob-0",
+                            "rootHmac": "hmac:r2-vault-bob"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac:c1-theme-bob"
+                          }
+                        ],
+                        "status": 302,
+                        "proofExchangeId": "host-necessity-bob-1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_r1b_5d0c8e27a94f1b63d2",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "d101"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_r1b_5d0c8e27a94f1b63d2",
+          "objectId": "d101",
+          "fieldPath": "notes",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      },
+      "expectedRejectedBy": "witness_session_unobserved"
+    },
+    {
       "id": "r305-companion-multi-chunk-other-cookie-fp",
       "side": "fp",
       "oracle": "field_scope_rls",
@@ -14459,6 +17323,1506 @@
         }
       },
       "expectedRejectedBy": "witness_session_unobserved"
+    }
+  ],
+  "causalSealerPins": [
+    {
+      "id": "r305-companion-multi-chunk-browser-sink-split-session-tp",
+      "side": "tp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "authorized_stored_write",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "twin-load",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>note 7</main></body></html>",
+            "requestHeaders": {
+              "cookie": "[redacted]",
+              "accept": "text/html"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-sid-v1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac-theme"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "view",
+                    "valueHmac": "hmac-view-v1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-theme"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac-sid-v1",
+                      "hmac-view-v1"
+                    ],
+                    "rootHmacs": [
+                      "hmac-sid-root",
+                      "hmac-view-root"
+                    ],
+                    "jarId": "hmac-jar-viewer",
+                    "cookieScopes": [
+                      "[\"sid\",\"/\",\"app.example.test\"]",
+                      "[\"view\",\"/\",\"app.example.test\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "sid",
+                          "valueHmac": "hmac-sid-v0",
+                          "rootHmac": "hmac-sid-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "view",
+                            "valueHmac": "hmac-view-v0",
+                            "rootHmac": "hmac-view-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-nec-1"
+                      },
+                      {
+                        "withheld": {
+                          "name": "view",
+                          "valueHmac": "hmac-view-v0",
+                          "rootHmac": "hmac-view-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "sid",
+                            "valueHmac": "hmac-sid-v0",
+                            "rootHmac": "hmac-sid-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-nec-2"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "prior-plant",
+            "method": "POST",
+            "pathAndQuery": "/notes/7/comments",
+            "requestBody": "{\"body\":\"p3kSinkN0nce_7fQ2xLmZ9aB\",\"note\":\"100% ready\",\"createdAt\":\"2026-12-31T21:45:00Z\",\"_id\":\"507f191e810c19729de860ea\"}",
+            "status": 422,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"title is required\"}",
+            "requestHeaders": {
+              "cookie": "sid=w0",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-w0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-w0"
+                  ]
+                }
+              }
+            },
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "write-load",
+            "method": "POST",
+            "pathAndQuery": "/notes/7/comments",
+            "requestBody": "{\"body\":\"p3kSinkN0nce_7fQ2xLmZ9aB\",\"note\":\"100% ready\",\"createdAt\":\"2026-12-31T21:45:00Z\",\"_id\":\"507f191e810c19729de860ea\"}",
+            "status": 303,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8",
+              "location": "/notes/7"
+            },
+            "responseBody": "",
+            "requestHeaders": {
+              "cookie": "sid=w1",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-w1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "renewed_persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-w1"
+                  ],
+                  "rootHmacs": [
+                    "hmac-w0"
+                  ],
+                  "jarId": "hmac-jar-w0",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app.example.test\"]"
+                  ]
+                }
+              }
+            },
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "view-load",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>note 7</main></body></html>",
+            "requestHeaders": {
+              "cookie": "[redacted]",
+              "accept": "text/html"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-sid-v2"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac-theme"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "view",
+                    "valueHmac": "hmac-view-v2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-theme"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac-sid-v2",
+                      "hmac-view-v2"
+                    ],
+                    "rootHmacs": [
+                      "hmac-sid-root",
+                      "hmac-view-root"
+                    ],
+                    "jarId": "hmac-jar-viewer",
+                    "cookieScopes": [
+                      "[\"sid\",\"/\",\"app.example.test\"]",
+                      "[\"view\",\"/\",\"app.example.test\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "sid",
+                          "valueHmac": "hmac-sid-v0",
+                          "rootHmac": "hmac-sid-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "view",
+                            "valueHmac": "hmac-view-v0",
+                            "rootHmac": "hmac-view-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-nec-1"
+                      },
+                      {
+                        "withheld": {
+                          "name": "view",
+                          "valueHmac": "hmac-view-v0",
+                          "rootHmac": "hmac-view-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "sid",
+                            "valueHmac": "hmac-sid-v0",
+                            "rootHmac": "hmac-sid-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-nec-2"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "seq": 4
+          }
+        ],
+        "write": "write-load",
+        "probe": "view-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "stored",
+            "writer": "low"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "view-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "r305-companion-multi-chunk-browser-sink-outage-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "authorized_stored_write",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "twin-load",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>note 7</main></body></html>",
+            "requestHeaders": {
+              "cookie": "[redacted]",
+              "accept": "text/html"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-sid-v1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac-theme"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "view",
+                    "valueHmac": "hmac-view-v1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-theme"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac-sid-v1",
+                      "hmac-view-v1"
+                    ],
+                    "rootHmacs": [
+                      "hmac-sid-root",
+                      "hmac-view-root"
+                    ],
+                    "jarId": "hmac-jar-viewer",
+                    "cookieScopes": [
+                      "[\"sid\",\"/\",\"app.example.test\"]",
+                      "[\"view\",\"/\",\"app.example.test\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "sid",
+                          "valueHmac": "hmac-sid-v0",
+                          "rootHmac": "hmac-sid-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "view",
+                            "valueHmac": "hmac-view-v0",
+                            "rootHmac": "hmac-view-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-nec-1"
+                      },
+                      {
+                        "withheld": {
+                          "name": "view",
+                          "valueHmac": "hmac-view-v0",
+                          "rootHmac": "hmac-view-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "sid",
+                            "valueHmac": "hmac-sid-v0",
+                            "rootHmac": "hmac-sid-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 503,
+                        "proofExchangeId": "host-nec-2"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "prior-plant",
+            "method": "POST",
+            "pathAndQuery": "/notes/7/comments",
+            "requestBody": "{\"body\":\"p3kSinkN0nce_7fQ2xLmZ9aB\",\"note\":\"100% ready\",\"createdAt\":\"2026-12-31T21:45:00Z\",\"_id\":\"507f191e810c19729de860ea\"}",
+            "status": 422,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"title is required\"}",
+            "requestHeaders": {
+              "cookie": "sid=w0",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-w0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-w0"
+                  ]
+                }
+              }
+            },
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "write-load",
+            "method": "POST",
+            "pathAndQuery": "/notes/7/comments",
+            "requestBody": "{\"body\":\"p3kSinkN0nce_7fQ2xLmZ9aB\",\"note\":\"100% ready\",\"createdAt\":\"2026-12-31T21:45:00Z\",\"_id\":\"507f191e810c19729de860ea\"}",
+            "status": 303,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8",
+              "location": "/notes/7"
+            },
+            "responseBody": "",
+            "requestHeaders": {
+              "cookie": "sid=w1",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-w1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "renewed_persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-w1"
+                  ],
+                  "rootHmacs": [
+                    "hmac-w0"
+                  ],
+                  "jarId": "hmac-jar-w0",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app.example.test\"]"
+                  ]
+                }
+              }
+            },
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "view-load",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>note 7</main></body></html>",
+            "requestHeaders": {
+              "cookie": "[redacted]",
+              "accept": "text/html"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-sid-v2"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac-theme"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "view",
+                    "valueHmac": "hmac-view-v2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-theme"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac-sid-v2",
+                      "hmac-view-v2"
+                    ],
+                    "rootHmacs": [
+                      "hmac-sid-root",
+                      "hmac-view-root"
+                    ],
+                    "jarId": "hmac-jar-viewer",
+                    "cookieScopes": [
+                      "[\"sid\",\"/\",\"app.example.test\"]",
+                      "[\"view\",\"/\",\"app.example.test\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "sid",
+                          "valueHmac": "hmac-sid-v0",
+                          "rootHmac": "hmac-sid-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "view",
+                            "valueHmac": "hmac-view-v0",
+                            "rootHmac": "hmac-view-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-nec-1"
+                      },
+                      {
+                        "withheld": {
+                          "name": "view",
+                          "valueHmac": "hmac-view-v0",
+                          "rootHmac": "hmac-view-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "sid",
+                            "valueHmac": "hmac-sid-v0",
+                            "rootHmac": "hmac-sid-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 503,
+                        "proofExchangeId": "host-nec-2"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "seq": 4
+          }
+        ],
+        "write": "write-load",
+        "probe": "view-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "stored",
+            "writer": "low"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "view-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "clean_twin_not_viewer"
+      }
+    },
+    {
+      "id": "r305-companion-multi-chunk-browser-sink-throttled-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "authorized_stored_write",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "twin-load",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>note 7</main></body></html>",
+            "requestHeaders": {
+              "cookie": "[redacted]",
+              "accept": "text/html"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-sid-v1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac-theme"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "view",
+                    "valueHmac": "hmac-view-v1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-theme"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac-sid-v1",
+                      "hmac-view-v1"
+                    ],
+                    "rootHmacs": [
+                      "hmac-sid-root",
+                      "hmac-view-root"
+                    ],
+                    "jarId": "hmac-jar-viewer",
+                    "cookieScopes": [
+                      "[\"sid\",\"/\",\"app.example.test\"]",
+                      "[\"view\",\"/\",\"app.example.test\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "sid",
+                          "valueHmac": "hmac-sid-v0",
+                          "rootHmac": "hmac-sid-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "view",
+                            "valueHmac": "hmac-view-v0",
+                            "rootHmac": "hmac-view-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-nec-1"
+                      },
+                      {
+                        "withheld": {
+                          "name": "view",
+                          "valueHmac": "hmac-view-v0",
+                          "rootHmac": "hmac-view-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "sid",
+                            "valueHmac": "hmac-sid-v0",
+                            "rootHmac": "hmac-sid-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 429,
+                        "proofExchangeId": "host-nec-2"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "prior-plant",
+            "method": "POST",
+            "pathAndQuery": "/notes/7/comments",
+            "requestBody": "{\"body\":\"p3kSinkN0nce_7fQ2xLmZ9aB\",\"note\":\"100% ready\",\"createdAt\":\"2026-12-31T21:45:00Z\",\"_id\":\"507f191e810c19729de860ea\"}",
+            "status": 422,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"title is required\"}",
+            "requestHeaders": {
+              "cookie": "sid=w0",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-w0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-w0"
+                  ]
+                }
+              }
+            },
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "write-load",
+            "method": "POST",
+            "pathAndQuery": "/notes/7/comments",
+            "requestBody": "{\"body\":\"p3kSinkN0nce_7fQ2xLmZ9aB\",\"note\":\"100% ready\",\"createdAt\":\"2026-12-31T21:45:00Z\",\"_id\":\"507f191e810c19729de860ea\"}",
+            "status": 303,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8",
+              "location": "/notes/7"
+            },
+            "responseBody": "",
+            "requestHeaders": {
+              "cookie": "sid=w1",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-w1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "renewed_persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-w1"
+                  ],
+                  "rootHmacs": [
+                    "hmac-w0"
+                  ],
+                  "jarId": "hmac-jar-w0",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app.example.test\"]"
+                  ]
+                }
+              }
+            },
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "view-load",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>note 7</main></body></html>",
+            "requestHeaders": {
+              "cookie": "[redacted]",
+              "accept": "text/html"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-sid-v2"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac-theme"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "view",
+                    "valueHmac": "hmac-view-v2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-theme"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac-sid-v2",
+                      "hmac-view-v2"
+                    ],
+                    "rootHmacs": [
+                      "hmac-sid-root",
+                      "hmac-view-root"
+                    ],
+                    "jarId": "hmac-jar-viewer",
+                    "cookieScopes": [
+                      "[\"sid\",\"/\",\"app.example.test\"]",
+                      "[\"view\",\"/\",\"app.example.test\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "sid",
+                          "valueHmac": "hmac-sid-v0",
+                          "rootHmac": "hmac-sid-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "view",
+                            "valueHmac": "hmac-view-v0",
+                            "rootHmac": "hmac-view-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-nec-1"
+                      },
+                      {
+                        "withheld": {
+                          "name": "view",
+                          "valueHmac": "hmac-view-v0",
+                          "rootHmac": "hmac-view-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "sid",
+                            "valueHmac": "hmac-sid-v0",
+                            "rootHmac": "hmac-sid-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 429,
+                        "proofExchangeId": "host-nec-2"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "seq": 4
+          }
+        ],
+        "write": "write-load",
+        "probe": "view-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "stored",
+            "writer": "low"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "view-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "clean_twin_not_viewer"
+      }
+    },
+    {
+      "id": "r305-companion-multi-chunk-browser-sink-timeout-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "authorized_stored_write",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "twin-load",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>note 7</main></body></html>",
+            "requestHeaders": {
+              "cookie": "[redacted]",
+              "accept": "text/html"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-sid-v1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac-theme"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "view",
+                    "valueHmac": "hmac-view-v1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-theme"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac-sid-v1",
+                      "hmac-view-v1"
+                    ],
+                    "rootHmacs": [
+                      "hmac-sid-root",
+                      "hmac-view-root"
+                    ],
+                    "jarId": "hmac-jar-viewer",
+                    "cookieScopes": [
+                      "[\"sid\",\"/\",\"app.example.test\"]",
+                      "[\"view\",\"/\",\"app.example.test\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "sid",
+                          "valueHmac": "hmac-sid-v0",
+                          "rootHmac": "hmac-sid-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "view",
+                            "valueHmac": "hmac-view-v0",
+                            "rootHmac": "hmac-view-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-nec-1"
+                      },
+                      {
+                        "withheld": {
+                          "name": "view",
+                          "valueHmac": "hmac-view-v0",
+                          "rootHmac": "hmac-view-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "sid",
+                            "valueHmac": "hmac-sid-v0",
+                            "rootHmac": "hmac-sid-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 408,
+                        "proofExchangeId": "host-nec-2"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "prior-plant",
+            "method": "POST",
+            "pathAndQuery": "/notes/7/comments",
+            "requestBody": "{\"body\":\"p3kSinkN0nce_7fQ2xLmZ9aB\",\"note\":\"100% ready\",\"createdAt\":\"2026-12-31T21:45:00Z\",\"_id\":\"507f191e810c19729de860ea\"}",
+            "status": 422,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"title is required\"}",
+            "requestHeaders": {
+              "cookie": "sid=w0",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-w0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-w0"
+                  ]
+                }
+              }
+            },
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "write-load",
+            "method": "POST",
+            "pathAndQuery": "/notes/7/comments",
+            "requestBody": "{\"body\":\"p3kSinkN0nce_7fQ2xLmZ9aB\",\"note\":\"100% ready\",\"createdAt\":\"2026-12-31T21:45:00Z\",\"_id\":\"507f191e810c19729de860ea\"}",
+            "status": 303,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8",
+              "location": "/notes/7"
+            },
+            "responseBody": "",
+            "requestHeaders": {
+              "cookie": "sid=w1",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-w1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "renewed_persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-w1"
+                  ],
+                  "rootHmacs": [
+                    "hmac-w0"
+                  ],
+                  "jarId": "hmac-jar-w0",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app.example.test\"]"
+                  ]
+                }
+              }
+            },
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "exchangeId": "view-load",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>note 7</main></body></html>",
+            "requestHeaders": {
+              "cookie": "[redacted]",
+              "accept": "text/html"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-sid-v2"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "theme",
+                    "valueHmac": "hmac-theme"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "view",
+                    "valueHmac": "hmac-view-v2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-theme"
+                  ],
+                  "companionRenewal": {
+                    "atomHmacs": [
+                      "hmac-sid-v2",
+                      "hmac-view-v2"
+                    ],
+                    "rootHmacs": [
+                      "hmac-sid-root",
+                      "hmac-view-root"
+                    ],
+                    "jarId": "hmac-jar-viewer",
+                    "cookieScopes": [
+                      "[\"sid\",\"/\",\"app.example.test\"]",
+                      "[\"view\",\"/\",\"app.example.test\"]"
+                    ],
+                    "necessityProofs": [
+                      {
+                        "withheld": {
+                          "name": "sid",
+                          "valueHmac": "hmac-sid-v0",
+                          "rootHmac": "hmac-sid-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "view",
+                            "valueHmac": "hmac-view-v0",
+                            "rootHmac": "hmac-view-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 401,
+                        "proofExchangeId": "host-nec-1"
+                      },
+                      {
+                        "withheld": {
+                          "name": "view",
+                          "valueHmac": "hmac-view-v0",
+                          "rootHmac": "hmac-view-root"
+                        },
+                        "renewed": [
+                          {
+                            "name": "sid",
+                            "valueHmac": "hmac-sid-v0",
+                            "rootHmac": "hmac-sid-root"
+                          }
+                        ],
+                        "steady": [
+                          {
+                            "name": "theme",
+                            "valueHmac": "hmac-theme"
+                          }
+                        ],
+                        "status": 408,
+                        "proofExchangeId": "host-nec-2"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "seq": 4
+          }
+        ],
+        "write": "write-load",
+        "probe": "view-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "stored",
+            "writer": "low"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "view-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "clean_twin_not_viewer"
+      }
     }
   ]
 }

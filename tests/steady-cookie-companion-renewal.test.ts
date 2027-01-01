@@ -194,6 +194,68 @@ function viewApp(rolls = false) {
   return { handler }
 }
 
+/**
+ * Two cookies, `sid` and `view`, both turned on every answer. `either_half`: together they are the session, and the feed
+ * shows any member the notes (the flaw). A status: `sid` is the session and `view` a preference every member has; the check
+ * page answers a member without one with that status and no name, and only the `detail` view of a record has the notes.
+ */
+function guestPageApp(withoutView: 'either_half' | number) {
+  const sessions = new Map<string, User>(USERS.map(u => [SID[u], u]))
+  const halves = new Map<string, string>(USERS.map(u => [SID[u], `start.${u}`]))
+  const docs: { id: string; owner: User; notes: string }[] = []
+  const unnamed: number[] = []
+  const isSplit = withoutView === 'either_half'
+  let issued = 0
+  const handler = readBody((req, res, raw) => {
+    const { pathname } = new URL(req.url ?? '/', 'http://app-a.example')
+    const valueOf = (name: string) =>
+      new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1] ?? null
+    const [sid, view] = [valueOf('sid') ?? '', valueOf('view')]
+    const isWhole = !isSplit || halves.get(sid) === view
+    const user = isWhole ? sessions.get(sid) : undefined
+    const reply = (status: number, body: object): void => {
+      const [shown = '', owner = 'visitor'] = (view ?? '').split('.')
+      const turned = VIEWS[(VIEWS.findIndex(v => v === shown) + 1) % VIEWS.length]
+      const next = isSplit ? `half-${(issued += 1)}-7d2f.${owner}` : `${turned}.${owner}`
+      const lines = user || !isSplit ? [`view=${next}; Path=/`] : []
+      if (user) {
+        const renewed = `renewed-${(issued += 1)}-${user}-4b8e2d6f1a`
+        sessions.set(renewed, user)
+        halves.set(renewed, next)
+        lines.push(`sid=${renewed}; Path=/; HttpOnly`)
+      }
+      const moved = status === 302 ? { location: '/welcome' } : {}
+      res.writeHead(status, {
+        'content-type': 'application/json',
+        ...moved,
+        ...(lines.length > 0 ? { 'set-cookie': lines } : {}),
+      })
+      res.end(JSON.stringify(body))
+    }
+    if (pathname === '/api/me') {
+      if (!user) return reply(200, { guest: true })
+      if (isSplit || view !== null) return reply(200, { id: `user-${user}` })
+      unnamed.push(withoutView)
+      return reply(withoutView, { hint: 'choose a view' })
+    }
+    if (!user) return reply(401, { error: 'unauthorized' })
+    if (req.method === 'POST') {
+      docs.push({ id: `d${docs.length + 101}`, owner: user, notes: JSON.parse(raw).notes })
+      return reply(201, { id: docs.at(-1)!.id })
+    }
+    const doc = docs.find(d => pathname.startsWith(`/api/docs/${d.id}`))
+    if (!doc) return reply(404, { error: 'not_found' })
+    const { id, notes } = doc
+    if (!isSplit) return reply(200, view?.startsWith('detail.') ? { id, notes } : { id })
+    if (pathname.endsWith('/activity')) return reply(200, { id, events: [{ kind: 'edit', notes }] })
+    return reply(200, doc.owner === user ? { id, notes } : { id })
+  })
+  return { handler, unnamed }
+}
+const threeCookies = (u: User): Login => ({
+  cookies: { sid: SID[u], view: `start.${u}`, theme: THEME[u] },
+})
+
 // ---- the host ----
 
 type Login = {
@@ -427,6 +489,29 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
       assert.deepEqual(companions, [])
       assert.deepEqual(standings, ['alice refuted', 'bob refuted'], 'asked once per persona')
     })
+  it('TP twin: a session split over two cookies confirms where the check page serves a signed-out caller a 200', async t => {
+    const rt = await rig(t, guestPageApp('either_half'), threeCookies)
+    const out = await rt.kernel.runProofScript(FIELD)
+    assert.equal(out.confirmed, true, why(out))
+    const { companions, standings } = custodyOf(rt)
+    assert.deepEqual([...new Set(standings)].sort(), ['alice proven', 'bob proven'])
+    assert.ok(companions.some(c => c.necessityProofs?.every(p => p.status === 200)))
+  })
+  // Without the view the check page gives no name, though the session is alive: that is not a signed-out caller's answer.
+  for (const status of [200, 204, 302, 400, 403, 404, 407, 408, 425, 429, 503])
+    for (const lead of [0, 1, 2])
+      it(`clean twin: a turning view whose absence is answered with ${status} and no name is refuted (${lead} reads before)`, async t => {
+        const app = guestPageApp(status)
+        const rt = await rig(t, app, threeCookies)
+        const turns = "await kovo.user(b.id).fetch('/api/none')\n".repeat(lead)
+        const script = fieldScope.replace("await kovo.control('beforeRead'", `${turns}$&`)
+        const out = await rt.kernel.runProofScript({ ...FIELD, script })
+        assert.equal(out.confirmed, false, why(out))
+        const { companions, standings } = custodyOf(rt)
+        assert.ok(app.unnamed.length > 0, 'the host asked without the view')
+        assert.deepEqual(companions, [])
+        assert.deepEqual([...new Set(standings)].sort(), ['alice refuted', 'bob refuted'])
+      })
   it('clean twin: two personas that share a login cookie stay one principal', async t => {
     const shared = (u: User): Login => ({ cookies: { sid: SID[u], theme: 'sso-user-7-20c4d1' } })
     const rt = await rig(t, rollingApp(ROLLING), shared)
@@ -658,6 +743,40 @@ describe('the kernel reads a companion renewal', () => {
     const raw = custody('s2', { hostPersonaBinding: nulled })
     const b = sealWireAuthCustody({ kind: 'projected', custody: raw })?.hostPersonaBinding
     assert.deepEqual(b, { kind: 'persona', personaHandle: 'bob', atomHmacs: ['dark'] }, 'null')
+  })
+  it('seals several renewed cookies only where each read was answered as a signed-out caller', () => {
+    const cookieOf = (name: string) => ({
+      ...{ name, valueHmac: h(`${name}-0`), rootHmac: h(`${name}-root`) },
+    })
+    const split = (status: unknown) => {
+      const proofs = [
+        ['sid', 'view', 401],
+        ['view', 'sid', status],
+      ].map(([withheld, other, answered]) => ({
+        ...{ withheld: cookieOf(String(withheld)), renewed: [cookieOf(String(other))] },
+        steady: [{ name: 'theme', valueHmac: h('dark') }],
+        ...{ status: answered, proofExchangeId: `read-without-${String(withheld)}` },
+      }))
+      const companionRenewal = {
+        ...{ atomHmacs: [h('s2'), h('v2')], rootHmacs: [h('sid-root'), h('view-root')] },
+        ...{ jarId: h('jar'), cookieScopes: [SLOT, '["view","/","app-a.example"]'] },
+        necessityProofs: proofs,
+      }
+      const c = seal({
+        ...custody('s2'),
+        wireCredentialAtoms: [atom('sid', 's2'), atom('theme', 'dark'), atom('view', 'v2')],
+        hostPersonaBinding: {
+          ...{ kind: 'persona', personaHandle: 'bob', atomHmacs: [h('dark')] },
+          companionRenewal,
+        } as unknown as HostPersonaBinding,
+      })
+      assert.ok(c?.hostPersonaBinding.kind === 'persona', String(status))
+      return c.hostPersonaBinding.companionRenewal !== undefined
+    }
+    const every = Array.from({ length: 1000 }, (_, status) => status)
+    assert.deepEqual(every.filter(split), [200, 401])
+    for (const status of [undefined, null, '401', 401.5, -401, NaN, 'toString', [401]])
+      assert.equal(split(status), false, String(status))
   })
   it('one session runs from the vault values through every renewal', () => {
     const vault = custody('s1', {

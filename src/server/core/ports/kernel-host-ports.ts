@@ -211,6 +211,13 @@ export interface NecessityCookie {
 }
 
 /**
+ * How an app answers a caller it does not know: a `401`, or the page itself without a name. No other status shows that a
+ * cookie is the login: an outage, a limit, a timeout (`408`) or a proxy (`407`) answers for the app, and a `400`, `403`,
+ * `404` or redirect may just as well be about a preference or an anti-forgery cookie that is missing.
+ */
+export type NecessityStatus = 200 | 401
+
+/**
  * What the host's identity read `proofExchangeId` carried when it left out one renewed cookie, `withheld`: every steady
  * vault cookie, every other renewed one, and no other credential. The app answered `status` and named nobody.
  */
@@ -218,7 +225,7 @@ export interface NecessityProof {
   readonly withheld: NecessityCookie
   readonly renewed: readonly NecessityCookie[]
   readonly steady: readonly { readonly name: string; readonly valueHmac: WireBindingHmac }[]
-  readonly status: number
+  readonly status: NecessityStatus
   readonly proofExchangeId: string
 }
 
