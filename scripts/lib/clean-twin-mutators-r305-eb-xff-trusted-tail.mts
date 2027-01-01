@@ -18,7 +18,7 @@ import {
   type Rec,
 } from './clean-twin-subject.mts'
 
-/** The fuzz oracle of a JSON-plain `XffRateLimitBypassInput`, judged by `judgeXffRound`. */
+/** The fuzz oracle of a JSON-plain `XffRateLimitBypassInput`, replayed by `tests/clean-twin-xff-trusted-tail.test.ts`. */
 export const XFF_ORACLE = 'xff_ratelimit_bypass'
 
 export const R305_EB_VARIANTS = {
