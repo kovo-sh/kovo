@@ -2,7 +2,7 @@
  * Authoritative Assignment Claim Owner and `ClaimHandle` (`R3-07`).
  *
  * Consolidates assignment claims, lease duration budgeting (`run-safety-budgets.ts`),
- * idempotent settlement with paired chain-step co-transitions, and `Symbol.dispose` cleanup into
+ * idempotent settlement, and `Symbol.dispose` cleanup into
  * one acyclic storage-layer module shared by `RunsRepository` (`repos/runs.ts`) and `Execution`
  * (via the `assignment-claim.ts` facade, which also owns the phase-agnostic orphan reaper).
  */
@@ -11,7 +11,7 @@ import { settleOrReport, type SettlementErrorReporter } from '../../run-disposer
 import { resolveAssignmentLeaseBudget, type AssignmentLeaseKind } from '../../run-safety-budgets.ts'
 import { err, type Result } from '../../core/fx/result.ts'
 import { NoWorker, OnWorker } from '../assignment-machine.ts'
-import type { Assignment, ChainStep, Run } from '../store-session.ts'
+import type { Assignment } from '../store-session.ts'
 import type { WorkerNotes } from './runs-state.ts'
 
 /** How a holder lets go of its work. */
@@ -32,18 +32,11 @@ export interface AssignmentClaimStore {
   ): Result<Assignment, NoWorker>
   event(runId: string, kind: string, message: string, detail?: Record<string, unknown>): unknown
   transaction<T>(fn: () => T, options?: { behavior?: 'deferred' | 'immediate' | 'exclusive' }): T
-  run(runId: string): Run
-  listChainSteps(runId: string, goalRevision: number): ChainStep[]
-  updateChainStep(stepId: string, state: Partial<ChainStep>): unknown
-  refreshReadyChainSteps(runId: string, goalRevision: number): unknown
 }
 
 export interface ClaimSettleInput {
   status: keyof typeof LET_GO
   outcome?: string | null
-  stepId?: string | null
-  stepStatus?: ChainStep['status']
-  clearStepWorker?: boolean
   eventKind?: string
   eventMessage?: string
   eventDetail?: Record<string, unknown>
@@ -136,30 +129,6 @@ export function sendAsHolder(
   )
 }
 
-/** Paired chain-step co-transition shared by claim settlement and the orphan reaper. */
-export function applyPairedStepCoTransition(
-  store: AssignmentClaimStore,
-  runId: string,
-  assignmentId: string,
-  stepId: string,
-  stepStatus: ChainStep['status'],
-  clearStepWorker: boolean,
-): void {
-  const latestRun = store.run(runId)
-  const step = store.listChainSteps(latestRun.id, latestRun.goalRevision).find(s => s.id === stepId)
-  if (!step) return
-  const ownsStep =
-    step.status === 'running'
-      ? step.assignedWorkerId === assignmentId
-      : !step.assignedWorkerId || step.assignedWorkerId === assignmentId
-  if (!ownsStep) return
-  store.updateChainStep(step.id, {
-    status: stepStatus,
-    ...(clearStepWorker ? { assignedWorkerId: null } : {}),
-  })
-  store.refreshReadyChainSteps(latestRun.id, latestRun.goalRevision)
-}
-
 function commitClaimSettlementInTx(
   store: AssignmentClaimStore,
   claimed: Assignment,
@@ -174,17 +143,6 @@ function commitClaimSettlementInTx(
   )
   if (!answer.ok) return { settled: false, reason: answer.error }
   const assignment = answer.value
-  const stepId = settleInput.stepId !== undefined ? settleInput.stepId : assignment.stepId
-  if (stepId && settleInput.stepStatus) {
-    applyPairedStepCoTransition(
-      store,
-      claimed.runId,
-      claimed.id,
-      stepId,
-      settleInput.stepStatus,
-      settleInput.clearStepWorker ?? settleInput.stepStatus === 'ready',
-    )
-  }
   if (settleInput.eventKind && settleInput.eventMessage) {
     store.event(claimed.runId, settleInput.eventKind, settleInput.eventMessage, {
       assignmentId: claimed.id,
@@ -301,9 +259,6 @@ export function claimAssignment(
           ...(status === 'queued'
             ? {}
             : { outcome: 'Assignment claim released without explicit settlement.' }),
-          ...(claimed.phase === 'investigation' && claimed.stepId
-            ? { stepId: claimed.stepId, stepStatus: 'ready', clearStepWorker: true }
-            : {}),
         })
       }
       // Release is final for the owner even if settlement failed: unregister so the orphan

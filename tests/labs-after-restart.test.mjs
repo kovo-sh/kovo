@@ -368,12 +368,12 @@ test('kovo up during a boot of the app of setup brings the other labs back, as i
       warnings: [],
     }
   }
-  const enableLocalLab = async () => ({ kind: 'enabled' })
+  const restartServer = async () => ({ kind: 'started' })
   const deps = {
     ...jobDeps,
     ...pc.world.setup,
     labBoot,
-    enableLocalLab,
+    restartServer,
     labEngine: () => pc.labs.engine,
   }
   const task = {

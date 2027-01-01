@@ -131,13 +131,14 @@ test('every documented subcommand dispatches through runCli without a TypeError'
     ['persona', 'test'],
     ['runs', 'stop'],
     ['lab', 'vendor'],
-    ['target', 'show'],
+    ['runs', 'budget'],
   ]) {
     assert.ok(
       subs.some(s => s[0] === expected[0] && s[1] === expected[1]),
       `help documents ${expected.join(' ')}`,
     )
   }
+  assert.ok(!subs.some(([command]) => command === 'target'), 'help names no removed command')
   const { home, repo } = sandbox(t)
   for (const [command, sub] of subs) {
     const help = await cli(repo, home, [command, sub, '--help'])

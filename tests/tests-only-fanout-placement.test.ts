@@ -80,6 +80,7 @@ test('admission: 10 cores and 16 GiB (13 free) with reserveRamGb 2 take one shar
       lastPlacedAt: {},
       cleanHeldShards: 1,
       checksByNode: countChecks([lease], JOB),
+      shardCores: 8,
     }) as Decision
     assert.equal(floor.action, 'wait', JSON.stringify(floor))
   }

@@ -105,7 +105,7 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
     skills: [],
     dependsOnFactIds: [],
     dependsOnStepIds: [],
-    status: 'complete',
+    status: 'ready',
     sourceOrigins: [origin],
     createdAt: now,
     updatedAt: now,

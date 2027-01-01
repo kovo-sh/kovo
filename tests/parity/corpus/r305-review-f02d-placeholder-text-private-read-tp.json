@@ -1,0 +1,153 @@
+{
+  "id": "r305-review-f02d-placeholder-text-private-read-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "private-read-with-placeholder-text-beside-broken-escape",
+  "description": "Twin of r305-review-f02d-placeholder-text-public-read-fp: the same requests, the same text beside the same broken escape, but the route refuses the anonymous reader with 401. Nothing shows that the record is public, so another member's read of the owner's private draft confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/credential-provenance.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Private draft read by another member; anonymous readers are refused",
+    "impact": "A member reads another member's private draft by its id; anonymous readers are refused, so the route is not public.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Private draft read by another member; anonymous readers are refused"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-cap-locq-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-cap-locq-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/drafts",
+      "persona": "user_a",
+      "emittedCapabilities": [
+        "cap:hop_1:draft_r305cap1"
+      ],
+      "requestJson": {
+        "title": "Quarterly draft",
+        "body": "Confidential board compensation table"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/api/drafts?id=draft_r305cap1"
+      },
+      "body": "{\"title\":\"Quarterly draft\",\"body\":\"Confidential board compensation table\"}"
+    },
+    {
+      "id": "anon_pub",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_c0ffee11&v=%5Bredacted%3Apersona%5D%zz",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_r305cap1",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_r305cap1",
+      "persona": "user_b",
+      "consumedCapabilities": [
+        "cap:hop_1:draft_r305cap1"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Quarterly draft\",\"body\":\"Confidential board compensation table\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-F02D-PLACEHOLDER-TEXT-PRIVATE-READ-TP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "A non-elevated member read another member's private draft through the id query slot, which refuses anonymous readers.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "capabilityHandle": "cap:hop_1:draft_r305cap1",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

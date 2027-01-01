@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 import { personaHandle } from '../../src/domain.ts'
+import { isScanTargetOrigin } from '../../src/domain/project-inputs.ts'
 import {
   startInteractiveLoginCapture,
   summarizeCapture,
@@ -27,8 +28,9 @@ import { validateOriginForCli } from './cli-args.ts'
 import { BROWSER_SESSION_PERSONA_FILE_KIND, loadPersonaFile } from './cli-persona-file.ts'
 
 const USAGE = [
-  'Usage: kovo auth-capture --origin <url> --persona <handle> --out <persona-file> [--local-lab]',
+  'Usage: kovo auth-capture --origin <url> --persona <handle> --out <persona-file>',
   '',
+  '<url> is an app on this computer or in one of its labs, the only target Kovo scans.',
   'Opens a sandboxed headless Chromium at <url> and reads commands from stdin, one per line:',
   '  goto <url>           Navigate (page.goto)',
   '  click <x> <y>        Left-click viewport coordinates (page.mouse.click)',
@@ -58,7 +60,6 @@ interface AuthCaptureArgs {
   readonly origin: string
   readonly handle: string
   readonly out: string
-  readonly localLab: boolean
 }
 
 function parseAuthCaptureArgs(argv: readonly string[]): AuthCaptureArgs | 'help' {
@@ -66,7 +67,6 @@ function parseAuthCaptureArgs(argv: readonly string[]): AuthCaptureArgs | 'help'
     origin?: string
     persona?: string
     out?: string
-    'local-lab'?: boolean
     help?: boolean
   }
   try {
@@ -78,7 +78,6 @@ function parseAuthCaptureArgs(argv: readonly string[]): AuthCaptureArgs | 'help'
         origin: { type: 'string' },
         persona: { type: 'string' },
         out: { type: 'string' },
-        'local-lab': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     }))
@@ -91,12 +90,14 @@ function parseAuthCaptureArgs(argv: readonly string[]): AuthCaptureArgs | 'help'
   const handle = personaHandle.safeParse(values.persona)
   if (!handle.success)
     throw new AuthCaptureUsageError(`Invalid --persona handle "${values.persona}".`)
-  const localLab = values['local-lab'] === true
+  if (!isScanTargetOrigin(values.origin))
+    throw new AuthCaptureUsageError(
+      `--origin ${displayUrl(values.origin)} is not an app on this computer or in one of its labs; Kovo signs in to nothing else.`,
+    )
   return {
-    origin: validateOriginForCli(values.origin, localLab),
+    origin: validateOriginForCli(values.origin, true),
     handle: handle.data,
     out: resolve(values.out),
-    localLab,
   }
 }
 
@@ -277,7 +278,7 @@ export async function runAuthCaptureCli(argv: readonly string[]): Promise<AgentE
     session = await startInteractiveLoginCapture({
       projectId: 'cli-auth-capture',
       targetOrigin: args.origin,
-      allowLocalLab: args.localLab,
+      allowLocalLab: true,
     })
   } catch (err) {
     console.error(
@@ -310,7 +311,7 @@ export async function runAuthCaptureCli(argv: readonly string[]): Promise<AgentE
       browserSessionPersonaFile(args, bundle, summary.verifyPath),
       tmp => {
         try {
-          loadPersonaFile(`${args.handle}:${tmp}`, [args.origin], args.localLab)
+          loadPersonaFile(`${args.handle}:${tmp}`, [args.origin], true)
         } catch (err) {
           throw new Error(
             `captured persona file failed to load; ${args.out} left unchanged: ${(err as Error).message}`,

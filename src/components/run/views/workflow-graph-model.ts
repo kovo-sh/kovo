@@ -196,7 +196,7 @@ export function nodeInfo(
   for (const n of L.nodes) {
     if (n.kind === 'worker') {
       const a = n.a!
-      const step = a.stepId ? m.stepById.get(a.stepId) : m.stepByWorker.get(a.id)
+      const step = a.stepId ? m.stepById.get(a.stepId) : undefined
       const round0State = isRound0ThreatModelWorker(a)
         ? deriveRound0PipelineState({ assignment: a, detail: m.detail, events })
         : null

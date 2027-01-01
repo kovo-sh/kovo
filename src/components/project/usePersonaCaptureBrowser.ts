@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { getKeyModifiers, parseOriginList } from './persona-form-model.ts'
 import type { ActiveCaptureSession, CaptureSummary } from './persona-form-model.ts'
+import { CLOSED, nextHistory, stepTo, viewOf } from './sign-in-browser-history.ts'
+import type { Step } from './sign-in-browser-history.ts'
 import type { ProjectLoaderData } from './types.ts'
 
 const STREAM_INTERRUPTED_ERROR = 'Live browser stream interrupted — reconnecting…'
@@ -9,6 +11,24 @@ const SECOND_SIGN_IN_NOTICE =
   'This app also signs requests with headers that one sign-in cannot confirm. Sign in once more with the same account to save them.'
 const STREAM_CLOSED_ERROR =
   'Live browser stream closed. Start sign-in again if the session expired.'
+
+const NO_ADDRESS_ERROR = 'The interactive browser did not say which page it opened.'
+const NAVIGATION_WORDS = {
+  refused: 'Navigation failed',
+  unreachable:
+    'Could not deliver navigation request to the interactive browser — check your connection.',
+}
+const INPUT_WORDS = {
+  refused: 'Browser input failed',
+  unreachable: 'Could not deliver input to the interactive browser — check your connection.',
+}
+
+/** What came of one input. `session_over`: its browser is closed, and the page already says so. */
+type InputAnswer =
+  /** `url` is empty when the answer names no page. */
+  | { readonly kind: 'done'; readonly url: string }
+  | { readonly kind: 'failed'; readonly message: string }
+  | { readonly kind: 'session_over' }
 
 /** Form state the live sign-in browser reads (start target, allowlists) and writes back after a capture. */
 export interface PersonaCaptureFormBindings {
@@ -51,65 +71,21 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     setCapturedSummary,
   } = form
   const [activeCapture, setActiveCapture] = useState<ActiveCaptureSession | null>(null)
-  const [captureUrlInput, setCaptureUrlInput] = useState('')
-  const [currentRemoteUrl, setCurrentRemoteUrl] = useState('')
+  const [history, tellHistory] = useReducer(nextHistory, CLOSED)
   const [hasReceivedFrame, setHasReceivedFrame] = useState(false)
-  const [navFlags, setNavFlags] = useState({ canBack: false, canForward: false })
   const [captureBusy, setCaptureBusy] = useState(false)
   const [captureError, setCaptureError] = useState('')
-  const [browserNavError, setBrowserNavError] = useState('')
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const addressInputRef = useRef<HTMLInputElement | null>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
   const lastMoveSentRef = useRef(0)
   const activeCaptureIdRef = useRef<string | null>(null)
-  const isEditingUrlRef = useRef(false)
-  const lastSyncedRemoteUrlRef = useRef('')
-  const navHistoryRef = useRef<string[]>([])
-  const navHistoryIndexRef = useRef(-1)
-  const pendingHistoryIndexRef = useRef<number | null>(null)
   /** Non-hover inputs (keys, clicks, navigation) are delivered strictly in order, one POST at a time. */
   const inputChainRef = useRef<Promise<void>>(Promise.resolve())
   /** The last capture's token while it waits for a second sign-in of the same account. */
   const secondSignInOfRef = useRef('')
   /** Bumped on every cancel/unmount so a `/start` that resolves afterwards cancels its orphaned session. */
   const captureGenerationRef = useRef(0)
-
-  function syncRemoteUrl(
-    remoteUrl: string | undefined,
-    options?: { force?: boolean; recordHistory?: boolean },
-  ) {
-    const trimmed = typeof remoteUrl === 'string' ? remoteUrl.trim() : ''
-    if (!trimmed) return
-    const prevRemote = lastSyncedRemoteUrlRef.current
-    const changed = trimmed !== prevRemote
-    setCurrentRemoteUrl(trimmed)
-
-    if (options?.recordHistory !== false && changed) {
-      if (pendingHistoryIndexRef.current !== null) {
-        navHistoryIndexRef.current = pendingHistoryIndexRef.current
-        pendingHistoryIndexRef.current = null
-      } else {
-        const nextStack = navHistoryRef.current.slice(0, navHistoryIndexRef.current + 1)
-        if (nextStack[nextStack.length - 1] !== trimmed) {
-          nextStack.push(trimmed)
-        }
-        navHistoryRef.current = nextStack
-        navHistoryIndexRef.current = nextStack.length - 1
-      }
-      setNavFlags({
-        canBack: navHistoryIndexRef.current > 0,
-        canForward: navHistoryIndexRef.current < navHistoryRef.current.length - 1,
-      })
-    }
-
-    if (options?.force || (!isEditingUrlRef.current && changed)) {
-      lastSyncedRemoteUrlRef.current = trimmed
-      setCaptureUrlInput(trimmed)
-    } else if (changed) {
-      lastSyncedRemoteUrlRef.current = trimmed
-    }
-  }
 
   function resolveNavigationTarget(raw: string): string {
     const trimmed = raw.trim()
@@ -135,15 +111,8 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
   function resetLiveState() {
     closeLiveStream()
     activeCaptureIdRef.current = null
-    isEditingUrlRef.current = false
-    lastSyncedRemoteUrlRef.current = ''
-    navHistoryRef.current = []
-    navHistoryIndexRef.current = -1
-    pendingHistoryIndexRef.current = null
-    setNavFlags({ canBack: false, canForward: false })
+    tellHistory({ kind: 'closed' })
     setHasReceivedFrame(false)
-    setCurrentRemoteUrl('')
-    setBrowserNavError('')
     setActiveCapture(null)
   }
 
@@ -179,7 +148,6 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     const mergedAllowlist = [...new Set([targetOrigin, ...allowlist, ...defaultProjectOrigins])]
     setCaptureBusy(true)
     setCaptureError('')
-    setBrowserNavError('')
     try {
       await cancelActiveCaptureSession()
       const generation = captureGenerationRef.current
@@ -215,13 +183,11 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
       }
       resetLiveState()
       activeCaptureIdRef.current = payload.captureId
-      const initialUrl = payload.currentUrl || targetOrigin
-      lastSyncedRemoteUrlRef.current = initialUrl
-      navHistoryRef.current = [initialUrl]
-      navHistoryIndexRef.current = 0
-      setCurrentRemoteUrl(initialUrl)
-      setCaptureUrlInput(initialUrl)
-      if (typeof payload.lastError === 'string') setBrowserNavError(payload.lastError)
+      tellHistory({
+        kind: 'opened',
+        url: payload.currentUrl || targetOrigin,
+        problem: payload.lastError ?? '',
+      })
       setActiveCapture({
         captureId: payload.captureId,
         targetOrigin: payload.targetOrigin || targetOrigin,
@@ -315,124 +281,83 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     }
   }
 
-  /**
-   * Hover moves stay fire-and-forget (dropping/reordering them is harmless); every other input is
-   * chained behind the previous one so typed secrets and press/release pairs arrive in order.
-   */
-  function sendCaptureInput(
-    body: Record<string, unknown>,
-    options?: { forceUrlSync?: boolean; recordHistory?: boolean },
-  ): Promise<void> {
-    if (body.kind === 'mouse' && body.type === 'mouseMoved')
-      return deliverCaptureInput(body, options)
-    const next = inputChainRef.current.then(() => deliverCaptureInput(body, options))
-    inputChainRef.current = next
-    return next
+  /** Every input but a hover move waits for the one before it, so typed secrets and press/release pairs arrive in order. */
+  function inOrder(send: () => Promise<void>) {
+    inputChainRef.current = inputChainRef.current.then(send)
   }
 
-  async function deliverCaptureInput(
-    body: Record<string, unknown>,
-    options?: { forceUrlSync?: boolean; recordHistory?: boolean },
-  ): Promise<void> {
+  function sendCaptureInput(body: Record<string, unknown>) {
     const id = activeCaptureIdRef.current
     if (!id) return
-    const isHover = body.kind === 'mouse' && body.type === 'mouseMoved'
-    const isNavigate = body.kind === 'navigate'
+    // Dropping or reordering hover moves is harmless, so a failed one is not worth a message.
+    if (body.kind === 'mouse' && body.type === 'mouseMoved') {
+      void deliverCaptureInput(id, body, INPUT_WORDS)
+      return
+    }
+    inOrder(async () => {
+      const answer = await deliverCaptureInput(id, body, INPUT_WORDS)
+      if (answer.kind === 'failed') setCaptureError(answer.message)
+    })
+  }
+
+  function takeStep(step: Step) {
+    const id = activeCaptureIdRef.current
+    if (!id) return
+    setCaptureError('')
+    tellHistory({ kind: 'began', step })
+    inOrder(async () => {
+      const body = { kind: 'navigate', url: step.url }
+      const answer = await deliverCaptureInput(id, body, NAVIGATION_WORDS)
+      if (answer.kind === 'session_over') return
+      if (answer.kind === 'failed') tellHistory({ kind: 'failed', step, message: answer.message })
+      else if (answer.url) tellHistory({ kind: 'arrived', step, url: answer.url })
+      else tellHistory({ kind: 'failed', step, message: NO_ADDRESS_ERROR })
+    })
+  }
+
+  /** Sends one input to the browser it was meant for; the answer of a browser that is closed by now changes nothing. */
+  async function deliverCaptureInput(
+    id: string,
+    body: Record<string, unknown>,
+    words: typeof INPUT_WORDS,
+  ): Promise<InputAnswer> {
+    if (activeCaptureIdRef.current !== id) return { kind: 'session_over' }
+    let res: Response
     try {
-      const res = await fetch(`/_kovo/auth-capture/${encodeURIComponent(id)}/input`, {
+      res = await fetch(`/_kovo/auth-capture/${encodeURIComponent(id)}/input`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       })
-      if (res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { url?: string }
-        if (isNavigate) {
-          setBrowserNavError('')
-        }
-        if (data.url && isNavigate) {
-          isEditingUrlRef.current = false
-          syncRemoteUrl(data.url, {
-            force: options?.forceUrlSync ?? true,
-            recordHistory: options?.recordHistory,
-          })
-        }
-        return
-      }
-      const errData = (await res.json().catch(() => ({}))) as { error?: string }
-      if (res.status === 401) {
-        resetLiveState()
-        setCaptureError(
-          'Local session expired — open the Kovo startup bootstrap URL to sign back in.',
-        )
-        return
-      }
-      if (res.status === 404) {
-        resetLiveState()
-        setCaptureError(errData.error || 'Browser sign-in session ended or expired. Start again.')
-        return
-      }
-      if (isNavigate) {
-        setBrowserNavError(errData.error || `Navigation failed (HTTP ${res.status}).`)
-        return
-      }
-      if (!isHover) {
-        setCaptureError(errData.error || `Browser input failed (HTTP ${res.status}).`)
-      }
     } catch {
-      if (isNavigate) {
-        setBrowserNavError(
-          'Could not deliver navigation request to the interactive browser — check your connection.',
-        )
-        return
-      }
-      if (!isHover) {
-        setCaptureError(
-          'Could not deliver input to the interactive browser — check your connection.',
-        )
-      }
+      return { kind: 'failed', message: words.unreachable }
     }
+    const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string }
+    if (activeCaptureIdRef.current !== id) return { kind: 'session_over' }
+    if (res.ok) return { kind: 'done', url: data.url ?? '' }
+    if (res.status === 401 || res.status === 404) {
+      resetLiveState()
+      setCaptureError(
+        res.status === 401
+          ? 'Local session expired — open the Kovo startup bootstrap URL to sign back in.'
+          : data.error || 'Browser sign-in session ended or expired. Start again.',
+      )
+      return { kind: 'session_over' }
+    }
+    return { kind: 'failed', message: data.error || `${words.refused} (HTTP ${res.status}).` }
   }
 
   function handleAddressBarNavigate(rawUrl: string) {
-    const resolved = resolveNavigationTarget(rawUrl)
-    if (!resolved) return
-    setCaptureError('')
-    setBrowserNavError('')
-    isEditingUrlRef.current = false
+    const url = resolveNavigationTarget(rawUrl)
+    if (!url) return
+    takeStep({ kind: 'open', url })
     addressInputRef.current?.blur()
-    setCaptureUrlInput(resolved)
-    void sendCaptureInput(
-      { kind: 'navigate', url: resolved },
-      { forceUrlSync: true, recordHistory: true },
-    )
   }
 
-  function handleHistoryStep(delta: -1 | 1) {
-    const targetIdx = navHistoryIndexRef.current + delta
-    const targetUrl = navHistoryRef.current[targetIdx]
-    if (!targetUrl) return
-    pendingHistoryIndexRef.current = targetIdx
-    isEditingUrlRef.current = false
-    setCaptureError('')
-    setBrowserNavError('')
-    setCaptureUrlInput(targetUrl)
-    void sendCaptureInput(
-      { kind: 'navigate', url: targetUrl },
-      { forceUrlSync: true, recordHistory: true },
-    )
-  }
-
-  function handleBrowserReload() {
-    const targetUrl = lastSyncedRemoteUrlRef.current || activeCapture?.targetOrigin || ''
-    if (!targetUrl) return
-    isEditingUrlRef.current = false
-    setCaptureError('')
-    setBrowserNavError('')
-    void sendCaptureInput(
-      { kind: 'navigate', url: targetUrl },
-      { forceUrlSync: true, recordHistory: false },
-    )
+  function handleHistoryStep(where: 'back' | 'forward' | 'reload') {
+    const step = stepTo(history, where)
+    if (step !== 'nowhere') takeStep(step)
   }
 
   function mapCanvasCoords(e: React.MouseEvent<HTMLCanvasElement>): { x: number; y: number } {
@@ -468,7 +393,7 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     }
     const { x, y } = mapCanvasCoords(e)
     const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left'
-    void sendCaptureInput({
+    sendCaptureInput({
       kind: 'mouse',
       type,
       x,
@@ -483,7 +408,7 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     if (!activeCapture) return
     e.preventDefault()
     const { x, y } = mapCanvasCoords(e)
-    void sendCaptureInput({
+    sendCaptureInput({
       kind: 'mouse',
       type: 'mouseWheel',
       x,
@@ -500,10 +425,10 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     e.stopPropagation()
     const isPrintable = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey
     if (isPrintable) {
-      void sendCaptureInput({ kind: 'key', type: 'insertText', text: e.key })
+      sendCaptureInput({ kind: 'key', type: 'insertText', text: e.key })
       return
     }
-    void sendCaptureInput({
+    sendCaptureInput({
       kind: 'key',
       type: 'keyDown',
       key: e.key,
@@ -518,7 +443,7 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return
     e.preventDefault()
     e.stopPropagation()
-    void sendCaptureInput({
+    sendCaptureInput({
       kind: 'key',
       type: 'keyUp',
       key: e.key,
@@ -533,28 +458,21 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     const text = e.clipboardData.getData('text')
     if (!text) return
     e.preventDefault()
-    void sendCaptureInput({ kind: 'key', type: 'insertText', text })
+    sendCaptureInput({ kind: 'key', type: 'insertText', text })
   }
 
   return {
     activeCapture,
-    captureUrlInput,
-    setCaptureUrlInput,
-    currentRemoteUrl,
+    history: viewOf(history),
+    tellHistory,
     hasReceivedFrame,
     setHasReceivedFrame,
-    navFlags,
     captureBusy,
     captureError,
     setCaptureError,
-    browserNavError,
-    setBrowserNavError,
     canvasRef,
     addressInputRef,
     eventSourceRef,
-    isEditingUrlRef,
-    lastSyncedRemoteUrlRef,
-    syncRemoteUrl,
     closeLiveStream,
     resetLiveState,
     cancelActiveCaptureSession,
@@ -562,7 +480,6 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     handleCompleteInteractiveCapture,
     handleAddressBarNavigate,
     handleHistoryStep,
-    handleBrowserReload,
     handleCanvasMouse,
     handleCanvasWheel,
     handleCanvasKeyDown,
@@ -579,10 +496,9 @@ export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
     activeCapture,
     setHasReceivedFrame,
     setCaptureError,
-    setBrowserNavError,
+    tellHistory,
     canvasRef,
     eventSourceRef,
-    syncRemoteUrl,
     closeLiveStream,
     resetLiveState,
   } = capture
@@ -602,12 +518,14 @@ export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
         prev === STREAM_INTERRUPTED_ERROR || prev === STREAM_CLOSED_ERROR ? '' : prev,
       )
 
+    const showPage = (url: string) => tellHistory({ kind: 'seen', url: url.trim() })
+
     const handleInit = (ev: MessageEvent) => {
       try {
         const payload = JSON.parse(ev.data) as { url?: string; lastError?: string | null }
-        if (payload.url) syncRemoteUrl(payload.url)
+        if (payload.url) showPage(payload.url)
         if (typeof payload.lastError === 'string' && payload.lastError.trim()) {
-          setBrowserNavError(payload.lastError.trim())
+          tellHistory({ kind: 'reported', message: payload.lastError.trim() })
         }
       } catch {
         /* ignore */
@@ -618,7 +536,7 @@ export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
       try {
         const frame = JSON.parse(ev.data) as { data?: string; url?: string }
         clearStreamHealthError()
-        if (frame.url) syncRemoteUrl(frame.url)
+        if (frame.url) showPage(frame.url)
         if (!frame.data || !canvasRef.current) return
         const img = new Image()
         img.onload = () => {
@@ -639,7 +557,7 @@ export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
       try {
         const payload = JSON.parse(ev.data) as { url?: string }
         clearStreamHealthError()
-        if (payload.url) syncRemoteUrl(payload.url)
+        if (payload.url) showPage(payload.url)
       } catch {
         /* ignore */
       }
@@ -649,7 +567,7 @@ export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
       try {
         const payload = JSON.parse(ev.data) as { message?: string }
         const message = typeof payload.message === 'string' ? payload.message.trim() : ''
-        setBrowserNavError(message)
+        tellHistory({ kind: 'reported', message })
       } catch {
         /* ignore */
       }

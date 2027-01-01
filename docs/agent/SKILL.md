@@ -19,7 +19,7 @@ unprivileged container on an isolated network), never directly on the host.
 - Branch on the envelope's `status`. An exit code other than `0` means that something failed; `needs_human` and
   `lab_file_needed` are the normal next step and end with `0`. `message` text is advisory.
 - `kovo scan --json` prints one envelope too. CI can branch on its exit code (`0` clean, `1` error or incomplete run, `2`
-  reportable findings, `3` the user must confirm a live app or lift a hold, `8` invalid arguments) and read findings from
+  reportable findings, `3` the user must lift a hold, `8` invalid arguments) and read findings from
   `--sarif <path>`.
 - Never put secrets on argv. Kovo reads credentials from its owner-only data directory and redacts every envelope
   before printing it.
@@ -37,10 +37,10 @@ unprivileged container on an isolated network), never directly on the host.
    Reports Docker / sandbox readiness, the data directory, and which model source the env bootstrap would resolve.
    Exit `4` (`env_missing`) means a prerequisite is missing; follow `remediation`.
 
-2. **Run the app in the sandboxed local lab.** Local-lab targets need `KOVO_ALLOW_LOCAL_LAB=1` in the environment
-   (the explicit consent to start containers and to target loopback origins). Either target an already-running
-   loopback origin you control with `--origin`, or let `kovo scan --local-lab --repo . --compose <file>` (or
-   `kovo seed apply --replay ...`) boot a fresh sandboxed stack from the repo's compose file.
+2. **Run the app in the sandboxed local lab.** Kovo scans only an app on this computer or in one of its
+   labs, and needs its source code. Either name a lab that already runs with `--origin`, or let
+   `kovo scan --repo . --compose <file>` (or `kovo seed apply --replay ...`) boot a fresh sandboxed stack from the
+   repo's compose file.
 
 3. **Seed personas and data.**
 
@@ -58,7 +58,7 @@ unprivileged container on an isolated network), never directly on the host.
 4. **Scan the lab.**
 
    ```sh
-   KOVO_ALLOW_LOCAL_LAB=1 kovo scan --local-lab --repo . --origin <lab-origin> \
+   kovo scan --repo . --origin <lab-origin> \
      --seed-manifest <generation-dir> --sarif <report.sarif>
    ```
 
