@@ -201,7 +201,7 @@ describe('worker shell_exec session op', () => {
       toolOutputMaxBytes,
       health: new WorkerShellHealth(emptyShellHealthTally(), 'w1'),
       signal: new AbortController().signal,
-      deadlineMs: undefined,
+      deadlineMs: () => undefined,
       now: () => 0,
       counter: () => undefined,
     })
