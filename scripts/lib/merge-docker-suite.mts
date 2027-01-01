@@ -29,6 +29,10 @@
  * landing's suite also stands on a board (docker-landing-stand.mts): a pre-queue check then stops its own suites and is
  * deferred. Each routing line of the suite ends with `caller=<lane> suite=<file>`.
  *
+ * `--mac-answers <dir> --mac-group <pid>`: a group of suites runs on a Mac (mac-docker-group.mts), and this one waits for its
+ * answer first. A pass there is the suite's pass. A failure or a timeout is a first run as any other, so a Linux worker runs
+ * the suite once more and the rule above decides. Without a result from the Mac all goes as if there were none.
+ *
  * `--require-kvm` (the suite's header carries `@landing-requires-kvm`, read by the caller): it boots real guests, so it runs
  * with `KOVO_REQUIRE_KVM_TESTS=1`, and a node without a usable `/dev/kvm` is no verdict (its cases would skip and pass).
  *
@@ -47,6 +51,7 @@ import { parseArgs } from 'node:util'
 import { DOCKER_SUITE_RETRY_TAG } from './docker-landing-lane.mts'
 import { standDockerLanding } from './docker-landing-stand.mts'
 import { redact } from './log-redact.mts'
+import { awaitMacAnswer, type MacAnswer } from './mac-docker-answer.mts'
 import { assertNever, INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { TRAIN_CHILD_KILL_AFTER_MS } from './merge-train-kernel-review-child.mts'
@@ -64,11 +69,12 @@ import { withPlacementLane } from './pool-scheduler-priority.mts'
 import { sessionBusSh } from './session-bus-env.mts'
 
 /** Who asks for the suite, and the fleet lane of its pool pick. */
-const LANE_PRIORITY = {
+export const LANE_PRIORITY = {
   landing: 'critical',
   'pre-queue': 'low',
 } as const satisfies Readonly<Record<string, TicketPriority>>
-const isLane = (v: string | undefined): v is keyof typeof LANE_PRIORITY =>
+export type DockerLane = keyof typeof LANE_PRIORITY
+export const isLane = (v: string | undefined): v is DockerLane =>
   v !== undefined && Object.hasOwn(LANE_PRIORITY, v)
 
 /** The id of the landing or pre-queue check that runs this suite and others (merge-stream.sh makes it); unset: none. */
@@ -264,6 +270,24 @@ function suiteRun(out: RowToolOutcome): SuiteRun {
     : { kind: 'no_verdict', lost: false, node, why: fail.detail }
 }
 
+/** A Mac's answer as the suite's first run; null: it has none. */
+function macRun(answer: MacAnswer): RowToolOutcome | null {
+  switch (answer.kind) {
+    case 'linux':
+      return null
+    case 'passed':
+      return answer
+    case 'failed':
+    case 'timed_out': {
+      const { node, why: detail, output } = answer
+      const code = answer.kind === 'failed' ? 1 : SUITE_TIMED_OUT_EXIT
+      return { kind: 'failed', node, detail, output, exit: { kind: 'exited', code } }
+    }
+    default:
+      return assertNever(answer)
+  }
+}
+
 /** A first run that another node is asked about. */
 type Lost = Extract<SuiteRun, { readonly lost: true }>
 type Unsettled = Extract<SuiteRun, { readonly kind: 'failed' | 'suite_timed_out' }> | Lost
@@ -358,6 +382,8 @@ function main(argv: readonly string[]): number {
       images: { type: 'string' },
       'require-kvm': { type: 'boolean', default: false },
       'require-podman': { type: 'boolean', default: false },
+      'mac-answers': { type: 'string' },
+      'mac-group': { type: 'string' },
       test: { type: 'string' },
     },
   })
@@ -365,7 +391,7 @@ function main(argv: readonly string[]): number {
   if (!isLane(lane) || !root || !images || !test)
     throw new Error(
       'usage: merge-docker-suite.mts --lane <landing|pre-queue> --root <worktree> --images "<ref> ..." ' +
-        '[--require-kvm] [--require-podman] --test <file>',
+        '[--require-kvm] [--require-podman] [--mac-answers <dir> --mac-group <pid>] --test <file>',
     )
   const refs = images.split(' ').filter(Boolean)
   const [kvm, podman] = [values['require-kvm'], values['require-podman']].map(on =>
@@ -388,7 +414,8 @@ function main(argv: readonly string[]): number {
   const env = withPlacementLane(process.env, LANE_PRIORITY[lane])
   const route = (line: string) => log(`${line} caller=${lane} suite=${test}`)
   const run = (avoid: string | null): RowToolOutcome => {
-    const out = runRowTool(tool, resolve(root), env, avoid, route, jobId)
+    const onMac = avoid === null ? mac : null
+    const out = onMac ?? runRowTool(tool, resolve(root), env, avoid, route, jobId)
     if (out.kind === 'failed')
       process.stderr.write(
         `== merge-docker-suite: ${test} printed on ${out.node ?? 'this host'}\n${out.output}\n`,
@@ -399,6 +426,8 @@ function main(argv: readonly string[]): number {
       : { ...out, detail: out.detail.replace(tool.argv.join(' '), 'the suite') }
   }
   const leave = lane === 'landing' ? standDockerLanding(test, process.env) : null
+  const { 'mac-answers': answers, 'mac-group': group } = values
+  const mac = answers && group ? macRun(awaitMacAnswer(answers, test, Number(group))) : null
   // Its reason may quote the suite's output.
   const got = runSuiteOnTwoNodes(test, run, line => log(redact(line)))
   leave?.()

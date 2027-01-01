@@ -10,10 +10,7 @@ import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { armCausalTenancyDelta } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -25,6 +22,7 @@ import {
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { sealedRoundEvidence, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const OWNER_CANARY_VETO = { kind: 'owner_canary_veto' } as const
 const ORIGIN = 'https://app.example.test'
@@ -49,12 +47,10 @@ const persona = (id: string, tenant: string | null): CodingProvePersonaInfo => (
 
 function coreWith(personas: readonly CodingProvePersonaInfo[]) {
   const counters: string[] = []
-  const core = {
-    personaMap: new Map(personas.map(p => [p.id, p])),
-    hostPersonaSessions: new Map(),
-    evidence: { kind: 'unbound' },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    personas,
+    onCounter: name => counters.push(name),
+  })
   return { core, counters }
 }
 const PERSONAS = [
@@ -287,23 +283,9 @@ const SEED_CREATE: Step = {
 /** A round whose every exchange (after the `prior` run hops, the seed create by default) is recorded in a bound run log. */
 function boundRound(prior: readonly Step[], personas = PLANTED_PERSONAS, steps = SEEDED_STEPS) {
   const r = round(personas, steps)
-  const log = new HostFactLog()
   const tenants = new Map(personas.map(p => [p.id, p.tenant]))
   const all = [...prior.map((s, i) => exchange(s, i + 1, tenants)), ...r.state.exchanges]
-  for (const ex of all)
-    log.recordExchange({
-      exchangeId: ex.exchangeId,
-      method: ex.method,
-      origin: ex.origin,
-      pathAndQuery: ex.pathAndQuery,
-      status: ex.status,
-      requestHeaders: ex.requestHeaders,
-      rawRequestBody: ex.requestBody ?? null,
-      responseHeaders: ex.responseHeaders,
-      rawResponseBody: ex.responseBody,
-      actor: ex.actorPersona,
-    })
-  Object.assign(r.core, { evidence: { kind: 'recorded', factLog: log, recordedIds: new Set() } })
+  Object.assign(r.core, { evidence: sealedRoundEvidence(all) })
   return r
 }
 

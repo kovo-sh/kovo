@@ -9,22 +9,21 @@ import assert from 'node:assert/strict'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { describe, test } from 'node:test'
 import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
-import { createKernel, type CausalProofFacadeResult } from '../src/server/kernel/index.ts'
+import type { CausalProofFacadeResult } from '../src/server/kernel/index.ts'
 import { armCausalTenancyDelta } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { toCodecDocument } from '../src/server/verify/coding-prove/prove-causal-codec-paths.ts'
 import { selectMultiLeafJsonTarget } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
 import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { isKisCausalCapsule } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { recordedDenials } from './helpers/real-prove-host-b.ts'
 
 /** The declared tenancy write call whose armed anonymous-control gate the settlement's replay rides. */
 const TENANCY_WRITE_CALL = { oracle: 'cross_tenant_write', mode: 'write' } as const
@@ -53,13 +52,9 @@ const PERSONAS = [
 ]
 
 /** `above` served where `below` was wire-403-denied on one same-tenant settings read. */
-const witness = (above: string, below: string) => ({
-  tenant: 't-a',
-  origin: ORIGIN,
-  method: 'GET',
-  pathAndQuery: '/api/settings',
-  ownerExchange: { persona: above, status: 200 },
-  memberExchange: { persona: below, status: 403 },
+const denial = (above: string, below: string) => ({
+  ...{ tenant: 't-a', origin: ORIGIN, path: '/api/settings' },
+  ...{ served: above, refused: below },
 })
 
 interface Step {
@@ -196,22 +191,15 @@ function round(t: Twin = {}) {
   const personas = PERSONAS.map(p => (p.id === 'owner' && t.owner ? t.owner : p))
   const captured: CausalProofRequest[] = []
   const counters: string[] = []
-  const core = {
-    personaMap: new Map(personas.map(p => [p.id, p])),
-    evidence: { kind: 'unbound' },
+  const core = testProveHostCore({
+    personas,
     // Host-recorded same-tenant denial witnesses (declared roles alone never promote an order).
-    roleWitnesses: {
-      kind: 'bound',
-      witnesses: () => [witness('owner', 'viewer'), witness('admin', 'viewer')],
-      dispatchOrderOf: () => null,
-    },
-    kernel: createKernel(),
-    kernelSnapshots: {
-      kind: 'bound',
-      onCausalProofEvaluated: (req: CausalProofRequest) => captured.push(req),
-    },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+    getRoleDenialWitnesses: recordedDenials([denial('owner', 'viewer'), denial('admin', 'viewer')]),
+    kernelSnapshots: boundKernelSnapshotTestPort({
+      onCausalProofEvaluated: req => captured.push(req),
+    }),
+    onCounter: name => counters.push(name),
+  })
   const at = (id: string) => exchanges.find(e => e.exchangeId === id)!
   const claim = {
     probe: at('probe'),

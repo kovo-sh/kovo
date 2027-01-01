@@ -28,6 +28,8 @@
  * `assertDispatchTarget` refuses any other run aimed at it with TESTS_ONLY_NODE_FORBIDDEN; not allowed on `local` or
  * with `brokerNode`), `os` (`linux` | `darwin`; unset = `linux`; `darwin` requires `testsOnly`). `arch` is
  * `x86_64` | `aarch64` (`arm64`, the macOS `uname -m`, is read as `aarch64`).
+ * `dockerVm` (a `darwin` node only): the name of the Lima VM of this Mac that runs Docker suites of landings and pre-queue
+ * checks (mac-docker-group.mts); unset = none run there.
  * `placementTier` (integer >= 1): the order machines get jobs in, lowest first (pool-placement-tier.mts); unset = last.
  * Pool-level option (object form only): `autoBurstOnSaturation` (default `false`: standby VMs start only on LAN outage or a manual `--burst`). The legacy remote `repoDir` maps to
  * `layout.repo`. Unknown `layout` keys are rejected; unknown node keys only warn. Every consumer discovers nodes through
@@ -299,6 +301,7 @@ const NODE_KEYS = new Set([
   'testsOnly',
   'os',
   'placementTier',
+  'dockerVm',
 ])
 
 /**
@@ -408,6 +411,8 @@ export interface PoolNodeConfig {
   os?: NodeOs
   /** Order among machines that admit a job, lowest first (pool-placement-tier `byPlacementTier`); absent = last. */
   placementTier?: number
+  /** The Lima VM of this Mac that runs Docker suites (mac-docker-group.mts); absent = it runs none. */
+  dockerVm?: string
 }
 type Warn = (message: string) => void
 const stderrWarn: Warn = message => void process.stderr.write(`[pool-registry] WARN ${message}\n`)
@@ -603,6 +608,13 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
   if (tier !== undefined && !(typeof tier === 'number' && Number.isInteger(tier) && tier >= 1)) {
     throw new PoolConfigError(`compute pool node "${name}": placementTier must be an integer >= 1`)
   }
+  const { dockerVm } = raw
+  if (dockerVm !== undefined && (typeof dockerVm !== 'string' || !NODE_NAME_RE.test(dockerVm))) {
+    throw new PoolConfigError(`compute pool node "${name}": dockerVm must be the name of a Lima VM`)
+  }
+  if (dockerVm !== undefined && os !== 'darwin') {
+    throw new PoolConfigError(`compute pool node "${name}": dockerVm requires os "darwin"`)
+  }
   const sandboxRuntime = raw.sandboxRuntime
   if (
     sandboxRuntime !== undefined &&
@@ -637,6 +649,7 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
     ...(typeof raw.testsOnly === 'boolean' ? { testsOnly: raw.testsOnly } : {}),
     ...(os !== undefined ? { os: os as NodeOs } : {}),
     ...(tier !== undefined ? { placementTier: tier as number } : {}),
+    ...(typeof dockerVm === 'string' ? { dockerVm } : {}),
   }
 }
 

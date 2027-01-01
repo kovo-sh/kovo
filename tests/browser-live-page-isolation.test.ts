@@ -70,7 +70,7 @@ import type {
   PublicAddress,
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
-import { unexpectedHandleLivePage, PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 import { openLiveEntryCustody } from '../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -393,7 +393,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
             seen.push(req)
             return { page, navCustody, closed: new Promise<void>(() => undefined) }
           },
-          visitPage: unexpectedHandleLivePage as never,
+          visitPage: async () => assert.fail('no page is visited'),
         },
         close: async () => undefined,
       }),

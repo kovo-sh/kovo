@@ -45,7 +45,7 @@ import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.
 import { getOwnImage } from './lab-own-images.mjs'
 import { foreignAddresses, foreignRefusal, readNamedLab, recordedLab } from './lab-own-names.mjs'
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
-import { labClerkSecrets, labClerkWiring, noteClerkStart, noteClerkStarted, storedLabClerk } from './lab-clerk.mjs'
+import { labClerkSecrets, labClerkWiring, noteClerkStarted, storedLabClerk } from './lab-clerk.mjs'
 import {
   LAB_FILE, labCompose, labEnvProblem, labPullText, labSecretsToHide, liveKeysText, liveLabKeys, liveModelKeysText, notCoveredReports,
   bootSecrets, readLabManifest, scrubLabSecrets,
@@ -496,7 +496,6 @@ async function restoreLab(ctx, input, { clerk, externalServices, vendors, env },
   if (here.kind === 'refused') return { ...fail('start', 'kovo', [], here.reason), fixes: here.fixes }
   const begun = await beginStart(engine, input.home, project, hostRoot, spec.composeFile, here.place)
   if (begun.kind === 'failed') return fail('start', 'kovo', [], redactText(begun.reason))
-  noteClerkStart(input.home, project, clerk)
   await stopHalfFirestore(engine, project, override)
   // The time the lab has to start, as in a boot: a long download, or a private copy that has to end first, uses up none of it.
   const deadline = ctx.now() + file.leftMs

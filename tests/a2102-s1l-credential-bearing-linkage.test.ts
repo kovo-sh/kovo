@@ -220,7 +220,7 @@ function wire(known: readonly string[] = []) {
             : {}),
         },
       })
-      for (const link of newLinks()) ledger.recordCredentialLink(link)
+      for (const link of newLinks(() => [])) ledger.recordCredentialLink(link)
       if (sent.isHeld) held.push(() => adapter.recordHop(hop))
       else adapter.recordHop(hop)
       return exchangeId

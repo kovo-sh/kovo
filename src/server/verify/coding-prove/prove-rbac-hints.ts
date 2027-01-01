@@ -4,7 +4,12 @@
  * (`denied` / `not_found` / ...) leads the hint with its `probe_<outcome>` facts ({@link rbacRejectHintHead}), so a
  * `403` / `404` is never buried behind the policy question.
  */
+import { headerCI } from '../../core/http/header-read.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import {
+  classifyWriteRedirect,
+  type PrgWriteClassification,
+} from '../../core/http/prg-write-redirect.ts'
 import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
@@ -31,11 +36,35 @@ export interface ProbeServedFact {
   readonly typedDenial: boolean
 }
 
-export function probeServedFactOf(probe: RecordedProveExchange): ProbeServedFact {
+/** How the redirect that answered a write reads, on an app served under `observedMounts`. */
+export const writeRedirectOf = (
+  { status, origin, responseHeaders }: RecordedProveExchange,
+  observedMounts: readonly string[],
+): PrgWriteClassification =>
+  classifyWriteRedirect(
+    {
+      status,
+      target: { kind: 'location', location: headerCI(responseHeaders, 'location'), origin },
+    },
+    observedMounts,
+  )
+
+/**
+ * The kernel's wire fold knows no mount, so it reads a write bounced to `/ctx/login` as served; the shared reading denies it.
+ * It takes nothing else away: another redirect (a `307`) may still have landed, which policy review asks of its effect.
+ */
+export function probeServedFactOf(
+  probe: RecordedProveExchange,
+  observedMounts: readonly string[],
+): ProbeServedFact {
   const view = toRbacExchange(probe)
   const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
   if (!fact) return { served: false, semanticOutcome: 'unobserved', typedDenial: false }
   const typedDenial = fact.hasTypedDenialError
+  const isBounced =
+    isStateChangingMethod(probe.method) &&
+    writeRedirectOf(probe, observedMounts).kind === 'auth_sink'
+  if (isBounced) return { served: false, semanticOutcome: 'denied', typedDenial }
   return {
     served: fact.semanticOutcome === 'ok' && !typedDenial,
     semanticOutcome: fact.semanticOutcome,

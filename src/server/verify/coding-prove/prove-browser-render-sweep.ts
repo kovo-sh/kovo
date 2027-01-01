@@ -63,6 +63,7 @@ import {
   type BrowserPrincipal,
 } from './prove-browser-principal.ts'
 import { storedTwinParityDrift } from './prove-browser-exec-twin-controls.ts'
+import { unservedSilentPage } from './prove-browser-exec-unserved-document.ts'
 import type { StoredTwinParityDrift } from './prove-reject-facts-types.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { DeclaredPersonaPrivilege } from './prove-persona-privilege.ts'
@@ -156,6 +157,8 @@ export type RenderSweepCandidate =
       readonly write: { readonly exchangeId: string; readonly completedAtMs: number }
     }
   | { readonly kind: 'probe_only'; readonly probe: SweptRender }
+  /** The viewer held a twin, but the page under test answered no `2xx` and stayed silent: no pair to judge. */
+  | { readonly kind: 'probe_unserved'; readonly probe: SweptRender }
   | {
       readonly kind: 'inconclusive'
       readonly url: string
@@ -743,6 +746,8 @@ function settleCandidate(
     )
     return { kind: 'inconclusive', url, reason: 'final_url_mismatch', drift }
   }
+  if (unservedSilentPage({ ...probe.attestation, ...navigationOf(probe) }))
+    return { kind: 'probe_unserved', probe }
   return {
     kind: 'paired',
     twin,

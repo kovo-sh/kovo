@@ -16,6 +16,7 @@ import {
   priorRunGrantEpochFacts,
 } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const ANCHOR = { kind: 'principal_self_identity' as const, path: ['id'], value: 'u-7' }
@@ -52,10 +53,10 @@ function wire(state: { gateStatus: number; aliveStatus: number }): GrantRestoreR
     exchange(src.path, persona, src.path === '/gate' ? state.gateStatus : state.aliveStatus)
 }
 
-function fakeCore(): { core: ProveHostCore; counters: Map<string, number> } {
+function hostCore(): { core: ProveHostCore; counters: Map<string, number> } {
   const counters = new Map<string, number>()
   const onCounter = (n: string) => void counters.set(n, (counters.get(n) ?? 0) + 1)
-  return { core: { onCounter } as unknown as ProveHostCore, counters }
+  return { core: testProveHostCore({ onCounter }), counters }
 }
 
 /** A round's `deferred` cleanups with its restore slot pinned at round open (no host teardown registered yet). */
@@ -72,7 +73,7 @@ async function runDeferred(deferred: Array<() => unknown>): Promise<void> {
 
 describe('OriginStateEpochLedger restore custody', () => {
   test('the host re-probe runs after every script afterEach restore and closes a verified epoch', async () => {
-    const { core, counters } = fakeCore()
+    const { core, counters } = hostCore()
     const state = { gateStatus: 200, aliveStatus: 200 }
     const order: string[] = []
     const deferred = roundDeferred()
@@ -105,7 +106,7 @@ describe('OriginStateEpochLedger restore custody', () => {
   })
 
   test('an unrestored grant quarantines the (origin, principal) key by its custody anchor', async () => {
-    const { core, counters } = fakeCore()
+    const { core, counters } = hostCore()
     const deferred = roundDeferred()
     principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(
       ANCHOR,
@@ -128,7 +129,7 @@ describe('OriginStateEpochLedger restore custody', () => {
   })
 
   test('a restore that bricks the principal is quarantined, never verified', async () => {
-    const { core, counters } = fakeCore()
+    const { core, counters } = hostCore()
     const deferred = roundDeferred()
     const reprobe = wire({ gateStatus: 403, aliveStatus: 401 })
     holdQuietWindowUntilRestored(
@@ -147,7 +148,7 @@ describe('OriginStateEpochLedger restore custody', () => {
   })
 
   test('no self read, or a failed re-probe send, quarantines (liveness unverifiable)', async () => {
-    const { core, counters } = fakeCore()
+    const { core, counters } = hostCore()
     const deferred = roundDeferred()
     const noSelfRead = { ...probe('principal_a'), alive: null }
     const failing: GrantRestoreReprobe = async () => {
@@ -175,7 +176,7 @@ describe('OriginStateEpochLedger restore custody', () => {
   })
 
   test('quarantine is sticky: a later verified restore never re-admits the principal', async () => {
-    const { core, counters } = fakeCore()
+    const { core, counters } = hostCore()
     const state = { gateStatus: 200, aliveStatus: 200 }
     const round1 = roundDeferred()
     holdQuietWindowUntilRestored(
@@ -202,7 +203,7 @@ describe('OriginStateEpochLedger restore custody', () => {
   })
 
   test('an epoch whose restore verification never ran stays open (fail closed)', () => {
-    const { core } = fakeCore()
+    const { core } = hostCore()
     const deferred = roundDeferred()
     principalEpochLedgerOf(originStateEpochLedgerOf(core), 'principal_a').invalidatePrincipalEpoch(
       ANCHOR,
@@ -260,7 +261,7 @@ describe('OriginStateEpochLedger 4-worker concurrency soak', () => {
   for (const seed of [1, 7, 42, 1337]) {
     test(`seed ${seed}: 4 workers x 12 rounds settle every key to its wire outcome`, async () => {
       const rand = prng(seed)
-      const { core, counters } = fakeCore()
+      const { core, counters } = hostCore()
       const origins = [ORIGIN, 'http://127.0.0.1:4200']
       const personas = ['principal_a', 'principal_b', 'principal_c']
       const failedKeys = new Set<string>()

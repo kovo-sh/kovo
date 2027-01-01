@@ -30,6 +30,7 @@ import { schemaParamNameOf } from '../../protocol/param-name.ts'
 import { PARAM_DECLARATION_SOURCES, PARAM_PLANES } from '../../protocol/param-name-types.ts'
 import { declaredNamesReader, undeclaredSentCountOf } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
+import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
 import { testedInputsOf } from './unproved-operations.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { decodeOptionalRow, sqlText, type RowCodec } from '../../storage/repos/decode-row.ts'
@@ -327,13 +328,18 @@ export type SurfaceCheckpointRead =
 
 export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
   const declaredNamesOf = declaredNamesReader(s.operations)
+  const mountsOn = signInMountsOf(s.mounts)
   return {
     version: 4,
     operations: s.operations.map(o => {
       const { identity, sources, spelledInSource, handlers, answers } = o
       const { declaredParams, unreadRequests } = o
       const { sentParams, proofs } = declaredNamesOf(o)
-      const undeclaredSentCount = undeclaredSentCountOf(o, sentParams, testedInputsOf(o))
+      const undeclaredSentCount = undeclaredSentCountOf(
+        o,
+        sentParams,
+        testedInputsOf(o, mountsOn(identity.origin)),
+      )
       return {
         origin: identity.origin,
         op: identity.operation.key,

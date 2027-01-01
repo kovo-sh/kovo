@@ -19,18 +19,24 @@ import {
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
-const FAMILIES = [
-  'oob_egress',
+/** Every registry route that answers another question than access control, in menu order. */
+const FAMILIES = describeOracles()
+  .filter(r => r.proofFamily !== 'authz')
+  .map(r => r.canonical)
+
+/** What the prompt has always offered beside access control: a registry edit may add to these, never drop one. */
+const ALWAYS_OFFERED = [
+  'oob_custody',
   'xss_stored',
   'compute_expr',
-  'csrf',
-  'cswsh',
+  'browser_csrf',
+  'browser_cswsh',
   'auth_state_machine',
   'query_differential',
   'race',
   'file_boundary',
-  'mass_assignment',
-  'sso',
+  'authority_twin_mass_assign',
+  'browser_sso',
 ]
 
 describe('the non-AuthZ families are first-class proving paths', () => {
@@ -41,6 +47,8 @@ describe('the non-AuthZ families are first-class proving paths', () => {
       entries.map(e => e?.[1]),
       FAMILIES,
     )
+    for (const oracle of ALWAYS_OFFERED)
+      assert.ok(FAMILIES.includes(resolveOracleRoute(oracle)?.canonical ?? ''), oracle)
     for (const e of entries) {
       const oracle = e?.[2] ?? e?.[1]
       assert.ok(
