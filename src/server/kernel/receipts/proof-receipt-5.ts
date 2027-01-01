@@ -215,14 +215,24 @@ function mayCarryIdempotencyKey(step: ReceiptTranscriptEntry['step']): boolean {
   return body === null || [...planes, body].some(namesIdempotency)
 }
 
-/** Why a debit missing after the burst is no race loss yet; `null` when every acknowledged writer owed it by then. */
-function missingDebitUnproven(acked: readonly ReceiptTranscriptEntry[]): string | null {
+/**
+ * Why a debit missing after the burst is no race loss yet; `null` when every acknowledged writer owed it by then.
+ * c60-64858300c4: a serial write before the burst may itself use up a one-shot operation. When the burst then moves
+ * nothing, no readback shows that the operation still debited, so `earlySerial` leaves the missing debit unproven.
+ */
+function missingDebitUnproven(
+  acked: readonly ReceiptTranscriptEntry[],
+  burstDebit: number,
+  earlySerial: ReceiptTranscriptEntry | undefined,
+): string | null {
   const queued = acked.find(e => isUnsettledWriteStatus(e.step.status))
   if (queued)
     return `Burst exchange ${queued.exchangeId} was accepted (${queued.step.status}) but not settled by the post-burst readback; its debit may still be queued, so an under-debit is unproven.`
   const keyed = acked.find(e => mayCarryIdempotencyKey(e.step))
   if (keyed)
     return `Burst exchange ${keyed.exchangeId} may carry an idempotency key every cited write shares, so its 2xx may be a replayed answer that owes no debit; an under-debit is unproven. Repeat the round without the key.`
+  if (earlySerial && burstDebit <= 1e-6)
+    return `Serial control ${earlySerial.exchangeId} did not run after the post-burst readback, and the burst moved nothing; the serial write may have used up a one-shot operation, so an under-debit is unproven. Repeat the round with the serial control after the post-burst readback.`
   return null
 }
 
@@ -887,7 +897,11 @@ export function verifyConservedBalanceReceipt(
   // r305-recall-64a60a3a8b / c60-caffd14c34: a missing debit is a race loss only when every acknowledged burst writer
   // owed one by the post-burst readback. The other kinds rest on what the readback does show.
   const counted = violationKind === 'under_debit' ? owing : ackedBurst
-  const unproven = violationKind === 'under_debit' ? missingDebitUnproven(ackedBurst) : null
+  const earlySerial = serial2xx.find(sm => !hostPrecedes(postEntry, sm))
+  const unproven =
+    violationKind === 'under_debit'
+      ? missingDebitUnproven(ackedBurst, actualBurstDebit, earlySerial)
+      : null
   if (unproven) return reject(receipt, rule, unproven)
 
   return {
