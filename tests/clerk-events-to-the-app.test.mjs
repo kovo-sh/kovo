@@ -8,9 +8,9 @@
  */
 import assert from 'node:assert/strict'
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import {
@@ -765,10 +765,15 @@ test('boots name the users the app has forgotten until the app took `user.create
   await persona(BOB)
   const record = () => JSON.parse(readFileSync(join(home, 'labs', `${project}.json`), 'utf8'))
 
+  // The lab ran on the app's own keys before, and on those the user typed once all of it has started.
+  const keysNote = join(home, 'labs', `${project}.clerk`, 'local-keys.json')
+  mkdirSync(dirname(keysNote), { recursive: true })
+  writeFileSync(keysNote, '{"dir":"."}')
   assert.match(
     await bootNote(made, true),
     /^ The lab's data is new, .*no user for ada, bob, although/,
   )
+  assert.equal(existsSync(keysNote), false)
   assert.deepEqual(record().untoldUsers, { kind: 'personas', ids: ['id-ada', 'id-bob'] })
   const LATER =
     /^ The lab's data was made anew at an earlier boot, so unless its seed adds them, the app has no user for ada, bob, although/

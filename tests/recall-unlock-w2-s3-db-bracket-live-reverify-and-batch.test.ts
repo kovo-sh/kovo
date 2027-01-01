@@ -22,7 +22,6 @@ import type {
   HostDbRowSnapshotFact,
   RowOwnerCustody,
 } from '../src/server/host-db-snapshot-log.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { frameStable, type FrameRead } from '../src/server/kernel/causal/frame-stable.ts'
 import {
   createDbPlant,
@@ -41,11 +40,15 @@ import { classifyRowWithFrontier } from '../src/server/runtime/lab/lab-db-row-fr
 import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { locatedTargetsOf } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import {
+  sealedRoundEvidence,
+  testProveHostCore,
+  testProvePersona,
+} from './helpers/prove-host-test-ports.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'w2-s3-db-bracket-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -308,6 +311,7 @@ describe('W2-3 (c): canary locate gating', () => {
       kind: 'bound',
       capture: () => Promise.reject(new Error('unused')),
       captureScope: () => Promise.reject(new Error('unused')),
+      streamScope: () => Promise.reject(new Error('unused')),
       digestScope: () => Promise.reject(new Error('unused')),
       drainSessions: () => Promise.reject(new Error('unused')),
       locateAddressedRows: () => Promise.reject(new Error('unused')),
@@ -322,22 +326,15 @@ describe('W2-3 (c): canary locate gating', () => {
         })
       },
     }
-    const personaMap = new Map([
-      [
-        'bob',
-        { id: 'bob', authenticated: true, tenant: 'tenant_b', seedRows: [planted('1', bobC)] },
-      ],
-      [
-        'alice',
-        { id: 'alice', authenticated: true, tenant: 'tenant_a', seedRows: [planted('3', aliceC)] },
-      ],
-    ])
-    const core = {
+    const core = testProveHostCore({
       dbSnapshots: port,
-      personaMap,
-      evidence: { kind: 'recorded', factLog: new HostFactLog({}), recordedIds: new Set() },
-      onCounter: (name: string) => void counters.push(name),
-    } as unknown as ProveHostCore
+      personas: [
+        { ...testProvePersona('bob', 'tenant_b'), seedRows: [planted('1', bobC)] },
+        { ...testProvePersona('alice', 'tenant_a'), seedRows: [planted('3', aliceC)] },
+      ],
+      evidence: sealedRoundEvidence([]),
+      onCounter: name => void counters.push(name),
+    })
     const state = {
       exchanges: withFresh
         ? [{ pathAndQuery: '/docs', requestBody: `{"title":"${freshC}"}`, actorPersona: 'bob' }]

@@ -45,6 +45,7 @@ import {
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
 import { inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import type { TicketPriority } from './merge-train-priority.mts'
 import { endJobWait, type JobWait, newJobWait } from './pool-critical-waiter.mts'
 import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
 import { admissionRefusal } from './pool-headroom.mjs'
@@ -73,6 +74,9 @@ type PreEnqueuePoolLibs = GateLibs & {
       minHeadroom: number
       leasePid: number
       wait: JobWait | null
+      priority?: TicketPriority
+      /** The job gets a node without any lease, and has it to itself. */
+      alone?: boolean
     },
   ): { decision: Decision; lease: { id: string } | null }
   /** pool-headroom: the check floor pick (fewest running checks that fits, else a `checks_over_capacity` wait). */
@@ -156,6 +160,26 @@ export function headroomPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[], wait: Jo
     minHeadroom: lib.SHARD_GATE_MIN_HEADROOM,
     leasePid: process.pid,
     wait,
+  })
+}
+
+/**
+ * A tests-only machine without any lease, for one holder alone (mac-docker-group.mts), in the fleet lane `priority`; null:
+ * none is free now. Hold it with `holdShardLease`.
+ */
+export async function pickAlone(
+  lib: PreEnqueuePoolLibs,
+  nodes: PoolRow[],
+  priority: TicketPriority,
+): Promise<{ readonly node: string; readonly leaseId: string } | null> {
+  const { nodes: probed } = await lib.probePool({ nodes })
+  return withCriticalWaitScope(lib, async () => {
+    const pick = { minHeadroom: lib.SHARD_GATE_MIN_HEADROOM, leasePid: process.pid, wait: null }
+    const { decision, lease } = lib.pickWithLeases(
+      probed.filter(n => n.online === true),
+      { job: JOB, ...pick, priority, alone: true },
+    )
+    return lease ? { node: String((decision as { node?: unknown }).node), leaseId: lease.id } : null
   })
 }
 

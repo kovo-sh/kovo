@@ -387,6 +387,7 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
     bind: slots => void bound.push(slots),
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
+    isSinkHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
@@ -431,8 +432,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '33573c65ef4ca0e89eea60d075f1ea23d0294d466604ab4b9d7c0b5b165a24c8',
-    child_prover: '432095e01c6c62c3aa92b2b8f5d0ae620be5092c3b12e93ec32cf23a755974c3',
+    root: '78df48815d5eab9ec2b61f36f9f20158e60c07f77fc7ef97dfbba0465ef5ec41',
+    child_prover: '44f820f26ee853d57f4a183295dd368b79a92ae3b345fb7fc67a0caf3247e8b2',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -459,7 +460,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', 'child_auditor')).head,
     auditor,
   )
-  assert.equal(sha256(auditor), '5845a76f4b298b0386d05a1b2e6a56bf507f70fcca8cad95d2feb160bdaff98b')
+  assert.equal(sha256(auditor), '9b5de905b1e06185094083731ed3b357e4e38c54eb0525c8eab27728d9aacb68')
   // Every live session role routes to its own head: every child of one duty shares one.
   const routed = [
     sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),

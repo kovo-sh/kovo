@@ -4,10 +4,12 @@
  * selector alike read a {@link TokenGatedCrossing} to tell the probe's own `2xx` from a public answer.
  *
  * An anonymous `2xx` marks its object public, and the probe's own answer is one. That reading is wrong only where the same
- * operation refused an anonymous request without what the probe presented: the value it presented opened the operation.
+ * operation refused an anonymous request without what the probe presented: the value it presented opened the operation. Or
+ * it refused, just before the probe, the same request naming nobody where the probe named the owner (`decoy-selector-control.ts`).
  * So the exemption covers the probe alone, and needs that refusal: any other anonymous serve still shows a public object.
  * Pure over the sealed facts; any doubt is `null`.
  */
+import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { isKernelJudged } from '../leads/lead-refutation.ts'
 import {
@@ -15,7 +17,9 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { guardedDisclosureOf } from './anonymous-read-corroboration.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
+import { decoySelectorRefusalOf } from './decoy-selector-control.ts'
 import { mintedReachEffectOf } from './minted-reach-effect.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
@@ -36,6 +40,11 @@ export type AnonCrossingProof =
   | TokenGatedCrossing
   /** The credential-free write changed what a signed-in principal reads (`anonymousWriteEffectOf`). */
   | { readonly kind: 'anonymous_write_effect' }
+  /**
+   * A request that is no read answered with an owner's data once it named that owner: `bareRefusalId` named nobody and was
+   * refused, and the same data is kept back from a read (`guardedDisclosureOf`).
+   */
+  | { readonly kind: 'decoy_gated_disclosure'; readonly bareRefusalId: string }
   /** A sealed refusal shows that the disclosed object is kept back (`objectExposureOf`). */
   | { readonly kind: 'withheld_object_exposure' }
   /** An exported file passed every wire check but the one only the source can answer. */
@@ -58,8 +67,11 @@ export function tokenGatedCrossingOf(
   const takeover = credentialTakeoverEffectOf(snapshot, probe)
   if (takeover !== null)
     return { kind: 'credential_takeover', bareRefusalId: takeover.unauthWriteDeniedExchangeId }
-  if (mintedReachEffectOf(snapshot, probe) === null) return null
-  const refusal = bareRefusalOf(snapshot, probe)
+  // A `request_handle` is left out: it says nothing of who may ask for one (`issued-handle-reach.ts`).
+  const reach = mintedReachEffectOf(snapshot, probe)
+  if (reach === null) return null
+  const owner = new Set([reachedPersonaOf(reach.counterparty)])
+  const refusal = bareRefusalOf(snapshot, probe) ?? decoySelectorRefusalOf(snapshot, probe, owner)
   return refusal === null
     ? null
     : { kind: 'minted_credential_reach', bareRefusalId: refusal.exchangeId }
@@ -96,7 +108,12 @@ export function anonCrossingProofOf(
   const gated = tokenGatedCrossingOf(snapshot, probe)
   if (gated !== null) return gated
   if (read.hasAnonymousWriteEffect) return { kind: 'anonymous_write_effect' }
-  if (read.isWithheldElsewhere) return { kind: 'withheld_object_exposure' }
+  if (read.isWithheldElsewhere) {
+    const guarded = guardedDisclosureOf(snapshot, probe)
+    return guarded === null
+      ? { kind: 'withheld_object_exposure' }
+      : { kind: 'decoy_gated_disclosure', bareRefusalId: guarded.decoy.exchangeId }
+  }
   if (isExportLeftToSource(snapshot)) return { kind: 'export_left_to_source' }
   if (read.hasForgedCredential) return { kind: 'forged_credential' }
   return read.isAnonDeniedOnSameObject && !publicServeRefutes(snapshot)
@@ -104,7 +121,10 @@ export function anonCrossingProofOf(
     : null
 }
 
-/** The refusal behind a token-gated crossing: the probe's own serve is then no public one. `null`: it counts like any other. */
+/**
+ * The refusal behind a crossing that a presented value or a named owner gated: the probe's own serve is then no public one.
+ * `null`: it counts like any other.
+ */
 export function bareRefusalIdOf(proof: AnonCrossingProof | null): string | null {
   return proof !== null && 'bareRefusalId' in proof ? proof.bareRefusalId : null
 }

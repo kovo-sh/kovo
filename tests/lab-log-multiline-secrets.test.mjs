@@ -17,6 +17,7 @@ import {
   committedVendorKeyWarnings,
   prepareLabRepo,
   readLabSecrets,
+  bootSecrets,
   scrubLabSecrets,
 } from '../packages/cli/src/lab-repo-config.mjs'
 import { saveLabSecret } from '../packages/cli/src/lab-vendor-keys.mjs'
@@ -116,7 +117,7 @@ for (const [ending, eol] of [
         hint: `up failed:\n${KEY.join('\n')}`,
         services: [{ name: 'web', logTail }],
       }
-      const shown = scrubLabSecrets(failed, secrets, '.kovo/.env')
+      const shown = scrubLabSecrets(failed, bootSecrets({ lab: secrets, clerk: [] }))
       assertHidden(`${shown.hint}\n${shown.services[0].logTail.join('\n')}`, 'the failure')
       assert.equal(shown.hint, `up failed:\n${HIDDEN}`)
       assert.equal(shown.services[0].logTail[0], 'web-1  | bad key')
@@ -133,7 +134,10 @@ test('a JSON key file hides its lines and leaves other brackets alone', t => {
   )
   assert.deepEqual(secrets.map(s => s.name).sort(), ['ACCOUNT', 'PORT_NAME'])
   const scrub = text =>
-    scrubLabSecrets({ kind: 'failed', hint: text, services: [] }, secrets, '.kovo/.env').hint
+    scrubLabSecrets(
+      { kind: 'failed', hint: text, services: [] },
+      bootSecrets({ lab: secrets, clerk: [] }),
+    ).hint
   assert.equal(scrub('listen {'), 'listen {')
   assert.equal(scrub('}'), '}')
   assert.ok(!scrub('  "private": "synthetic-private-part"').includes('synthetic-private-part'))

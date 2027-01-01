@@ -307,9 +307,18 @@ test('a key that is no longer in the data is asked for, and a new one given in t
     assert.ok(pc.calls.includes('model_key'))
   }
   const pc = await reinstalledWithKey(t, [SAVED])
-  pc.ports.listSavedModels = async () => assert.fail('the call gives a key')
-  await complete(pc.run(3, ['setup', '--json', '--key-stdin', '--app-folder', pc.app('app-a')]))
-  assert.ok(pc.calls.includes('model_key_direct'))
+  const off = []
+  pc.ports.enableModel = async (_ctx, _conn, id, enabled) => void off.push([id, enabled])
+  pc.ports.saveOpenRouter = async () => ({
+    ...{ kind: 'ready', source: 'stdin', profileId: 'new', profileName: 'OpenRouter (2)' },
+    ...{ model: 'other/model', credit: { kind: 'ok', balanceUsd: null } },
+  })
+  const done = await complete(
+    pc.run(3, ['setup', '--json', '--key-stdin', '--app-folder', pc.app('app-a')]),
+  )
+  assert.doesNotMatch(done.data.message, /that an earlier install saved/)
+  // The model of the key before, also when the user has chosen another one for it.
+  assert.deepEqual(off, [['profile', false]])
 })
 
 test('a reinstall keeps the answer "later" for the key', async t => {

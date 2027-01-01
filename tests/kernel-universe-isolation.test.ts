@@ -490,10 +490,20 @@ describe('closed round: sealed inert hops keep a fork round closed, a possible m
     assert.equal(judge(inWindow(readback)), ISOLATED, 'TP twin: the owner re-reads its locator')
   })
 
-  it('FP: a served query is a possible mutation, even on a target the round itself names', () => {
+  it('FP: a served query is a possible mutation unless it is the locator sent again, byte for byte', () => {
     const paged = (h: Hop): Hop => ({ ...h, target: `${h.target}?view=a` })
     const round = [paged(control), plant, paged(locator)]
-    assert.equal(judge([...round, paged(readback), paged(probe)]), MUTATION)
+    assert.equal(
+      judge([...round, paged(readback), paged(probe)]),
+      ISOLATED,
+      'TP twin: exact repeat',
+    )
+    const ownRepeat = { ...paged(control), id: 'extra', answered: [JSON_TYPE] }
+    assert.equal(
+      judge([...round, ownRepeat, paged(probe)]),
+      MUTATION,
+      'the control vouches for none',
+    )
     assert.equal(judge([...round, paged(probe)]), ISOLATED, 'TP twin: no extra read')
     const other = { ...readback, target: `${locator.target}?view=b` }
     assert.equal(judge([...round, other, paged(probe)]), MUTATION)

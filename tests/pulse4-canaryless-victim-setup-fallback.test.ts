@@ -13,18 +13,16 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { recordedDenials } from './helpers/real-prove-host-b.ts'
 
 const ORIGIN = 'https://app-a.example.test'
 const ITEM = '/api/requests/rq-1'
@@ -189,17 +187,14 @@ async function settle(t: Twin) {
   } as unknown as RoundState
   const captured: CausalProofRequest[] = []
   const counters: string[] = []
-  const core = {
-    personaMap: new Map(PERSONAS.map(p => [p.id, p])),
-    evidence: { kind: 'unbound' },
-    roleWitnesses: { kind: 'bound', witnesses: () => [], dispatchOrderOf: () => null },
-    kernel: createKernel(),
-    kernelSnapshots: {
-      kind: 'bound',
-      onCausalProofEvaluated: (req: CausalProofRequest) => captured.push(req),
-    },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    personas: PERSONAS,
+    getRoleDenialWitnesses: recordedDenials(),
+    kernelSnapshots: boundKernelSnapshotTestPort({
+      onCausalProofEvaluated: req => captured.push(req),
+    }),
+    onCounter: name => counters.push(name),
+  })
   const probe = exchanges.find(e => e.exchangeId === 'probe')!
   const call = { oracle: 'cross_tenant_write', mode: 'write' } as const
   const settled = await settleCanarylessCausalWrite(core, state, call, probe, ITEM, 'write')

@@ -11,14 +11,16 @@
  * A volume with Kovo's own owner labels is left: it may hold the data of somebody's lab, and it takes no address space.
  * A network that something still uses is left: a living process may own the user. Two sweeps may run at once.
  *
- *   node scripts/lib/docker-owner-sweep.mts <docker|podman>...
+ *   node scripts/lib/docker-owner-sweep.mts [--pids "<pid> ..."] <docker|podman>...
+ *
+ * `--pids`: only what one of these processes owned, for a caller beside which others still need what a gone process left.
  *
  * One line per engine that held something of a gone owner. Exit: 0 swept, 1 an engine could not be asked, 2 usage.
  */
 import { execFile } from 'node:child_process'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
+import { parseArgs, promisify } from 'node:util'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import {
   LAB_OWNER_PID_LABEL,
@@ -120,8 +122,15 @@ export interface OwnerSweep {
   readonly kept: readonly string[]
 }
 
-/** One sweep of `docker`'s engine. Throws when the engine cannot list or describe its things. */
-export async function sweepGoneOwners(docker: DockerRunner, host: OwnerHost): Promise<OwnerSweep> {
+/**
+ * One sweep of `docker`'s engine. Throws when the engine cannot list or describe its things. `only`: nothing is removed
+ * that none of these processes owned; null: no such limit.
+ */
+export async function sweepGoneOwners(
+  docker: DockerRunner,
+  host: OwnerHost,
+  only: ReadonlySet<number> | null = null,
+): Promise<OwnerSweep> {
   const [removed, kept]: [string[], string[]] = [[], []]
   const ask = (args: string[]): Promise<string> => docker(args, AbortSignal.timeout(ENGINE_CALL_MS))
   for (const { kind, list, labels, of, remove } of KINDS) {
@@ -141,6 +150,8 @@ export async function sweepGoneOwners(docker: DockerRunner, host: OwnerHost): Pr
         if (isMissingDockerObjectError(err)) continue // its owner, or another sweep, removed it meanwhile
         throw err
       }
+      const isOwn = (pid: number | null) => pid !== null && only?.has(pid) === true
+      if (only !== null && !OWNERS.some((_, at) => isOwn(parseOwnerPid(facts[at * 3])))) continue
       const verdicts = OWNERS.flatMap((_, at): OwnerLiveness[] => {
         const pid = parseOwnerPid(facts[at * 3])
         if (pid === null) return []
@@ -164,17 +175,26 @@ export async function sweepGoneOwners(docker: DockerRunner, host: OwnerHost): Pr
   return { removed, kept }
 }
 
-async function main(engines: readonly string[]): Promise<number> {
-  if (engines.length === 0 || engines.some(name => name !== 'docker' && name !== 'podman')) {
-    process.stderr.write('usage: docker-owner-sweep.mts <docker|podman>...\n')
+async function main(argv: readonly string[]): Promise<number> {
+  const { values, positionals: engines } = parseArgs({
+    args: [...argv],
+    options: { pids: { type: 'string' } },
+    allowPositionals: true,
+  })
+  const pids = values.pids?.split(' ').filter(Boolean)
+  const badPid = pids?.some(pid => parseOwnerPid(pid) === null) ?? false
+  const badEngine = engines.some(name => name !== 'docker' && name !== 'podman')
+  if (engines.length === 0 || badEngine || badPid) {
+    process.stderr.write('usage: docker-owner-sweep.mts [--pids "<pid> ..."] <docker|podman>...\n')
     return 2
   }
+  const only = pids === undefined ? null : new Set(pids.map(Number))
   let code = 0
   for (const engine of engines) {
     const run: DockerRunner = async (args, signal) =>
       (await promisify(execFile)(engine, args, { signal, maxBuffer: Infinity })).stdout
     try {
-      const { removed, kept } = await sweepGoneOwners(run, thisHost())
+      const { removed, kept } = await sweepGoneOwners(run, thisHost(), only)
       if (removed.length + kept.length > 0)
         process.stderr.write(
           `docker-owner-sweep: ${engine}: removed ${removed.join(', ') || 'nothing'}` +

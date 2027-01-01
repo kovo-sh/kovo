@@ -7,12 +7,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
-import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
+import type { CausalProofRequest } from '../src/server/kernel/index.ts'
 import type { SensitiveDisclosureCausalSpec } from '../src/server/verify/coding-prove/prove-causal-disclosure-producer.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   newRoundExecLedgers,
   type RoundState,
@@ -22,6 +19,8 @@ import { settleSensitiveDisclosureCausal } from './helpers/judged-settlement.ts'
 import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { recordedDenials, type RecordedDenial } from './helpers/real-prove-host-b.ts'
 
 const CAUSAL_ORIGIN = 'https://app.example.test'
 const HEX = '0123456789abcdef'
@@ -52,16 +51,12 @@ const CAUSAL_PERSONAS = [
   causalPersona('owner', 'owner'),
   causalPersona('anonymous', null),
 ]
-const ADMIN_OVER_VIEWER = {
-  tenant: TENANT,
-  origin: CAUSAL_ORIGIN,
-  method: 'GET',
-  pathAndQuery: '/api/settings',
-  ownerExchange: { persona: 'admin' },
-  memberExchange: { persona: 'viewer', status: 403 },
+const ADMIN_OVER_VIEWER: RecordedDenial = {
+  ...{ tenant: TENANT, origin: CAUSAL_ORIGIN, path: '/api/settings' },
+  ...{ served: 'admin', refused: 'viewer' },
 }
 /** C101 M2: the owner (the projection's privileged reader) outranks the viewer: the projection custody arms. */
-const OWNER_OVER_VIEWER = { ...ADMIN_OVER_VIEWER, ownerExchange: { persona: 'owner' } }
+const OWNER_OVER_VIEWER = { ...ADMIN_OVER_VIEWER, served: 'owner' }
 
 interface CausalStep {
   readonly id: string
@@ -107,23 +102,16 @@ function recorded(s: CausalStep, seq: number): RecordedProveExchange {
 
 function causalRound(
   steps: readonly CausalStep[],
-  witnesses: readonly unknown[] = [ADMIN_OVER_VIEWER, OWNER_OVER_VIEWER],
+  denials: readonly RecordedDenial[] = [ADMIN_OVER_VIEWER, OWNER_OVER_VIEWER],
 ) {
   const counters: string[] = []
   const taps: CausalProofRequest[] = []
-  const core = {
-    personaMap: new Map(CAUSAL_PERSONAS.map(p => [p.id, p])),
-    evidence: { kind: 'unbound' },
-    roleWitnesses: { kind: 'bound', witnesses: () => witnesses, dispatchOrderOf: () => null },
-    kernel: createKernel(),
-    kernelSnapshots: {
-      kind: 'bound',
-      onCausalProofEvaluated: (r: CausalProofRequest) => taps.push(r),
-      onScenarioOracleEvaluated: () => undefined,
-      onDirectKernelEvaluated: () => undefined,
-    },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    personas: CAUSAL_PERSONAS,
+    getRoleDenialWitnesses: recordedDenials(denials),
+    kernelSnapshots: boundKernelSnapshotTestPort({ onCausalProofEvaluated: r => taps.push(r) }),
+    onCounter: name => counters.push(name),
+  })
   const state = {
     exchanges: steps.map((s, i) => recorded(s, i + 1)),
     ...newRoundExecLedgers(),
@@ -358,9 +346,9 @@ describe('sensitive_disclosure prove route: role-tagged arms + bound paths -> ca
   const tagged = (
     steps: readonly CausalStep[],
     roles: Readonly<Record<string, string>>,
-    witnesses?: readonly unknown[],
+    denials?: readonly RecordedDenial[],
   ) => {
-    const round = causalRound(steps, witnesses)
+    const round = causalRound(steps, denials)
     const exchanges = round.state.exchanges.map(e =>
       roles[e.exchangeId] ? { ...e, roleTag: roles[e.exchangeId] } : e,
     )
@@ -430,6 +418,13 @@ describe('sensitive_disclosure prove route: role-tagged arms + bound paths -> ca
       assert.equal(out.confirmed, false)
       assert.ok(!out.confirmed && out.reasonCode.startsWith('causal_'), JSON.stringify(out))
     }
+  })
+
+  it('a probe that shows no planted canary asks for no page twins', async () => {
+    const round = tagged(secretSteps(), SECRET_ROLES)
+    round.state.bindings.params.set('fieldPath', '/memo')
+    await settle(round)
+    assert.ok(!round.counters.includes('coding_prove.anon_control.made_up_twin_unobserved'))
   })
 
   it('fails closed on a missing path, a missing role, an unknown mode, or an unarmed citation', async () => {

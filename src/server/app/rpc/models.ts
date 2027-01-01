@@ -1,5 +1,4 @@
 /** RPC handlers for the model-profile failover pool (`src/actions.ts` model server functions). */
-import { and, eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import { isOpenRouterEndpoint, knownProviders } from '../../../domain.ts'
 import type {
@@ -26,7 +25,6 @@ import {
   rotateProviderKeyCheckingKey,
   saveProviderCheckingKey,
 } from '../../runtime/llm/provider-key-check.ts'
-import * as tables from '../../storage/schema.ts'
 import { recordModelConfiguredTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
@@ -132,17 +130,8 @@ function removeModelProfile(data: { profileId: string }) {
  * gets N×10, the last fallback gets 10. The order must name every profile in the
  * workspace exactly once, so a stale tab can never silently drop a profile.
  */
-/** Query deps are injected so callers (and tests) supply the drizzle table + operators explicitly. */
-export interface ModelProfileOrderDeps {
-  modelProfiles: typeof tables.modelProfiles
-  and: typeof and
-  eq: typeof eq
-}
-
-export function setModelProfilePrioritiesInStore(order: readonly string[], storage: Store, deps: ModelProfileOrderDeps) {
-  const { modelProfiles } = deps
-  const rows = storage.db.select({ id: modelProfiles.id }).from(modelProfiles)
-    .where(deps.eq(modelProfiles.workspaceId, storage.workspace.id)).all()
+export function setModelProfilePrioritiesInStore(order: readonly string[], storage: Store) {
+  const rows = storage.modelProfileRows.listNames()
   const known = new Set(rows.map(row => row.id))
   // A duplicate id would pass a length + membership check while leaving another profile unranked.
   const named = new Set(order)
@@ -153,17 +142,14 @@ export function setModelProfilePrioritiesInStore(order: readonly string[], stora
   const now = Date.now()
   storage.transaction(() => {
     order.forEach((profileId, index) => {
-      storage.db.update(modelProfiles)
-        .set({ priority: priorities[index]!, updatedAt: now })
-        .where(deps.and(deps.eq(modelProfiles.id, profileId), deps.eq(modelProfiles.workspaceId, storage.workspace.id)))
-        .run()
+      storage.modelProfileRows.update(profileId, { priority: priorities[index]!, updatedAt: now })
     })
   })
   return { ok: true as const, priorities: order.map((profileId, index) => ({ id: profileId, priority: priorities[index]! })) }
 }
 
 function setModelProfilePriorities({ store, execution }: ActionContext, data: { order: string[] }) {
-  const result = setModelProfilePrioritiesInStore(data.order, store(), { modelProfiles: tables.modelProfiles, and, eq })
+  const result = setModelProfilePrioritiesInStore(data.order, store())
   execution().wake()
   return result
 }

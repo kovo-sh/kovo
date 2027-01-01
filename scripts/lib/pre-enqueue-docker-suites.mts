@@ -6,8 +6,8 @@
  * Only a diff that triggers a suite runs one (`run_docker_fidelity` decides, the same function as at landing): any other
  * branch costs a `git diff`, no checkout. They run last, once every cheaper check passed. A missing node, daemon or
  * image is no verdict: the ticket is deferred to the merge gate, whose landing check still runs them.
- * So is a node that a landing's suite waits for, even when the job is `critical`: that landing holds the merge lock this
- * branch needs next. The pick is asked once and never waited for, so yielding queues the branch sooner, not later.
+ * So is a landing whose own suites run or wait, even when the job is `critical`: that landing holds the merge lock this
+ * branch needs next. The check then starts no suite, stops those it runs, on their nodes too, and is deferred as a whole.
  *
  * All that a lane without a pass printed is kept as the landing check keeps it (`keepLaneLog`), and the result names it.
  */
@@ -20,6 +20,7 @@ import {
   keepLaneLog,
   laneLogField,
   LOAD_DOCKER_LANE_SH,
+  MAC_DOCKER_GROUP_TAG,
 } from './docker-landing-lane.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
@@ -75,7 +76,7 @@ export interface DockerSuitesRequest {
 
 /**
  * The suites `merged` triggers against `main`, run here or on pool nodes; null: none failed, or none was triggered. Each
- * second run on another worker is said, whatever the verdict: a passing lane keeps no log.
+ * second run on another worker, and each group on a Mac, is said, whatever the verdict: a passing lane keeps no log.
  */
 export function checkDockerSuites(
   req: DockerSuitesRequest,
@@ -88,7 +89,8 @@ export function checkDockerSuites(
     maxBuffer: Number.POSITIVE_INFINITY, // what the suites print never decides their verdict
   })
   const lines = (r.stderr ?? '').split('\n')
-  for (const line of lines) if (line.startsWith(DOCKER_SUITE_RETRY_TAG)) say(line)
+  for (const line of lines)
+    if ([DOCKER_SUITE_RETRY_TAG, MAC_DOCKER_GROUP_TAG].some(tag => line.startsWith(tag))) say(line)
   const why = lines.filter(l => /^merge-(docker-suite|stream): .*no verdict/.test(l)).at(-1) ?? ''
   const rc = r.error ? 127 : exitStatus(closeExit(r.status, r.signal, ''))
   const v = gateVerdict(rc, `docker suites: ${why}`, verdictExits({ 0: 'pass', 1: 'fail' }))

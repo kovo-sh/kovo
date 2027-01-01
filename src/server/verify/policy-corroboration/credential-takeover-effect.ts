@@ -25,7 +25,7 @@ import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import type { SealedJarTakeoverFact } from '../replay/kis-takeover-db-codecs.ts'
 import { comparableReadWith } from './fork-universe-scope.ts'
-import { surelyBefore } from './grant-candidates.ts'
+import { surelyBefore } from './recorded-window.ts'
 import { identitiesOf, sharesAccount } from './shared-account.ts'
 import {
   claimReferencedIds,

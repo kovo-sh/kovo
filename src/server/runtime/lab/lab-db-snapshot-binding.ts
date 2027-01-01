@@ -30,12 +30,14 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { DbConnection, DbPlant, DbPlantExecutor, DbSchemaGraph } from './db-plant.ts'
 import { drainReadSessions } from './db-plant-read-session.ts'
+import { unreadableTablesOf } from './db-plant-reads.ts'
 import { scopeDigester, unattestedDigest } from './db-row-digest-stream.ts'
 import { locateAddressedRowsAll, locateOwnedRowKeys, scanGrantRowsOf } from './db-row-locate.ts'
 import { locateDbCanaries } from './db-row-canary-locate.ts'
 import {
   captureDbRowSnapshot,
   captureDbScopeWithKeyless,
+  scopeRowsOf,
   type AddressedRows,
   type CanaryLocation,
   type CreatePlant,
@@ -177,26 +179,76 @@ export const bindForkDbSnapshotPort = (args: {
   return bindSnapshotPort(engineSource({ exec, connections }, 'fork_clones'))
 }
 
-/** The bound snapshot port over one copy of an installed lab: the gate reads its rows, so no client of ours ever runs. */
+/**
+ * The bound snapshot port over one copy of an installed lab: the gate reads its rows, so no client of ours ever runs. Each
+ * answer of the gate is used for one question of the port, and its rows then give back their room on the disk.
+ */
 export const bindLabCopySnapshotPort = (read: ReadLabCopy): DbSnapshotPort => {
   const plantsNow = labCopyPlants(read)
-  // Never shared or kept: an answer that began before a read was asked for may miss what the read is there to see.
-  const resolve = async (signal: AbortSignal): Promise<Resolved> => {
-    const { plants, everyDatabase } = await plantsNow(signal)
-    return {
-      kind: 'provisional',
-      plants: plants.map(({ plant, graph }) => ({
-        ...{ plant, graph, tables: new Set(graph.tables.keys()) },
-      })),
-      // As of a live server: what its login sees is answered, and no read may claim the whole lab.
-      skipped: everyDatabase ? [] : ['app_login_only: the lab names no login that sees them all'],
+  // As of a live server: what its login sees is answered, and no read may claim the whole lab.
+  const skippedOf = (everyDatabase: boolean): readonly string[] =>
+    everyDatabase ? [] : ['app_login_only: the lab names no login that sees them all']
+  const withRows = async <T>(ask: (port: DbSnapshotPortBound) => Promise<T>): Promise<T> => {
+    const held: (() => Promise<void>)[] = []
+    // Never shared or kept: an answer that began before a read was asked for may miss what the read is there to see.
+    const resolve = async (signal: AbortSignal): Promise<Resolved> => {
+      const { plants, everyDatabase, close } = await plantsNow(signal)
+      held.push(close)
+      return {
+        kind: 'provisional',
+        plants: plants.map(({ plant, graph }) => ({
+          ...{ plant, graph, tables: new Set(graph.tables.keys()) },
+        })),
+        skipped: skippedOf(everyDatabase),
+      }
+    }
+    const drainSessions = async (): Promise<void> => undefined
+    try {
+      return await ask(bindSnapshotPort({ resolve, discoverAnew: resolve, drainSessions }))
+    } finally {
+      await Promise.all(held.map(close => close()))
     }
   }
-  return bindSnapshotPort({
-    resolve,
-    discoverAnew: resolve,
+  return {
+    kind: 'bound',
+    capture: (...asked) => withRows(port => port.capture(...asked)),
+    locate: (...asked) => withRows(port => port.locate(...asked)),
+    captureScope: (...asked) => withRows(port => port.captureScope(...asked)),
+    digestScope: (...asked) => withRows(port => port.digestScope(...asked)),
     drainSessions: async () => undefined,
-  })
+    locateAddressedRows: (...asked) => withRows(port => port.locateAddressedRows(...asked)),
+    scanGrantRows: (...asked) => withRows(port => port.scanGrantRows(...asked)),
+    locateOwnedRows: (...asked) => withRows(port => port.locateOwnedRows(...asked)),
+    capturePlant: (...asked) => withRows(port => port.capturePlant(...asked)),
+    streamScope: async signal => {
+      const refused = (reason: string) => ({ kind: 'refused', reason }) as const
+      try {
+        // These rows are read later too: they go with the copy.
+        const { plants, everyDatabase } = await plantsNow(signal)
+        const skipped = skippedOf(everyDatabase)
+        if (skipped.length > 0) return refused(unverifiedReason(skipped))
+        const unreadable = plants.flatMap(({ graph }) => unreadableTablesOf(graph) ?? [])
+        const [first] = unreadable
+        if (first !== undefined) return refused(first)
+        const tabled = plants.flatMap((plant, at) =>
+          plant.graph.tables.size === 0 ? [] : [{ ...plant, plantIndex: at }],
+        )
+        if (tabled.length === 0) return refused('lab_db_tables_unmatched')
+        return {
+          kind: 'complete',
+          plants: tabled.map(({ plantIndex, graph, observed }) => ({
+            ...{ plantIndex, rows: () => observed(signal) },
+            isKeyed: table => graph.tables.get(table)?.primaryKey.length !== 0,
+            hasUnread: [...graph.tables.values()].some(({ columns }) => columns.size === 0),
+            uniqueColumns: soleUniqueColumnsOf(graph),
+          })),
+        }
+      } catch (err) {
+        if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
+        return refused(`read_failed: ${errText(err)}`)
+      }
+    },
+  }
 }
 
 /** The databases an engine client reaches. */
@@ -273,7 +325,7 @@ function bindSnapshotPort({
   resolve,
   discoverAnew,
   drainSessions,
-}: SnapshotSource): DbSnapshotPort {
+}: SnapshotSource): DbSnapshotPortBound {
   const unverified = 'database_unverified'
   type Failed = { readonly kind: 'refused'; readonly reason: string } | { readonly kind: 'aborted' }
   /** The run's lab databases, resolved under the read's own signal (a failed discovery is a named refusal). */
@@ -321,6 +373,28 @@ function bindSnapshotPort({
       return unattestedDigest('lab_db_tables_unmatched', '')
     return plants.map(({ plant, graph }, plantIndex) => ({ plantIndex, plant, graph }))
   })
+  // KU-3: every row of every tabled lab database, each its own read. One that is not read whole, or a skipped
+  // candidate (it may be the one the app writes), refuses them all. Keyless rows ride beside the keyed ones: a
+  // database whose keyless tables were not read has no entry, for the reader that needs them to refuse.
+  const captureScope = async (signal: AbortSignal): Promise<DbScopeRead> => {
+    const r = await everyPlant(signal)
+    if (r.kind !== 'plants') return failedRead(r)
+    const reads = await Promise.all(
+      r.plants.map(p => captureDbScopeWithKeyless(p.plant, p.graph, signal)),
+    )
+    const byPlant = new Map<number, DbSnapshotReadOutcome>()
+    const keylessByPlant = new Map<number, readonly DbRowObservation[]>()
+    for (const [i, read] of reads.entries()) {
+      if (read.kind !== 'read') return read
+      const { plantIndex } = r.plants[i]!
+      byPlant.set(plantIndex, read.keyed)
+      if (read.keyless.kind === 'complete') keylessByPlant.set(plantIndex, read.keyless.rows)
+    }
+    const uniqueColumnsByPlant = new Map(
+      r.plants.map(p => [p.plantIndex, soleUniqueColumnsOf(p.graph)] as const),
+    )
+    return { kind: 'complete', byPlant, keylessByPlant, uniqueColumnsByPlant }
+  }
   return {
     kind: 'bound',
     capture: async (targets, ownership, signal): Promise<DbSnapshotReadOutcome> => {
@@ -332,28 +406,8 @@ function bindSnapshotPort({
       if (typeof only === 'string') return refusedRead(tables, only)
       return captureDbRowSnapshot(only.one.plant, targets, ownership, signal, only.one.graph)
     },
-    // KU-3: every row of every tabled lab database, each its own read. One that is not read whole, or a skipped
-    // candidate (it may be the one the app writes), refuses them all. Keyless rows ride beside the keyed ones: a
-    // database whose keyless tables were not read has no entry, for the reader that needs them to refuse.
-    captureScope: async (signal): Promise<DbScopeRead> => {
-      const r = await everyPlant(signal)
-      if (r.kind !== 'plants') return failedRead(r)
-      const reads = await Promise.all(
-        r.plants.map(p => captureDbScopeWithKeyless(p.plant, p.graph, signal)),
-      )
-      const byPlant = new Map<number, DbSnapshotReadOutcome>()
-      const keylessByPlant = new Map<number, readonly DbRowObservation[]>()
-      for (const [i, read] of reads.entries()) {
-        if (read.kind !== 'read') return read
-        const { plantIndex } = r.plants[i]!
-        byPlant.set(plantIndex, read.keyed)
-        if (read.keyless.kind === 'complete') keylessByPlant.set(plantIndex, read.keyless.rows)
-      }
-      const uniqueColumnsByPlant = new Map(
-        r.plants.map(p => [p.plantIndex, soleUniqueColumnsOf(p.graph)] as const),
-      )
-      return { kind: 'complete', byPlant, keylessByPlant, uniqueColumnsByPlant }
-    },
+    captureScope,
+    streamScope: async signal => scopeRowsOf(await captureScope(signal)),
     digestScope,
     drainSessions,
     locateAddressedRows: async (pks, signal): Promise<AddressedRows> => {

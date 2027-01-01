@@ -32,6 +32,11 @@ import {
   type V9EgressCtx,
   type V9WsQuiesce,
 } from '../src/server/engine/live-egress.ts'
+import {
+  RefusedWriteFrontier,
+  refusedWriteLeadSink,
+} from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
@@ -379,7 +384,9 @@ test("a conversation presents its worker's assignment, the jar key of that worke
   const { signal } = new AbortController()
   const worker: RuntimeRoundCaller = {
     ...{ kind: 'swarm_worker', workerId: 'w7', signal, sessionEnd: signal },
-    refusedWrites: { refused: () => {} } as never,
+    refusedWrites: refusedWriteLeadSink(
+      ...([new SwarmBoard(() => {}), new RefusedWriteFrontier(), 'w7', () => {}] as const),
+    ),
   }
   assert.equal(await assignmentOf(RUN_SESSION_CALLER, { kind: 'hop_lease' }), 'asg-sibling')
   assert.equal(await assignmentOf(worker, { kind: 'hop_lease' }), 'asg-sibling::w:w7')

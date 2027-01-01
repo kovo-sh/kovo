@@ -71,6 +71,47 @@ export class SourceReadRanges {
 const linesOf = (lines: readonly string[]): readonly string[] =>
   lines.at(-1) === '' ? lines.slice(0, -1) : lines
 
+/** A file one worker registered routes in, as its report names it. */
+export type RouteFileUnread =
+  | {
+      readonly kind: 'read'
+      readonly path: string
+      readonly totalLines: number
+      /** The lines no session of the run was served (`[]`: every line was). */
+      readonly unread: readonly LineRange[]
+    }
+  | { readonly kind: 'refused'; readonly path: string; readonly reason: string }
+
+/** What `reads` leaves of the file at `path`, whose checkout lines are `source`. */
+export function unreadOf(
+  reads: SourceReadRanges,
+  path: string,
+  source: JailedSourceLines,
+): RouteFileUnread {
+  if (!source.ok) return { kind: 'refused', path, reason: source.errorCode }
+  const totalLines = linesOf(source.lines).length
+  const unread: LineRange[] = []
+  let next = 1
+  for (const { start, end } of reads.of(path)?.ranges ?? []) {
+    if (start > next) unread.push({ start: next, end: start - 1 })
+    next = end + 1
+  }
+  if (next <= totalLines) unread.push({ start: next, end: totalLines })
+  return { kind: 'read', path, totalLines, unread }
+}
+
+/** `1-10,21-30`. */
+export const rangesText = (ranges: readonly LineRange[]): string =>
+  ranges.map(({ start, end }) => `${start}-${end}`).join(',')
+
+/** `[host facts] route_file=<path> unread=<ranges | none>/<all lines>`: what is left unread, with no word on what it holds. */
+export function unreadRouteFileLine(file: RouteFileUnread): string {
+  const head = `[host facts] route_file=${file.path} unread=`
+  return file.kind === 'refused'
+    ? `${head}unknown (${file.reason})`
+    : `${head}${rangesText(file.unread) || 'none'}/${file.totalLines}`
+}
+
 /** The files `words` name, from the checkout root or from a directory another word names, and those heading a result line. */
 function namedFiles(
   words: readonly string[],

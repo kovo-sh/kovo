@@ -506,11 +506,16 @@ export class RunSurfaceLedger {
     return entry === undefined ? null : recordOf(entry, this.paramsAt(key))
   }
 
+  /** Every mount sighting so far. */
+  observedMounts(): readonly ObservedMountFact[] {
+    return [...this.mounts.values()]
+  }
+
   /** Everything recorded so far, detached from later recording. */
   snapshot(): RunSurfaceSnapshot {
     return {
       operations: [...this.operations].map(([key, e]) => recordOf(e, this.paramsAt(key))),
-      mounts: [...this.mounts.values()],
+      mounts: this.observedMounts(),
       declaredSpecOps: [...this.operations.values()].filter(namedBySpec).length,
       unanchoredSiblingFiles: [...this.routeDirs.values()]
         .flatMap(files => files.filter(f => !this.routeFiles.has(f)))

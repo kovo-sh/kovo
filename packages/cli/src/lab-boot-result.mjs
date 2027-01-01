@@ -94,8 +94,9 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  */
 
 /**
- * @typedef {{ lab: import('./lab-repo-config.mjs').LabSecret[], clerk: import('./lab-repo-config.mjs').LabSecret[],
- *   clerkFrom: string }} LabBootSecrets every value to scrub from the result; `clerkFrom`: where the Clerk keys live
+ * @typedef {{ lab: import('./lab-repo-config.mjs').LabSecret[], clerk: import('./lab-secret-scrub.mjs').NamedSecret[] }} LabBootSecrets
+ *   every value to scrub from the result. `lab`: those in `.kovo/.env`; `clerk`: the Clerk keys of this start, and those the lab may
+ *   still run on (`labClerkSecrets`)
  */
 
 /** What Kovo says first when a lab file is gone: write a new one only when there is no copy of the old one. */

@@ -8,10 +8,7 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import type {
-  AuthBrowserContext,
-  AuthBrowserPage,
-} from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type { AuthBrowserContext } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { SignInCustodyGate } from '../src/server/boundary/auth/form-login-write-guard.ts'
 import { installFormLoginRouteGuard } from '../src/server/boundary/auth/persona-auth-browser.ts'
@@ -53,7 +50,7 @@ function scriptedBrowser() {
   let announce: (request: unknown) => void = () => undefined
   blocks.attach({
     on: (_event: string, listener: typeof announce) => void (announce = listener),
-  } as unknown as AuthBrowserPage)
+  })
   let onPaused: (hop: unknown) => void = () => undefined
   const told = new Map<string, (how: string) => void>()
   const session = {

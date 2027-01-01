@@ -4,26 +4,31 @@
  * cookie-less page that downstream labels authenticated. Hermetic: loopback origin server, stub Chromium.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 
 import { openCrossSiteLiveOrigin } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import type { PlaywrightBrowser } from '../src/server/boundary/browser/launch.ts'
+import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
+import { realGrant } from './helpers/real-grant.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const TARGET = 'http://127.0.0.1:9'
 const CUSTODY_GAP = /cross_site_(no_seedable_cookies|persona_not_in_grant)/
 
-function grantWith(personas: ReadonlyMap<string, unknown>): Grant {
-  return { canRead: () => true, audit: () => undefined, tier: 3, personas } as unknown as Grant
+/** The grant of a run whose one account, if any, signed in and was left with `cookie`. */
+const grantWith = (
+  t: TestContext,
+  cookie?: Pick<PersonaCookieRecord, 'name' | 'sameSite'>,
+): Grant => {
+  const signedIn = cookie && {
+    cookies: [{ value: 'v', domain: '127.0.0.1', path: '/', ...cookie }],
+  }
+  const personas = signedIn ? [{ handle: 'owner', authKind: 'login', signedIn } as const] : []
+  return realGrant(t, { origins: [TARGET], personas }).grant
 }
-
-const bundlePersona = (cookie: Record<string, unknown>): unknown => ({
-  authKind: 'cookie',
-  secret: '',
-  originAllowlist: [],
-  session: { bundle: { cookies: [{ value: 'v', domain: '127.0.0.1', path: '/', ...cookie }] } },
-})
 
 async function withOrigin(
   grant: Grant,
@@ -54,14 +59,14 @@ async function withOrigin(
 }
 
 describe('openCrossSiteLiveOrigin newPage persona custody', () => {
-  test('a persona missing from grant.personas is refused, never a cookie-less authenticated page', async () => {
-    await withOrigin(grantWith(new Map()), async newPage => {
+  test('a persona missing from grant.personas is refused, never a cookie-less authenticated page', async t => {
+    await withOrigin(grantWith(t), async newPage => {
       await assert.rejects(newPage('ghost'), /cross_site_persona_not_in_grant: "ghost"/)
     })
   })
 
-  test('a persona whose every cookie strict seeding dropped is refused with the dropped list', async () => {
-    const grant = grantWith(new Map([['owner', bundlePersona({ name: 'sid', sameSite: 'None' })]]))
+  test('a persona whose every cookie strict seeding dropped is refused with the dropped list', async t => {
+    const grant = grantWith(t, { name: 'sid', sameSite: 'None' })
     await withOrigin(grant, async newPage => {
       await assert.rejects(
         newPage('owner'),
@@ -70,8 +75,8 @@ describe('openCrossSiteLiveOrigin newPage persona custody', () => {
     })
   })
 
-  test('control: a seedable persona and the anonymous page pass the custody guard', async () => {
-    const grant = grantWith(new Map([['owner', bundlePersona({ name: 'sid', sameSite: 'Lax' })]]))
+  test('control: a seedable persona and the anonymous page pass the custody guard', async t => {
+    const grant = grantWith(t, { name: 'sid', sameSite: 'Lax' })
     await withOrigin(grant, async newPage => {
       // The stub browser cannot open a context: any failure past the guard is not a custody refusal.
       for (const persona of ['owner', null]) {

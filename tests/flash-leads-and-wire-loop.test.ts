@@ -17,10 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
-import type {
-  ExploreScriptExchange,
-  RuntimeSourceLead,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { FINISHED, boardLeadHost } from './helpers/swarm-board-test-factory.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
@@ -35,7 +32,7 @@ import {
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { type WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
-import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 
@@ -76,13 +73,12 @@ const leadsOf = (events: readonly SwarmBoardEvent[]) =>
   events.filter(e => e.kind === 'note' && e.audience === 'lead')
 
 describe('D1–D7 lead pipeline', () => {
-  it("D1: a child's final reply persists exactly once and never becomes a live board lead", () => {
+  it("D1: a child's final reply persists exactly once and never becomes a live board lead", async t => {
     const { board } = newBoard()
-    const durable: RuntimeSourceLead[] = []
-    const rt = { kernel: { postSourceLead: (l: RuntimeSourceLead) => void durable.push(l) } }
+    const { rt, leads } = await realSwarmRuntime(t)
     board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'src/web' })
     const emitter = new SourceLeadEmitter({
-      rt: rt as unknown as MinimalSwarmRuntime,
+      rt,
       board,
       workerId: 'w2',
       area: 'src/web',
@@ -93,7 +89,7 @@ describe('D1–D7 lead pipeline', () => {
     emitter.finalReply('orders handler skips the owner check')
     assert.equal(emitter.runBoardCommand(['note', 'later'], undefined).exitCode, 2)
     assert.deepEqual(
-      durable.map(l => [l.source, l.mode]),
+      leads().map(l => [l.source, l.mode]),
       [['final_reply', 'child']],
     )
     assert.equal(leadsOf(board.readDeltaSince(0).events).length, 0)

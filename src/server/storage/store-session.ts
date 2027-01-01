@@ -16,7 +16,7 @@ import { and, eq } from 'drizzle-orm'
 import type { Candidate, CheckCoverage, SelectedChecks } from '../../domain.ts'
 import { isSafeMetadataPath, redact, secretMatchKinds } from '../redact.ts'
 import type { NamedSecret, SecretMatch } from '../redact.ts'
-import { withBusyRetry } from './db-context.ts'
+import { withBusyRetry, type DbWriteOptions } from './db-context.ts'
 import { accessPolicyReviews, responseReview } from './store-session-check-rules.ts'
 import * as tables from './schema.ts'
 import { StoreSessionArtifacts } from './store-session-artifacts.ts'
@@ -129,7 +129,7 @@ export {
 } from './store-session-files.ts'
 
 /** Local SQLite schema stamp (`PRAGMA user_version`), independent of Drizzle migrations. */
-export const STORE_SCHEMA_VERSION = 17
+export const STORE_SCHEMA_VERSION = 18
 
 /**
  * Thrown when opening a SQLite database whose `PRAGMA user_version` is newer than the highest
@@ -549,7 +549,9 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
     this.dbContext.write(() => this.bumpRequests(runId, assignmentId))
   }
 
-  operate<Result extends { id: string }>(input: { requestId: string }, apply: () => Result): Result {
+  operate<Result extends { id: string }>(
+    input: { requestId: string }, apply: () => Result, options: Pick<DbWriteOptions, 'durable'> = {},
+  ): Result {
     const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex')
     return this.transaction(() => {
       const existing = this.db.select().from(tables.operations).where(and(
@@ -565,7 +567,7 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         id: input.requestId, workspaceId: this.workspace.id, fingerprint, result: JSON.stringify(result), createdAt: Date.now(),
       }).run()
       return result
-    }, { behavior: 'immediate' })
+    }, { behavior: 'immediate', ...options })
   }
 
   message(

@@ -103,6 +103,20 @@ test('only what a gone process of this host owns is removed, of every kind', asy
   assert.deepEqual(engine.left(), Object.keys(spared).sort())
 })
 
+test('a sweep for some processes leaves what any other one left', async () => {
+  const things = {
+    'container of-300': owned(300, '7000'),
+    'network of-300': owned(300, '7000', HERE, STRANGER_OWNER),
+    'container of-301': owned(301, '7000'),
+    'network of-301': owned(301, '7000', HERE, STRANGER_OWNER),
+    'container alive': owned(100, '5000'),
+  }
+  const engine = engineOf(things)
+  const { removed } = await sweepGoneOwners(engine.docker, HOST, new Set([300, 100]))
+  assert.deepEqual([...removed].sort(), ['container of-300', 'network of-300'])
+  assert.deepEqual(engine.left(), ['container alive', 'container of-301', 'network of-301'])
+})
+
 test('a host that cannot tell its pid namespace removes nothing', async () => {
   const engine = engineOf({ 'container gone': owned(300, '7000') })
   await sweepGoneOwners(engine.docker, { ...HOST, currentPidNs: null })
@@ -150,7 +164,7 @@ test('two suites that sweep at once: neither fails, nor touches what the other o
 const SCRIPT = resolve(import.meta.dirname, '../scripts/lib/docker-owner-sweep.mts')
 
 /** Runs the script over a `docker` that holds one container with `labels`, and answers `rc` to a listing. */
-async function script(t: TestContext, labels: Labels, rc = 0, engines = ['docker']) {
+async function script(t: TestContext, labels: Labels, rc = 0, args = ['docker']) {
   const dir = mkdtempSync(join(tmpdir(), 'owner-sweep-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const facts = [KOVO_OWNER, STRANGER_OWNER, SCAN_WORKER_OWNER].flatMap(keys => [
@@ -171,10 +185,10 @@ esac
     ...process.env,
     PATH: [dir, dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter),
   }
-  const out = await spawnAsync(t, process.execPath, [SCRIPT, ...engines], {
+  const out = await spawnAsync(t, process.execPath, [SCRIPT, ...args], {
     ...{ cwd: process.cwd(), env, signal: t.signal },
   })
-  const calls = engines.length === 0 ? '' : readFileSync(join(dir, 'calls'), 'utf8')
+  const calls = out.status === 2 ? '' : readFileSync(join(dir, 'calls'), 'utf8')
   return { code: out.status, stderr: out.stderr, removed: calls.includes('container rm') }
 }
 
@@ -185,6 +199,13 @@ test('the script removes what a process that ended owns, and spares its living c
   const earlier = await script(t, { ...mine, [STRANGER_OWNER.startTime]: '1' })
   assert.deepEqual([earlier.code, earlier.removed], [0, true])
   assert.match(earlier.stderr, /^docker-owner-sweep: docker: removed container c1$/m)
+  const gone = { ...mine, [STRANGER_OWNER.startTime]: '1' }
+  for (const [pids, removed] of [
+    [`1 ${process.pid}`, true],
+    ['1', false],
+    ['', false],
+  ] as const)
+    assert.equal((await script(t, gone, 0, ['--pids', pids, 'docker'])).removed, removed, pids)
 })
 
 test('the script fails, and says why, on an engine it cannot ask; and refuses any other engine', async t => {
@@ -192,4 +213,5 @@ test('the script fails, and says why, on an engine it cannot ask; and refuses an
   assert.deepEqual([down.code, down.removed], [1, false])
   assert.match(down.stderr, /docker-owner-sweep: docker: .*Cannot connect to the Docker daemon/s)
   assert.equal((await script(t, {}, 0, [])).code, 2)
+  assert.equal((await script(t, {}, 0, ['--pids', 'x', 'docker'])).code, 2)
 })

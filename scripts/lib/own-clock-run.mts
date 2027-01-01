@@ -4,8 +4,9 @@
  * own `timeout` stays the outer wall stop.
  *
  * The command leads its own process group, which the watch reads, and has this process's stdin, stdout and stderr. A
- * signal sent here goes on to it, and so does the end of the caller, which may be killed outright. This process ends as
- * the command ended: same exit code, same signal. What the limit had to
+ * signal sent here goes on to it, and so does the end of the caller, which may be killed outright. Nobody else knows that
+ * group, so what the command leaves behind in it is ended too, before this process ends as the command ended: same exit
+ * code, same signal. What the limit had to
  * say goes to fd 3 as one JSON line (`OwnClockReport`), so no output of the command can be taken for it. An exit
  * without that line is this process's own fault (the command did not start, say), never the command's exit code.
  */
@@ -13,6 +14,7 @@ import { spawn } from 'node:child_process'
 import { writeSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { watchStuckFile } from './fast-test-stuck-watch.mts'
+import { reapGroup } from './process-group-reaper.mts'
 
 export interface OwnClockReport {
   /** What the command's own clock showed at its end. */
@@ -62,8 +64,9 @@ function main([limit, cmd, ...args]: readonly string[]): void {
   child.once('error', err => {
     throw err
   })
-  child.once('exit', (code, signal) => {
+  child.once('exit', async (code, signal) => {
     const report: OwnClockReport = { clockMs: unwatch(), stoppedBy }
+    await reapGroup(child.pid)
     writeSync(3, `${JSON.stringify(report)}\n`)
     if (signal === null) process.exit(code ?? 1)
     for (const s of signals) process.removeAllListeners(s)

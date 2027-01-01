@@ -376,8 +376,8 @@ describe('an undeclared action over the life of a run', () => {
       const names = { origin: null, route, oracle: 'intra_tenant_rbac' } as const
       board.postLead('w1', 'src', `no guard on ${op}`, { kind: 'model_authored' }, names)
     }
-    const operations = () => s.ledger.snapshot().operations
-    const rows = servedLeadRowsOf(board.leads.openRows(), () => true, operations)
+    const surface = () => s.ledger.snapshot()
+    const rows = servedLeadRowsOf(board.leads.openRows(), () => true, surface)
     assert.deepEqual(
       rows.map(r => r.op),
       [APPROVE],

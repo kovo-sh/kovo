@@ -326,6 +326,7 @@ function newLease(ledger, decision, spec, now, callerKind) {
     cores: num(spec.cores),
     ramGb: num(spec.ramGb),
     containers: num(spec.containers, JOB_PROFILES[jobKind]?.containers ?? 0),
+    ...(spec.alone === true ? { alone: true } : {}),
     startedAt: now,
     renewedAt: now,
     ttlMs,

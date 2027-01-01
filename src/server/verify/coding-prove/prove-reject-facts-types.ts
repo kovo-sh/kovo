@@ -14,6 +14,7 @@ export type {
   TenancyTopologyGapFacts,
   TopologyPivot,
   UnbornAddressGapFacts,
+  UnlistedHopRejectFacts,
 } from './prove-reject-facts-access.ts'
 export type {
   MintFreeMissSubreason,
@@ -34,6 +35,7 @@ export type {
   StoredRenderGapFacts,
   StoredRenderMissingArm,
   StoredTwinParityDrift,
+  TwinHydrationUnsettledFacts,
   TwinRequestFingerprint,
 } from './prove-reject-facts-differential.ts'
 export type {

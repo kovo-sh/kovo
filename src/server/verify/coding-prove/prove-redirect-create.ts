@@ -34,7 +34,7 @@ import {
 } from '../../kernel/support/typed-outcome.ts'
 import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { requestJsonOf } from './prove-csrf-request-view.ts'
+import { requestBodyViewOf } from './prove-csrf-request-view.ts'
 import { queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -71,12 +71,13 @@ const wireCarries = (ex: RecordedProveExchange, text: string): boolean =>
  * segment, query value, body scalar leaf (JSON / url-encoded / multipart field), decoded protocol arg, or header value.
  * Exact equality, never byte containment: a short server-minted id (`7`) inside a longer submitted token or header is
  * not that id. A body the host cannot decode into fields, or one whose walk hit the registered ceiling, keeps the
- * byte-containment test (fail closed: an unseen field may hold the id).
+ * byte-containment test (fail closed: an unseen field may hold the id); a body the host never recorded may hold any value.
  */
 function setupSubmitted(setup: RecordedProveExchange, value: string): boolean {
-  const body = setup.requestBody ?? ''
-  const fields = body.length > 0 ? requestJsonOf(setup) : undefined
-  if (body.length > 0 && fields === undefined) return wireCarries(setup, value)
+  const reading = requestBodyViewOf(setup)
+  if (reading.kind === 'unobserved') return true
+  if (reading.kind === 'opaque_binary') return wireCarries(setup, value)
+  const fields = reading.kind === 'decoded' ? reading.body.folded : undefined
   let leafHit = false
   const walk = walkJsonBounded(
     fields,

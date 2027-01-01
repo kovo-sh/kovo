@@ -224,7 +224,8 @@ test('while a code is awaited `kovo status` has the link and sends nobody to a w
 
 test('`kovo wait` with such a link says in a terminal which code it waits for', async t => {
   const h = agentOverSsh(t)
-  const code = h.openRouter.approve((await h.agent('--app-current')).data.signInUrl)
+  const link = (await h.agent('--app-current')).data.signInUrl
+  const code = h.openRouter.approve(link)
   const { pid } = readSignInState(h.home)
   const sleep = async () => {
     if (existsSync(join(runDir(h.home), 'openrouter-signin-code'))) return
@@ -234,8 +235,8 @@ test('`kovo wait` with such a link says in a terminal which code it waits for', 
   const out = await h.cli(['wait'], { env: SSH, sleep })
   assert.equal(
     out.stderr,
-    'Kovo waits for the code of your OpenRouter sign-in: paste it into the chat with your agent, or run ' +
-      '`kovo setup --signin-code <code>`. Ctrl+C ends only this wait.\n',
+    `Kovo waits for the code of your OpenRouter sign-in. Open ${link} and approve Kovo. The page then shows a code: paste it ` +
+      'into the chat with your agent, or run `kovo setup --signin-code <code>`. Ctrl+C ends only this wait.\n',
   )
   assert.match(out.stdout, /^Your OpenRouter key was received/)
 })

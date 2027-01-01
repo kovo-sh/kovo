@@ -73,14 +73,21 @@ const running = (pid, identity, startedAt) => ({
 function caller(
   home,
   now,
-  { spawnJob = () => assert.fail('no job may be started'), onSleep = () => {} } = {},
+  {
+    spawnJob = () => assert.fail('no job may be started'),
+    onSleep = () => {},
+    ticks = false,
+    seenJobs,
+  } = {},
 ) {
   let clock = now
   const ctx = {
     now: () => clock,
+    seenJobs,
     sleep: async ms => {
-      clock += ms
       onSleep()
+      if (ticks) await setTimeout(5)
+      else clock += ms
     },
   }
   const options = {
@@ -126,7 +133,11 @@ test('a recycled pid reads crashed: the pid answers but names a process with ano
   assert.equal(jobs.peekJob(home, JOB, now)?.kind, 'crashed')
 
   const signalled = []
-  const stopped = jobs.stopAllJobs(home, { kill: p => signalled.push(p), isAlive: () => true })
+  const stopped = jobs.stopAllJobs(
+    home,
+    { kill: p => signalled.push(p), isAlive: () => true },
+    'by the test',
+  )
   assert.deepEqual([stopped, signalled], [[], []], 'the unrelated process is never signalled')
 })
 
@@ -183,8 +194,73 @@ test('the end of a job of another version gives way to a new job, and its told m
     now: () => now,
     sleep: async () => {},
   }
-  assert.equal(await jobs.discardJob(home, JOB, port), 'idle')
+  assert.equal(await jobs.discardJob(home, JOB, port, 'by the test'), 'idle')
   assert.equal(existsSync(file), false)
+})
+
+for (const [how, end] of Object.entries({
+  'a change of the sandbox': (home, port) => jobs.discardJob(home, JOB, port, 'It was stopped.'),
+  'an uninstall': async (home, port) => jobs.stopAllJobs(home, port, 'It was stopped.'),
+}))
+  test(`${how} ends a job: every call that waits for it says so and starts nothing, and the next call starts one`, async t => {
+    const home = tempDir(t)
+    const now = Date.now()
+    const { pid } = liveProcess(t)
+    jobs.publishJob(home, JOB, running(pid, identities.identityOf(pid), now))
+    const port = {
+      ...{ kill: target => process.kill(target, 'SIGKILL'), isAlive: isPidAlive },
+      ...{ now: Date.now, sleep: setTimeout },
+    }
+    let [looks, ending] = [0, null]
+    const onSleep = () => {
+      looks += 1
+      if (looks === 3) ending = end(home, port)
+    }
+    const waits = [1, 2, 3].map(() => caller(home, now, { onSleep, ticks: true }))
+    for (const answer of await Promise.all(waits))
+      assert.deepEqual(answer, {
+        kind: 'finished',
+        result: { kind: 'cancelled', reason: 'It was stopped.' },
+      })
+    await ending
+    assert.deepEqual([jobs.readJob(home, JOB), jobs.peekJob(home, JOB, now)], [null, null])
+    const spawned = []
+    await caller(home, now, { spawnJob: async () => void spawned.push(1) ?? process.pid })
+    assert.deepEqual(spawned, [1])
+    assert.equal(jobs.readJob(home, JOB).pid, process.pid)
+  })
+
+test('a job whose process has just been ended counts as at work until that is written down, and never as crashed', async t => {
+  const home = tempDir(t)
+  const now = Date.now()
+  const { pid, stop } = liveProcess(t)
+  jobs.publishJob(home, JOB, running(pid, identities.identityOf(pid), now))
+  let isSeenDead = false
+  const between = []
+  const port = {
+    ...{ kill: () => {}, isAlive: () => !isSeenDead, now: () => now },
+    sleep: async () => {
+      await stop()
+      between.push(jobs.peekJob(home, JOB, now).kind, (await caller(home, now)).kind)
+      isSeenDead = true
+    },
+  }
+  const ended = await jobs.endJob(home, JOB, port, () => 'It was stopped.', 'untold')
+  assert.deepEqual([between, ended.kind], [['running', 'running'], 'ended'])
+  assert.equal(jobs.readJob(home, JOB).result.reason, 'It was stopped.')
+})
+
+test('a command that ends the job it has waited for starts the next one', async t => {
+  const home = tempDir(t)
+  const now = Date.now()
+  const { pid, stop } = liveProcess(t)
+  jobs.publishJob(home, JOB, running(pid, identities.identityOf(pid), now))
+  const seenJobs = new Set()
+  assert.equal((await caller(home, now, { seenJobs })).kind, 'running')
+  const port = { kill: () => {}, isAlive: isPidAlive, now: () => now, sleep: stop, seenJobs }
+  await jobs.endJob(home, JOB, port, () => 'It was stopped.', 'told')
+  const next = await caller(home, now, { seenJobs, spawnJob: async () => process.pid })
+  assert.equal(next.kind, 'running')
 })
 
 test('a record without an identity counts by its pid, unless that process started after it was written', t => {
@@ -215,7 +291,7 @@ test('a crash that was read stays one, also when its pid now names a program tha
   assert.deepEqual(jobs.peekJob(home, JOB, now), crash)
   const signalled = []
   const port = { kill: pid => signalled.push(pid), isAlive: () => true }
-  assert.deepEqual([jobs.stopAllJobs(home, port), signalled], [[], []])
+  assert.deepEqual([jobs.stopAllJobs(home, port, 'by the test'), signalled], [[], []])
 })
 
 test('a started job is recorded with the identity of its process', async t => {

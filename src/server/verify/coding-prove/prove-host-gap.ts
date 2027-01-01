@@ -448,6 +448,7 @@ function withReviewStanding(
   const sealedClaims = [...new Set(admitted.map(i => i.oracle))]
   switch (facts?.kind) {
     case 'role_premise_gap':
+    case 'unlisted_hop_reject':
       return withRejectFacts(result, { ...facts, wireEffectSealed: true, sealedClaims })
     case undefined:
     case 'unwitnessed':

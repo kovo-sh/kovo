@@ -19,7 +19,12 @@ import {
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import { authSinkPathKind, type AuthSinkPathKind } from '../../core/http/next-flight.ts'
+import { authSinkPathKind } from '../../core/http/next-flight.ts'
+import {
+  classifyWriteRedirect,
+  MountedAuthSinkMatcher,
+  signInMountsOf,
+} from '../../core/http/prg-write-redirect.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
@@ -217,14 +222,16 @@ interface JudgedVariant extends OperationVariant {
 function judgedVariantsOf(
   o: SurfaceOperationRecord | null,
   declaredBy: readonly SurfaceOperationRecord[],
+  observedMounts: readonly string[],
   arityOf: (elsewhere: readonly string[], tested: readonly ParamName[]) => InputArity,
 ): JudgedVariant[] {
-  const variants = operationVariantsOf(o, declaredBy, hasActed)
+  const variants = operationVariantsOf(o, declaredBy, (a, at) => hasActed(a, at, observedMounts))
   const names = variants.flatMap(v => servedIdParamsOfVariant(v.key))
   return variants.map(variant => {
     const own = servedIdParamsOfVariant(variant.key)
     const elsewhere = names.filter(name => !own.includes(name))
-    const settled = settledCoverageOf(variant, o?.identity.operation ?? null, tested =>
+    const operation = o?.identity.operation ?? null
+    const settled = settledCoverageOf(variant, operation, observedMounts, tested =>
       arityOf(elsewhere, tested),
     )
     return { ...variant, settled }
@@ -233,10 +240,13 @@ function judgedVariantsOf(
 
 /**
  * The parameters this run's `input_execution` verdicts tested on every variant of `o`: one tested on some of them alone is
- * still owed on another.
+ * still owed on another. `observedMounts`: those of its origin.
  */
-export function testedInputsOf(o: SurfaceOperationRecord): readonly ParamName[] {
-  const [first = [], ...rest] = judgedVariantsOf(o, [o], () => ({
+export function testedInputsOf(
+  o: SurfaceOperationRecord,
+  observedMounts: readonly string[],
+): readonly ParamName[] {
+  const [first = [], ...rest] = judgedVariantsOf(o, [o], observedMounts, () => ({
     kind: 'open_or_schemaless',
   })).map(v => v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param))
   return first.filter(({ plane, name }) =>
@@ -331,6 +341,7 @@ function isAccessJudged(
 function settledCoverageOf(
   o: OperationVariant,
   operation: SurfaceOperation | null,
+  observedMounts: readonly string[],
   arityOf: (tested: readonly ParamName[]) => InputArity,
 ): SettledCoverage {
   const settling = o.proofs.flatMap(proof =>
@@ -375,8 +386,10 @@ function settledCoverageOf(
   // A write answered by Post/Redirect/Get reached its persona too, and a redirect that issued a cookie handed it one: each
   // owes the same verdict as an answer of `2xx`.
   const isAccessOwed =
-    operation !== null && o.answers.some(a => hasActed(a, operation) && !isJudged(a.persona))
-  const outstanding = askedProofFamiliesOf({ answers: o.answers, operation }).filter(
+    operation !== null &&
+    o.answers.some(a => hasActed(a, operation, observedMounts) && !isJudged(a.persona))
+  const asked = askedProofFamiliesOf({ answers: o.answers, operation, observedMounts })
+  const outstanding = asked.filter(
     family => !closed.has(family) || (family === 'authz' && isAccessOwed),
   )
   const untried = outstanding.filter(family => !tried.has(family))
@@ -462,11 +475,12 @@ function credentialFamiliesOf(
 function answerFamiliesOf(
   a: SurfaceAnswer,
   operation: Pick<SurfaceOperation, 'method' | 'template'>,
+  observedMounts: readonly string[],
 ): readonly AnswerFamily[] {
   const isCookieWrite =
     a.requestAuth === 'cookie_only' &&
     isStateChangingMethod(operation.method) &&
-    hasActed(a, operation)
+    hasActed(a, operation, observedMounts)
   return [...credentialFamiliesOf(a, operation), ...(isCookieWrite ? ['cross_site' as const] : [])]
 }
 
@@ -474,46 +488,46 @@ function answerFamiliesOf(
 export function askedProofFamiliesOf({
   answers,
   operation,
+  observedMounts,
 }: {
   readonly answers: readonly SurfaceAnswer[]
   readonly operation: Pick<SurfaceOperation, 'method' | 'template'> | null
+  readonly observedMounts: readonly string[]
 }): readonly AskedProofFamily[] {
   const asked = new Set(
-    operation === null ? [] : answers.flatMap(a => answerFamiliesOf(a, operation)),
+    operation === null ? [] : answers.flatMap(a => answerFamiliesOf(a, operation, observedMounts)),
   )
   const byAnswer = (['cross_site', 'protocol_state'] as const).filter(f => asked.has(f))
   return [...OPEN_ON_EVERY_OPERATION, ...byAnswer]
 }
 
-/** What one answer shows the app did with its request: the one reading of it every list of acted operations shares. */
+/**
+ * What one answer shows the app did with its request: the one reading of it every list of acted operations shares.
+ * `observedMounts`: those of the origin that answered.
+ */
 export function actedBasisOf(
   a: SurfaceAnswer,
   { method, template }: Pick<SurfaceOperation, 'method' | 'template'>,
+  observedMounts: readonly string[],
 ): ActedBasis {
   if (isServedAnswer(a)) return { kind: 'served_2xx' }
   if (!isTellingRedirect(a, template)) return { kind: 'not_acted' }
-  if (isStateChangingMethod(method) && isSeeOther(a.status) && !isSignInBounce(a))
-    return { kind: 'prg_write_3xx' }
-  const landing: AuthSinkPathKind | null = authSinkPathKind(a.locationTemplate ?? '')
-  return a.redirectTarget?.effect === 'session_cookie_issued' && landing !== 'login_challenge'
+  const effect = a.redirectTarget?.effect ?? 'unread'
+  const target = { kind: 'template', path: a.locationTemplate, effect } as const
+  const write = classifyWriteRedirect({ status: a.status, target }, observedMounts)
+  if (isStateChangingMethod(method) && write.kind === 'prg_write') return { kind: 'prg_write_3xx' }
+  const landing = new MountedAuthSinkMatcher(observedMounts).kindOf(a.locationTemplate ?? '')
+  return effect === 'session_cookie_issued' && landing !== 'login_challenge'
     ? { kind: 'credential_issuing_3xx' }
     : { kind: 'not_acted' }
-}
-
-/**
- * Whether a write's redirect turned it away to an auth page. An older row holds no reading of its target: only its path on
- * the app's own origin tells then, and one without such a path never shows a write carried out.
- */
-function isSignInBounce({ redirectTarget, locationTemplate: to }: SurfaceAnswer): boolean {
-  if (redirectTarget !== undefined) return redirectTarget.effect === 'sign_in_bounce'
-  return to === null || !to.startsWith('/') || authSinkPathKind(to) !== null
 }
 
 /** Whether the answer shows the app acted on its request, on any {@link ActedBasis}. */
 export const hasActed = (
   a: SurfaceAnswer,
   operation: Pick<SurfaceOperation, 'method' | 'template'>,
-): boolean => actedBasisOf(a, operation).kind !== 'not_acted'
+  observedMounts: readonly string[],
+): boolean => actedBasisOf(a, operation, observedMounts).kind !== 'not_acted'
 
 /** The place of a basis in the order of {@link ActedBasis}. */
 function basisOrderOf({ kind }: ActedBasis): number {
@@ -535,15 +549,13 @@ function basisOrderOf({ kind }: ActedBasis): number {
 const rowBasisOf = (
   answers: readonly SurfaceAnswer[],
   operation: Pick<SurfaceOperation, 'method' | 'template'>,
+  observedMounts: readonly string[],
 ): ActedBasis =>
   answers
-    .map(a => actedBasisOf(a, operation))
+    .map(a => actedBasisOf(a, operation, observedMounts))
     .reduce<ActedBasis>((first, b) => (basisOrderOf(b) < basisOrderOf(first) ? b : first), {
       kind: 'not_acted',
     })
-
-/** The redirects that answer a write (a `307` / `308` only moves the request on). */
-const isSeeOther = (status: number): boolean => status === 302 || status === 303
 
 function personaCoverageOf(answers: readonly SurfaceAnswer[], template: string): PersonaCoverage {
   if (isServedAcross(answers)) return 'cross_persona_2xx'
@@ -577,6 +589,7 @@ function openRowOf(
   { key, template }: SurfaceOperation,
   { key: variant, answers, proofs, settled }: JudgedVariant,
   params: ParamKnowledge,
+  observedMounts: readonly string[],
 ): OpenOperationRow | null {
   const outstandingProofFamilies = settled.outstanding
   if (outstandingProofFamilies.length === 0) return null
@@ -597,7 +610,7 @@ function openRowOf(
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
     personaCoverage: personaCoverageOf(answers, template),
     ...(graphqlRefusedPersonas.length > 0 ? { graphqlRefusedPersonas } : {}),
-    actedBasis: rowBasisOf(answers, { method, template }),
+    actedBasis: rowBasisOf(answers, { method, template }, observedMounts),
     redirectLocations: locationsOf(answers),
     proveAttempts: proofs.reduce((sum, p) => sum + p.attempts, 0),
     proberOwnerPairs: proberOwnerPairsOf([...proofs, ...answers]),
@@ -639,6 +652,7 @@ export function openOperationsOf(
 ): readonly OpenOperationRow[] {
   const spellingsOf = mountedSpellingsOf(operations, mounts)
   const catchAlls = catchAllProjectionOf(operations)
+  const mountsOn = signInMountsOf(mounts)
   const spelled = operations.map(o => ({ o, mounted: spellingsOf(o) }))
   /** Every record that spells an operation: its own, and each unmounted spelling that stands for it. */
   const declarers = new Map<string, SurfaceOperationRecord[]>()
@@ -657,12 +671,13 @@ export function openOperationsOf(
     if (o.sources.length === 0 && !isAdmitted(o, roster)) continue
     if (standsAsSpelled(mounted) && catchAlls.hides(o)) continue
     const { origin, operation } = o.identity
+    const onOrigin = mountsOn(origin)
     // What the spelling stands for: each mounted operation with its own variants, unless the row stands as spelled.
     const named = standsAsSpelled(mounted) ? [{ operation, record: o }] : mounted
     for (const { operation: at, record } of named) {
       const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
       const spelledBy = [...new Set([...declaredBy, ...(record === null ? [] : [record])])]
-      const variants = judgedVariantsOf(record, spelledBy, (elsewhere, tested) =>
+      const variants = judgedVariantsOf(record, spelledBy, onOrigin, (elsewhere, tested) =>
         inputArityOf(spelledBy, params, at.template, elsewhere, tested),
       )
       for (const variant of variants) {
@@ -672,7 +687,7 @@ export function openOperationsOf(
           at.key,
           variant.settled.provedParams,
         )
-        const row = openRowOf(origin, at, variant, knowledge)
+        const row = openRowOf(origin, at, variant, knowledge, onOrigin)
         if (row !== null) open.set(rowKeyOf({ op: openOpOf(row), ...row }), row)
       }
     }

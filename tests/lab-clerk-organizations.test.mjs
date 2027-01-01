@@ -17,7 +17,7 @@ import {
   LAB_COMPOSE_FILE,
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
-import { prepareLabClerk } from '../packages/cli/src/lab-clerk.mjs'
+import { noteClerkStarted, prepareLabClerk } from '../packages/cli/src/lab-clerk.mjs'
 import { withoutForgottenUsers } from '../packages/cli/src/lab-clerk-events.mjs'
 import {
   checkVendorFakes,
@@ -180,7 +180,9 @@ async function bootedLab(t, clerk, options = {}) {
   const tested = options.tested
   const record = { projectId: PROJECT, origin: lab.app, restore: null, hostPorts: [] }
   writeFileSync(join(lab.home, 'labs', `${lab.project}.json`), JSON.stringify(record))
-  assert.notEqual((await lab.prepare(clerk.fetch)).kind, 'failed')
+  const keys = await lab.prepare(clerk.fetch)
+  assert.notEqual(keys.kind, 'failed')
+  noteClerkStarted(lab.home, lab.project, keys)
   clerk.calls.length = 0
   const personas = []
   const answer = (name, data) => {

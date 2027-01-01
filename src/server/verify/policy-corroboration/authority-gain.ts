@@ -49,7 +49,7 @@ import {
   redactionSourceOf,
   type RedactionSource,
 } from './fork-universe-scope.ts'
-import { surelyBefore } from './grant-candidates.ts'
+import { surelyBefore } from './recorded-window.ts'
 import { namingIdentitiesOf, recordedPrincipalIdsOf } from './prober-recipient.ts'
 import {
   flipped,

@@ -17,12 +17,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = rel => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', rel)).href)
 const clerk = await load('lab-clerk.mjs')
 const vendors = await load('lab-vendors.mjs')
 const lab = await load('lab-boot.mjs')
+const { labRestore } = await load('lab-restore.mjs')
 const { parseDotenv } = await load('dotenv-read.mjs')
 const { runCli } = await load('cli.mjs')
 const wire = await load('wire.mjs')
@@ -83,6 +85,89 @@ async function prepare({ repo, home, project }, git = async () => assert.fail('n
   return { result, lab, calls: api.calls, wired: clerk.labClerkWiring(result, settled.vendors, []) }
 }
 
+const noteOf = ({ home, project }) => join(home, 'labs', `${project}.clerk`, 'local-keys.json')
+
+/** The lab runs on the keys in this folder: a boot has started all of it. */
+function runsOn(app, dir) {
+  mkdirSync(dirname(noteOf(app)), { recursive: true })
+  writeFileSync(noteOf(app), JSON.stringify({ dir }))
+}
+
+const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+/** The keys as an app prints them in an address: the general hiding of tokens does not know them then. */
+const printed = keys => keys.map(({ pk, sk }) => `/cb?s=${sk.replaceAll('_', '%5F')}&p=${pk}`)
+const isShown = (text, { pk, sk }) =>
+  [pk, sk, sk.replaceAll('_', '%5F')].some(key => JSON.stringify(text).includes(key))
+
+/** What `kovo lab logs` shows of a service that printed these keys. */
+async function logsOf(app, keys) {
+  const docker = async args => {
+    if (args[0] === 'ps') return ok('c-web web Up 1 minute\n')
+    assert.equal(args[0], 'logs')
+    return ok(
+      printed(keys)
+        .map(line => `2026-01-31T09:30:01.000000000Z ${line}\n`)
+        .join(''),
+    )
+  }
+  let out = ''
+  const code = await runCli(['lab', 'logs', '--repo', app.repo, '--json'], {
+    env: { KOVO_HOME: app.home, KOVO_DISABLE_UPDATE_CHECK: '1' },
+    ...{ homedir: app.home, cwd: app.repo, runner: async () => ({ ...ok(), code: 127 }) },
+    setup: { labEngine: () => ({ kovoProject: 'kovo', docker }), gitTopLevel: async () => null },
+    ...{ stdout: s => (out += s), stderr: s => (out += s) },
+  })
+  assert.equal(code, 0, out)
+  assert.equal(JSON.parse(out).data.logs[0].lines.length, keys.length)
+  return out
+}
+
+/** A start of the lab in which Docker Compose fails at `failsAt` (null: nowhere) and prints these keys. */
+function startLab(app, failsAt, keys, start = lab.labBoot) {
+  const services = { web: { image: 'app-a', expose: ['3000'], networks: { default: null } } }
+  const networks = { default: { name: `${app.project}_default` } }
+  const rpc = async name => {
+    const id = '00000000-0000-4000-8000-0000000000ec'
+    if (name === 'createProject') return { id }
+    if (name === 'registerLabSignInProvider') return { id, origin: `https://${OTHER.host}` }
+    return name === 'workspaceData' ? noProjects(name) : { hosts: [] }
+  }
+  const engine = withEgressFakes({
+    kovoProject: 'kovo',
+    compose: async args => {
+      if (failsAt !== null && args.includes(failsAt))
+        return { code: 1, stdout: '', stderr: printed(keys).join('\n') }
+      if (args.includes('ps'))
+        return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
+      return ok(
+        args.includes('config') ? JSON.stringify({ name: app.project, services, networks }) : '',
+      )
+    },
+    docker: async args => {
+      const cmd = args.join(' ')
+      if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
+      if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+      if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
+      if (args[0] === 'exec') return ok(args[2] === 'id' ? '10001\n' : '200\n')
+      return ok()
+    },
+  })
+  return start(
+    {
+      ...{ cwd: app.repo, now: () => 0, sleep: async () => {}, platform: 'linux' },
+      runner: async () => ({ code: 128, stdout: '', stderr: 'not a git repository' }),
+    },
+    {
+      ...{ repo: app.repo, home: app.home, engine, composeFile: join('.kovo', 'lab.compose.yml') },
+      ...{ service: 'web', port: 3000, knownProjectId: null, learnBuildHosts: false },
+      ...{ rpc, onProgress: () => {} },
+      labSource: async () => ({ kind: 'host', path: app.repo }),
+      enableLocalLab: async () => assert.fail('not reached'),
+      fetch: async () => assert.fail('no Clerk call'),
+    },
+  )
+}
+
 const allFiles = dir =>
   readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter(e => e.isFile())
@@ -106,8 +191,10 @@ test('keys typed into .kovo/.env win, then the local env files, then an app Kovo
   )
   assert.deepEqual(clerk.clerkSignIn(local.result), { publishableKey: APP.pk, devApp: 'user' })
 
-  const none = await prepare(labRepo(t, { 'package.json': '{}' }))
+  const app = labRepo(t, { 'package.json': '{}' })
+  const none = await prepare(app)
   assert.equal(none.result.kind, 'kovo_app')
+  assert.equal(isShown(await logsOf(app, [KOVO]), KOVO), false, 'kovo lab logs hides them')
 })
 
 test('the file that wins in local development wins, and a pair may be split over two files', async t => {
@@ -225,7 +312,8 @@ test('a fake or off Clerk reads no env file and lists no folder', async t => {
 
 test('Kovo keeps only the folder; a restore re-reads the keys and says when they are gone', async t => {
   const app = labRepo(t, { 'apps/web/.env.local': env(APP) })
-  const { lab: where } = await prepare(app)
+  const { lab: where, result } = await prepare(app)
+  clerk.noteClerkStarted(app.home, app.project, result)
   for (const file of [...allFiles(app.home), ...allFiles(join(app.repo, '.kovo'))])
     for (const key of [APP.pk, APP.sk]) assert.ok(!readFileSync(file, 'utf8').includes(key), file)
   const again = clerk.storedLabClerk(where)
@@ -291,9 +379,102 @@ test('a boot passes the keys as compose process env only: never argv, output or 
   assert.match(shown, /\[NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY from \.env\.local\]/)
 })
 
+/** Each way in which the search for the keys of the next boot ends without any. */
+const NO_KEYS = {
+  'git does not list the files': {
+    files: { '.git/HEAD': '' },
+    git: async () => ({ code: 128, stdout: '', stderr: 'fatal: bad index' }),
+  },
+  'Clerk does not answer': { entry: { keysFrom: 'apps/old' } },
+  'the Clerk library is too old': {
+    entry: { keysFrom: 'kovo' },
+    files: { 'package.json': '{"dependencies":{"@clerk/nextjs":"5.1.0"}}' },
+    kind: 'old_library',
+  },
+  "the file of Kovo's Clerk app is damaged": { entry: { keysFrom: 'kovo' }, app: '{' },
+}
+for (const [why, { files = {}, entry, git, app: stored, kind = 'failed' }] of Object.entries(
+  NO_KEYS,
+))
+  test(`a boot finds no keys because ${why}: Kovo still knows and hides those of the running lab`, async t => {
+    const app = labRepo(t, { 'apps/web/.env.local': env(APP), ...files }, entry)
+    runsOn(app, 'apps/web')
+    if (stored !== undefined) writeFileSync(join(dirname(noteOf(app)), 'app.json'), stored)
+    const where = { ...app, vendors: [{ vendor: 'clerk', use: 'test' }] }
+    const offline = async () => {
+      throw new Error('getaddrinfo ENOTFOUND')
+    }
+    const port = { fetch: offline, now: () => 0, git: git ?? (async () => assert.fail('no git')) }
+    const found = await clerk.prepareLabClerk(port, where)
+    assert.equal(found.kind, kind, found.reason)
+    assert.equal(clerk.storedLabClerk(where).keys?.secretKey, APP.sk)
+    assert.equal(isShown(await logsOf(app, [APP]), APP), false)
+  })
+
+test('the note of the keys changes only with the lab, and a start that fails half way hides the keys of before and its own', async t => {
+  const files = { '.env.local': env(OTHER), 'apps/web/.env.local': env(APP) }
+  const app = labRepo(
+    t,
+    { ...files, '.kovo/lab.compose.yml': 'services:\n  web:\n    image: app-a\n' },
+    { keysFrom: 'apps/web' },
+  )
+  const where = { ...app, vendors: [{ vendor: 'clerk', use: 'test' }] }
+  runsOn(app, '.')
+  const note = readFileSync(noteOf(app), 'utf8')
+
+  const refused = await startLab(app, 'config', [OTHER, APP])
+  assert.equal(refused.stage, 'validate', JSON.stringify(refused))
+  assert.equal(readFileSync(noteOf(app), 'utf8'), note, 'nothing of the lab has started')
+  assert.equal(isShown(await logsOf(app, [OTHER]), OTHER), false)
+
+  const half = await startLab(app, 'up', [OTHER, APP])
+  assert.equal(half.stage, 'start', JSON.stringify(half))
+  const log = readFileSync(join(app.home, 'logs', 'setup.log'), 'utf8')
+  assert.match(log, /\[CLERK_SECRET_KEY from \.env\.local\]/)
+  assert.match(log, /\[CLERK_SECRET_KEY from apps\/web\/\.env\.local\]/)
+  const shown = { refused, half, log, logs: await logsOf(app, [OTHER, APP]) }
+  for (const [place, text] of Object.entries(shown))
+    for (const keys of [OTHER, APP]) assert.equal(isShown(text, keys), false, place)
+  assert.equal(clerk.storedLabClerk(where).keys.secretKey, OTHER.sk, 'the last whole start')
+
+  const { result } = await prepare(app)
+  clerk.noteClerkStarted(app.home, app.project, result)
+  assert.equal(clerk.storedLabClerk(where).keys.secretKey, APP.sk)
+  assert.deepEqual(JSON.parse(readFileSync(noteOf(app), 'utf8')), { dir: 'apps/web' })
+  clerk.noteClerkStarted(app.home, app.project, { kind: 'off' })
+  assert.equal(existsSync(noteOf(app)), false)
+})
+
+test('a restore hides the keys of a boot that failed half way, and once all of the lab runs again only its own are noted', async t => {
+  const files = { '.env.local': env(OTHER), 'apps/web/.env.local': env(APP) }
+  const app = labRepo(
+    t,
+    { ...files, '.kovo/lab.compose.yml': 'services:\n  web:\n    image: app-a\n' },
+    { keysFrom: '.' },
+  )
+  const ready = await startLab(app, null, [])
+  assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+  const manifest = join(app.repo, '.kovo', 'lab.json')
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('"."', '"apps/web"'))
+  assert.equal((await startLab(app, 'up', [])).stage, 'start')
+  const note = () => JSON.parse(readFileSync(noteOf(app), 'utf8'))
+  assert.deepEqual(note(), { dir: '.', tried: ['apps/web'] })
+
+  const failed = await startLab(app, 'up', [OTHER, APP], labRestore)
+  assert.equal(failed.stage, 'start', JSON.stringify(failed))
+  const log = readFileSync(join(app.home, 'logs', 'setup.log'), 'utf8')
+  assert.match(log, /\[CLERK_SECRET_KEY from apps\/web\/\.env\.local\]/)
+  for (const keys of [OTHER, APP]) assert.equal(isShown({ failed, log }, keys), false)
+  assert.deepEqual(note(), { dir: '.', tried: ['apps/web'] })
+
+  const restored = await startLab(app, null, [], labRestore)
+  assert.equal(restored.kind, 'ready', JSON.stringify(restored))
+  assert.deepEqual(note(), { dir: '.' })
+})
+
 test("persona add --create-in-clerk creates the test user in the user's own instance and says so", async t => {
   const app = labRepo(t, { 'apps/web/.env.local': env(APP) })
-  await prepare(app)
+  runsOn(app, 'apps/web')
   const projectId = '11111111-1111-4111-8111-111111111111'
   const personaId = '66666666-6666-4666-8666-666666666666'
   const origin = 'http://web:3000'

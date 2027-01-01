@@ -131,6 +131,7 @@ function addressSwaps(own: AddressRequest, probe: AddressRequest): readonly Swap
 type UnlistedForkHopClass =
   | { readonly kind: 'inert_denial_or_login_bounce' }
   | { readonly kind: 'inert_query_free_read' }
+  | { readonly kind: 'inert_exact_locator_repeat' }
   | { readonly kind: 'potential_state_mutation' }
 
 /** The round's own reads: an unlisted hop is a plain re-read only when it repeats one of them for the same principal. */
@@ -140,6 +141,32 @@ interface ForkRoundReads {
   readonly locatorTarget: string
   readonly controlTarget: string
   readonly probeTarget: string
+  readonly locator: SightingExchange
+  /** Whether a hop ran whole between the plant and the probe. */
+  readonly insideWindow: (ref: Ref) => boolean
+}
+
+/**
+ * Whether `hop` is the cited locator's own request: one principal, method, target (query included, byte for byte) and
+ * non-credential header plane, no body, both whole inside the window. The closed round already holds that request there, so
+ * the repeat asks for nothing new, and which of the two is cited is arbitrary (the host cites the last before the probe). A
+ * locator outside the window vouches for none: its repeat would be the only such request between the plant and the probe.
+ */
+function repeatsLocatorInWindow(
+  view: EvidenceView,
+  { ref, principal, request }: SightingExchange,
+  { owner, locator, insideWindow }: ForkRoundReads,
+): boolean {
+  if (principal !== owner || !view.queryPairs(ref).ok) return false
+  const { target, body } = locator.request
+  const axes = ['origin', 'principal', 'operation', 'object', 'requestPlane'] as const
+  return (
+    request.target === target &&
+    (body === null || body === '') &&
+    insideWindow(locator.ref) &&
+    insideWindow(ref) &&
+    !('kind' in view.bind(locator.ref, ref, axes, { baseline: null }))
+  )
 }
 
 /** The answer is content, not a bare action ack (`{"ok":true}`): text, or JSON with a non-empty string or a number. */
@@ -187,8 +214,9 @@ function isLoginBounceHop(view: EvidenceView, hop: SightingExchange, reads: Fork
 /**
  * Classifies one unlisted hop. A body, an unsafe or overridden method, a cookie set, or anything unobserved, cut or
  * ambiguous may have changed state. A `401` / `403` / `404` or a login bounce is inert whatever its query. A served read is
- * inert only when it carries no query and repeats the owner's locator or the prober's control: a `GET` route the round never
- * read (`/docs/1/publish`, `/join/48192`) looks like any other read on the wire, so it is never taken for one.
+ * inert only when it repeats the owner's locator or the prober's control without a query, or the locator's whole request,
+ * query included (`repeatsLocatorInWindow`): a `GET` route or query the round never read (`/docs/1/publish`, `?code=48192`)
+ * looks like any other read on the wire, so it is never taken for one.
  */
 function classifyUnlistedForkHop(
   view: EvidenceView,
@@ -223,9 +251,10 @@ function classifyUnlistedForkHop(
   const rereads =
     (principal === reads.owner && request.target === reads.locatorTarget) ||
     (principal === reads.prober && request.target === reads.controlTarget)
-  const plain = query.ok && query.value.length === 0 && rereads
-  return plain && outcomeIsWholeOk(status) && servesContent(view, ref)
-    ? { kind: 'inert_query_free_read' }
+  if (!outcomeIsWholeOk(status) || !servesContent(view, ref)) return mutation
+  if (query.ok && query.value.length === 0 && rereads) return { kind: 'inert_query_free_read' }
+  return repeatsLocatorInWindow(view, hop, reads)
+    ? { kind: 'inert_exact_locator_repeat' }
     : mutation
 }
 
@@ -234,6 +263,7 @@ function keepsRoundClosed(hop: UnlistedForkHopClass): boolean {
   switch (hop.kind) {
     case 'inert_denial_or_login_bounce':
     case 'inert_query_free_read':
+    case 'inert_exact_locator_repeat':
       return true
     case 'potential_state_mutation':
       return false
@@ -245,7 +275,18 @@ function keepsRoundClosed(hop: UnlistedForkHopClass): boolean {
 const refuse = (code: UniverseIsolationRejectCode): UniverseIsolationResult =>
   Object.freeze({ kind: 'refused', code })
 
-export function evaluateUniverseIsolation(input: UniverseIsolationInput): UniverseIsolationResult {
+/** A refusal of an open round, with the sealed hops inside its window that opened it. */
+type OpenRoundRefusal = Extract<UniverseIsolationResult, { readonly kind: 'refused' }> & {
+  readonly openedBy: readonly Ref[]
+}
+const refuseOpenRound = (
+  code: UniverseIsolationRejectCode,
+  openedBy: readonly Ref[],
+): OpenRoundRefusal => Object.freeze({ kind: 'refused', code, openedBy })
+
+export function evaluateUniverseIsolation(
+  input: UniverseIsolationInput,
+): UniverseIsolationResult | OpenRoundRefusal {
   const { view, universe, template, ledger, ownerPlantRef, ownerLocatorRef, probeRef } = input
   const refs = new Set(ledger.map(x => x.ref))
   const served = new Set(dispatchesOf(universe))
@@ -290,20 +331,24 @@ export function evaluateUniverseIsolation(input: UniverseIsolationInput): Univer
   const inWindow = (r: Ref): boolean => foldPlacementForVeto(view.placeIn(r, window))
   const unlisted = [...refs].filter(r => !listed.has(r) && inWindow(r))
   if (unlisted.length > 0) {
-    if (live) return refuse('canonical_unlisted_hop')
+    if (live) return refuseOpenRound('canonical_unlisted_hop', unlisted)
     const reads: ForkRoundReads = {
       owner,
       prober,
       locatorTarget: locator.request.target,
       controlTarget: control.request.target,
       probeTarget: probe.request.target,
+      locator,
+      insideWindow: ref => view.placeIn(ref, window) === 'inside',
     }
     // A cited control that is no swap of the probe may itself be the redeemed link: in the window it vouches for nothing.
     const swaps = addressSwaps(control.request, probe.request)
     const templated = !!swaps?.length && swaps.every(born)
-    const inert = unlisted.every(r => keepsRoundClosed(classifyUnlistedForkHop(view, at(r), reads)))
-    if (!inert || (!templated && inWindow(control.ref)))
-      return refuse('in_fork_intervening_mutation')
+    const openedBy = unlisted.filter(
+      r => !keepsRoundClosed(classifyUnlistedForkHop(view, at(r), reads)),
+    )
+    if (!templated && inWindow(control.ref)) openedBy.push(control.ref)
+    if (openedBy.length > 0) return refuseOpenRound('in_fork_intervening_mutation', openedBy)
   }
 
   if (live) {

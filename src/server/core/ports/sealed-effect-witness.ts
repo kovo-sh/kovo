@@ -78,7 +78,11 @@ export type MintCarrier =
   | { readonly kind: 'sealed_delivery'; readonly delivery: SealedDeliveryFact }
 
 /** What the probe's answer issued, and how the later read presented it. */
-export type MintedReachCarrier = 'bearer_token' | 'session_cookie'
+export type MintedReachCarrier =
+  | 'bearer_token'
+  | 'session_cookie'
+  /** No credential: a one-off value of the answer, which the read named in its path, query or body. */
+  | 'request_handle'
 
 /** The same request refused to the probe's sender without what the probe issued. */
 export type MintedReachControl =
@@ -86,6 +90,8 @@ export type MintedReachControl =
   | { readonly kind: 'refused_before_issuance'; readonly exchangeId: string }
   /** Sent without any credential after it: the route stayed closed, so the credential is what opened it. */
   | { readonly kind: 'refused_without_credential'; readonly exchangeId: string }
+  /** Sent by the reader after the probe, with a value nobody was issued in place of a `request_handle`. */
+  | { readonly kind: 'refused_decoy_handle'; readonly exchangeId: string }
 
 /** What shows that the request the credential rode reached another principal's data. */
 export type MintedReachCounterparty =

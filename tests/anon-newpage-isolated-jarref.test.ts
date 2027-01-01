@@ -46,6 +46,7 @@ import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const ORIGIN = 'https://app.anon-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -207,7 +208,7 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
     assert.equal(owner.scope.forkFromRound, undefined)
   })
 
-  test('an anon page releases its own jar on teardown; a credentialed round page never releases the round jar', async () => {
+  test('an anon page releases its own jar on teardown; a credentialed round page never releases the round jar', async t => {
     for (const [persona, expected] of [
       [null, 1],
       ['owner', 0],
@@ -247,12 +248,11 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
         jar: { jar: 'round', tap: roundTap() },
         ...PLAIN_LIVE_PAGE,
       }
-      const grant = {
-        canRead: (o: string) => o === ORIGIN,
-        audit: () => undefined,
-        scopePolicy: { mode: 'staging_isolated', targetOrigins: [ORIGIN], runId: RUN },
-        secrets: [],
-      } as unknown as Grant
+      const grant = realGrant(t, {
+        environment: 'public',
+        origins: [ORIGIN],
+        environmentMode: 'staging_isolated',
+      }).grant
       await assert.rejects(
         openIsolatedLivePage(host, req, grant, controller.signal),
         /lease aborted/,

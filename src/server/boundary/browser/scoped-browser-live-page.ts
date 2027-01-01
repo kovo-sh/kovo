@@ -534,10 +534,10 @@ export async function openIsolatedLivePage(
             if (committed !== null) entry.noteLeaseExchange(committed)
             if (committed !== null && chromium !== undefined) committedHops.set(chromium, committed)
           }
-          const { status } = exchange
+          const { status, withheldPersonaHeaders } = exchange
           const document = {
             ...{ url: event.url.href, status, exchangeRef, respondedAtMs: Date.now() },
-            redirect,
+            ...{ redirect, withheldPersonaHeaders },
           }
           if (chromium !== undefined && isPopupDocumentRequest(chromium))
             witness.notePopupDocument(document)
