@@ -387,6 +387,12 @@ async function refuseServed(
   }
 }
 
+/** Refuse a served fork whose dial is the live target itself: it isolates nothing, whoever asked for it. */
+export async function refuseLiveDial(fork: ProveForkUniverse, targetOrigin: string): Promise<void> {
+  if (new URL(fork.origin).origin === new URL(targetOrigin).origin)
+    await refuseServed(DIAL_ISOLATED, fork)
+}
+
 /** Ask the universe for one fork. A thrown launch is `transient` unless the checkout's own `signal` ended it. */
 async function attemptCheckout(
   core: ForkCheckoutCore,
@@ -410,8 +416,7 @@ async function attemptCheckout(
         : settledAs(refused)
     }
     const { fork } = outcome
-    if (new URL(fork.origin).origin === new URL(core.targetOrigin).origin)
-      return await refuseServed(DIAL_ISOLATED, fork)
+    await refuseLiveDial(fork, core.targetOrigin)
     // The port's type already says so; a clone cast past it must still never decide a round.
     if (!entropyServes(fork.entropy, need)) return await refuseServed(BOOT_INDEPENDENT, fork)
     checkoutHistories.set(universe, { served: true, unattested: null })
