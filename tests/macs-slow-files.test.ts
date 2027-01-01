@@ -8,12 +8,13 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { openGateBatchSource } from '../scripts/lib/fast-test-file-stream.mts'
+import { setTimeout as delay } from 'node:timers/promises'
+import { openGateBatchSource, type PoolTiming } from '../scripts/lib/fast-test-file-stream.mts'
 import {
+  BATCH_WAIT_MS,
   batchHoldPath,
   createBatchDispatch,
   deliverGateBatch,
-  gateBatchInbox,
   LOCAL_SHARD_HOST,
 } from '../scripts/lib/gate-batch-dispatch.mts'
 import {
@@ -299,7 +300,7 @@ describe('a pool shard that waits', () => {
       const path = join(inbox, String(n))
       return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : null
     }
-    return { d, want, got, inbox }
+    return { d, want, got, inbox, shard, root: dir }
   }
   const [A, B, C] = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts'] as const
 
@@ -343,22 +344,104 @@ describe('a pool shard that waits', () => {
     )
   })
 
-  test('its wait has no time limit while the coordinator holds the batch', async t => {
-    const root = mkdtempSync(join(tmpdir(), 'kovo-gate-hold-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const what of ['files', 'END'] as const)
+    test(`told to wait, then the delivery of ${what} fails: it is cancelled at once`, async t => {
+      const { d, want, inbox } = rig(t, [[A]])
+      let turn: PoolTurn = { kind: 'wait' }
+      d.handOutBy(() => turn)
+      want(1)
+      assert.deepEqual(await d.poll(), [])
+      rmSync(inbox, { recursive: true })
+      if (what === 'files') turn = { kind: 'next' }
+      else d.drain()
+      assert.deepEqual(await d.poll(), [0])
+      assert.equal(d.ledgers[0]?.lost?.kind, 'delivery_failed')
+      assert.deepEqual(await d.poll(), [], 'once')
+    })
+
+  const runner = async (t: TestContext, waitMs: number | null) => {
+    const r = rig(t, [[A]])
     const source = await openGateBatchSource({
-      ...{ token: 'w-1', head: [], headFiles: 0, root, env: {}, waitMs: 1 },
+      ...{ token: 'w-1', head: [], headFiles: 0, root: r.root, env: {}, waitMs },
       plan: files => files.map(f => ({ files: [f], expectedMs: 1, affected: false })),
-      write: () => {},
+      write: line => {
+        if (existsSync(r.root)) appendFileSync(r.shard.logPath, `${line}\n`) // gone once the test is over
+      },
       hostSlots: () => null,
     })
-    const inbox = gateBatchInbox(root, 'w-1')
-    const shard = { token: 'w-1', logPath: '', host: LOCAL_SHARD_HOST }
-    assert.ok(await deliverGateBatch(shard, inbox, 1, []))
+    let closed = false
+    const close = () => {
+      if (!closed) source.close(true, {} as PoolTiming)
+      closed = true
+    }
+    t.after(close)
+    return { ...r, source, close, log: () => readFileSync(r.shard.logPath, 'utf8') }
+  }
+
+  test('a test failed while it was told to wait: it says END, gets nothing and is not cancelled', async t => {
+    const { d, source, close, inbox, log } = await runner(t, null)
+    let turn: PoolTurn = { kind: 'wait' }
+    d.handOutBy(() => turn)
     const next = source.next()
-    await new Promise(res => setTimeout(res, 120)) // two looks of the shard, far beyond its limit
-    assert.ok(await deliverGateBatch(shard, inbox, 1, [A]))
+    await d.poll()
+    close()
+    assert.equal(await next, null)
+    assert.ok(!existsSync(inbox))
+    assert.match(log(), /^\[gate-batch\] END w-1 1 t=\d+$/m)
+    turn = { kind: 'next' }
+    assert.deepEqual(await d.poll(), [])
+    assert.equal(d.ledgers[0]?.lost, null)
+    assert.deepEqual(d.pending(), [[A]], 'its siblings get the batch')
+  })
+
+  test('that END is read only after the delivery failed: it is not cancelled either', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-gate-closing-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const shard = { token: 'w-1', logPath: join(dir, 'log'), host: 'h1' }
+    const say = (l: string) => appendFileSync(shard.logPath, `[gate-batch] ${l}\n`)
+    const d = createBatchDispatch([shard], [[A]], async (_s, _inbox, _n, files) => {
+      if (files?.length === 0) return true
+      say('END w-1 1 t=9')
+      return false
+    })
+    let turn: PoolTurn = { kind: 'wait' }
+    d.handOutBy(() => turn)
+    say('WANT w-1 1 /w/.kovo/gate-batches/w-1')
+    await d.poll()
+    turn = { kind: 'next' }
+    assert.deepEqual(await d.poll(), [])
+    assert.equal(d.ledgers[0]?.lost?.kind, 'delivery_failed')
+  })
+
+  test('told to wait, then no more sign of life: it gives up after its wait limit', async t => {
+    const { d, source, log } = await runner(t, 100)
+    d.handOutBy(() => ({ kind: 'wait' }))
+    const next = source.next()
+    await d.poll()
+    const late = delay(5000, 'still waiting', { ref: false })
+    await assert.rejects(Promise.race([next, late]), /no batch 1 within 100ms/)
+    assert.match(log(), /^\[gate-batch\] STARVED w-1 1 t=\d+$/m)
+    assert.deepEqual(await d.poll(), [0])
+  })
+
+  test('a live coordinator holds it for longer than its wait limit, then it gets its files', async t => {
+    const { d, source, log } = await runner(t, null)
+    let turn: PoolTurn = { kind: 'wait' }
+    d.handOutBy(() => turn)
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+    t.mock.method(performance, 'now', () => Date.now())
+    const next = source.next()
+    const step = async () => {
+      assert.deepEqual(await d.poll(), [])
+      t.mock.timers.tick(BATCH_WAIT_MS / 40)
+      await new Promise(res => setImmediate(res))
+    }
+    while (Date.now() < 3 * BATCH_WAIT_MS) await step()
+    assert.doesNotMatch(log(), /STARVED/)
+    turn = { kind: 'next' }
+    await step()
     assert.deepEqual((await next)?.units[0]?.files, [A])
+    assert.ok(d.waitedMs(0) >= 3 * BATCH_WAIT_MS, 'one wait, however often it was told')
   })
 })
 
@@ -609,6 +692,32 @@ describe('a real gate that plans itself', { concurrency: 4 }, () => {
     assert.ok(holds(g).length > 0, 'it got batches after its wait')
     assert.doesNotMatch(g.log, /SHARD_GATE_OPEN_FILES/, 'the shard that waited took them')
   })
+
+  for (const [what, macs] of [
+    ['files', { die: true }],
+    ['END', {}],
+  ] as const)
+    test(`the pool shard waits and the delivery of ${what} fails: no verdict at once, and the next gate runs every file once`, async t => {
+      const rig = rigOf(t, THREE)
+      const lose = { loseInbox: true }
+      const script = {
+        ...{ [PRIMARY]: lose, [LINUX]: lose },
+        ...{ [MAC]: macs, 'rig-mac-2': macs, 'rig-mac-3': macs },
+      }
+      const plan = { heads: [], batches: [files], ownPlan: true, seconds: short }
+      const g = await rig.gate(script, plan)
+      assert.deepEqual(
+        [g.result?.ok, g.result?.unavailable],
+        [false, true],
+        `${g.log}\n${g.stderr}`,
+      )
+      assert.match(
+        g.log,
+        /INCONCLUSIVE \(\w+\): shard 1\/1 @ \S+: delivery of batch 1 to \S+ failed/,
+      )
+      assert.doesNotMatch(g.log, /gave up waiting/)
+      await run(rig, {}, short)
+    })
 
   test('all of them are lost in the middle: the one pool shard left runs everything', async t => {
     const die = { die: true }

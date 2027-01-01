@@ -31,7 +31,8 @@
  * `<cwd>/.kovo/gate-batches/<token>` (inside the gate worktree, removed on close and by the remote cleanup trap).
  * No batch within BATCH_WAIT_MS (coordinator gone, or its delivery failed) is announced `STARVED <token> <n>` and
  * rejects `next()`: the runner exits 1, and the marker tells the coordinator that exit is no verdict on the tests.
- * A coordinator that has no batch for it yet says so (`batchHoldPath`): that wait ends with a batch, END or the gate.
+ * A coordinator that has no batch for it yet says so again and again (`batchHoldPath`): each time the wait starts anew.
+ * A pool that stops during a wait announces `END <token> <n>` before its inbox goes: no batch can reach it any more.
  *
  * Idle telemetry (`PoolTiming`, handed to `close`): over `slots` = max(1, jobs) worker slots for `wallMs`,
  * `busyWorkerMs` (slot-ms inside `run`, child spawn included) + `idleWorkerMs` = slots x wall. Idle slot-ms split
@@ -444,8 +445,6 @@ export async function runUnitPool<U extends PoolUnit, R extends PoolResult>(
 }
 
 const POLL_MS = 50
-/** Longest wait for the next batch: the coordinator delivers within seconds unless it died. */
-const BATCH_WAIT_MS = 600_000
 
 /** The runner's host slot pool in `GATE_POOL_TIMING` (run-fast-tests.d.mts TestSlotStats). */
 export interface HostSlotTelemetry {
@@ -467,7 +466,7 @@ export interface GateBatchSourceOptions {
   readonly root: string
   readonly env: NodeJS.ProcessEnv
   readonly write: (line: string) => void
-  /** Longest wait for the next batch (default BATCH_WAIT_MS). */
+  /** Longest wait for the next batch without a sign of life (default BATCH_WAIT_MS). */
   readonly waitMs: number | null
   /** The host slot pool when the pool drained; null: this runner is not metered. */
   readonly hostSlots: () => HostSlotTelemetry | null
@@ -477,7 +476,7 @@ export interface GateBatchSourceOptions {
 export async function openGateBatchSource<R extends PoolResult>(
   o: GateBatchSourceOptions,
 ): Promise<UnitSource<R>> {
-  const { BATCH_END, GATE_BATCH_TOKEN_RE, batchHoldPath, gateBatchInbox } =
+  const { BATCH_END, BATCH_WAIT_MS, GATE_BATCH_TOKEN_RE, batchHoldPath, gateBatchInbox } =
     await import('./gate-batch-dispatch.mts')
   const { SAFE_TEST_PATH_RE } = await import('./gate-shard-balance.mts')
   if (!GATE_BATCH_TOKEN_RE.test(o.token))
@@ -506,6 +505,7 @@ export async function openGateBatchSource<R extends PoolResult>(
   let n = 1
   let headGiven = o.headFiles === 0
   let closed = false
+  let waiting = false
   return {
     async next() {
       origin ??= performance.now()
@@ -515,15 +515,23 @@ export async function openGateBatchSource<R extends PoolResult>(
       }
       signal(`WANT ${o.token} ${n} ${inbox}`)
       const path = join(inbox, String(n))
-      const since = Date.now()
+      const hold = batchHoldPath(path)
+      let since = Date.now()
+      waiting = true
       while (!existsSync(path)) {
         if (closed) return null
-        if (Date.now() - since > waitMs && !existsSync(batchHoldPath(path))) {
+        if (existsSync(hold)) {
+          rmSync(hold, { force: true })
+          since = Date.now()
+        }
+        if (Date.now() - since > waitMs) {
+          waiting = false
           signal(`STARVED ${o.token} ${n}`)
           throw new Error(`no batch ${n} within ${waitMs}ms`)
         }
         await new Promise(res => setTimeout(res, POLL_MS))
       }
+      waiting = false
       const files = readBatch(path)
       const id = n++
       if (files === null) {
@@ -543,6 +551,7 @@ export async function openGateBatchSource<R extends PoolResult>(
       closed = true
       for (const [id, files] of open) signal(`KILLED ${o.token} ${id} files=${files} rc=143`)
       open.clear()
+      if (waiting) signal(`END ${o.token} ${n}`)
       const record = { token: o.token, ...timing, hostSlots: o.hostSlots() }
       o.write(`GATE_POOL_TIMING ${JSON.stringify(record)}`)
       rmSync(inbox, { recursive: true, force: true })
