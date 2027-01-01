@@ -20,22 +20,16 @@ export class ModelProvidersRepository {
   /** The owning facade; `db` is read per query so a replaced `store.db` handle is always honoured. */
   private readonly source: RowsSource
   private readonly workspaceId: string
-  /** Every workspace row, in list order. Each write below goes through `write`, which drops them. */
+  /** Every workspace row, in list order. */
   private readonly rows: WriteInvalidatedRows<ModelProviderRow>
 
   constructor(source: RowsSource, workspaceId: string) {
     this.source = source
     this.workspaceId = workspaceId
-    this.rows = new WriteInvalidatedRows(source, () => this.load())
+    this.rows = new WriteInvalidatedRows(source, 'model_providers', () => this.load())
   }
 
   private get db(): StoreDb {
-    return this.source.db
-  }
-
-  /** The handle for a write: whatever this connection held of the table is read again. */
-  private get write(): StoreDb {
-    this.rows.invalidate()
     return this.source.db
   }
 
@@ -98,7 +92,7 @@ export class ModelProvidersRepository {
   }
 
   insert(providerId: string, values: ModelProviderValues): void {
-    this.write
+    this.db
       .insert(modelProviders)
       .values({ ...values, id: providerId, workspaceId: this.workspaceId })
       .run()
@@ -106,16 +100,16 @@ export class ModelProvidersRepository {
 
   /** Workspace-scoped update (a foreign workspace's row is never touched). */
   update(providerId: string, values: Partial<ModelProviderValues>): void {
-    this.write.update(modelProviders).set(values).where(this.inWorkspace(providerId)).run()
+    this.db.update(modelProviders).set(values).where(this.inWorkspace(providerId)).run()
   }
 
   setKeyHealth(providerId: string, health: ModelProviderKeyHealth): void {
-    this.write.update(modelProviders).set(health).where(this.inWorkspace(providerId)).run()
+    this.db.update(modelProviders).set(health).where(this.inWorkspace(providerId)).run()
   }
 
   /** Workspace-scoped delete; the `model_profiles.provider_id` foreign key refuses a provider still in use. */
   delete(providerId: string): void {
-    this.write.delete(modelProviders).where(this.inWorkspace(providerId)).run()
+    this.db.delete(modelProviders).where(this.inWorkspace(providerId)).run()
   }
 
   private inWorkspace(providerId: string) {

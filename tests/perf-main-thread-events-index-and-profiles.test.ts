@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
+import { eq } from 'drizzle-orm'
 import { setModelProfilePrioritiesInStore } from '../src/server/app/rpc/models.ts'
 import { Execution } from '../src/server/execution.ts'
 import { rotateModelProviderKey } from '../src/server/runtime/llm/model-providers.ts'
@@ -20,6 +21,7 @@ import {
   setModelProfileEnabled,
   type ResolvedModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
+import { modelProfiles } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -208,6 +210,14 @@ test('wakes without a change reuse the profiles; each change of the settings is 
   })
   const unhealthy = storage.modelProviderRows.list().find(provider => provider.id === providerId)
   assert.equal(unhealthy?.keyHealth, 'rejected')
+
+  // A write that goes around the repository is seen all the same.
+  storage.db.update(modelProfiles).set({ maxTokens: 777 }).where(eq(modelProfiles.id, first)).run()
+  assert.equal(firstNow()?.maxTokens, 777)
+  storage.client.exec(`UPDATE model_providers SET endpoint = 'http://127.0.0.1:11/v1'`)
+  const endpoints = storage.modelProviderRows.list().map(provider => provider.endpoint)
+  assert.deepEqual([...new Set(endpoints)], ['http://127.0.0.1:11/v1'])
+  storage.client.exec(`UPDATE model_providers SET endpoint = 'http://127.0.0.1:9/v1'`)
 
   setModelProfileEnabled(first, false, storage)
   assert.deepEqual(names(), ['Second'])

@@ -1,9 +1,9 @@
 /**
  * The rows of one rarely written table, read from SQLite again only after something may have changed them.
  *
- * Held rows are reused only while both hold: this connection has not written the table (its repository calls
- * `invalidate()` on every write), and `PRAGMA data_version` is the same, which SQLite raises when any other connection
- * commits, in this process or another. Inside a transaction nothing is held or reused: a rollback takes its rows back.
+ * SQLite itself reports each change, so no writer has to remember to. A write on this connection, through any query, fires
+ * temporary triggers on the table, which drop the held rows. A commit of any other connection, in this process or
+ * another, raises `PRAGMA data_version`. Inside a transaction nothing is held or reused: a rollback takes its rows back.
  */
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import type { StoreDb } from '../store-session-types.ts'
@@ -22,12 +22,18 @@ interface HeldRows<Row> {
 
 export class WriteInvalidatedRows<Row extends object> {
   private readonly source: RowsSource
+  private readonly table: 'model_profiles' | 'model_providers'
   private readonly load: () => Row[]
   private versionQuery: StatementSync | null = null
   private held: HeldRows<Row> | null = null
 
-  constructor(source: RowsSource, load: () => Row[]) {
+  constructor(
+    source: RowsSource,
+    table: 'model_profiles' | 'model_providers',
+    load: () => Row[],
+  ) {
     this.source = source
+    this.table = table
     this.load = load
   }
 
@@ -35,19 +41,26 @@ export class WriteInvalidatedRows<Row extends object> {
   read(): Row[] {
     const { db, client } = this.source
     if (client.isTransaction) return this.load()
+    this.versionQuery ??= this.watch(client)
     // The version is read before the rows: a commit in between makes the next read load again, never keep old rows.
-    const dataVersion = this.dataVersion(client)
+    const dataVersion = Number(this.versionQuery.get()?.['data_version'])
     if (this.held?.db !== db || this.held.dataVersion !== dataVersion)
       this.held = { db, dataVersion, rows: this.load() }
     return this.held.rows.map(row => ({ ...row }))
   }
 
-  invalidate(): void {
-    this.held = null
-  }
-
-  private dataVersion(client: DatabaseSync): number {
-    this.versionQuery ??= client.prepare('PRAGMA data_version')
-    return Number(this.versionQuery.get()?.['data_version'])
+  /** Temporary triggers belong to this connection alone: the database file never holds them. */
+  private watch(client: DatabaseSync): StatementSync {
+    const { table } = this
+    client.function(`kovo_wrote_${table}`, () => {
+      this.held = null
+      return null
+    })
+    for (const write of ['INSERT', 'UPDATE', 'DELETE'])
+      client.exec(
+        `CREATE TEMP TRIGGER IF NOT EXISTS kovo_${table}_${write.toLowerCase()} AFTER ${write} ON main.${table}
+         BEGIN SELECT kovo_wrote_${table}(); END`,
+      )
+    return client.prepare('PRAGMA data_version')
   }
 }
