@@ -70,14 +70,15 @@ const REASONS = {
 
 /**
  * One proof of a foreign report over the real kernel: confirmed (`raw_path`, the vulnerable app), enforced by the target
- * (`decoded_path`, its clean twin), or left to the policy review (`none`: every member reads every report).
+ * (`decoded_path`, its clean twin), or left to the policy review (`none`: every member reads every report). It runs on lab
+ * copies unless `universe` says `live`.
  */
-const prove = async (guard: keyof typeof REASONS) => {
+const prove = async (guard: keyof typeof REASONS, universe: 'forks' | 'live' = 'forks') => {
   const raw = crossScript(guard !== 'none')
   const script = guard === 'raw_path' ? raw : raw.replaceAll('%72eports', 'reports')
   const { out, why } = await proveOnForks({
     ...{ oracle: ORACLE, tenants: TWO_WORKSPACES },
-    ...{ script, guard },
+    ...{ script, guard, universe },
   })
   assert.equal(out.confirmed, guard === 'raw_path', why)
   assert.equal(out.reasonCode, REASONS[guard], why)
@@ -396,10 +397,12 @@ describe('(b2) a proof round the host calls an outage', () => {
       awaitRecovery: () => new Promise(() => {}),
     })
     t.after(() => monitor.dispose())
-    const judged = await prove('decoded_path')
+    // Only a round that used the live target can be explained by its outage.
+    const judged = await prove('decoded_path', 'live')
     monitor.observe({
       ...{ kind: 'broker.origin_breaker_open', runId: 'r', origin: TARGET, timestamp: 0 },
       ...{ statusClass: 'origin_down', consecutiveOpens: 2, reason: 'resets' },
+      from: 'live_target',
     })
     const out = monitor.classifyProve(judged)
     assert.equal(out.reasonCode, 'infra_unavailable')
