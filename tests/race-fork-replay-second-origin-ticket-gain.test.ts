@@ -213,7 +213,7 @@ describe('what a second origin served two forked twins', () => {
     const factLog = { getExchange: (id: string) => exchanges.find(e => e.exchangeId === id) }
     const recorded = exchanges as unknown as Args[1]
     const log = factLog as unknown as Args[3]
-    return unequalSecondOriginOf(twins, recorded, 'http://target.test', log) === null
+    return unequalSecondOriginOf(twins, recorded, 'http://target.test', log, new Map()) === null
   }
 
   it('compares them when only random UUIDs differ', () => {
