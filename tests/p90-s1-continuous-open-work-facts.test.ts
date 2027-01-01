@@ -38,6 +38,7 @@ import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://app-a.test'
 const NOW = 1_000_000
@@ -244,7 +245,7 @@ async function runCommands(h: ReturnType<typeof harness>, commands: readonly str
     kernel: testKernelPort({}),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: {
       execBash: async ({ command }) => {
         const r = spawnSync('bash', ['-c', command], { cwd: h.repoRoot, encoding: 'utf8' })

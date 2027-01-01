@@ -112,11 +112,13 @@ describe('the own-tenant reads of a chain terminal, on a real proof host (@kerne
     })
   }
 
-  it('genuine: a page the caller may not open in its own tenant', async t => {
+  // A refusal shows none of the caller's own page, so nothing tells the other tenant's total from the page's own noise.
+  it('unproven: a page the caller may not open in its own tenant', async t => {
     const r = await prove(t, (named, nth) =>
       named === 'org-a' ? null : rowsPage(() => ({ total_amount: 950000 }))(named, nth),
     )
-    assert.equal(r.confirmed, true, r.brief)
+    assert.equal(r.confirmed, false, r.brief)
+    assert.match(r.brief, /chain receipt not settled.*undecided\.http_403/, r.brief)
     assert.ok(r.opened.includes('org-a'), r.brief)
   })
 

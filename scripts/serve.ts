@@ -600,7 +600,6 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
   }
 }
 
-
 const UNRECOVERABLE_ERROR_CODES = new Set([
   'ERR_OUT_OF_MEMORY',
   'ERR_WORKER_OUT_OF_MEMORY',
@@ -722,9 +721,10 @@ async function main() {
     autoRecoverStore: false,
     dashboardOrigin: () => configuredPublicOrigin || readPinnedOrigin(directory) || localOrigin,
   })
-  const { default: app, initialize } = await importBuildServer(fileURLToPath(new URL('../build', import.meta.url))) as {
+  const { default: app, initialize, engineStarted } = await importBuildServer(fileURLToPath(new URL('../build', import.meta.url))) as {
     default: LocalApp
     initialize: (options?: { dataDir?: string; killSwitchFilePath?: string }) => AppRuntime | void
+    engineStarted: () => Promise<void>
   }
 
   initialize({ dataDir: directory, killSwitchFilePath })
@@ -736,7 +736,6 @@ async function main() {
   })
 
   let bannerRef: (() => string) | undefined
-
   const local = createKovoLocalServer({
     app,
     directory,
@@ -778,6 +777,9 @@ async function main() {
   })
   process.once('SIGTERM', () => shutdown(0))
   process.once('SIGINT', () => shutdown(0))
+  try { await engineStarted() } catch (err) {
+    return void (console.error('[kovo] The server stops, as it could not scan:', err), shutdown(1))
+  }
 
   // A bind failure (EADDRINUSE/EACCES) is an isolated uncaught exception to the host guard, so without this
   // listener the process stays alive, unbound. Exit non-zero instead; detached once the socket is bound.

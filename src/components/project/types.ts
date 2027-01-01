@@ -1,24 +1,22 @@
 import type { projectData } from '../../actions.ts'
-import type { ProjectScheduleView } from '../../actions-schedules.ts'
 import { canonicalPersonaLoginAdapter } from '../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaLoginAdapter, PublicPersona } from '../../domain.ts'
 
-export type ProjectTabId = 'overview' | 'runs' | 'inventory' | 'personas' | 'sources' | 'guardrails'
+export type ProjectTabId = 'overview' | 'runs' | 'personas' | 'sources' | 'lab'
 
 export const PROJECT_TABS: readonly { id: ProjectTabId; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'runs', label: 'Runs' },
-  { id: 'inventory', label: 'Inventory' },
   { id: 'personas', label: 'Test Accounts' },
   { id: 'sources', label: 'Source & Specs' },
-  { id: 'guardrails', label: 'Guardrails & Lab' },
+  { id: 'lab', label: 'Local Lab' },
 ]
 
 export function isProjectTab(value: unknown): value is ProjectTabId {
   return typeof value === 'string' && PROJECT_TABS.some(t => t.id === value)
 }
 
-export type ProjectLoaderData = Awaited<ReturnType<typeof projectData>> & { schedule: ProjectScheduleView }
+export type ProjectLoaderData = Awaited<ReturnType<typeof projectData>>
 
 /** `ok`/`warn` carry the server's typed check outcome; `error` is a thrown sign-in failure. */
 export type PersonaTestState =
@@ -62,13 +60,4 @@ export function formatGithubPatBadge(status: ProjectLoaderData['githubPatStatus'
   if (status.unreadableFiles.includes('github.pat')) return 'GitHub sign-in unreadable'
   if (!status.configured) return 'GitHub not connected'
   return status.login ? `GitHub connected · @${status.login}` : 'GitHub connected'
-}
-
-const SOURCE_LABELS: Record<string, string> = { 'Project seed': 'Seed', 'Manual entry': 'Manual' }
-
-/** Compact, human source label for the Inventory Source column (raw value stays in the tooltip). */
-export function formatAssetSource(source: string | null | undefined): string {
-  const raw = (source ?? '').trim()
-  if (!raw) return 'Unknown'
-  return SOURCE_LABELS[raw] ?? raw
 }

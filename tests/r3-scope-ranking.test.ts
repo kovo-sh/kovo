@@ -13,7 +13,7 @@ import * as tables from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
-const CONSENT_MODEL_PATH = join(REPO_ROOT, 'src', 'components', 'run', 'views', 'consent-scope-model.ts')
+const START_VIEW_PATHS = ['consent.tsx', 'start-model.ts'].map(f => join(REPO_ROOT, 'src', 'components', 'run', 'views', f))
 
 const PROJECTION_DEPS = {
   tables,
@@ -160,8 +160,8 @@ test('buildBoundedRunProjection pre-selects a bound persona starting host discov
   assert.equal(projected.recommendedScopeAssetIds.includes(idOf('https://blog.dyad-like.example')), false)
 })
 
-test('consent-scope-model.ts consumes the server ranking and derives none of its own', () => {
-  const consentSrc = readFileSync(CONSENT_MODEL_PATH, 'utf8')
-  assert.match(consentSrc, /detail\.rankedScopeAssetIds/)
+test('the start sheet consumes the server ranking and derives none of its own', () => {
+  const consentSrc = START_VIEW_PATHS.map(f => readFileSync(f, 'utf8')).join('\n')
+  assert.match(consentSrc, /detail\.recommendedScopeAssetIds/)
   assert.equal(/\b(?:registrableApex|computeServerScopeRanking\()/.test(consentSrc), false)
 })

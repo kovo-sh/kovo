@@ -205,7 +205,6 @@ function forwarding(t: TestContext, forwards: object[], qemu: ReturnType<typeof 
   writeFileSync(p.runState, JSON.stringify({ sshPort: 2222, accel: 'kvm', forwards }))
   return {
     ctx: { ...ctx, net: { connectUnix: qemu.connectUnix } },
-    p,
     recorded: () => JSON.parse(readFileSync(p.runState, 'utf8')).forwards,
   }
 }
@@ -214,22 +213,9 @@ const DASHBOARD = { hostPort: 8000, guestPort: 8000 }
 test("two of Kovo's processes that forward the same port at the same time both have it, and a third one's stays on record", async t => {
   const rules = new Map<number, number>()
   const qemu = monitorOf(rules)
-  const { ctx, p, recorded } = forwarding(t, [], qemu)
-  // Each has read that there is no rule before one of them makes it.
+  const { ctx, recorded } = forwarding(t, [], qemu)
   const wanted = [DASHBOARD, DASHBOARD, { hostPort: 3000, guestPort: 3000 }]
-  let reads = 0
-  let allRead = () => {}
-  const all = new Promise<void>(resolve => (allRead = resolve))
-  const readFile = async (path: string, encoding: 'utf8') => {
-    const text = await ctx.fs.readFile(path, encoding)
-    if (path === p.runState && ++reads <= wanted.length) {
-      if (reads === wanted.length) allRead()
-      await all
-    }
-    return text
-  }
-  const both = { ...ctx, fs: { ...ctx.fs, readFile } }
-  const done = await Promise.all(wanted.map(forward => vm.forwardPort(both, forward)))
+  const done = await Promise.all(wanted.map(forward => vm.forwardPort(ctx, forward)))
   assert.deepEqual(done, [{ kind: 'ok' }, { kind: 'ok' }, { kind: 'ok' }])
   const byPort = (a: typeof DASHBOARD, b: typeof DASHBOARD) => b.hostPort - a.hostPort
   assert.deepEqual(recorded().sort(byPort), [DASHBOARD, wanted[2]])

@@ -85,7 +85,6 @@ describe('Root brief audit lanes', () => {
     const origin = 'http://127.0.0.1:9'
     const brief = renderRootBrief({
       target: origin,
-      targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: origin },
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })

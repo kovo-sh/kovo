@@ -52,8 +52,8 @@ export interface WorkerShellPoolOptions {
   readonly backend: WorkerShellBackendPort
   readonly assignmentId: string
   readonly runId: string
-  /** The run's repo checkout mounted at `/repos` (`null`: black-box run, no repo mount). */
-  readonly reposDir: string | null
+  /** The run's repo checkout mounted at `/repos`. */
+  readonly reposDir: string
   /** Warm shared sessions (one container each); the caller sizes it from the run's registered pool budget. */
   readonly capacity: number
   /** A session close that failed (the container is reaped by the backend's live-resource ledger); never silent. */
@@ -115,7 +115,7 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
       signal,
       {
         runId: options.runId,
-        ...(options.reposDir ? { reposDir: options.reposDir } : {}),
+        reposDir: options.reposDir,
         ...(mounts?.kind === 'sticky' ? { scratchDir: mounts.scratchDir } : {}),
         ...(mounts ? { sharedDir: mounts.sharedDir } : {}),
         onSlowStart: () => {

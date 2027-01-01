@@ -50,7 +50,6 @@ const ROOT_SYSTEM = buildWorkerSystemPrompt(
       { id: 'bob', authenticated: true, tenant: 'org-2', role: 'member', canaryMarkers: ['cm-b1'] },
       { id: 'anonymous', authenticated: false, tenant: null, role: null },
     ],
-    repo: { rootDir: '/repos', readSlice: async () => '' },
     kernel: { listOracles: () => ORACLE_SPEC_REGISTRY.map(s => s.canonicalName) },
     telemetry: { recordCounter: () => {} },
   },
@@ -98,7 +97,6 @@ export function rootTurn(files: readonly string[], turn: readonly string[]): str
       kind: 'root',
       brief: renderRootBrief({
         target: `${TARGET}/`,
-        targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
         maxChildren: WORKER_SLOTS,
         wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
       }),

@@ -27,7 +27,7 @@ import { Icon } from '../icons.tsx'
 import type { Exchange } from '../model.ts'
 import { useToast } from '../toast.tsx'
 import { cn, httpCodeClass, runBtn, RW } from '../tw.ts'
-import { reproScriptFor } from './queue-read.tsx'
+import { reproScriptFor } from './finding-evidence.tsx'
 import { arrow, endpointLabel, fmtTtl, fmtUtc, humanActor, statusText, uploadSchemeLabel } from './finding-proof-model.ts'
 import type { RateLimitProof, ReproTarget, UploadPolicyProof } from './finding-proof-model.ts'
 

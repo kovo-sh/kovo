@@ -1,5 +1,5 @@
 // Structured proof viewers (code-split chunk; loaded lazily by the Finding inspector, Report,
-// Queue reading view and Exchanges drawer so the run route bundle stays inside its budget).
+// Exchanges drawer so the run route bundle stays inside its budget).
 //
 //   ReceiptView         Control | Variant comparison table + collapsible structured JSON tree
 //   ControlVariantCells two crisp mono cells for the Finding inspector verdict card

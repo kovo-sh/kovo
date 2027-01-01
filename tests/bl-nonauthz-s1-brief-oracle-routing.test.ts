@@ -1,6 +1,5 @@
 /**
- * Brief oracle routing (rung 1, hermetic, `$0`): the black-box prover's brief points at the live `kovo-run --help` catalog
- * for its `--oracle` ids and asks for the two-persona differential on AuthZ leads only; any other lead that names an
+ * Brief oracle routing (rung 1, hermetic, `$0`): the prover's brief asks for the two-persona differential on AuthZ leads only; any other lead that names an
  * oracle starts from that oracle's own contract. No oracle id is copied into the brief.
  */
 import assert from 'node:assert/strict'
@@ -15,7 +14,7 @@ import {
 import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'black_box')
+const PROVER_LINE = workerDutyLine('prover')
 
 const HELP = '`kovo-run --help`'
 const DRY_RUN = '`kovo-run --oracle <id> --dry-run`'
@@ -25,10 +24,8 @@ const ORACLE_IDS = ORACLE_SPEC_REGISTRY.map(s => s.canonicalName)
 const argvOf = (quoted: string, oracle: string): string[] =>
   quoted.replaceAll('`', '').replace('<id>', oracle).split(' ').slice(1)
 
-test('the brief names the oracle catalog command, and every kovo-run form in it is one the host documents', () => {
-  assert.ok(PROVER_LINE.includes(`${HELP} lists the valid --oracle ids`))
+test('every kovo-run form in the brief is one the host documents', () => {
   assert.deepEqual(PROVER_LINE.match(/`kovo-run[^`]*`/g), [
-    HELP,
     '`kovo-run`',
     '`kovo-run --oracle <id>`',
     DRY_RUN,

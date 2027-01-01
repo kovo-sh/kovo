@@ -158,7 +158,7 @@ test('registry: run-static-checks loads the gate registry checks only; serve.ts 
   for (const entry of ['src/server.ts', 'src/router.tsx'])
     assert.equal(serve?.get(entry), 'import', `serve.ts -> ${entry}`)
   assert.equal(
-    serve?.has('src/components/project/ProjectInventoryTab.tsx'),
+    serve?.has('src/components/project/ProjectSourcesTab.tsx'),
     false,
     'no blanket src/ scope',
   )

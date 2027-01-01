@@ -20,7 +20,7 @@ import { installHydrationLatch, waitHydratedAndSettled } from './hydration-latch
 import { spawnKovoServer } from './kovo-server.ts'
 import type { KovoServerProcess } from './kovo-server.ts'
 import { seedEnabledModelProfile } from './seed-model-profile.ts'
-import { chooseLocalLab, mountOpenProjectSource } from './ui-lab-project.ts'
+import { mountOpenProjectSource } from './ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 export const CI_MULT = process.env.CI ? 2 : 1
@@ -398,7 +398,6 @@ export const VIEWS = (s: Seeded) => [
   { name: 'findings-degenerate', path: `/runs/${s.runId}?view=findings&sel=finding:f-11` },
   { name: 'traffic-drawer', path: `/runs/${s.runId}?view=exchanges&sel=exchange:x-0` },
   { name: 'activity', path: `/runs/${s.runId}?view=activity` },
-  { name: 'queue', path: `/runs/${s.runId}?view=queue` },
   { name: 'consent', path: `/runs/${s.consentRunId}?view=overview` },
   { name: 'empty-complete', path: `/runs/${s.emptyRunId}?view=overview` },
 ]
@@ -616,7 +615,6 @@ export function useRunWorkbenchHarness(): RunWorkbenchHarness {
       await waitHydratedAndSettled(page, HYDRATION_TIMEOUT_MS)
       await page.getByLabel('Project name').fill('PR3 polish stress')
       await page.getByLabel('Sites').fill(ORIGINS.slice(0, 2).join('\n'))
-      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 * CI_MULT })
       mountOpenProjectSource(kovo.dataDir, page)

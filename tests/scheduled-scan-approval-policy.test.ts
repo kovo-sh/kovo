@@ -1,6 +1,6 @@
 /**
  * A scheduled scan repeats the latest run's approval policy unless that policy is Autonomous (`yolo`). Real store,
- * scheduler, RPC handlers and approval judge on a local-lab project; the engine is stopped, so no scan traffic is sent.
+ * scheduler, RPC handlers and grant approver on a local-lab project; the engine is stopped, so no scan traffic is sent.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -14,16 +14,14 @@ import { createActionContext } from '../src/server/app/action-context.ts'
 import { runControlsRpc } from '../src/server/app/rpc/run-controls.ts'
 import { schedulesRpc } from '../src/server/app/rpc/schedules.ts'
 import { AppRuntime } from '../src/server/app-runtime.ts'
-import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
-import { tier3ApprovalInput } from './helpers/tier3-approval-input.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { Execution } from '../src/server/execution.ts'
 import { activateLicense } from '../src/server/license.ts'
-import { tier3JudgeRunBindings } from '../src/server/orchestration/run-actor-approvals.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { licensePublicKeys, mintLicense } from './helpers/license-keys.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
+import { workerPostDecision } from './helpers/state-change-decision.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const LAB_ORIGIN = 'http://127.0.0.1:4010'
@@ -74,12 +72,12 @@ async function projectWithRun(t: TestContext, policy: ApprovalPolicy) {
   )
 
   await execution.stop()
-  return { ctx, db, projectId, latestRunId }
+  return { ctx, db, execution, projectId, latestRunId }
 }
 
 /** Runs "Run now" after a supervised run with `policy`; returns the new run's policy and its verdict on one write. */
 async function scheduledAfter(t: TestContext, policy: ApprovalPolicy) {
-  const { ctx, db, projectId, latestRunId } = await projectWithRun(t, policy)
+  const { ctx, db, execution, projectId, latestRunId } = await projectWithRun(t, policy)
   const { runId } = await schedulesRpc.runScheduleNow(ctx, { projectId })
   assert.notEqual(runId, latestRunId)
   const run = db.run(runId)
@@ -88,21 +86,15 @@ async function scheduledAfter(t: TestContext, policy: ApprovalPolicy) {
 
   const origin = toCanonicalOrigin(LAB_ORIGIN)
   assert.ok(origin)
-  const write = evaluateTier3Approval(
-    tier3ApprovalInput({
-      ...{ policy: run.approvalPolicy ?? 'auto_review', origin, environment: 'local-lab' },
-      ...{ pathAndQuery: '/api/orders', bodyPreview: '{"note":"qa"}' },
-      ...tier3JudgeRunBindings(db, run, 'local-lab'),
-    }),
-  )
-  return { approvalPolicy: run.approvalPolicy, decision: write.decision }
+  const write = workerPostDecision(execution, runId, origin)
+  return { approvalPolicy: run.approvalPolicy, decision: write }
 }
 
 describe('approval policy of a scheduled scan', () => {
   it('keeps Manual Approval, so every write still waits for the operator', async t => {
     assert.deepEqual(await scheduledAfter(t, 'strict'), {
       approvalPolicy: 'strict',
-      decision: 'escalate_human',
+      decision: 'tier3_approval_required',
     })
   })
 
@@ -110,7 +102,7 @@ describe('approval policy of a scheduled scan', () => {
     it(`uses Auto-Review after a run with ${policy}`, async t => {
       assert.deepEqual(await scheduledAfter(t, policy), {
         approvalPolicy: 'auto_review',
-        decision: 'approve',
+        decision: 'approved',
       })
     })
   }

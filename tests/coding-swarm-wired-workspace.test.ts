@@ -47,6 +47,7 @@ import {
 import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://app.test:8080'
 const BIG_BODY = `HEAD-MARK\n${'y'.repeat(150_000)}\nTAIL-MARK`
@@ -111,7 +112,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
   const pool = createWorkerShellPool({
     assignmentId: 'a1',
     runId: 'run-c41',
-    reposDir: null,
+    reposDir: SOURCE_REPO_DIR,
     capacity: 1,
     onCloseFailed: error => assert.fail(`unexpected close failure: ${String(error)}`),
     onSlowStart: () => undefined,

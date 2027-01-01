@@ -180,7 +180,7 @@ const countFindings = (storage: Store, runId: string): number =>
 function judgedSession(
   storage: Store,
   runId: string,
-  repo: string | null,
+  repo: string,
   events: string[] = [],
 ): JudgedPassSession {
   return {
@@ -532,11 +532,5 @@ describe('4. Judged persists only advisory corroboration', () => {
       [span, span],
     )
     assert.equal(countFindings(storage, runId), findingsBefore)
-    const skipped: string[] = []
-    assert.equal(
-      runJudgedPass(judgedSession(storage, runId, null, skipped), boundBinder(stubPort([]))),
-      null,
-    )
-    assert.deepEqual(skipped, ['policy.tier2_judged.skipped'])
   })
 })

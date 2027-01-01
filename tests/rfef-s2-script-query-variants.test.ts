@@ -32,6 +32,7 @@ import { variantIdentityOf } from '../src/server/verify/coding-prove/prove-reque
 import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { tapExchanges, tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const A = 'http://app-a.test'
 const BILLING = 'GET /Modules.php?modname=Billing/View.php'
@@ -277,7 +278,7 @@ function leadHarness(t: TestContext) {
   })
   const sourceRoutes = new SourceRouteSink()
   sourceRoutes.bind({
-    repoRoot: null,
+    repoRoot: SOURCE_REPO_DIR,
     plane,
     routeLedger: adapter,
     spillRouteCoverage: () => {},

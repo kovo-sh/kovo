@@ -46,10 +46,6 @@ const FINDING_ROW_WRITERS: ReadonlyMap<string, string> = new Map([
     'non-confirmed baseline advisory leads only (H2: a baseline row is never written confirmed)',
   ],
   [
-    'src/server/verify/inline/exec-verify.ts',
-    'H2 residual: replay-spec verdict writer (follow-up stream)',
-  ],
-  [
     'src/server/verify/inline/exec-verify-replay.ts',
     'H2 residual: replay-spec confirmation (follow-up stream)',
   ],

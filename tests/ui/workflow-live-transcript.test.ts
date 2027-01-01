@@ -27,7 +27,7 @@ import { HARDENED_NODE_FLAGS } from '../app.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { settle } from '../helpers/ui-settle.ts'
 import { ensureUiBuilt, launchBesideBoot, resolveSharedChromium } from './shared-browser-fixture.ts'
-import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
+import { mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const CI_MULT = process.env.CI ? 2 : 1
@@ -430,7 +430,6 @@ describe('Workflow live transcript + worker activity (Playwright)', () => {
       await waitHydrated(page).catch(() => undefined)
       await page.getByLabel('Project name').fill('Live transcript fixture')
       await page.getByLabel('Sites').fill(ORIGINS.join('\n'))
-      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 * CI_MULT })
       mountOpenProjectSource(kovo.dataDir, page)

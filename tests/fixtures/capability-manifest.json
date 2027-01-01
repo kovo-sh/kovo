@@ -48,8 +48,7 @@
         ],
         "brokerReauthWired": true,
         "tier3CoordinatorWired": true,
-        "stateChangeLedgerWired": true,
-        "burstApprovalInstancesWired": true
+        "stateChangeLedgerWired": true
       }
     },
     "dood": {
@@ -99,8 +98,7 @@
         ],
         "brokerReauthWired": true,
         "tier3CoordinatorWired": true,
-        "stateChangeLedgerWired": true,
-        "burstApprovalInstancesWired": true
+        "stateChangeLedgerWired": true
       }
     },
     "local-jq": {
@@ -150,8 +148,7 @@
         ],
         "brokerReauthWired": true,
         "tier3CoordinatorWired": true,
-        "stateChangeLedgerWired": true,
-        "burstApprovalInstancesWired": true
+        "stateChangeLedgerWired": true
       }
     }
   }

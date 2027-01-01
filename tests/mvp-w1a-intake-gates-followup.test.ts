@@ -12,6 +12,7 @@ import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import {
   newRun,
+  projectAsset,
   registerLabSignInProviderSchema,
   registerLabVendorRoutesSchema,
 } from '../src/domain.ts'
@@ -113,6 +114,45 @@ test('no run is created while any seed of the project is outside the local labs'
     // As an older Kovo stored it: today's project form refuses such a mix.
     store.client
       .prepare('UPDATE projects SET seeds = ? WHERE id = ?')
+      .run(JSON.stringify([LAB, outside]), projectId)
+    await assert.rejects(create(projectId), { code: 'target_not_local_lab', message: REFUSED })
+  }
+  assert.equal(runs(), 0)
+})
+
+test('no run is created while the project has no seed, even if its default scope still approves a host', async t => {
+  const { dir, store, create, runs } = await creation(t)
+  const projectId = projectOn(store, LAB)
+  mountSourceRepo(dir, projectId)
+  const added = { requestId: randomUUID(), projectId, origin: 'http://127.0.0.1:10' }
+  store.addProjectAsset(
+    projectAsset.parse({ ...added, source: 'Added by hand', thirdParty: false }),
+  )
+  const seed = store.client
+    .prepare('SELECT id FROM project_assets WHERE project_id = ? AND origin = ?')
+    .get(projectId, LAB)
+  store.projectsRepo.deleteProjectAsset({
+    requestId: randomUUID(),
+    projectId,
+    assetId: String(seed!.id),
+  })
+  const { seeds, defaultScope } = store.project(projectId)
+  assert.deepEqual([seeds, defaultScope], [[], ['http://127.0.0.1:10']])
+  await assert.rejects(create(projectId), {
+    name: 'RunIntakeRefusedError',
+    code: 'target_missing',
+    message: /has no address to scan/,
+  })
+  assert.equal(runs(), 0)
+})
+
+test('no run is created while the default scope approves a host outside the local labs', async t => {
+  const { dir, store, create, runs } = await creation(t)
+  for (const outside of OUTSIDE) {
+    const projectId = projectOn(store, LAB)
+    mountSourceRepo(dir, projectId)
+    store.client
+      .prepare('UPDATE projects SET default_scope = ? WHERE id = ?')
       .run(JSON.stringify([LAB, outside]), projectId)
     await assert.rejects(create(projectId), { code: 'target_not_local_lab', message: REFUSED })
   }
@@ -222,7 +262,7 @@ test('a queued retest outside the labs fails unsent and leaves its finished run 
   }
 })
 
-test('a verification goes on only in a lab, and needs no source for it', t => {
+test('the verification phase goes on only in a lab; its checks ask for source themselves', t => {
   for (const origin of [LAB, ...OUTSIDE]) {
     const { store, runId } = oldRun(t, origin)
     placeRun(store, runId, { status: 'running', phase: 'verification' })

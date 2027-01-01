@@ -224,7 +224,7 @@ test('R4-H-8: production callers thread explicit runId into verifyBaselineJob', 
   const execVerifySrc = readFileSync(join(process.cwd(), resolveCanonicalPath('src/server/exec-verify.ts', loadRepoMoveLedger(process.cwd()))), 'utf8')
   assert.match(
     execVerifySrc,
-    /reposDir\s*\?\s*\{\s*reposDir,\s*runId:\s*run\.id\s*\}\s*:\s*\{\s*runId:\s*run\.id\s*\}/,
+    /job\.controller\.signal,\s*\{\s*reposDir,\s*runId:\s*run\.id\s*\},/,
     'exec-verify.ts verifyBaselineJob must thread runId: run.id into backend.run()',
   )
 })

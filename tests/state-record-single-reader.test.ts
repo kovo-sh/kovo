@@ -124,6 +124,7 @@ const deps = {
   pid: process.pid,
   isPidAlive: ownerAlive,
   overlap: (a: string, b: string) => a === b,
+  ticketOf: () => 'Settled' as const,
 }
 
 function claims(t: TestContext): { state: string; dir: string } {

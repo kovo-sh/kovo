@@ -100,7 +100,7 @@ export async function answerStatus(caller, flags, overrides, plainEmit) {
   const run = activeSetupRun(home)
   // A finished background sign-in that failed is reported (and recorded) at once; no listener is started.
   const onDisk = loadSetupState(home, ctx.now())
-  const loaded = run ? onDisk : (await recheckModelCredit(ctx, home, onDisk, deps.testModel)).state
+  const loaded = run ? onDisk : (await recheckModelCredit(ctx, home, onDisk, deps)).state
   const recorded = (run ? null : deps.recordListenerFailure(home, ctx.now())) ?? loaded
   // A key that came since (a setup that was running could not record it): the sign-in is not offered again.
   const received = keyReceived(home)

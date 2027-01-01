@@ -494,7 +494,7 @@ export function annotateTier1PolicyDisclaimers(
 ): Promise<void> | null {
   const { repoDir, graph } = session
   // What no reviewer can run on is known before anything is read or pinned.
-  if (repoDir === null || graph.backend === null || session.turnSource === 'null') return null
+  if (graph.backend === null || session.turnSource === 'null') return null
   if (parent.aborted || (intake !== null && intake.kind !== 'pinned')) return null
   const failed = (error: unknown): void =>
     reviewEvent(session, TIER1_POLICY_EVENT.failed, 'Repository policy lookup failed.', {

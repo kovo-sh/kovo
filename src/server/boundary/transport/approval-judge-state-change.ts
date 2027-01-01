@@ -181,9 +181,6 @@ export type ScopedStateChangeGrantInput = StateChangeFingerprintInput & {
   headersDigest: string | null
 }
 
-/** Grants are valid only long enough for the broker retry that immediately follows the decision. */
-export const STATE_CHANGE_APPROVAL_TTL_MS = 60_000
-
 /**
  * In-memory, per-Execution ledger of exact Tier-3 grants. A grant is consumed by the first matching
  * state change and never authorizes a second request. Grants are deliberately not persisted: after

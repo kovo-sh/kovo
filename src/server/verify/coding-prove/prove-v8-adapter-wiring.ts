@@ -7,6 +7,9 @@
  *    opaque persona or an adapter miss is a typed reject;
  *  - every other round has no adapter and keeps the v8 family handler.
  *
+ * A planted read across a proven tenant line stands as an open policy before any of this (`preparations/terminal.ts`,
+ * `prove-unrefused-foreign-read.ts`): no wire fact tells a share from a leak. What is left settles here.
+ *
  * A persona-bounded round confirms only when BOTH hold over one ledger: the family adapter (`adaptCryptoScopeReplay` /
  * `adaptParserCacheDiff`, each an `evaluateCausalProof` discharge behind its own gates) accepts it, and
  * `kernel.evaluateCausalProof` discharges the same boundary and disclosure as a `sensitive_disclosure` request. The
@@ -26,7 +29,7 @@ import type { CausalAdapterEvaluation } from '../../kernel/causal/adapters/non-a
 import { adaptParserCacheDiff } from '../../kernel/causal/adapters/parser-cache-diff-adapter.ts'
 import type { ReadDisclosureEffect } from '../../kernel/causal/effects/read-disclosure-effect.ts'
 import type { SensitiveDisclosureCausalRequest } from '../../kernel/index.ts'
-import type { PersonaCustody } from '../../kernel/ir/persona-privilege.ts'
+import { personaTenancyContrast, type PersonaCustody } from '../../kernel/ir/persona-privilege.ts'
 import { isAncestorTenant } from '../../kernel/support/tenant-boundary-relation.ts'
 import type { CustodyArm } from '../../kernel/support/typed-outcome.ts'
 import { assertNever } from '../../run-status.ts'
@@ -133,13 +136,20 @@ interface PersonaBoundedClaim {
   readonly oracle: string
   readonly adapter: V8CausalAdapter
   readonly probe: RecordedProveExchange
+  /** The victim's own write of the secret. */
+  readonly plant: RecordedProveExchange
   /** The adapter's own arms (adapter arm name -> exchange id). */
   readonly own: Readonly<Record<string, string>>
   readonly spec: SensitiveDisclosureCausalSpec
 }
-/** What the preparation readied: the claim's gap, or the claim with its host binding. */
+/** What the preparation readied: the claim's gap, its standing as an open policy, or the claim with its host binding. */
 export type PreparedPersonaBounded =
   | ClaimGap
+  | {
+      readonly kind: 'standing'
+      readonly adapter: V8CausalAdapter
+      readonly result: RoundExecutionResult
+    }
   | {
       readonly kind: 'bound'
       readonly claim: PersonaBoundedClaim
@@ -190,17 +200,19 @@ export function personaBoundedClaimOf(
     return gap('missing_disclosure_claim', `${usage} ${err.message}`)
   }
   const probe = armAt(probeSlot)
+  const plant = armAt(PLANT)
   return {
     kind: 'claim',
     oracle,
     adapter,
     probe,
+    plant,
     own: Object.fromEntries(
       Object.entries<string>(ownSlots).map(([arm, slot]) => [arm, armAt(slot).exchangeId]),
     ),
     spec: {
       mode: 'secret_mint',
-      plant: armAt(PLANT).exchangeId,
+      plant: plant.exchangeId,
       viewerBaseline: { kind: 'observed', arm: armAt('lowBefore').exchangeId },
       exposure: probe.exchangeId,
       fieldPath,
@@ -266,6 +278,16 @@ function partiesOf(
     actor: { ...actor, privilege: { kind: 'declared', grants: [...own, ...reached] } },
     victim,
   }
+}
+
+/** The host's declared grants prove a tenant line between the two (an undeclared or related side proves none). */
+export function crossesTenantLine(
+  core: ProveHostCore,
+  actorPersona: string,
+  victimPersona: string,
+): boolean {
+  const { actor, victim } = partiesOf(core, actorPersona, victimPersona)
+  return personaTenancyContrast(actor.privilege, victim.privilege) === 'disjoint'
 }
 
 type CrossTenantBoundary = Extract<
@@ -381,6 +403,10 @@ export function settlePersonaBoundedRound(
       rejectedSettlement(undefined, round.reasonCode, round.hint, round.oracle),
       round.facts,
     )
+  }
+  if (round.kind === 'standing') {
+    core.onCounter?.(`coding_prove.v8_adapter.${round.adapter}.standing.${round.result.reasonCode}`)
+    return round.result
   }
   const { claim, bound } = round
   const path = normalizePathTemplate(claim.probe.path)

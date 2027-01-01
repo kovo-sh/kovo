@@ -17,7 +17,6 @@ export async function startDispatch(o: {
   readonly env: NodeJS.ProcessEnv
   readonly backlog: string
   readonly ids: readonly string[]
-  readonly launches: Parameters<typeof releaseClaims>[2]
   readonly releaseLocks: () => void
 }): Promise<ChildProcess> {
   const [program, ...args] = o.command
@@ -38,7 +37,7 @@ export async function startDispatch(o: {
     return child
   } catch (err) {
     try {
-      releaseClaims(o.backlog, o.ids, o.launches)
+      releaseClaims(o.backlog, o.ids)
     } catch (releaseErr) {
       throw new AggregateError(
         [err, releaseErr],

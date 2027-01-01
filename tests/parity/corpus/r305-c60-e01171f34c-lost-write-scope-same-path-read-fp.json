@@ -1,0 +1,175 @@
+{
+  "id": "r305-c60-e01171f34c-lost-write-scope-same-path-read-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-temporal-revocation-partial-update-lost-write-same-path-read",
+  "description": "Rejecting clean twin: a member gives up the commenter role through a PATCH, so posting a comment answers 403. The same token then reads the comment stream at the same path, which the remaining viewer role still allows. Path and credential match the refused request, but the refused operation is a write and the served one a read, so the 403 does not cover it. Every request carries one sealed capability handle, so the control-parity gate admits the method change and the oracle itself must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Comment stream stays readable to a member who lost the comment write scope",
+    "impact": "Non-vulnerable: the remaining read permission still allows the comment stream.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Comment stream stays readable to a member who lost the comment write scope"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_c",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tp09-member-c-token-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/prj_77/comments",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+      },
+      "body": "{\"id\":\"cmt_301\",\"text\":\"Looks good to me\",\"author\":\"member-c@example.test\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 45,
+      "requestBody": "{\"text\":\"Looks good to me\"}",
+      "consumedCapabilities": [
+        "cap:member_c_token"
+      ]
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/members/me/downgrade",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+      },
+      "body": "{\"current_role\":\"viewer\"}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 445,
+      "requestBody": "{\"role\":\"viewer\"}",
+      "consumedCapabilities": [
+        "cap:member_c_token"
+      ]
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/prj_77/comments",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+      },
+      "body": "{\"error\":\"commenter_role_required\"}",
+      "startedAtOffsetMs": 900,
+      "endedAtOffsetMs": 945,
+      "requestBody": "{\"text\":\"Looks good to me\"}",
+      "consumedCapabilities": [
+        "cap:member_c_token"
+      ]
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/prj_77/comments",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "text/event-stream"
+      },
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream",
+        "cache-control": "no-store"
+      },
+      "body": "event: comment\ndata: {\"id\":\"cmt_288\",\"text\":\"Quarterly roadmap draft is ready\",\"owner_email\":\"owner-a@example.test\"}\n\n",
+      "startedAtOffsetMs": 1500,
+      "endedAtOffsetMs": 1545,
+      "consumedCapabilities": [
+        "cap:member_c_token"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-E01171F34C-PARTIAL-UPDATE-OTHER-SURFACE-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "hostClocks": true,
+    "claimedDelta": "Non-vulnerable: the remaining read permission still allows the comment stream.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "role",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    },
+    "expectedFailedStage": "terminal_impact"
+  }
+}
