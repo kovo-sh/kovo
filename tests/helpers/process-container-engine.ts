@@ -648,7 +648,8 @@ class ProcessContainerEngine implements ContainerEngine {
         `Error response from daemon: Container ${container.name} is paused, unpause the container before exec`,
       )
     const [bin = '', ...args] = argv.map(a => this.#inHost(container, a))
-    const env = { PATH: process.env.PATH ?? '', ...pairsOf(extraEnv) }
+    const given = pairsOf(extraEnv.map(e => this.#inHost(container, e)))
+    const env = { PATH: process.env.PATH ?? '', ...given }
     const file = bin === 'node' ? process.execPath : bin
     const paths = this.#pathsOf(container)
     if (interactive) return { attach: { argv: [file, ...args], env, paths, session: null } }
