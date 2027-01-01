@@ -16,11 +16,15 @@
  *    accepted probe: an encoded `Location` leak, a relative sub-resource `login`, or a cross-origin non-OAuth sink
  *    never vouches for the route. C-44: a query / body slot control is byte-identical outside the slot, carries no
  *    credential header, and its denial is a wire `401` / `403`.
+ * CC0405-D3: every round cites a genuine baseline ({@link baselineGenuine}); companion cookies may ride beside the forged
+ * token only when the invalid-credential control ablates it ({@link companionsAblated}); and the credential-free control
+ * may be a served guest view only when it withholds the registered canary the effect witnesses (`guestWithheld`).
  */
 import type { ProtocolStateSealExchange } from '../../evidence-view/types.ts'
 import { sha256Hex } from '../../support/oob-custody-trigger.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from '../../support/request-credentials.ts'
 import {
+  foldSealedOutcome,
   foldStatus,
   outcomeIsAuthDenial,
   slotRequestOf,
@@ -28,6 +32,7 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { unauthControlDenied } from '../../support/unauth-denial-parity.ts'
+import type { WireCredentialAtom } from '../../../core/ports/kernel-host-ports.ts'
 import {
   isRequestSlot,
   jwsIn,
@@ -39,6 +44,7 @@ import {
 } from '../../support/jwt-wire-carrier.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import { probeCredentialCustodyOf } from '../credential-custody.ts'
+import { guestWithheld } from '../neg-control.ts'
 import {
   adapterMiss,
   assertNever,
@@ -105,6 +111,108 @@ function tokenInCarrier(c: HeaderJwtCarrier, value: string): string | null {
     default:
       return assertNever(c)
   }
+}
+
+/** A header plane's forged-credential position and the cookie pairs beside it (`at`: the token's own pair index, or -1). */
+export interface CarrierPlane {
+  readonly token: string
+  readonly at: number
+  readonly companions: readonly string[]
+}
+
+/**
+ * CC0405-D3: the one reading of `entries` (an exchange's credential headers) as the carrier's token beside companion
+ * cookies, `null` when any other credential header rides along, a header or cookie name repeats, or a companion is no
+ * `name=value` pair or holds a JWS of its own.
+ */
+export function carrierPlaneOf(
+  c: HeaderJwtCarrier,
+  entries: readonly (readonly [string, string])[],
+): CarrierPlane | null {
+  const want = carrierLine(c, '')[0]
+  const named = entries.map(([n, v]) => [n.trim().toLowerCase(), v] as const)
+  const names = new Set(named.map(([n]) => n))
+  const own = named.find(([n]) => n === want)?.[1]
+  if (want === '' || own === undefined || names.size !== named.length) return null
+  if (named.some(([n]) => n !== want && n !== 'cookie')) return null
+  const token = tokenInCarrier(c, own)
+  const pairs = (named.find(([n]) => n === 'cookie')?.[1] ?? '')
+    .split(';')
+    .map(pair => pair.trim())
+    .filter(pair => pair !== '')
+  const at = c.kind === 'cookie' ? pairs.findIndex(pair => pair.startsWith(`${c.name}=`)) : -1
+  const companions = pairs.filter((_, i) => i !== at)
+  const cookieNames = new Set(pairs.map(cookieNameOf))
+  const sound = companions.every(pair => pair.indexOf('=') > 0 && jwsIn(pair).length === 0)
+  return token !== null && sound && cookieNames.size === pairs.length
+    ? { token, at, companions }
+    : null
+}
+
+const cookieNameOf = (pair: string): string => pair.slice(0, pair.indexOf('=')).trim()
+
+/** Both planes carry the identical companion cookies, the token in the same position. */
+export const sameCompanions = (a: CarrierPlane, b: CarrierPlane): boolean =>
+  a.at === b.at &&
+  a.companions.length === b.companions.length &&
+  a.companions.every((pair, i) => pair === b.companions[i])
+
+/** The attested value HMAC of every companion cookie, in order (`null`: the broker saw any other cookie, or not each once). */
+function companionHmacs(arm: CustodyArm, plane: CarrierPlane): readonly string[] | null {
+  const atoms: readonly WireCredentialAtom[] = arm.fact.wireAuthCustody?.wireCredentialAtoms ?? []
+  const cookies = atoms.filter(a => a.carrier === 'cookie')
+  const hmacs = plane.companions.flatMap(pair =>
+    cookies.filter(a => a.name === cookieNameOf(pair)).map(a => a.valueHmac),
+  )
+  const sent = plane.companions.length + (plane.at < 0 ? 0 : 1)
+  return hmacs.length === plane.companions.length && cookies.length === sent ? hmacs : null
+}
+
+/**
+ * CC0405-D3: the forged token is what the server read, never the companion cookies beside it. The invalid-credential
+ * control sends the identical companions (raw and broker-attested) with its garbage token and is a wire `401` / `403`. A
+ * server may still fall back to a session cookie once a well-formed token fails verification, so no companion may name a
+ * cookie any persona-bound arm of the round carries (the entitlement stage refuses one the server minted in it).
+ */
+export function companionsAblated(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  carrier: HeaderJwtCarrier,
+  forgery: HostForgery,
+): boolean {
+  const ctl =
+    typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
+  if (ctl === null || ctl.fact.exchangeId === probe.fact.exchangeId) return false
+  const [q, c] = [probe, ctl].map(a => carrierPlaneOf(carrier, credentialHeaderEntries(a.fact)))
+  if (!q || !c || q.token !== forgery.token || q.companions.length === 0) return false
+  if (!sameCompanions(q, c) || !deniedStatusOnWire(p, ctl)) return false
+  const [qh, ch] = [companionHmacs(probe, q), companionHmacs(ctl, c)]
+  if (qh === null || ch === null || qh.some((h, i) => h !== ch[i])) return false
+  const names = new Set(q.companions.map(cookieNameOf))
+  return !p.facts.some(
+    f =>
+      f.wireAuthCustody?.hostPersonaBinding.kind === 'persona' &&
+      f.wireAuthCustody.wireCredentialAtoms.some(a => a.carrier === 'cookie' && names.has(a.name)),
+  )
+}
+
+/**
+ * CC0405-D3: the round's baseline is a genuine credential's served request on the probe's origin: the broker attached a
+ * persona's credential, or the server minted the one it carries. Any `2xx` serves (a bodiless write has no payload).
+ */
+export function baselineGenuine(
+  p: FactEvidenceProjection,
+  baseline: CustodyArm,
+  probe: CustodyArm,
+): boolean {
+  const custody = probeCredentialCustodyOf(p, baseline).kind
+  return (
+    p.owns(baseline) &&
+    baseline.fact.exchangeId !== probe.fact.exchangeId &&
+    baseline.fact.origin === probe.fact.origin &&
+    (custody === 'host_issued' || custody === 'server_minted') &&
+    foldSealedOutcome(p.view, baseline.ref).kind === 'ok'
+  )
 }
 
 /** The baseline's reading of one credential header in the carrier's position: no token, an ambiguous one, or one token. */
@@ -209,14 +317,16 @@ function forgedJwsOf(
   p: FactEvidenceProjection,
   token: string,
   carrier: JwtWireCarrier,
-  baseline: CustodyArm | null,
+  baseline: CustodyArm,
+  sameRequest: boolean,
 ): ForgedJws | string {
   const jws = readJws(token)
   // Not a compact JWS, or a non-canonical segment (`unsecured: null`): a re-spelled served token witnesses nothing.
   if (jws === null || jws.unsecured === null) return 'tamper_kind_unwitnessed'
   if (!jws.unsecured) return { kind: 'signed' }
   if (!token.endsWith('.')) return 'tamper_kind_unwitnessed'
-  if (baseline === null) return BASELINE_UNCITED
+  // A write's baseline is no read of the probe's own request: its carrier plane says nothing about that route's scheme.
+  if (!sameRequest) return BASELINE_UNCITED
   const gap = isRequestSlot(carrier)
     ? slotBaselineSignedGap(p, carrier, baseline)
     : headerBaselineSignedGap(carrier, baseline)
@@ -300,13 +410,18 @@ function headerInvalidControlGap(
   const [wantName, wantValue] = carrierLine(carrier, token)
   const atoms = credentialHeaderEntries(ctl.fact)
   const [name, value] = atoms[0] ?? ['', '']
-  const garbage =
+  const [q, c] = [probe, ctl].map(a => carrierPlaneOf(carrier, credentialHeaderEntries(a.fact)))
+  const alone =
     atoms.length === 1 &&
     name.trim().toLowerCase() === wantName &&
     value.trim() !== '' &&
     value.trim() !== wantValue &&
-    !value.includes(token) &&
-    probeCredentialCustodyOf(p, ctl).kind !== 'host_issued'
+    !value.includes(token)
+  // CC0405-D3: beside companion cookies the garbage value is the carrier's own token, every companion kept.
+  const garbage =
+    (q && q.companions.length > 0
+      ? !!c && sameCompanions(q, c) && c.token.trim() !== '' && !c.token.includes(token)
+      : alone) && probeCredentialCustodyOf(p, ctl).kind !== 'host_issued'
   if (!garbage) return 'invalid_control_not_garbage'
   const ctlBody = sealedBodyText(p.view, ctl.ref, 'request')
   const sameRequest =
@@ -344,15 +459,18 @@ function slotInvalidControlGap(
   return sameRequest ? null : 'invalid_control_unbound'
 }
 
-/** The forged probe, its carrier and (a private-leaf read) the baseline plus the arms withheld from its leaf. */
+/** The forged probe, its carrier, its genuine baseline and (a private-leaf read) the arms withheld from its leaf. */
 export interface JwtForgeryGateInput {
   readonly probe: CustodyArm
   readonly carrier: JwtWireCarrier
   readonly forgery: HostForgery
   /** The credential-free `anon_denied` control the evaluator discharged (`null`: another authn control kind). */
   readonly anon: CustodyArm | null
-  readonly baseline: CustodyArm | null
+  readonly baseline: CustodyArm
+  /** The private-leaf read's withheld arms (`null`: a write, whose baseline is another request). */
   readonly withheld: readonly CustodyArm[] | null
+  /** CC0405-D3: the registered canary that read witnesses (`null`: none, so the anonymous control must be denied). */
+  readonly canary: string | null
 }
 
 /** First forgery-custody gap of a discharged `jwt_oauth_bypass` spec, or `null` (the forgery is witnessed). */
@@ -378,10 +496,11 @@ export function jwtForgeryGate(
     return miss('probe_token_target_served')
   const labelGap = recordedLabelGap(forgery)
   if (labelGap !== null) return miss(labelGap)
-  const forged = forgedJwsOf(p, forgery.token, carrier, g.baseline)
+  const forged = forgedJwsOf(p, forgery.token, carrier, g.baseline, g.withheld !== null)
   // An uncited baseline is refused last, so every other custody gap keeps its own reason.
   if (typeof forged === 'string' && forged !== BASELINE_UNCITED) return miss(forged)
-  if (g.anon === null || !deniedStatusOnWire(p, g.anon)) return miss('anon_control_not_auth_denied')
+  if (g.anon === null || !(deniedStatusOnWire(p, g.anon) || guestWithheld(p, g.anon, g.canary)))
+    return miss('anon_control_not_auth_denied')
   const ctl =
     typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
   if (ctl === null || ctl.fact.exchangeId === probe.fact.exchangeId)
@@ -401,6 +520,7 @@ export function jwtForgeryGate(
   // C-44: a slot control's denial is a wire `401` / `403` only (the redirect parity below reads one exact target).
   const denied = isRequestSlot(carrier) ? deniedStatusOnWire(p, ctl) : deniedLeakFree(p, ctl, probe)
   if (!denied) return miss('invalid_control_not_auth_denied')
+  if (!baselineGenuine(p, g.baseline, probe)) return miss('baseline_not_genuine')
   // An unsecured JWS forges only against a cited genuine baseline: without one the gate never vouches (fail closed).
   return typeof forged === 'string'
     ? adapterMiss('causal_boundary_uncontrolled', fam, forged, 'cite_projected_arms')

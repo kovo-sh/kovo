@@ -14,6 +14,7 @@
  *    and refused whole by the gate (never coerced);
  *  - FN6-K5: a `secret_mint` disclosure's `lowBefore` read becomes its `observed` viewer baseline (`upcastDisclosure`)
  *    and an untagged race its `forked_equal` state custody (`upcastRace`): the one reading each had when recorded;
+ *  - CC0405-D3: a forged write naming no genuine baseline cites its effect's own baseline read (`upcastJwtBaseline`);
  *  - an `exported_artifact_read` round's top-level other-tenant refusals move into its probe custody
  *    (`upcastExportedArtifactRead`), where a single-tenant scope cites none.
  */
@@ -22,6 +23,7 @@ import { custodyTaggedRace } from '../../kernel/causal/effects/event-plane-race-
 import { baselineTaggedMint } from '../../kernel/causal/effects/read-disclosure-effect.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 import { upcastExportedArtifactRead } from './kis-causal-exported-artifact.ts'
+import { upcastJwtBaseline } from './kis-causal-jwt.ts'
 import { closedTagOf, DB_BRACKETS, STATE_MINTS } from './kis-closed-tags.ts'
 
 /** The `causal_authz` capsule version (the only causal one written; every other KIS family stays `1`). */
@@ -149,7 +151,7 @@ function upcastMember(
 function upcastCausalRequest(request: unknown): unknown {
   if (!isRec(request)) return request
   const onEffect = (e: unknown) => (isRec(e) ? upcastMember(e, 'disclosure', upcastDisclosure) : e)
-  const artifact = upcastExportedArtifactRead(request)
+  const artifact = upcastJwtBaseline(upcastExportedArtifactRead(request))
   const disclosed = upcastMember(artifact, 'disclosure', upcastDisclosure)
   const causal = upcastMember(upcastMember(disclosed, 'effect', onEffect), 'race', upcastRace)
   if (causal.dbRowDiff === undefined) return causal

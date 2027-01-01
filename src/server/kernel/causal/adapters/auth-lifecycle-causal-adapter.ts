@@ -54,7 +54,12 @@ import {
   requestCarries,
   type CausalAdapterEvaluation,
 } from './non-authz-causal-adapter.ts'
-import { carrierLine, jwtForgeryGate, type WireJwtForgery } from './jwt-forgery-gate.ts'
+import {
+  carrierLine,
+  companionsAblated,
+  jwtForgeryGate,
+  type WireJwtForgery,
+} from './jwt-forgery-gate.ts'
 import {
   losslessBody,
   sealedBody,
@@ -83,6 +88,8 @@ export type { JwtWireCarrier as WireJwtCarrier } from '../../support/jwt-wire-ca
 export interface JwtOauthBypassEvidence {
   readonly family: 'jwt_oauth_bypass'
   readonly probe: CustodyArm
+  /** CC0405-D3: the genuine credential's served request every round is judged against (a read effect names the same arm). */
+  readonly baseline: CustodyArm
   readonly carrier: JwtWireCarrier
   readonly forgery: WireJwtForgery
   readonly control: NegControl<'authn'>
@@ -93,8 +100,12 @@ export interface JwtOauthBypassEvidence {
   readonly premises: readonly PremiseHandoff[]
 }
 
-export function adaptJwtOauthBypass(
-  e: JwtOauthBypassEvidence,
+/**
+ * The evaluator's own discharge of a forged round, before the forgery gate: never a confirmation by itself. Exported for
+ * the sealer alone, which names the evaluator's reason of a recorded request that cites no baseline.
+ */
+export function dischargeForgedJwt(
+  e: Omit<JwtOauthBypassEvidence, 'baseline'>,
   p: FactEvidenceProjection,
 ): CausalAdapterEvaluation {
   const fam = 'jwt_oauth_bypass'
@@ -108,10 +119,10 @@ export function adaptJwtOauthBypass(
       'host_forge_credential',
     )
   const slot = isRequestSlot(e.carrier) ? e.carrier : null
-  const carried = carriedTokenGap(p, e.probe, e.carrier, e.forgery.token)
+  const carried = carriedTokenGap(p, e.probe, e.carrier, e.forgery)
   if (carried !== null)
     return adapterMiss('causal_boundary_uncontrolled', fam, carried, 'isolate_credential_atom')
-  const r = evaluateCausalProof(
+  return evaluateCausalProof(
     {
       claim: { dimension: 'authn', probe: e.probe },
       control: e.control,
@@ -122,8 +133,16 @@ export function adaptJwtOauthBypass(
     p,
     slot,
   )
+}
+
+export function adaptJwtOauthBypass(
+  e: JwtOauthBypassEvidence,
+  p: FactEvidenceProjection,
+): CausalAdapterEvaluation {
+  const fam = 'jwt_oauth_bypass'
+  const r = dischargeForgedJwt(e, p)
   // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
-  if (!r.ok) return r
+  if (!r.ok || e.forgery.kind !== 'host_forged') return r
   const leaf = e.effect.kind === 'baseline_private_leaf_read' ? e.effect : null
   const gateAs = (forgery: typeof e.forgery) =>
     jwtForgeryGate(p, {
@@ -131,8 +150,9 @@ export function adaptJwtOauthBypass(
       carrier: e.carrier,
       forgery,
       anon: e.control.kind === 'anon_denied' ? e.control.ctrl : null,
-      baseline: leaf?.baseline ?? null,
+      baseline: leaf?.baseline ?? e.baseline,
       withheld: leaf?.withheld ?? null,
+      canary: leaf?.canary ?? null,
     })
   const gate = gateAs(e.forgery)
   if (gate !== null) return gate
@@ -143,7 +163,7 @@ export function adaptJwtOauthBypass(
     e.forgery.technique === 'alg_none' ? null : gateAs({ ...e.forgery, technique: 'alg_none' })
   if (unsecured !== null) return unsecured
   // `alg_none` forges only against a signed genuine baseline JWS (an unsigned one makes it the app's own scheme), and
-  // only a private-leaf read cites that baseline: a write probe's `alg_none` has no attested baseline, so it fails closed.
+  // only a private-leaf read's baseline is the probe's own request: a write probe's `alg_none` fails closed.
   if (leaf === null)
     return adapterMiss(
       'causal_boundary_uncontrolled',
@@ -156,7 +176,8 @@ export function adaptJwtOauthBypass(
 
 /**
  * Why the forged token is not the probe's one credential, alone in its declared carrier (`null`: it is). A header
- * carrier is the sole credential header atom; a query / body slot (C-44) rides beside no credential header at all, reads
+ * carrier is the sole credential header atom, or (CC0405-D3) rides beside companion cookies the invalid-credential
+ * control ablates (`companionsAblated`); a query / body slot (C-44) rides beside no credential header at all, reads
  * losslessly (a repeated key is ambiguous) and holds the request's only copy of the token. On every carrier no header
  * (S3-D: of any name, credential or not), query or body part carries a second distinct JWS the server may have verified
  * instead.
@@ -165,8 +186,9 @@ function carriedTokenGap(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   carrier: JwtWireCarrier,
-  token: string,
+  forgery: Extract<WireJwtForgery, { readonly kind: 'host_forged' }>,
 ): 'ambient_credential_present' | 'carrier_atom_mismatch' | 'carrier_plane_ambiguous' | null {
+  const { token } = forgery
   const entries = credentialHeaderEntries(probe.fact)
   const request = slotRequestOf(p, probe)
   if (isRequestSlot(carrier)) {
@@ -175,15 +197,16 @@ function carriedTokenGap(
     if (slot.kind === 'ambiguous') return 'carrier_plane_ambiguous'
     if (slot.kind === 'absent' || slot.token !== token) return 'carrier_atom_mismatch'
     if (slot.rest.includes(token)) return 'carrier_plane_ambiguous'
-  } else {
+  } else if (!companionsAblated(p, probe, carrier, forgery)) {
     if (entries.length !== 1) return 'ambient_credential_present'
     const [name, value] = entries[0]!
     const [wantName, wantValue] = carrierLine(carrier, token)
     if (name.trim().toLowerCase() !== wantName || value.trim() !== wantValue)
       return 'carrier_atom_mismatch'
   }
-  // The one credential header was compared whole above; every other header is read for a JWS of its own.
-  const besides = Object.entries(probe.fact.requestHeaders).filter(([n]) => n !== entries[0]?.[0])
+  // Every credential header was read whole above; every other header is read for a JWS of its own.
+  const read = new Set(entries.map(([n]) => n))
+  const besides = Object.entries(probe.fact.requestHeaders).filter(([n]) => !read.has(n))
   const carried = [
     ...requestSlotJws(request).map(j => j.token),
     ...besides.flatMap(([, value]) => jwsIn(value)),

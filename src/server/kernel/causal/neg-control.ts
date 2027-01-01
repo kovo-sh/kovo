@@ -34,6 +34,7 @@
 import type { Claimed } from '../../../shared/brands.ts'
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
+import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import { credentialHeaderEntries, hasNoCredential } from '../support/request-credentials.ts'
 import {
   assessBoundDenialControl,
@@ -49,6 +50,7 @@ import {
   responseMediaType,
 } from '../support/typed-outcome.ts'
 import type { RequestSlotCarrier } from '../support/jwt-wire-carrier.ts'
+import { sealedBodyText } from '../wire-leaves.ts'
 import {
   isCreditedForbidden,
   verifyPolicyToggle,
@@ -254,16 +256,50 @@ function boundDenial(
   return premiseMiss(assessBoundDenialControl(p, ctrl, probe, null, acceptance))
 }
 
+/**
+ * CC0405-D3: the arm's whole response (its untruncated sealed body and every header value) never carries the host canary
+ * in any byte spelling. A cut, opaque or unread body withholds nothing (fail closed).
+ */
+export function withholdsCanary(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  canary: string,
+): boolean {
+  const body = sealedBodyText(p.view, arm.ref, 'response')
+  return (
+    canary !== '' &&
+    body !== null &&
+    ![body, ...Object.values(arm.fact.responseHeaders).flat()].some(t =>
+      carriesCanaryBytes(String(t), canary),
+    )
+  )
+}
+
+/** CC0405-D3: an optional-auth route's guest view: a served body withholding the registered canary. */
+export const guestWithheld = (
+  p: FactEvidenceProjection,
+  ctrl: CustodyArm,
+  canary: string | null,
+): boolean =>
+  canary !== null &&
+  foldSealedOutcome(p.view, ctrl.ref).kind === 'ok' &&
+  sealedBodyText(p.view, ctrl.ref, 'response') !== '' &&
+  withholdsCanary(p, ctrl, canary)
+
 function anonDenied(
   p: FactEvidenceProjection,
   ctrl: CustodyArm,
   probe: CustodyArm,
   acceptance: ProbeAcceptanceMode,
   slot: RequestSlotCarrier | null,
+  guestCanary: string | null,
 ): Rejected | null {
   if (!p.owns(ctrl)) return no({ reason: 'arm_foreign' })
   if (!hasNoCredential(ctrl.fact)) return no({ reason: 'control_not_anonymous' })
   const premise = assessBoundDenialControl(p, ctrl, probe, null, acceptance, null, slot)
+  // `not_denied` is judged only once the control is bound to the probe's own request, so the guest view is too.
+  if (premise.kind !== 'bound_denial' && premise.gap === 'not_denied')
+    return guestWithheld(p, ctrl, guestCanary) ? null : premiseMiss(premise)
   // An authn wall (401 / auth-sink redirect) is exactly the authn control, but only on a wire-credited denial.
   if (premise.kind === 'bound_denial' || premise.gap !== 'login_wall_only')
     return premiseMiss(premise)
@@ -427,10 +463,11 @@ function contrast(
   probe: CustodyArm,
   acceptance: ProbeAcceptanceMode,
   slot: RequestSlotCarrier | null,
+  guestCanary: string | null,
 ) {
   switch (control.kind) {
     case 'anon_denied':
-      return anonDenied(p, control.ctrl, probe, acceptance, slot)
+      return anonDenied(p, control.ctrl, probe, acceptance, slot, guestCanary)
     case 'anon_read_denied':
       return anonReadControl(p, control)
     case 'peer_denied':
@@ -531,7 +568,8 @@ function probeAccepted(
  * Discharges `control` against `claim` on one fact projection: the control's kind must prove exactly the claim's
  * dimension, the probe must be a sealed, substantive served `ok` (or, only under a minted PRG `acceptance`, an
  * `anon_denied` / `peer_denied` contrast of a PRG write), and the control must pass its own wire checks. `slot` (C-44):
- * the probe's credential is a JWT in that one query / body slot, which an `anon_denied` control must omit.
+ * the probe's credential is a JWT in that one query / body slot, which an `anon_denied` control must omit. `guestCanary`
+ * (CC0405-D3): the registered canary the effect itself witnesses, whose absence lets a served guest view stand as `anon_denied`.
  */
 export function dischargeNegControl<D extends BoundaryDimension>(
   p: FactEvidenceProjection,
@@ -539,6 +577,7 @@ export function dischargeNegControl<D extends BoundaryDimension>(
   control: NegControl<SingleDimension<D>>,
   acceptance: ProbeAcceptanceMode = SERVED_2XX_ONLY,
   slot: RequestSlotCarrier | null = null,
+  guestCanary: string | null = null,
 ): NegControlResult<D> {
   const dimension = claim.dimension
   const c: NegControl<BoundaryDimension> = control
@@ -549,6 +588,6 @@ export function dischargeNegControl<D extends BoundaryDimension>(
   if (!p.owns(claim.probe)) return fail(no({ reason: 'arm_foreign' }))
   if (!probeAccepted(p, claim.probe, c.kind, acceptance))
     return fail(no({ reason: 'probe_not_served' }))
-  const miss = contrast(p, c, claim.probe, acceptance, slot)
+  const miss = contrast(p, c, claim.probe, acceptance, slot, guestCanary)
   return miss === null ? Object.freeze({ ok: true, dimension, control: c.kind }) : fail(miss)
 }

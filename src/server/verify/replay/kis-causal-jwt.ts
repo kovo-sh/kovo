@@ -15,11 +15,24 @@ export const isJwtWireCarrier = (v: unknown): boolean => {
   )
 }
 
-/** A cited `baseline_private_leaf_read` effect (a forged probe's read of a host-issued baseline's private leaf). */
+/** A cited private-leaf read (a forged probe's read of a host-issued baseline's leaf), or its registered-canary form (D3). */
 export const isPrivateLeafReadEffect = (v: unknown): boolean =>
   isRec(v) &&
-  v.kind === 'baseline_private_leaf_read' &&
+  (v.kind === 'baseline_private_leaf_read' ||
+    (v.kind === 'baseline_canary_leaf_read' && isStr(v.canary))) &&
   isStr(v.baseline) &&
   isStr(v.probe) &&
   isStrList(v.withheld) &&
   isStrList(v.otherWrites)
+
+/**
+ * CC0405-D3: a forged write recorded before its request cited a genuine baseline, re-encoded with the one owner read its
+ * own effect already cites (a delta round's or a dose's baseline read). The kernel judges it like any cited baseline.
+ */
+export function upcastJwtBaseline(request: Record<string, unknown>): Record<string, unknown> {
+  const e = request.effect
+  if (request.family !== 'jwt_oauth_bypass' || request.baseline !== undefined || !isRec(e))
+    return request
+  const first: unknown = Array.isArray(e.rounds) ? e.rounds[0] : e.witness
+  return isRec(first) && isStr(first.baseline) ? { ...request, baseline: first.baseline } : request
+}
