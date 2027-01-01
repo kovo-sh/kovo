@@ -18,7 +18,7 @@ description: >-
    - What `0.0%`-FP invariants and rejecting pins hold?
    - What legacy code is deleted and how does the ratchet shrink?
 3. **Approve & build:** emit one 1-tap `<pino-action>` card (except the overnight auto-start below) per [human-only-decisions.md](../room-manager/rules/human-only-decisions.md), then dispatch a disjoint-lease DAG; route any kernel files through [R3-05](../../rules/r3-05-kernel-review.md).
-4. **Verify (`$0`):** run `node scripts/replay-gate2-transcripts.mts --run-dir <dir> --json --fail-on-regression` and require `0` regressions and `0` FP; record the wave with `node scripts/bitter-lesson-factory.mts --record-wave --id <id> --cluster <c> --sha <sha> --replay-json <path>`.
+4. **Verify (`$0`):** run `node scripts/check-kis-flips.mts --runs-dir <dir> --require-complete --fail-on-fp --fail-on-regression --json` and require `0` regressions and `0` FP; record the wave with `node scripts/bitter-lesson-factory.mts --record-wave --id <id> --cluster <c> --sha <sha> --replay-json <path>`.
 5. **Loop:** automatically pull the next top-ranked cluster from Step 1.
 
 ## Locked Speedups
