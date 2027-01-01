@@ -72,6 +72,7 @@ import {
   isPlainKey,
   scanTenantMarkers,
   type HEntry,
+  targetReadings,
   tryDecodeSeg,
   words,
   ownEntries,
@@ -592,10 +593,7 @@ export function scanPayloadShape(parsed: unknown): {
 export function requestCitesOwnTenantToken(entry: HEntry, own: ReadonlySet<string>): boolean {
   const raw = normStr(stepPq(entry))
   if (own.size === 0 || !raw) return false
-  const [p, q] = splitPq(raw)
-  for (const seg of p.split('/').filter(Boolean))
-    if (matchesAnyOwn(tryDecodeSeg(seg).split(';', 1)[0], own)) return true
-  return Boolean(q) && [...new URLSearchParams(q).values()].some(v => matchesAnyOwn(v, own))
+  return targetReadings(raw).some(v => matchesAnyOwn(v, own))
 }
 const AUTHN_SECRET_KEY_RE =
   /^(?:password|passwd|pass|pwd|passphrase|client_?secret|otp|totp|mfa_?code)$/i
