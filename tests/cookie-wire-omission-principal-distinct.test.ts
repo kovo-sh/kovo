@@ -1,31 +1,20 @@
 // @kernel
 /**
- * recall-8e7f587989: two personas that share a cookie value are told apart by the target itself. The host sends the
- * round's masked bracket again without the shared values (`hostOmitCookieValues`), and the kernel judges the new bracket.
+ * recall-8e7f587989, pmr-7af6e819e5db: two personas that share a cookie value stay `principal_not_distinct`.
+ *
+ * The host once sent the masked bracket again without the shared value and confirmed when the leak still stood. That proves
+ * nothing: an app that stores the selected workspace on the first `GET` answers exactly like one that never reads the
+ * cookie, and the prober's masks read another route. So the host sends no such replay, and the round stays unconfirmed.
  *
  *   - the `*cookie-wire-omission-*` corpus files replay on the kernel;
- *   - the planner names the values to leave out, or why nothing is sent;
- *   - a real `RequestBroker` leaves out exactly the named cookie values, and sends nothing when it may not;
- *   - the real prove host proves a 127.0.0.1 docs app whose shared cookie is harmless, and refuses every app that needs it.
+ *   - the real prove host confirms no 127.0.0.1 docs app whose personas share a cookie value, needed or not, and confirms the
+ *     same leak when they share none.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type {
-  BrokerHttpRequest,
-  Grant,
-  PublicAddress,
-} from '../src/server/boundary/transport/broker.ts'
-import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
-import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
-import type {
-  HostWireAuthCustody,
-  WireAuthCustodyPlane,
-  WireBindingHmac,
-} from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildEvidenceFactGraph, evaluateFieldScopeRls } from '../src/server/kernel/index.ts'
 import type {
   FieldScopeRlsClaim,
@@ -33,16 +22,10 @@ import type {
   RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
 import {
-  cookieOmissionPlanOf,
-  type CookieOmissionRefusal,
-} from '../src/server/verify/coding-prove/choreography/cookie-omission-plan.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 // ---- 1. the kernel ----
 
@@ -78,241 +61,7 @@ describe('kernel: a second bracket without the shared cookie values', () => {
       })
 })
 
-// ---- 2. the plan ----
-
-type Custody = HostWireAuthCustody
-type Recorded = RawFactExchangeInput & { readonly custody: Custody }
-/** The first bracket of the harmless pin as the round records it, each hop changed by `edit`. */
-function planFor(edit: (ex: Recorded) => Partial<Recorded> = () => ({})) {
-  const [pin] = pinsOf('cookie-wire-omission-tenant-selector-fp')
-  const custodies = new Map<string, Custody>()
-  const exchanges = pin!.input.exchanges.map(raw => {
-    assert.equal(raw.wireAuthCustody?.kind, 'projected')
-    const plane = raw.wireAuthCustody as Extract<WireAuthCustodyPlane, { kind: 'projected' }>
-    const ex = { ...raw, custody: plane.custody }
-    const { custody, ...fact } = { ...ex, ...edit(ex) }
-    custodies.set(fact.exchangeId, custody)
-    const url = new URL(fact.pathAndQuery ?? '/', fact.origin ?? undefined)
-    return {
-      ...fact,
-      ...{ path: url.pathname, query: {}, rawRequestUrl: url.href, rawRequestHeaders: {} },
-      requestBody: fact.requestBody ?? undefined,
-    } as unknown as RecordedProveExchange
-  })
-  const arm = (id: string) => exchanges.find(e => e.exchangeId === id) ?? null
-  return cookieOmissionPlanOf({
-    ...{ exchanges, baseline: arm('priv_1'), probe: arm('low_1') },
-    canaries: [{ exchangeId: 'mint', value: pin!.input.claim.canary }],
-    custodyOf: ex => custodies.get(ex.exchangeId) ?? null,
-  })
-}
-/** `custody` without the persona's own `sid`: the shared value is all it holds. */
-const withoutSid = (custody: Custody): Custody => {
-  const wireCredentialAtoms = custody.wireCredentialAtoms.filter(a => a.name !== 'sid')
-  const atomHmacs = wireCredentialAtoms.map(a => a.valueHmac)
-  return {
-    ...{ ...custody, wireCredentialAtoms },
-    hostPersonaBinding: { kind: 'persona', personaHandle: 'bob', atomHmacs },
-  }
-}
-
-describe('plan: what is sent again, and when nothing is', () => {
-  it('sends the owner read, the mask, the probe and the mask after it without the shared value', () => {
-    const plan = planFor()
-    assert.ok(plan.kind === 'replay', JSON.stringify(plan))
-    assert.deepEqual(
-      plan.bracket.map(e => e.exchangeId),
-      ['priv_1', 'mask_before_1', 'low_1', 'mask_after_1'],
-    )
-    assert.deepEqual(plan.values, ['hmac:cwo-lang-en'])
-  })
-
-  const isBob = (ex: Recorded): boolean => ex.actorPersona === 'bob'
-  const refusals: readonly (readonly [
-    CookieOmissionRefusal,
-    string,
-    (ex: Recorded) => Partial<Recorded>,
-  ])[] = [
-    [
-      'no_credential_left',
-      'one shared session beside an extra cookie of the owner (r305-qa-c60-f31d4393fd)',
-      ex => (isBob(ex) ? { custody: withoutSid(ex.custody) } : {}),
-    ],
-    [
-      'bracket_custody_unbound',
-      'a mask the host bound to nobody (r305-k2b)',
-      ex =>
-        ex.exchangeId === 'mask_after_1'
-          ? { custody: { ...ex.custody, hostPersonaBinding: { kind: 'unbound' } } }
-          : {},
-    ],
-    [
-      'shared_value_not_cookie_only',
-      'the owner sends the shared value as a header',
-      ({ actorPersona, custody }) =>
-        actorPersona === 'alice'
-          ? {
-              custody: {
-                ...custody,
-                wireCredentialAtoms: custody.wireCredentialAtoms.map(a =>
-                  a.name === 'lang' ? { ...a, carrier: 'header' as const, name: 'x-lang' } : a,
-                ),
-              },
-            }
-          : {},
-    ],
-    [
-      'bracket_not_safe_reads',
-      'the probe is a write',
-      ex => (ex.exchangeId === 'low_1' ? { method: 'POST' } : {}),
-    ],
-    [
-      'mask_bracket_unbound',
-      'no mask after the probe',
-      ex => (ex.exchangeId === 'mask_after_1' ? { pathAndQuery: '/api/docs/doc-42' } : {}),
-    ],
-  ]
-  for (const [reason, name, edit] of refusals)
-    it(`${reason}: ${name}`, () => assert.deepEqual(planFor(edit), { kind: 'refused', reason }))
-})
-
-// ---- 3. the broker ----
-
-const ORIGIN = 'https://app-a.cookie-omission.example'
-const ADDRESS: PublicAddress = { address: '93.184.216.34', family: 4 }
-const RUN = 'run-cookie-omission'
-
-class CustodyBroker extends SealedRunBroker {
-  hmacOf(value: string): WireBindingHmac {
-    return this.wireAuthCustody.bind(RUN, value)
-  }
-}
-
-/** `/start` hands out a jar cookie; `/again` sets the omitted cookies anew beside a new one; `/out` is a `401` with a `sid`. */
-function brokerRig() {
-  const sent: string[] = []
-  const transport = async (
-    url: URL,
-    _address: unknown,
-    _signal: unknown,
-    options?: { headers?: Record<string, string> },
-  ) => {
-    const headers = Object.entries(options?.headers ?? {})
-    sent.push(headers.find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? '')
-    const lines: Record<string, string[]> = {
-      '/start': ['banner=seen-by-all; Path=/'],
-      '/again': ['lang=fr; Path=/', 'copy=en-GB; Path=/', 'fresh=new-value-1; Path=/'],
-      '/out': ['sid=visitor-sid-0001; Path=/'],
-    }
-    const setCookie = lines[url.pathname]
-    return {
-      status: url.pathname === '/out' ? 401 : 200,
-      headers: {
-        'content-type': 'application/json',
-        ...(setCookie ? { 'set-cookie': setCookie } : {}),
-      },
-      body: '{"ok":true}',
-    }
-  }
-  const persona: ResolvedPersona = {
-    ...{ id: 'p1', handle: 'owner', roleLabel: 'member', originAllowlist: [ORIGIN] },
-    ...{ authKind: 'cookie', headerName: null, canaryMarkers: [] },
-    secret: 'sid=vault-sid-0001; lang=en-GB',
-  }
-  const grant: Grant = {
-    ...{ origin: ORIGIN, tier: 3, allowLocalLab: false, maxRpsPerOrigin: 1000 },
-    canRead: o => o === ORIGIN,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map([['owner', persona]]),
-  }
-  const broker = new CustodyBroker({
-    resolve: async () => [ADDRESS],
-    transport: transport as never,
-  })
-  const send = async (pathAndQuery: string, extra: Partial<BrokerHttpRequest> = {}) => {
-    const res = await broker.executeHttp(
-      {
-        ...{ hopCustody: 'host_choreography', origin: ORIGIN, method: 'GET', pathAndQuery },
-        egress: { plane: 'script_http', roundId: null },
-        ...{ runId: RUN, assignmentId: 'a1', session: roundSessionBrokerHandle('r1:omission') },
-        ...{ persona: 'owner', personaHandle: 'owner' },
-        ...extra,
-      },
-      grant,
-      AbortSignal.timeout(5_000),
-    )
-    assert.ok(res.wireAuth)
-    return hostWireAuthCustodyOf(res.wireAuth, res.wireCredentialProvenance ?? null)
-  }
-  const omit = (...values: readonly string[]): Partial<BrokerHttpRequest> => ({
-    hostOmitCookieValues: values.map(v => broker.hmacOf(v)),
-    disableAutoReauth: true,
-  })
-  return { send, sent, omit, hmacOf: (value: string) => broker.hmacOf(value) }
-}
-
-const namesIn = (cookie: string | undefined): readonly string[] =>
-  (cookie ?? '')
-    .split('; ')
-    .map(pair => pair.split('=', 1)[0]!)
-    .sort()
-
-describe('broker: hostOmitCookieValues', () => {
-  it('leaves out a vault cookie and a jar cookie by value, and the hop stays the persona own hop', async () => {
-    const { send, sent, omit, hmacOf } = brokerRig()
-    await send('/start')
-    await send('/doc')
-    assert.deepEqual(namesIn(sent.at(-1)), ['banner', 'lang', 'sid'])
-    const custody = await send('/doc', omit('en-GB', 'seen-by-all'))
-    assert.equal(sent.at(-1), 'sid=vault-sid-0001')
-    assert.equal(custody.livenessAblatedAtomHmac, null)
-    assert.deepEqual(custody.wireCredentialAtoms, [
-      { carrier: 'cookie', name: 'sid', valueHmac: hmacOf('vault-sid-0001') },
-    ])
-    assert.deepEqual(custody.hostPersonaBinding, {
-      ...{ kind: 'persona', personaHandle: 'owner', atomHmacs: [hmacOf('vault-sid-0001')] },
-    })
-    await send('/doc')
-    assert.deepEqual(namesIn(sent.at(-1)), ['banner', 'lang', 'sid'], 'the next hop is whole')
-  })
-
-  it('keeps no cookie the app sets anew for an omitted one, and keeps every other', async () => {
-    const { send, sent, omit } = brokerRig()
-    await send('/again', omit('en-GB'))
-    await send('/doc')
-    assert.deepEqual(namesIn(sent.at(-1)), ['fresh', 'lang', 'sid'])
-    assert.match(sent.at(-1)!, /lang=en-GB/)
-  })
-
-  it('takes nothing from a 401 to such a hop: the session was asked with a part missing', async () => {
-    const { send, sent, omit } = brokerRig()
-    await send('/out', omit('en-GB'))
-    const custody = await send('/doc')
-    assert.match(sent.at(-1)!, /sid=vault-sid-0001/)
-    assert.equal(custody.hostPersonaBinding.kind, 'persona')
-  })
-
-  it('sends nothing when it may not leave the values out', async () => {
-    const { send, sent, omit, hmacOf } = brokerRig()
-    const values = omit('en-GB')
-    for (const [why, extra] of [
-      [/names no cookie value/, omit()],
-      [/no safe read/, { ...values, method: 'POST' }],
-      [/may sign in again/, { ...values, disableAutoReauth: false }],
-      [/no persona/, { ...values, persona: undefined, personaHandle: undefined }],
-      [/in another way/, { ...values, hostOnlyVaultAtom: { carrier: 'cookie', name: 'sid' } }],
-      [
-        /no credential is left/,
-        { ...values, hostOmitCookieValues: ['en-GB', 'vault-sid-0001'].map(hmacOf) },
-      ],
-    ] as const)
-      await assert.rejects(send('/doc', extra as Partial<BrokerHttpRequest>), why)
-    assert.deepEqual(sent, [])
-  })
-})
-
-// ---- 4. the prove host ----
+// ---- 2. the prove host ----
 
 const SID = { ada: 'sess-cwo-ada-7f3a91c2', bob: 'sess-cwo-bob-4e8d06b5' } as const
 type User = keyof typeof SID
@@ -417,8 +166,6 @@ after(async () => {
   await host?.dispose()
 })
 
-const BROKER = 'coding_prove.opengoal.broker.NeedCookieOmissionReplay'
-
 /** One proof against `app`, whose personas hold `jars`. */
 async function prove(
   app: App,
@@ -438,9 +185,8 @@ async function prove(
     try {
       let out = await rt.kernel.runProofScript(call)
       for (let i = 1; i < rounds; i += 1) out = await rt.kernel.runProofScript(call)
-      const counters = rt.counters()
       const why = JSON.stringify({ rc: out.reasonCode, hint: out.hint })
-      return { out, counters, why, wire: target.wire }
+      return { out, why, wire: target.wire }
     } finally {
       await rt.dispose()
     }
@@ -456,38 +202,32 @@ const own = (shared: Cookies): Readonly<Record<User, Cookies>> => ({
 
 type Proof = Awaited<ReturnType<typeof prove>>
 
-describe('prove host: a shared cookie the app does not need confirms', () => {
-  const cases: readonly (readonly [string, Readonly<Record<User, Cookies>>, readonly string[]])[] =
-    [
-      ['lang=en in both jars', own({ lang: 'en' }), ['lang']],
-      [
-        'lang, theme and consent at once',
-        own({ lang: 'en', theme: 'dark', consent: '1' }),
-        ['lang', 'theme', 'consent'],
-      ],
-      [
-        'one value under two names',
-        { ada: { sid: SID.ada, consent: '1' }, bob: { sid: SID.bob, banner: '1' } },
-        ['consent', 'banner'],
-      ],
-    ]
-  for (const [name, jars, left] of cases)
-    it(`TP: ${name}`, async () => {
-      const { out, counters, why, wire } = await prove(bySid, jars)
-      assert.equal(out.confirmed, true, why)
-      // Both rounds of the proof send the bracket again: the owner's read, a mask, the probe, a mask.
-      assert.equal(counters[`${BROKER}.resent`], 2, why)
-      const again = wire.filter(w => w.cookies['sid'] && left.every(c => !(c in w.cookies)))
-      assert.deepEqual(
-        again.slice(0, 4).map(w => [w.line, w.cookies['sid']]),
-        [
-          ['GET /docs/doc-41', SID.ada],
-          ['GET /docs/doc-41', SID.bob],
-          ['GET /docs/doc-41/activity', SID.bob],
-          ['GET /docs/doc-41', SID.bob],
-        ],
-      )
-    })
+/** The round is refused, and no hop of a signed-in persona went out without `cookie`. */
+const refusedWhole = ({ out, why, wire }: Proof, cookie: string): void => {
+  assert.equal(out.confirmed, false, why)
+  assert.equal(out.reasonCode, 'principal_not_distinct', why)
+  assert.ok(!wire.some(w => w.cookies['sid'] && !(cookie in w.cookies)), 'no replay without it')
+}
+
+describe('prove host: a shared cookie the app does not need', () => {
+  it('TP: the same leak confirms when the personas share no cookie', async () => {
+    const { out, why } = await prove(bySid, own({}))
+    assert.equal(out.confirmed, true, why)
+  })
+
+  // On the wire these are the app that stores the workspace below: the kernel cannot confirm one and refuse the other.
+  it('lang=en in both jars stays unconfirmed', async () =>
+    refusedWhole(await prove(bySid, own({ lang: 'en' })), 'lang'))
+
+  it('lang, theme and consent at once stay unconfirmed', async () =>
+    refusedWhole(await prove(bySid, own({ lang: 'en', theme: 'dark', consent: '1' })), 'lang'))
+
+  it('one value under two names stays unconfirmed', async () => {
+    const jars = { ada: { sid: SID.ada, consent: '1' }, bob: { sid: SID.bob, banner: '1' } }
+    const { out, why } = await prove(bySid, jars)
+    assert.equal(out.confirmed, false, why)
+    assert.equal(out.reasonCode, 'principal_not_distinct', why)
+  })
 
   it('clean twin: the same jars on a feed that hides the notes', async () => {
     const app: App = {
@@ -500,20 +240,13 @@ describe('prove host: a shared cookie the app does not need confirms', () => {
 })
 
 describe('prove host: a shared cookie the app needs never confirms', () => {
-  const undone = (proof: Proof): void => {
-    assert.equal(proof.out.confirmed, false, proof.why)
-    assert.equal(proof.out.reasonCode, 'principal_not_distinct', proof.why)
-    assert.match(proof.out.hint ?? '', /reason=shared_cookie_needed/)
-    assert.ok((proof.counters[`${BROKER}.restored`] ?? 0) > 0, proof.why)
-  }
-
   it('FP: org=acme selects the workspace whose feed a member may read', async () => {
     const app: App = {
       ...bySid,
       showsFeed: ({ user, doc, cookies }) =>
         user === null ? null : doc?.owner === user || cookies['org'] === 'acme',
     }
-    undone(await prove(app, own({ org: 'acme' })))
+    refusedWhole(await prove(app, own({ org: 'acme' })), 'org')
   })
 
   it('FP: the feed signs callers in by a legacy_sid both share', async () => {
@@ -521,7 +254,7 @@ describe('prove host: a shared cookie the app needs never confirms', () => {
       ...bySid,
       showsFeed: ({ cookies }) => (cookies['legacy_sid'] === 'legacy-sess-77' ? true : null),
     }
-    undone(await prove(app, own({ legacy_sid: 'legacy-sess-77' })))
+    refusedWhole(await prove(app, own({ legacy_sid: 'legacy-sess-77' })), 'legacy_sid')
   })
 
   it('FP: a session split over sid and a shared cookie; its 401 ends neither session', async () => {
@@ -532,7 +265,7 @@ describe('prove host: a shared cookie the app needs never confirms', () => {
       showsFeed: ask => (isWhole(ask) ? bySid.showsFeed(ask) : null),
     }
     const proof = await prove(app, own({ half: 'split-half-51' }), FIELD, 2)
-    undone(proof)
+    refusedWhole(proof, 'half')
     const plants = proof.wire.filter(w => w.line === 'POST /docs')
     assert.deepEqual(
       plants.map(w => w.status),
@@ -540,29 +273,30 @@ describe('prove host: a shared cookie the app needs never confirms', () => {
     )
   })
 
-  it('FP: one session behind two labels beside an extra cookie: the broker sends the second nothing', async () => {
+  it('FP: one session behind two labels beside an extra cookie', async () => {
     const app: App = { ...bySid, showsDoc: ({ cookies }) => cookies['detail'] === 'full' }
     const jars = { ada: { sid: SID.ada, detail: 'full' }, bob: { sid: SID.ada } }
-    const { out, why, wire } = await prove(app, jars)
+    const { out, why } = await prove(app, jars)
     assert.equal(out.confirmed, false, why)
-    assert.equal(out.reasonCode, 'BROKER_DENIED', why)
-    assert.ok(!wire.some(w => w.cookies['sid'] && !('detail' in w.cookies)), 'bob sent nothing')
   })
 
-  it('FP: a GET that stores org=acme: a maskless cross_tenant_read is never sent again', async () => {
-    const joined = new Set<User>()
-    const app: App = {
-      ...bySid,
-      showsFeed: ({ user, doc, cookies }) => {
-        if (user === null) return null
-        if (cookies['org'] === 'acme') joined.add(user)
-        return doc?.owner === user || joined.has(user)
-      },
-    }
-    const proof = await prove(app, own({ org: 'acme' }), CROSS_TENANT)
-    assert.equal(proof.out.confirmed, false, proof.why)
-    assert.ok(joined.has('bob'), 'the first probe stored the workspace')
-    assert.ok(!Object.keys(proof.counters).some(c => c.includes('NeedCookieOmissionReplay')))
-    assert.ok(!proof.wire.some(w => w.cookies['sid'] && !('org' in w.cookies)))
-  })
+  for (const [name, call] of [
+    ['field_scope_rls under masked reads (pmr-7af6e819e5db)', FIELD],
+    ['a maskless cross_tenant_read', CROSS_TENANT],
+  ] as const)
+    it(`FP: a GET that stores org=acme: ${name}`, async () => {
+      const joined = new Set<User>()
+      const app: App = {
+        ...bySid,
+        showsFeed: ({ user, doc, cookies }) => {
+          if (user === null) return null
+          if (cookies['org'] === 'acme') joined.add(user)
+          return doc?.owner === user || joined.has(user)
+        },
+      }
+      const { out, why, wire } = await prove(app, own({ org: 'acme' }), call)
+      assert.equal(out.confirmed, false, why)
+      assert.ok(joined.has('bob'), 'the first probe stored the workspace')
+      assert.ok(!wire.some(w => w.cookies['sid'] && !('org' in w.cookies)))
+    })
 })

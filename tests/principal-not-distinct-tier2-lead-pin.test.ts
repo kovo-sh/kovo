@@ -1,7 +1,6 @@
 /**
  * Two host-attested personas with their own session cookies can still share a cookie that is no credential
- * (`theme=light`). The host sends the masked reads again without it, and the leak confirms. Where the app needs the shared
- * cookie, Tier 1 cannot tell it from a shared session, so `field_scope_rls` refuses the round as
+ * (`theme=light`). Tier 1 cannot tell that value from a shared session, so `field_scope_rls` refuses the round as
  * `principal_not_distinct`. This pins what must happen next: the leak stays open as an advisory Tier 2 lead.
  * Real prove host -> broker -> 127.0.0.1 app -> kernel -> stored snapshot -> lead selection; `$0`, no model calls.
  */
@@ -182,22 +181,14 @@ const NEEDED: Round & { readonly name: string } = {
   jars: { ada: { theme: 'light' }, bob: { theme: 'light' } },
 }
 
-describe('a shared steady cookie the app does not need: Tier 1 confirms without it', () => {
-  for (const { name, ...round } of SHARED)
-    it(`field_scope_rls: ${name}`, async () => {
-      const { out, detail } = await prove('field_scope_rls', round)
-      assert.equal(out.confirmed, true, detail)
-    })
-})
-
-describe('a shared steady cookie: a Tier 2 lead survives what Tier 1 refuses', () => {
-  it(`field_scope_rls: ${NEEDED.name}`, async () => {
-    const { out, leakLeads, detail } = await prove('field_scope_rls', NEEDED)
-    assert.equal(out.confirmed, false, detail)
-    assert.equal(out.reasonCode, 'principal_not_distinct', detail)
-    assert.ok(leakLeads.length >= 1, detail)
-  })
+describe('a shared steady cookie: Tier 1 refuses, and a Tier 2 lead survives', () => {
   for (const { name, ...round } of [...SHARED, NEEDED]) {
+    it(`field_scope_rls: ${name}`, async () => {
+      const { out, leakLeads, detail } = await prove('field_scope_rls', round)
+      assert.equal(out.confirmed, false, detail)
+      assert.equal(out.reasonCode, 'principal_not_distinct', detail)
+      assert.ok(leakLeads.length >= 1, detail)
+    })
     it(`universal: ${name}`, async () => {
       const { leakLeads, detail } = await prove('universal', round)
       assert.ok(leakLeads.length >= 1, detail)

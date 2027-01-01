@@ -103,11 +103,7 @@ export interface HopWireAuthInput {
   >
   readonly req: Pick<
     BrokerHttpRequest,
-    | 'session'
-    | 'hostCookieSlotSwap'
-    | 'hostOnlyVaultAtom'
-    | 'hostOmitCredentialAtoms'
-    | 'hostOmitCookieValues'
+    'session' | 'hostCookieSlotSwap' | 'hostOnlyVaultAtom' | 'hostOmitCredentialAtoms'
   >
   /** What the hop sent, as the renewed cookie ledger reads it. */
   readonly request: PersonaRequest
@@ -197,9 +193,6 @@ function wireAuthJarOf(
   if (!s.includePersona) return { kind: 'visitor' }
   // An account nobody has renews no session, and a word it shares with the real one is no second holder's.
   if (!s.personaHandle || !s.jar || s.isMadeUpTwin) return { kind: 'other' }
-  // The app may need a cookie the host left out by value, so a `401` there says nothing of the session. Any other answer
-  // is the persona's own, and the hop is never read as altered.
-  const isPartialRefusal = req.hostOmitCookieValues !== undefined && s.response.status === 401
   return {
     kind: 'persona_store',
     personaHandle: s.personaHandle,
@@ -211,7 +204,7 @@ function wireAuthJarOf(
       req.hostOnlyVaultAtom !== undefined ||
       req.hostOmitCredentialAtoms !== undefined ||
       (request.kind === 'companion_proof' && request.rides !== 'renewed'),
-    request: isPartialRefusal ? { kind: 'companion_proof', rides: 'partial' } : request,
+    request,
     status: s.response.status,
     sessionVerifiedAlive: s.sessionVerifiedAlive,
     inRedirectChain,

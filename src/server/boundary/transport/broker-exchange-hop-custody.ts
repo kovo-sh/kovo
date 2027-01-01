@@ -79,7 +79,6 @@ import {
 } from './broker-jar-incarnation.ts'
 import type { JarCookieEntry } from './broker-jar-types.ts'
 import { carriedJarCookies, type LoginRide } from './broker-token-alone.ts'
-import { cookieValueOmissionOf, type CookieValueOmission } from './broker-host-cookie-custody.ts'
 import type {
   ForkSessionGap,
   RuntimeJarSnapshotHandle,
@@ -190,8 +189,6 @@ export interface ExchangeHopState {
   } | null
   /** The one credential the host left out of the hop (`broker-omit-atom.ts`); `null`: none, or several. */
   livenessAblatedAtomHmac: WireBindingHmac | null
-  /** The cookies the hop leaves out by value (`hostOmitCookieValues`; `null`: it leaves out none). */
-  cookieOmission: CookieValueOmission | null
   /** The jar entries a single-hop persona read presented (`captureJarSnapshot`; `null`: none, or a followed redirect). */
   jarSnapshot: RuntimeJarSnapshotHandle | null
   /** Why the cookies of some hop so far are not its fork's own (`forkCookieGapOf`; a live exchange never reads it). */
@@ -631,15 +628,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     })
     const { vaultCookies, vaultCookieScopes, personaUpdatedAtMs } = merged
     const hmac = (value: string) => this.wireAuthCustody.bind(snapshotHop.runKey, value)
-    const whole =
+    const binding =
       hop.onlyCookies === null
         ? merged.binding
         : keepOnlyProofCookies(merged.binding, hop.onlyCookies, hmac)
-    const omission = (s.cookieOmission =
-      req.hostOmitCookieValues === undefined
-        ? null
-        : cookieValueOmissionOf(req.hostOmitCookieValues, whole, hmac))
-    const binding = omission?.binding ?? whole
     const vaultHeader = headerCI(s.personaHeaders ?? {}, 'cookie')
     s.heldCookieNames = new Set([
       ...cookieHeaderPairs(vaultHeader).map(([name]) => name),
@@ -685,15 +677,6 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       s.hopCookieLineage = { binding: lone.binding, eligibleJarEntries: new Map() }
       return lone.binding
     }
-    if (omission !== null) {
-      const sendsHeader = Object.keys(s.personaHeaders ?? {}).some(
-        k => k.toLowerCase() !== 'cookie',
-      )
-      if (binding.mergedCookies.size === 0 && !sendsHeader)
-        return hop.deny('Cookie omission refused: no credential is left; no request was sent.')
-      // Each of the persona's own cookies left out is no part of this hop: what remains is what it signs in by.
-      s.vaultCookies = new Map([...vaultCookies].filter(([name]) => !omission.names.has(name)))
-    }
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
     for (const entry of jarCookies) {
       const one = {
@@ -704,8 +687,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       }
       if (selectEligibleJarCookies(one).size === 0) continue
       const { name } = entry.cookie
-      const isPartial = hop.onlyCookies !== null || omission !== null
-      if (isPartial && !binding.mergedCookies.has(name)) continue
+      if (hop.onlyCookies !== null && !binding.mergedCookies.has(name)) continue
       eligibleJarEntries.set(name, [...(eligibleJarEntries.get(name) ?? []), entry])
     }
     if (req.hostCookieSlotSwap !== undefined) {
@@ -728,10 +710,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     // A followed redirect presents a jar per hop: no one snapshot reproduces the exchange. Nor does one of a hop that
     // left cookies out: the replay sends the whole login beside it.
     s.jarSnapshot =
-      s.hopCookieLineage === null &&
-      hop.onlyCookies === null &&
-      omission === null &&
-      s.loginRide === 'whole'
+      s.hopCookieLineage === null && hop.onlyCookies === null && s.loginRide === 'whole'
         ? captureJarSnapshot(snapshotHop, eligibleJarEntries)
         : null
     s.hopCookieLineage = { binding, eligibleJarEntries }
@@ -767,7 +746,6 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
               req.hostCookieSlotSwap !== undefined ||
               req.pinnedJarSnapshot !== undefined ||
               req.hostOmitCredentialAtoms !== undefined ||
-              s.cookieOmission !== null ||
               s.loginRide !== 'whole'
                 ? { kind: 'gap', reason: 'foreign_cookie' }
                 : computeSentCookieSources({
