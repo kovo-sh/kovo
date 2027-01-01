@@ -228,7 +228,7 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
     sessionIds: readonly string[],
     flatArtifactIds: readonly string[],
     tenantBlobFiles: readonly string[] = [],
-  ): void {
-    cleanupRunFilesOnDisk(this.directory, runId, sessionIds, flatArtifactIds, tenantBlobFiles)
+  ): string[] {
+    return cleanupRunFilesOnDisk(this.directory, runId, sessionIds, flatArtifactIds, tenantBlobFiles)
   }
 }

@@ -9,7 +9,7 @@ import {
   rmdirSync,
   rmSync,
 } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import {
   DEFAULT_MAX_PROJECT_FILES,
@@ -39,9 +39,15 @@ export { listMountedRepos }
 const safeSegmentPattern = /^[a-zA-Z0-9_.-]{1,128}$/
 export const activeStagingDirs = new Set<string>()
 
+const stagingNamePattern = /^\.(?:tmp|old)-(.+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+/** The repo that a sync's `.tmp-<repo>-<uuid>` or `.old-<repo>-<uuid>` folder belongs to. */
+const repoOfStagingDir = (name: string): string | undefined => stagingNamePattern.exec(name)?.[1]
+
 /**
  * Deterministically remove orphaned `.tmp-*` and `.old-*` checkout directories left behind
- * by interrupted clones/swaps under `repos/<projectId>/`, skipping any paths actively in flight.
+ * by interrupted clones/swaps under `repos/<projectId>/`, skipping any paths actively in flight and every `.old-*`
+ * whose repo has no checkout: it is the last copy.
  */
 export function cleanupOrphanedRepoDirs(
   reposDir: string,
@@ -72,6 +78,11 @@ export function cleanupOrphanedRepoDirs(
     if (!name.startsWith('.tmp-') && !name.startsWith('.old-')) return false
     if (shouldSkip(entryPath)) return false
     if (!resolve(entryPath).startsWith(resolvedRoot + sep)) return false
+    const repo = repoOfStagingDir(name)
+    if (repo && name.startsWith('.old-') && !existsSync(join(dirname(entryPath), repo))) {
+      warnings.push(`Kept "${name}": it is the last copy of "${repo}".`)
+      return false
+    }
     try {
       const st = lstatSync(entryPath)
       if (st.isSymbolicLink()) {
@@ -530,22 +541,20 @@ export function unlinkProjectMountedRepoUnlocked(
     throw new Error(`Resolved repository path escapes project root: "${fullName}".`)
   }
 
-  rmSync(targetDir, { recursive: true, force: true })
-  // Also sweep any orphaned staging/backup directories left for this repo.
-  try {
-    for (const entry of readdirSync(ownerDir, { withFileTypes: true })) {
-      if (entry.name.startsWith(`.tmp-${repo}-`) || entry.name.startsWith(`.old-${repo}-`)) {
-        const orphanPath = join(ownerDir, entry.name)
-        if (!activeStagingDirs.has(resolve(orphanPath))) {
-          rmSync(orphanPath, { recursive: true, force: true })
-        }
-      }
+  // The staging and backup folders of this repo go first: without its checkout, a backup is kept as the last copy.
+  for (const name of readdirSync(ownerDir)) {
+    const orphanPath = join(ownerDir, name)
+    if (repoOfStagingDir(name) === repo && !activeStagingDirs.has(resolve(orphanPath))) {
+      rmSync(orphanPath, { recursive: true, force: true })
     }
+  }
+  rmSync(targetDir, { recursive: true, force: true })
+  try {
     if (readdirSync(ownerDir).length === 0) {
       rmdirSync(ownerDir)
     }
   } catch {
-    // Best-effort cleanup of orphaned staging dirs and empty owner directory.
+    // Best-effort cleanup of an empty owner directory.
   }
   return { unlinked: true, fullName }
 }

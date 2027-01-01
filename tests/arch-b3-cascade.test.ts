@@ -913,7 +913,7 @@ test('Store.deleteRun and Store.deleteProject work cleanly on fresh cascaded DBs
   )
 
   // 2. Delete projectA via Store.deleteProject: cleans runA2, credentials, repo cache, preserves projectB & audit log
-  assert.deepEqual(store.deleteProject(projectA.id), { deleted: true, projectId: projectA.id, deletedRuns: 1 })
+  assert.deepEqual(store.deleteProject(projectA.id), { deleted: true, projectId: projectA.id, deletedRuns: 1, leftOnDisk: [] })
   assert.equal(existsSync(join(dir, 'artifacts', runA2.runId)), false)
   assert.equal(existsSync(join(dir, 'artifacts', `${runA2.bodyArtifactId}.txt`)), false)
   assert.equal(existsSync(join(dir, 'credentials', credA)), false)
@@ -1020,7 +1020,7 @@ test('Store.deleteRun and Store.deleteProject stay 100% backward-compatible on l
       )
 
       // 2. Store.deleteProject succeeds cleanly via legacy topological fallback
-      assert.deepEqual(store.deleteProject(projectA.id), { deleted: true, projectId: projectA.id, deletedRuns: 1 })
+      assert.deepEqual(store.deleteProject(projectA.id), { deleted: true, projectId: projectA.id, deletedRuns: 1, leftOnDisk: [] })
       for (const [table, col] of [
         ['projects', 'id'],
         ['project_assets', 'project_id'],
@@ -1099,7 +1099,7 @@ test('legacy Store.deleteRun and Store.deleteProject tolerate absent child table
       assert.equal(count('run_persona_keyring', runB.runId), 1, 'a sibling run keeps its keyring')
       assert.ok(count('broker_exchanges', runB.runId) > 0, 'a sibling run keeps its rows')
 
-      assert.deepEqual(store.deleteProject(project.id), { deleted: true, projectId: project.id, deletedRuns: 1 })
+      assert.deepEqual(store.deleteProject(project.id), { deleted: true, projectId: project.id, deletedRuns: 1, leftOnDisk: [] })
       assert.equal(count('run_persona_keyring', runB.runId), 0)
       assert.equal(count('broker_exchanges', runB.runId), 0)
     } finally {

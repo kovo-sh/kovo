@@ -8,7 +8,7 @@
  *   origin URL path ends in `/<owner>/<repo>(.git)`). Benchmark / local-lab copies (no `.git` or a foreign
  *   origin) are never touched.
  * - Never fails a scan: sync errors (offline, rate limit, expired PAT, timeout) fall back to the cached
- *   clone with a `repo.scan_sync_warning`; a missing credential emits a quiet `repo.scan_sync_notice`.
+ *   clone with a `repo.scan_sync_warning` (no record when the sync left no clone); a missing credential emits a quiet `repo.scan_sync_notice`.
  *   Only a run-level abort propagates.
  * - Opt-out: `KOVO_SKIP_SCAN_REPO_SYNC=1`.
  */
@@ -22,6 +22,7 @@ import { hasGithubPat } from '../github-auth.ts'
 import { listMountedRepos, projectReposDir } from './github-repo-sync.ts'
 import { readGitConfigFileValues } from './github-repo-sync-git.ts'
 import type { GithubSyncOptions } from './github-repo-sync.ts'
+import { RepoRestoreFailedError } from './github-repo-sync-types.ts'
 import { resyncProjectRepo } from './project-repo-resync.ts'
 import type { ProjectRepoResyncOptions, ProjectRepoResyncResult, ProjectRepoResyncStore } from './project-repo-resync.ts'
 
@@ -68,7 +69,7 @@ export interface ScanStartRepoRecord {
 
 export interface ScanStartSyncWarning {
   fullName: string | null
-  reasonCode: 'timeout' | 'total_budget_exhausted' | 'auth' | 'rate_limited' | 'network' | 'error'
+  reasonCode: 'timeout' | 'total_budget_exhausted' | 'auth' | 'rate_limited' | 'network' | 'restore_failed' | 'error'
   reason: string
   fallbackCommitSha: string | null
 }
@@ -293,7 +294,7 @@ async function syncLinkedReposUnguarded(
   // Bounded parallel fan-out (SPEEDUP-DYAD d): each repo is independent (own clone dir + repo
   // operation lock; the project disk-quota commit is serialized inside the GitHub sync), and
   // records/warnings are re-assembled in linked order so pinned output stays deterministic.
-  const settled = await runBoundedParallel(linked, concurrency, async (repo): Promise<{ record: ScanStartRepoRecord; warning?: ScanStartSyncWarning }> => {
+  const settled = await runBoundedParallel(linked, concurrency, async (repo): Promise<{ record?: ScanStartRepoRecord; warning?: ScanStartSyncWarning }> => {
     options.signal?.throwIfAborted()
     const before = await readCachedHead(repo.dir)
     const remaining = deadline - Date.now()
@@ -317,6 +318,15 @@ async function syncLinkedReposUnguarded(
     } catch (error) {
       if (options.signal?.aborted) throw options.signal.reason ?? error
       const message = redact(error instanceof Error ? error.message : String(error)).slice(0, 240)
+      if (error instanceof RepoRestoreFailedError) {
+        const warning: ScanStartSyncWarning = {
+          fullName: repo.fullName, reasonCode: 'restore_failed', reason: message, fallbackCommitSha: null,
+        }
+        emit(store, run.id, 'repo.scan_sync_warning',
+          `Could not refresh ${repo.fullName}, and its source is not scanned: the old clone could not be put back and is kept in ${error.backupDir}.`,
+          { ...warning, backupDir: error.backupDir })
+        return { warning }
+      }
       // The per-repo timeout signal is authoritative: libuv's monotonic timer and the wall clock truncate
       // to ms at different phases, so the abort can fire at 79ms wall-clock for an 80ms budget. The
       // wall-clock check is kept only for syncers that fail on their own (e.g. git child timeout) a tick
@@ -338,7 +348,7 @@ async function syncLinkedReposUnguarded(
   options.signal?.throwIfAborted()
   // Only an abort escapes a per-repo task (every other failure falls back to the cached clone).
   const perRepo = settledValuesOrThrow(settled)
-  const repos: ScanStartRepoRecord[] = perRepo.map(entry => entry.record)
+  const repos: ScanStartRepoRecord[] = perRepo.flatMap(entry => entry.record ? [entry.record] : [])
   const warnings: ScanStartSyncWarning[] = perRepo.flatMap(entry => entry.warning ? [entry.warning] : [])
 
   const elapsedMs = Date.now() - startedAt

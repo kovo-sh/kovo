@@ -1,7 +1,7 @@
 /**
  * Portable ProofReceipt export — workspace Ed25519 signing-key custody and bundle signing bytes.
  */
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto'
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID } from 'node:crypto'
 import type { KeyObject } from 'node:crypto'
 import {
   chmodSync,
@@ -9,7 +9,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
-  rmSync,
+  renameSync,
   statSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -22,6 +22,7 @@ import type {
 } from './receipt-export-types.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 import { createFileDurable, writeFileDurable } from '../../core/fs/durable-file.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
 
 const RECEIPT_SIGNING_KEY_FILE = 'receipt-signing.ed25519.pem'
 const RECEIPT_SIGNING_PUB_FILE = 'receipt-signing.ed25519.pub.pem'
@@ -33,11 +34,11 @@ export function ed25519KeyId(publicKey: KeyObject): string {
 
 const PUBLIC_KEY_MODE = 0o644
 
-/** Null: the file holds no key, as after a power cut. Receipts signed with the lost one carry their own public key. */
+/** `not_a_key`: a power cut damaged the file, or it needs a passphrase. Receipts signed with its key carry their own public key. */
 function readValidatedReceiptSigningKey(
   privateKeyPath: string,
   publicKeyPath: string,
-): ReceiptSigningKeyPair | null {
+): Result<ReceiptSigningKeyPair, { kind: 'not_a_key'; cause: unknown }> {
   const st = lstatSync(privateKeyPath)
   if (st.isSymbolicLink() || !st.isFile()) {
     throw new Error('Receipt signing private key must be a regular file.')
@@ -49,8 +50,8 @@ function readValidatedReceiptSigningKey(
   let privateKey: KeyObject
   try {
     privateKey = createPrivateKey(pem)
-  } catch {
-    return null
+  } catch (cause) {
+    return err({ kind: 'not_a_key', cause })
   }
   if (privateKey.asymmetricKeyType !== 'ed25519') {
     throw new Error('Receipt signing private key must be an Ed25519 key.')
@@ -64,13 +65,13 @@ function readValidatedReceiptSigningKey(
       /* best-effort convenience export */
     }
   }
-  return {
+  return ok({
     privateKey,
     publicKey,
     keyId: ed25519KeyId(publicKey),
     privateKeyPath,
     publicKeyPath,
-  }
+  })
 }
 
 /**
@@ -85,30 +86,32 @@ export function loadOrCreateReceiptSigningKeyPair(storage: Store): ReceiptSignin
   const privateKeyPath = join(credDir, RECEIPT_SIGNING_KEY_FILE)
   const publicKeyPath = join(credDir, RECEIPT_SIGNING_PUB_FILE)
 
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const keyId = ed25519KeyId(publicKey)
   if (existsSync(privateKeyPath)) {
     const kept = readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
-    if (kept) return kept
-    rmSync(privateKeyPath)
+    if (kept.ok) return kept.value
+    const movedTo = `${privateKeyPath}.unreadable-${randomUUID()}`
+    renameSync(privateKeyPath, movedTo)
+    const { code } = kept.error.cause as NodeJS.ErrnoException
+    console.warn(JSON.stringify({ type: 'receipt.signing_key.replaced', code, movedTo, newKeyId: keyId }))
   }
 
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
   const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
   const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
   try {
     createFileDurable(privateKeyPath, privatePem)
-  } catch (err) {
-    const other =
-      (err as { code?: string }).code === 'EEXIST'
-        ? readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
-        : null
-    if (other) return other
-    throw err
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    const other = readValidatedReceiptSigningKey(privateKeyPath, publicKeyPath)
+    if (other.ok) return other.value
+    throw error
   }
   writeFileDurable(publicKeyPath, publicPem, PUBLIC_KEY_MODE)
   return {
     privateKey,
     publicKey,
-    keyId: ed25519KeyId(publicKey),
+    keyId,
     privateKeyPath,
     publicKeyPath,
   }
