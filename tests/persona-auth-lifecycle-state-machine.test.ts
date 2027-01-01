@@ -2,7 +2,7 @@
  * Persona auth lifecycle state machine (pure transitions + in-process real `RequestBroker` over a table-driven
  * transport, no network, <5s):
  *
- * - Transition: ONE `authenticated | degraded` ADT per persona with a pure transition. Every heal of a degraded
+ * - Transition: ONE state per login with a pure transition. Every heal of a degraded
  *   persona (shared credential heals and isolated re-login heals alike) strictly advances the generation, so a
  *   degrade -> heal -> degrade sequence never republishes a stale `(persona, generation)` health pair; an isolated
  *   heal never moves the stale-generation credential clock; a fence is armed only on a degraded state.
@@ -29,12 +29,14 @@ import {
   personaAuthHealthFeed,
 } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import {
-  INITIAL_PERSONA_AUTH_STATE,
-  type PersonaAuthState,
-  type PersonaAuthTransition,
-  transitionPersonaAuth,
-  wireCarrierSignature,
-} from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
+  EndedBy,
+  Login,
+  loginIn,
+  loginMachine,
+  On,
+  riddenLoginOf,
+} from '../src/server/boundary/transport/login-machine.ts'
+import { wireCarrierSignature } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
 import { degradedFenceDecision } from '../src/server/boundary/transport/persona-degraded-fence.ts'
 import type { WireSessionCookies } from '../src/server/boundary/transport/persona-death-attribution.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
@@ -164,35 +166,49 @@ function lcg(seed: number) {
   return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32
 }
 
+const START: Login = Login.SigningIn()
+/** The state after `event`; the very same one when the event says nothing in it. */
+const next = (state: Login, event: On): Login => {
+  const step = loginMachine.decide(state, event)
+  if (step === 'ignore') return state
+  return 'to' in step ? step.to : assert.fail('no event of a login is refused')
+}
+const generationOf = (state: Login) => loginIn(state).generation
+const { shared_session, isolated_relogin } = EndedBy
+
 test('transition fuzz: every heal advances the generation; degrades never reuse a published generation', () => {
   const rand = lcg(20261211)
   for (let run = 0; run < 200; run += 1) {
-    let state: PersonaAuthState = INITIAL_PERSONA_AUTH_STATE
+    let state: Login = START
     let at = 0
     const alerts: Array<{ kind: 'degraded' | 'healed'; generation: number }> = []
     for (let step = 0; step < 40; step += 1) {
       at += 1
-      const pick = Math.floor(rand() * 6)
-      const t: PersonaAuthTransition = [
-        { kind: 'degrade', source: 'shared_session', reason: 'r', causingExchangeSeq: null, at },
-        { kind: 'degrade', source: 'isolated_relogin', reason: 'r', causingExchangeSeq: 7, at },
-        { kind: 'rearm_fence', at },
-        { kind: 'lift_fence' },
-        { kind: 'credential_healed', at, poolGeneration: rand() < 0.3 ? step : null },
-        { kind: 'isolated_healed' },
-      ][pick] as PersonaAuthTransition
-      const prev = state
-      state = transitionPersonaAuth(prev, t)
-      assert.ok(state.generation >= prev.generation, 'generation never decreases')
-      if (state.kind === 'degraded' && !state.alerted) {
-        alerts.push({ kind: 'degraded', generation: state.generation })
-        state = transitionPersonaAuth(state, { kind: 'alerted' })
+      const events = [
+        On.Died({ by: shared_session, at }),
+        On.Died({ by: isolated_relogin, at }),
+        On.FenceRaised({ at }),
+        On.FenceLifted(),
+        On.NewLogin({ began: at, at, generation: rand() < 0.3 ? step : 0 }),
+        On.AccountServed(),
+        On.PageServed({ at }),
+        On.CookieCleared({ at }),
+      ]
+      const event = events[Math.floor(rand() * events.length)] ?? assert.fail()
+      const prev: Login = state
+      state = next(prev, event)
+      assert.ok(generationOf(state) >= generationOf(prev), 'generation never decreases')
+      if (prev.kind !== 'Ended' && state.kind === 'Ended')
+        alerts.push({ kind: 'degraded', generation: generationOf(state) })
+      if (prev.kind === 'Ended' && state.kind !== 'Ended') {
+        assert.ok(
+          generationOf(state) > generationOf(prev),
+          'a heal strictly advances the generation',
+        )
+        alerts.push({ kind: 'healed', generation: generationOf(state) })
       }
-      if (prev.kind === 'degraded' && state.kind === 'authenticated') {
-        assert.ok(state.generation > prev.generation, 'a heal strictly advances the generation')
-        alerts.push({ kind: 'healed', generation: state.generation })
-      }
-      if (t.kind === 'isolated_healed') assert.equal(state.credentialAt, prev.credentialAt)
+      if (event.kind === 'AccountServed') assert.equal(loginIn(state).since, loginIn(prev).since)
+      if (event.kind !== 'NewLogin') assert.equal(loginIn(state).began, loginIn(prev).began)
     }
     const degradedGens = alerts.filter(a => a.kind === 'degraded').map(a => a.generation)
     assert.equal(new Set(degradedGens).size, degradedGens.length, 'one degrade per generation')
@@ -202,39 +218,88 @@ test('transition fuzz: every heal advances the generation; degrades never reuse 
 })
 
 test('an isolated heal only heals an isolated-relogin degrade; a shared death needs a credential heal', () => {
-  const shared = transitionPersonaAuth(INITIAL_PERSONA_AUTH_STATE, {
-    ...{ kind: 'degrade', source: 'shared_session', reason: 'no_reauth_bound' },
-    ...{ causingExchangeSeq: null, at: 5 },
-  })
-  assert.equal(transitionPersonaAuth(shared, { kind: 'isolated_healed' }), shared)
-  const healed = transitionPersonaAuth(shared, {
-    ...{ kind: 'credential_healed', at: 9, poolGeneration: null },
-  })
-  assert.deepEqual(healed, { kind: 'authenticated', generation: 1, credentialAt: 9 })
+  const shared = next(START, On.Died({ by: shared_session, at: 5 }))
+  assert.equal(next(shared, On.AccountServed()), shared)
+  const healed = next(shared, On.NewLogin({ began: 3, at: 9, generation: 0 }))
+  const login = { began: 3, since: 9, generation: 1, staleBefore: -Infinity, suspects: [] }
+  assert.deepEqual(healed, Login.SignedIn({ login }))
   // A pool rotation further ahead wins (the custody never republishes a generation behind the pool).
-  const pooled = transitionPersonaAuth(healed, {
-    ...{ kind: 'credential_healed', at: 10, poolGeneration: 4 },
-  })
-  assert.equal(pooled.generation, 4)
+  const pooled = next(healed, On.NewLogin({ began: 4, at: 10, generation: 4 }))
+  assert.equal(generationOf(pooled), 4)
 })
 
 test('fence: armed only on a degraded state, lifted by an isolated re-login, half-open on the interval', () => {
-  const kindOf = (state: typeof INITIAL_PERSONA_AUTH_STATE, now: number) =>
-    degradedFenceDecision(state, 'owner', now).kind
-  assert.equal(kindOf(INITIAL_PERSONA_AUTH_STATE, 0), 'admitted')
+  const kindOf = (state: Login, now: number) => degradedFenceDecision(state, 'owner', now).kind
+  assert.equal(kindOf(START, 0), 'admitted')
   // A fence transition on an authenticated persona is a no-op (an armed authenticated fence is unrepresentable).
-  const rearmed = transitionPersonaAuth(INITIAL_PERSONA_AUTH_STATE, { kind: 'rearm_fence', at: 1 })
-  assert.equal(rearmed, INITIAL_PERSONA_AUTH_STATE)
-  const degraded = transitionPersonaAuth(INITIAL_PERSONA_AUTH_STATE, {
-    ...{ kind: 'degrade', source: 'isolated_relogin', reason: 'isolated_relogin_failed' },
-    ...{ causingExchangeSeq: null, at: 100 },
-  })
+  const rearmed = next(START, On.FenceRaised({ at: 1 }))
+  assert.equal(rearmed, START)
+  const degraded = next(START, On.Died({ by: isolated_relogin, at: 100 }))
   const fenced = degradedFenceDecision(degraded, 'owner', 100)
   assert.match(fenced.kind === 'fenced' ? fenced.message : '', /^persona_degraded: persona "owner"/)
   assert.equal(kindOf(degraded, 100 + INTERVAL), 'half_open_probe', 'half-open probe slot')
-  const lifted = transitionPersonaAuth(degraded, { kind: 'lift_fence' })
-  assert.equal(lifted.kind, 'degraded')
+  const lifted = next(degraded, On.FenceLifted())
+  assert.equal(lifted.kind, 'Ended')
   assert.equal(kindOf(lifted, 100), 'admitted')
+})
+
+const SUSPECT = {
+  ...{ personaKey: 'run\0owner\0shared', handle: 'owner', method: 'POST', template: '/api/save' },
+  ...{ at: 7, pathname: '/api/save', exchangeSeq: 1 },
+}
+/** Every suspect there is, each filed at `7`. */
+const suspected = (state: Login) =>
+  [
+    { ...SUSPECT, by: 'write' as const },
+    { ...SUSPECT, by: 'principal' as const },
+    { ...SUSPECT, by: 'cookie' as const, effect: 'cleared' as const, pathAndQuery: '/bye' },
+  ].reduce((s, suspect) => next(s, On.Suspected({ suspect })), state)
+
+test('a new login ends all that belonged to the one before, in every state', () => {
+  const signedIn = suspected(START)
+  const inDoubt = next(signedIn, On.CookieCleared({ at: 8 }))
+  const ended = next(signedIn, On.Died({ by: shared_session, at: 8 }))
+  const both = next(inDoubt, On.Died({ by: shared_session, at: 9 }))
+  assert.deepEqual(
+    [signedIn, inDoubt, ended, both].map(s => s.kind),
+    ['SignedIn', 'InDoubt', 'Ended', 'Ended'],
+  )
+  for (const state of [signedIn, inDoubt, ended, both]) {
+    const renewed = next(state, On.NewLogin({ began: 4, at: 20, generation: 0 }))
+    const wasCleared = state === inDoubt || state === both
+    const staleBefore = wasCleared ? 20 : -Infinity
+    const login = { began: 4, since: 20, generation: 1, staleBefore, suspects: [] }
+    assert.deepEqual(renewed, Login.SignedIn({ login }))
+    // Only a login whose cookie the app had cleared makes late answers worthless.
+    assert.equal(riddenLoginOf(renewed, 19), wasCleared ? 'superseded_jar' : 'live')
+    assert.equal(riddenLoginOf(renewed, 20), 'live')
+  }
+})
+
+test('the page of a dead login serves it again: the same login lives, and a cleared cookie stays in doubt', () => {
+  const dead = next(suspected(START), On.Died({ by: shared_session, at: 8 }))
+  const healed = next(dead, On.PageServed({ at: 20 }))
+  assert.equal(healed.kind, 'SignedIn')
+  assert.equal(loginIn(healed).began, 0, 'no new login')
+  // It outlived its own writes; what cleared the cookie, or changed the account, may still end it.
+  const left = loginIn(healed).suspects.map(s => s.by)
+  assert.deepEqual(left, ['principal', 'cookie'])
+
+  const cleared = next(next(dead, On.CookieCleared({ at: 9 })), On.PageServed({ at: 20 }))
+  assert.equal(cleared.kind, 'InDoubt')
+  assert.equal(riddenLoginOf(cleared, 30), 'dead_jar')
+  assert.equal(next(cleared, On.Retried({ at: 31 })).kind, 'SignedIn')
+  const signedIn = next(dead, On.NewLogin({ began: 4, at: 15, generation: 0 }))
+  assert.equal(next(signedIn, On.PageServed({ at: 20 })), signedIn, 'it is said of another login')
+  const unproven = next(START, On.CookieCleared({ at: 9 }))
+  assert.equal(next(unproven, On.Retried({ at: 31 })), unproven)
+})
+
+test('an answer only the account gets clears the suspects from before its request, and no later one', () => {
+  const all = ['cookie', 'write', 'principal'] as const
+  const left = (sentAt: number, of: readonly (typeof all)[number][]) =>
+    loginIn(next(suspected(START), On.Served({ sentAt, of }))).suspects.length
+  assert.deepEqual([left(6, all), left(7, all), left(8, all), left(8, ['cookie'])], [3, 3, 0, 2])
 })
 
 test('lifecycle: degrade -> isolated heal -> degrade publishes distinct (kind, persona, generation) triples', async t => {

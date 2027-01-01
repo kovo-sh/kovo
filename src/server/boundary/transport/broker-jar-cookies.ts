@@ -169,17 +169,26 @@ function vaultCookiesFor(persona: ResolvedPersona, target: URL): readonly Custod
   )
 }
 
-/** Whether the server cleared `cookie`'s own slot in `jar` (name, scope, path and CHIPS partition) and set none since. */
-function jarCleared(jar: Pick<SessionJar, 'cookies' | 'cleared'>, cookie: CustodyCookie): boolean {
+/**
+ * Whether the server cleared `cookie`'s own slot in `jar` (name, scope, path and CHIPS partition) and set none since. A
+ * clear names its login by the vault value it took away: when `vault` holds that value no more, it speaks of an earlier one.
+ */
+function jarCleared(
+  jar: Pick<SessionJar, 'cookies' | 'cleared'>,
+  cookie: CustodyCookie,
+  vault: readonly CustodyCookie[],
+): boolean {
   const partition = cookie.partition.kind === 'none' ? '' : PARTITIONED_KEY_SUFFIX
   const domain = cookieSlotDomain(recordedDomainOf(cookie))
   return [...jar.cleared].some(
-    ([key, slot]) =>
+    ([key, { slot, vaultWrite }]) =>
       !jar.cookies.has(key) &&
       slot.name === cookie.name &&
       slot.path === cookie.path &&
       cookieSlotDomain(slot.domain) === domain &&
-      key.endsWith(`\0${slot.path}\0${slot.name}${partition}`),
+      key.endsWith(`\0${slot.path}\0${slot.name}${partition}`) &&
+      (vaultWrite.kind === 'none' ||
+        vault.some(v => v.name === slot.name && v.value === vaultWrite.vaultValue)),
   )
 }
 
@@ -207,7 +216,7 @@ export function overlaidPersonaCookies(
 ): readonly CustodyCookie[] {
   const issued = vaultCookiesFor(persona, target)
   if (jar === undefined) return issued
-  const vault = issued.filter(cookie => !jarCleared(jar, cookie))
+  const vault = issued.filter(cookie => !jarCleared(jar, cookie, issued))
   const now = Date.now()
   const updatedAt = personaVaultUpdatedAtMs(persona)
   const rotated = new Set<CustodyCookie>()
@@ -228,7 +237,7 @@ export function overlaidPersonaCookies(
     )
     if (
       presented !== undefined &&
-      !jarCookieSupersedesVault(entry, presented.value, updatedAt, jar.vaultRefreshedAt ?? 0)
+      !jarCookieSupersedesVault(entry, presented.value, updatedAt, jar.vaultRefreshedAt)
     )
       continue
     live.push(cookie)

@@ -212,7 +212,7 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
   /**
    * The clock is about to replace the shared login of `handle`: ask about what the open rounds were served on it, on the
    * session and jar they used. Nothing is given up here: a login that is really replaced takes along whatever the answers
-   * did not show alive (`PersonaSessionWindows.renewedOn`), and one that stays can still be asked about later.
+   * did not show alive (`PersonaSessionWindows`), and one that stays can still be asked about later.
    */
   protected async verifyBeforePeriodicRenewal(
     runKey: string,
