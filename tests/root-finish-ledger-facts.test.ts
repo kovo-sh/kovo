@@ -282,7 +282,7 @@ describe('(c) finish facts name every unproved served write', () => {
   const NOTED = 'coverage=cross_persona_2xx served=alice,bob untested=anonymous'
   const linesOf = (root: RootOrchestrator) => renderRootOpenWork(root.openWork(), FRESH_OPEN_WORK)
   /** Declared beside the served `PATCH`, and never sent. */
-  const UNSENT = '\n[host facts] unsent_mutating_ops=1 [PUT /orders/:id (sibling_2xx=alice)]'
+  const UNSENT = '\n[host facts] unsent_mutating_ops=1 [PUT /orders/:id (sibling_acted=alice)]'
   /** Refused, or moved on: sent to, and never acted on. */
   const UNSERVED =
     '\n[host facts] probed_unserved_ops=2 [DELETE /orders/:id answered=bob:403 untested=anonymous,alice; ' +

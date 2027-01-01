@@ -142,7 +142,7 @@ const refusedRow: OpenWorkRow = {
   ...{ actedBasis: { kind: 'not_acted' }, redirectLocations: [], proveAttempts: 0 },
   ...{ proberOwnerPairs: [], servedOwners: [], params: { kind: 'undeclared' } },
   ...{ outstandingProofFamilies: ['authz'], untriedProofFamilies: ['authz'] },
-  ...{ sibling2xxPersonas: [], siblingReadOwners: [], siblingWrites: [] },
+  ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },
   untestedPersonas: ['bob'],
 }
 
@@ -193,7 +193,7 @@ const fullFacts: RootFooterFacts = {
     siblings: {
       unsentMutating: [
         {
-          ...{ op: 'POST /e', origin, sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
+          ...{ op: 'POST /e', origin, siblingActedPersonas: ['alice'], siblingReadOwners: [] },
           handlerFileSiblingsActed: [],
         },
       ],
@@ -246,7 +246,7 @@ describe('typed Root footer legend + delta footer', () => {
     // The full footer states each count beside the coverage file and names no operation.
     assert.ok(
       footer.includes(
-        ' unsent_mutating_ops=1 (sibling_2xx=1) get_only_paths=1 ' +
+        ' unsent_mutating_ops=1 get_only_paths=1 ' +
           'unsent_allowed_methods=1 idle_worker_slots=2 ',
       ),
       footer,
@@ -256,7 +256,7 @@ describe('typed Root footer legend + delta footer', () => {
     // Spend moved (left only) and nothing else: the delta is the runway, the worker, lead and open work counts, the lab copy
     // still being prepared and the coverage file pointer.
     const leads = 'open_leads=1 (authz=1 non_authz=0 untagged=0)'
-    const unsent = 'unsent_mutating_ops=1 (sibling_2xx=1)'
+    const unsent = 'unsent_mutating_ops=1'
     const pointer =
       'lab_copy=preparing(12s; kovo-run waits for it, spawn_worker and source reading do not) probed_unserved_ops=1 ' +
       'open_work(untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_2xx_reads=3 ' +
