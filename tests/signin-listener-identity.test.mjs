@@ -187,8 +187,7 @@ test('a listener whose place is taken writes nothing any more, also when it only
   }
 })
 
-const source = name =>
-  JSON.stringify(new URL(`../packages/cli/src/${name}.mjs`, import.meta.url))
+const source = name => JSON.stringify(new URL(`../packages/cli/src/${name}.mjs`, import.meta.url))
 const IMPORTS = `const { runSignInListener, stageModel } = await import(${source('openrouter-signin')})
 const { createContext } = await import(${source('util')})
 `
@@ -261,7 +260,11 @@ async function openHelper(t, sink, way, at = {}) {
     const answer = url.endsWith('/auth/keys') ? { key: OLDER } : { data: {} }
     return { status: 200, headers: {}, text: JSON.stringify(answer) }
   }
-  const ctx = Object.assign(silent(), { request, sleep: () => new Promise(setImmediate), ...at.ctx })
+  const ctx = Object.assign(silent(), {
+    request,
+    sleep: () => new Promise(setImmediate),
+    ...at.ctx,
+  })
   const conn = sink === 'save' ? { url: SERVER, origin: SERVER } : null
   if (conn !== null) writeSession(home, { ...conn, token: 'c'.repeat(64) })
   const ended = runSignInListener(ctx, { ...configOf(home, 1_000, MINUTE), sink, way, conn })
