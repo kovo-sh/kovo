@@ -6,6 +6,9 @@
  *   - vulnerable twin (limiter keyed on `X-Forwarded-For`): every arm sends the cookie the form set, and the round
  *     confirms;
  *   - clean twin (limiter ignores the header): rejects on the limiter's own answer, not on credentials;
+ *   - private-proxy app (trusts `X-Forwarded-For` only from a private peer, which the loopback broker is): safe, so a
+ *     lone rotated address is rejected, and the four-address chain never reaches a fresh bucket;
+ *   - wildcard-proxy app (trusts every hop): the four-address chain still confirms;
  *   - an arm that carries another cookie or principal still fails closed, and the hint names the arm and the cookie.
  */
 import assert from 'node:assert/strict'
@@ -24,13 +27,33 @@ import { withEnv } from './helpers/with-env.ts'
 const LIMIT = 2
 const WHO = ['alice', 'bob'] as const
 
+/**
+ * What the limiter counts by: the whole header, the socket, the rightmost address when the peer is private (a safe
+ * `TRUST_PROXY=private` app), or the leftmost address whoever sent it (a wildcard proxy setting).
+ */
+type Limiter = 'keyed_on_xff' | 'keyed_on_socket' | 'trusts_private_proxy' | 'trusts_every_proxy'
+
+function bucketKeyOf(limiter: Limiter, xff: string | undefined, socketIp: string): string {
+  const hops = (xff ?? '').split(',').map(hop => hop.trim())
+  switch (limiter) {
+    case 'keyed_on_xff':
+      return String(xff)
+    case 'keyed_on_socket':
+      return socketIp
+    case 'trusts_private_proxy':
+      return /^(::ffff:)?127\./.test(socketIp) && xff !== undefined ? hops.at(-1)! : socketIp
+    case 'trusts_every_proxy':
+      return xff === undefined ? socketIp : hops[0]!
+  }
+}
+
 interface LoginHop {
   readonly session: string
   readonly status: number
 }
 
 /** `GET /login` sets the session cookie and renders its form token; `POST /login` needs both and is rate limited. */
-async function serveLogin(t: TestContext, limiter: 'keyed_on_xff' | 'keyed_on_socket') {
+async function serveLogin(t: TestContext, limiter: Limiter) {
   const tokenOf = new Map<string, string>()
   const hits = new Map<string, number>()
   const issued: string[] = []
@@ -61,8 +84,8 @@ async function serveLogin(t: TestContext, limiter: 'keyed_on_xff' | 'keyed_on_so
       }
       if (token === undefined || new URLSearchParams(raw).get('_token') !== token)
         return answer(419, {})
-      const xff = req.headers['x-forwarded-for']
-      const key = limiter === 'keyed_on_xff' ? String(xff) : (req.socket.remoteAddress ?? '')
+      const xff = req.headers['x-forwarded-for']?.toString()
+      const key = bucketKeyOf(limiter, xff, req.socket.remoteAddress ?? '')
       const n = (hits.get(key) ?? 0) + 1
       hits.set(key, n)
       const headers = { 'set-cookie': rotate(token) }
@@ -79,7 +102,7 @@ type Send = CodingProveHostOptions['send']
 /** `rewire` wraps the host's send, to put one arm on another jar. */
 async function harness(
   t: TestContext,
-  limiter: 'keyed_on_xff' | 'keyed_on_socket',
+  limiter: Limiter,
   rewire: (send: Send) => Send = send => send,
 ) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -113,6 +136,8 @@ interface ArmOverrides {
   readonly spoofedAs?: string
   readonly spoofedHeaders?: string
   readonly baselineFirst?: string
+  /** Every arm sends the client address alone, without the three fixed public hops. */
+  readonly singleHop?: true
 }
 
 /** The form load, then the seven tagged arms. Each round uses its own client addresses: the app's buckets persist. */
@@ -121,7 +146,7 @@ const scriptOf = (o: ArmOverrides = {}): string => `
   const first = ${o.baselineAs ?? 'anon'}
   const page = await (await first.fetch('/login')).text()
   const _token = /name="_token" value="([^"]+)"/.exec(page)[1]
-  const chain = ip => ip + ', 198.51.100.1, 198.51.100.2, 198.51.100.3'
+  const chain = ip => ip + '${o.singleHop ? '' : ', 198.51.100.1, 198.51.100.2, 198.51.100.3'}'
   const [IP_A, IP_B] = [chain('203.0.113.' + kovo.round), chain('192.0.2.' + (100 + kovo.round))]
   const login = (user, ip, extra = {}) => () => user.fetch('/login', {
     method: 'POST',
@@ -181,6 +206,33 @@ describe('xff_ratelimit_bypass on an app that rotates its anonymous cookie on ev
     const out = await lab.prove(scriptOf())
     rejectedWith(out, 'throttle_spoof_not_passed')
     assert.equal(new Set(lab.posts.map(p => p.session)).size, 1)
+  })
+
+  for (const limiter of ['trusts_private_proxy', 'trusts_every_proxy'] as const)
+    it(`${limiter}: a lone rotated address from the loopback socket is rejected, never confirmed`, async t => {
+      const lab = await harness(t, limiter)
+      rejectedWith(
+        await lab.prove(scriptOf({ singleHop: true })),
+        'xff_private_egress_untrusted_proxy_chain',
+      )
+      // The spoofed arms did open a fresh bucket, and every answer set a new cookie: only the proxy rule rejects.
+      assert.deepEqual(
+        lab.posts.slice(0, 7).map(p => p.status),
+        [302, 302, 429, 429, 302, 302, 429],
+      )
+      assert.equal(new Set(lab.posts.slice(0, 7).map(p => p.session)).size, 1)
+      assert.ok(new Set(lab.issued).size >= 8)
+    })
+
+  it('private-proxy app: the four-address chain stays in one bucket and is rejected', async t => {
+    const lab = await harness(t, 'trusts_private_proxy')
+    rejectedWith(await lab.prove(scriptOf()), 'throttle_spoof_not_passed')
+  })
+
+  it('wildcard-proxy app: the four-address chain confirms', async t => {
+    const lab = await harness(t, 'trusts_every_proxy')
+    const out = await lab.prove(scriptOf())
+    assert.equal(out.confirmed, true, JSON.stringify({ out, posts: lab.posts }))
   })
 
   it('a different cookie on `spoofed` fails closed and the hint names the cookie, never a value', async t => {
