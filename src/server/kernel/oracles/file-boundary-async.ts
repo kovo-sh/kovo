@@ -391,18 +391,19 @@ function readJobListDiff(
   },
   series: Pick<FileBoundaryAsyncReadback, 'controlSeries' | 'variantSeries'>,
 ): JobListReading {
-  const reject = (detail: Extract<JobListReading, { kind: 'rejected' }>['detail']) =>
+  // Evidence detail only: the reject code the oracle emits for every one of these is `control_surface_mismatch`.
+  const unnamed = (detail: Extract<JobListReading, { kind: 'rejected' }>['detail']) =>
     ({ kind: 'rejected', detail }) as const
-  if (diff === undefined) return reject('readback_id_not_from_variant')
+  if (diff === undefined) return unnamed('readback_id_not_from_variant')
   if (diff === null || typeof diff !== 'object' || !Array.isArray(diff.otherExchanges))
-    return reject('job_list_unusable')
+    return unnamed('job_list_unusable')
   const { baseline: b, benignControl: c, variant: v } = arms
   const { controlSeries: cs, variantSeries: vs } = series
   const { preVariantList: pre, postVariantList: post, otherExchanges: others } = diff
   const sealed = witnessedExchangesError(
     [b, c, v, ...cs, ...vs, pre, post, ...others].map((x, k) => [x, `round_${k}`] as const),
   )
-  if (sealed !== null) return reject('job_list_unusable')
+  if (sealed !== null) return unnamed('job_list_unusable')
   const sameList = (x: WitnessedWireExchange): boolean =>
     isReadMethod(x.method) &&
     exchangeSurface(x) === exchangeSurface(pre) &&
@@ -417,7 +418,7 @@ function readJobListDiff(
       probes.bodyRecorded(x) &&
       !probes.echoes(x),
   )
-  if (!usable) return reject('job_list_unusable')
+  if (!usable) return unnamed('job_list_unusable')
   const ordered =
     probes.before(cs[cs.length - 1]!, pre) &&
     probes.before(pre, v) &&
@@ -430,15 +431,15 @@ function readJobListDiff(
       sameList(x) ||
       (isReadMethod(x.method) && probes.before(x, pre)),
   )
-  if (!ordered || !quiet) return reject('job_list_window_not_quiet')
+  if (!ordered || !quiet) return unnamed('job_list_window_not_quiet')
   const [cSeg, vSeg] = [pathSegments(cs[0]!), pathSegments(vs[0]!)]
   const moved = vSeg.flatMap((s, k) => (s === cSeg[k] ? [] : [[cSeg[k]!, s] as const]))
   const [was, now] = [listColumns(pre), listColumns(post)]
   if (cSeg.length !== vSeg.length || moved.length !== 1 || was === null || now === null)
-    return reject('job_list_not_one_new_id')
+    return unnamed('job_list_not_one_new_id')
   const [controlId, id] = moved[0]!.map(s => s.toLowerCase()) as [string, string]
   const seen = [b, c, ...cs, pre].map(x => responseText(probes, x))
-  if (seen.some(t => t === null || hasToken(t, id))) return reject('job_list_not_one_new_id')
+  if (seen.some(t => t === null || hasToken(t, id))) return unnamed('job_list_not_one_new_id')
   const columns = [...now].flatMap(([column, after]) => {
     const before = was.get(column)
     return before !== undefined &&
@@ -453,7 +454,7 @@ function readJobListDiff(
   )
   return columns.length > 0 && oneNew
     ? { kind: 'named', preVariantList: pre }
-    : reject('job_list_not_one_new_id')
+    : unnamed('job_list_not_one_new_id')
 }
 
 /**
