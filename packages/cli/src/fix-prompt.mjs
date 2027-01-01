@@ -2,6 +2,7 @@
 // secret-redacted structured facts, a redacted cURL reproduction, and a Markdown fix brief for
 // coding agents. No I/O: every input is plain data from the `runData` Web-RPC projection.
 import { LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
+import { maskNamedLiterals } from './named-literals.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, redactSecrets } from './util.mjs'
 
@@ -199,9 +200,10 @@ const PEM_KEY_LINE_RE = /[A-Za-z0-9+/=]{40}/
 const INTERPOLATION_RE = /^(?:[$#]?\{[^{}]*\}|\$\w+|%\w)$/
 
 /**
- * Redact source code: a snippet, a diff, the inserted text of a patch. Whoever applies it must get the code that was verified, so
+ * Redact source code that somebody applies: a diff, the inserted text of a patch. They must get the code that was verified, so
  * only what is a secret by its own shape goes: private keys, URL passwords, JWTs, known tokens. A name before a value
  * (`key: user.id`, `token=next()`) proves nothing in code. The caller knows from the place in the document that it is code.
+ * Code that somebody only reads goes through `redactSnippet`.
  */
 export function redactCode(value, { max = Number.POSITIVE_INFINITY } = {}) {
   const text = redactPemBlocks(String(value ?? ''), body => PEM_KEY_LINE_RE.test(body))
@@ -212,7 +214,15 @@ export function redactCode(value, { max = Number.POSITIVE_INFINITY } = {}) {
 }
 
 /**
- * Redact credentials from free text (source code: `redactCode`): header lines, auth schemes, JWTs, secret query params / JSON
+ * Redact source code that somebody reads: the lines a finding cites. Beside what `redactCode` masks, the quoted literal under the
+ * name of a credential goes (`password: '[redacted]'`): a password in the source can be the finding itself, and reports are passed on.
+ */
+export function redactSnippet(value, { max = Number.POSITIVE_INFINITY } = {}) {
+  return cut(maskNamedLiterals(redactCode(value), isSensitiveName, REDACTED), max)
+}
+
+/**
+ * Redact credentials from free text (source code: `redactCode`, `redactSnippet`): header lines, auth schemes, JWTs, secret query params / JSON
  * keys, known token shapes.
  */
 export function redactText(value, { max = MAX_TEXT } = {}) {
@@ -594,7 +604,7 @@ export function findingDetail(finding, runData, runId, found = null) {
       startLine: loc.startLine,
       endLine: loc.endLine,
       ...(loc.label ? { label: redactText(loc.label, { max: 200 }) } : {}),
-      ...(loc.snippet ? { snippet: redactCode(loc.snippet, { max: MAX_SNIPPET }) } : {}),
+      ...(loc.snippet ? { snippet: redactSnippet(loc.snippet, { max: MAX_SNIPPET }) } : {}),
     })),
     proof: proofFacts(finding, spec),
     retests: retests.slice(0, MAX_RETESTS).map(r => ({
@@ -677,7 +687,7 @@ export function formatFixPrompt(detail) {
     sections.push(`## Source locations\n\n${detail.codeLocations.map(loc => {
       const lines = `${loc.startLine}${loc.endLine && loc.endLine !== loc.startLine ? `-${loc.endLine}` : ''}`
       const head = prose(`- ${code(`${loc.file}:${lines}`)}${loc.repo ? ` (${loc.repo})` : ''}${loc.label ? ` — ${loc.label}` : ''}`)
-      return loc.snippet ? `${head}\n\n\`\`\`\n${redactCode(loc.snippet).replace(/```/g, "'''")}\n\`\`\`` : head
+      return loc.snippet ? `${head}\n\n\`\`\`\n${redactSnippet(loc.snippet).replace(/```/g, "'''")}\n\`\`\`` : head
     }).join('\n')}${detail.omitted?.codeLocations ? `\n- … ${detail.omitted.codeLocations} more source location(s) omitted` : ''}`)
   }
 
