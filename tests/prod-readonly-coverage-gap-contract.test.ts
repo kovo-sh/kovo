@@ -18,6 +18,7 @@ import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
@@ -76,7 +77,7 @@ function seedRun(
       consent: true,
     }),
   )
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   storage.setEnvironmentMode(storage.run(runId), mode)
   return { storage, runId }
 }

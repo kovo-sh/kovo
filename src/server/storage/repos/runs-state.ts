@@ -17,12 +17,7 @@ import {
   type Assignment,
   type Run,
 } from '../store-session.ts'
-import { settleTerminalRunEntitiesSql } from './lifecycle-persistence.ts'
-import {
-  RunsLifecycleRepository,
-  deriveDefaultEnvironmentMode,
-  terminalAssignmentOutcome,
-} from './runs-lifecycle.ts'
+import { RunsLifecycleRepository, deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 
 /** In-transaction delete precondition: throws to abort (roll back) the delete. */
 export type RunDeletePrecondition = (live: {
@@ -354,37 +349,17 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .get()
   }
 
-  updateRun(runId: string, state: Partial<Run>) {
+  /** Everything of a run but its state: `status` and `phase` change through `send` only. */
+  updateRun(runId: string, state: Omit<Partial<Run>, 'status' | 'phase'>) {
     this.assertTenantRun(runId)
-    const terminalStatus: 'complete' | 'stopped' | 'failed' | null =
-      state.status === 'complete' || state.status === 'stopped' || state.status === 'failed'
-        ? state.status
-        : state.phase === 'complete'
-          ? 'complete'
-          : null
-    const apply = () => {
-      const updated = this.session.db
-        .update(tables.runs)
-        .set(state)
-        .where(
-          and(eq(tables.runs.id, runId), eq(tables.runs.workspaceId, this.session.workspace.id)),
-        )
-        .returning()
-        .get()
-      if (!updated) throw new RunNotFoundError()
-      if (terminalStatus) {
-        const outcome = terminalAssignmentOutcome(terminalStatus)
-        settleTerminalRunEntitiesSql(
-          this.session.client,
-          runId,
-          terminalStatus,
-          Date.now(),
-          outcome,
-        )
-      }
-      return updated
-    }
-    return terminalStatus ? this.session.transaction(apply, { behavior: 'immediate' }) : apply()
+    const updated = this.session.db
+      .update(tables.runs)
+      .set(state)
+      .where(and(eq(tables.runs.id, runId), eq(tables.runs.workspaceId, this.session.workspace.id)))
+      .returning()
+      .get()
+    if (!updated) throw new RunNotFoundError()
+    return updated
   }
 
   updateWorker(assignmentId: string, state: Partial<Assignment>) {

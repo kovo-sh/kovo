@@ -37,6 +37,7 @@ import {
 } from '../src/server/approval-pattern.ts'
 import { RequestAdmissionEngine, tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = requireCanonicalOrigin('https://app.r4-h1.example')
 
@@ -82,7 +83,7 @@ function setupTier3Run(store: Store) {
     capabilityTier: 3,
     approvalPolicy: 'auto_review',
   }))
-  store.updateRun(discovered.id, { phase: 'investigation', status: 'running' })
+  placeRun(store, discovered.id, { phase: 'investigation', status: 'running' })
   const approvedRun = store.run(discovered.id)
   const worker = store.makeWorker(
     approvedRun,

@@ -17,6 +17,9 @@ import { patchRunWithLab } from './helpers/held-patch-run.ts'
 
 type Ctx = Awaited<ReturnType<typeof patchRunWithLab>>
 const labRun = (t: TestContext) => patchRunWithLab(t, { status: 'complete', phase: 'complete' })
+/** A run that has ended cannot be stopped, so here the patch is asked for while the run is still at work. */
+const runAtWork = (t: TestContext) =>
+  patchRunWithLab(t, { status: 'running', phase: 'investigation' })
 const retestsOf = ({ store, runId }: Ctx) =>
   store.workerList(runId).filter(w => w.phase === 'retest')
 const setupFailures = ({ store, runId }: Ctx) =>
@@ -131,13 +134,12 @@ test('a spec with an origin nobody approved is no failure: no retest, and the pa
 for (const stopped of [false, true])
   for (const end of ['made', 'aborted'] as const)
     test(`retest ready, ${stopped ? 'run stopped, then ' : ''}patch ${end}: the row says how it ended`, async t => {
-      const ctx = await labRun(t)
+      const ctx = await (stopped ? runAtWork(t) : labRun(t))
       const { execution, store, runId } = ctx
       const workflow = await start(ctx)
       const [retest] = retestsOf(ctx)
       assert.equal(retest?.status, 'running')
       if (stopped) {
-        store.updateRun(runId, { status: 'paused' })
         store.command({ requestId: randomUUID(), runId, action: 'stop' })
         assert.equal(store.worker(retest.id).status, 'canceled')
       }

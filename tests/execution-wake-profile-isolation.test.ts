@@ -13,6 +13,7 @@ import { Execution } from '../src/server/execution.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 interface RecordedEvent {
   runId: string | null
@@ -43,7 +44,7 @@ function setup(t: TestContext) {
       sourceMode: 'public',
       capabilityTier: 1,
     } as Parameters<Store['createRun']>[0])
-    store.updateRun(id, { phase, status: 'running' })
+    placeRun(store, id, { phase, status: 'running' })
     return id
   }
   const threatRunId = makeRun('threat_model')
@@ -108,7 +109,7 @@ test('a runtime profile error fails only the LLM-phase run; the verification run
 
 test('a non-LLM-phase run alone is never failed by a runtime profile error', async t => {
   const { store, execution, threatRunId, verifyRunId, driven } = setup(t)
-  store.updateRun(threatRunId, { status: 'paused' })
+  placeRun(store, threatRunId, { status: 'paused' })
 
   execution.wake()
   execution.wake()

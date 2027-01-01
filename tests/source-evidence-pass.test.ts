@@ -109,6 +109,7 @@ import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synt
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
 const VERDICT = 'submit_verdict'
@@ -333,7 +334,7 @@ async function closeScan(
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
   const mounts: string[] = []
   const graph = composeRun(
     {

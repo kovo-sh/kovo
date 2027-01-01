@@ -48,6 +48,7 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const DRAIN_MS = 40
 
@@ -101,7 +102,7 @@ async function slowUnwind(t: TestContext, deadline: 'passed' | 'ahead'): Promise
     execFileSync('git', ['-C', repo, ...identity, ...args], { stdio: 'ignore' })
   const snapshot = JSON.parse(strippedSnapshotRow().snapshotJson)
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId }).saved)
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
 
   const log: ('argued' | 'resources_disposed')[] = []
   const binder: Tier2AttorneyBinder = () => ({
