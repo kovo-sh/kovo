@@ -186,7 +186,7 @@ async function seedMainWorkspace(dataDir: string): Promise<SeedIds> {
       status: 'stopped', phase: 'investigation', spentUsd: 0.5, spentRequests: 10,
       turnsUsed: 3, createdAt: now - 30_000,
     })
-    const addAsset = db.prepare('INSERT INTO project_assets (id, project_id, origin, source, third_party, include_subdomains) VALUES (?, ?, ?, ?, 0, 0)')
+    const addAsset = db.prepare('INSERT INTO project_assets (id, project_id, origin, source, third_party) VALUES (?, ?, ?, ?, 0)')
     db.exec('BEGIN')
     addAsset.run(randomUUID(), workbench.id, 'https://extra-31.dyad.sh', 'Manual entry')
     for (let i = 1; i <= 12; i += 1) addAsset.run(randomUUID(), zeroSeeds.id, `https://zero-${i}.example.com`, 'DNS export')
