@@ -151,12 +151,15 @@ export function readLabRunRecord(
     return err('refused')
   }
   if (!parsed || parsed.version !== 1 || parsed.runId !== runId) return err('refused')
-  if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return err('refused')
+  if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds))
+    return err('refused')
   const { vmTemplates = [], vmClones = [], pausedContainers = [], leftDirs = [] } = parsed
   if (!Array.isArray(vmTemplates) || !vmTemplates.every(isVmTemplateRecord)) return err('refused')
   if (!Array.isArray(vmClones) || !vmClones.every(isVmCloneRecord)) return err('refused')
-  if (!Array.isArray(pausedContainers) || !pausedContainers.every(isFullContainerId)) return err('refused')
-  if (!Array.isArray(leftDirs) || !leftDirs.every(dir => typeof dir === 'string')) return err('refused')
+  if (!Array.isArray(pausedContainers) || !pausedContainers.every(isFullContainerId))
+    return err('refused')
+  if (!Array.isArray(leftDirs) || !leftDirs.every(dir => typeof dir === 'string'))
+    return err('refused')
   const strings = (raw: unknown): string[] =>
     Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []
   const images = strings(parsed.images)

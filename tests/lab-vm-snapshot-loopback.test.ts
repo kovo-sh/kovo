@@ -49,9 +49,7 @@ import {
   sha256OfFile,
   templateFiles,
 } from '../src/server/runtime/lab/vm/vm-template-store.ts'
-import {
-  ContainerSupervisor,
-} from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { hashFrozenStateDigest } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { FRESH_STATE, hostAttachForks, testS0State } from './helpers/fork-db-ports.ts'
 import {

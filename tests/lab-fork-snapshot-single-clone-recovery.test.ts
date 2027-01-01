@@ -37,9 +37,7 @@ import type { ForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot.
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { restoreClone } from '../src/server/runtime/lab/vm/vm-clone-materializer.ts'
 import { templateFiles } from '../src/server/runtime/lab/vm/vm-template-store.ts'
-import {
-  ContainerSupervisor,
-} from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { composeProjectLabel, removeEngineLeftovers } from './helpers/engine-leftovers.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { HEALTHY, runOver, scripted } from './helpers/scripted-qemu.ts'

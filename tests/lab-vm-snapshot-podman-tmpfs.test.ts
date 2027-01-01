@@ -23,9 +23,7 @@ import {
 import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import {
-  ContainerSupervisor,
-} from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { FRESH_STATE, hostAttachForks, databasesOf } from './helpers/fork-db-ports.ts'
 import {
   NO_RUN_RELAYS,

@@ -618,7 +618,10 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       )
       const dirsLeft = removeLabTempDirs([state.handle.sanitizedRepoDir, state.proxyDir]).left
       this.dropClaims(runId, claims)
-      if (networkGone && volumesLeft.length + imagesLeft.length + dirsLeft.length + claimsLeft === 0) {
+      if (
+        networkGone &&
+        volumesLeft.length + imagesLeft.length + dirsLeft.length + claimsLeft === 0
+      ) {
         if (!this.inFlightBootIds.has(runId)) removeLabRunRecord(this.stateDir, runId)
       } else
         console.warn(
