@@ -3,13 +3,13 @@
  * arena-race: head-to-head engine arena over the warm-farm cluster (EXPERIMENT-HARNESS-ARCH b).
  *
  *   node scripts/arena-race.ts --engines <e1,e2,...> --apps <a1,a2,...> [--twins <t1,t2,...>] [--run-dir <dir>]
- *        [--budget 4] [--target-urls <app=url,...>] [--repo-dirs <target=dir,...>]
+ *        [--budget 4] [--target-urls <app=url,...>] --repo-dirs <target=dir,...>
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--templates-json <path>] [--data-dir <dir>] [--profile-filter <substr>] [--no-llm] [--skip-smoke]
  *        [--dry-run] [--local] [--out <json>] [--timeout-sec <n>]
  *        [--record-cassettes <dir> | --playback-cassettes <dir>]
  *   node scripts/arena-race.ts merge --out <merged.json> <race.json>...   (cells carry `role`: self-scoring docs)
- * Targets / run dir (`lib/arena-targets.ts`, `lib/arena-run-dir.ts`): `--repo-dirs` maps every target or none (a twin
+ * Targets / run dir (`lib/arena-targets.ts`, `lib/arena-run-dir.ts`): `--repo-dirs` maps every target (a twin
  * never shares an app's realpath); the LLM pool loads ONCE from a lock-free data-dir snapshot (no per-cell Store).
  *
  * Engines: `default` (the production engine via `kovo-bench`; `--no-llm` races `--mode no-llm`, `--budget-usd` always
@@ -137,7 +137,7 @@ export interface ArenaOptions {
   budgetUsd: number
   /** Base URL per arena target for in-process experiment cells (`app=url`). */
   targetUrls: Record<string, string>
-  /** White-box repo per target (`--repo-dirs`): complete or empty (`lib/arena-targets.ts`). */
+  /** Source checkout of every target (`--repo-dirs`, `lib/arena-targets.ts`). */
   repoDirs: Record<string, string>
   /** Race run dir (`--run-dir`, default `~/.cache/kovo/arena/<runId>`). */
   runDir: string | null
@@ -487,7 +487,6 @@ export async function runSmokePreflight(
     // dir, so an ambient `KOVO_DATA_DIR` never serves paid calls (the smoke's inert profile then fails closed).
     const playback = opts.cassette.mode === 'playback'
     const dataDir = playback ? null : arenaRunDir.resolveArenaSourceDataDir(opts, process.env)
-    const repoDir = arenaTargets.targetRepoDir(opts, target)
     const parsed = parseSmokeArgs([
       '--engine',
       arms.resolveArenaEngine(engineId).manifest.id,
@@ -498,7 +497,7 @@ export async function runSmokePreflight(
       ...(opts.noLlm ? ['--no-llm'] : []),
       ...(dataDir !== null ? ['--data-dir', dataDir] : []),
       ...(dataDir !== null && opts.profileFilter ? ['--profile-filter', opts.profileFilter] : []),
-      ...(repoDir !== null ? ['--repo-dir', repoDir] : []),
+      ...['--repo-dir', arenaTargets.targetRepoDir(opts, target)],
     ])
     // `--budget` caps the smoke's live spend too.
     const smokeOpts = { ...parsed, budgetUsd: Math.min(parsed.budgetUsd, opts.budgetUsd) }

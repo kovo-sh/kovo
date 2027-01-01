@@ -24,7 +24,6 @@ import {
 } from '../../src/server/orchestration/run-session-judged.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { openRunSession } from '../../src/server/orchestration/run-session.ts'
-import { projectReposDir } from '../../src/server/remediation/github-repo-sync-api.ts'
 import { disposeRunScope } from '../../src/server/run-disposers.ts'
 import { recordWireExchange } from '../../src/server/verify/exchange-recorder.ts'
 import type {
@@ -133,7 +132,11 @@ export async function closeScan(
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const dir = storeScratchDir('kovo-clead-reconcile-')
   const storage = openPrimedStore(dir)
-  const { run, runId } = await setupApprovedRun(storage, {
+  const {
+    run,
+    runId,
+    repoDir: repo,
+  } = await setupApprovedRun(storage, {
     seeds: [ORIGIN],
     personas: [...personas],
   })
@@ -145,7 +148,7 @@ export async function closeScan(
     rmSync(dir, { recursive: true, force: true })
     env[Symbol.dispose]()
   })
-  const repo = join(projectReposDir(storage.directory, storage.run(runId).projectId), 'acme', 'app')
+  rmSync(repo, { recursive: true, force: true }) // the whole checkout is the committed tree: nothing untracked beside it
   cpSync(sourceRepoTemplate(), repo, { recursive: true, verbatimSymlinks: true })
 
   /** `signal`: the operator's own abort of the session's run. */

@@ -80,7 +80,7 @@ function realisticArgs(plan: CellPlan, opts: SmokeArgs): string[] {
     '--seed',
     String(opts.seed),
     '--mode',
-    'grey-box',
+    'white-box',
     '--max-duration-ms',
     String(durationMs),
     '--budget-usd',

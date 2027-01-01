@@ -34,6 +34,7 @@ import type { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { hostShell } from './helpers/host-relay-shell.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
+import { codeGraphSettled, withoutCodeGraphState } from './helpers/code-graph-settled.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
@@ -108,7 +109,6 @@ async function runRoot(
   const target = await filtersApp(t)
   const cell = await createSeamScanRuntime({
     target,
-    repoDir: null,
     personas: { user_a: { headers: { authorization: `Bearer ${SECRET}` }, tenant: 't1' } },
   })
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-ls3-')))
@@ -138,13 +138,22 @@ async function runRoot(
     { id: run.id },
   )
   const seen: SwarmLlmRequest['messages'][] = []
+  const askedToFinish = Promise.withResolvers<void>()
   const llm = endsByTask({
     ...{ model: 'mock-model', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
     complete: async (request: SwarmLlmRequest) => {
-      if (request.conversation!.id !== 'coordinator') return reply('nothing here')
+      if (request.conversation!.id !== 'coordinator') {
+        await askedToFinish.promise // the Root's first finish is held back while this agent still runs
+        return reply('nothing here')
+      }
+      // The `kovo-graph` call below asks a built graph; the build must not race it.
+      if (seen.length === 0) await codeGraphSettled(join(scratch, 'shared'))
       seen.push(structuredClone(request.messages))
       const turn = turns[seen.length - 1] ?? assert.fail(`unscripted turn ${seen.length}`)
-      return turn(request.messages)
+      const answer = turn(request.messages)
+      if (answer.toolCalls.some(call => call.function.name === 'finish_scan'))
+        setImmediate(askedToFinish.resolve)
+      return answer
     },
   })
   // The progress line shows whole seconds: a slow host must not make two runs differ.
@@ -197,7 +206,7 @@ const TURNS: readonly Turn[] = [
       'ask around',
       shell('leads', 'kovo-board leads'),
       shell('refused', 'kovo-board claim 9999'),
-      shell('graph', 'kovo-graph overview'),
+      shell('graph', `kovo-graph sql 'SELECT * FROM no_such_table'`),
       shell('role', "kovo-run --premise 'GET /api/items/1' --as user_a"),
       ['message', 'message_worker', { workerId: SECRET, message: 'hello' }],
       ['spawn', 'spawn_worker', { duty: 'prover', area: 'src/users', brief: 'read the users' }],
@@ -405,10 +414,11 @@ test('the Root is sent byte-identical messages with recording on, off, and faili
     () => reply('stop', finish('c4')),
   ]
   const seenWith = async (loop?: LoopTimeline) => {
-    const { seen } = await runRoot(t, turns, recorded => loop ?? recorded)
+    const { seen, scratch } = await runRoot(t, turns, recorded => loop ?? recorded)
     assert.equal(seen.length, 2)
     // Each run has its own loopback port.
-    return JSON.stringify(seen).replaceAll(/127\.0\.0\.1:\d+/g, 'target')
+    const text = withoutCodeGraphState(seen, join(scratch, 'shared'))
+    return text.replaceAll(/127\.0\.0\.1:\d+/g, 'target')
   }
   const broken = {
     event: () => {

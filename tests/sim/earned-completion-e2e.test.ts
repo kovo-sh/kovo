@@ -144,11 +144,14 @@ function engine(
  * Run one real in-process arena cell. Its repo is empty, so only the engine records operations.
  */
 async function runCell(engineId: string, target: string): Promise<ArenaCellResult> {
+  const repos = [APP, TWIN].map(name => `${name}=${tmp('kovo-earned-repo-')}`)
   const opts: ArenaOptions = {
-    ...parseArenaArgs(['--engines', engineId, '--apps', APP, '--twins', TWIN, '--no-llm']),
+    ...parseArenaArgs([
+      ...['--engines', engineId, '--apps', APP, '--twins', TWIN, '--no-llm'],
+      ...['--repo-dirs', repos.join(',')],
+    ]),
     targetUrls: { [APP]: base, [TWIN]: base },
     personasDir: tmp('kovo-earned-personas-'),
-    repoDirs: { [target]: tmp('kovo-earned-repo-') },
   }
   const step = {
     engineId,
@@ -241,11 +244,11 @@ describe('early stops through real arena cells (host surface counts beside Arena
   })
 
   it('experiment-smoke grades the clean twin by host-persisted findings, never the engine self-report', async () => {
-    const opts = parseSmokeArgs(['--engine', lazy, '--target', base, '--twin', base, '--no-llm'])
-    const { telemetry, errors, cells } = await runLiveSmoke({
-      ...opts,
-      repoDir: tmp('kovo-earned-smoke-repo-'),
-    })
+    const opts = parseSmokeArgs([
+      ...['--engine', lazy, '--target', base, '--twin', base, '--no-llm'],
+      ...['--repo-dir', tmp('kovo-earned-smoke-repo-')],
+    ])
+    const { telemetry, errors, cells } = await runLiveSmoke(opts)
     assert.deepEqual(errors, [])
     assert.equal(telemetry.exitCode, 0)
     assert.ok(cells.twin !== null, 'twin cell ran')

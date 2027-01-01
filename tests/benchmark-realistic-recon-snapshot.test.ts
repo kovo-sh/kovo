@@ -75,7 +75,7 @@ test('post-Phase-0 probing state on Phase-0 rows never enters the snapshot or th
       app: 'app-a' as AppName,
       seed: 1,
       split: 'dev',
-      mode: 'grey-box',
+      mode: 'white-box',
       variantHash: 'v',
     },
     sourceOrigin: ORIGIN,

@@ -107,7 +107,7 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
     const forks = createSimEngine({ runtime, target, behavior })
     // The attached stack's health path is known, so the session asks no engine for it.
     recordOriginBootFacts(target.origin, { healthPath: RECORDS, observedColdBootMs: 0 })
-    const { runId } = await setupApprovedRun(storage, {
+    const { runId, repoDir } = await setupApprovedRun(storage, {
       environment: 'local-lab',
       seeds: [target.origin],
       tier: 3,
@@ -120,6 +120,7 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
         tenantRef: `tenant-${tenant}`,
       })),
     })
+    rmSync(repoDir, { recursive: true }) // the seed orders no source-parsing thread (`approveRun` of sim-scan.ts)
     for (const [method, pathTemplate] of [
       ['GET', RECORDS],
       ['POST', RECORDS],

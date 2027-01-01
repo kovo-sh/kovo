@@ -28,7 +28,7 @@ test('real CLI refuses --held-out --reuse-recon without the operator flag', () =
       '--seeds',
       '1000001',
       '--mode',
-      'black-box',
+      'white-box',
       '--reuse-recon',
       reconDir,
     ],
@@ -38,13 +38,13 @@ test('real CLI refuses --held-out --reuse-recon without the operator flag', () =
   assert.match(result.stderr, /SNAPSHOT_HELDOUT_REFUSED/)
 })
 
-test('held-out recon cache key is bound to the salt (black-box: no routes in the variant hash)', () => {
+test('held-out recon cache key is bound to the salt (no routes in the variant hash)', () => {
   const argv = [
     '--held-out',
     '--seeds',
     '1000001',
     '--mode',
-    'black-box',
+    'white-box',
     '--reuse-recon',
     reconDir,
     '--allow-heldout-snapshot',
@@ -59,7 +59,7 @@ test('held-out recon cache key is bound to the salt (black-box: no routes in the
         app: args.apps[0]!,
         seed: 1_000_001,
         loginPath: null,
-        briefing: { apiReference: undefined } as unknown as Briefing,
+        briefing: { apiReference: [] } as unknown as Briefing,
         plan: { personas: [{ handle: 'p1' }] } as unknown as CellPlan,
       })
     } finally {

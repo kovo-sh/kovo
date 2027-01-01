@@ -31,7 +31,7 @@
  *
  * `repoDir` (`cleanRepoDir` for the clean twin; default `repoDir`) pins the white-box source tree wherever the personas
  * file lives; a declared tree that is not a directory fails closed (`repo_dir_missing`). Without it, the warm-farm
- * `<farmDir>/repos/<app>[-clean]` tree is attached when a farm root resolves (`externalFarmRoot`).
+ * `<farmDir>/repos/<app>[-clean]` tree is attached (`externalFarmRoot`); a case with neither is skipped the same way.
  *
  * Extra keys (an external runner's own expectations) are ignored, never interpreted.
  */
@@ -390,25 +390,23 @@ function externalFarmRoot(
   return fromRelay ?? rootOfStateDir(dirname(ext.personasFile))
 }
 
-/** One external variant's white-box tree: attached dir / none, or a declared `repoDir` that does not resolve. */
-export type ExternalRepoResolution = { readonly repoDir: string | null } | { readonly skip: string }
+/** One external variant's source tree, or why there is none to attach (the case is skipped). */
+export type ExternalRepoResolution = { readonly repoDir: string } | { readonly skip: string }
 
 /**
- * Resolve one external variant's white-box source tree: `--no-whitebox` attaches none; a case-declared `repoDir`
- * must be a directory (else `repo_dir_missing`, never a silent black-box run); otherwise `farmRepo` looks the tree up
- * under the variant's farm root (`externalFarmRoot`), `null` when no root resolves.
+ * Resolve one external variant's source tree: the case-declared `repoDir`, else what `farmRepo` finds under the
+ * variant's farm root (`externalFarmRoot`). A case without a readable tree is skipped as `repo_dir_missing`.
  */
 export function resolveExternalRepoDir(
   ext: Pick<ExternalUpperBoundCase, 'oobRelay' | 'personasFile' | 'repoDir'>,
   farmDir: string | undefined,
-  noWhitebox: boolean,
   farmRepo: (farmRoot: string) => string | null,
 ): ExternalRepoResolution {
-  if (noWhitebox) return { repoDir: null }
   if (ext.repoDir !== null)
     return isDir(ext.repoDir) ? { repoDir: ext.repoDir } : { skip: 'repo_dir_missing' }
   const root = externalFarmRoot(ext, farmDir)
-  return { repoDir: root ? farmRepo(root) : null }
+  const repoDir = root ? farmRepo(root) : null
+  return repoDir === null ? { skip: 'repo_dir_missing' } : { repoDir }
 }
 
 // ---------------------------------------------------------------------------------------------

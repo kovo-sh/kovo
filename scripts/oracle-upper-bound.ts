@@ -10,7 +10,7 @@
  *   npx tsx scripts/oracle-upper-bound.ts --external-case <gt-case.json> [--external-case ...] [--concurrency <n>]
  *     [--verifier stub|docker] [--target-url <origin>] [--personas <personas.json>]
  *     (`stub` skips sandbox trace modes B/D and `browser_exec` routes; `docker` = worker image + real Chromium)
- *     [--farm-dir ~/warm-farm] [--no-whitebox]  (farm OOB relay from `<farmDir>/state/<app>/farm.json`, else the
+ *     [--farm-dir ~/warm-farm]  (farm OOB relay from `<farmDir>/state/<app>/farm.json`, else the
  *     personas file's state dir; white-box: the case's `repoDir`, else `<farmDir>/repos/<app>[-clean]`)
  *     (live farm targets run ONLY from external `kovo.proof-gt-case/v1` cases: `upper-bound-external-case.ts`;
  *     a case's declared `quarantine` code yields a `quarantined` row: benchmark-cohort-integrity.mts)
@@ -95,8 +95,8 @@ export interface ResolvedUpperBoundTarget {
   readonly origin: string
   readonly personas: readonly UpperBoundPersona[]
   readonly seed: Readonly<Record<string, unknown>>
-  /** White-box source tree (`<farmDir>/repos/<app>[-clean]`) attached to the run as `bench/<app>`. */
-  readonly repoDir?: string
+  /** Source tree (`<farmDir>/repos/<app>[-clean]`) attached to the run as `bench/<app>`. */
+  readonly repoDir: string
   /** Farm container-to-container OOB relay (`personaSeed.ssrf_canary.oob_relay`), leased per case. */
   readonly oobRelay?: oobRelay.FarmOobRelay
   stop(): Promise<void>
@@ -138,7 +138,7 @@ export interface UpperBoundCaseResult {
   }>
   /** Persona rows as persisted in the run's `Store` (handle / authKind / tenantRef / privilege; secret-free). */
   readonly personas: readonly SynthPersonaSnapshot[]
-  /** True when the case ran white-box (the farm repo was attached to the run's project repo dir). */
+  /** True when the case ran: its source tree is always attached to the run's project repo dir. */
   readonly whiteboxAttached: boolean
   readonly durationMs: number
   /** Failing ran cases only: secret-free digest of the last `verify_result` event (`<= 200` chars). */
@@ -174,8 +174,6 @@ export interface FarmTargetOptions {
   readonly farmDir?: string
   readonly targetUrl?: string
   readonly personasFile?: string
-  /** Disable auto-attaching `<farmDir>/repos/<app>` (default: attach whenever it exists). */
-  readonly noWhitebox?: boolean
 }
 
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8')) as unknown
@@ -195,13 +193,13 @@ async function reachable(origin: string): Promise<boolean> {
 
 /**
  * The farm's white-box source tree for `spec`: `<farmDir>/repos/<app>-clean` for clean twins (falling back to
- * `<farmDir>/repos/<app>`), `<farmDir>/repos/<app>` otherwise; `null` when absent or `noWhitebox` is set.
+ * `<farmDir>/repos/<app>`), `<farmDir>/repos/<app>` otherwise; `null` when absent.
  */
 export function resolveFarmRepoDir(
   spec: Pick<UpperBoundCaseSpec, 'app' | 'variant'>,
-  opts: Pick<FarmTargetOptions, 'farmDir' | 'noWhitebox'>,
+  opts: Pick<FarmTargetOptions, 'farmDir'>,
 ): string | null {
-  if (!opts.farmDir || opts.noWhitebox === true) return null
+  if (!opts.farmDir) return null
   const names = spec.variant === 'clean' ? [`${spec.app}-clean`, spec.app] : [spec.app]
   for (const name of names) {
     const dir = join(opts.farmDir, 'repos', name)
@@ -217,23 +215,21 @@ export function resolveFarmRepoDir(
 export async function resolveExternalTarget(
   ext: ExternalUpperBoundCase,
   farmDir: string | undefined,
-  noWhitebox = false,
 ): Promise<ResolvedUpperBoundTarget | { skip: string }> {
   if (!existsSync(ext.personasFile)) return { skip: 'personas_file_missing' }
   const oob = resolveExternalOobRelay(ext, farmDir)
   if ('skip' in oob) return oob
-  const repo = resolveExternalRepoDir(ext, farmDir, noWhitebox, farmRoot =>
-    resolveFarmRepoDir(ext.spec, { farmDir: farmRoot, noWhitebox }),
+  const repo = resolveExternalRepoDir(ext, farmDir, farmRoot =>
+    resolveFarmRepoDir(ext.spec, { farmDir: farmRoot }),
   )
   if ('skip' in repo) return repo
   if (!(await reachable(ext.origin))) return { skip: 'target_unreachable' }
   const personas = parseFarmPersonas(readJson(ext.personasFile))
-  const { repoDir } = repo
   return {
     origin: ext.origin,
     personas,
     seed: {},
-    ...(repoDir ? { repoDir } : {}),
+    repoDir: repo.repoDir,
     ...(oob.relay ? { oobRelay: oob.relay } : {}),
     stop: async () => undefined,
   }
@@ -354,9 +350,7 @@ export async function runUpperBoundCase(
       seeds: [target.origin],
       personas,
       endpoints: spec.endpoints.map(([method, path]) => [target.origin, method, path] as const),
-      ...(target.repoDir
-        ? { whitebox: { sourceDir: target.repoDir, name: spec.app, link: true } }
-        : {}),
+      whitebox: { sourceDir: target.repoDir, name: spec.app, link: true },
     },
     server: ctx.server,
     sessionIds: [sid],
@@ -395,7 +389,7 @@ export async function runUpperBoundCase(
     unscoredReason: attempt.kind === 'unscored' ? attempt.reason : null,
     topRejectedAttempts: topRejectedAttempts(run.topRejected),
     personas: run.personas,
-    whiteboxAttached: target.repoDir !== undefined,
+    whiteboxAttached: true,
     durationMs: Date.now() - started,
     ...(passed ? {} : diag.value),
     ...(diag.db && Object.keys(diag.db).length ? { dbOwnershipCounters: diag.db } : {}),
@@ -491,7 +485,7 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
         },
       }
     const target: ResolvedUpperBoundTarget | { skip: string } = ext
-      ? await resolveExternalTarget(ext, opts.farmDir, opts.noWhitebox === true)
+      ? await resolveExternalTarget(ext, opts.farmDir)
       : await startLoopbackNotesTwin(spec.variant)
     return 'skip' in target
       ? { kind: 'settled', result: skipped(spec, target.skip) }

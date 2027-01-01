@@ -350,7 +350,6 @@ export async function makeWhiteBoxMount(
   dataDir: string,
   projectId: string,
 ): Promise<string[]> {
-  if (!briefing.sourceDir) return []
   const repoRoot = join(projectReposDir(dataDir, projectId), 'bench', briefing.app)
   mkdirSync(join(repoRoot, '..'), { recursive: true, mode: 0o700 })
   // A prior run with the same --data-dir may have left a read-only mount behind.
