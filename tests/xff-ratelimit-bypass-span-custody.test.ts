@@ -65,6 +65,7 @@ function evaluate(
       rawResponseBody: null,
       actor: 'anon',
       timestampMs: T0 + r.offsetMs,
+      egressIp: '203.0.113.5',
       ...spanOf(r),
     })
     const digest = computeHostExchangeContentDigest(log.getExchange(r.id)!)

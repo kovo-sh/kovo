@@ -4,8 +4,9 @@
  *   - CLEAN: an app that restricts only writes of a record never has its `POST` search convicted on that restriction;
  *   - TP: the same search still convicts where reads of the record are restricted;
  *   - TWIN: a `POST` with any other live effect stays a write, and still convicts on a write restriction;
- *   - TWIN: so does a write that answers with the record it changed, where a DB sensor attests the change or the request
- *     itself says that it writes, and one whose disclosure only a later read or a delivery shows;
+ *   - TWIN: so does a write that answers with the record it changed, where a DB sensor attests the change, and one whose
+ *     disclosure only a later read or a delivery shows;
+ *   - CLEAN: a request that says it writes, and shows only what it answered, attests no write: its data convicts as disclosed;
  *   - CLEAN: a persisted GraphQL operation never says that it writes, since nobody read its document.
  * SYNTHETIC capsules on a generic app.
  */
@@ -197,6 +198,14 @@ describe('a write that answers with the record it changed, and no owner read bes
     assert.equal(convict(review, WRITE_RESTRICTED).kind, 'parsed', name)
   }
 
+  /** The request states a write, the host saw none: the record it served is the one thing a conviction can rest on. */
+  const isUnattestedWrite = (review: SealedEffectCase, name: string): void => {
+    assert.deepEqual(review.premise.operation, WRITE, name)
+    assert.ok(!offeredBasesOf(review.premise).includes(WRITE_RESTRICTED), name)
+    assert.equal(convict(review, WRITE_RESTRICTED).kind, 'fact_rejected', name)
+    assert.equal(convict(review, READ_RESTRICTED).kind, 'parsed', name)
+  }
+
   test('TP: a change the DB sensor attests is the effect, and a write restriction convicts', () => {
     for (const method of ['POST', 'PUT', 'PATCH']) {
       const review = reviewOf(echo(method), SENSOR_SAW_MUTATION)
@@ -205,15 +214,15 @@ describe('a write that answers with the record it changed, and no owner read bes
     }
   })
 
-  test('TP: with no sensor, a request that itself says it writes stays a write', () => {
+  test('with no sensor, a request that itself says it writes backs the disclosure, never the write', () => {
     for (const method of ['PUT', 'PATCH']) {
       const review = reviewOf(echo(method))
       assert.equal(review.effect.kind, 'disclosure', method)
-      isWriteReview(review, method)
+      isUnattestedWrite(review, method)
     }
     const query = 'mutation Close($id: ID!) { closeNote(id: $id) { id memo state } }'
     const mutation = echo('POST', '/graphql', { query, variables: { id: '7' } })
-    isWriteReview(reviewOf(mutation), 'graphql mutation')
+    isUnattestedWrite(reviewOf(mutation), 'graphql mutation')
   })
 
   test('clean twin: a sensor whose fact is intruded or a no-op leaves a POST search a read', () => {
@@ -281,12 +290,13 @@ describe('a GraphQL POST says that it writes only through a mutation document th
     }
   })
 
-  test('TP: with no sensor, a mutation document still states the write, alone or in a batch', () => {
+  test('with no sensor, a mutation document states a write that only a disclosure answers: no write convicts', () => {
     for (const sent of [MUTATION, { ...HASHED, ...MUTATION }, [HASHED, MUTATION]]) {
       const review = reviewOf(graphql(sent))
       assert.equal(review.effect.kind, 'disclosure')
       assert.deepEqual(review.premise.operation, WRITE)
-      assert.equal(convict(review, WRITE_RESTRICTED).kind, 'parsed')
+      assert.equal(convict(review, WRITE_RESTRICTED).kind, 'fact_rejected')
+      assert.equal(convict(review, READ_RESTRICTED).kind, 'parsed')
     }
   })
 })
