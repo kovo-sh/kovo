@@ -159,6 +159,7 @@ function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound
   const round: Omit<OobCausalHostRound, 'hostOrder'> = {
     wireAuthCustody: () => UNPROJECTED,
     binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
     runId: RUN,
     facts: factsOf([
       {
@@ -207,6 +208,7 @@ function storedRound(
   const round: Omit<OobCausalHostRound, 'hostOrder'> = {
     wireAuthCustody: () => UNPROJECTED,
     binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
     runId: RUN,
     facts: factsOf([
       {

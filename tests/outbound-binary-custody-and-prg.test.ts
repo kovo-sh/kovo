@@ -44,6 +44,7 @@ import {
   createProveHostKernel,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { brokerArmIdentityOf } from './helpers/broker-arm-identity.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -161,6 +162,7 @@ function judge(o: Round): string {
     ({ token, protocol: 'http', echoScan: 'whole', receivedAtMs }) as const
   const arming = buildOobCustodyCausalRequest({
     runId: RUN,
+    writerPrivilege: writerPrivilegeOf,
     facts,
     probe: { canary: brokerCanaryOf(PROBE), token: PROBE, exchangeId: 'probe' },
     control: {
