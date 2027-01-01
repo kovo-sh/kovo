@@ -480,7 +480,7 @@ export function grantCandidatesOf(
       const isWeighed = own === 'revocation_receipt' || own === 'same_actor_chain_write'
       return { grant: f, tie: isWeighed ? own : tie, basis }
     }
-    // It changed what the actor's role allows wherever it stands: the round's anchor does not clear it.
+    // It changed what the actor's role allows wherever it stands: neither the round's anchor nor its place as a control clears it.
     if (isAuthorityGrant(f)) return { grant: f, tie: 'tied', basis }
     if (controls.has(f.exchangeId)) return null
     if (reach.object(f)) return { grant: f, tie: tie === 'tied' ? wordTieOf(f) : tie, basis }
