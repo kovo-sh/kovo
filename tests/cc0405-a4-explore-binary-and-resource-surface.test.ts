@@ -204,7 +204,13 @@ describe('explore canary scan: archives and PDFs', () => {
 })
 
 /** What one round's ledgers hold once the viewer's page showed `html`, which loads `paths` (`null`: no Chromium). */
-async function visited(t: TestContext, runId: string, html: string, paths: readonly string[]) {
+async function visited(
+  t: TestContext,
+  runId: string,
+  html: string,
+  paths: readonly string[],
+  round: 0 | 1 = 0,
+) {
   const app = await loopbackLivePages(
     t,
     (hit, res) => {
@@ -231,7 +237,7 @@ async function visited(t: TestContext, runId: string, html: string, paths: reado
   const { state } = openRoundSandbox(
     core,
     7,
-    1,
+    round,
     { args: {}, caller: RUN_SESSION_CALLER },
     new Set(),
     new Map(),
@@ -265,6 +271,15 @@ describe('BrowserResourceSurface: what a page loads', () => {
     assert.ok(operations.includes('/api/scans') && operations.includes('/api/clips'), operations)
   })
 
+  test('a proof round keeps the same image out of its evidence', async t => {
+    const seen = await visited(t, 'surface-proof', '<img src="/api/scans/7">', ['/api/scans/7'], 1)
+    if (seen === null) return
+    assert.deepEqual(
+      seen.state.exchanges.map(e => e.path),
+      ['/page'],
+    )
+  })
+
   test('clean twin: a static image and the page bundle stay out of both', async t => {
     const html = '<link rel="stylesheet" href="/app.css"><img src="/logo.png">'
     const seen = await visited(t, 'surface-static', html, ['/logo.png', '/app.css'])
@@ -278,7 +293,7 @@ describe('BrowserResourceSurface: what a page loads', () => {
     assert.ok(!operations.includes('logo') && !operations.includes('app.css'), operations)
   })
 
-  test('media is undecided until answered; then only a plain file served to everybody is static', () => {
+  test('media is undecided until answered; then only a plain file not meant for one user is static', () => {
     const kindOf = (path: string, headers: Record<string, string>) =>
       answeredSurfaceOf('image', new URL(path, origin), headers).kind
     assert.equal(requestSurfaceOf('image').kind, 'unanswered_media')
@@ -289,10 +304,10 @@ describe('BrowserResourceSurface: what a page loads', () => {
     )
     const hashed = { 'cache-control': 'public, max-age=31536000, immutable' }
     assert.equal(kindOf('/a/logo.3fa9.png', hashed), 'static_media')
+    assert.equal(kindOf('/a/logo.png', {}), 'static_media', 'a file server may send no cache header')
     const dynamic: [string, Record<string, string>][] = [
       ['/scans/7', MODIFIED],
       ['/scan.png?id=7', MODIFIED],
-      ['/scans/7.png', {}],
       ['/scans/7.png', { ...MODIFIED, 'cache-control': 'private, max-age=60' }],
       ['/scans/7.png', { ...MODIFIED, 'cache-control': 'no-store' }],
       ['/scans/7.png', { ...hashed, vary: 'Accept, Cookie' }],

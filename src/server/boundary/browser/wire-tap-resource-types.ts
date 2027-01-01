@@ -84,19 +84,16 @@ export function carriesOperation(surface: BrowserResourceSurface): boolean {
 }
 
 /**
- * The URL names a file (an extension, no query) and the answer says it is one file for everybody: a file-system
- * `Last-Modified`, or a shared cache lifetime. An answer that is `private`, `no-store` or varies by credential never
- * is. Any doubt reads as a route, so the hop is recorded.
+ * The URL names a file (an extension, no query), and nothing in the answer says it is meant for one user: `private`,
+ * `no-store`, or a `Vary` on a credential. Many file servers send no cache header at all, so their silence reads as static.
  */
 function isServedStaticFile(url: URL, headers: HeaderBag): boolean {
   const file = url.pathname.slice(url.pathname.lastIndexOf('/') + 1)
   const dot = file.lastIndexOf('.')
   if (url.search !== '' || dot <= 0 || dot === file.length - 1) return false
-  const cacheControl = headerCI(headers, 'cache-control')
-  const directives = cacheControlDirectives(cacheControl)
+  const directives = cacheControlDirectives(headerCI(headers, 'cache-control'))
   if (directives.has('private') || directives.has('no-store')) return false
-  if (variesOnCredentials(headerCI(headers, 'vary'))) return false
-  return headerCI(headers, 'last-modified') !== '' || isImmutableCacheControl(cacheControl)
+  return !variesOnCredentials(headerCI(headers, 'vary'))
 }
 
 /**

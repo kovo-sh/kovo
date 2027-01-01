@@ -87,7 +87,9 @@ export async function loopbackLivePages(
       : { scopePolicy: { runId, mode: 'staging_isolated' as const, targetOrigins: [origin] } }
   const grant = makeLabGrant(origin, { tier: 3, personas, ...scoping }) as unknown as Grant
   // A page of a named run is only sent once that run's live target is sealed.
-  const broker = new (runId === null ? RequestBroker : SealedRunBroker)({ rejectUnauthorized: false })
+  const broker = new (runId === null ? RequestBroker : SealedRunBroker)({
+    rejectUnauthorized: false,
+  })
   const scoped = new ScopedBrowser(broker)
   const runtime = bindLiveSeamBrowser(scoped, grant, [origin], () => 'ex')
   if (runtime === null) throw new Error('the live browser seam did not bind')

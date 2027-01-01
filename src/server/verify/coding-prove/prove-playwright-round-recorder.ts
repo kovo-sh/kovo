@@ -7,6 +7,8 @@
  * one exchange id (the run recorder's), canary attribution, and host order ticks on the round's one causal axis (sent
  * when the hop was admitted to the broker, done when its response landed, before Chromium was fulfilled).
  *
+ * An image or media a route produced is committed in an explore round only: a proof round's evidence never holds one.
+ *
  * Every answered hop is committed losslessly, in the forms a `kovo.http` hop is: a repeated query key keeps each ordered
  * pair in `pathAndQuery` (the kernel view reads it whenever the single-value `query` record cannot carry every pair), and
  * a body that is not UTF-8 text (a binary upload) keeps its exact bytes in `wireRequestBody` beside a content digest as
@@ -379,6 +381,9 @@ export function openPlaywrightRoundRecorder(
     },
     commit: (hop: LiveRoundHop) => {
       const { request, exchange, url } = hop
+      const surface = requestSurfaceOf(request.resourceType)
+      // A proof settles on the operations it names: an image its page loads stays out of its evidence.
+      if (surface.kind === 'unanswered_media' && !state.explore) return null
       // The broker-attested principal of the hop (a hop the WireTap sent with no persona is anonymous on the wire).
       const persona = exchange.personaHandle ?? ANONYMOUS_PERSONA
       const shown = lease.kind === 'page' ? lease.documentRef : null
@@ -440,7 +445,6 @@ export function openPlaywrightRoundRecorder(
         voidSessionGaps(state.exchanges, exchange.personaSession, core.onCounter)
       const session = exchange.forkSession ?? UNREAD_FORK_SESSION
       recordForkScope(state, recorded.exchangeId, { dial: page }, session)
-      const surface = requestSurfaceOf(request.resourceType)
       recordDiffArmPageHop({ recorded, redirectedFrom: hop.redirectedFrom, surface })
       if (body.wire) core.onCounter?.(LIVE_ROUND_BYTES_BODY_SEALED)
       if (repeatsQueryKey(url)) core.onCounter?.(LIVE_ROUND_REPEATED_QUERY_RECORDED)

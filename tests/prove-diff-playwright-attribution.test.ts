@@ -65,7 +65,7 @@ type Fn = (...a: unknown[]) => unknown
  * `victimCanary` custody premise (the pre-probe planner's inputs); the structural core carries no transport, so a
  * planned arm's send fails and the sandwich counts it (a missing control is judged fail closed by the kernel).
  */
-function roundOf(deleteIntent = false) {
+function roundOf(deleteIntent = false, explore = false) {
   const counters: string[] = []
   const core = testProveHostCore({
     runId: 'run-diff-attribution',
@@ -75,7 +75,7 @@ function roundOf(deleteIntent = false) {
   })
   const state = {
     round: 1,
-    explore: false,
+    explore,
     session: 'r1:7',
     exchanges: [] as RecordedProveExchange[],
     canaries: deleteIntent
@@ -187,7 +187,7 @@ const isMisuse = (pattern: RegExp) => (err: unknown) =>
 
 describe('a differential: Tier-2 inference over page hops', () => {
   test('IMG: a recorded image beside the document is background; returned, or alone, it is the request', async () => {
-    const { state, tap } = roundOf()
+    const { state, tap } = roundOf(false, true)
     const { diff } = diffOf(state)
     const load = async (persona: string) => {
       const page = openLease(tap, persona)
