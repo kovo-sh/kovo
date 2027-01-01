@@ -8,6 +8,9 @@
  * A server that renews the session itself on every answer, so that the account's requests carry cookies no vault holds.
  *   TP     each is traced to an answer the same account got, here and over the real broker: the unused tokens come off;
  *   CLEAN  a cookie somebody else or nobody on record was given, one of unknown origin, and a hidden value keep them on.
+ * An unsigned request beside them.
+ *   TP     a guest's own cookie or header changes nothing;
+ *   CLEAN  one that used what an answer issued keeps that answer's tokens on.
  *
  * An explicit exemption ahead of the restriction a reviewer cites (an open inbox that merges contacts).
  *   CLEAN  the branch is open by design: it is acquitted, and a conviction that admits the open branch never settles;
@@ -281,17 +284,49 @@ describe('a server that renews the session on every answer', () => {
       .map(f => f.exchangeId)
   }
 
+  const settledWith = (before: readonly KisFact[]) => {
+    const probed = rolled(['p', 9, 'member', 'GET /docs/7'], 'sid-3', 'sid-4')
+    return settle(round(before, { probed, held: [ROOT] }))
+  }
+
   test('TP: renewed cookies are the account’s own, so what it never used comes off', () => {
     assert.deepEqual(strippedOf(chain(), 'sid-3'), ['g', 'p'])
     assert.deepEqual(strippedOf(chain().toReversed(), 'sid-3'), ['g', 'p'], 'in any order')
     const plain = { ...ownerWrite(), responseHeaders: JSON_TYPE }
-    const settled = (before: readonly KisFact[]) => {
-      const probed = rolled(['p', 9, 'member', 'GET /docs/7'], 'sid-3', 'sid-4')
-      return settle(round(before, { probed, held: [ROOT] }))
-    }
-    const without = settled(chain().map(f => (f.exchangeId === 'g' ? plain : f)))
+    const without = settledWith(chain().map(f => (f.exchangeId === 'g' ? plain : f)))
     assert.equal(without.code, null)
-    assert.deepEqual(settled(chain()), without)
+    assert.deepEqual(settledWith(chain()), without)
+  })
+
+  /** A request nobody is on record as sending, which carried the cookie `sent`. Its answer set none. */
+  const unsigned = (sent: string, over: Partial<KisFact> = {}): KisFact =>
+    rolled(['a', 5, null, 'GET /'], sent, 'unset', {
+      ...{ responseHeaders: JSON_TYPE, custody: { setCookieTransitions: [] } },
+      ...over,
+    })
+  const withHeader = (value: string): Partial<KisFact> => ({
+    requestHeaders: { ...JSON_TYPE, cookie: '[redacted]', 'x-guest': value },
+  })
+  /** The chain, with the owner's answer issuing a token the capsule shows in the clear. */
+  const shownChain = (): KisFact[] =>
+    chain().map(f => (f.exchangeId === 'g' ? { ...f, ...RENEWED } : f))
+
+  test('TP: an unrelated unsigned request with a guest cookie or header keeps no token on', () => {
+    assert.deepEqual(strippedOf([...chain(), unsigned('guest-1')], 'sid-3'), ['g', 'p'])
+    const custom = unsigned('guest-1', withHeader('web'))
+    assert.deepEqual(strippedOf([...chain(), custom], 'sid-3'), ['g', 'p'], 'a custom header')
+    // The probe's own answer issued a hidden value, which the guest's token may be; the owner's is shown and differs.
+    const csrf = unsigned('guest-1', withHeader(FIRST))
+    assert.deepEqual(strippedOf([...shownChain(), csrf], 'sid-3'), ['g'], 'a CSRF token')
+    const settled = settledWith([...shownChain(), unsigned('guest-1')])
+    assert.deepEqual(settled, { code: null, shown: ['g'] }, 'the lead reaches its reviewer')
+  })
+
+  test('CLEAN: an unsigned request that used what the answer issued keeps it on', () => {
+    assert.deepEqual(strippedOf([...chain(), unsigned('owner-2')], 'sid-3'), ['p'], 'its cookie')
+    const spelled = unsigned('guest-1', withHeader(FRESH))
+    assert.deepEqual(strippedOf([...shownChain(), spelled], 'sid-3'), [], 'its token')
+    assert.deepEqual(settledWith([...shownChain(), spelled]), POLLUTED, 'the lead stays closed')
   })
 
   /** The broker's own trace of a renewed cookie, when the answer that set it is not in the capsule. */

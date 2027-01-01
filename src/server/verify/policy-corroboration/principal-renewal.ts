@@ -175,8 +175,9 @@ function areAllItsOwn(
  * `snapshot` with the credential headers taken off each answer whose tokens the probe's account never used: every credential
  * that account sent is its own (`areAllItsOwn`), none is a cookie the answer set, and none of its requests spells an issued
  * value. Without that custody, or when the probe ran under a session nothing ties to the account, nothing is taken off
- * (fail closed). A request nobody is on record as sending may be the account's own. `inOrder`: the order of two exchanges
- * the host stamped on no common axis.
+ * (fail closed). A request nobody is on record as sending may be the account's own: it may carry a visitor's credentials,
+ * but one that used what an answer issued keeps that answer whole. `inOrder`: the order of two exchanges the host stamped
+ * on no common axis.
  */
 export function withoutUnusedRenewals(
   snapshot: KernelInputSnapshotV1,
@@ -197,7 +198,8 @@ export function withoutUnusedRenewals(
   // An anonymous probe has no principal to keep.
   if ((sentAtomsOf(probe)?.length ?? 0) === 0) return snapshot
   const ofAccount = facts.filter(f => f.actorPersona === null || account.has(f.actorPersona))
-  if (!areAllItsOwn(facts, ofAccount, account, held, inOrder)) return snapshot
+  const signedOfAccount = facts.filter(f => f.actorPersona !== null && account.has(f.actorPersona))
+  if (!areAllItsOwn(facts, signedOfAccount, account, held, inOrder)) return snapshot
   const isUnused = (f: KisFact): boolean => {
     const [issued, minted] = [issuedCredentialsOf(f), mintedCookiesOf(f)]
     if (issued === null || minted === null) return false
