@@ -20,7 +20,7 @@ env:
   KOVO_POOL_OFF: '1'
 
 # Wall-clock layout (Plan K): every job runs in parallel and `verify` aggregates them fail-closed.
-#   static-and-typecheck | fast-tests x4 | e2e-ui x4 | boundaries | docker-smoke  ->  verify
+#   static-and-typecheck | fast-tests x4 | e2e-ui x4 | boundaries | docker-smoke | plain-docker-suites  ->  verify
 # Caching policy (all caches are semantics-free accelerators; a miss only costs time):
 #   - NODE_COMPILE_CACHE (/tmp/node-compile-cache): V8 code cache, content-hash keyed and Node-version
 #     namespaced by Node itself, so stale entries are rejected. Keyed per job/shard + lockfile.
@@ -449,6 +449,38 @@ jobs:
       - name: Production kovo container full-stack 0-LLM E2E smoke (compose parity, /health, SSR / + assets, CLI scan, real worker session, SSR run view)
         run: bash scripts/docker-prod-smoke.sh --kovo-image kovo-ci-smoke:local --worker-image kovo-worker:local
 
+  plain-docker-suites:
+    # Every Docker suite that a landing may have run on an arm64 Mac only (scripts/lib/mac-docker-group.mts), here on amd64.
+    # The same tag rule selects them, so a new suite is in without an edit.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # Checkout creates only the pushed branch, but some checks and suites compare against a local `main`.
+      # Pinned by tests/ci-verify-workflow.test.ts in every full-history job.
+      - name: Create local main for release-branch checks
+        if: startsWith(github.ref, 'refs/heads/release/v')
+        run: |
+          git show-ref --verify --quiet refs/remotes/origin/main || git fetch --no-tags origin main:refs/remotes/origin/main
+          git branch -f main origin/main
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.14.0'
+          cache: npm
+      - run: npm ci
+      - run: npm run worker:install
+      - name: Run them (fail-closed; the suites never pull, so their images are pulled here)
+        env:
+          KOVO_REQUIRE_DOCKER_TESTS: '1'
+        run: |
+          set -euo pipefail
+          suites="$(node scripts/lib/mac-docker-suites.mts)"
+          cut -f2 <<<"$suites" | tr ' ' '\n' | sort -u | xargs -n1 docker pull --quiet
+          cut -f1 <<<"$suites" | xargs node --test --test-concurrency=4
+
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -458,6 +490,7 @@ jobs:
       - e2e-ui
       - boundaries
       - docker-smoke
+      - plain-docker-suites
     if: always()
     steps:
       - name: Require every verification job and matrix shard to succeed
@@ -465,7 +498,7 @@ jobs:
         # non-success result, on a required job missing from `needs`, and on an unlisted `needs` entry.
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          REQUIRED_JOBS: static-and-typecheck fast-tests e2e-ui boundaries docker-smoke
+          REQUIRED_JOBS: static-and-typecheck fast-tests e2e-ui boundaries docker-smoke plain-docker-suites
         run: |
           set -euo pipefail
           failed=0
