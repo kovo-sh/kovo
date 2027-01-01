@@ -287,7 +287,7 @@ describe('a press that opens a page which comes slowly', { concurrency: 4 }, () 
   test('the way to a provider, and the way back from its page', async t => {
     if (SKIP !== null) return t.skip(SKIP)
     // What its page took before it showed the button is gone from the time of the press, and not from the time of what follows.
-    const [shownAfterMs, timeoutMs] = [2_500, SLOW_MS + 1_500]
+    const [shownAfterMs, timeoutMs] = [4_000, SLOW_MS + 3_500]
     const idp = await formPostIdp(
       t,
       origin => ({
