@@ -7,7 +7,7 @@ import { forgottenUsersNow } from './lab-clerk-events.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
 import { keyPlace, keyReceived, keyReceivedText, withReceivedKey } from './model-key-state.mjs'
-import { aKey, askedPlace, samePlace, wantedPlace, withAskedPlace } from './model-providers.mjs'
+import { aKey, askedPlace, placeOfCall, samePlace, wantedPlace, withAskedPlace } from './model-providers.mjs'
 import { dropPendingKey, movePendingKey, pendingKeyFile, pendingKeyRecord, signInNow } from './openrouter-signin.mjs'
 import { withInstallBehind } from './install-behind.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
@@ -245,7 +245,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     }
     let typed = null
     if (flags['key-prompt']) {
-      const place = wantedPlace(stateOfCall())
+      const place = placeOfCall(flags, stateOfCall())
       const got = await deps.promptKey(place)
       if (got.kind !== 'key') return emitKeyPromptIssue(ctx, emit, home, got, place)
       // From here on the typed key takes the exact `--key-stdin` path.
@@ -420,7 +420,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     // A new wish: a key of that provider that was passed over before counts again.
     if (!samePlace(asked, wantedPlace(state))) state = { ...state, passedKeys: [] }
     saveSetupState(home, (state = withAskedPlace(state, asked)))
-    movePendingKey(home, asked)
+    movePendingKey(home, placeOfCall(flags, state))
   }
   if (flags['found-key'] === 'no') state = await declineWaitingKey(ctx, home, state, deps)
   // No agent has driven setup: a terminal `--key-prompt` goes on through the later steps like plain `kovo setup`.

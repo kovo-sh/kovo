@@ -13,9 +13,10 @@ import { creditWarning } from './model-credit.mjs'
 import { savedModels, switchToSaved, useOnly } from './model-in-use.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import {
-  aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace,
-  untestedNote, wantedPlace,
+  aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeInUse, placeOfCall, placeOfModel, placeRecord, providerAt,
+  recordedPlace, untestedNote, wantedPlace,
 } from './model-providers.mjs'
+import { profileBefore } from './model-region.mjs'
 import { typedKeyRequest } from './openrouter-auth.mjs'
 import { dropPendingKey, pendingKeyPlace, pendingKeyRecord, readSignInState } from './openrouter-signin.mjs'
 import { askedLater, settleReport, SIGN_IN } from './reports.mjs'
@@ -38,7 +39,7 @@ import { failedProvider } from './signin-failure.mjs'
  *   failure: import('./setup-state.mjs').SignInFailure }>} `failure` is noted for a `kovo wait`, whoever has its turn at setup
  */
 export async function keepGivenKey(ctx, home, state, flags, deps) {
-  const place = wantedPlace(state)
+  const place = placeOfCall(flags, state)
   const prepared = await deps.prepareOpenRouter(ctx, { keyStdin: true, place })
   if (prepared.kind !== 'prepared') {
     const command = isPassed(state.steps.model_key) ? FINISH_MODEL_KEY : STEP_COMMAND_RESUME
@@ -235,22 +236,27 @@ export async function modelKeyStep(ctx, home, state, flags, deps, how) {
   const before = ENVIRONMENT.includes(details.source) ? [] : savedKeys(state)
   const marks = [...before, ...(taken.mark === undefined ? [] : [taken.mark])]
   const note = details.source === 'saved_before' ? null : untestedNote(recordedPlace(details), placeInUse(state))
-  await useOnly(ctx, home, state, details, deps, how.say)
+  await useOnly(ctx, home, state, details, taken.isAsked === true, deps, how.say)
   return { kind: taken.kind, outcome: completed({ ...details, ...(marks.length === 0 ? {} : { savedKeys: marks }) }), note }
 }
 
-/** The key of {@link modelKeyStep}; `mark`: of the key it has saved, when Kovo has seen that one. */
+/**
+ * The key of {@link modelKeyStep}; `mark`: of the key it has saved, when Kovo has seen that one; `isAsked`: the user asked for the region of
+ * its model.
+ */
 async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inChat, ask, show, say }) {
-  const place = wantedPlace(state)
+  const place = placeOfCall(flags, state)
+  const before = { earlier: profileBefore(state), say }
   const ends = (result, at = place) => ({
     kind: /** @type {const} */ ('outcome'),
     outcome: modelOutcome(result, liveSignInUrl(ctx, home, flags), command, at),
+    isAsked: at.isAsked,
   })
   if (keyReceived(home)) {
     show(modelKeySource(home, flags, { kind: 'none' }))
     // It can be of another provider: the user typed it while a setup was at work.
     const at = pendingKeyPlace(home)
-    const saved = await saveKeptKey(ctx, home, deps)
+    const saved = await saveKeptKey(ctx, home, deps, before)
     return { ...ends(saved, at), mark: saved.mark }
   }
   // A sign-in that is finished is newer than all that was there before.
@@ -262,8 +268,8 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   // Only a server with data of before can have a model there.
   const hasModels = isPassed(state.steps.model_key) || state.keptKey !== undefined
   if (chosen && hasModels && sink === 'save' && !signedIn && !another) {
-    const switched = await switchToSaved(ctx, home, place, deps)
-    if (switched !== null) return { kind: 'outcome', outcome: switched }
+    const switched = await switchToSaved(ctx, home, place, before.earlier, deps, say)
+    if (switched !== null) return { kind: 'outcome', outcome: switched, isAsked: place.isAsked }
   }
   /** @returns {Promise<import('./found-model-key.mjs').FoundKey>} */
   const look = async () => {
@@ -277,7 +283,7 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     // A yes also takes back an earlier no to that key; a no is also about the kept key.
     const { passedKeys, keptKey, ...rest } = loadSetupState(home, ctx.now())
     // Without the kept key nothing else would say that the user has chosen its provider.
-    const choice = keptKey === undefined || isOpenRouter(place) ? {} : { modelProvider: place }
+    const choice = keptKey === undefined || isOpenRouter(place) ? {} : { modelProvider: wantedPlace(state) }
     // The server still has that key, and uses it until there is another.
     const declined = keptKey === undefined ? {} : { declinedKeyPlace: recordedPlace(keptKey) }
     if (declines) saveSetupState(home, { ...choice, ...rest, ...declined, ...(passedKeys === undefined ? {} : { passedKeys }) })
@@ -332,7 +338,7 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
       say(`The key ${which} has too little credit for a scan, so Kovo does not take it in place of the saved one.`)
       continue
     }
-    const saved = sink === 'stage' ? null : await deps.saveOpenRouter(ctx, localConnection(ctx, home), { ...prepared, place: at })
+    const saved = sink === 'stage' ? null : await deps.saveOpenRouter(ctx, localConnection(ctx, home), { ...prepared, place: at }, before)
     if (saved?.kind === 'blocked' && saved.answered && !isOpenRouter(at)) {
       // Only its test call shows what else is wrong with such a key, and setup would find it again each time.
       passOver(ctx, home, found.key)

@@ -27,10 +27,11 @@ import { redactText } from './fix-prompt.mjs'
 import { forgetKeyLine } from './key-line.mjs'
 import { loadOffAnswer, resolveConnection } from './rpc.mjs'
 import { isPlace, OPENROUTER_PLACE, OTHER_PROVIDERS } from './model-providers.mjs'
+import { profileBefore } from './model-region.mjs'
 import { HOST_PROCESSES, isSameProcess, isSurelySameProcess, processMark } from './process-identity.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
 import { acquireLockFile, lockRecord, mtimeOrNull } from './setup-lock.mjs'
-import { aboutNow, SIGN_IN_STAGES } from './setup-state.mjs'
+import { aboutNow, loadSetupState, SIGN_IN_STAGES } from './setup-state.mjs'
 import { recordSignInFailure, supersedeSignInFailure } from './signin-failure.mjs'
 import { CliError, createContext } from './util.mjs'
 
@@ -301,8 +302,8 @@ export const pendingKeyPlace = home => splitRecord(pendingKeyRecord(home) ?? '')
 
 /** @param {string} record */
 function splitRecord(record) {
-  const [provider, region] = record.split('\n', 1)[0].split(' ')
-  const place = { provider, region }
+  const [provider, region, asked] = record.split('\n', 1)[0].split(' ')
+  const place = { provider, region, ...(asked === 'asked' ? { isAsked: true } : {}) }
   return isPlace(place) ? { place, text: record.slice(record.indexOf('\n') + 1) } : { place: OPENROUTER_PLACE, text: record }
 }
 
@@ -321,7 +322,8 @@ async function protectedText(ctx, text) {
 }
 
 /** The line above a kept key. @param {import('./model-providers.mjs').ModelPlace} place */
-export const pendingKeyHead = place => (place.provider === 'openrouter' ? '' : `${place.provider} ${place.region}\n`)
+export const pendingKeyHead = ({ provider, region, isAsked }) =>
+  provider === 'openrouter' ? '' : `${provider} ${region}${isAsked ? ' asked' : ''}\n`
 
 /**
  * Keep an accepted key until the server can save it; it replaces an older one.
@@ -338,7 +340,8 @@ export async function stageModel(ctx, home, { key, source, credit, place = OPENR
 }
 
 /**
- * The user wants `place` now: a kept key of another provider is not saved any more, and one of the same provider is for that region.
+ * The user wants `place` now: a kept key of another provider is not saved any more, and one of the same provider is for
+ * the region they ask for.
  * @param {string} home @param {import('./model-providers.mjs').ModelPlace} place
  */
 export function movePendingKey(home, place) {
@@ -348,7 +351,7 @@ export function movePendingKey(home, place) {
     if (record === null) return
     const { place: before, text } = splitRecord(record)
     if (before.provider !== place.provider) rmSync(pendingKeyFile(home), { force: true })
-    else if (before.region !== place.region) writePrivateFile(pendingKeyFile(home), `${pendingKeyHead(place)}${text}`)
+    else if (place.isAsked) writePrivateFile(pendingKeyFile(home), `${pendingKeyHead(place)}${text}`)
   })
 }
 
@@ -432,7 +435,9 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     if (config.conn === null) throw new CliError('No Kovo server to save the OpenRouter key to.')
     const session = resolveConnection({ ...ctx, env: {} }, { home, url: config.conn.url })
     if (!isMine()) return replaced()
-    const saved = await saveOpenRouter(ctx, { ...session, origin: config.conn.origin }, prepared)
+    const earlier = profileBefore(loadSetupState(home, ctx.now()))
+    // OpenRouter offers every choice, so there is nothing to say.
+    const saved = await saveOpenRouter(ctx, { ...session, origin: config.conn.origin }, prepared, { earlier, say: () => {} })
     if (saved.kind === 'ready') {
       answer(connected())
       const { source, profileId, profileName, model, credit } = saved

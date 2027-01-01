@@ -7,7 +7,8 @@ import { CliError } from './util.mjs'
 /**
  * @typedef {'openrouter' | 'deepinfra' | 'fireworks' | 'together' | 'parasail'} ProviderId
  * @typedef {'any' | 'us'} Region
- * @typedef {{ provider: ProviderId, region: Region }} ModelPlace where the model runs; `us`: only on hosts in the United States
+ * @typedef {{ provider: ProviderId, region: Region, isAsked?: true }} ModelPlace where the model runs; `us`: only on hosts in the United
+ *   States; `isAsked`: the user asks for that region now, so it counts before the one of a saved model ({@link placeOfCall})
  * @typedef {{ id: ProviderId, name: string, endpoint: string, model: string, protocol: 'responses' | 'chat-completions',
  *   keysUrl: string, variables: readonly string[], hasUs: boolean, tested: boolean }} Provider `variables`: the environment
  *   variables programs read its key from; `hasUs`: it has a choice of region that setup offers; `tested`: somebody has run Kovo there
@@ -153,6 +154,16 @@ export function placeInUse({ steps: { model_key: step }, keptKey, declinedKeyPla
  */
 export const wantedPlace = state => state.modelProvider ?? placeInUse(state) ?? OPENROUTER_PLACE
 
+/**
+ * {@link wantedPlace} in a call with `flags`, which says whether the user asks for its region.
+ * @param {Record<string, unknown>} flags @param {KeyState} state @returns {ModelPlace}
+ */
+export function placeOfCall(flags, state) {
+  const place = wantedPlace(state)
+  // `any` can be there without a word of the user; `us` cannot.
+  return flags['model-region'] !== undefined || state.modelProvider?.region === 'us' ? { ...place, isAsked: true } : place
+}
+
 /** The title of the key step as setup stands now. @param {KeyState} state */
 export function keyTitleNow(state) {
   const isOpen = state.modelProvider === undefined && placeInUse(state) === null
@@ -197,8 +208,8 @@ export function withAskedPlace(state, place) {
 }
 
 /** The options that name `place` in a command. Without them setup means OpenRouter. @param {ModelPlace} place */
-export const placeArgs = ({ provider, region }) =>
-  provider === 'openrouter' ? [] : ['--model-provider', provider, ...(region === 'us' ? ['--model-region', 'us'] : [])]
+export const placeArgs = ({ provider, region, isAsked }) =>
+  provider === 'openrouter' ? [] : ['--model-provider', provider, ...(region === 'us' || isAsked ? ['--model-region', region] : [])]
 
 /**
  * For a provider nobody has tried with a real account, when Kovo did not use it before; else null.
