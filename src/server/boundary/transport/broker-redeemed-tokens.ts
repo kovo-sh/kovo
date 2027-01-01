@@ -34,6 +34,15 @@ export const redeemedForkScopeOf = (
     ? { kind: 'fork', forkId: dial.forkId }
     : { kind: 'canonical' }
 
+/** The copy of the target a request is addressed to. */
+export function targetCopyOf(req: {
+  readonly origin: string
+  readonly forkDial?: RuntimeForkDial | undefined
+}): RedeemedForkScope {
+  const origin = toCanonicalOrigin(req.origin)
+  return origin === null ? { kind: 'canonical' } : redeemedForkScopeOf(req.forkDial, origin)
+}
+
 /** One round's captured-artifact scope: the run, the round's broker handle (`egress.roundId`), the fork, the origin. */
 export interface RedeemedTokenScope {
   readonly runId: string
