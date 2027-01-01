@@ -192,12 +192,13 @@ describe('Root prove fan-out onto unproved served routes', () => {
       outstandingProofFamilies: ['authz'],
       untriedProofFamilies: ['authz'],
       params: { kind: 'undeclared' },
-      ...{ sibling2xxPersonas: [], siblingReadOwners: [], siblingWrites: [] },
+      ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },
       untestedPersonas: [],
     }
     const [item] = frontierItemsOf({
-      ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [], wireAnomalies: [] },
-      ...{ getOnlyPaths: [], unplacedGraphql: [], dirs: null, tracedSinks: [] },
+      ...{ open: [row], unsentMutating: [], unsentSourceReads: [], unsentAllowed: [] },
+      ...{ unsentForms: [], wireAnomalies: [], getOnlyPaths: [], unplacedGraphql: [] },
+      ...{ dirs: null, tracedSinks: [] },
       rankOf: () => null,
       paramsOf: () => ({ kind: 'undeclared' }),
     })

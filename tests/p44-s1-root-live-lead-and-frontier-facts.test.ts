@@ -154,7 +154,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
     next.split('\n').slice(1),
     [
       `[host facts] unproved_served_claims=2 [GET /openapi.json ${OPEN}; GET /api/items/:id ${OPEN}]`,
-      '[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_2xx=bob)]',
+      '[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_acted=bob)]',
     ],
     'the footer keeps counts, each served read has a row, and no lead has one',
   )
