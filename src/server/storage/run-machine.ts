@@ -1,5 +1,5 @@
 /** What a run can be, what can happen to it, and what follows. `RunsRepository` owns the stored state (`interlock/owner.ts`). */
-import type { Run as RunRow } from '../../domain.ts'
+import type { RunStatus as Status } from '../../domain.ts'
 import { type AnyOf, events, ignore, machine, nothing, oneOf, states, words } from '../interlock/machine.ts'
 
 export const Phase = words({
@@ -70,7 +70,6 @@ export const run = machine<typeof Run, typeof On, No, object>(Run, On, {
 })
 
 // The two columns of the run row
-type Status = RunRow['status']
 const STATUS = {
   Waiting: 'waiting', Running: 'running', Paused: 'paused', OverBudget: 'budget_paused', Stopped: 'stopped', Failed: 'failed', Complete: 'complete',
 } as const satisfies Readonly<Record<Run['kind'], Status>>
