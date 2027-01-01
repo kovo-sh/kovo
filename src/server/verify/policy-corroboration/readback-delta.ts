@@ -32,6 +32,7 @@ import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import type { DecodedRequest } from '../../protocol/operation-types.ts'
 import {
   foldStatus,
+  outcomeIsAuthDenial,
   outcomeIsNotFound,
   outcomeIsOk,
 } from '../../protocol/wire-outcome.ts'
@@ -630,7 +631,7 @@ interface QuietViews {
 
 /** The probe's own request, sent without any credential strictly before or after it and refused for that: it wrote nothing. */
 function isRefusedBareCopy(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
-  if ((f.status !== 401 && f.status !== 403) || !isCredentialFree(snapshot, f)) return false
+  if (!outcomeIsAuthDenial(foldStatus(f.status)) || !isCredentialFree(snapshot, f)) return false
   const asked = requestKeyOf(probe)
   const isOrdered = surelyBefore(f, probe, false) || surelyBefore(probe, f, false)
   return isOrdered && asked !== null && requestKeyOf(f) === asked

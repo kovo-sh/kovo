@@ -44,8 +44,9 @@ export function jsonViewOf(f: KisFact): unknown {
 
 type LeafPath = ScalarLeaf[0]
 
+/** `undefined` is no scalar: it stands for a read that shows no whole state. */
 const isScalar = (value: unknown): boolean =>
-  value === null || ['string', 'number', 'boolean'].includes(typeof value)
+  value === null || (value !== undefined && typeof value !== 'object')
 
 /**
  * The scalars that differ between two views of one shape. `null`: something else differs. Any difference within a list is

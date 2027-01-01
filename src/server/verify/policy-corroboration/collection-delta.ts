@@ -175,8 +175,7 @@ function isNamedEntry(entries: readonly unknown[], at: number, ids: ReadonlySet<
 
 /** Some list lost every entry it had. */
 export const emptiesList = (change: CollectionChange): boolean =>
-  change.kind === 'removed' &&
-  change.runs.some(({ entries, count }) => entries.length === count)
+  change.kind === 'removed' && change.runs.some(({ entries, count }) => entries.length === count)
 
 /**
  * Some list of the document lost the one entry `ids` name and kept the others as they were, whatever else changed beside

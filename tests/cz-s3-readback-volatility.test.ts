@@ -16,7 +16,11 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { proveOnForks, TWO_WORKSPACES, useAuthzLoopbackHost } from './helpers/authz-core-loopback.ts'
+import {
+  proveOnForks,
+  TWO_WORKSPACES,
+  useAuthzLoopbackHost,
+} from './helpers/authz-core-loopback.ts'
 import {
   loopbackKisCapture,
   loopbackProveHost,
@@ -148,17 +152,33 @@ test('B + C: the removed entry alone is credited, and no twin is', async t => {
     facts: [...s.facts, { ...bare, exchangeId: 'beside', ...over }],
   })
   assert.notEqual(deltaOf(beside({})), null, 'a second refused copy still writes nothing')
-  const same = withFact(s, first, relisted(first, r => r))
+  const same = withFact(
+    s,
+    first,
+    relisted(first, r => r),
+  )
   assert.notEqual(deltaOf(same), null, 'rewriting a read alone changes nothing')
   const emptied = withFact(
-    withFact(withFact(s, first, relisted(first, r => r.slice(1))), second, {
-      ...relisted(second, r => r.slice(1)),
-    }),
+    withFact(
+      withFact(
+        s,
+        first,
+        relisted(first, r => r.slice(1)),
+      ),
+      second,
+      {
+        ...relisted(second, r => r.slice(1)),
+      },
+    ),
     last,
     relisted(last, () => []),
   )
   const twins: Readonly<Record<string, KernelInputSnapshotV1>> = {
-    'the list changed by itself before': withFact(s, first, relisted(first, r => [...r, stray])),
+    'the list changed by itself before': withFact(
+      s,
+      first,
+      relisted(first, r => [...r, stray]),
+    ),
     'one row changed by itself before': withFact(
       s,
       first,
@@ -188,7 +208,10 @@ test('B + C: the removed entry alone is credited, and no twin is', async t => {
     }),
   }
   for (const [why, twin] of Object.entries(twins)) assert.equal(deltaOf(twin), null, why)
-  assert.equal(counterpartyDeletionOf(emptied, probeOf(emptied), () => true), null)
+  assert.equal(
+    counterpartyDeletionOf(emptied, probeOf(emptied), () => true),
+    null,
+  )
   assert.notEqual(
     counterpartyDeletionOf(s, probe, () => true),
     null,
@@ -235,7 +258,9 @@ await kovo.probe(() => edit('mia', id))`,
   test('only the entry the probe named counts, whatever moved beside the list', () => {
     const [a, b] = [{ id: 'n-1' }, { id: 'n-2' }]
     const ids = new Set(['n-2'])
-    assert.ok(lostNamedEntry({ at: 1, data: { rows: [a, b] } }, { at: 2, data: { rows: [a] } }, ids))
+    assert.ok(
+      lostNamedEntry({ at: 1, data: { rows: [a, b] } }, { at: 2, data: { rows: [a] } }, ids),
+    )
     assert.ok(!lostNamedEntry({ rows: [a, b] }, { rows: [b] }, ids))
     assert.ok(!lostNamedEntry({ rows: [a, b] }, { rows: [a, b] }, ids))
     assert.ok(!lostNamedEntry({ rows: [a, b] }, { error: 'late' }, ids))
