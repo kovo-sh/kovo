@@ -47,11 +47,15 @@ async function take(t, drive, mounts) {
 }
 
 for (const drive of ['W', 'C'])
-  test(`the copies of a Kovo home on ${drive}: go while only WSL's own mounts are there`, POSIX, async t => {
-    const { result, isLeft } = await take(t, drive, [])
-    assert.equal(result.code, 0, result.stderr)
-    assert.equal(isLeft, false)
-  })
+  test(
+    `the copies of a Kovo home on ${drive}: go while only WSL's own mounts are there`,
+    POSIX,
+    async t => {
+      const { result, isLeft } = await take(t, drive, [])
+      assert.equal(result.code, 0, result.stderr)
+      assert.equal(isLeft, false)
+    },
+  )
 
 for (const at of ['/mnt/w', '/mnt/w/Users'])
   test(`nothing of a Kovo home on W: goes while ${at} is attached`, POSIX, async t => {
