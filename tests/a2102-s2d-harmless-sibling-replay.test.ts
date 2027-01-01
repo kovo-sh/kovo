@@ -34,7 +34,10 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const USERS = ['alice', 'bob'] as const
 const sessionOf = (user: string) => `${user}-session-5f0c71d2`
-const slug = () => randomBytes(4).toString('base64url').replaceAll(/[-_0-9]/g, 'x') + 'Zk'
+const slug = () =>
+  randomBytes(4)
+    .toString('base64url')
+    .replaceAll(/[-_0-9]/g, 'x') + 'Zk'
 
 interface App {
   /** The id a created item is served under. */
@@ -117,8 +120,7 @@ async function startLab(t: TestContext, app: App, { serves = () => true, refreez
     kind: 'bound',
     port: {
       // Each attestation names a starting state of its own.
-      forkability: signal =>
-        refreezes ? forkableAtS0(signal) : (frozen ??= forkableAtS0(signal)),
+      forkability: signal => (refreezes ? forkableAtS0(signal) : (frozen ??= forkableAtS0(signal))),
       fork: async () => {
         asked += 1
         if (!serves(asked)) return { kind: 'unavailable', reason: 'live_mount_shared' }
@@ -248,7 +250,10 @@ describe('a payload stored on an append-only route (real Chromium)', () => {
           .replace(valueOf(harmless[0]!), valueOf(payload[0]!)),
         payload[0],
       )
-      assert.ok(harmless[0]!.includes(KOVO_EXECUTION_ATTESTATION_BINDING), 'other slots are as sent')
+      assert.ok(
+        harmless[0]!.includes(KOVO_EXECUTION_ATTESTATION_BINDING),
+        'other slots are as sent',
+      )
     })
 })
 

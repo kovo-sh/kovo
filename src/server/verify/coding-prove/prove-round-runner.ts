@@ -408,7 +408,10 @@ async function runIsolatedRound(
     // A harmless pass stored no payload: there is nothing to judge, and its fork is already gone.
     if (sibling.kind === 'harmless_sibling') {
       const path = inferPathTemplate(input, state)
-      return { result: rejectedSettlement(path, 'browser_exec_clean_twin_missing', ''), hostGap: null }
+      return {
+        result: rejectedSettlement(path, 'browser_exec_clean_twin_missing', ''),
+        hostGap: null,
+      }
     }
     // Settle BEFORE `afterEach` cleanups so a deferred DELETE cannot launder publicness into a 404.
     // A settlement send's transport failure rejects the round (fail closed) instead of crashing the prove call.

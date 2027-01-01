@@ -229,8 +229,7 @@ async function runRoundScriptPhase(
       }
     }
     const start = (): unknown => {
-      if (raceTwins.kind === 'replaying')
-        return runRaceTwinPasses(core, state, raceTwins, runPass)
+      if (raceTwins.kind === 'replaying') return runRaceTwinPasses(core, state, raceTwins, runPass)
       if (sibling.kind !== 'harmless_sibling') return runScript()
       const sweepOf = () => roundRenderSweepOf(core, state)
       return runHarmlessSiblingPass(core, state, sibling, sweepOf, runPass)

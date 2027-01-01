@@ -60,7 +60,7 @@ import {
 } from './prove-browser-exec-judged-class.ts'
 import {
   demandSiblingReplay,
-  harmlessPageText,
+  harmlessText,
   nextSinkNonceOf,
 } from './prove-browser-exec-sibling-pass.ts'
 import { storedPrewriteTwinBlockerOf } from './prove-browser-exec-twin-blocker.ts'
@@ -201,7 +201,7 @@ export function roundBrowserCustody(
     openWriteSeal,
     resolveUrl: (href: string, recipient: NonceRecipient) => {
       admitRelease(href)
-      const sent = harmlessPageText(state, href)
+      const sent = harmlessText(state, href)
       const url = new URL(substituteUrlHandles(sent, targetOrigin, state.mints))
       // The fragment feeds client-side DOM sinks; the URL setter percent-encodes any unsafe plaintext byte.
       url.hash = replaceHandlesRaw(url.hash, state.mints)
@@ -209,7 +209,7 @@ export function roundBrowserCustody(
     },
     resolveText: (text: string, recipient: NonceRecipient) => {
       admitRelease(text)
-      const sent = replaceHandlesRaw(harmlessPageText(state, text), state.mints)
+      const sent = replaceHandlesRaw(harmlessText(state, text), state.mints)
       return released(sent, recipient, 'page_value')
     },
     resolveMatcher: (text: string) => ({ hostMatcher: replaceHandlesRaw(text, state.mints) }),

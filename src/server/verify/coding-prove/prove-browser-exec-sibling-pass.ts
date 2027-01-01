@@ -96,29 +96,32 @@ const byLeaf = (text: string, map: (slot: string) => string): string =>
   // @syntactic-regex: rfc RFC 8259 §7 JSON string literal
   asJsonText(text) === null ? map(text) : text.replace(JSON_STRING_RE, map)
 
-/** A value a page of the harmless pass is handed (any other round: `text` itself). */
-export function harmlessPageText(state: SlotRound, text: string): string {
+/** A header or a page value the harmless pass sends for `text` (any other round: `text` itself). */
+export function harmlessText(state: SlotRound, text: string): string {
   return slotMapperOf(state)?.(text) ?? text
 }
 
+/** A JSON body the harmless pass sends for `text` (any other round: `text` itself). */
+export function harmlessJsonText(state: SlotRound, text: string): string {
+  const map = slotMapperOf(state)
+  return map === null ? text : byLeaf(text, map)
+}
+
 /**
- * The request the harmless pass sends for `req` (any other round: `req` itself): the same one, but that the JSON string,
- * form or query pair, header or multipart leaf holding the handle calls {@link HARMLESS_SIBLING_BINDING}.
+ * The url and written body the harmless pass sends for `req` (any other round: `req` itself): the same ones, but that the
+ * JSON string, form or query pair, or multipart leaf holding the handle calls {@link HARMLESS_SIBLING_BINDING}. Headers
+ * and a `json` value are mapped where the hop serializes them ({@link harmlessText}, {@link harmlessJsonText}).
  */
 export function harmlessRequestOf(state: SlotRound, req: ProveHttpRequest): ProveHttpRequest {
   const map = slotMapperOf(state)
   if (map === null) return req
-  const headers = Object.entries(req.headers ?? {}).map(([k, v]) => [k, map(String(v))] as const)
   const isForm = hasMediaType(req.headers ?? {}, 'application/x-www-form-urlencoded')
   const ofBody = (text: string) => (isForm ? byPair(text, map) : byLeaf(text, map))
-  const json = req.json === undefined ? undefined : JSON.stringify(req.json)
   const wire = proveWireBodyOf(req)
   return {
     ...req,
     url: byPair(req.url, map),
-    ...(req.headers === undefined ? {} : { headers: Object.fromEntries(headers) }),
     ...(req.body === undefined ? {} : { body: ofBody(req.body) }),
-    ...(json === undefined ? {} : { json: JSON.parse(byLeaf(json, map)) as unknown }),
     ...(wire === undefined ? {} : mapProveWireBodyText(wire, ofBody)),
   }
 }
