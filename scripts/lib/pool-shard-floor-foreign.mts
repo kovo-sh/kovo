@@ -18,7 +18,9 @@
  *
  * Pre-queue checks use the same fit definition over a node's WHOLE load (`checkFloorLoad`, `rankCheckFloor`: pool-headroom
  * `selectCheckFloorNode`): their shards run in the advisory lane, which nothing yields to. A node that does not fit is
- * never taken (no fail open): the check keeps running on the node it has and polls again.
+ * never taken (no fail open): the check keeps running on the node it has and polls again. The last try of a sharded gate's
+ * timed-out files takes its node the same way (remote-sharded-gate.mts `placeCalmNode`; a gate shard is billed the cores
+ * of a check), and `othersLoadCheck` says afterwards whether other work overloaded that node.
  *
  * Imports only the zero-dependency machine order (pool-headroom imports this module; merge-gate-load-placement re-exports
  * the definition).
@@ -33,7 +35,10 @@ export const OVERLOAD_LOAD_PER_CORE = 1.0
 export interface ForeignLoadProbe {
   readonly name: string
   readonly nproc?: number
-  readonly pressure?: { readonly poolCpuShare?: number | null } | null
+  readonly pressure?: {
+    readonly poolCpuShare?: number | null
+    readonly cpuBusyRatio?: number | null
+  } | null
 }
 
 export type ForeignLoadVerdict = 'over' | 'fits' | 'unknown'
@@ -79,6 +84,16 @@ export function foreignLoadCheck(
     withShardPerCore: round2(withShardPerCore),
     verdict: withShardPerCore > OVERLOAD_LOAD_PER_CORE ? 'over' : 'fits',
   }
+}
+
+/**
+ * Whether work outside the pool's slices overloads `node` by the busy cores of a CPU window in which the judged run was
+ * over. That run's own Docker containers are outside `kovo.slice` too, so no reading taken while they ran can tell the two
+ * apart; nor can the 1-minute load average, which still carries them. No busy-core sample: `unknown`.
+ */
+export function othersLoadCheck(node: ForeignLoadProbe, shardCores: number): ForeignLoadCheck {
+  const busyCores = (node.pressure?.cpuBusyRatio ?? NaN) * (node.nproc ?? NaN)
+  return foreignLoadCheck(node, busyCores, shardCores)
 }
 
 /**

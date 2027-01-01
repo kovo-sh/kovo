@@ -6,8 +6,10 @@
  *   - A shard that failed on such timeouts alone cancels nothing: its siblings run on while the files re-run on another
  *     host. All pass there: the files it never ran and the queued batches still run, and the gate PASSes. A file fails
  *     again, or no host is free: the FAIL stands and the siblings are cancelled then.
- *   - Both hosts only timed out, by the runner's typed cause of every failing file: they run once more, one at a time, on
- *     the least loaded node that runs nothing else of the gate, and that run decides. A shard gets one such last try.
+ *   - Both hosts only timed out, by the runner's typed cause of every failing file: the files that passed on neither run
+ *     once more, one at a time, on the least loaded calm node that runs nothing else of the gate, and that run decides. No
+ *     node is calm: it waits for one. Other work overloaded that node meanwhile: its timeouts say nothing and try again on
+ *     a calm one. A shard gets one such last try.
  *   - An assertion failure, an open-handle hang or any failure the shard's log leaves unexplained cancels the siblings
  *     at once, and no pass elsewhere turns it into a gate PASS.
  *   - A gate the train dropped (`dropped`) ends wherever it is, a cross-host retry included: no process or lease is left,
@@ -39,7 +41,8 @@ import {
   type ShardedGateDeps,
   type ShardedGateRequest,
 } from '../scripts/lib/remote-sharded-gate.mts'
-import { timedOutShard } from '../scripts/lib/sharded-gate-cross-host-retry.mts'
+import type { CheckFloorLoad, ForeignLoadCheck } from '../scripts/lib/pool-shard-floor-foreign.mts'
+import { countedRunProblems, timedOutShard } from '../scripts/lib/sharded-gate-cross-host-retry.mts'
 
 const TIMED = Array.from({ length: 6 }, (_, i) => `tests/slow-${i + 1}.test.ts`)
 const A = 'tests/real-break.test.ts'
@@ -236,8 +239,9 @@ async function gate(
   cfg: Readonly<Record<string, NodeCfg>>,
   { heads, batches, nodes, buildConsumers }: Plan = TWO,
   drop: Drop | null = null,
-  /** Load by node name: the last try takes the lowest (a node the gate does not hold included). */
-  load: Readonly<Record<string, number>> = {},
+  /** Load per core by node name once a shard joined it (default 0), now: the last try takes the lowest up to 1, a node
+   *  the gate does not hold included. */
+  load: Readonly<Record<string, number>> | ((dir: string) => Readonly<Record<string, number>>) = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cross-host-timeout-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -257,11 +261,19 @@ async function gate(
     }),
     attachNode: async () => ({ node: null, demand: false }),
     idleNode: async (busy, idle) => {
+      const loads = typeof load === 'function' ? load(dir) : load
       const held = [...busy, ...idle].map(n => n.name)
-      const others = Object.keys(load).filter(name => !held.includes(name))
+      const others = Object.keys(loads).filter(name => !held.includes(name))
       const free = [...idle, ...others.map(name => ({ ...nodeOf(0), name, leaseId: `L-${name}` }))]
-      return free.sort((a, b) => (load[a.name] ?? 0) - (load[b.name] ?? 0))[0] ?? null
+      const at = free
+        .map(node => ({ node, load: checkLoad(node.name, loads[node.name] ?? 0) }))
+        .sort((a, b) => a.load.withShardPerCore - b.load.withShardPerCore)
+      const [best] = at
+      return best?.load.verdict === 'fits'
+        ? { kind: 'calm', ...best }
+        : { kind: 'none_calm', over: at.map(n => n.load) }
     },
+    othersLoad: async node => others(node.name, 'fits'),
     attachPollMs: async () => 20,
     clearDemand: () => {},
     release: n => void released.push(n.name),
@@ -322,6 +334,23 @@ async function gate(
   const log = existsSync(req.logPath) ? readFileSync(req.logPath, 'utf8') : ''
   assert.doesNotMatch(log, /NOT_ALONE/)
   return { r, runs, log, alive, released, said, tookMs: Date.now() - droppedAt }
+}
+const checkLoad = (node: string, withShardPerCore: number): CheckFloorLoad => ({
+  node,
+  checks: 0,
+  loadCores: withShardPerCore * 32,
+  loadPerUsableCore: withShardPerCore,
+  withShardPerCore,
+  verdict: withShardPerCore > 1 ? 'over' : 'fits',
+})
+/** What other work does to the node of an ended last try. */
+const others = (node: string, verdict: ForeignLoadCheck['verdict']): ForeignLoadCheck => {
+  const perCore = { over: 1.2, fits: 0.3, unknown: null }[verdict]
+  return { node, foreignCores: perCore && perCore * 32 - 8, withShardPerCore: perCore, verdict }
+}
+const readGateLog = (dir: string) => {
+  const path = join(dir, 'gate.log')
+  return existsSync(path) ? readFileSync(path, 'utf8') : ''
 }
 /** When the train drops the gate: `once` its processes got there, or inside a step of `over`. */
 interface Drop {
@@ -619,13 +648,13 @@ test('a file that times out on both hosts and in its last try: the FAIL stands a
     runs.slice(2).map(x => [x.node, x.kind, x.files]),
     [
       ['kovo-worker-2', 'retry', [...TIMED].sort()],
-      ['kovo-worker-1', 'last', [...TIMED].sort()],
+      ['kovo-worker-1', 'last', [TIMED[2]]], // the other five passed on node 2
     ],
   )
   assert.match(log, /files=6 passed=5 failed_again=1 overloaded=0 timed_out=6 decides=last_try/)
   assert.match(
     log,
-    /from=kovo-worker-2 to=kovo-worker-1 exit=1 files=6 passed=0 failed_again=6 .* decides=fail_stands try=last/,
+    /from=kovo-worker-2 to=kovo-worker-1 exit=1 files=1 passed=0 failed_again=1 .* decides=fail_stands try=last/,
   )
   assert.match(
     log.split('\n==== shard ')[0],
@@ -640,11 +669,11 @@ const TWICE = {
   'kovo-worker-2': { timeout: [TIMED[0]] },
 } satisfies Record<string, NodeCfg>
 
-test('timeouts on both hosts that pass alone on the least loaded idle node: the gate goes on and PASSes', async t => {
+test('timeouts on both hosts that pass alone on the least loaded calm node: the gate goes on and PASSes', async t => {
   const plan: Plan = { ...TWO, heads: [[TIMED[0], TIMED[1], 'tests/late-1.test.ts'], [B]] }
   for (const [load, to] of [
-    [{ 'kovo-worker-1': 1, 'kovo-worker-9': 2 }, 'kovo-worker-1'],
-    [{ 'kovo-worker-1': 2, 'kovo-worker-9': 1 }, 'kovo-worker-9'],
+    [{ 'kovo-worker-1': 0.5, 'kovo-worker-9': 1 }, 'kovo-worker-1'],
+    [{ 'kovo-worker-1': 1, 'kovo-worker-9': 0.5 }, 'kovo-worker-9'],
   ] as const) {
     const cfg = {
       'kovo-worker-1': {
@@ -652,7 +681,7 @@ test('timeouts on both hosts that pass alone on the least loaded idle node: the 
         abandon: ['tests/late-1.test.ts'],
         aloneOk: true,
       },
-      // The second node passes one of the two: the last try still runs both, so one node proves the shard's timeouts.
+      // The second node passes one of the two: that pass counts, and the last try runs the other alone.
       'kovo-worker-2': { timeout: [TIMED[0]], waitFor: 'last-ran' },
     }
     const { r, runs, log, released } = await gate(t, cfg, plan, null, load)
@@ -661,17 +690,21 @@ test('timeouts on both hosts that pass alone on the least loaded idle node: the 
       runs.slice(2).map(x => [x.node, x.kind, x.spec, x.files]),
       [
         ['kovo-worker-2', 'retry', '1/2', [TIMED[0], TIMED[1]]],
-        [to, 'last', '1/2', [TIMED[0], TIMED[1]]],
+        [to, 'last', '1/2', [TIMED[0]]],
         [to, 'first', '1/2', ['tests/late-1.test.ts']],
       ],
     )
-    assert.ok(
-      log.includes(
-        `\n[sharded-gate] HOST_TIMEOUT_CLEARED shard=1/2 from=kovo-worker-1 to=${to} files=${TIMED[0]},${TIMED[1]}\n`,
-      ),
-    )
+    for (const [on, file] of [
+      ['kovo-worker-2', TIMED[1]],
+      [to, TIMED[0]],
+    ])
+      assert.ok(
+        log.includes(
+          `\n[sharded-gate] HOST_TIMEOUT_CLEARED shard=1/2 from=kovo-worker-1 to=${on} files=${file}\n`,
+        ),
+      )
     assert.match(log, /passed=1 failed_again=1 .* decides=last_try$/m)
-    assert.match(log, /exit=0 files=2 passed=2 failed_again=0 .* decides=host_cleared try=last$/m)
+    assert.match(log, /exit=0 files=1 passed=1 failed_again=0 .* decides=host_cleared try=last$/m)
     assert.deepEqual(failingTestFilesFromGateLog(log), [])
     assert.deepEqual([...released].sort(), [...new Set(['kovo-worker-1', 'kovo-worker-2', to])])
   }
@@ -828,15 +861,202 @@ test('a continued shard that times out twice as well gets no second last try', a
   assert.deepEqual(failingTestFilesFromGateLog(log), [late])
 })
 
-test('no node can take the last try: the FAIL stands', async t => {
-  const { r, runs, log } = await gate(t, TWICE, TWO, {
-    over: () => ({ idleNode: async () => null }),
-  })
-  assert.deepEqual([r?.ok, r?.unavailable], [false, false], log)
-  assert.equal(runs.length, 3)
+/** The gate of 2027-01-01 14:52Z: two nodes time out a shard's files between them, and only node 3, which still runs a
+ *  shard of this gate, is calm. */
+test('the last try waits for the calm node, not the overloaded idle one, and runs only what no node passed', async t => {
+  const plan: Plan = { ...TWO, heads: [TIMED.slice(0, 3), [B], ['tests/c.test.ts']], nodes: 3 }
+  const { r, runs, log } = await gate(
+    t,
+    {
+      'kovo-worker-1': { timeout: TIMED },
+      'kovo-worker-2': { timeout: [TIMED[2]] },
+      'kovo-worker-3': { waitFor: 'retry-ended-kovo-worker-2' },
+    },
+    plan,
+    null,
+    { 'kovo-worker-1': 3.5, 'kovo-worker-2': 1.62, 'kovo-worker-3': 0.18 },
+  )
+  assert.deepEqual([r?.ok, r?.unavailable], [true, false], log)
+  assert.deepEqual(
+    runs.slice(3).map(x => [x.node, x.kind, x.files]),
+    [
+      ['kovo-worker-2', 'retry', TIMED.slice(0, 3)],
+      ['kovo-worker-3', 'last', [TIMED[2]]],
+    ],
+  )
+  const waits = log.match(/^.*SHARD_GATE_LAST_TRY_WAIT .*$/gm) ?? []
+  assert.equal(waits.length, 1, 'one line, however often it looks')
+  assert.match(
+    waits[0] ?? '',
+    /shard=1\/3 own=kovo-worker-3 with_shard_per_core=kovo-worker-2:1\.62,kovo-worker-1:3\.5$/,
+  )
   assert.match(
     log,
-    /GATE_CROSS_HOST_RETRY_SKIPPED shard=1\/2@kovo-worker-1 reason=no_free_host try=last/,
+    /SHARD_GATE_LAST_TRY_NODE shard=1\/3@kovo-worker-3 load_cores=\S+ with_shard_per_core=0\.18 waited_ms=\d+$/m,
+  )
+  assert.deepEqual(failingTestFilesFromGateLog(log), [])
+  const rows = classifyBatchEvidence(gateLogHostRuns(log, 'kovo-worker-1', 'b'.repeat(40)))
+  assert.deepEqual(
+    rows.find(x => x.node === 'kovo-worker-1')?.hostSpecific,
+    TIMED.slice(0, 2),
+    'each pass is evidence on the node it ran on',
+  )
+})
+
+test('every node is overloaded until one gets calm: the last try waits for that one', async t => {
+  let looks = 0
+  const { r, runs, log } = await gate(
+    t,
+    { ...TWICE, 'kovo-worker-1': { ...TWICE['kovo-worker-1'], aloneOk: true } },
+    TWO,
+    null,
+    () => ({ 'kovo-worker-1': ++looks > 3 ? 0.9 : 2, 'kovo-worker-2': 1.1 }),
+  )
+  assert.deepEqual([r?.ok, r?.unavailable], [true, false], log)
+  assert.deepEqual([looks, runs.at(-1)?.node, runs.at(-1)?.kind], [4, 'kovo-worker-1', 'last'])
+})
+
+test('no node ever gets calm, or none can take a shard: the gate is inconclusive, neither failed nor passed', async t => {
+  for (const loads of [{ 'kovo-worker-1': 2, 'kovo-worker-2': 2 }, null]) {
+    let looks = 0
+    const { r, runs, log } = await gate(t, TWICE, TWO, {
+      over: () => ({
+        idleNode: async () => {
+          looks++
+          const over = Object.entries(loads ?? {}).map(([n, l]) => checkLoad(n, l))
+          return { kind: 'none_calm', over }
+        },
+        // The wall ceiling of a remote gate passes after the third look.
+        now: () => Date.now() + (looks > 2 ? 3_600_000 : 0),
+      }),
+    })
+    assert.deepEqual([r?.ok, r?.unavailable], [false, true], log)
+    assert.deepEqual([runs.length, looks], [3, 3])
+    assert.match(
+      log,
+      /GATE_CROSS_HOST_RETRY_SKIPPED shard=1\/2@kovo-worker-1 reason=no_calm_host try=last/,
+    )
+    assert.match(
+      log,
+      /^\[sharded-gate\] INCONCLUSIVE \(no_verdict\): .*no machine was calm enough/m,
+    )
+    assert.doesNotMatch(log, /^\[sharded-gate\] (?:FAIL|PASS)/m)
+  }
+})
+
+test('other work overloads the node of the last try: its timeouts say nothing and run again on a calm one', async t => {
+  const overloaded: string[] = []
+  const late = 'tests/late-1.test.ts'
+  const plan: Plan = { ...TWO, heads: [[TIMED[0], TIMED[1], late], [B]] }
+  const both = { timeout: [TIMED[0], TIMED[1]] }
+  const { r, runs, log } = await gate(
+    t,
+    {
+      'kovo-worker-1': { ...both, abandon: [late] },
+      'kovo-worker-2': both,
+      'kovo-worker-9': { timeout: [TIMED[1]] },
+    },
+    plan,
+    {
+      over: () => ({
+        othersLoad: async node => (overloaded.push(node.name), others(node.name, 'over')),
+      }),
+    },
+    () => ({
+      'kovo-worker-1': 2,
+      'kovo-worker-2': 2,
+      'kovo-worker-8': 0.5,
+      'kovo-worker-9': overloaded.length > 0 ? 3 : 0.1,
+    }),
+  )
+  assert.deepEqual([r?.ok, r?.unavailable], [true, false], log)
+  assert.deepEqual(overloaded, ['kovo-worker-9'])
+  assert.deepEqual(
+    runs.slice(2).map(x => [x.node, x.kind, x.files]),
+    [
+      ['kovo-worker-2', 'retry', [TIMED[0], TIMED[1]]],
+      ['kovo-worker-9', 'last', [TIMED[0], TIMED[1]]],
+      ['kovo-worker-8', 'last', [TIMED[1]]],
+      ['kovo-worker-8', 'first', [late]],
+    ],
+  )
+  assert.match(
+    log,
+    /to=kovo-worker-9 exit=1 files=2 passed=1 failed_again=1 .* decides=unsettled try=last other_cores=\S+ with_shard_per_core=1\.2$/m,
+  )
+  assert.match(log, /HOST_TIMEOUT_CLEARED shard=1\/2 from=\S+ to=kovo-worker-9 files=tests\/slow-1/)
+  assert.match(log, /HOST_TIMEOUT_CLEARED shard=1\/2 from=\S+ to=kovo-worker-8 files=tests\/slow-2/)
+})
+
+test('a last try that other work does not explain fails the gate, whatever the reading', async t => {
+  const f = TIMED[0]
+  for (const [nine, verdict] of [
+    [{ timeout: [f] }, 'fits'], // a hang on a calm node, and a node only the try itself overloads
+    [{ timeout: [f] }, 'unknown'],
+    [{ assert: [f] }, 'over'],
+    [{ hang: [f] }, 'over'],
+    [{ timeout: [f], cause: 'failure' }, 'over'], // a timeout the test threw itself
+    [{ timeout: [f], noManifest: true }, 'over'],
+  ] satisfies [NodeCfg, ForeignLoadCheck['verdict']][]) {
+    const { r, runs, log } = await gate(
+      t,
+      { ...TWICE, 'kovo-worker-9': nine },
+      TWO,
+      { over: () => ({ othersLoad: async node => others(node.name, verdict) }) },
+      { 'kovo-worker-1': 1, 'kovo-worker-2': 1, 'kovo-worker-9': 0.1 },
+    )
+    assert.deepEqual([r?.ok, r?.unavailable], [false, false], log)
+    assert.deepEqual(
+      runs.slice(2).map(x => [x.node, x.kind]),
+      [
+        ['kovo-worker-2', 'retry'],
+        ['kovo-worker-9', 'last'],
+      ],
+    )
+    assert.match(log, /decides=fail_stands try=last/)
+    assert.deepEqual(failingTestFilesFromGateLog(log), [f])
+  }
+})
+
+test('two shards wait at once: the calm node takes one last try after the other', async t => {
+  const plan: Plan = { ...TWO, heads: [[TIMED[0]], [TIMED[1]]] }
+  const both = { timeout: [TIMED[0], TIMED[1]] }
+  const { r, runs, log, released } = await gate(
+    t,
+    { 'kovo-worker-1': both, 'kovo-worker-2': both },
+    plan,
+    null,
+    dir => ({
+      'kovo-worker-1': 2,
+      'kovo-worker-2': 2,
+      'kovo-worker-9':
+        (readGateLog(dir).match(/SHARD_GATE_LAST_TRY_WAIT/g)?.length ?? 0) > 1 ? 0.2 : 2,
+    }),
+  )
+  assert.deepEqual([r?.ok, r?.unavailable], [true, false], log)
+  assert.deepEqual(
+    runs
+      .slice(4)
+      .map(x => [x.node, x.kind, x.files.join()])
+      .sort(),
+    [
+      ['kovo-worker-9', 'last', TIMED[0]],
+      ['kovo-worker-9', 'last', TIMED[1]],
+    ],
+  )
+  // Each look may lease the node anew: every lease is given back, the one the gate kept at its end.
+  assert.ok(released.includes('kovo-worker-9'), String(released))
+})
+
+test('countedRunProblems: a run that also timed out counts only for the passes its own log proves', () => {
+  const log = shardLog({ passed: 1, failed: 1, tail: [] })
+  const handed = [PASSED, TIMED[0], QUEUED]
+  const run = { node: nodeOf(3), handed, output: log }
+  const aggregate = () => assert.fail('no clean gate')
+  assert.deepEqual(countedRunProblems('1/2', [{ ...run, passed: [PASSED] }], aggregate), [])
+  assert.match(
+    countedRunProblems('1/2', [{ ...run, passed: [PASSED, QUEUED] }], aggregate).join(),
+    /shard 1\/2@kovo-worker-3: no proven pass of tests\/queued\.test\.ts$/,
   )
 })
 
@@ -959,7 +1179,7 @@ test('timedOutShard: every handed file is failing, passed or left to run, or the
   )
 })
 
-for (const [where, cfg, once, ran] of [
+for (const [where, cfg, once, ran, load] of [
   [
     'its shards run',
     { 'kovo-worker-1': { afterRetry: 'hang' }, 'kovo-worker-2': { afterRetry: 'hang' } },
@@ -981,9 +1201,22 @@ for (const [where, cfg, once, ran] of [
     (dir: string) => existsSync(join(dir, 'last-ran')),
     4,
   ],
-] as const satisfies readonly (readonly [string, Record<string, NodeCfg>, Drop['once'], number])[])
+  [
+    'a last try waits for a calm node',
+    TWICE,
+    (dir: string) => readGateLog(dir).includes('SHARD_GATE_LAST_TRY_WAIT'),
+    3,
+    { 'kovo-worker-1': 2, 'kovo-worker-2': 2 },
+  ],
+] as const satisfies readonly (readonly [
+  string,
+  Record<string, NodeCfg>,
+  Drop['once'],
+  number,
+  Record<string, number>?,
+])[])
   test(`a gate dropped while ${where} ends at once: no process, lease or evidence is left`, async t => {
-    const { r, runs, log, alive, released, said, tookMs } = await gate(t, cfg, TWO, { once })
+    const { r, runs, log, alive, released, said, tookMs } = await gate(t, cfg, TWO, { once }, load)
     assert.deepEqual([r?.ok, r?.unavailable, r?.host], [false, true, 'dropped'], log)
     assert.equal(runs.length, ran, JSON.stringify(runs))
     assert.deepEqual(alive(), [])

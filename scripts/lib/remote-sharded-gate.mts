@@ -47,8 +47,8 @@
  *   4. runs them (`sharded-gate-run.mts`): idle shards pull tail batches (`gate-batch-dispatch.mts`), so shards
  *      finish within about one batch of each other whatever their node's load; the first failing shard cancels
  *      its siblings (process-group SIGTERM, SIGKILL after a grace) and heads the unified gate log, unless it failed on
- *      timeouts alone: then its siblings run on while its files re-run on another host (and once more alone when they
- *      time out there too), and a pass there keeps the gate going (sharded-gate-cross-host-retry.mts); a killed or
+ *      timeouts alone: then its siblings run on while its files re-run on another host (those that time out there too once
+ *      more, alone on a calm node), and a pass there keeps the gate going (sharded-gate-cross-host-retry.mts); a killed or
  *      lost shard is inconclusive (`unavailable`), never a blamed FAIL; a shard exiting 75 (node unreachable
  *      before its gate ran) falls back to the single-node gate;
  *      Tests-only machines (tests-only-gate.mts, `ShardedGateDeps.testsOnly`) take the longest queued work that pays there beside
@@ -99,9 +99,8 @@ import {
 } from './gate-shard-balance.mts'
 import { type JobWait, newJobWait, openToGate, type WaitAsks } from './pool-critical-waiter.mts'
 import { gatePickPriority } from './pool-scheduler-priority.mts'
-import { CPU_FLOOR_REASON } from './pool-cpu-floor.mts'
 import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
-import { byPlacementTier, type TieredNode } from './pool-placement-tier.mts'
+import type { TieredNode } from './pool-placement-tier.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import {
   acquireWarmGateWorktree,
@@ -127,7 +126,11 @@ import {
   shardSlot,
   type GateShardRole,
 } from './sharded-gate-check-lane.mts'
-import type { CrossHostRetry } from './sharded-gate-cross-host-retry.mts'
+import {
+  type CalmPick,
+  type CrossHostRetry,
+  othersLoadAfter,
+} from './sharded-gate-cross-host-retry.mts'
 import { signalGroupOrThrow } from './process-group-reaper.mts'
 import { recordShardFlakeRows } from './flake-ledger-sink.mts'
 import {
@@ -150,7 +153,9 @@ import {
   countFitHeldShards,
   logForeignLoadChecks,
   shardPickCapacity,
+  type CheckFloorLoad,
   type ForeignLoadCheck,
+  type RunningChecks,
 } from './pool-shard-floor-foreign.mts'
 import { gateUnitRoleOfLane } from './gate-unit-cache-store.mts'
 import {
@@ -357,15 +362,17 @@ export interface ShardedGateDeps {
     open: () => boolean,
   ): Promise<{ readonly node: ShardNode | null; readonly demand: boolean }>
   /**
-   * The least loaded online headless node outside `busy` that can take a shard now (the same headroom-then-floor rule),
-   * or null. `idle`: nodes this gate holds without running anything there: one of them keeps its lease, which counts
-   * as no load of the node; any other pick is newly leased. Never records a gate demand.
+   * A calm online headless node outside `busy` for a last try (`placeCalmNode`), never an overloaded one. `idle`: nodes
+   * this gate holds without running anything there: one of them keeps its lease, which counts as no load of the node; any
+   * other pick is newly leased. Never records a gate demand.
    */
   idleNode(
     busy: readonly ShardNode[],
     idle: readonly ShardNode[],
     open: () => boolean,
-  ): Promise<ShardNode | null>
+  ): Promise<CalmPick>
+  /** The load other work puts on `node`, where a last try just ended (`othersLoadCheck`); `dropped` ends the reading. */
+  othersLoad(node: ShardNode, dropped: AbortSignal | null): Promise<ForeignLoadCheck>
   /** Attach probe period: the merge-gate placement poll (`placementTunables`), capped by GATE_DEMAND_TTL_MS. */
   attachPollMs(): Promise<number>
   /**
@@ -455,6 +462,19 @@ interface PoolLibs {
     inflight: unknown,
     o: { lastPlacedAt: unknown; cleanHeldShards: number; fitHeldShards: number },
   ): object
+  /** pool-headroom: the floor pick that takes only a node one more shard fits (`checkFloorLoad`), else a wait. */
+  selectCheckFloorNode(
+    nodes: PoolNode[],
+    inflight: unknown,
+    o: {
+      lastPlacedAt: unknown
+      cleanHeldShards: number
+      checksByNode: ReadonlyMap<string, RunningChecks>
+    },
+  ): {
+    readonly check?: CheckFloorLoad
+    readonly overCapacity?: readonly CheckFloorLoad[]
+  }
   /** pool-headroom: one node's straggler floor verdict (containers / CPU PSI thresholds). */
   shardFloorStragglerCheck(node: PoolNode): FloorStragglerCheck
   /** pool-headroom: one node's non-yielding load verdict for one billed merge-gate shard. */
@@ -539,11 +559,8 @@ function releaseLease(lib: Pick<PoolLibs, 'releasePlacementLease'>, leaseId: str
  * waits while fewer than SHARD_MIN_NODES are held records (refreshes) the gate demand in its own placement transaction
  * (pool-gate-demand `nextGateDemand`; any remote place clears it). A probe failure, a ledger throw, or a pick without
  * a probed capacity releases every lease taken and returns no nodes and no demand. `open()` false after the probe:
- * no placement transaction at all (an ended gate neither leases nor records a demand). `idle` (`idleNode`; null: a
- * shard's pick): the nodes this gate holds without running anything there. One of them is picked without a new lease,
- * no pick records a demand, and the headroom pass takes the least loaded node of the first tier with room, whatever
- * role the pool gave it. `lane`: a speculative gate newly takes no node a landing's Docker suite waits for (`openToGate`);
- * those stay in `unplaced`, for a later probe.
+ * no placement transaction at all (an ended gate neither leases nor records a demand). `lane`: a speculative gate newly
+ * takes no node a landing's Docker suite waits for (`openToGate`); those stay in `unplaced`, for a later probe.
  */
 async function placeHeadlessNodes(
   lib: PoolLibs,
@@ -552,9 +569,8 @@ async function placeHeadlessNodes(
   o: {
     readonly fullLane: boolean
     readonly limit: number
-    readonly idle: readonly ShardNode[] | null
-    /** The gate's wait for one more shard node, kept across its probes; null: it asks once. */
-    readonly wait: JobWait | null
+    /** The gate's wait for one more shard node, kept across its probes. */
+    readonly wait: JobWait
     readonly lane: GatePriorityLane
   },
 ): Promise<ShardPlacement> {
@@ -576,26 +592,25 @@ async function placeHeadlessNodes(
     return { solo, nodes: [], unplaced: [], demand: false }
   }
   const heldNames = new Set(held.map(h => h.name))
-  const ownIdle = new Set(o.idle?.map(n => n.name))
-  const others = headless.filter(n => !heldNames.has(n.name) && !ownIdle.has(n.name))
-  const openToIt = new Set(openToGate(o.lane, others))
-  const free = headless.filter(n => ownIdle.has(n.name) || openToIt.has(n))
+  const free = openToGate(
+    o.lane,
+    headless.filter(n => !heldNames.has(n.name)),
+  )
   const pool = headlessPool(nodes).filter(n => !heldNames.has(n.name))
   // `held` may be a local shard 1 (not a headless row): the gate can still reach SHARD_MIN_NODES shards.
-  const track =
-    o.idle === null && held.length + free.length >= SHARD_MIN_NODES && !lib.leasesDisabled()
+  const track = held.length + free.length >= SHARD_MIN_NODES && !lib.leasesDisabled()
   const limit = Math.min(free.length, o.limit)
   const picked: ShardNode[] = []
   try {
-    const { idle, wait } = o
-    const demand = placeInto(lib, free, picked, { track, held: held.length, limit, idle, wait })
+    const { wait } = o
+    const demand = placeInto(lib, free, picked, { track, held: held.length, limit, wait })
     // Every lane: a busy eligible node still takes a shard (kovo-gates.slice outweighs worker load; the tail queue
     // balances it), so K is the eligible node count, not the instantaneous CPU-headroom count (a floor place clears
     // the demand).
     const heldNames = held.map(h => h.name)
     const floor =
       picked.length < limit
-        ? placeFloorInto(lib, free, picked, { limit, headless, heldNames, idle, wait })
+        ? placeFloorInto(lib, free, picked, { limit, headless, heldNames, wait })
         : 0
     const placed = new Set(picked.map(p => p.name))
     const unplaced = pool.filter(n => !placed.has(n.name)).map(n => n.name)
@@ -604,7 +619,7 @@ async function placeHeadlessNodes(
     say(
       `merge-batch: sharded gate placement failed (${errLine(err)}); releasing ${picked.length} lease(s)`,
     )
-    for (const p of picked) if (!o.idle?.includes(p)) releaseLease(lib, p.leaseId)
+    for (const p of picked) releaseLease(lib, p.leaseId)
     // The pool width survives a busy ledger: shard 1 starts elsewhere and the pool's nodes stay late-join slots.
     return { nodes: [], unplaced: pool.map(n => n.name), demand: false }
   }
@@ -629,23 +644,68 @@ function heldBy(picked: readonly ShardNode[], n: PoolNode): boolean {
   return picked.some(p => p.name === n.name || p.host === (n.host ?? n.name))
 }
 
-/** The ledger as a pick sees it: without the leases of the gate's `idle` nodes (nothing of theirs runs any more). */
-function othersLeases(
+/**
+ * The node of a last try (`ShardedGateDeps.idleNode`): one that one more shard keeps at or under one runnable task per core
+ * of its whole load (pool-headroom `selectCheckFloorNode`), lowest tier then least loaded, or the nodes that are over.
+ * The gate's own `idle` nodes stay open to it in every lane and are judged without their leases: nothing of theirs runs any
+ * more, so the gate never waits for itself. A probe or ledger fault finds no node: the caller asks again.
+ */
+async function placeCalmNode(
   lib: PoolLibs,
-  s: PlacementState,
-  idle: readonly ShardNode[] | null,
-  now: number,
-): PlacementState {
-  if (idle === null) return s
-  const mine = new Set(idle.map(n => n.leaseId))
-  const leases = s.leases.filter(l => !mine.has((l as { id: string }).id))
-  return { ...s, leases, inflightByNode: lib.leasesToInflight(leases, now) }
-}
-
-/** A `selectNode` decision as `placeInto` ranks it. */
-type Placed = Partial<Pick<PickDecision, 'node' | 'reason'>> & {
-  readonly action: string
-  readonly effectiveFreeRatio?: number
+  busy: readonly ShardNode[],
+  idle: readonly ShardNode[],
+  open: () => boolean,
+  lane: GatePriorityLane,
+): Promise<CalmPick> {
+  const none = (over: readonly CheckFloorLoad[] = []): CalmPick => ({ kind: 'none_calm', over })
+  const own = (name: string | undefined) => idle.find(n => n.name === name)
+  try {
+    const probed = await lib.probePool({ nodes: lib.loadPoolConfig() })
+    if (!open()) return none()
+    const headless = lib
+      .gateDemandRemotes(drainUnhealthyGateNodes(probed.nodes))
+      .filter(n => !n.interactive && !heldBy(busy, n))
+    const others = openToGate(
+      lane,
+      headless.filter(n => !own(n.name)),
+    )
+    const free = [...headless.filter(n => own(n.name)), ...others]
+    const mine = new Set(idle.map(n => n.leaseId))
+    const now = Date.now()
+    let over: readonly CheckFloorLoad[] = []
+    let load: CheckFloorLoad | undefined
+    const { decision, lease } = lib.transactPlacement({
+      jobKind: 'merge-gate',
+      now,
+      wait: null,
+      trackGateDemand: false,
+      select: ({ lastPlacedAt, leases: all }) => {
+        const leases = all.filter(l => !mine.has((l as { id: string }).id))
+        const d = lib.selectCheckFloorNode(
+          lib.withContainerReservations(free, leases, now),
+          lib.leasesToInflight(leases, now),
+          // Another gate's lease is no load by itself: two gates that wait on idle leases would wait for each other.
+          { lastPlacedAt, cleanHeldShards: 0, checksByNode: new Map() },
+        )
+        over = d.overCapacity ?? []
+        load = d.check
+        return d
+      },
+      lease: d => (own((d as { node?: string }).node) ? null : shardLease(lib)),
+    })
+    const d = lib.parsePickDecision(
+      JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
+    )
+    if (d.action !== 'place' || !d.host || !load) {
+      if (d.leaseId) releaseLease(lib, d.leaseId)
+      return none(over)
+    }
+    const capacity = () => probedCapacity(decision, d.node, lib.SHARD_GATE_MIN_HEADROOM)
+    return { kind: 'calm', node: own(d.node) ?? pickedNode(decision, d, capacity, lib), load }
+  } catch (err) {
+    say(`merge-batch: sharded gate found no node for a last try (${errLine(err)})`)
+    return none()
+  }
 }
 
 /** What a gate that runs, or is about to, on `own` nodes asks for with its next pick. */
@@ -660,39 +720,27 @@ function placeInto(
     track: boolean
     held: number
     limit: number
-    idle: readonly ShardNode[] | null
-    wait: JobWait | null
+    wait: JobWait
   },
 ): boolean {
   while (picked.length < Math.min(o.limit, headless.length)) {
     const now = Date.now()
     const tracked = o.track && o.held + picked.length < SHARD_MIN_NODES
-    if (o.wait) o.wait.asks = asksBeside(o.held + picked.length)
+    o.wait.asks = asksBeside(o.held + picked.length)
     const { decision, lease } = lib.transactPlacement({
       jobKind: 'merge-gate',
       now,
       wait: o.wait,
       trackGateDemand: tracked,
-      select: s => {
-        const { lastPlacedAt, leases, inflightByNode } = othersLeases(lib, s, o.idle, now)
+      select: ({ lastPlacedAt, leases, inflightByNode }) => {
         const free = headless.filter(n => !heldBy(picked, n))
         const nodes = lib.withContainerReservations(free, leases, now)
-        const pick = (of: PoolNode[]) =>
-          lib.selectNode(of, 'merge-gate', inflightByNode, {
-            minHeadroom: lib.SHARD_GATE_MIN_HEADROOM,
-            lastPlacedAt,
-          }) as Placed
-        if (o.idle === null) return pick(nodes)
-        const placeable = nodes.map(n => pick([n])).filter(d => d.action === 'place')
-        const freest = (d: Placed) => d.effectiveFreeRatio ?? 0
-        // Machine order first; a place below the CPU floor has none, so it comes after every node with real room.
-        const order = (d: Placed): TieredNode =>
-          (d.reason === CPU_FLOOR_REASON ? undefined : nodes.find(n => n.name === d.node)) ?? {}
-        const best = (a: Placed, b: Placed) =>
-          byPlacementTier(order(a), order(b)) || freest(b) - freest(a)
-        return placeable.sort(best)[0] ?? pick(nodes)
+        return lib.selectNode(nodes, 'merge-gate', inflightByNode, {
+          minHeadroom: lib.SHARD_GATE_MIN_HEADROOM,
+          lastPlacedAt,
+        })
       },
-      lease: d => shardLease(lib, d, o.idle),
+      lease: () => shardLease(lib),
     })
     const d = lib.parsePickDecision(
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
@@ -704,16 +752,14 @@ function placeInto(
     // A gate placed beside a pre-queue check on its own node (selectNode reason `floor`) may probe no free CPU: weigh it
     // at the shard floor, like a floor pick. Every other pick here already has at least that much.
     const floor = lib.SHARD_GATE_MIN_HEADROOM
-    const mine = o.idle?.find(n => n.name === d.node)
     const capacity = () => probedCapacity(decision, d.node, floor)
-    picked.push(mine ?? pickedNode(decision, d, capacity, lib))
+    picked.push(pickedNode(decision, d, capacity, lib))
   }
   return false
 }
 
-/** The merge-gate placement lease of one shard pick; null for one of the gate's `idle` nodes (it has its lease). */
-function shardLease(lib: PoolLibs, pick: object, idle: readonly ShardNode[] | null): object | null {
-  if (idle?.some(n => n.name === (pick as { node?: string }).node)) return null
+/** The merge-gate placement lease of one shard pick. */
+function shardLease(lib: PoolLibs): object {
   const prof = lib.JOB_PROFILES['merge-gate']
   return {
     jobKind: 'merge-gate',
@@ -754,15 +800,14 @@ function placeFloorInto(
     limit: number
     headless: readonly PoolNode[]
     heldNames: readonly string[]
-    idle: readonly ShardNode[] | null
-    wait: JobWait | null
+    wait: JobWait
   },
 ): number {
   let placed = 0
   while (picked.length < o.limit) {
     const now = Date.now()
     const holding = [...o.heldNames, ...picked.map(p => p.name)]
-    if (o.wait) o.wait.asks = asksBeside(holding.length)
+    o.wait.asks = asksBeside(holding.length)
     const cleanHeldShards = countCleanHeldShards(o.headless, holding, n =>
       lib.shardFloorStragglerCheck(n),
     )
@@ -772,9 +817,8 @@ function placeFloorInto(
       now,
       wait: o.wait,
       trackGateDemand: false,
-      select: s => {
-        const { lastPlacedAt, leases, inflightByNode } = othersLeases(lib, s, o.idle, now)
-        return lib.selectShardFloorNode(
+      select: ({ lastPlacedAt, leases, inflightByNode }) =>
+        lib.selectShardFloorNode(
           lib.withContainerReservations(
             headless.filter(n => !heldBy(picked, n)),
             leases,
@@ -782,9 +826,8 @@ function placeFloorInto(
           ),
           inflightByNode,
           { lastPlacedAt, cleanHeldShards, fitHeldShards },
-        )
-      },
-      lease: d => shardLease(lib, d, o.idle),
+        ),
+      lease: () => shardLease(lib),
     })
     logFloorStragglerChecks(decision, cleanHeldShards, say)
     logForeignLoadChecks(decision, fitHeldShards, say)
@@ -799,9 +842,8 @@ function placeFloorInto(
       return placed
     }
     const floor = lib.SHARD_GATE_MIN_HEADROOM
-    const mine = o.idle?.find(n => n.name === d.node)
     const capacity = () => probedCapacity(decision, d.node, floor)
-    picked.push(mine ?? pickedNode(decision, d, capacity, lib))
+    picked.push(pickedNode(decision, d, capacity, lib))
     placed += 1
     say(`merge-batch: sharded gate floor pick ${d.node} (below shard headroom)`)
   }
@@ -1230,20 +1272,18 @@ export function defaultShardedGateDeps(
       placeHeadlessNodes(await libs(), held, () => true, {
         fullLane: shardLane === 'full',
         limit: maxShards,
-        idle: null,
         wait,
         lane,
       }),
     attachNode: async (held, open) => {
       // One node per probe: each attach fills the next late-join slot.
-      const o = { fullLane: false, limit: 1, idle: null, wait, lane }
+      const o = { fullLane: false, limit: 1, wait, lane }
       const p = await placeHeadlessNodes(await libs(), held, open, o)
       return { node: p.nodes[0] ?? null, demand: p.demand }
     },
-    idleNode: async (busy, idle, open) => {
-      const o = { fullLane: false, limit: 1, idle, wait: null, lane }
-      return (await placeHeadlessNodes(await libs(), busy, open, o)).nodes[0] ?? null
-    },
+    idleNode: async (busy, idle, open) => placeCalmNode(await libs(), busy, idle, open, lane),
+    othersLoad: async (node, dropped) =>
+      othersLoadAfter(await libs(), node, dropped, { sleep: abortableSleep, say }),
     attachPollMs: async () =>
       Math.min((await libs()).placementTunables().pollSec * 1000, GATE_DEMAND_TTL_MS),
     clearDemand: holder => {
@@ -1560,9 +1600,13 @@ export async function runShardedRemoteGate(
       idle: async busy => {
         const idle = nodes.filter(n => !busy.has(n.name) && n !== local?.node)
         const using = nodes.filter(n => !idle.includes(n))
-        const n = await deps.idleNode(using, idle, () => open)
-        if (n && !nodes.includes(n)) hold(n)
-        return n
+        const pick = await deps.idleNode(using, idle, () => open)
+        if (pick.kind !== 'calm' || nodes.includes(pick.node)) return pick
+        // Two last tries that looked at once may both have leased it: the gate keeps one lease.
+        const held = nodes.find(n => n.name === pick.node.name)
+        if (held) deps.release(pick.node)
+        else hold(pick.node)
+        return held ? { ...pick, node: held } : pick
       },
     }
     const run = {

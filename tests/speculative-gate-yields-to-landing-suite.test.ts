@@ -78,7 +78,7 @@ async function taken(t: TestContext, lane: GatePriorityLane, waitsOn: readonly s
     const again = await deps.idleNode(start.nodes.slice(1), idle, () => true)
     console.log(JSON.stringify({ single, demand, rescue, plan: plan.kind, cause: plan.cause ?? null,
       start: start.nodes.map(n => n.name).sort(), unplaced: [...start.unplaced].sort(),
-      late: late.node?.name ?? null, again: again !== null && again === idle[0] }))
+      late: late.node?.name ?? null, again: again.kind === 'calm' && again.node === idle[0] }))
     process.exit(0)`
   const r = await spawnAsync(t, process.execPath, ['--input-type=module', '-e', program], {
     ...{ cwd: ROOT, env, signal: t.signal },

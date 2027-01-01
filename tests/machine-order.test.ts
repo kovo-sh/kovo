@@ -372,11 +372,14 @@ describe('the places that rank by themselves', () => {
     assert.deepEqual([names.slice(0, 4).toSorted(), names[4]], [WORKERS, 'slow'])
     const late = await deps(nodes).attachNode([shard('a'), shard('b')], () => true)
     assert.ok(['c', 'd'].includes(String(late.node?.name)), String(late.node?.name))
-    const idle = (pool: readonly Node[]) =>
-      deps(pool).idleNode([shard('a')], [shard('b'), shard('slow')], () => true)
-    assert.match(String((await idle(nodes))?.name), /^[bcd]$/)
-    assert.equal((await idle(untiered(nodes)))?.name, 'slow')
-    assert.equal((await idle([open, ...tier2(NO_RAM)]))?.name, 'slow')
+    const idle = async (pool: readonly Node[]) => {
+      const pick = await deps(pool).idleNode([shard('a')], [shard('b'), shard('slow')], () => true)
+      return pick.kind === 'calm' ? pick.node.name : pick.kind
+    }
+    assert.match(await idle(nodes), /^[bcd]$/)
+    assert.equal(await idle(untiered(nodes)), 'slow')
+    assert.equal(await idle([open, ...tier2(NO_RAM)]), 'slow')
+    assert.equal(await idle([open, ...tier2(NO_CPU)]), 'slow', 'a later tier before a full machine')
   })
 
   test('the fan-out plan: machines that fit by tier; none fits, the least loaded one', () => {
