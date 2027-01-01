@@ -16,7 +16,6 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { TEMPORAL_REVOCATION_REJECT_CODES } from '../src/server/verify/leads/reject-codes/temporal-revocation.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
@@ -26,6 +25,10 @@ import {
   TEMPORAL_CAUSAL_ADAPTER,
   type LegacyTemporalInput as TemporalRevocationInput,
 } from './helpers/temporal-legacy-causal.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { recordedFacts } from './helpers/real-prove-host-b.ts'
+import type { WireBindingHmac } from '../src/server/boundary/transport/wire-auth-atoms.ts'
+import type { HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-gen10-w2-temporal-revocation-fp'
@@ -171,9 +174,12 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
   function settle(
     arms: readonly Row[],
     revocationKind: string,
-    factExtra: (role: string, persona: string | null) => Record<string, unknown> = () => ({}),
+    factExtra: (
+      role: string,
+      persona: string | null,
+    ) => Partial<HostExchangeFactInput> = () => ({}),
   ) {
-    const facts = new Map<string, unknown>()
+    const facts: HostExchangeFactInput[] = []
     const exchanges = arms.map(
       ([role, persona, method, path, status, body, cookie, reqBody, resHeaders], i) => {
         const seq = i + 1
@@ -184,11 +190,12 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
         }
         const setCookie = resHeaders['set-cookie'] === undefined ? [] : [resHeaders['set-cookie']]
         const url = new URL(path, T)
-        facts.set(exchangeId, {
+        facts.push({
           // The broker's wire custody of the hop as live `recordV9Exchange` persists it (a test may override it).
           wireAuthCustody: custodyOf({ persona, headers, url, setCookie }),
           ...{ seq, exchangeId, method, origin: T, pathAndQuery: path, status },
           ...{
+            actor: persona,
             requestHeaders: headers,
             rawRequestBody: reqBody,
             responseHeaders: resHeaders,
@@ -214,20 +221,12 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
         }
       },
     )
-    const core = {
+    const core = testProveHostCore({
       runId: 'run-gen10-w2',
       targetOrigin: T,
       kernel: createProveHostKernel(),
-      evidence: {
-        kind: 'recorded',
-        factLog: { getExchange: (id: string) => facts.get(id) },
-        recordedIds: new Set(facts.keys()),
-      },
-      personaMap: new Map(),
-      kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
-      wire: { sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' } },
-      onCounter: undefined,
-    } as unknown as ProveHostCore
+      evidence: recordedFacts(facts),
+    })
     const state = {
       choreography: newRoundChoreographyState(),
       hostClock: newRoundOrderClock(),
@@ -276,13 +275,13 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
       ? ([...r.slice(0, 6), 'sid=[redacted:vault]', ...r.slice(7)] as unknown as Row)
       : r,
   )
+  const hmac = (pair: string) => pair.repeat(32) as WireBindingHmac
   const custodyFacts =
-    (mintedHmac: string) =>
-    (role: string, persona: string | null): Record<string, unknown> => ({
-      requestPlaneVaultScrubbed: persona !== null ? true : undefined,
+    (mintedHmac: WireBindingHmac) =>
+    (role: string, persona: string | null): Partial<HostExchangeFactInput> => ({
       wireAuthCustody: {
         wireCredentialAtoms: persona
-          ? [{ carrier: 'cookie', name: 'sid', valueHmac: 'a1'.repeat(32) }]
+          ? [{ carrier: 'cookie', name: 'sid', valueHmac: hmac('a1') }]
           : [],
         setCookieTransitions:
           role === 'freshLoginGranted'
@@ -290,18 +289,18 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
             : [],
         livenessAblatedAtomHmac: null,
         hostPersonaBinding: persona
-          ? { kind: 'persona', personaHandle: persona, atomHmacs: ['a1'.repeat(32)] }
+          ? { kind: 'persona', personaHandle: persona, atomHmacs: [hmac('a1')] }
           : { kind: 'unbound' },
       },
     })
 
   it('a vault-scrubbed member plane confirms through the minted cookie atom the settlement threads', () => {
-    const r = settle(scrubbed, 'password_reset', custodyFacts('a1'.repeat(32)))
+    const r = settle(scrubbed, 'password_reset', custodyFacts(hmac('a1')))
     assert.equal(r.confirmed, true, `${r.reasonCode ?? ''} ${r.hint ?? ''}`)
   })
 
   it('a vault-scrubbed plane whose login minted another session rejects as not minting', () => {
-    const r = settle(scrubbed, 'password_reset', custodyFacts('b2'.repeat(32)))
+    const r = settle(scrubbed, 'password_reset', custodyFacts(hmac('b2')))
     assert.equal(r.confirmed, false)
     assert.equal(r.reasonCode, 'causal_boundary_uncontrolled')
     assert.match(r.hint ?? '', /adapter:fresh_login_granted_not_minting\)/)

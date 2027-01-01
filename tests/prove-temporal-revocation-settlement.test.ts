@@ -10,7 +10,6 @@ import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import { settle as settleAuthStateMachine } from '../src/server/verify/coding-prove/projector/builders/auth-state-machine.ts'
@@ -20,6 +19,9 @@ import {
   settleTemporalSameSurface,
 } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
+import { recordedFacts } from './helpers/real-prove-host-b.ts'
+import type { HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const PRIVATE_BODY =
@@ -41,7 +43,7 @@ interface Arm {
 
 const custodyOf = brokerWireCustody('run-temporal-revocation')
 function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boolean } = {}) {
-  const facts = new Map<string, unknown>()
+  const facts: HostExchangeFactInput[] = []
   const exchanges = arms.map((a, i) => {
     const seq = i + 1
     const exchangeId = `tr-ex-${seq}`
@@ -52,7 +54,7 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
       ...(requestBody === '' ? {} : { 'content-type': 'application/json' }),
     }
     const responseHeaders = { 'content-type': 'application/json' }
-    facts.set(exchangeId, {
+    facts.push({
       // The broker's wire custody of the hop as live `recordV9Exchange` persists it (a scrubbed plane carries none).
       ...(opts.scrubbed
         ? {}
@@ -70,11 +72,12 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
       origin: ORIGIN,
       pathAndQuery: a.path,
       status: a.status,
-      requestHeaders: wireHeaders,
+      actor: anon ? null : 'alice',
+      requestHeaders:
+        opts.scrubbed && !anon ? { ...wireHeaders, cookie: 'sid=[redacted:vault]' } : wireHeaders,
       rawRequestBody: requestBody,
       responseHeaders,
       rawResponseBody: a.body,
-      ...(opts.scrubbed ? { requestPlaneVaultScrubbed: true } : {}),
     })
     const scriptHeaders = anon ? {} : { cookie: a.scriptCookie ?? a.cookie! }
     return {
@@ -103,33 +106,16 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
       usedHandles: [] as string[],
     }
   })
-  const core = {
+  const core = testProveHostCore({
     runId: 'run-temporal-revocation',
     targetOrigin: ORIGIN,
     kernel,
     evidence:
       opts.factLog === false
         ? { kind: 'unbound', reason: 'fact_log_unbound' }
-        : {
-            kind: 'recorded',
-            factLog: { getExchange: (id: string) => facts.get(id) },
-            recordedIds: new Set(facts.keys()),
-          },
-    personaMap: new Map([
-      [
-        'alice',
-        {
-          id: 'alice',
-          authenticated: true,
-          tenant: 't1',
-          role: 'member',
-          credentialFingerprint: 'fp-alice',
-        },
-      ],
-    ]),
-    kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
-    onCounter: undefined,
-  } as unknown as ProveHostCore
+        : recordedFacts(facts),
+    personas: [{ ...testProvePersona('alice', 't1'), credentialFingerprint: 'fp-alice' }],
+  })
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
   const state = {
     choreography: newRoundChoreographyState(),

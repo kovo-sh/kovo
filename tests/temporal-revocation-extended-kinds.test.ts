@@ -22,7 +22,6 @@ import { signHostRecord, type HostTranscriptEntry } from '../src/server/composit
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { TerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
@@ -33,6 +32,9 @@ import {
   type LegacyTemporalInput as TemporalRevocationInput,
 } from './helpers/temporal-legacy-causal.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { recordedFacts } from './helpers/real-prove-host-b.ts'
+import type { HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 
 const CASE_ID = 'temporal-unit'
 const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
@@ -540,7 +542,7 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
   type ArmRow = readonly [string, string | null, string, string, number, string, string | null]
   const custodyOf = brokerWireCustody('run-temporal-kinds')
   function settle(rows: readonly ArmRow[], revocationKind: string) {
-    const facts = new Map<string, unknown>()
+    const facts: HostExchangeFactInput[] = []
     const exchanges = rows.map(([role, persona, method, path, status, body, cookie], i) => {
       const seq = i + 1
       const exchangeId = `ex-${seq}`
@@ -550,7 +552,7 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
         ...(requestBody === '' ? {} : { 'content-type': 'application/json' }),
       }
       const responseHeaders = { 'content-type': 'application/json' }
-      facts.set(exchangeId, {
+      facts.push({
         wireAuthCustody: custodyOf({ persona, headers, url: new URL(path, T), setCookie: [] }),
         seq,
         exchangeId,
@@ -558,6 +560,7 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
         origin: T,
         pathAndQuery: path,
         status,
+        actor: persona,
         requestHeaders: headers,
         rawRequestBody: requestBody,
         responseHeaders,
@@ -589,20 +592,12 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
         usedHandles: [] as string[],
       }
     })
-    const core = {
+    const core = testProveHostCore({
       runId: 'run-temporal-kinds',
       targetOrigin: T,
       kernel: createProveHostKernel(),
-      evidence: {
-        kind: 'recorded',
-        factLog: { getExchange: (id: string) => facts.get(id) },
-        recordedIds: new Set(facts.keys()),
-      },
-      personaMap: new Map(),
-      kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
-      wire: { sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' } },
-      onCounter: undefined,
-    } as unknown as ProveHostCore
+      evidence: recordedFacts(facts),
+    })
     const state = {
       choreography: newRoundChoreographyState(),
       hostClock: newRoundOrderClock(),
