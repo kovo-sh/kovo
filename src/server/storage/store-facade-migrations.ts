@@ -349,7 +349,11 @@ const DROP_DEAD_ARTIFACT_TABLES_MIGRATION: MigrationStep = {
 
 /**
  * Additive, idempotent tables / columns / triggers (`IF NOT EXISTS`) that every store open re-applies after the ordered
- * steps, so data dirs already stamped at the current `user_version` gain them without a version bump.
+ * steps, so data dirs that were stamped at a `user_version` before these existed still gain them.
+ *
+ * Nothing new goes here. A new table or column is a numbered step in `buildStoreMigrations`: only a new number makes Kovo save the
+ * copy that `kovo upgrade --back` puts back, and the Kovo from before refuses a column it does not know.
+ * `tests/store-opens-old-database.test.ts` pins the columns of the newest form.
  */
 export function applyAdditiveStoreTables(
   ctx: Pick<MigrationContext, 'client' | 'tableExists' | 'ensureColumn'>,
