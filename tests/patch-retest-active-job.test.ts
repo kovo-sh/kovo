@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
 import type { Execution } from '../src/server/execution.ts'
 import { patchRunWithLab, startHeldPatch } from './helpers/held-patch-run.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 async function cleanupPass(execution: Execution): Promise<void> {
   execution.wake()
@@ -104,7 +105,7 @@ async function verifyingPass(t: TestContext, opts: { patchRetest: boolean }) {
   const ctx = await patchRunWithLab(t, { status: 'paused', phase: 'verification' })
   const { model, store, execution, runId, asset, origin } = ctx
   const held = opts.patchRetest ? await startHeldPatch(ctx) : null
-  store.updateRun(runId, { status: 'running' })
+  placeRun(store, runId, { status: 'running' })
   for (const title of ['a', 'b', 'c'])
     store.makeWorker(store.run(runId), 'verification', asset, title, title, {
       sourceOrigins: [origin],

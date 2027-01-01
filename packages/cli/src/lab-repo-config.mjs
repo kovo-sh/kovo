@@ -609,7 +609,7 @@ export async function checkLabSourcesCommittable(repo, git, sources, shown) {
 }
 
 /**
- * @typedef {{ code: 'committed_vendor_key', message: string, file: string, line: number, variable: string }} LabWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'committed_vendor_key'> & { file: string, line: number, variable: string }} LabWarning
  *   a committable env file sets a variable to a value shaped like a live vendor credential (the value is never kept)
  */
 

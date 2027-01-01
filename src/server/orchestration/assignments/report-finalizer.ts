@@ -196,7 +196,7 @@ function failedDrain(
 export interface FinalizeStore {
   run(id: string): Run
   transaction<T>(fn: () => T, options?: { behavior?: string }): T
-  updateRun(id: string, patch: { phase?: string; status?: string }): Run
+  setStatus(run: Run, status: Run['status']): void
   writeReport(run: Run, partial: boolean): string
   message(runId: string, authorId: string, authorRole: string, body: string): unknown
   /** Required: failed verification workers must always surface as partial-report gaps. */
@@ -310,7 +310,7 @@ function recordFinalReportFailure(host: FinalizeHost, run: Run): void {
       () => {
         const current = host.storage.run(run.id)
         if (current.status !== 'running' || current.phase !== 'verification') return
-        host.storage.updateRun(current.id, { status: 'failed' })
+        host.storage.setStatus(current, 'failed')
         host.storage.message(
           current.id,
           current.coordinatorId,
@@ -375,11 +375,8 @@ export function commitFinalReport(host: FinalizeHost, run: Run): void {
         if (drain?.kind === 'timed_out') drainGaps.push(buildOobDrainTimeoutGap(drain))
         const allGaps = [...failureGaps, ...drainGaps]
         const partial = allGaps.length > 0
-        const complete = host.storage.updateRun(current.id, {
-          phase: 'complete',
-          status: 'complete',
-        })
-        const reportId = host.storage.writeReport(complete, partial)
+        host.storage.setStatus(current, 'complete')
+        const reportId = host.storage.writeReport(host.storage.run(current.id), partial)
         if (partial) {
           try {
             const row = host.storage.db.select().from(reports).where(eq(reports.id, reportId)).get()

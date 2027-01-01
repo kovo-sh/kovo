@@ -26,7 +26,7 @@ import { kovoCommand } from './user-command.mjs'
  *   | { kind: 'changed', projectId: string, before: string, isNew: boolean, oldGateway: OldGateway, taken: GatewayTaken }
  *   | { kind: 'failed', reason: string }} LabRegistration `changed`: another project than `before`, because the lab has other addresses
  *   now; `isNew`: it had none at these
- * @typedef {{ code: typeof PROJECT_CHANGED, message: string }} ProjectChangedWarning
+ * @typedef {import('./lab-news.mjs').Happened<typeof PROJECT_CHANGED>} ProjectChangedWarning
  */
 
 /** How the project says that a boot put an address there. */
@@ -84,7 +84,10 @@ export function changedProjectWarnings(ctx, registered, listsAccounts) {
   const now = isNew ? `made a new project for it (${projectId})` : `uses the project again that it had at this address (${projectId})`
   const message = `The address of this lab changed, because \`secureAddress\` in .kovo/lab.json did, so Kovo ${now}. The test accounts ` +
     `and findings of the project before (${before}) stay there. ${accountsHere(ctx, projectId, isNew, listsAccounts())}`
-  return [{ code: PROJECT_CHANGED, message }]
+  const did = isNew ? `made a new project for it (${projectId})` : `took the project again that it had had at that address (${projectId})`
+  const past = `The address of this lab changed, because \`secureAddress\` in .kovo/lab.json did, so Kovo ${did}. The test accounts and ` +
+    `findings of the project before (${before}) stayed there.`
+  return [{ code: PROJECT_CHANGED, message, past }]
 }
 
 /**

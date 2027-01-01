@@ -4,10 +4,9 @@
 import { existsSync, rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { userInfo } from 'node:os'
-import { clockOf, discardJob, readJob, runningJobs } from './background-job.mjs'
+import { clockOf, discardJob, runningJobs } from './background-job.mjs'
 import { hasLeft } from './lab-folders.mjs'
 import { LABS_JOB } from './lab-held-files.mjs'
-import { newsOf, tellLabNews } from './lab-news.mjs'
 import { leaveDocker, leaveMachineOff } from './lab-without-record.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { sessionPath } from './rpc.mjs'
@@ -18,6 +17,7 @@ import {
   endWslKeeper, lastDocker, linuxVmStatus, machineContent, otherDockers, ownSandboxHere, runtimeCommandContext, stopMachine,
 } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
+import { forgetEnd } from './reports.mjs'
 import { machineDisk } from './sandbox-disk.mjs'
 import { isKovos, stopLabs } from './sandbox-folders.mjs'
 import { stillRunsText, usersOwnInMachine } from './sandbox-stop.mjs'
@@ -28,7 +28,7 @@ import { completed, failed, remediation, runtimeOutcome, STEP_COMMAND_RESUME } f
 import { redactText } from './fix-prompt.mjs'
 import { cannotScan } from './container-limits.mjs'
 import {
-  initialSetupState, isPassed, linuxEngine, recordedSandbox, saveSetupState, selectedLinuxEngine, selectRuntime,
+  initialSetupState, isPassed, linuxEngine, recordedSandbox, saveSetupState, selectedLinuxEngine, selectRuntime, withNewId,
 } from './setup-state.mjs'
 import { recordStartedStack } from './stack-fingerprint.mjs'
 import { OtherKovoError, downStack, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
@@ -100,8 +100,8 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
   const setting = requested ?? 'vm'
   const kvm = setting === 'vm' ? await deps.probeKvm(ctx) : { kind: 'kvm' }
   const previous = linuxEngine(state)
-  const chosen = selectRuntime(state, setting, /** @type {any} */ (kvm))
-  const engine = linuxEngine(chosen)
+  const selected = selectRuntime(state, setting, /** @type {any} */ (kvm))
+  const engine = linuxEngine(selected)
   const left = recorded && previous !== engine
   // A state without a selection (`--reset`) does not say which sandbox a job at work is for.
   if (left || (!recorded && requested !== null)) await endJobsOfOldSandbox(ctx, home)
@@ -113,6 +113,7 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
     // It names a Docker of the sandbox the user has just left.
     recordStartedStack(home, null)
   }
+  const chosen = left ? withNewId(selected) : selected
   saveSetupState(home, chosen)
   if (left) hasLeft(home)
   if (pendingFallback(state) && engine === 'vm')
@@ -198,8 +199,7 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
 async function endJobsOfOldSandbox(ctx, home) {
   const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), ...clockOf(ctx) }
   const end = async (/** @type {string} */ name) => {
-    const left = readJob(home, name)
-    if (left?.kind === 'finished' && left.read !== true) tellLabNews(ctx, newsOf(left.result))
+    forgetEnd(ctx, home, name, () => true)
     if ((await discardJob(home, name, port, 'The start was stopped: Kovo moves to another sandbox.')) === 'outlived')
       throw new CliError(`Kovo could not change its sandbox: its background job "${name}" for the old one is still running.`, {
         hint: 'Wait a minute, then run the same command again.',

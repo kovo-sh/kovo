@@ -34,6 +34,7 @@ import {
   resolveDoodScratchConfig,
   type WorkerBackend,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const repoRoot = resolve(new URL('..', import.meta.url).pathname)
 const fixturePath = join(repoRoot, 'tests/fixtures/capability-manifest.json')
@@ -206,7 +207,7 @@ async function emitBackendSnapshot(
       expectedScopeRevision: discovered.scopeRevision,
       consent: true,
     }))
-    storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+    placeRun(storage, runId, { phase: 'investigation', status: 'running' })
     const liveRun = storage.run(runId)
     const worker = storage.makeWorker(liveRun, 'investigation', liveRun.candidates[0], 'Manifest', 'Snapshot grant binders')
     const { grant } = internals.buildGrant(

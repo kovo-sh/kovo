@@ -23,6 +23,7 @@ import { runLabStandstill } from '../src/server/app/rpc/run-lab-copies.ts'
 import { readRunProgress } from '../src/server/app/rpc/run-progress.ts'
 import { LAB_STANDS_STILL, LAB_STOOD_STILL } from '../src/server/runtime/lab/lab-copy-standstill.ts'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -58,7 +59,7 @@ async function recordedRun(t) {
   }
   /** `runData` as the CLI gets it, at a time. */
   const dataAt = (ms, row, more = {}) => {
-    if (row !== undefined) store.updateRun(run.id, row)
+    if (row !== undefined) placeRun(store, run.id, row)
     const { assignments, run: stored } = store.runDetail(run.id)
     const { phase, progress } = readRunProgress(store, stored, assignments, T0 + ms)
     return { run: { ...stored, phase }, progress, approvals: [], findings: [], ...more }
@@ -245,7 +246,13 @@ test('a scan says that the lab stands still while it does, and an agent shows it
     "Kovo copies the lab's data; the app in the lab stands still until that is done.",
   )
   assert.equal(shownScans(scan.home, [look()]).overviewChanged, true)
-  assert.equal(says(look({ ...RUNNING, status: 'stopped' })), false)
+  // A run that ended stays ended, so another one is stopped while its lab stands still.
+  const ended = await recordedRun(t)
+  begun(ended)
+  ended.record(90 * SECOND, LAB_STANDS_STILL)
+  const endedAs = row => says(ended.dataAt(2 * MINUTE, row, ended.standstill()))
+  assert.equal(endedAs(RUNNING), true)
+  assert.equal(endedAs({ ...RUNNING, status: 'stopped' }), false)
 
   scan.record(100 * SECOND, LAB_STOOD_STILL, { stoodMs: 10_000 })
   assert.equal(says(look()), false)

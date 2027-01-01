@@ -43,6 +43,7 @@ import { acceptWsUpgrade, onWsText, wsFrame } from './helpers/quirk-kit/quirks-w
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const RUN = 'run-sealed'
 const ADMIN = '6f0c1b52-3f0e-4c1a-9a55-0d2f3a7b1c01'
@@ -590,7 +591,7 @@ describe('live egress judge', () => {
 
     broker.disposeRun(run.id)
     await assert.rejects(get(), SHUT)
-    storage.updateRun(run.id, { status: 'running' })
+    placeRun(storage, run.id, { status: 'running' })
     const session = openLiveTestSession(
       {
         ...{ storage, broker, personaAuth: execution.personaAuth, profiles: [] },

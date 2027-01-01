@@ -10,7 +10,13 @@ import { OPENROUTER_PLACE } from '../packages/cli/src/model-providers.mjs'
 import { pendingKeyFile, runDir } from '../packages/cli/src/openrouter-signin.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { withCodeSignIn } from './helpers/code-sign-in.mjs'
-import { harness, parkedWindows, signInUrl, waitingSignIn } from './helpers/cli-setup-harness.ts'
+import {
+  harness,
+  parkedWindows,
+  serverHasKeyOf,
+  signInUrl,
+  waitingSignIn,
+} from './helpers/cli-setup-harness.ts'
 
 const ENV = 'sk-or-v1-made-up-environment-env1'
 const USER = 'sk-or-v1-made-up-windows-user-usr2'
@@ -97,6 +103,7 @@ function signInFinished(h) {
   const { kind: _, ...profile } = h.model
   const listener = { kind: 'saved', pid: 2 ** 30, sink: 'save', profile }
   writeFileSync(join(runDir(h.home), 'openrouter-signin.json'), JSON.stringify(listener))
+  serverHasKeyOf(h, profile)
   h.setup.browserSignIn = undefined // The real one, which takes it up.
 }
 

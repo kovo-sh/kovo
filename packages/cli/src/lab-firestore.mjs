@@ -31,7 +31,7 @@ import { programFiles } from './lab-program-files.mjs'
 /**
  * @typedef {import('./lab-firebase-config.mjs').FirebaseOn} FirebaseOn
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
- * @typedef {{ code: 'lab_firestore_empty' | 'lab_firestore_older', message: string }} FirestoreEmptyWarning
+ * @typedef {import('./lab-news.mjs').Happened<'lab_firestore_empty' | 'lab_firestore_older'>} FirestoreEmptyWarning
  */
 
 /** The variable that makes Google's libraries for servers ask an emulator, as `owner`. */
@@ -183,7 +183,8 @@ export async function firestoreEmptied(engine, { project, override, attempt, bef
     const message =
       `What was changed in the lab's Firestore since ${start.savedAt.toISOString()} is lost: ${why}. The lab has the data of that time, ` +
       'from the last whole save.'
-    return [{ code: 'lab_firestore_older', message }]
+    const past = `What had changed in the lab's Firestore since ${start.savedAt.toISOString()} was lost: ${why}.`
+    return [{ code: 'lab_firestore_older', message, past }]
   }
   const isFirst = before.kind === 'known' && !before.rows.some(row => row.service === FIRESTORE_EMULATOR_SERVICE)
   const why = whyEmpty(start, isFirst)
@@ -192,7 +193,7 @@ export async function firestoreEmptied(engine, { project, override, attempt, bef
     attempt === 'boot'
       ? "It holds only what the lab's seed has written since"
       : `If the lab's seed fills it, run \`${SEED_AGAIN}\` to fill it again`
-  return [{ code: 'lab_firestore_empty', message: `${why} ${holds}.` }]
+  return [{ code: 'lab_firestore_empty', message: `${why} ${holds}.`, past: why }]
 }
 
 /**

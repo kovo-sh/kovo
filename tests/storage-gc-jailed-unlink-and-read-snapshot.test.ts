@@ -32,6 +32,7 @@ import { StorageMaintenanceController } from '../src/server/storage/storage-main
 import { tenantBlobSegment } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://gc-jail.example.test'
 const DAY_MS = 24 * 60 * 60_000
@@ -90,7 +91,7 @@ function seedRun(store: Store, now: number, status: 'complete' | 'running' = 'co
   )
   const art = store.addArtifact(run, worker, 'observation', 'aged artifact', 'aged-content')
   store.flushNow()
-  store.updateRun(run.id, { status })
+  placeRun(store, run.id, { status })
   store.client
     .prepare('UPDATE evidence SET created_at = ? WHERE id = ?')
     .run(now - 3 * DAY_MS, art.id)

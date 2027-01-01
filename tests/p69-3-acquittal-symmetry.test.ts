@@ -85,7 +85,7 @@ async function reviewed(
   const reclose = async () => {
     const before = bodies.length
     const session = Object.assign(s.open(), { routes: ROUTES, personas: PERSONAS })
-    await close(s, liveBinder(profile), { session })
+    await close(s, liveBinder(profile), { session, asReviewEnds: s.pauseAfter })
     return bodies.length - before
   }
   await reclose()

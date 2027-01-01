@@ -110,7 +110,9 @@ async function stopHalf(ctx, engine, home, project, off, next) {
   const half = `${nameOf(repo, project)}, which ran without what Kovo runs beside its app (${off.join(', ')})`
   const stop = await stopAndHold(engine, home, project)
   if (stop.kind !== 'failed')
-    return tellLabNews(ctx, [{ code: 'lab_stopped', message: `Kovo stopped ${half}. Its data stays.${next}` }])
+    return tellLabNews(ctx, [
+      { code: 'lab_stopped', message: `Kovo stopped ${half}. Its data stays.${next}`, past: `Kovo stopped ${half}, and kept its data.` },
+    ])
   const command = repo === null ? '' : ` Run \`${stopCommand(ctx, repo)}\`.`
   const message = `Kovo could not stop for certain ${half}: ${redactText(stop.reason)}.${command}`
   tellLabNews(ctx, [{ code: 'lab_may_start', message }])

@@ -51,6 +51,7 @@ import {
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // (a) Phase 2 on a deadline stop
@@ -95,7 +96,7 @@ async function scan(t: TestContext, deadline: 'passed' | 'ahead'): Promise<Scan>
     saveKernelInputSnapshot(storage, JSON.parse(strippedSnapshotRow().snapshotJson), { runId })
       .saved,
   )
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
   const stopRunTask = new AbortController()
   const now = Date.now()
   const graph = composeRun(

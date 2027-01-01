@@ -29,6 +29,7 @@ import { shimListings } from './helpers/sqlite-archives.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const PORT = 18_500 + (process.pid % 1_000)
 
@@ -123,7 +124,7 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
     tier: 2,
     budgetRequests: 10,
   })
-  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
   t.after(() => {
     disposeRunScope(runId)
     storage.close()

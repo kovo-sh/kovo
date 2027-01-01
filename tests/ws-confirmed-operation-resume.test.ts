@@ -30,6 +30,7 @@ import type { LedgerOperation } from '../src/server/verify/leads/lead-admission.
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** Confirm one `bola` finding on `method pathAndQuery`; the live ledger's operations and the ones a resume reads back. */
 async function confirmOn(t: TestContext, method: string, pathAndQuery: string, sent = '') {
@@ -45,7 +46,7 @@ async function confirmOn(t: TestContext, method: string, pathAndQuery: string, s
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  placeRun(storage, runId, { status: 'running', phase: 'investigation' })
   const graph = composeRun(
     {
       storage,

@@ -348,6 +348,16 @@ export function harness(t: TestContext, platform = 'linux') {
   }
 }
 
+/** The listener of a browser sign-in has saved this key in the server, which has it from then on. */
+export function serverHasKeyOf(
+  h: { setup: { listSavedModels: () => Promise<Record<string, unknown>[]> } },
+  profile: { profileId: string; profileName: string; model: string },
+) {
+  const { profileId: id, profileName: name, model } = profile
+  const endpoint = 'https://openrouter.ai/api/v1'
+  h.setup.listSavedModels = async () => [{ id, name, model, endpoint, enabled: true }]
+}
+
 /** A Windows harness parked on restart_required until `state.rebooted`; the engine exists only after it. */
 export function parkedWindows(t: TestContext) {
   const h = harness(t, 'win32')

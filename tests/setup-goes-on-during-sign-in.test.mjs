@@ -72,6 +72,15 @@ function atWork(t, h = harness(t)) {
   return {
     ...{ ...h, ...user, sandbox, server, started, cli, until, clock },
     agent: (...more) => cli(['setup', '--json', '--full', ...more]),
+    /** As an agent does it: while Kovo is at work it waits for that, and calls again. */
+    finish: async (...more) => {
+      let out = await cli(['setup', '--json', '--full', ...more])
+      while (out.data.next.kind === 'running') {
+        await ended()
+        out = await cli(['setup', '--json', '--full'])
+      }
+      return out
+    },
     status: () => cli(['status', '--json', '--full']),
     job: name => readJob(h.home, name),
     serverStarts: () => until('Kovo starts by itself', () => readJob(h.home, 'start') !== null),
@@ -334,3 +343,125 @@ test('`kovo wait` goes on while Kovo does, and ends once with both steps', async
   assert.doesNotMatch(out.data.message, /do not end your turn/)
   assert.ok(!out.envelope.remediation.some(({ command }) => command === WAIT))
 })
+
+// How a job ended says what that job did, and not how things are when somebody reads it.
+
+/**
+ * One call of setup that ends while the sandbox is being prepared; then every job runs to its end, and no call comes. `world`: what
+ * runs now; `off()`: `kovo down`; `restart()`: this computer restarts, and nothing of Kovo is on after it.
+ */
+async function oneCallThenAway(t, platform = 'linux') {
+  const h = atWork(t, harness(t, platform))
+  const world = { isMachineOn: false, isUp: false }
+  const { runtime, startStack } = h.setup
+  Object.assign(h.setup, {
+    runtime: () => ({
+      ...runtime(),
+      ensureRunning: () => {
+        world.isMachineOn = true
+        return runtime().ensureRunning()
+      },
+    }),
+    startStack: async () => {
+      assert.ok(world.isMachineOn, 'the machine is on before Kovo starts')
+      const started = await startStack()
+      world.isUp = true
+      return started
+    },
+    checkHealth: async () =>
+      world.isUp
+        ? { ok: true, status: 200 }
+        : { ok: false, error: 'connect ECONNREFUSED 127.0.0.1:8000' },
+  })
+  const first = await h.agent('--app-current', '--skip-model-key')
+  assert.equal(first.data.job.kind, 'running', first.stdout)
+  h.sandbox.open()
+  h.server.open()
+  await h.serverStarts()
+  await h.ended()
+  assert.deepEqual([h.job('runtime').result.kind, h.job('start').result.kind], ['ready', 'ready'])
+  return {
+    ...{ ...h, world },
+    off: () => void (world.isUp = false),
+    restart: () => void Object.assign(world, { isUp: false, isMachineOn: false }),
+    starts: () => h.calls.filter(call => call === 'start').length,
+  }
+}
+
+for (const [what, platform, goesDown, flags] of [
+  ['`kovo down`', 'linux', 'off', []],
+  ["a restart of the computer, with Kovo's own VM", 'linux', 'restart', []],
+  ['a restart of the computer', 'win32', 'restart', []],
+  [
+    '`kovo down`, and the user resets setup',
+    'linux',
+    'off',
+    ['--reset', '--app-current', '--skip-model-key'],
+  ],
+])
+  test(`Kovo went down before anybody read its first start: the next setup starts it (${platform}: ${what})`, async t => {
+    const h = await oneCallThenAway(t, platform)
+    h[goesDown]()
+    const status = await h.status()
+    assert.match(status.data.message, /Kovo is not running/)
+    assert.equal(status.data.complete, false)
+    const out = await h.finish(...flags)
+    assert.deepEqual(h.world, { isMachineOn: true, isUp: true }, out.stdout)
+    assert.equal(out.data.complete, true, out.stdout)
+    assert.equal(h.starts(), 2)
+    // The sandbox is looked for again only by who begins anew.
+    assert.equal(h.calls.filter(call => call === 'runtime').length, flags.length === 0 ? 1 : 2)
+  })
+
+test('control: Kovo still runs, and the next setup ends with it up, without another start', async t => {
+  const h = await oneCallThenAway(t)
+  const { startedAt, finishedAt } = h.job('start')
+  const out = await h.finish()
+  assert.equal(out.data.complete, true, out.stdout)
+  assert.equal(h.world.isUp, true)
+  assert.equal(h.starts(), 1)
+  assert.deepEqual(h.started.slice(0, -1), ['runtime', 'start'], 'only the lab comes after them')
+  const step = JSON.parse(readFileSync(h.stateFile, 'utf8')).steps.start
+  assert.equal(step.tookMs, finishedAt - startedAt, 'the step took as long as its job')
+})
+
+for (const [platform, asks] of [
+  ['win32', {}],
+  ['linux', { reason: 'The system was updated. Restart the computer.', action: 'Restart' }],
+])
+  test(
+    `the computer restarted before anybody read that it has to: no second restart is asked for (${platform})`,
+    {
+      // Only Linux itself names its boot in the record of a job.
+      skip: platform === 'linux' && process.platform !== 'linux',
+    },
+    async t => {
+      const plain = harness(t, platform)
+      const boot = { id: 'before' }
+      const { runtime } = plain.setup
+      plain.setup.bootId = async () => boot.id
+      plain.setup.runtime = () => ({
+        ...runtime(),
+        install: async () =>
+          boot.id === 'before'
+            ? { kind: 'restart_required', ...asks, resumeCommand: 'kovo setup --json' }
+            : runtime().install(),
+      })
+      const h = atWork(t, plain)
+      h.server.open()
+      await h.agent('--app-current', '--skip-model-key')
+      h.sandbox.open()
+      await h.ended()
+      assert.equal(h.job('runtime').result.kind, 'restart_required')
+      boot.id = 'after'
+      if (platform === 'linux') {
+        const file = join(runDir(h.home), 'runtime.json')
+        const job = JSON.parse(readFileSync(file, 'utf8'))
+        const identity = job.identity.replace(/^[^:]+/, 'the-boot-before')
+        writeFileSync(file, JSON.stringify({ ...job, identity }))
+      }
+      const out = await h.finish()
+      assert.equal(out.data.complete, true, out.stdout)
+      assert.deepEqual(h.started.slice(0, -1), ['runtime', 'runtime', 'start'], 'then the lab')
+    },
+  )

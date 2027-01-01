@@ -105,19 +105,17 @@ import { kovoCommand } from './user-command.mjs'
 const NOTHING_BUILT = Object.freeze({
   fixes: [], blockedHosts: [], baseImageRegistries: [], credentialChecks: [], buildHosts: { kind: 'not_built' },
 })
-/** @typedef {{ code: 'lab_data_refilled' | 'lab_data_not_refilled', message: string }} RefillWarning */
-/** @typedef {{ code: 'lab_of_another_kovo', message: string }} OtherKovoWarning */
-/** @type {Readonly<RefillWarning>} */
-const REFILLED = Object.freeze({
-  code: 'lab_data_refilled',
-  message: 'The lab keeps data in memory, which the restart emptied, so its seed ran again and filled it.',
-})
-/** @type {Readonly<RefillWarning>} */
-const REFILLED_BY_MOVE = Object.freeze({
-  code: 'lab_data_refilled',
-  message:
-    'Kovo gave the lab new networks that cannot reach this computer, so its containers were made anew and its seed ran again.',
-})
+/**
+ * @typedef {import('./lab-news.mjs').Happened<'lab_data_refilled'>
+ *   | import('./lab-news.mjs').FoundAgain<'lab_data_not_refilled'>} RefillWarning
+ *   A store that is still empty the next restart finds so again, and a boot fills it
+ */
+/** What happened is all that this has to say. @param {string} past @returns {Readonly<RefillWarning>} */
+const refilled = past => Object.freeze({ code: 'lab_data_refilled', message: past, past })
+/** @typedef {import('./lab-news.mjs').FoundAgain<'lab_of_another_kovo'>} OtherKovoWarning */
+const REFILLED = refilled('The lab keeps data in memory, which the restart emptied, so its seed ran again and filled it.')
+const REFILLED_BY_MOVE = refilled(
+  'Kovo gave the lab new networks that cannot reach this computer, so its containers were made anew and its seed ran again.')
 
 /**
  * Why a store that was started since the seed ended was not filled again, and what fills it.
@@ -135,12 +133,8 @@ function notRefilled(doubt) {
 /** The lab comes back as it was booted, which keeps its data, and the user hears how to have it as the file says. @param {string} what @returns {OtherKovoWarning} */
 const asBooted = what =>
   ({ code: 'lab_of_another_kovo', message: `${what} It came back as it was booted. ${REBOOT} with that file.` })
-/** @type {Readonly<RefillWarning>} */
-const REFILLED_BY_MOUNTS = Object.freeze({
-  code: 'lab_data_refilled',
-  message:
-    "Kovo mounts the app's folders into the lab in a way that keeps them inside the app, so its containers were made anew and its seed ran again.",
-})
+const REFILLED_BY_MOUNTS = refilled("Kovo mounts the app's folders into the lab in a way that keeps them inside the app, so its " +
+  'containers were made anew and its seed ran again.')
 const LAB_BOOT = 'kovo lab boot --json'
 const REBOOT = `Run \`${LAB_BOOT}\` to boot the lab again`
 

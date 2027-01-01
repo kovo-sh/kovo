@@ -76,7 +76,8 @@ import {
   type OobControlTwin,
 } from './non-authz-causal-adapter.ts'
 import { adaptBrowserNavigationExec } from './browser-navigation-exec-adapter.ts'
-import { disclosureGrantMiss } from './disclosure-grant-provenance.ts'
+import { disclosureGrantMiss, type SealedProberIdentity } from './disclosure-grant-provenance.ts'
+import type { ProberIdentityAttestation } from '../run-grant-custody-input.ts'
 import type { BrowserSinkCustody } from './browser-exec-parity.ts'
 import {
   adaptStreamWireEvent,
@@ -149,6 +150,8 @@ export interface SensitiveDisclosureCausalRequest extends LedgerCited {
   readonly family: 'sensitive_disclosure'
   readonly boundary: CitedBoundary
   readonly disclosure: CitedReadDisclosure
+  /** The host's attestation of the viewer's own identities (absent: none reached this round). It only ever adds a veto. */
+  readonly proberIdentity?: ProberIdentityAttestation | SealedProberIdentity
 }
 export type StreamWireEventCausalRequest =
   | (LedgerCited & {
@@ -411,7 +414,8 @@ function settleSealed(
             { family: req.family, boundary, disclosure, premises: handoffs },
             p,
           )
-          return r.ok ? (disclosureGrantMiss(req.boundary, cited, p, ledger, c) ?? r) : r
+          if (!r.ok) return r
+          return disclosureGrantMiss(req.boundary, cited, p, ledger, c, req.proberIdentity) ?? r
         }),
       )
     }

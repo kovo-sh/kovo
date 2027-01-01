@@ -21,9 +21,11 @@ import { isHostName } from './lab-repo-config.mjs'
  *   build's gate blocked hosts `.kovo/lab.json` `buildHosts` can open; `vendor_blocked`: it blocked a faked vendor host
  *   (`hosts`), a build-time vendor call the lab's build must avoid
  * @typedef {{ host: string, vendor: string, label: string }} FakedHost a host of a vendor the lab fakes
- * @typedef {{ code: 'egress_log_unread' | 'build_redirect_followed', message: string }} EgressWarning
+ * @typedef {import('./lab-news.mjs').FoundAgain<'egress_log_unread'>
+ *   | import('./lab-news.mjs').Happened<'build_redirect_followed'>} EgressWarning
  *   `egress_log_unread`: the gate ran but Kovo could not read which hosts it blocked, so `blockedHosts` may be incomplete;
- *   `build_redirect_followed`: the build gate let a build follow a plain HTTP redirect from an allowed host to another one
+ *   `build_redirect_followed`: the build gate let a build follow a plain HTTP redirect from an allowed host to another one; the next
+ *   build can have that layer already
  * @typedef {{ attempts: BlockedAttempt[], askers: Asker[], warnings: EgressWarning[] }} EgressReport `attempts` in the order the
  *   gate recorded them
  * @typedef {import('./lab-network.mjs').RunOptions & { model?: { services: Record<string, any> } }} LabComposeOptions `model`: the lab
@@ -67,10 +69,9 @@ export function egressReport(logs, phase) {
 function followedRedirects(events) {
   const hops = sortedUnique(events.filter(e => e.kovoEgress === 'redirected').map(e => `${e.from} to ${e.host}`))
   if (hops.length === 0) return []
-  const message =
-    `While images built, Kovo let the build follow a redirect from an allowed host to another one: ${hops.join(', ')}. ` +
-    'Only that request was allowed, and the running lab cannot reach those hosts. Nothing to do.'
-  return [{ code: 'build_redirect_followed', message }]
+  const past = `While images built, Kovo let the build follow a redirect from an allowed host to another one: ${hops.join(', ')}.`
+  const message = `${past} Only that request was allowed, and the running lab cannot reach those hosts. Nothing to do.`
+  return [{ code: 'build_redirect_followed', message, past }]
 }
 
 /** The gate's JSON event lines in its stdout. @param {string} stdout @returns {any[]} */

@@ -13,6 +13,7 @@ import { connect, isServerGone, lookAtRun, RUN_LOOK_MS, serverGoneText } from '.
 import { runLine } from './scan-overview.mjs'
 import { forgetScanEnd, goneScan, isOldEnd, isScanAtWork, lostScan, readScan, scanEnd, untoldScans } from './scan-record.mjs'
 import { waitingLabs, waitsText } from './labs-after-restart.mjs'
+import { bootOnce, isPast } from './reports.mjs'
 import { appRepo, labJobName, RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { jobAim, jobTurn } from './setup-job-report.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
@@ -122,7 +123,7 @@ function userSource(ctx, deps, home) {
 }
 
 /** A `kovo setup` at work and the jobs of its steps are one thing; the lab of another app is one of its own. @returns {Source} */
-const jobSource = (ctx, home) => ({
+const jobSource = (ctx, deps, home, boot = bootOnce(ctx, deps)) => ({
   look: async (_look, seen) => {
     const now = ctx.now()
     const state = loadSetupState(home, now)
@@ -149,10 +150,13 @@ const jobSource = (ctx, home) => ({
     }
     if (run !== null && !atWork.has('setup'))
       atWork.set('setup', going('setup', `the setup that is running (step: ${run.step ?? 'starting'})`, {}))
-    const ended = endedJobs(home).flatMap(({ name, task, end, poll, isRead, isStopped }) => {
-      // Of a job that started labs in turn there is nothing to say: those it left, `kovo status` names.
-      if (task.kind === 'labs') return []
-      const [id, aim] = [idOf(name), jobAim(task)]
+    const here = { setup: state, boot }
+    const left = await Promise.all(endedJobs(home).map(async job => ({ ...job, isOld: !job.isStopped && (await isPast(job.record, here)) })))
+    const ended = left.flatMap(({ name, record, end, poll, isStopped, isOld }) => {
+      // The old one says nothing of how things are now, and the one that started labs in turn nothing at all: those it left, `kovo status`
+      // names.
+      if (isOld || record.task.kind === 'labs') return []
+      const [id, aim] = [idOf(name), jobAim(record.task)]
       // The setup at work reads the ends of its own jobs.
       if (atWork.has(id) || (isStopped && !seen.has(id))) return []
       const turn = jobTurn(aim.step, poll)
@@ -165,7 +169,7 @@ const jobSource = (ctx, home) => ({
       const said = older === null ? turn.said : `${turn.said} ${older}`
       return [over(id, end, isOwn ? said : `${said} That is the lab of ${aim.repo}.`, {
         core: poll.kind === 'crashed' ? poll.reason : null,
-        ...{ failed, isFault: failed && !isRead },
+        ...{ failed, isFault: failed && record.read !== true },
         // Setup reads the end of its own step.
         lab: aim.isBoot && (!isOwn || isPassed(state.steps.lab_boot)) ? aim.repo : null,
       })]
@@ -270,5 +274,5 @@ function scanSource(ctx, flags, home) {
 
 /** In the order in which an answer names them. @param {object} deps setup ports @returns {Source[]} */
 export const waitSources = (ctx, flags, deps, home) => [
-  keySource(ctx, home), userSource(ctx, deps, home), jobSource(ctx, home), scanSource(ctx, flags, home),
+  keySource(ctx, home), userSource(ctx, deps, home), jobSource(ctx, deps, home), scanSource(ctx, flags, home),
 ]

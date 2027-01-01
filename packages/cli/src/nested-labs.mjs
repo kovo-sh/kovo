@@ -25,6 +25,7 @@ import {
 import { labJobOf } from './lab-held-files.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { newsOf } from './lab-news.mjs'
 import { labsToStart } from './lab-start-list.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { isOn, labContainers, restLab, startOnlyThroughKovo, startsOnlyThroughKovo } from './lab-stop.mjs'
@@ -47,8 +48,8 @@ import { assertNever, CliError, isQuestion } from './util.mjs'
  * @typedef {{ repo: string, job: 'end' | 'ours' }} Target the lab a command is about. `ours`: this process is the lab's background job
  * @typedef {{ project: string, repo: string, why: Why }} Due a lab that has to stop
  * @typedef {import('./lab-shared-names.mjs').StartCheck} StartCheck
- * @typedef {import('./lab-news.mjs').LabNews | { code: 'other_folder', message: string }} StartWarning `other_folder`: a folder made anew
- *   is at the lab's path
+ * @typedef {import('./lab-news.mjs').LabNews | import('./lab-news.mjs').Happened<'other_folder'>} StartWarning
+ *   `other_folder`: a folder made anew is at the lab's path
  */
 
 /** @param {string} path @returns {Folder} */
@@ -194,33 +195,43 @@ export const stopCommand = (ctx, repo) => kovoCommand(['lab', 'stop', '--app-fol
 /**
  * Stop the labs that have to, with their data kept. What rests beside one that goes on starts only through Kovo from here on.
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {Target | null} target
- * @returns {Promise<{ said: string[], stopped: string[], failed: string[] }>} `said`: for the user; `stopped`, `failed`: app folders
+ * @returns {Promise<{ said: string[], news: import('./lab-news.mjs').LabNews[], stopped: string[], failed: string[] }>} `said`, `news`: for
+ *   the user, as sentences and as warnings; `stopped`, `failed`: app folders
  */
 async function settleLabs(ctx, engineOf, home, target) {
   const read = await labsDue(ctx, engineOf, home, target)
-  if (read.kind === 'failed')
-    return { said: [`Kovo could not check which labs run: ${read.reason}.`], stopped: [], failed: target === null ? [] : [target.repo] }
-  /** @type {Awaited<ReturnType<typeof settleLabs>>} */
-  const done = { said: [], stopped: [], failed: [] }
+  const code = 'lab_stopped'
+  /** @type {import('./lab-news.mjs').LabNews[]} */
+  const news = []
+  const done = { stopped: /** @type {string[]} */ ([]), failed: /** @type {string[]} */ ([]) }
+  const end = () => ({ ...done, news, said: news.map(({ message }) => message) })
+  if (read.kind === 'failed') {
+    news.push({ code, message: `Kovo could not check which labs run: ${read.reason}.` })
+    if (target !== null) done.failed.push(target.repo)
+    return end()
+  }
   const running = new Set()
   for (const { project, repo, why } of read.due) {
     const isOurs = repo === target?.repo && target.job === 'ours'
     const stop = await restLab(ctx, engineOf(), home, project, isOurs ? 'ours' : { stopped: `The lab was stopped: ${whyText(why)}.` })
     done[stop.kind === 'failed' ? 'failed' : 'stopped'].push(repo)
     if (stop.kind === 'failed') running.add(project)
-    done.said.push(stop.kind === 'failed'
-      ? `Kovo could not stop the lab of ${repo} (${redactText(stop.reason)}): ${whyText(why)}. Run \`${stopCommand(ctx, repo)}\`.`
-      : `Kovo stopped the lab of ${repo} and kept its data: ${whyText(why)}.`)
+    const stopped = `Kovo stopped the lab of ${repo} and kept its data`
+    if (stop.kind !== 'failed') news.push({ code, message: `${stopped}: ${whyText(why)}.`, past: `${stopped}.` })
+    else {
+      const next = `Run \`${stopCommand(ctx, repo)}\`.`
+      news.push({ code, message: `Kovo could not stop the lab of ${repo} (${redactText(stop.reason)}): ${whyText(why)}. ${next}` })
+    }
   }
   for (const project of read.resting.filter(one => !running.has(one))) {
     try {
       await startOnlyThroughKovo(engineOf(), home, project)
     } catch (error) {
       if (isQuestion(error)) throw error
-      done.said.push(`Do not start the containers of ${project} yourself: Kovo could not prevent that (${reasonOf(error)}).`)
+      news.push({ code, message: `Do not start the containers of ${project} yourself: Kovo could not prevent that (${reasonOf(error)}).` })
     }
   }
-  return done
+  return end()
 }
 
 /** The lab of a command that is not the lab's job. @param {string | null} repo @returns {Target | null} */
@@ -747,12 +758,17 @@ export async function startApart(ctx, { engine, home, repo, otherFolder, sameApp
   const why = await (otherFolder === 'refuse' ? whyOff : whyAsk)(ctx, () => engine, home, repo, { sameApp })
   const elsewhere = refusal(why)
   const other = elsewhere === null && !isYesFor(sameApp, repo) ? refusedFolder(ctx, home, repo) : null
-  const { said, failed } = await settleLabs(ctx, () => engine, home, { repo, job: 'ours' })
+  const { said, news, failed } = await settleLabs(ctx, () => engine, home, { repo, job: 'ours' })
   /** @type {StartWarning[]} */
-  const warnings = said.map(message => ({ code: 'lab_stopped', message }))
+  const warnings = [...news]
   // Without a folder there, the boot says what is missing.
   if (other !== null && otherFolder === 'start' && existsSync(repo))
-    warnings.push({ code: 'other_folder', message: otherFolderText(ctx, home, repo) })
+    warnings.push({
+      code: 'other_folder',
+      message: otherFolderText(ctx, home, repo),
+      past: `The folder at ${repo} was another one than the start before had, and the lab went on with the data in its volumes and ` +
+        'with its project in Kovo.',
+    })
   /** @returns {Promise<R>} */
   const run = async () => {
     if (otherFolder === 'start' && isAsked(why)) return askInstead(ctx, engine, home, repo, why)
@@ -765,7 +781,7 @@ export async function startApart(ctx, { engine, home, repo, otherFolder, sameApp
   try {
     return withSaid(await run(), warnings)
   } catch (error) {
-    if (isQuestion(error)) error.message = [error.message, ...said].join(' ')
+    if (isQuestion(error)) Object.assign(error, { message: [error.message, ...said].join(' '), labNews: news })
     throw error
   }
 }
@@ -774,16 +790,18 @@ export async function startApart(ctx, { engine, home, repo, otherFolder, sameApp
 export function withSaid(result, said) {
   if (said.length === 0) return result
   const text = said.map(({ message }) => message).join(' ')
+  // Nobody may read this end: what was done is said then.
+  const apart = { labNews: [...newsOf(/** @type {any} */ (result)), ...said] }
   switch (result.kind) {
     case 'ready':
       return { ...result, warnings: [...result.warnings, ...said] }
     case 'failed':
-      return { ...result, hint: `${result.hint} ${text}` }
+      return { ...result, ...apart, hint: `${result.hint} ${text}` }
     case 'needs_human':
     case 'vendor_choice':
-      return { ...result, reason: `${result.reason} ${text}` }
+      return { ...result, ...apart, reason: `${result.reason} ${text}` }
     case 'lab_file_missing':
-      return { ...result, said: `${result.said ?? ''} ${text}` }
+      return { ...result, ...apart, said: `${result.said ?? ''} ${text}` }
     default:
       return assertNever(result, 'lab result')
   }

@@ -23,6 +23,7 @@ import {
 } from '../src/server/storage/repos/schedules.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'https://app-a.test'
 const EMAIL = 'jane.doe@customer-mail.com'
@@ -162,7 +163,7 @@ async function scheduledProject(t: TestContext, zdr: '0' | '1', projectName = 'a
     })
   }
   const complete = (runId: string): void => {
-    store.client.prepare("UPDATE runs SET status = 'complete' WHERE id = ?").run(runId)
+    placeRun(store, runId, { status: 'complete' })
   }
   return {
     ...{ store, scheduler, projectId, posted, confirm, complete },
