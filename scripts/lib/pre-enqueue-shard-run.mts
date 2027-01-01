@@ -15,7 +15,8 @@
  *     start could not place); the unheld slots' heads lead the tail queue.
  *   - run (`runStreamedShards`): every shard runs its head, then pulls tail batches through the merge gate's tail queue
  *     (`createBatchDispatch`: WANT / DONE / END markers in the shard log, side-ssh delivery); while batches are queued
- *     and a joiner's head would not become the tail, a late-join probe every placement poll attaches one more node.
+ *     and a joiner's head would not become the tail, a late-join probe, at once and then every placement poll, attaches
+ *     every free node the queue pays for.
  *     A conclusive failing-suite shard drains the queue (siblings finish their in-flight work and END, so every
  *     shard's failing files are reported); any other conclusive failure cancels the siblings. Each settled shard attests
  *     exactly head + finished batches (a lost shard without a failure of its own, `settleLostShard`, or one that
@@ -23,24 +24,15 @@
  *     A primary that is placed later (`LatePrimary`, pre-enqueue-mac-first.mts) joins the same queue when it comes; the
  *     run ends without it once every file is settled.
  *
- * Shard side (`runPreEnqueueShardCli`, routed from the `pre-enqueue-check.mts tree` CLI entry):
- *   - `stream` (`--test-only --files <head> --files-stream <token>`): one `run-fast-tests.sh --files-stream --json` runs
- *     the head and pulls every batch per file (`pre-enqueue-shard-stream.mts`); its receipt's `ran` is head + every batch.
- *   - `overlap` (shard 1: `--files` without `--test-only`): a `--checks-only` child (tsc + static ratchets) runs beside
- *     a `--test-only` child (its suites, streamed with `--files-stream`) instead of before it. Its CHECKS_PASSED line
- *     is relayed as soon as it prints; a checks failure cancels the suites; a suite failure still waits for the
- *     checks, so every diagnostic of both halves reaches the receipt.
+ * The shard side is `pre-enqueue-shard-cli.mts`.
  */
-import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { pipedChildExit } from './exit-settled-spawn.mts'
 import {
   BATCH_POLL_MS,
   createBatchDispatch,
   type DeliverBatch,
   GATE_BATCH_TOKEN_RE,
-  parseShardTestList,
   settleLostShard,
 } from './gate-batch-dispatch.mts'
 import {
@@ -51,13 +43,7 @@ import {
   readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
-import {
-  assertNever,
-  type ChildExit,
-  exitStatus,
-  inconclusive,
-  type InfraVerdict,
-} from './merge-infra-verdict.mts'
+import { inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { endJobWait, type JobWait, newJobWait } from './pool-critical-waiter.mts'
 import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
 import { admissionRefusal } from './pool-headroom.mjs'
@@ -68,13 +54,12 @@ import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import { refusalPasses } from './pre-enqueue-mac-wait.mts'
 import { drainsSiblings } from './pre-enqueue-shard-failures.mts'
 import type { ShardLine } from './pre-enqueue-shard-line.mts'
-import { faultLine, INCONCLUSIVE_TAG, runStreamShard } from './pre-enqueue-shard-stream.mts'
-import { RESULT_MARKER, remoteTreeVerdict } from './pre-enqueue-tree-result.mts'
 import { countCleanHeldShards, logFloorStragglerChecks } from './sharded-gate-floor-straggler.mts'
 
-type Env = NodeJS.ProcessEnv
 type GateLibs = Awaited<ReturnType<typeof import('./remote-sharded-gate.mts').poolLibs>>
-type PoolRow = Parameters<GateLibs['selectShardFloorNode']>[0][number]
+type PoolRow = Parameters<GateLibs['selectShardFloorNode']>[0][number] & {
+  readonly testsOnly?: boolean
+}
 type Decision = object
 type CheckLease = Parameters<typeof countChecks>[0][number]
 /** The merge gate's lazily loaded pool libs plus the scheduler's leased pick. */
@@ -329,7 +314,8 @@ function floorPick(
 }
 
 /**
- * Leased picks of distinct online `pool` nodes not `held`, up to `limit`: headroom picks best first, then floor picks.
+ * Leased picks of distinct online `pool` nodes not `held`, up to `limit`: headroom picks best first, then floor picks,
+ * all of them among the tests-only machines before any among the other nodes.
  * `unplaced`: online eligible peers left without a pick (the late-join slots); the check stays posted on them in `line`
  * until its caller leaves it. A node an older check waits for is passed over. A throw drops every lease taken.
  * `soon`: some node of `pool` takes the check, or may once a refusal that passes is over (`refusalPasses`).
@@ -361,19 +347,22 @@ export async function placePreEnqueuePeers(
     online.filter(n => !picks.some(p => p.node === n.name || p.host === (n.host ?? n.name)))
   const open = () => (picks.length < limit ? line.open(left()) : [])
   try {
-    await withCriticalWaitScope(lib, async () => {
-      for (let free = open(); free.length; free = open()) {
-        const next = headroomPick(lib, free, wait)
-        if (!next.lease) break
-        leased.push(next.lease.id)
-        picks.push(peerPick(next.decision, next.lease.id, 0))
+    for (const testsOnly of [true, false]) {
+      const among = () => open().filter((n: PoolRow) => (n.testsOnly === true) === testsOnly)
+      await withCriticalWaitScope(lib, async () => {
+        for (let free = among(); free.length; free = among()) {
+          const next = headroomPick(lib, free, wait)
+          if (!next.lease) break
+          leased.push(next.lease.id)
+          picks.push(peerPick(next.decision, next.lease.id, 0))
+        }
+      })
+      for (let free = among(); free.length; free = among()) {
+        const holding = [...held, ...picks.map(p => p.node)]
+        const pick = floorPick(lib, online, free, holding, leased, say, wait)
+        if (!pick) break
+        picks.push(pick)
       }
-    })
-    for (let free = open(); free.length; free = open()) {
-      const holding = [...held, ...picks.map(p => p.node)]
-      const pick = floorPick(lib, online, free, holding, leased, say, wait)
-      if (!pick) break
-      picks.push(pick)
     }
     const passed = picks.length < limit ? left().length - open().length : 0
     if (passed) say(`pre-enqueue shard pick: ${passed} node(s) left to an older waiting check`)
@@ -453,10 +442,11 @@ interface SettledShard {
 export interface LateJoin {
   readonly slots: number
   readonly pollMs: number
-  /** One leased pick beside the `held` nodes, or null. */
+  /** One look at the pool: leased picks beside the `held` nodes, up to `limit`, in the order they join. */
   probe(
     held: readonly string[],
-  ): Promise<{ readonly node: ShardNodeRef; readonly leaseId: string } | null>
+    limit: number,
+  ): Promise<readonly { readonly node: ShardNodeRef; readonly leaseId: string }[]>
   release(leaseId: string): void
   /** No further probe will run: the check stops waiting for nodes. */
   done(): void
@@ -537,11 +527,18 @@ export async function runStreamedShards(run: StreamRun): Promise<{
   const running = () => exits.filter(e => e === null).length
   const live = () =>
     !failed && !run.signal.aborted && (awaited || running() > 0) && dispatch.pending().length > 0
-  /** A joiner reserves the next batch as its head: worth it only while next_ms < queued_ms / running shards. */
-  const widens = () => {
+  /**
+   * How many joiners the queue pays for. Each reserves the next batch as its head: worth it only while
+   * next_ms < queued_ms / running shards.
+   */
+  const room = () => {
+    if (!live()) return 0
     const ms = dispatch.pending().map(b => b.reduce((sum, f) => sum + msOf(f), 0))
-    const queued = ms.reduce((a, b) => a + b, 0)
-    return ms.length > 0 && queued > running() * ms[0]
+    let queued = ms.reduce((a, b) => a + b, 0)
+    let joiners = 0
+    while (joiners < ms.length && queued > (running() + joiners) * ms[joiners])
+      queued -= ms[joiners++]
+    return joiners
   }
   const settle = (i: number, fault: string | null) => {
     const s = shards[i]
@@ -578,28 +575,30 @@ export async function runStreamedShards(run: StreamRun): Promise<{
   const ended = new AbortController()
   const attach = async (late: LateJoin): Promise<number> => {
     let joined = 0
-    while (joined < late.slots && live() && widens()) {
-      await delay(late.pollMs, undefined, { signal: ended.signal }).catch((err: unknown) => {
-        if (!ended.signal.aborted) throw err
-      })
-      if (!live() || !widens()) break
-      const pick = await late.probe(shards.map(s => s.node.node))
-      if (!pick) continue
-      const k = shards.length + 1
-      const token = streamToken(run.gate, k)
-      const logPath = `${run.dir}/shard-${k}.log`
-      // Same tick: no shard exits, fails or claims between this check and the spawn.
-      const head =
-        live() && widens() ? dispatch.attach({ token, logPath, host: pick.node.host }) : null
-      if (!head) {
-        late.release(pick.leaseId)
-        break
+    const places = () => Math.min(late.slots - joined, room())
+    while (places() > 0) {
+      const held = shards.map(s => s.node.node)
+      const picks = await late.probe(held, places())
+      for (const [i, pick] of picks.entries()) {
+        const k = shards.length + 1
+        const token = streamToken(run.gate, k)
+        const logPath = `${run.dir}/shard-${k}.log`
+        // Same tick: no shard exits, fails or claims between this check and the spawn.
+        const head = places() > 0 ? dispatch.attach({ token, logPath, host: pick.node.host }) : null
+        if (!head) {
+          for (const { leaseId } of picks.slice(i)) late.release(leaseId)
+          return joined
+        }
+        const shard = { ...pick, head: [...head], token, logPath, checks: false }
+        shards.push(shard)
+        start(shard)
+        joined++
+        run.say(`PRE_ENQUEUE_LATE_JOIN shard=${k}@${pick.node.node} head=${head.length}`)
       }
-      const shard = { ...pick, head: [...head], token, logPath, checks: false }
-      shards.push(shard)
-      start(shard)
-      joined++
-      run.say(`PRE_ENQUEUE_LATE_JOIN shard=${k}@${pick.node.node} head=${head.length}`)
+      if (places() > 0)
+        await delay(late.pollMs, undefined, { signal: ended.signal }).catch((err: unknown) => {
+          if (!ended.signal.aborted) throw err
+        })
     }
     return joined
   }
@@ -656,170 +655,4 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     pending: dispatch.pending().flat(),
     joined,
   }
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Shard side: the tree CLI's stream and overlap modes.
-
-const SHA_RE = /^[0-9a-f]{40}$/
-type TreeIo = { cwd: string; env: Env; out: (line: string) => void }
-
-type PreEnqueueShardCliMode =
-  | {
-      readonly kind: 'stream'
-      readonly main: string
-      readonly tip: string
-      readonly head: string[]
-      readonly token: string
-    }
-  | { readonly kind: 'overlap'; readonly argv: readonly string[] }
-  | { readonly kind: 'usage' }
-
-/** Null: the plain tree CLI handles `argv` (unscoped, pinned, `--checks-only`, a static `--test-only` list). */
-export function preEnqueueShardCliMode(argv: readonly string[]): PreEnqueueShardCliMode | null {
-  const has = (f: string) => argv.includes(f)
-  const flag = (f: string) => (has(f) ? (argv[argv.indexOf(f) + 1] ?? '') : '')
-  if (argv[0] !== 'tree' || !has('--files') || has('--pinned') || has('--checks-only')) return null
-  if (!has('--test-only')) return { kind: 'overlap', argv }
-  if (!has('--files-stream')) return null
-  const [main, tip, token] = [flag('--main'), flag('--tip'), flag('--files-stream')]
-  const head = parseShardTestList(flag('--files'))
-  if (!SHA_RE.test(main) || !SHA_RE.test(tip) || !GATE_BATCH_TOKEN_RE.test(token) || !head)
-    return { kind: 'usage' }
-  return { kind: 'stream', main, tip, head, token }
-}
-
-export function runPreEnqueueShardCli(
-  mode: PreEnqueueShardCliMode,
-  io: TreeIo,
-  script: string,
-): Promise<number> {
-  switch (mode.kind) {
-    case 'usage':
-      io.out(
-        'usage: pre-enqueue-check.mts tree --main <sha> --tip <sha> --files <json> [--test-only] [--files-stream <token>]',
-      )
-      return Promise.resolve(2)
-    case 'stream':
-      return runStreamShard(mode, io)
-    case 'overlap':
-      return runOverlap(mode.argv, io, script)
-    default:
-      return assertNever(mode)
-  }
-}
-
-/** One tree run's end (merge-infra-verdict ChildExit) and its verdict lines. */
-type TreeLine = { readonly exit: ChildExit; readonly lines: readonly string[] }
-const resultOf = (r: TreeLine) =>
-  remoteTreeVerdict(exitStatus(r.exit), r.lines.join('\n'), 'this shard')
-
-/** One child tree run: exit code and its verdict lines (the RESULT / INCONCLUSIVE lines are never relayed). */
-function treeChild(
-  script: string,
-  argv: readonly string[],
-  io: TreeIo,
-): { readonly done: Promise<TreeLine>; kill(): void } {
-  const child = spawn(process.execPath, [script, ...argv], {
-    cwd: io.cwd,
-    env: io.env,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-  const lines: string[] = []
-  let partial = ''
-  const take = (line: string) => {
-    if (line.startsWith(RESULT_MARKER) || line.startsWith(INCONCLUSIVE_TAG)) lines.push(line)
-    else io.out(line)
-  }
-  child.stdout.setEncoding('utf8')
-  child.stdout.on('data', (chunk: string) => {
-    const parts = (partial + chunk).split('\n')
-    partial = parts.pop() ?? ''
-    parts.forEach(take)
-  })
-  const done = pipedChildExit(child).then((exit): TreeLine => {
-    if (partial) take(partial)
-    return { exit, lines }
-  })
-  return {
-    done,
-    kill: () =>
-      void (child.exitCode === null && child.signalCode === null && child.kill('SIGTERM')),
-  }
-}
-
-const failed = (r: ShardResult) => r.kind === 'conclusive' && !r.value.ok
-
-/**
- * Shard 1: `--checks-only` (tsc + static ratchets) beside `--test-only` (the suites). A conclusive checks failure
- * cancels the suites; otherwise both settle and every failure's diagnostics are kept (checks first).
- */
-async function runOverlap(argv: readonly string[], io: TreeIo, script: string): Promise<number> {
-  const flag = (f: string) => (argv.includes(f) ? (argv[argv.indexOf(f) + 1] ?? '') : '')
-  const range = ['tree', '--main', flag('--main'), '--tip', flag('--tip')]
-  const stream = argv.includes('--files-stream') ? ['--files-stream', flag('--files-stream')] : []
-  const started = Date.now()
-  const checks = treeChild(script, [...range, '--checks-only'], io)
-  const tests = treeChild(
-    script,
-    [...range, '--files', flag('--files'), '--test-only', ...stream],
-    io,
-  )
-  const stop = () => {
-    checks.kill()
-    tests.kill()
-  }
-  process.once('SIGTERM', stop)
-  try {
-    const c = await checks.done
-    const cr = resultOf(c)
-    if (failed(cr) || cr.kind === 'inconclusive') tests.kill()
-    const t = await tests.done
-    return emitOverlap(c, cr, t, resultOf(t), Date.now() - started, io)
-  } finally {
-    process.removeListener('SIGTERM', stop)
-  }
-}
-
-function emitOverlap(
-  c: TreeLine,
-  cr: ShardResult,
-  t: TreeLine,
-  tr: ShardResult,
-  elapsedMs: number,
-  io: TreeIo,
-): number {
-  const raw = (r: TreeLine) => {
-    for (const line of r.lines) io.out(line)
-    return exitStatus(r.exit)
-  }
-  if (cr.kind === 'conclusive' && !cr.value.ok) {
-    const suites = tr.kind === 'conclusive' && !tr.value.ok ? tr.value : null
-    const merged = suites
-      ? {
-          ...cr.value,
-          detail: `${cr.value.detail}\n-- fast-test (overlapped) --\n${suites.detail}`,
-          failedFiles: [...new Set([...cr.value.failedFiles, ...suites.failedFiles])],
-          ...(suites.slowTests ? { slowTests: suites.slowTests } : {}),
-        }
-      : cr.value
-    io.out(`${RESULT_MARKER}${JSON.stringify({ ...merged, elapsedMs })}`)
-    return 1
-  }
-  if (tr.kind === 'conclusive' && !tr.value.ok) return raw(t)
-  if (cr.kind === 'inconclusive') return c.lines.length ? raw(c) : faultLine(cr, io)
-  if (tr.kind === 'inconclusive') return t.lines.length ? raw(t) : faultLine(tr, io)
-  if (cr.value.ok && tr.value.ok) {
-    // The checks half's plan / tsc / static beside the suites half's tests (pre-enqueue-phase-ms.mts).
-    const checks = cr.value.phasesMs
-    const suites = tr.value.phasesMs
-    const phasesMs = checks && suites ? { phasesMs: { ...checks, tests: suites.tests } } : {}
-    const receipt = { ...tr.value, tsc: cr.value.tsc, elapsedMs, ...phasesMs }
-    io.out(`${RESULT_MARKER}${JSON.stringify(receipt)}`)
-    return 0
-  }
-  return faultLine(
-    { fault: 'no_verdict', detail: 'overlapped shard 1: a half settled without a verdict' },
-    io,
-  )
 }

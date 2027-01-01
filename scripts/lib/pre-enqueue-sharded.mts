@@ -654,15 +654,13 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
       ? {
           slots,
           pollMs,
-          probe: async held => {
+          probe: async (held, limit) => {
             // The checks step is the longest single piece of work: a machine it waits for is not for tests.
             const open = peers().filter(n => !early.waitsFor(n.name))
-            if (!open.length) return null
-            const got = await placePreEnqueuePeers(lib, open, held, 1, line, say, shardWait)
-            const next = got.picks[0]
-            if (!next) return null
-            pendingLeases.add(next.leaseId)
-            return { node: { node: next.node, host: next.host }, leaseId: next.leaseId }
+            if (!open.length) return []
+            const got = await placePreEnqueuePeers(lib, open, held, limit, line, say, shardWait)
+            for (const p of got.picks) pendingLeases.add(p.leaseId)
+            return got.picks.map(({ node, host, leaseId }) => ({ node: { node, host }, leaseId }))
           },
           release: id => {
             pendingLeases.delete(id)
