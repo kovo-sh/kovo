@@ -36,6 +36,7 @@ import {
   validateEnvMap,
 } from './runtime/lab/lab-proxy-spec.ts'
 import type { LabConfig, LabServiceSpec } from './runtime/lab/lab-proxy-spec.ts'
+import { classifyContainerUser, DEFAULT_UNPRIVILEGED_LAB_USER } from './runtime/lab/lab-container-user.ts'
 
 // Backward-compatible facade: cohesive lab helpers live in `./runtime/lab/lab-proxy-*.ts`. Code that
 // reads `process.env`, holds a baselined cap/slice, or dials raw `fetch` stays pinned here.
@@ -52,6 +53,7 @@ export {
   validateEnvMap,
 } from './runtime/lab/lab-proxy-spec.ts'
 export type { DockerRunner, LabConfig, LabServiceHealthcheck, LabServiceSpec } from './runtime/lab/lab-proxy-spec.ts'
+export { DEFAULT_UNPRIVILEGED_LAB_USER } from './runtime/lab/lab-container-user.ts'
 export { choosePrimaryService } from './runtime/lab/lab-proxy-compose.ts'
 export {
   buildLabContainerRunArgs,
@@ -87,25 +89,20 @@ export const MAX_LAB_CONTAINERS = MAX_SERVICE_COUNT
 /** Proxy container image: a known-good Node runtime that runs only the trusted relay script. */
 export const LAB_PROXY_IMAGE_DEFAULT = 'node:24-bookworm-slim'
 
-/** Dedicated unprivileged uid:gid (`nobody:nogroup`) that owns no Kovo host files. */
-export const DEFAULT_UNPRIVILEGED_LAB_USER = '65534:65534'
-
 /**
  * Choose the non-root user lab containers run as. Defaults to the invoking uid:gid so a bind
  * mounted, owner-only IAST telemetry dir or proxy handshake dir stays writable without world
- * permissions; when Kovo itself runs as root the container falls back to nobody:nogroup.
+ * permissions; a primary gid 0 is replaced by the unprivileged group (the owner uid is what those dirs need), and when
+ * Kovo itself runs as root the container falls back to nobody:nogroup. An explicit `KOVO_LAB_USER` is never rewritten:
+ * one naming uid or gid 0 is refused.
  */
 export function resolveLabContainerUser(env: NodeJS.ProcessEnv = process.env): string {
   const override = env[LAB_CONTAINER_USER_ENV]?.trim()
-  const candidate = override && override.length > 0
-    ? override
-    : (() => {
-      const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
-      if (uid === undefined || uid === 0) return DEFAULT_UNPRIVILEGED_LAB_USER
-      const gid = typeof process.getgid === 'function' ? process.getgid() : uid
-      return `${uid}:${gid}`
-    })()
-  return assertValidNonRootNumericUser(candidate, LAB_CONTAINER_USER_ENV)
+  if (override) return assertValidNonRootNumericUser(override, LAB_CONTAINER_USER_ENV)
+  const uid = process.getuid?.()
+  if (uid === undefined) return DEFAULT_UNPRIVILEGED_LAB_USER
+  const invoking = classifyContainerUser({ uid, gid: process.getgid?.() ?? uid })
+  return invoking.kind === 'root' ? DEFAULT_UNPRIVILEGED_LAB_USER : invoking.user
 }
 
 /**
