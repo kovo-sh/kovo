@@ -32,19 +32,22 @@ function spawnGroupForTest(
   opts: Omit<SpawnOptions, 'detached'>,
 ): ChildProcess {
   const child = spawn(file, args, { ...opts, detached: true })
-  t.after(async () => {
-    const pid = child.pid
-    if (pid === undefined) return
-    const endedBy = async (signal: NodeJS.Signals): Promise<boolean> =>
-      !signalGroupOrThrow(pid, signal) || (await groupExited(pid, GROUP_KILL_GRACE_MS))
-    if (!(await endedBy('SIGTERM')) && !(await endedBy('SIGKILL')))
-      throw new Error(
-        `spawnAsync: process group ${pid} survived SIGKILL for ${GROUP_KILL_GRACE_MS}ms`,
-      )
-    // On macOS a group is gone before its finished leader is collected: the test still ends after the child's exit.
-    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
-  })
+  t.after(() => endGroup(child))
   return child
+}
+
+/** End the process group of `child`, and return once nothing of it is left. */
+async function endGroup(child: ChildProcess): Promise<void> {
+  const pid = child.pid
+  if (pid === undefined) return
+  const endedBy = async (signal: NodeJS.Signals): Promise<boolean> =>
+    !signalGroupOrThrow(pid, signal) || (await groupExited(pid, GROUP_KILL_GRACE_MS))
+  if (!(await endedBy('SIGTERM')) && !(await endedBy('SIGKILL')))
+    throw new Error(
+      `spawnAsync: process group ${pid} survived SIGKILL for ${GROUP_KILL_GRACE_MS}ms`,
+    )
+  // On macOS a group is gone before its finished leader is collected: the test still ends after the child's exit.
+  if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
 }
 
 /**
@@ -147,6 +150,11 @@ function capture(
 export interface RunningChild {
   readonly child: ChildProcess
   output(): string
+  /**
+   * End it and all it started, before the test does. Needed when it writes into a folder that the test made first: hooks
+   * run in the order they were added, so that folder is removed before `t.after` ends the child.
+   */
+  stop(): Promise<void>
 }
 
 export function startForTest(
@@ -166,7 +174,7 @@ export function startForTest(
   child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (text += chunk))
   child.stderr?.setEncoding('utf8').on('data', (chunk: string) => (text += chunk))
   child.once('error', error => (text += String(error)))
-  return { child, output: () => text }
+  return { child, output: () => text, stop: () => endGroup(child) }
 }
 
 /**

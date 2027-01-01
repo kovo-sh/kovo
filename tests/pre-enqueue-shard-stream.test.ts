@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir, totalmem } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 
 import {
@@ -69,7 +69,10 @@ async function shard(
       entries: [],
     }),
   )
-  for (const [file, text] of Object.entries(suites)) writeFileSync(join(repo, file), text)
+  for (const [file, text] of Object.entries(suites)) {
+    mkdirSync(dirname(join(repo, file)), { recursive: true })
+    writeFileSync(join(repo, file), text)
+  }
   const git = (...args: string[]) => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
       cwd: repo,
@@ -213,6 +216,28 @@ test('bundle', () => void readFileSync('build/server/server.js'))
   const red = (await shard(t, 'unbuilt', suites, [ok], [[consumer]])).only.result
   assert.ok(red.kind === 'conclusive' && !red.value.ok, JSON.stringify(red))
   assert.match(red.value.detail, /npm run build did not produce the production server bundle/)
+})
+
+test('the bundle that an earlier tree left in the folder is not read: this tree gets its own', async t => {
+  const [ok, consumer] = ['tests/ok.test.ts', 'tests/bundle.test.ts']
+  const suites = {
+    [ok]: PASS,
+    [consumer]: `import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+test('bundle', () => assert.equal(readFileSync('build/server/server.js', 'utf8'), 'this tree\\n'))
+`,
+    'build/server/server.js': 'another tree\n',
+    'build/client/app.js': '',
+  }
+  const build = 'mkdir -p build/server build/client && echo this tree > build/server/server.js'
+  for (const [name, head, batches] of [
+    ['kept-head', [consumer], [[ok]]],
+    ['kept-batch', [ok], [[consumer]]],
+  ] as const) {
+    const { result } = (await shard(t, name, suites, head, batches, build)).only
+    assert.ok(result.kind === 'conclusive' && result.value.ok, JSON.stringify(result))
+  }
 })
 
 test('the receipt counts the cases of every file, so one that skipped some is told apart', async t => {

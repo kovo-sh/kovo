@@ -20,6 +20,7 @@ import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 
 import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
+import { dropForeignBundle, stampBundle } from '../scripts/lib/production-bundle.mts'
 
 const REUSE_LIB = resolve('scripts/lib/gate-build-reuse.sh')
 const ENTER_LIB = resolve('scripts/lib/remote-checkout-enter.sh')
@@ -76,6 +77,29 @@ test('an unchanged checkout reuses its stamped build/; a changed build input reb
   git(repo, 'commit', '--quiet', '-am', 'two')
   assert.match(gate('build_reuse_check'), /build\/ discarded \(build inputs changed\)/)
   assert.equal(existsSync(join(repo, 'build')), false)
+})
+
+test('the pre-queue check and the gate judge a kept build/ alike, and each keeps what the other stamped', () => {
+  const server = join(repo, 'build/server/server.js')
+  gate(`build_reuse_check; ${BUILD}`)
+  dropForeignBundle(repo)
+  assert.ok(existsSync(server))
+
+  rmSync(join(repo, 'build/.kovo-build-inputs.sha256'))
+  stampBundle(repo)
+  assert.match(gate('build_reuse_check'), /build\/ reused/)
+
+  writeFileSync(join(repo, 'src', 'app.ts'), "export const v = 'newer'\n")
+  git(repo, 'commit', '--quiet', '-am', 'newer')
+  dropForeignBundle(repo)
+  assert.equal(existsSync(join(repo, 'build')), false)
+
+  mkdirSync(join(root, 'shared/server'), { recursive: true })
+  writeFileSync(join(root, 'shared/server/server.js'), '')
+  symlinkSync(join(root, 'shared'), join(repo, 'build'))
+  dropForeignBundle(repo)
+  assert.ok(existsSync(server), 'a link to the shared bundle stays')
+  rmSync(join(repo, 'build'))
 })
 
 test('fail closed: a dirty build input, a missing stamp or an incomplete bundle is never reused', () => {
