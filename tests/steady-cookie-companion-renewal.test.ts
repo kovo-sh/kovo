@@ -776,7 +776,11 @@ describe('the kernel reads a companion renewal', () => {
     }
     const split = (status: unknown, { first = 401, view = 'view-0', ...sent }: Asked = {}) => {
       const cookieOf = (name: string) => ({
-        ...{ name, valueHmac: h(name === 'view' ? view : `${name}-0`), rootHmac: h(`${name}-root`) },
+        ...{
+          name,
+          valueHmac: h(name === 'view' ? view : `${name}-0`),
+          rootHmac: h(`${name}-root`),
+        },
       })
       const proofs = [
         ['sid', 'view', first],

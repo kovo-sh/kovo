@@ -26,10 +26,7 @@ import {
 } from './persona-identity-reads.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { RawHttpResponse } from './broker-types.ts'
-import type {
-  NecessityProof,
-  WireBindingHmac,
-} from '../../core/ports/kernel-host-ports.ts'
+import type { NecessityProof, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import {
   type CookieAtom,
   isUnnamedProof,
