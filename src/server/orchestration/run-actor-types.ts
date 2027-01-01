@@ -192,11 +192,15 @@ export interface RunActorDisposeOptions {
   timeoutMs?: number
 }
 
-export interface OrphanedRejectionLogEntry {
-  kind: 'run_actor.orphaned_abort_rejection'
-  message: string
-  isAbort: boolean
-}
+export type OrphanedRejectionLogEntry =
+  | { kind: 'run_actor.orphaned_abort_rejection'; message: string; isAbort: true }
+  | {
+      kind: 'host.unhandled_rejection'
+      name: string
+      message: string
+      stack: string | null
+      isAbort: false
+    }
 
 export interface TrackedActiveRunChecks {
   disposingRuns: Map<string, unknown>
