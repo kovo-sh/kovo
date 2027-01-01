@@ -162,8 +162,9 @@ export const ADJUDICATION_FACT_SPECS = {
       unescaped_stored_sink: {
         means:
           "the case file states a stored browser execution (host-witnessed), and production code writes one user's stored " +
-          "ordinary text into another user's page without the escaping or encoding it needs; needs no guarded sibling; never " +
-          'an intentional HTML, CMS, widget or template editor',
+          "ordinary text into another user's page without the escaping or encoding it needs, or serves one user's untrusted " +
+          "upload inline on the application's own origin with neither a forced download nor isolation; needs no guarded " +
+          'sibling; never an intentional HTML, CMS, widget or template editor, or an HTML or SVG author or preview handler',
         convicts: 'stored_sink_execution',
       },
       explicit_read_grant_or_write_only: {

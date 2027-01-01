@@ -211,7 +211,7 @@ describe('TP twins: another effect keeps its own review', () => {
 test('the key is the operation, the probe exchange and the exact effect kind', () => {
   const lead = { origin: ORIGIN, operationKey: 'POST /api/keys' }
   const keyOf = (kind: 'disclosure' | 'state_delta', probeExchangeId = 'prb', over = {}) =>
-    canonicalSealedEffectKeyOf({ ...lead, ...over }, { kind, probeExchangeId })
+    canonicalSealedEffectKeyOf({ ...lead, ...over }, { kind, probeExchangeId }, 'none')
   assert.equal(keyOf('state_delta'), keyOf('state_delta', 'prb', { origin: `${ORIGIN}/` }))
   const distinct = [
     keyOf('state_delta'),

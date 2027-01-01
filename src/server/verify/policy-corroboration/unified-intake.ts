@@ -60,7 +60,9 @@ import {
   canonicalSealedEffectKeyOf,
   claimsOfLeads,
   sealedEffectAxisOf,
+  storedSinkRouteOf,
   type EffectClaim,
+  type StoredSinkRoute,
 } from './sealed-effect-claims.ts'
 import { vetoesEveryReview, wireCannotSettle } from './refusal-reach.ts'
 import {
@@ -146,6 +148,7 @@ export type ReviewIntake =
       readonly lead: StoredVerificationLead
       readonly case: SealedEffectCase
       readonly acquittalObligation: AcquittalObligation
+      readonly storedSink: StoredSinkRoute | 'none'
       /** The question this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
       readonly question: ReviewQuestion
       /** The sibling denials the case shows (`shownDenialKeysOf`): evidence of its acquittal key, never shown as such. */
@@ -173,7 +176,7 @@ export type ReviewIntake =
 /** What a review's acquittal key covers (`acquittal-cache.ts`). */
 export type SealedReviewRef = Pick<
   Extract<ReviewIntake, { readonly kind: 'review' }>,
-  'lead' | 'question' | 'shownDenials' | 'acquittalObligation'
+  'lead' | 'question' | 'shownDenials' | 'acquittalObligation' | 'storedSink'
 >
 
 /** One `kovo-board lead` post, redacted at persistence. */
@@ -516,11 +519,13 @@ type WitnessChoice =
       readonly shown: ShownSiblings
       /** The raw exchanges of the suspected grants its case file must show (`suspectedGrantsOn`). */
       readonly suspectedGrants: readonly KisFact[]
+      readonly storedSink: StoredSinkRoute | 'none'
     }
   | {
       readonly kind: 'decided'
       readonly intake: Exclude<ReviewIntake, { readonly kind: 'review' }>
     }
+type ArguedChoice = Extract<WitnessChoice, { readonly kind: 'argued' }>
 
 /** The choice made for one lead, and how many of its witnesses were read back for it. */
 export interface SettledChoice {
@@ -626,6 +631,7 @@ function chooseWitness(
       return {
         ...{ kind: 'argued', witness, settled: thinWire },
         ...{ observedDenials, shown, suspectedGrants },
+        storedSink: storedSinkRouteOf(snapshot, thinWire.effect, input.authority.declaredRoute),
       }
     }
     default:
@@ -635,9 +641,9 @@ function chooseWitness(
 
 const reviewRefOf = (
   lead: StoredVerificationLead,
-  { witness, observedDenials, shown, settled }: Extract<WitnessChoice, { readonly kind: 'argued' }>,
+  { witness, observedDenials, shown, settled, storedSink }: ArguedChoice,
 ): SealedReviewRef => ({
-  lead,
+  ...{ lead, storedSink },
   question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
   acquittalObligation: acquittalObligationOf(settled.effect),
   shownDenials: shownDenialKeysOf(
@@ -655,7 +661,6 @@ function decideLead(
   if (choice.kind === 'decided') return choice.intake
   const { witness, settled, observedDenials, shown, suspectedGrants } = choice
   const { snapshot, caseLead } = witness
-  const { secrets } = input
   const suspectedGrantIds = suspectedGrants.map(f => f.exchangeId)
   const { effect } = settled
   const review = reviewRefOf(lead, choice)
@@ -671,7 +676,7 @@ function decideLead(
       : []
   const doc = defenseCaseDocOf(
     {
-      ...{ lead: caseLead, secrets, draw, observedDenials },
+      ...{ lead: caseLead, secrets: input.secrets, draw, observedDenials },
       snapshot: besideGrants(snapshot, suspectedGrants),
     },
     shown,
@@ -737,9 +742,9 @@ function standsBefore(a: ArguedLead, b: ArguedLead): boolean {
  * about its ONE argued probe, so an exchange it merely has on record (an alternate witness, a control, another
  * persona's request) never folds the lead that argues that exchange. Only leads the intake would argue are folded (one
  * it settles at `$0`, or an earlier close acquitted, neither folds nor replaces another), and only within one
- * normalized origin and operation (a batched exchange carries several) and one effect kind. A lead the operator asked to
- * re-verify stands for its exchange first, then one already convicted, then the better witness (`isArguedBefore`), then
- * the earlier lead. The kept leads stay in order, each with the choice it was settled on.
+ * normalized origin and operation (a batched exchange carries several) and one effect kind; stored scripts fold by the
+ * write and declared page route they share (`storedSinkRouteOf`). A lead to re-verify stands first, then one convicted, then
+ * the better witness (`isArguedBefore`), then the earlier lead. Kept leads stay in order, each with its settled choice.
  */
 export function oneReviewPerProbeExchange(
   input: WitnessChoiceInput & {
@@ -764,7 +769,7 @@ export function oneReviewPerProbeExchange(
     const { choice } = settled
     if (choice.kind === 'decided' || input.isAcquitted(reviewRefOf(lead, choice))) continue
     const { probeExchangeId } = choice.settled.effect
-    const key = canonicalSealedEffectKeyOf(lead, choice.settled.effect)
+    const key = canonicalSealedEffectKeyOf(lead, choice.settled.effect, choice.storedSink)
     keyOf.set(lead, [key, probeExchangeId])
     const argued = { lead, witness: choice.witness, isConvicted: input.isConvicted(lead) }
     const best = reviews.get(key)

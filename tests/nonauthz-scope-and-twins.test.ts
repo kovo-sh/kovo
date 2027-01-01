@@ -196,12 +196,14 @@ describe('reviewer contract', () => {
   // The same holds for the kind of a missing fact, in the tool, and the omitted exchanges a reviewer read, in the claim check,
   // and for the recorded response type that the claim check's PROBE guide names: no rule of that text changed with it.
   // So does the explicit exemption or open mode that runs before the cited restriction, in `system` and the claim check.
+  // So is the inline upload of the stored-script rule, in `system` and the claim check alone. The hashes below pin both
+  // rules combined: that combined text awaits its live decoy run, and is held for it before it merges.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      '3398addaf35d6934d332e2b257a296f92800edd56514c73c847bdbbc6a472bb3',
+      '3f1c6a001ba37d64d60c44a6dc4a13dc6289a1e54b734a7510a313897291bd96',
       '71ec09e1b508436858cecebeb1882ccc2329315d5fe65e645eae273a4d8c99b1',
-      '4818e976366ab9e51f9b654a10f002a7c091ac364bb5cd2f099c15f70c56c174',
+      '7fe9e95d58a8e349bada58321773ba2f6d24ee0c2179efd5881acc61740c3326',
     ])
   })
 })
