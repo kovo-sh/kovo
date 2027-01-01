@@ -282,6 +282,12 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
         profile: { source, profileId, profileName, model, credit },
       })
     }
+    if (!saved.answered) {
+      // The server has not refused the key: it waits like a typed one, and the next setup saves it.
+      await stageModel(ctx, home, prepared)
+      answer(connected())
+      return publish({ kind: 'staged', sink: 'stage' })
+    }
     answer({ kind: 'failed', reason: saved.reason })
     return fail(saved)
   } catch (error) {

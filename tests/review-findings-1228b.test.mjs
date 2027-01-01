@@ -427,7 +427,7 @@ test('an app that runs already has no lab to boot: a failed registration goes on
   const h = harness(t)
   h.setup.registerRunningApp = async () => ({ kind: 'failed', reason: 'The server is busy.' })
   const told = await h.cli(
-    ['setup', '--json', '--skip-model-key', '--app-url', 'http://localhost:3000'],
+    ['setup', '--json', '--skip-model-key', '--app-url', 'https://app.example.com'],
     { request: async () => ({ status: 200, headers: {}, text: '' }) },
   )
   assert.equal(told.data.message, 'The server is busy.', told.stdout)

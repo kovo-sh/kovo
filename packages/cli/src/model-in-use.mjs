@@ -4,7 +4,7 @@
 // going back needs no key.
 import { redactText } from './fix-prompt.mjs'
 import {
-  modelProfile, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace, samePlace,
+  modelProfile, nextLimits, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace, regionOf, samePlace,
 } from './model-providers.mjs'
 import { rpcCall } from './rpc.mjs'
 import { completed, failed, localConnection, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
@@ -14,7 +14,8 @@ import { CliError } from './util.mjs'
 /**
  * @typedef {import('./model-providers.mjs').ModelPlace} ModelPlace
  * @typedef {{ id: string, providerId: string, name: string, endpoint: string, model: string, region: string, enabled: boolean,
- *   priority: number, contextWindow: number, maxTokens: number, thinkingLevel: string, roleAffinity: string }} SavedModel
+ *   priority: number, contextWindow: number, maxTokens: number, thinkingLevel: string, roleAffinity: string, retention?: string,
+ *   providerRouting?: object | null }} SavedModel
  * @typedef {{ listSavedModels: typeof listSavedModels, enableModel: typeof enableModel, moveModel: typeof moveModel }} ModelPorts
  */
 
@@ -25,13 +26,14 @@ export const listSavedModels = (ctx, conn) => rpcCall(ctx, conn, 'listModels', u
 export const enableModel = (ctx, conn, profileId, enabled) => rpcCall(ctx, conn, 'toggleModelProfile', { profileId, enabled })
 
 /**
- * Switch `saved` on in another region, with the key it has. The server makes a test call there first; it knows the price.
- * @param {object} ctx @param {any} conn @param {SavedModel} saved @param {ModelPlace['region']} region @returns {Promise<unknown>}
+ * Switch `saved` on with other limits, such as another region, and the key it has. The server makes a test call first; it knows the price.
+ * @param {object} ctx @param {any} conn @param {SavedModel} saved @param {ReturnType<typeof nextLimits>['limits']} limits
+ * @returns {Promise<unknown>}
  */
-export function moveModel(ctx, conn, saved, region) {
+export function moveModel(ctx, conn, saved, limits) {
   const { id, providerId, name, model, priority, contextWindow, maxTokens, thinkingLevel, roleAffinity } = saved
   const kept = { id, providerId, name, model, priority, contextWindow, maxTokens, thinkingLevel, roleAffinity }
-  return rpcCall(ctx, conn, 'saveModel', { ...kept, region, enabled: true })
+  return rpcCall(ctx, conn, 'saveModel', { ...kept, ...limits, enabled: true })
 }
 
 /** @param {any} ctx @param {string} home @param {Pick<ModelPorts, 'listSavedModels'>} deps @returns {Promise<SavedModel[]>} */
@@ -41,19 +43,29 @@ export async function savedModels(ctx, home, deps) {
 }
 
 /**
- * Go over to a model the server has at `place` already; null: it has none, so a key is needed.
+ * Go over to a model the server has at `place` already, with the limits of `nextLimits`; null: it has none, so a key is needed.
  * @param {any} ctx @param {string} home @param {ModelPlace} place @param {ModelPorts} deps
+ * @param {{ asked: unknown, say: (text: string) => void }} how `asked`: the `--model-region` of this call
  */
-export async function switchToSaved(ctx, home, place, deps) {
-  const there = (await savedModels(ctx, home, deps)).filter(model => placeOfModel(model)?.provider === place.provider)
-  // First the one that setup adds, and of those one that needs no new test call.
+export async function switchToSaved(ctx, home, place, deps, { asked, say }) {
+  const models = await savedModels(ctx, home, deps)
+  const there = models.filter(model => placeOfModel(model)?.provider === place.provider)
+  // First the one in use, so that no second one is switched on beside it. Then the one that setup adds, and of those one that needs no
+  // new test call; when no region is called for, one that has a limit.
+  const used = models.find(({ enabled }) => enabled)
   const own = there.filter(({ model }) => model === modelProfile(place).model)
-  const inRegion = (/** @type {SavedModel} */ model) => placeOfModel(model)?.region === place.region
-  const saved = own.find(inRegion) ?? own[0] ?? there.find(inRegion) ?? there[0]
+  const { region: wanted } = nextLimits(models, place, asked).limits
+  const isOpen = asked === undefined && wanted === 'any'
+  const inRegion = (/** @type {SavedModel} */ model) => (isOpen ? regionOf(model) !== 'any' : regionOf(model) === wanted)
+  const saved = there.find(model => model === used) ?? own.find(inRegion) ?? own[0] ?? there.find(inRegion) ?? there[0]
   if (saved === undefined) return null
+  const { limits, lost } = nextLimits(models, place, asked, saved)
+  if (lost !== null) say(lost)
   const conn = localConnection(ctx, home)
+  const isSame = limits.region === regionOf(saved) && limits.retention === (saved.retention ?? 'none') &&
+    JSON.stringify(limits.providerRouting) === JSON.stringify(saved.providerRouting ?? null)
   try {
-    if (!inRegion(saved)) await deps.moveModel(ctx, conn, saved, place.region)
+    if (!isSame) await deps.moveModel(ctx, conn, saved, limits)
     else if (!saved.enabled) await deps.enableModel(ctx, conn, saved.id, true)
   } catch (error) {
     if (!(error instanceof CliError)) throw error
@@ -65,7 +77,7 @@ export async function switchToSaved(ctx, home, place, deps) {
   }
   return completed({
     ...{ source: 'saved_before', profileId: saved.id, profileName: saved.name, model: saved.model },
-    ...{ credit: { kind: 'ok', balanceUsd: null }, ...placeRecord(place) },
+    ...{ credit: { kind: 'ok', balanceUsd: null }, ...placeRecord({ ...place, region: limits.region === 'us' ? 'us' : 'any' }) },
   })
 }
 

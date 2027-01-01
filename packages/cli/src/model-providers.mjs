@@ -131,6 +131,49 @@ export function placeOfModel(model) {
   return known === undefined ? null : { provider: known.id, region: known.hasUs && model.region === 'us' ? 'us' : 'any' }
 }
 
+/** An address of OpenRouter; one of its in-region addresses (`eu.openrouter.ai`) is a region by itself. */
+const ROUTER = /^https:\/\/(?:(eu|us)\.)?openrouter\.ai\//
+/** @param {any} model one that the server has @returns {string} */
+export const regionOf = model => ROUTER.exec(model.endpoint)?.[1] ?? model.region ?? 'any'
+
+/**
+ * Where the prompts may go with the model that setup saves or switches on next at `place`: at least as strict as with the one that the
+ * server uses now, whatever setup has on record. Only the user's own word in this call widens the region.
+ * @param {any[]} models what the server has, in the order in which it uses those that are switched on @param {ModelPlace} place
+ * @param {unknown} asked the `--model-region` of this call @param {any} [saved] the model to switch on; null: a new one
+ * @returns {{ limits: { region: string, retention: string, providerRouting: object | null }, lost: string | null }} `lost`: what the user
+ *   has to read before it is saved, when a limit ends
+ */
+export function nextLimits(models, place, asked, saved = null) {
+  const { name, model, hasUs } = providerAt(place)
+  const router = isOpenRouter(place)
+  const used = models.find(({ enabled }) => enabled) ?? { endpoint: '' }
+  const [before, own] = [regionOf(used), regionOf(saved ?? { endpoint: '' })]
+  const kept = before !== 'any' && (router || (hasUs && before === 'us')) ? before : own
+  // A place in the US is one that the user asked for, maybe in an earlier call.
+  const region = String(asked ?? (place.region === 'us' ? 'us' : kept))
+  // Prompt storage and hosts are settings of OpenRouter only.
+  const wasRouter = ROUTER.test(used.endpoint)
+  const storesNone = wasRouter && used.retention !== 'allowed'
+  const retention = storesNone ? 'none' : (saved?.retention ?? (router && wasRouter ? 'allowed' : 'none'))
+  const hosts = wasRouter ? used.providerRouting : null
+  // Hosts are chosen for one model. The server does not show a choice that it cannot read, and says so.
+  const keepsHosts = router && Boolean(hosts) && used.model === (saved?.model ?? model)
+  const losesHosts = !keepsHosts && wasRouter && (Boolean(hosts) || String(used.lastError).startsWith('This model is skipped:'))
+  const regions = asked === undefined ? [...new Set([before, own])].filter(at => at !== 'any' && at !== region) : []
+  const ends = [
+    ...regions.map(at => `only hosts in the ${at.toUpperCase()}`),
+    ...(storesNone && !router ? ['only hosts that store no prompts'] : []),
+    ...(losesHosts ? ['only the hosts you chose'] : []),
+  ]
+  return {
+    limits: { region, retention, providerRouting: keepsHosts ? hosts : (saved?.providerRouting ?? null) },
+    lost: ends.length === 0
+      ? null
+      : `With the AI model at ${name}, your limit on where prompts go will not hold: ${ends.join(', ')}.`,
+  }
+}
+
 /**
  * What of the setup state says whose key it is.
  * @typedef {{ modelProvider?: ModelPlace, keptKey?: Record<string, unknown>, declinedKeyPlace?: ModelPlace,

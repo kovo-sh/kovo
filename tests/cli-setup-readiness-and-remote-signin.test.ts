@@ -133,10 +133,10 @@ test('--app-url that does not answer from this computer is not recorded', async 
     '--json',
     '--skip-model-key',
     '--app-url',
-    'http://127.0.0.1:4000',
+    'https://app-a.example.com',
   ])
   assert.equal(result.envelope?.status, 'needs_human')
-  assert.match(result.data.message, /could not reach http:\/\/127\.0\.0\.1:4000/)
+  assert.match(result.data.message, /could not reach https:\/\/app-a\.example\.com/)
   assert.match(result.data.message, /ECONNREFUSED/)
 })
 
@@ -156,20 +156,20 @@ test('--app-url registers a project, and a different --app-url after setup chang
     '--full',
     '--skip-model-key',
     '--app-url',
-    'http://127.0.0.1:4000',
+    'https://app-a.example.com',
   ])
   assert.equal(done.code, 0, JSON.stringify(done.data))
-  assert.deepEqual(registered, ['http://127.0.0.1:4000'])
+  assert.deepEqual(registered, ['https://app-a.example.com'])
   const labBoot = done.data.steps.find((s: { step: string }) => s.step === 'lab_boot')
   assert.equal(labBoot.details.projectId, 'project-url')
 
-  const same = await h.cli(['setup', '--json', '--app-url', 'http://127.0.0.1:4000'])
+  const same = await h.cli(['setup', '--json', '--app-url', 'https://app-a.example.com'])
   assert.equal(same.code, 0, JSON.stringify(same.data))
-  const other = await h.cli(['setup', '--json', '--app-url', 'http://127.0.0.1:5000'])
+  const other = await h.cli(['setup', '--json', '--app-url', 'https://app-b.example.com'])
   assert.equal(other.code, 0, JSON.stringify(other.data))
   assert.match(
     other.data.message,
-    /now tests http:\/\/127\.0\.0\.1:5000 instead of http:\/\/127\.0\.0\.1:4000/,
+    /now tests https:\/\/app-b\.example\.com instead of https:\/\/app-a\.example\.com/,
   )
-  assert.deepEqual(registered, ['http://127.0.0.1:4000', 'http://127.0.0.1:5000'])
+  assert.deepEqual(registered, ['https://app-a.example.com', 'https://app-b.example.com'])
 })

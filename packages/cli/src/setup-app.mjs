@@ -9,6 +9,7 @@ import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
 import { httpRequest } from './http.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
+import { appUrlRefusal } from './live-target.mjs'
 import { outsideRequest, proxyUse } from './outside-request.mjs'
 import { rpcCall } from './rpc.mjs'
 import { isPassed, saveSetupState, withoutLeftLab, withOtherApp } from './setup-state.mjs'
@@ -68,7 +69,7 @@ export async function registerRunningApp(ctx, conn, origin) {
  */
 
 /**
- * Why Kovo cannot test the folder this setup call is about, asked before setup does anything (on Windows it may otherwise
+ * Why Kovo cannot test the address or the folder this setup call is about, asked before setup does anything (on Windows it may otherwise
  * end in an admin prompt and a restart first): the folder a flag names, else, before setup's first step has passed, the
  * current one, which setup would offer when it is in a git repository. Later calls without a flag go on: setup's own
  * "check again" command names no app, and the app step never offers a folder Kovo cannot test.
@@ -80,6 +81,7 @@ export async function registerRunningApp(ctx, conn, origin) {
 export async function appPlaceRefusal(ctx, choice, state, gitTopLevel) {
   if (choice?.kind === 'folder') return placeRefusal(folderPlace(ctx, choice.path))
   if (choice?.kind === 'current') return placeRefusal(currentPlace(ctx))
+  if (choice?.kind === 'running_url') return appUrlRefusal(choice.url)
   if (choice !== undefined || state.app !== null || isPassed(state.steps.preflight)) return null
   const place = currentPlace(ctx)
   const offered = place.kind === 'lost' || (place.kind !== 'here' && (await gitTopLevel(ctx)) !== null)
@@ -189,7 +191,7 @@ export async function askApp(deps, current) {
     ...(current ? [{ label: 'This repo', pick: async () => ({ kind: 'current' }) }] : []),
     { label: 'Folder', pick: async () => ({ kind: 'folder', path: await deps.ask('App folder: ') }) },
     { label: 'GitHub repository', pick: async () => ({ kind: 'github', url: await deps.ask('GitHub repository URL: ') }) },
-    { label: 'Running URL', pick: async () => ({ kind: 'running_url', url: await deps.ask('Running app URL: ') }) },
+    { label: 'Running URL', pick: async () => ({ kind: 'running_url', url: await deps.ask('Public HTTPS address of the running app: ') }) },
   ]
   const menu = options.map((option, index) => `${index + 1}. ${option.label}`).join('\n')
   const question = `Which app should Kovo test?${current ? ` Current repo: ${current.pick.name}.` : ''}\n${menu}\n> `

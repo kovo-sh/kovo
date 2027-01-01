@@ -123,7 +123,7 @@ test('setup in a terminal with two invalid app answers returns the existing need
   assert.equal(result.code, 0, result.stderr)
   assert.match(
     result.stderr,
-    /Which app should Kovo test\? Choose a folder, a GitHub repository or a running URL\./,
+    /Which app should Kovo test\? Choose a folder, a GitHub repository or a public HTTPS address\./,
   )
   assert.equal(io.asked.length, 2)
 })
