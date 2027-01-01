@@ -61,6 +61,7 @@ import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { putUp, type PlainStack } from './helpers/lab-states.ts'
 
 const RUN = 'run-leak56'
 const NETWORK = 'kovo-lab-runleak-0011aabb'
@@ -163,7 +164,7 @@ async function booted(
   }
   const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  supervisor.registerActiveRun(RUN, await activeState(t))
+  putUp(supervisor, RUN, await activeState(t))
   const now = Date.now()
   writeLabRunRecord(stateDir, {
     ...{ version: 1, runId: RUN, networkName: NETWORK, containerNames: [PRIMARY.name] },
@@ -230,7 +231,7 @@ async function booted(
 /** The booted run as the supervisor tracks it: the primary service the data volume clone is named after. */
 async function activeState(
   t: TestContext,
-): Promise<Parameters<ContainerSupervisor['registerActiveRun']>[1]> {
+): Promise<PlainStack> {
   const { server: forwarder } = await listenDisposable(t, (_req, res) => res.end())
   return {
     handle: {

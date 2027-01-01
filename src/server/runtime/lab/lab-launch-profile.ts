@@ -4,15 +4,18 @@
  * ({@link labForkTemplateOf}): a run without a profile has no template.
  */
 import type { LabForkPrimaryLaunch, LabForkTemplate } from './lab-fork-adapter-booted.ts'
+import type { LabProxyEgressSink } from './lab-proxy-egress-sink.ts'
 import type { LabPrimaryData } from './lab-runner-base.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 
 export interface LabLaunchProfile {
   readonly fsSentinelMount: LabFsSentinelMount | undefined
-  /** The `t=0` boot origins every service's env may name. */
-  readonly bootOrigins: ReadonlyMap<string, string>
+  /** The `t=0` boot origins every service's env may name; known once the lab's port is bound. */
+  readonly bootOrigins: Map<string, string>
   primaryData: LabPrimaryData
   primaryLaunch: LabForkPrimaryLaunch
+  /** The listener that relays callbacks from the lab's containers (proxy-dir `egress.sock`). */
+  egress: { readonly kind: 'none' } | { readonly kind: 'bound'; readonly sink: LabProxyEgressSink }
 }
 
 /** The profile of a run that launched nothing yet. */
@@ -23,7 +26,15 @@ export function newLabLaunchProfile(
     ...input,
     primaryData: { kind: 'none' },
     primaryLaunch: { kind: 'none' },
+    egress: { kind: 'none' },
   }
+}
+
+/** Closes the callback listener once; a lab without one has nothing to close. */
+export async function closeLabEgress(profile: LabLaunchProfile): Promise<void> {
+  const { egress } = profile
+  profile.egress = { kind: 'none' }
+  if (egress.kind === 'bound') await egress.sink.close()
 }
 
 /** The run's fork template, or `undefined` while the run has no launch profile, live primary or proxy. */

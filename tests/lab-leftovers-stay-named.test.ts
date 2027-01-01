@@ -30,16 +30,15 @@ import {
   labRunRecordPath,
   writeLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import type {
-  LabRunRecord,
-  SupervisedTargetState,
-} from '../src/server/runtime/sandbox/container-supervisor.ts'
+import type { LabRunRecord } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { ATTACH_RUN, attachedStack } from './helpers/attach-fork-primary-engine.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { clearBooting, markBooting, putUp, type PlainStack } from './helpers/lab-states.ts'
 
 const RUN = 'run-leftovers-a'
+const LAB_STATES = new URL('./helpers/lab-states.ts', import.meta.url).href
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href
 /** Root removes a folder whatever its mode. */
@@ -89,7 +88,7 @@ function harness(t: TestContext, docker: DockerRunner = async () => '') {
   }
 }
 
-function liveState(sanitizedRepoDir: string, proxyDir: string): SupervisedTargetState {
+function liveState(sanitizedRepoDir: string, proxyDir: string): PlainStack {
   const forwarder = new EventEmitter() as unknown as Server
   Object.assign(forwarder, { close: (cb: () => void) => cb() })
   return {
@@ -134,13 +133,13 @@ describe('a stray stop of a run that is not active', () => {
   })
 })
 
-test('a boot whose record became unreadable fails instead of overwriting it', t => {
+test('a boot whose record became unreadable fails instead of overwriting it', async t => {
   const h = harness(t)
   t.after(h.cleanup)
-  h.supervisor.markBooting(RUN)
+  markBooting(h.supervisor, RUN)
   writeFileSync(h.path, '{', { mode: 0o600 })
-  assert.throws(() => h.supervisor.registerActiveRun(RUN, liveState('', '')), /unreadable/)
-  h.supervisor.clearBooting(RUN)
+  assert.throws(() => putUp(h.supervisor, RUN, liveState('', '')), /unreadable/)
+  await clearBooting(h.supervisor, RUN)
   assert.ok(!h.supervisor.hasActiveRun(RUN) && !h.supervisor.isBooting(RUN))
   assert.equal(h.text(), '{')
 })
@@ -152,7 +151,7 @@ describe('a scratch folder that could not be removed', { skip }, () => {
     const proxy = h.scratch('proxyPrefix', 'a')
     const unlock = lock(t, repo)
     t.after(h.cleanup)
-    h.supervisor.registerActiveRun(RUN, liveState(repo, proxy))
+    putUp(h.supervisor, RUN, liveState(repo, proxy))
     await h.supervisor.stopRun(RUN)
     assert.ok(!existsSync(proxy))
     assert.ok(h.text().includes(repo), 'the source copy is still named')
@@ -203,11 +202,11 @@ describe('a scratch folder that could not be removed', { skip }, () => {
     const unlock = lock(t, old)
     t.after(h.cleanup)
     h.write({ proxyDir: old })
-    h.supervisor.markBooting(RUN)
+    markBooting(h.supervisor, RUN)
     h.supervisor.claimArtifact(RUN, { kind: 'proxy_dir', path: proxy, scope: 'base' })
     assert.ok(h.text().includes(old) && h.text().includes(proxy))
-    h.supervisor.registerActiveRun(RUN, liveState('', proxy))
-    h.supervisor.clearBooting(RUN)
+    putUp(h.supervisor, RUN, liveState('', proxy))
+    await clearBooting(h.supervisor, RUN)
     assert.ok(h.text().includes(old), 'going live rewrites the record with it')
     unlock()
     await h.supervisor.stopRun(RUN)
@@ -229,8 +228,8 @@ describe('a scratch folder that could not be removed', { skip }, () => {
       script,
       `import { EventEmitter } from 'node:events'
 import { ContainerSupervisor } from ${JSON.stringify(SUPERVISOR)}
-new ContainerSupervisor({ stateDir: ${JSON.stringify(h.stateDir)} })
-  .registerActiveRun(${JSON.stringify(RUN)}, { ...${state}, forwarder: new EventEmitter() })
+import { putUp } from ${JSON.stringify(LAB_STATES)}
+putUp(new ContainerSupervisor({ stateDir: ${JSON.stringify(h.stateDir)} }), ${JSON.stringify(RUN)}, { ...${state}, forwarder: new EventEmitter() })
 `,
     )
     const env = {

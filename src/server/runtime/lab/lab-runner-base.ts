@@ -145,6 +145,8 @@ interface LabPatchSwap {
   swapContainer(): Promise<void>
   /** Removes the previous container (idempotent). */
   retirePrevious(): Promise<void>
+  /** Starts the previous container again and waits until it answers, or stops the lab. */
+  resumePrevious(): Promise<void>
 }
 
 /** Wall-clock bound on restarting the previous container after a failed patch swap (caller signal may be aborted). */
@@ -223,12 +225,7 @@ function volumeCloneSwap(
         throw err
       }
     },
-    resume: async () => {
-      await ctx.docker(
-        ['start', swap.prevContainer],
-        AbortSignal.timeout(LAB_PATCH_RESUME_TIMEOUT_MS),
-      )
-    },
+    resume: swap.resumePrevious,
     retirePrevious: swap.retirePrevious,
     removeVolume: async volume => {
       const { volumes: retained } = await ctx.supervisor.cleanupDockerArtifacts({
@@ -316,8 +313,11 @@ export abstract class LabRunnerBase {
     return this.supervisor.getActiveRun(runId)?.handle as LabTargetHandle | undefined
   }
 
+  /** Stops the run's lab, a boot under way included, and lets go of all the run holds besides it. */
+  abstract stopLabTarget(runId: string): Promise<void>
+
   /** Scan run id -> the lab run (a CLI boot id) whose target it adopted; dropped when either run's lab stops. */
-  private readonly adoptedLabTargets = new Map<string, string>()
+  protected readonly adoptedLabTargets = new Map<string, string>()
 
   /** Bind the lab booted under `bootRunId` to `runId`: its logs, topology, sensors and forks; never its lifecycle. */
   adoptLabTarget(runId: string, bootRunId: string): void {
@@ -336,6 +336,12 @@ export abstract class LabRunnerBase {
     return [...this.adoptedLabTargets].flatMap(([run, boot]) => (boot === bootRunId ? [run] : []))
   }
 
+  /** Either run's lab stopped, so neither is bound to the other. */
+  protected forgetAdoptions(runId: string): void {
+    for (const [adopter, booted] of this.adoptedLabTargets)
+      if (adopter === runId || booted === runId) this.adoptedLabTargets.delete(adopter)
+  }
+
   listTargets(): LabTargetHandle[] {
     return this.supervisor.listActiveRuns().map(s => s.handle as LabTargetHandle)
   }
@@ -343,9 +349,6 @@ export abstract class LabRunnerBase {
   protected abstract launchServiceContainer(
     params: LaunchLabServiceParams,
   ): Promise<LaunchedLabService>
-
-  /** Where the run's primary writes DB state (recorded by the facade at primary launch). */
-  protected abstract primaryDataOf(runId: string): LabPrimaryData
 
   /** Facade-owned primary data-volume operations a volume-backed patch rebuild needs. */
   protected abstract readonly primaryVolumes: LabPrimaryVolumePort
@@ -383,13 +386,23 @@ export abstract class LabRunnerBase {
         const prevImage = state.handle.imageName
         const prevContainerId = state.containerIds[state.containerNames.indexOf(prevContainer)]
         const prevBuiltImage = state.builtImages.includes(prevImage) ? prevImage : undefined
-        const data = this.primaryDataOf(runId)
+        const data = state.profile.primaryData
+
+        const untilHealthy = (abort: AbortSignal | undefined) =>
+          waitForHealthCheck(
+            state.handle.origin,
+            state.handle.healthPath,
+            state.labConfig.healthTimeoutMs ?? 30_000,
+            { kind: 'target', startedAtMs: Date.now() },
+            abort,
+          )
 
         let launched: LaunchedLabService | undefined
         /** Launch the patched primary + health-gate it; a failed health gate removes the new container. */
         const swapContainer = async (): Promise<void> => {
           const next = await this.launchServiceContainer({
             runId,
+            profile: state.profile,
             networkName: state.handle.networkName,
             sanitizedRepoDir: state.handle.sanitizedRepoDir,
             service: state.primaryService,
@@ -400,13 +413,7 @@ export abstract class LabRunnerBase {
           })
           writeLabProxyTarget(state.proxyDir, next.containerName, state.handle.internalPort)
           try {
-            await waitForHealthCheck(
-              state.handle.origin,
-              state.handle.healthPath,
-              state.labConfig.healthTimeoutMs ?? 30_000,
-              { kind: 'target', startedAtMs: Date.now() },
-              signal,
-            )
+            await untilHealthy(signal)
           } catch (err) {
             writeLabProxyTarget(state.proxyDir, prevContainer, state.handle.internalPort)
             this.supervisor.markContainerOrphaned(state.storage, runId, next.containerName)
@@ -418,8 +425,26 @@ export abstract class LabRunnerBase {
             })
             throw err
           }
+          // From here on the patched app is what the lab serves, whatever fails next.
           next.recordLaunch()
           launched = next
+          const prevIndex = state.containerNames.indexOf(prevContainer)
+          state.containerNames = state.containerNames.filter(c => c !== prevContainer)
+          state.containerNames.push(next.containerName)
+          if (prevIndex >= 0) state.containerIds.splice(prevIndex, 1)
+          state.containerIds.push(next.containerId)
+          state.volumes.push(...next.volumes)
+          if (next.builtImage) state.builtImages.push(next.imageName)
+
+          state.handle = {
+            ...state.handle,
+            targetId: `${runId}:${next.containerName}`,
+            containerName: next.containerName,
+            containerNames: [...state.containerNames],
+            containerIp: next.containerIp,
+            imageName: next.imageName,
+            startedAt: Date.now(),
+          }
         }
 
         let retired: Promise<unknown> | undefined
@@ -430,7 +455,24 @@ export abstract class LabRunnerBase {
             prevContainer,
           ))
         }
-        const swap: LabPatchSwap = { prevContainer, prevImage, swapContainer, retirePrevious }
+        /** Start the previous app again. A lab whose app does not come back is stopped: it must not be listed as running. */
+        const resumePrevious = async (): Promise<void> => {
+          try {
+            await this.docker(
+              ['start', prevContainer],
+              AbortSignal.timeout(LAB_PATCH_RESUME_TIMEOUT_MS),
+            )
+            await untilHealthy(undefined) // not the caller's signal, which may be why the patch failed
+          } catch (err) {
+            const [stopped] = await Promise.allSettled([this.stopLabTarget(runId)])
+            throw stopped.status === 'rejected'
+              ? new AggregateError([err, stopped.reason], `${String(err)}; ${String(stopped.reason)}`)
+              : err
+          }
+        }
+        const swap: LabPatchSwap = {
+          ...{ prevContainer, prevImage, swapContainer, retirePrevious, resumePrevious },
+        }
         const outcome = await rebuildLabWithPatch(
           patchRebuildPlan(
             { docker: this.docker, supervisor: this.supervisor, volumes: this.primaryVolumes },
@@ -442,24 +484,6 @@ export abstract class LabRunnerBase {
         )
         if (!launched) throw new Error(`Lab patch rebuild for run ${runId} launched no container.`)
         reportPatchRebuild(state.storage, runId, data, outcome)
-
-        const prevIndex = state.containerNames.indexOf(prevContainer)
-        state.containerNames = state.containerNames.filter(c => c !== prevContainer)
-        state.containerNames.push(launched.containerName)
-        if (prevIndex >= 0) state.containerIds.splice(prevIndex, 1)
-        state.containerIds.push(launched.containerId)
-        state.volumes.push(...launched.volumes)
-        if (launched.builtImage) state.builtImages.push(launched.imageName)
-
-        state.handle = {
-          ...state.handle,
-          targetId: `${runId}:${launched.containerName}`,
-          containerName: launched.containerName,
-          containerNames: [...state.containerNames],
-          containerIp: launched.containerIp,
-          imageName: launched.imageName,
-          startedAt: Date.now(),
-        }
 
         await retirePrevious()
         if (prevBuiltImage && prevBuiltImage !== launched.imageName) {
@@ -520,23 +544,6 @@ export abstract class LabRunnerBase {
 
   reapSyncAll(): void {
     this.supervisor.reapSyncAll()
-  }
-
-  async stopLabTarget(runId: string): Promise<void> {
-    try {
-      await this.supervisor.stopRun(runId)
-    } finally {
-      for (const [adopter, booted] of this.adoptedLabTargets)
-        if (adopter === runId || booted === runId) this.adoptedLabTargets.delete(adopter)
-    }
-  }
-
-  async stopAll(): Promise<void> {
-    try {
-      await this.supervisor.stopAll()
-    } finally {
-      this.adoptedLabTargets.clear()
-    }
   }
 }
 

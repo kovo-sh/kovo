@@ -13,6 +13,7 @@ import {
 import { isOk } from '../../core/fx/result.ts'
 import { LAB_LABELS, removeLabTempDirs, spawnDockerSync } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
+import { type Lab, type LabStop, On, servingIn, stackIn } from '../lab/lab-machine.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
 import { resourcesEmpty, resumeContainer } from './container-supervisor-artifact-helpers.ts'
 import { LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
@@ -228,13 +229,10 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     registerExitReaper(this)
   }
 
-  registerActiveRun(runId: string, state: SupervisedTargetState): void {
+  override registerActiveRun(runId: string, state: SupervisedTargetState): void {
     registerExitReaper(this)
     trackForwarderSockets(state.forwarder)
-    this.absorbBootRecord(runId, state)
-    this.inFlightBootIds.delete(runId)
-    this.active.set(runId, state)
-    this.persistState(runId)
+    super.registerActiveRun(runId, state)
   }
 
   async tryDocker(args: string[], signal?: AbortSignal): Promise<boolean> {
@@ -478,7 +476,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
 
   /**
    * Sweep a failed boot's containers. What the engine still holds is claimed into the write-ahead record, which
-   * `clearBooting` disowns for `recoverAll`. Never throws: the caller is already reporting the boot failure.
+   * the end of that boot disowns for `recoverAll`. Never throws: the caller is already reporting the boot failure.
    */
   async sweepFailedBoot(runId: string): Promise<void> {
     const sweep = await this.sweepOrphanContainersForRun(runId)
@@ -541,9 +539,9 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       name !== '' && engine(args).trim().split(/\s+/).includes(name)
     const containers: string[] = []
     const runs = new Map(
-      [...new Set([...this.active.keys(), ...this.ledgeredRunIds()])].map(runId => [
+      [...new Set([...this.labs.ids(), ...this.ledgeredRunIds()])].map(runId => [
         runId,
-        { state: this.active.get(runId), claims: this.ownedArtifacts(runId) },
+        { state: stackIn(this.labs.read(runId)), claims: this.ownedArtifacts(runId) },
       ]),
     )
     const resumed = new Set<string>()
@@ -622,28 +620,49 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         networkGone &&
         volumesLeft.length + imagesLeft.length + dirsLeft.length + claimsLeft === 0
       ) {
-        if (!this.inFlightBootIds.has(runId)) removeLabRunRecord(this.stateDir, runId)
+        if (!this.isBooting(runId)) removeLabRunRecord(this.stateDir, runId)
       } else
         console.warn(
           `[container-supervisor] lab run ${runId}: exit reap left network/volumes for recoverAll ` +
             `(${imagesLeft.length} image(s), ${dirsLeft.length} scratch folder(s), ${claimsLeft} claimed artifact(s) pending)`,
         )
     }
-    this.active.clear()
+    for (const runId of runs.keys()) this.labs.send(runId, On.Reaped())
   }
 
+  /** Stops the run's lab, or what `by` knows of the run when it has none. Every caller waits until it is really gone. */
+  async stopLab(runId: string, by: LabStop): Promise<void> {
+    // A boot that failed by itself first gives back what it took; that end is its own, not this stop's.
+    const own = (s: Lab) => s.kind === 'Stopping' && s.then.kind === 'fail'
+    if (own(this.labs.read(runId))) await this.labs.until(runId, s => !own(s))
+    this.labs.send(runId, On.Stop({ by }))
+    const end = await this.labs.until(runId, s => s.kind !== 'Stopping')
+    if (end.kind === 'Failed') throw end.failure.error
+  }
+
+  /** Stops only the containers. A boot is not cancelled: the lab it replaces goes, and it goes on. */
   async stopRun(runId: string): Promise<void> {
-    const state = this.active.get(runId)
+    const now = this.labs.read(runId)
+    if (now.kind !== 'Booting')
+      return this.stopLab(runId, { takeDown: (_, removeContainers) => removeContainers() })
+    const old = servingIn(now)
+    if (old === undefined) return
+    this.labs.send(runId, On.Replace())
+    await this.removeContainers(runId, old)
+  }
+
+  protected override async removeContainers(
+    runId: string,
+    state: SupervisedTargetState | undefined,
+  ): Promise<void> {
     if (!state) {
-      // A booting run's write-ahead record is owned by the boot, and one naming live claims by the forks that hold
-      // them: neither is dropped by a stray stop. Nor is one still naming anything, or one that cannot be read.
-      if (this.inFlightBootIds.has(runId) || this.hasOwnedArtifacts(runId)) return
+      // A record naming live claims is owned by the forks that hold them: a stray stop never drops it. Nor does it
+      // drop one still naming anything, or one that cannot be read.
+      if (this.hasOwnedArtifacts(runId)) return
       const record = readLabRunRecord(this.stateDir, runId)
       if (isOk(record) && resourcesEmpty(record.value)) removeLabRunRecord(this.stateDir, runId)
       return
     }
-    this.active.delete(runId)
-
     const forwarderClose = await closeForwarderBounded(state.forwarder)
     if (forwarderClose === 'abandoned') {
       console.warn(
@@ -697,10 +716,5 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       },
       startedAt,
     )
-  }
-
-  async stopAll(): Promise<void> {
-    const ids = [...this.active.keys()]
-    await Promise.all(ids.map(id => this.stopRun(id)))
   }
 }

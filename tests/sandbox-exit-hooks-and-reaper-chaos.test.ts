@@ -34,6 +34,7 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const SANDBOX = new URL('../src/server/runtime/sandbox/', import.meta.url).href
+const LAB_STATES = new URL('./helpers/lab-states.ts', import.meta.url).href
 const FILE_LOCK = new URL('../scripts/lib/file-lock.mts', import.meta.url).href
 const SCRATCH = new URL('../src/server/core/scratch/', import.meta.url).href
 
@@ -54,10 +55,11 @@ function childSource(dir: string, ending: Ending): string {
 import { EventEmitter } from 'node:events'
 import { writeFileSync } from 'node:fs'
 import { ContainerSupervisor } from ${JSON.stringify(`${SANDBOX}container-supervisor.ts`)}
+import { putUp } from ${JSON.stringify(LAB_STATES)}
 import { LinuxWorkerBackend } from ${JSON.stringify(`${SANDBOX}worker-backend.ts`)}
 import { liveStagedScratchDirRegistry } from ${JSON.stringify(`${SCRATCH}live-staged-scratch-dirs.ts`)}
 const dir = ${JSON.stringify(dir)}
-new ContainerSupervisor({ stateDir: dir + '/state' }).registerActiveRun('run-a', {
+putUp(new ContainerSupervisor({ stateDir: dir + '/state' }), 'run-a', {
   handle: {
     targetId: 'run-a:app', runId: 'run-a', networkName: 'net-a', containerName: 'app-a',
     containerNames: ['app-a'], containerIp: '10.0.0.2', imageName: '', origin: 'http://127.0.0.1:1',

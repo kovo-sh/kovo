@@ -58,6 +58,7 @@ import {
   FRESH_STATE,
   noSiblings,
 } from './helpers/fork-db-ports.ts'
+import { putUp } from './helpers/lab-states.ts'
 
 const RUN = 'run-p34'
 const NETWORK = 'app-a_default'
@@ -216,7 +217,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
   )
   const supervisor = new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid })
   const { server: forwarder } = await listenDisposable(t, (_req, res) => res.end())
-  supervisor.registerActiveRun(RUN, {
+  putUp(supervisor, RUN, {
     handle: {
       ...{ targetId: 'target', runId: RUN, networkName: NETWORK, containerName: PRIMARY.name },
       ...{ containerNames: [PRIMARY.name], containerIp: '127.0.0.1', imageName: '', origin: '' },

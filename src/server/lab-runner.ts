@@ -1,3 +1,4 @@
+import { isErr, tryResultAsync } from './core/fx/result.ts'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -27,6 +28,7 @@ import {
   waitForLabProxySocket,
   writeLabProxyTarget,
 } from './lab-proxy.ts'
+import type { SupervisedTargetState } from './runtime/sandbox/container-supervisor-contract.ts'
 import type { LabConfig, LabContainerRunArgsInput, LabWritableOverlay } from './lab-proxy.ts'
 import { LAB_FORK_SOCKET_FILE, LAB_PROXY_SOCKET_WAIT_MS } from './runtime/lab/lab-proxy-relay.ts'
 import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
@@ -43,13 +45,13 @@ import { withLabContainerExitDiagnostics, withLabSidecarExitDiagnostics } from '
 import { assertLabNamedVolumesUnshared } from './runtime/lab/lab-proxy-compose.ts'
 import { resolveLabConfigBootSource } from './runtime/lab/lab-boot-plan.ts'
 import { resolveLabServiceUser } from './runtime/lab/lab-service-launch.ts'
-import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-runner-base.ts'
+import type { LabPrimaryVolumePort } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot, labServiceNetworkAliases } from './runtime/lab/lab-proxy-container-args.ts'
 import { LabRunWireSensors } from './runtime/lab/lab-run-wire-sensors.ts'
 import type { LabTapStatementLog } from './runtime/lab/lab-tap-statement-log.ts'
 import { labForkRelayImage } from './runtime/lab/lab-fork-pg-route.ts'
-import { bindLabProxyEgressSink, type LabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
+import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
 import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
@@ -63,7 +65,8 @@ import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
 import { S0Ledger } from './runtime/lab/lab-s0-forkability.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS } from './run-safety-budgets.ts'
 import { noLabForkPort } from './runtime/lab/lab-no-lab-fork-port.ts'
-import { labForkTemplateOf, newLabLaunchProfile, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
+import { closeLabEgress, labForkTemplateOf, newLabLaunchProfile, type LabLaunchProfile } from './runtime/lab/lab-launch-profile.ts'
+import { isUndecided, LabFailure, On, profileIn, type LabBoot } from './runtime/lab/lab-machine.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
   LAB_HEALTH_PATH_DEFAULT,
@@ -140,8 +143,13 @@ export {
 // ===========================================================================
 
 export class LabRunner extends LabRunnerBase {
-  /** Per-run launch profile (FS sentinels + `t=0` boot origins on every service); reused by patch rebuilds. */
-  protected readonly launchProfiles = new Map<string, LabLaunchProfile>()
+  /** Sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off), by the run that uses them. */
+  private readonly adoptedSentinels = new Map<string, LabFsSentinelMount>()
+
+  /** What the run's lab, or its boot, was launched with (FS sentinels + `t=0` boot origins); reused by patch rebuilds. */
+  private profileOf(runId: string): LabLaunchProfile | undefined {
+    return profileIn(this.supervisor.labs.read(runId))
+  }
 
   /** Host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`); undefined when none was minted. */
   fsSentinelFor(runId: string): LabFsSentinelHostView | undefined {
@@ -150,7 +158,8 @@ export class LabRunner extends LabRunnerBase {
   }
   /** The run's minted / adopted sentinel mount (the live session binds it as `seam.v9FsSentinel`). */
   fsSentinelMountFor(runId: string): LabFsSentinelMount | undefined {
-    return this.launchProfiles.get(runId)?.fsSentinelMount
+    const profile = this.profileOf(runId)
+    return profile ? profile.fsSentinelMount : this.adoptedSentinels.get(runId)
   }
   /**
    * OOB peer topology of the lab THIS runner booted for `runId`, or `runId` adopted (undefined: none): the run id it was
@@ -168,7 +177,7 @@ export class LabRunner extends LabRunnerBase {
       labRunId,
       origins: [handle.origin, ...Object.values(handle.baseUrls)],
       targetContainerIds: () => this.supervisor.getActiveRun(labRunId)?.containerIds ?? [],
-      egressRelay: this.egressSinks.has(labRunId) ? 'bound' : 'absent',
+      egressRelay: this.profileOf(labRunId)?.egress.kind === 'bound' ? 'bound' : 'absent',
     }
   }
   /**
@@ -217,18 +226,12 @@ export class LabRunner extends LabRunnerBase {
   }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {
-    if (!this.launchProfiles.has(runId)) {
-      this.launchProfiles.set(runId, newLabLaunchProfile({ fsSentinelMount, bootOrigins: new Map() }))
-    }
-  }
-
-  protected primaryDataOf(runId: string): LabPrimaryData {
-    return this.launchProfiles.get(runId)?.primaryData ?? { kind: 'none' }
+    if (!this.adoptedSentinels.has(runId)) this.adoptedSentinels.set(runId, fsSentinelMount)
   }
 
   protected readonly primaryVolumes: LabPrimaryVolumePort = {
     repoint: (runId, data) => {
-      const profile = this.launchProfiles.get(runId)
+      const profile = this.profileOf(runId)
       if (!profile) throw new Error(`Lab run ${runId} has no launch profile to re-point its primary data.`)
       profile.primaryData = data
     },
@@ -273,7 +276,7 @@ export class LabRunner extends LabRunnerBase {
     templateFor: runId => {
       const active = this.supervisor.getActiveRun(runId)
       const healthTimeoutMs = active?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS
-      const profile = this.launchProfiles.get(runId)
+      const profile = this.profileOf(runId)
       return labForkTemplateOf({ profile, target: this.getTarget(runId), proxy: active, healthTimeoutMs })
     },
     dbFronts: runId => dbNames => this.wireSensors.frontsOf(runId, dbNames),
@@ -305,36 +308,23 @@ export class LabRunner extends LabRunnerBase {
   private readonly wireSensors = new LabRunWireSensors(async (runId, names) => {
     await reapLabLaunchContainers(this.supervisor, undefined, runId, names)
   })
-  /** Per-run attested egress sinks (proxy-dir `egress.sock`); closed on stop, stopAll, and a failed boot. */
-  private readonly egressSinks = new Map<string, LabProxyEgressSink>()
-
-  /** Per-run in-flight `startLabTarget` boot: its cancel handle and a never-rejecting settle signal. */
-  private readonly inflightBoots = new Map<string, { cancel: AbortController; settled: Promise<void> }>()
-
-  /**
-   * Stop the run's lab. A boot still in flight is cancelled and awaited first: it aborts before registering the run
-   * active and its own failure path tears down everything it launched, so the stop resolves only once that teardown
-   * (and the run record removal) has finished — never while the boot is still launching containers.
-   */
-  override async stopLabTarget(runId: string): Promise<void> {
-    const boot = this.inflightBoots.get(runId)
-    if (boot) {
-      boot.cancel.abort(new Error(`Lab run ${runId} boot was cancelled by a stop request.`))
-      await boot.settled
-    }
-    await this.stopActiveStack(runId)
+  async stopLabTarget(runId: string): Promise<void> {
+    await this.supervisor.stopLab(runId, { takeDown: (id, removeContainers) => this.takeDown(id, removeContainers) })
   }
 
-  private async stopActiveStack(runId: string): Promise<void> {
+  /** Takes down all that goes with a lab: its copies first, then its containers, then what listened to them. */
+  private async takeDown(runId: string, removeContainers: () => Promise<void>): Promise<void> {
+    const profile = this.profileOf(runId)
     try {
       await this.forks.disposeRun(runId)
         .finally(() => this.attachForks.disposeRun(runId))
-        .finally(() => super.stopLabTarget(runId))
+        .finally(removeContainers)
     } finally {
+      this.forgetAdoptions(runId)
       try {
-        await closeRunEgressSink(this.egressSinks, runId)
+        if (profile) await closeLabEgress(profile)
         await this.wireSensors.release(runId)
-        this.launchProfiles.delete(runId)
+        this.adoptedSentinels.delete(runId)
         forgetLabProvisioning(runId)
       } finally {
         await this.extServices.release(runId)
@@ -342,31 +332,21 @@ export class LabRunner extends LabRunnerBase {
     }
   }
 
-  override async stopAll(): Promise<void> {
-    const boots = [...this.inflightBoots]
-    for (const [runId, boot] of boots) boot.cancel.abort(new Error(`Lab run ${runId} boot was cancelled by stopAll.`))
-    await Promise.all(boots.map(([, boot]) => boot.settled))
-    const runIds = [...this.launchProfiles.keys()]
+  /** Stops every lab, then lets go of what runs without one still hold. */
+  async stopAll(): Promise<void> {
+    const runIds = new Set([...this.supervisor.labs.ids(), ...this.adoptedSentinels.keys()])
+    const stopped = await Promise.allSettled([...runIds].map(runId => this.stopLabTarget(runId)))
+    this.adoptedLabTargets.clear()
     try {
-      await this.forks.disposeAll().finally(() => this.attachForks.disposeAll()).finally(() => super.stopAll())
+      await this.forks.disposeAll().finally(() => this.attachForks.disposeAll())
     } finally {
-      try {
-        await Promise.all([...this.egressSinks.keys()].map(runId => closeRunEgressSink(this.egressSinks, runId)))
-        await this.wireSensors.releaseAll()
-        for (const runId of runIds) {
-          this.launchProfiles.delete(runId)
-          forgetLabProvisioning(runId)
-        }
-      } finally {
-        await this.extServices.releaseAll()
-      }
+      await this.wireSensors.releaseAll().finally(() => this.extServices.releaseAll())
     }
+    for (const end of stopped) if (end.status === 'rejected') throw end.reason
   }
 
   protected async launchServiceContainer(params: LaunchLabServiceParams): Promise<LaunchedLabService> {
-    const { runId, networkName, sanitizedRepoDir, service, labConfig, isPrimary, storage, signal } = params
-    const profile = this.launchProfiles.get(runId)
-    if (!profile) throw new Error(`Lab run ${runId} has no launch profile to launch service ${service.name} from.`)
+    const { runId, profile, networkName, sanitizedRepoDir, service, labConfig, isPrimary, storage, signal } = params
     const shortId = createHash('sha256').update(`${runId}:${service.name}:${randomUUID()}`).digest('hex').slice(0, 10)
     const safeSvc = service.name.replace(/[^a-z0-9_-]/g, '').slice(0, 20) || 'svc'
     const containerName = `kovo-lab-${safeSvc}-${shortId}`
@@ -513,275 +493,276 @@ export class LabRunner extends LabRunnerBase {
     }
   }
 
-  async startLabTarget(input: StartLabTargetParams): Promise<LabTargetHandle> {
-    const bootCancel = new AbortController()
-    const signal = input.signal ? AbortSignal.any([input.signal, bootCancel.signal]) : bootCancel.signal
-    const params: StartLabTargetParams = { ...input, signal }
+  /**
+   * Starts the run's lab. While the old lab is being stopped the start waits for that; a second start is refused. A
+   * running lab is replaced once the new settings have been checked.
+   */
+  async startLabTarget(params: StartLabTargetParams): Promise<LabTargetHandle> {
+    const { runId } = params
     assertLabRunnerAllowed(params.environment)
-    validateLabRunId(params.runId)
+    validateLabRunId(runId)
     params.signal?.throwIfAborted()
-
     if (!existsSync(params.repoDir) || !statSync(params.repoDir).isDirectory()) {
       throw new Error(`Lab repository directory does not exist: ${params.repoDir}`)
     }
-
-    // Per-run single-flight, claimed below before any await (an active run is relaunched); `finally` releases it.
-    if (this.supervisor.isBooting(params.runId)) {
-      throw new Error(`Lab run ${params.runId} is already booting; a concurrent startLabTarget is refused.`)
-    }
-    const labConfig: LabConfig = params.labConfig ?? {}
     const containerUser = resolveLabContainerUser(this.env)
-    // What a failed boot gives back, in the order it does so (not the order of taking): each thing taken adds its step.
+
+    const cancelled = new Error(`Lab run ${runId} boot was cancelled by a stop request.`)
+    // What the boot gives back, in the order it does so (not the order of taking): each thing taken adds its step.
     // Empty until any previous stack for this runId is stopped (never reap a live run's resources).
     const undo: (() => unknown)[] = []
+    const profile = newLabLaunchProfile({ fsSentinelMount: params.fsSentinelMount, bootOrigins: new Map() })
+    let failure = LabFailure.NotBooted({ error: cancelled }) // the answer to a start that was stopped before it began
+    const boot: LabBoot = {
+      profile,
+      run: async stop => {
+        const cancel = new AbortController()
+        const onStop = (): void => cancel.abort(cancelled)
+        stop.addEventListener('abort', onStop, { once: true })
+        const signal = params.signal ? AbortSignal.any([params.signal, cancel.signal]) : cancel.signal
+        const end = await tryResultAsync(async () => {
+          const stack = await this.bringUp({ ...params, signal }, containerUser, profile, undo)
+          // Last synchronous gate before the run goes live. From here on only the lab's own stop ends it.
+          signal.throwIfAborted()
+          stop.removeEventListener('abort', onStop)
+          this.supervisor.registerActiveRun(runId, stack)
+        }, error => LabFailure.NotBooted({ error }))
+        if (isErr(end)) failure = end.error
+        return end
+      },
+      giveBack: async () => {
+        for (const giveBack of undo) await giveBack()
+      },
+    }
+    const { labs } = this.supervisor
+    const claimed = labs.send(runId, On.Start({ boot }))
+    if (isErr(claimed)) throw new Error(`Lab run ${runId} ${claimed.error}`)
+    const end = await labs.until(runId, s => !isUndecided(s, boot))
+    if (end.kind === 'Running' && end.stack.profile === profile) return end.stack.handle
+    throw end.kind === 'Failed' ? end.failure.error : failure.error
+  }
+
+  /** The steps of one boot. Each thing it takes adds to `undo` how to give it back. */
+  private async bringUp(
+    params: StartLabTargetParams & { readonly signal: AbortSignal }, containerUser: string, profile: LabLaunchProfile,
+    undo: (() => unknown)[],
+  ): Promise<SupervisedTargetState> {
+    const { signal } = params
+    const labConfig: LabConfig = params.labConfig ?? {}
     const reapNames: string[] = []
     const containerNames: string[] = []
     const containerIds: string[] = []
     const builtImages: string[] = []
     const volumes: string[] = []
-    const forgetRun = (): void => {
-      this.launchProfiles.delete(params.runId)
-      forgetLabProvisioning(params.runId)
+    const forgetRun = (): void => forgetLabProvisioning(params.runId)
+    // Strict pre-launch validation BEFORE touching Docker or creating any networks/containers!
+    resolveLabConfigBootSource(labConfig) // a row with no declared boot source fails closed (never guessed)
+    const safeComposeEnv = this.env !== process.env ? this.env : {}
+    const composeDocument = await parseLabCompose(params, labConfig, safeComposeEnv)
+    const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })
+    assertLabNamedVolumesUnshared([primaryService, ...sidecarServices])
+    if (this.supervisor.hasActiveRun(params.runId)) {
+      await this.takeDown(params.runId, () => this.supervisor.stopRun(params.runId))
     }
+    await this.attachForks.disposeRun(params.runId) // the booted lab replaces an attached target, proxy dir included
+    undo.push(async () => {
+      await closeLabEgress(profile)
+      await this.wireSensors.release(params.runId)
+      await reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reapNames)
+      await this.supervisor.sweepFailedBoot(params.runId)
+    }, forgetRun)
+    // The implicit single-service stack pre-fills `:8080`; only real configuration counts as explicit.
+    const implicitStack = !composeDocument && !labConfig.services?.length
+    const explicitPort = implicitStack ? labConfig.internalPort : primaryService.internalPort ?? labConfig.internalPort
+    const explicitHealthPath = implicitStack
+      ? labConfig.healthPath
+      : primaryService.healthPath ?? deriveHealthPathFromHealthcheck(primaryService.healthcheck) ?? labConfig.healthPath
+    let internalPort = explicitPort ?? LAB_PORT_ENV_DEFAULT
+    let healthPath = explicitHealthPath ?? LAB_HEALTH_PATH_DEFAULT
+    const runSlug = params.runId.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || 'run'
+    const shortRand = createHash('sha256').update(`${params.runId}:${randomUUID()}`).digest('hex').slice(0, 8)
+    const networkName = `kovo-lab-${runSlug}-${shortRand}`
+    const staged = stageSanitizedRepo(realpathSync(params.repoDir), LAB_PATHS.repoPrefix)
+    const sanitizedRepoDir = staged.dir
+    const removeRepo = (): unknown => safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
+    undo.splice(undo.indexOf(forgetRun), 0, removeRepo)
+    labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
+    const proxyDir = createLabProxyDir(params.runId, containerUser)
+    undo.splice(undo.indexOf(forgetRun), 0, () => {
+      const { ok } = safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
+      this.supervisor.releaseArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' }, ok ? 'removed' : 'retained')
+    })
+    this.supervisor.claimArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' })
+    const proxyContainerName = `kovo-lab-proxy-${shortRand}`
+    // Pre-bound forwarder (dials the proxy socket per connection): the primary origin is known before any launch.
+    const proxy = await createLoopbackSocketForwarder(join(proxyDir, LAB_PROXY_SOCKET_FILE), signal)
+    undo.unshift(() => closeForwarderBounded(proxy.server))
+    const origin = `http://127.0.0.1:${proxy.port}`
+    const baseUrls: Record<string, string> = Object.assign(Object.create(null), { [primaryService.name]: origin, primary: origin })
+    for (const name of Object.keys(baseUrls)) profile.bootOrigins.set(name, origin)
 
-    // Claimed last: nothing may throw between the claim and the `try` whose `finally` releases it.
-    const bootSettled = Promise.withResolvers<void>()
-    this.supervisor.markBooting(params.runId)
-    this.inflightBoots.set(params.runId, { cancel: bootCancel, settled: bootSettled.promise })
-    try {
-      // Strict pre-launch validation BEFORE touching Docker or creating any networks/containers!
-      resolveLabConfigBootSource(labConfig) // a row with no declared boot source fails closed (never guessed)
-      const safeComposeEnv = this.env !== process.env ? this.env : {}
-      const composeDocument = await parseLabCompose(params, labConfig, safeComposeEnv)
-      const { primaryService, sidecarServices } = resolveLabStackServices({ labConfig, composeDocument, env: safeComposeEnv })
-      assertLabNamedVolumesUnshared([primaryService, ...sidecarServices])
-      if (this.supervisor.hasActiveRun(params.runId)) {
-        await this.stopActiveStack(params.runId)
-      }
-      await this.attachForks.disposeRun(params.runId) // the booted lab replaces an attached target, proxy dir included
-      undo.push(async () => {
-        await closeRunEgressSink(this.egressSinks, params.runId)
-        await this.wireSensors.release(params.runId)
-        await reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reapNames)
-        await this.supervisor.sweepFailedBoot(params.runId)
-      }, forgetRun)
-      // The implicit single-service stack pre-fills `:8080`; only real configuration counts as explicit.
-      const implicitStack = !composeDocument && !labConfig.services?.length
-      const explicitPort = implicitStack ? labConfig.internalPort : primaryService.internalPort ?? labConfig.internalPort
-      const explicitHealthPath = implicitStack
-        ? labConfig.healthPath
-        : primaryService.healthPath ?? deriveHealthPathFromHealthcheck(primaryService.healthcheck) ?? labConfig.healthPath
-      let internalPort = explicitPort ?? LAB_PORT_ENV_DEFAULT
-      let healthPath = explicitHealthPath ?? LAB_HEALTH_PATH_DEFAULT
-      const runSlug = params.runId.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || 'run'
-      const shortRand = createHash('sha256').update(`${params.runId}:${randomUUID()}`).digest('hex').slice(0, 8)
-      const networkName = `kovo-lab-${runSlug}-${shortRand}`
-      const staged = stageSanitizedRepo(realpathSync(params.repoDir), LAB_PATHS.repoPrefix)
-      const sanitizedRepoDir = staged.dir
-      const removeRepo = (): unknown => safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
-      undo.splice(undo.indexOf(forgetRun), 0, removeRepo)
-      labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
-      const proxyDir = createLabProxyDir(params.runId, containerUser)
-      undo.splice(undo.indexOf(forgetRun), 0, () => {
-        const { ok } = safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
-        this.supervisor.releaseArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' }, ok ? 'removed' : 'retained')
-      })
-      this.supervisor.claimArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' })
-      const proxyContainerName = `kovo-lab-proxy-${shortRand}`
-      // Pre-bound forwarder (dials the proxy socket per connection): the primary origin is known before any launch.
-      const proxy = await createLoopbackSocketForwarder(join(proxyDir, LAB_PROXY_SOCKET_FILE), signal)
-      undo.unshift(() => closeForwarderBounded(proxy.server))
-      const origin = `http://127.0.0.1:${proxy.port}`
-      const baseUrls: Record<string, string> = Object.assign(Object.create(null), { [primaryService.name]: origin, primary: origin })
+    this.s0.forget(params.runId) // another boot is another target, even on a reused port
+    // Named ahead: an aborted `network create` may still have created it. No volume or image exists before the network.
+    // A cleanup residual (and any carried-forward resources) stays in the write-ahead record; the end of the boot disowns it.
+    undo.splice(undo.indexOf(removeRepo), 0, () =>
+      this.supervisor.cleanupDockerArtifacts({ runId: params.runId, volumes, images: builtImages, networkName }))
+    const subnetSlot = await createLabNetworkOnSubnetSlot({
+      docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length,
+      extraLabelArgs: [], signal: params.signal,
+    })
+    labRunEvent(params.storage, params.runId, 'lab.network.subnet_allocated', `Lab bridge on ${subnetSlot.subnet}`, { ...subnetSlot })
+    const rawProxyImage = this.env[LAB_PROXY_IMAGE_ENV]
+    const proxyImage = assertSafeLabImageReference(
+      rawProxyImage !== undefined && rawProxyImage !== '' ? rawProxyImage : LAB_PROXY_IMAGE_DEFAULT,
+      'lab proxy',
+    )
+    // The sinkhole claims its pinned bridge address before any service container, which then names it with `--dns`.
+    await this.wireSensors.arm(this.docker, {
+      runId: params.runId, networkName, subnet: subnetSlot.subnet, sensorDir: proxyDir, image: proxyImage, user: containerUser,
+      portability: cachedWorkerPortabilityPlan(this.env),
+      ownerLabels: this.supervisor.ownerExtraLabels(), signal: params.signal,
+      onContainerNamed: name => writeAheadLabContainer(this.supervisor, params.runId, name),
+      emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
+    })
 
-      this.s0.forget(params.runId) // another boot is another target, even on a reused port
-      this.launchProfiles.set(params.runId, newLabLaunchProfile({
-        fsSentinelMount: params.fsSentinelMount, bootOrigins: new Map(Object.entries(baseUrls)),
-      }))
-      // Named ahead: an aborted `network create` may still have created it. No volume or image exists before the network.
-      // A cleanup residual (and any carried-forward resources) stays in the write-ahead record; `clearBooting` disowns it.
-      undo.splice(undo.indexOf(removeRepo), 0, () =>
-        this.supervisor.cleanupDockerArtifacts({ runId: params.runId, volumes, images: builtImages, networkName }))
-      const subnetSlot = await createLabNetworkOnSubnetSlot({
-        docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length,
-        extraLabelArgs: [], signal: params.signal,
-      })
-      labRunEvent(params.storage, params.runId, 'lab.network.subnet_allocated', `Lab bridge on ${subnetSlot.subnet}`, { ...subnetSlot })
-      const rawProxyImage = this.env[LAB_PROXY_IMAGE_ENV]
-      const proxyImage = assertSafeLabImageReference(
-        rawProxyImage !== undefined && rawProxyImage !== '' ? rawProxyImage : LAB_PROXY_IMAGE_DEFAULT,
-        'lab proxy',
-      )
-      // The sinkhole claims its pinned bridge address before any service container, which then names it with `--dns`.
-      await this.wireSensors.arm(this.docker, {
-        runId: params.runId, networkName, subnet: subnetSlot.subnet, sensorDir: proxyDir, image: proxyImage, user: containerUser,
-        portability: cachedWorkerPortabilityPlan(this.env),
-        ownerLabels: this.supervisor.ownerExtraLabels(), signal: params.signal,
-        onContainerNamed: name => writeAheadLabContainer(this.supervisor, params.runId, name),
-        emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
-      })
-
-      for (const sidecar of sidecarServices) {
-        const launched = await this.launchServiceContainer({
-          runId: params.runId,
-          networkName,
-          sanitizedRepoDir,
-          service: sidecar,
-          labConfig,
-          isPrimary: false,
-          storage: params.storage,
-          signal: params.signal,
-        })
-        launched.recordLaunch()
-        containerNames.push(launched.containerName)
-        reapNames.push(launched.containerName)
-        containerIds.push(launched.containerId)
-        volumes.push(...launched.volumes)
-        if (launched.builtImage) builtImages.push(launched.imageName)
-        const sidecarKind = launched.dbKind // as launched: the port wait and the launch never disagree
-        const sidecarPort = sidecar.internalPort ?? defaultLabDatabasePort(sidecarKind ?? 'sqlite')
-        if (sidecarPort) {
-          if (!sidecarKind) baseUrls[sidecar.name] = `http://${sidecar.name}:${sidecarPort}`
-          // A sidecar that stops (crash, OOM kill) rejects with its state + stdout/stderr tail before teardown.
-          await waitForContainerPort(this.docker, launched.containerName, sidecarPort, {
-            kind: sidecarKind,
-            timeoutMs: 8_000,
-            signal: params.signal,
-          })
-        }
-      }
-
-      const primaryLaunched = await this.launchServiceContainer({
+    for (const sidecar of sidecarServices) {
+      const launched = await this.launchServiceContainer({
         runId: params.runId,
+        profile,
         networkName,
         sanitizedRepoDir,
-        service: primaryService,
+        service: sidecar,
         labConfig,
-        isPrimary: true,
+        isPrimary: false,
         storage: params.storage,
         signal: params.signal,
       })
-      primaryLaunched.recordLaunch()
-      containerNames.push(primaryLaunched.containerName)
-      reapNames.push(primaryLaunched.containerName)
-      containerIds.push(primaryLaunched.containerId)
-      volumes.push(...primaryLaunched.volumes)
-      if (primaryLaunched.builtImage) builtImages.push(primaryLaunched.imageName)
-
-      writeLabProxyTarget(proxyDir, primaryLaunched.containerName, internalPort)
-      writeAheadLabContainer(this.supervisor, params.runId, proxyContainerName)
-      reapNames.unshift(proxyContainerName) // named ahead: a failed `docker run` may still have created it
-      await this.docker(buildLabProxyRunArgs({
-        containerName: proxyContainerName,
-        networkName,
-        runId: params.runId,
-        proxyDir,
-        image: proxyImage,
-        user: containerUser,
-        portability: cachedWorkerPortabilityPlan(this.env),
-        ingress: { kind: 'live_and_forks', targetHost: primaryLaunched.containerName, targetPort: internalPort },
-        ownerLabels: this.supervisor.ownerExtraLabels(),
-      }), params.signal, 'relay')
-      this.supervisor.recordContainerRow(params.storage, params.runId, proxyContainerName, proxyImage, 'running')
-      try {
-        await waitForLabProxySocket(proxyDir, [LAB_PROXY_SOCKET_FILE, LAB_FORK_SOCKET_FILE], LAB_PROXY_SOCKET_WAIT_MS, params.signal)
-      } catch (err) {
-        const status = await this.docker(
-          ['inspect', '-f', '{{.State.Status}} exit={{.State.ExitCode}}', proxyContainerName],
-          AbortSignal.timeout(5_000),
-        ).catch((e: unknown) => `inspect failed: ${e instanceof Error ? e.message : String(e)}`)
-        throw new Error(`${err instanceof Error ? err.message : String(err)} (proxy container: ${status.trim()}).`)
-      }
-      const egress = await bindLabProxyEgressSink({
-        runId: params.runId, proxyContainer: proxyContainerName, proxyDir, env: this.env, docker: this.docker,
-        emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
-      })
-      if (egress.kind === 'bound') this.egressSinks.set(params.runId, egress.sink)
-
-      const endpoint = await proveLabRuntime(this.docker, params, {
-        proxyDir,
-        primary: primaryLaunched,
-        origin,
-        portCandidate: internalPort,
-        explicitPort,
-        explicitHealthPath,
-        healthTimeoutMs: labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS,
-      }).catch(async (err: unknown) => {
-        // The primary's own diagnostics ride on `err`; any crashed / OOM-killed sidecar is appended beside them.
-        const sidecarNames = containerNames.filter(name => name !== primaryLaunched.containerName)
-        throw params.signal?.aborted ? err : await withLabSidecarExitDiagnostics(this.docker, sidecarNames, err)
-      })
-      internalPort = endpoint.port
-      healthPath = endpoint.healthPath
-
-      // Personas come only from a verified `kovo seed apply` generation admitted by the scan (never seeded at boot).
-      const seededPersonas: SeededPersonaSummary[] = []
-      provisionLabPersonasAndCustody({
-        runId: params.runId,
-        seeded: seededPersonas,
-        ...(params.fsSentinelMount ? { fsSentinel: params.fsSentinelMount } : {}),
-        emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
-      })
-
-      const handle: LabTargetHandle = {
-        targetId: `${params.runId}:${primaryLaunched.containerName}`,
-        runId: params.runId,
-        networkName,
-        containerName: primaryLaunched.containerName,
-        containerNames: [...containerNames],
-        containerIp: primaryLaunched.containerIp,
-        imageName: primaryLaunched.imageName,
-        origin,
-        baseUrls,
-        hostPort: proxy.port,
-        internalPort,
-        healthPath,
-        sanitizedRepoDir,
-        seededPersonas,
-        startedAt: Date.now(),
-        stop: () => this.stopLabTarget(params.runId),
-      }
-
-      // Last synchronous gate before the run goes live: a stop issued mid-boot fails it into the teardown below.
-      signal.throwIfAborted()
-      this.supervisor.registerActiveRun(params.runId, {
-        handle,
-        labConfig,
-        primaryService,
-        builtImages,
-        containerNames,
-        containerIds,
-        volumes,
-        forwarder: proxy.server,
-        proxyContainerName,
-        proxyDir,
-        ...(params.storage ? { storage: params.storage } : {}),
-      })
-
-      return handle
-    } catch (err) {
-      for (const giveBack of undo) await giveBack()
-      throw err
-    } finally {
-      this.inflightBoots.delete(params.runId)
-      if (bootCancel.signal.aborted) {
-        // A cancelled boot owes the stop its launch-profile drop, even when it aborted before the stack started.
-        forgetRun()
-      }
-      try {
-        this.supervisor.clearBooting(params.runId)
-      } finally {
-        bootSettled.resolve() // even when the run record cannot be settled on disk: a waiting stop never hangs
+      launched.recordLaunch()
+      containerNames.push(launched.containerName)
+      reapNames.push(launched.containerName)
+      containerIds.push(launched.containerId)
+      volumes.push(...launched.volumes)
+      if (launched.builtImage) builtImages.push(launched.imageName)
+      const sidecarKind = launched.dbKind // as launched: the port wait and the launch never disagree
+      const sidecarPort = sidecar.internalPort ?? defaultLabDatabasePort(sidecarKind ?? 'sqlite')
+      if (sidecarPort) {
+        if (!sidecarKind) baseUrls[sidecar.name] = `http://${sidecar.name}:${sidecarPort}`
+        // A sidecar that stops (crash, OOM kill) rejects with its state + stdout/stderr tail before teardown.
+        await waitForContainerPort(this.docker, launched.containerName, sidecarPort, {
+          kind: sidecarKind,
+          timeoutMs: 8_000,
+          signal: params.signal,
+        })
       }
     }
-  }
-}
 
-/** Drop and close the run's egress sink (idempotent; a run without one is a no-op). */
-async function closeRunEgressSink(sinks: Map<string, LabProxyEgressSink>, runId: string): Promise<void> {
-  const sink = sinks.get(runId)
-  sinks.delete(runId)
-  await sink?.close()
+    const primaryLaunched = await this.launchServiceContainer({
+      runId: params.runId,
+      profile,
+      networkName,
+      sanitizedRepoDir,
+      service: primaryService,
+      labConfig,
+      isPrimary: true,
+      storage: params.storage,
+      signal: params.signal,
+    })
+    primaryLaunched.recordLaunch()
+    containerNames.push(primaryLaunched.containerName)
+    reapNames.push(primaryLaunched.containerName)
+    containerIds.push(primaryLaunched.containerId)
+    volumes.push(...primaryLaunched.volumes)
+    if (primaryLaunched.builtImage) builtImages.push(primaryLaunched.imageName)
+
+    writeLabProxyTarget(proxyDir, primaryLaunched.containerName, internalPort)
+    writeAheadLabContainer(this.supervisor, params.runId, proxyContainerName)
+    reapNames.unshift(proxyContainerName) // named ahead: a failed `docker run` may still have created it
+    await this.docker(buildLabProxyRunArgs({
+      containerName: proxyContainerName,
+      networkName,
+      runId: params.runId,
+      proxyDir,
+      image: proxyImage,
+      user: containerUser,
+      portability: cachedWorkerPortabilityPlan(this.env),
+      ingress: { kind: 'live_and_forks', targetHost: primaryLaunched.containerName, targetPort: internalPort },
+      ownerLabels: this.supervisor.ownerExtraLabels(),
+    }), params.signal, 'relay')
+    this.supervisor.recordContainerRow(params.storage, params.runId, proxyContainerName, proxyImage, 'running')
+    try {
+      await waitForLabProxySocket(proxyDir, [LAB_PROXY_SOCKET_FILE, LAB_FORK_SOCKET_FILE], LAB_PROXY_SOCKET_WAIT_MS, params.signal)
+    } catch (err) {
+      const status = await this.docker(
+        ['inspect', '-f', '{{.State.Status}} exit={{.State.ExitCode}}', proxyContainerName],
+        AbortSignal.timeout(5_000),
+      ).catch((e: unknown) => `inspect failed: ${e instanceof Error ? e.message : String(e)}`)
+      throw new Error(`${err instanceof Error ? err.message : String(err)} (proxy container: ${status.trim()}).`)
+    }
+    const egress = await bindLabProxyEgressSink({
+      runId: params.runId, proxyContainer: proxyContainerName, proxyDir, env: this.env, docker: this.docker,
+      emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
+    })
+    if (egress.kind === 'bound') profile.egress = egress
+
+    const endpoint = await proveLabRuntime(this.docker, params, {
+      proxyDir,
+      primary: primaryLaunched,
+      origin,
+      portCandidate: internalPort,
+      explicitPort,
+      explicitHealthPath,
+      healthTimeoutMs: labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS,
+    }).catch(async (err: unknown) => {
+      // The primary's own diagnostics ride on `err`; any crashed / OOM-killed sidecar is appended beside them.
+      const sidecarNames = containerNames.filter(name => name !== primaryLaunched.containerName)
+      throw params.signal?.aborted ? err : await withLabSidecarExitDiagnostics(this.docker, sidecarNames, err)
+    })
+    internalPort = endpoint.port
+    healthPath = endpoint.healthPath
+
+    // Personas come only from a verified `kovo seed apply` generation admitted by the scan (never seeded at boot).
+    const seededPersonas: SeededPersonaSummary[] = []
+    provisionLabPersonasAndCustody({
+      runId: params.runId,
+      seeded: seededPersonas,
+      ...(params.fsSentinelMount ? { fsSentinel: params.fsSentinelMount } : {}),
+      emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
+    })
+
+    const handle: LabTargetHandle = {
+      targetId: `${params.runId}:${primaryLaunched.containerName}`,
+      runId: params.runId,
+      networkName,
+      containerName: primaryLaunched.containerName,
+      containerNames: [...containerNames],
+      containerIp: primaryLaunched.containerIp,
+      imageName: primaryLaunched.imageName,
+      origin,
+      baseUrls,
+      hostPort: proxy.port,
+      internalPort,
+      healthPath,
+      sanitizedRepoDir,
+      seededPersonas,
+      startedAt: Date.now(),
+      stop: () => this.stopLabTarget(params.runId),
+    }
+
+    return {
+      profile,
+      handle,
+      labConfig,
+      primaryService,
+      builtImages,
+      containerNames,
+      containerIds,
+      volumes,
+      forwarder: proxy.server,
+      proxyContainerName,
+      proxyDir,
+      ...(params.storage ? { storage: params.storage } : {}),
+    }
+  }
 }
 
 let sharedLabRunner: LabRunner | undefined
