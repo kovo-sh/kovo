@@ -38,7 +38,7 @@ export interface SynthTurnDriver {
 }
 
 export function synthProfile(
-  server: SynthLlmServer,
+  server: Pick<SynthLlmServer, 'baseUrlFor'>,
   sid: string,
   id: string,
   priority: number,

@@ -7,7 +7,7 @@
  * in the real session tool tables, which carry the shell command grammar and Root control guidance.
  * Hermetic, `$0`, well under 5s.
  */
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
@@ -21,11 +21,11 @@ import {
   renderRootWorkerBrief,
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import { promptRuntimes } from './helpers/real-never-casts.ts'
 
-const TARGET = 'http://app.test'
+const TARGET = 'http://127.0.0.1:9'
 /** Shell commands that only exist inside the shared workers' `bash` tool. */
 const SHELL_COMMANDS = ['kovo-run', 'kovo-board'] as const
-const ORACLES = ['bola', 'tenancy_canary', 'query_differential']
 
 interface Capabilities {
   readonly repo: boolean
@@ -61,28 +61,10 @@ function unbacked(prompt: string, offered: readonly string[]): string[] {
   })
 }
 
-function fakeRuntime(c: Capabilities) {
-  const repo = c.repo
-    ? {
-        root: '/repo',
-        readFile: async () => '',
-        listFiles: async () => [],
-      }
-    : null
-  return {
-    repo,
-    allowedOrigins: [TARGET],
-    personas: [{ id: 'owner', authenticated: true, tenant: null, role: null }],
-    telemetry: { recordCounter: () => {} },
-    ...(c.sandbox
-      ? { sandbox: { exec: async () => ({ exitCode: 0, stdout: '', stderr: '' }) } }
-      : {}),
-    kernel: {
-      listOracles: () => ORACLES,
-      runProofScript: async () => ({ confirmed: false }),
-    },
-  }
-}
+const RUNTIMES = await promptRuntimes(after, TARGET, {
+  owner: { headers: { authorization: 'Bearer promptOwnerToken42' } },
+})
+const runtimeOf = (c: Capabilities) => (c.repo ? RUNTIMES.whitebox : RUNTIMES.blackbox)
 
 describe('engine prompt/tool parity: prompts name only tools the engine offers', () => {
   test('the vocabulary covers every engine tool channel (checker is not vacuous)', () => {
@@ -109,7 +91,7 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
       assert.deepEqual(unbacked(tool.function.description, offered), [], tool.function.name)
     }
     for (const caps of CAPABILITY_MATRIX) {
-      const prompt = buildWorkerSystemPrompt(fakeRuntime(caps) as never, TARGET, 'root')
+      const prompt = buildWorkerSystemPrompt(runtimeOf(caps), TARGET, 'root')
       assert.deepEqual(unbacked(prompt, offered), [], label(caps))
     }
     const rootBrief = renderRootBrief({
@@ -130,8 +112,7 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
 
   for (const caps of CAPABILITY_MATRIX) {
     test(`verification worker (${label(caps)}): bash exposes the shell builtins`, () => {
-      const rt = fakeRuntime(caps)
-      const prompt = buildWorkerSystemPrompt(rt as never, TARGET, 'child_prover')
+      const prompt = buildWorkerSystemPrompt(runtimeOf(caps), TARGET, 'child_prover')
       const tools = sessionTools({ kind: 'subworker', duty: 'prover', brief: '' })
       const offered = names(tools)
       assert.deepEqual(offered, ['bash', 'end_task'])
