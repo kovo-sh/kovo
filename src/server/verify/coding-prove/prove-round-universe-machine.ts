@@ -183,8 +183,8 @@ type ExploreCopy = Extract<On, { kind: 'ExploreForkInstalled' }>
 const onExploreFork = ({ plan, asks }: Unforked, { dial, peers }: ExploreCopy) =>
   plan.kind === 'fork_checkout' ? Universe.explore_fork({ plan, asks, dial, peers }) : NOT_NOW
 
-/** What no state but the ones that say otherwise takes: the callers look before they send it. */
-const never = {
+const others = {
+  // The callers look before they send one of these: where no state says otherwise, it is a bug of ours.
   CheckoutStarted: NOT_NOW,
   ProofForkInstalled: NOT_NOW,
   ExploreForkInstalled: NOT_NOW,
@@ -193,10 +193,7 @@ const never = {
   ScopeOpened: NOT_NOW,
   ScopeDialed: NOT_NOW,
   TwinsOnLive: NOT_NOW,
-} as const
-/** What says nothing of a state that does not name it. */
-const others = {
-  ...never,
+  // These say nothing of a state that does not name them.
   DialedLive: ignore,
   LiveRefused: ignore,
   SettlementStarted: ignore,
