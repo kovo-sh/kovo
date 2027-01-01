@@ -395,6 +395,14 @@ export abstract class StoreSessionCore {
     return this.runEvents.append(runId, kind, message, detail)
   }
 
+  unstoredEvents(runId: string): number {
+    return this.runEvents.unstored(runId)
+  }
+
+  forgetUnstoredEvents(runId: string): void {
+    this.runEvents.forget(runId)
+  }
+
   /** Store-owned bulk insert of one exchange batch (implemented by the `StoreSession` facade). */
   protected abstract applyExchangeBatch(batch: readonly PendingExchangeWrite[]): void
 

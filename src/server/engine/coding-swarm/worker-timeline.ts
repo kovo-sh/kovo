@@ -14,7 +14,7 @@ import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 import { isRootConversationId } from './types.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
-import type { WorkerStopCause } from './worker-stop-cause.ts'
+import { WorkerStopRequest, type WorkerStopCause } from './worker-stop-cause.ts'
 
 /** The system prompt every sub-worker of the run shares, in the engine's scratch root. */
 const PROMPT_FILE = 'sub-agent-system-prompt.md'
@@ -39,9 +39,10 @@ export interface WorkerTimeline {
   stopped(cause: WorkerStopCause, report: string, unsettled: readonly HeldLead[]): void
 }
 
-/** What cut a sub-worker off: the run's own end, else the Root's `stop_worker`. */
-function cutOffOf(run: AbortSignal): AgentCutOff {
-  if (!run.aborted) return 'stopped_by_root'
+/** What cut a sub-worker off: the run's own end, else who asked for its own stop. */
+function cutOffOf(run: AbortSignal, own: AbortSignal): AgentCutOff {
+  if (!run.aborted)
+    return own.reason instanceof WorkerStopRequest ? own.reason.kind : 'stopped_by_root'
   if (!(run.reason instanceof RunStoppedError)) return 'run_stopped'
   const { why } = run.reason
   switch (why) {
@@ -81,7 +82,7 @@ export function startWorkerTimeline(
       postedBy: isRootConversationId(lead.postedBy) ? 'root' : lead.postedBy,
     },
     scrub: text => redact(text, rt.vaultSecrets()),
-    cutOffBy: () => cutOffOf(run.signal),
+    cutOffBy: () => cutOffOf(run.signal, signal),
     savePrompt: text => {
       writeFileAtomic(join(scratchRoot, PROMPT_FILE), text, 0o600)
       return rt.timeline.files(scratchRoot, [PROMPT_FILE])[0]!

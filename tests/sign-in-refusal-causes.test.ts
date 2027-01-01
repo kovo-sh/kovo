@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { ok } from '../src/server/core/fx/result.ts'
 import type { AuthBrowserContext } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { SignInCustodyGate } from '../src/server/boundary/auth/form-login-write-guard.ts'
@@ -109,7 +110,7 @@ async function routedBrowser(addresses: readonly string[], pinned: readonly stri
   await installFormLoginRouteGuard(
     {
       timeoutMs: 1_000,
-      browserHostSafety: async () => ({ safe: addresses.length > 0, addresses: [...addresses] }),
+      browserHostSafety: async () => ok({ safe: addresses.length > 0, addresses: [...addresses] }),
     },
     context,
     {

@@ -20,6 +20,29 @@ export const normalizeHeaders = (
   headers: IncomingHttpHeaders | HeaderBag,
 ): Readonly<LowerCaseHeaders> => clipWireHeaders(headers).headers
 
+/** Names of the normalized wire headers that carry a principal credential, sorted. */
+const identityHeaderNames = (
+  norm: Readonly<LowerCaseHeaders>,
+  prov: WireCredentialProvenance,
+): readonly string[] => {
+  const attested = new Set([...prov.vaultHeaderNames, ...prov.callerAuthHeaderNames])
+  return Object.keys(norm)
+    .filter(k => isPrincipalCredentialHeader(k, attested))
+    .sort()
+}
+
+/**
+ * The persona label the broker's attested fingerprint hashes. `null` when the wire carries a principal credential: the
+ * credential alone is the identity, so two labels on one session read as one principal. Without one the label is the only
+ * thing that tells two hops apart, so it stays in the hash and two personas never merge on an empty credential.
+ */
+export const fingerprintLabelOf = (
+  headers: HeaderBag,
+  persona: string | null,
+  prov: WireCredentialProvenance,
+): string | null =>
+  identityHeaderNames(normalizeHeaders(headers), prov).length > 0 ? null : persona
+
 /**
  * Principal fingerprint of one wire exchange: hashes only the identity projection (forwarding credentials plus the
  * broker-attested names in `prov`: vault custody headers and headers carrying a redeemed token). A broker-injected anti-forgery header is a `csrf_bind`
@@ -31,10 +54,7 @@ export const computeWireCredentialFingerprint = (
   prov: WireCredentialProvenance,
 ): string => {
   const norm = normalizeHeaders(headers)
-  const attested = new Set([...prov.vaultHeaderNames, ...prov.callerAuthHeaderNames])
-  const identityKeys = Object.keys(norm)
-    .filter(k => isPrincipalCredentialHeader(k, attested))
-    .sort()
+  const identityKeys = identityHeaderNames(norm, prov)
   return createHash('sha256')
     .update(
       JSON.stringify({

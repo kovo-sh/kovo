@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 // Composition: storage registers the canary broker's OOB relay module port when it loads.
-import '../src/server/storage/oob-relay.ts'
+import { resolveOobRelayProfile } from '../src/server/storage/oob-relay.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 
 const TEMPLATE_LEFTOVER = /\{port\}|%7bport%7d/i
@@ -88,4 +88,25 @@ test('unresolved template fails closed while no HTTP port is bound', async t => 
     () => broker.mintCanary('run-port-unbound', 'blind-ssrf'),
     /no HTTP listener port is bound/,
   )
+})
+
+for (const malformed of ['relay.example.test/c', 'https://', 'ftp://relay.example.test/c'])
+  test(`a public URL that is no http(s) URL is refused, not taken for unset: ${malformed}`, async t => {
+    withPublicUrl(t, malformed)
+    const broker = brokerFor(t)
+    await assert.rejects(
+      broker.startListener({ host: '127.0.0.1', port: 0 }),
+      /public URL is not a valid http\(s\) URL. Correct KOVO_CANARY_PUBLIC_URL/,
+    )
+    assert.equal(broker.listenerInfo().running, false)
+    const { problems } = resolveOobRelayProfile({}, { KOVO_OOB_PUBLIC_URL: malformed })
+    assert.match(problems[0] ?? '', /not a valid http\(s\) URL/)
+  })
+
+test('a blank public URL is unset: the listener advertises its own address', async t => {
+  withPublicUrl(t, ' ')
+  const info = await brokerFor(t).startListener({ host: '127.0.0.1', port: 0 })
+  assert.equal(info.effectiveBaseUrl, `http://127.0.0.1:${info.port}`)
+  const { problems } = resolveOobRelayProfile({}, { KOVO_OOB_PUBLIC: '1' })
+  assert.match(problems[0] ?? '', /is not configured/)
 })

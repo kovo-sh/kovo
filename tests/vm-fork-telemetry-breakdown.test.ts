@@ -135,7 +135,7 @@ function pooled(t: TestContext, vitalityOf: (forkId: string) => ForkVitality) {
       listSqliteFiles: noSqliteSearch,
       run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
     },
-    survey: async () => ({ kind: 'forkable' }),
+    survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
     keyOf: () => ({ id: 'template-a' }),
     gradeOf: () => 'independent_boot',
     sizing: testForkSizing(),

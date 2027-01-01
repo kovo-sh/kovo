@@ -20,7 +20,7 @@ import type { ApprovalBlastRadiusPreview, ApprovalScope } from '../../../domain.
 import { previewApprovalBlastRadiusAction } from '../../../actions-run-controls.ts'
 import { capabilityTierMeta } from '../../run-state.ts'
 import { useRun, useRunModel } from '../data.tsx'
-import { ACTIONS, actionsFor, approvalCommand, useDecisions } from '../decisions.tsx'
+import { ACTIONS, actionsFor, approveCommand, denyCommand, useDecisions } from '../decisions.tsx'
 import type { DecisionAct, DecisionsApi } from '../decisions.tsx'
 import type { Command } from '../data.tsx'
 import { EmptyState, Kbd, Tag } from '../display.tsx'
@@ -129,12 +129,10 @@ function commandFor(
   crossPersona?: boolean,
 ): Command | undefined {
   if (it.kind === 'approval' && (act === 'approve' || act === 'deny')) {
-    const resolvedScope = act === 'approve' ? (scope ?? defaultPrimaryApprovalScope(runApprovalCard(it.ap, model))) : scope
-    const base = approvalCommand(it.ap.id, act, resolvedScope)
-    if (act === 'approve' && crossPersona && resolvedScope && resolvedScope !== 'once' && base.action === 'decide_approval') {
-      return { ...base, crossPersona: true }
-    }
-    return base
+    if (act === 'deny') return denyCommand(it.ap.id, scope === 'route' ? 'route' : 'once')
+    const resolvedScope = scope ?? defaultPrimaryApprovalScope(runApprovalCard(it.ap, model))
+    const base = approveCommand(it.ap.id, resolvedScope)
+    return crossPersona && resolvedScope !== 'once' ? { ...base, crossPersona: true } : base
   }
   if (it.kind === 'follow' && act === 'queue' && followIsLive(model)) {
     const x = it.cov

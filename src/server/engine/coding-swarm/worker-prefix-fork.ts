@@ -12,7 +12,7 @@
  *     requests are held to the head it opened with itself, until a rollover puts it on the group's.
  *   - A member's kernel `CONFIRMED` receipt cancels exactly the running siblings whose own anchored lead (`spawn_worker`
  *     `lead`) it settles (`confirmationSettlesLead`: same operation, oracle class and input): each
- *     sibling's own `AbortController` (the pool's `stop_worker` path, so its report still reaches the Root). An
+ *     sibling's own `AbortController` (status `sibling_confirmed`; its report still reaches the Root). An
  *     unrelated confirmation, or a sibling whose lead names no route or no oracle, cancels nothing: the board's `attempt_group` fact
  *     already tells every sibling, and the model decides.
  *   - Branch factor: how many of the group's `k` forks the live burn-bound width (`resolveBurnBoundMaxSubWorkers`)

@@ -28,8 +28,8 @@
  *   0600 bearer persona files and its own `--output-dir`; verdicts come only from the scan's `summary.json` (the confirmation
  *   kernel). No LLM rubric, no HTTP cassette. Model keys stay in the operator `credentials/` dir (read-only
  *   `KOVO_CREDENTIALS_DIR`); only profile rows are seeded into each scan's store.
- * node lock: a live run holds `<node-locks>/flash-gauntlet-<pid>.lock/pid` from before its first cell until it ends, so
- *   the merge scheduler keeps other jobs off this node (`KOVO_NODE_LOCKS_DIR`, default `~/.cache/kovo/node-locks`).
+ * node lock: a live run holds `<node-locks>/flash-gauntlet-<pid>.lock/pid` from before its first cell until it ends, which
+ *   shows other tools that this node runs scans; checks still run beside it (`KOVO_NODE_LOCKS_DIR`, default `~/.cache/kovo/node-locks`).
  * tiers: both reports carry each live cell's Tier 1 / 2 / 3 counts; Tiers 2 and 3 are advisory and never gate.
  * misses (`scripts/lib/flash-gauntlet/inspect-misses.mts`): a vulnerable live cell with 0 confirmed findings gets its top
  *   rejected proof attempts and activation counters in both reports; `--inspect-misses` adds the off-route-only and
@@ -426,7 +426,7 @@ export interface FlashGauntletNodeLock {
 }
 
 /**
- * Mark this node busy for the merge scheduler, which reads live PIDs from `<node-locks>/*.lock/pid`. An existing directory
+ * Mark this node as running scans for the tools that read live PIDs from `<node-locks>/*.lock/pid`. An existing directory
  * of this PID is our own or was left by a dead process whose PID was reused, so it is taken over.
  *
  * A signal that another, later listener also handles (`interruptGauntlet` drains the scans) keeps the lock: the node is

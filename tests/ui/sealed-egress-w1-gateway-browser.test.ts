@@ -878,7 +878,8 @@ describe('scoped browser on a real Chromium', () => {
           proxy: proxy.proxyConfig,
         },
       )
-      const safe = { browserHostSafety: async () => ({ safe: true, addresses: ['127.0.0.1'] }) }
+      const lookup = { ok: true, value: { safe: true, addresses: ['127.0.0.1'] } } as const
+      const safe = { browserHostSafety: async () => lookup }
       await installFormContextEgressGuards(
         safe as unknown as PersonaAuthStrategyDeps,
         context as unknown as AuthBrowserContext,

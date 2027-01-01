@@ -990,6 +990,7 @@ function scanServer(
   finalStatus = 'complete',
   budgetUsd = 1.5,
   budgetWarning: string | null = null,
+  reviewError: string | null = null,
 ) {
   let scoped = false
   let polls = 0
@@ -1007,7 +1008,7 @@ function scanServer(
       assert.equal(data.budgetUsd, budgetUsd)
       assert.equal(data.maxRpsPerOrigin, 3)
       assert.match(String(data.goal), /Source repository for context: https:\/\/github\.com\/acme\/app/)
-      return { id: RUN_ID, budgetWarning }
+      return { id: RUN_ID, budgetWarning, reviewError }
     },
     runData: () => {
       polls += 1
@@ -1127,6 +1128,15 @@ test('kovo scan passes on that its budget is too small, once, and scans all the 
   assert.equal(plain.code, 0, plain.stderr)
   assert.equal(plain.stderr.split(text).length, 2)
   assert.ok(fake.calls.filter(c => c.name === 'commandRun' && c.data.action === 'scope').length >= 1)
+})
+
+test('kovo scan ends with the reason when its run did not reach scope review', async t => {
+  const home = await confirmedHome(tempDir(t))
+  const fake = await scanServer(t, [], 'complete', 1.5, null, 'database or disk is full')
+  const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /did not reach scope review: database or disk is full/)
+  assert.ok(!fake.calls.some(c => c.name === 'commandRun'))
 })
 
 test('kovo scan --budget deep sends $50 on createRun + scope and reports the preset in the JSON output', async t => {

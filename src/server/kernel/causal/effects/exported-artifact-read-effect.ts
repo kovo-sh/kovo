@@ -217,7 +217,9 @@ export type ExportedArtifactRejectReason =
   | 'owner_arm_anonymous'
   | 'plant_not_served_write'
   | 'plant_omits_canary'
-  | 'source_read_unserved'
+  | 'source_read_not_read'
+  | 'source_read_not_served'
+  | 'source_read_omits_canary'
   | 'anon_not_auth_guarded'
   | 'outsider_not_refused'
   | 'single_tenant_scope_unattested'
@@ -858,9 +860,11 @@ function evaluateExportedArtifactRead(
   if (requestCarries(p, plant!, canary) !== true) return unwitnessed('plant_omits_canary')
   const custodyMiss = canaryCustody(p, plant!, [anonPlant!], canary)
   if (custodyMiss !== null) return unwitnessed(custodyMiss)
-  for (const read of [before!, after!])
-    if (!isReadOp(p, read) || !served(p, read) || bodyText(p, read)?.includes(canary) !== true)
-      return unwitnessed('source_read_unserved')
+  for (const read of [before!, after!]) {
+    if (!isReadOp(p, read)) return unwitnessed('source_read_not_read')
+    if (!served(p, read)) return unwitnessed('source_read_not_served')
+    if (bodyText(p, read)?.includes(canary) !== true) return unwitnessed('source_read_omits_canary')
+  }
   const guarded: readonly (readonly [CustodyArm, CustodyArm])[] = [
     [anonPlant!, plant!],
     [anonExport!, trigger!],
