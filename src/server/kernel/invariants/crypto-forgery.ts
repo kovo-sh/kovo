@@ -60,7 +60,9 @@ import {
 } from '../support/typed-outcome.ts'
 import { actorOfEntry } from '../support/hydrate-1.ts'
 import { observedOrAbsent, persistedDeltaOf } from '../support/typed-baseline.ts'
-import { SHA256_RE } from '../../core/receipts/host-record-hmac.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { jwsIn, requestSlotJws } from '../support/jwt-wire-carrier.ts'
+import { sha256Hex } from '../support/host-record-signature.ts'
 export {
   sha256Hex,
   signHostRecord,
@@ -135,8 +137,8 @@ export const receiptTerminalExchange = (
         .map(id => byId.get(id)!)
         .find(e => e.step.arm === 'probe' && isProtocolSucceedingEntry(e))
 /**
- * `derived_crypto_binding` destination. Into the terminal hop the edge waives the clean-denied-control requirement, so
- * it binds only the context's terminal exchange; when none resolves there is no target (fail closed).
+ * `derived_crypto_binding` destination. Into the terminal hop the edge stands for the forged credential's own use, so it
+ * binds only the context's terminal exchange; when none resolves there is no target (fail closed).
  */
 export function derivedCryptoEdgeTargets(
   receipt: Pick<CompositeProofReceipt, 'terminalImpact'>,
@@ -149,9 +151,30 @@ export function derivedCryptoEdgeTargets(
   return termId ? edgeTargetEntries(toHop, byId, true, termId) : []
 }
 
+// @syntactic-regex: rfc RFC 7518 3.1 — the signed JWS `alg` header parameter values
+const JWS_ALG_RE = /^(?:HS|RS|PS|ES)(?:256|384|512)$/i
+
+/**
+ * SHA-256 of every artifact of `alg` the recorded request put on the wire: for a JWS algorithm each compact JWS in a
+ * header, a cookie pair, the query or the body; for any other algorithm (a webhook signature) each whole header value.
+ */
+function sentArtifactDigests(entry: HostTranscriptEntry, alg: string): ReadonlySet<string> {
+  const headers = entry.step.requestHeaders ?? {}
+  if (!JWS_ALG_RE.test(alg)) return new Set(Object.values(headers).map(sha256Hex))
+  const slots = requestSlotJws({
+    pathAndQuery: entry.step.pathAndQuery ?? '',
+    mediaType: headerCI(headers, 'content-type').split(';', 1)[0]!.trim().toLowerCase(),
+    body: stepRequestBody(entry),
+  })
+  return new Set(
+    [...Object.values(headers).flatMap(jwsIn), ...slots.map(j => j.token)].map(sha256Hex),
+  )
+}
+
 /**
  * Layer-1 `derived_crypto_binding` witness: some `toEntries` exchange carries a host attestation deriving its artifact
- * from `edge.sourceCapabilityId` (matching `derivedCapabilityId` / `alg` when declared, sha256 artifact digest), and a
+ * from `edge.sourceCapabilityId` (matching `derivedCapabilityId` / `alg` when declared; `artifactDigest` is the exact
+ * SHA-256 of an artifact that exchange sent, so attesting a token that never reached the wire binds nothing), and a
  * source emission precedes the derivation which precedes the request. QA-14E6205D7: in host order
  * (`HO.instantBetweenSpans`): the source span completed before the derivation instant, which is no later than the
  * request was sent; a derivation inside a straddling request span fails closed.
@@ -176,8 +199,8 @@ export function verifyDerivedCryptoBindingWitness(
       if (att.derivedFromCapabilityId !== edge.sourceCapabilityId) continue
       if (edge.derivedCapabilityId && att.derivedCapabilityId !== edge.derivedCapabilityId) continue
       if (edge.alg && att.alg.toLowerCase() !== edge.alg.toLowerCase()) continue
-      if (!SHA256_RE.test(att.artifactDigest.toLowerCase()) || !isFiniteTs(att.timestampMs))
-        continue
+      if (!isFiniteTs(att.timestampMs)) continue
+      if (!sentArtifactDigests(entry, att.alg).has(att.artifactDigest.toLowerCase())) continue
       const src = sources.find(o =>
         HO.instantBetweenSpans(
           { span: o.span ?? 'unstamped', timestampMs: o.timestampMs },

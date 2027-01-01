@@ -5818,8 +5818,10 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
-        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {

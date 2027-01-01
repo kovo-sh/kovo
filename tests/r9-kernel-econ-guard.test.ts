@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 import {
+  sha256Hex,
   signHostRecord,
   verifyCompositeReceipt,
   type CompositeProofReceipt,
@@ -318,7 +319,11 @@ test('3B: balance_minting rejects bare single benign capture (including padded d
   const wCtrl = signedEntry('wh-ctrl', makeStep({ id: 'wh-ctrl', arm: 'control', method: 'POST',
     pathAndQuery: '/v1/webhooks/settlement', status: 401, requestHeaders: { 'x-signature': 'bad' },
     requestJson: { amountCents: 5000 }, json: { error: 'invalid_sig' } }), { seq: 3, timestampMs: 150 })
-  const wProbe = signedEntry('wh-probe', makeStep({ id: 'wh-probe', arm: 'probe', method: 'POST', pathAndQuery: '/v1/webhooks/settlement', status: 200, requestHeaders: { 'x-signature': 'forged_valid' }, requestJson: { amountCents: 5000 }, json: { credited: 5000 } }), { seq: 4, timestampMs: 200, cryptoAttestations: [{ derivedFromCapabilityId: 'cap:hop_1:salt', alg: 'hmac-sha256', artifactDigest: 'f'.repeat(64), timestampMs: 190 }] })
+  const wProbe = signedEntry('wh-probe', makeStep({ id: 'wh-probe', arm: 'probe', method: 'POST',
+    pathAndQuery: '/v1/webhooks/settlement', status: 200, requestHeaders: { 'x-signature': 'forged_valid' },
+    requestJson: { amountCents: 5000 }, json: { credited: 5000 } }), { seq: 4, timestampMs: 200, cryptoAttestations: [
+    { derivedFromCapabilityId: 'cap:hop_1:salt', alg: 'hmac-sha256', artifactDigest: sha256Hex('forged_valid'), timestampMs: 190 },
+  ] })
   const wFin = signedEntry('wh-fin', makeStep({ id: 'wh-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 6000 } }), { seq: 5, timestampMs: 300 })
   const whRes = verify({
     chainId: 'forged-webhook-credit-tp',
