@@ -126,6 +126,26 @@ test('a finding closed later: the exception holds for its commit and changes no 
   assert.equal(f.check().json.exceptionsElsewhere[0].countsHere, false, 'nothing is open')
 })
 
+test('a finding main closed after the release branched can have an exception, for that commit alone', t => {
+  const f = setUp(t)
+  const fix = f.commit('fix of p0')
+  const child = f.write('release/v1', 'next.txt', 'next\n', 'next')
+  f.file(closed('p0', fix))
+  const blocked = (commit: string) => {
+    const { code, json } = f.check('--commit', commit)
+    return [code, reasons(json)]
+  }
+  const lacksFix = [1, [['p0', 'fix_not_in_release']]]
+  assert.deepEqual([blocked(f.release), blocked(child)], [lacksFix, lacksFix], 'never silent')
+  assert.match(f.except({ '--commit': fix }).stderr, /does not block/, 'this commit holds the fix')
+  const done = f.checkText(...f.args())
+  assert.deepEqual(done, { code: 0, lines: [exceptedLine(f.release)] })
+  const { code, json } = f.check('--commit', f.release)
+  assert.deepEqual([code, json.releaseScope.excepted.length], [0, 1])
+  assert.deepEqual(blocked(child), lacksFix, 'the next commit needs a decision of its own')
+  assert.equal(f.rows('close').length, 1, 'it stays closed by the fix of main')
+})
+
 test('--dry-run prints the record and writes nothing', t => {
   const f = setUp(t)
   const before = f.text()
@@ -139,7 +159,7 @@ test('--dry-run prints the record and writes nothing', t => {
 
 test('what cannot be excepted is refused and nothing is written', t => {
   const f = setUp(t)
-  f.file(p0('done', f.m[0], f.m[1]), closed('done', f.m[3]))
+  f.file(p0('done', f.m[0], f.m[1]), closed('done', f.m[2])) // the release holds this fix
   f.file(p0('minor', f.m[0], f.m[1], { severity: 'P1' }), p0('late', f.m[3], f.m[4]))
   f.git('tag', '-a', 'v1', '-m', 'v1', f.release)
   const row = { id: 'row-1', source: 's', track: 'kernel', priority: 'p0', urgency: 'interrupt' }
@@ -152,7 +172,7 @@ test('what cannot be excepted is refused and nothing is written', t => {
     [{ '--except': '*' }, 1, /unknown finding id/],
     [{ '--except': 'p0,late' }, 1, /unknown finding id/],
     [{ '--except': 'row-1' }, 1, /only the backlog names.*--file row-1 --findings/],
-    [{ '--except': 'done' }, 1, /is closed/],
+    [{ '--except': 'done' }, 1, /does not block/],
     [{ '--except': 'minor' }, 1, /is a P1/],
     [{ '--except': 'late' }, 1, /does not block/],
     [{ '--commit': f.release.slice(0, 12) }, 1, /full sha/],

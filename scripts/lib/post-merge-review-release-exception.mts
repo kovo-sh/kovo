@@ -3,8 +3,8 @@
  * with `--dry-run` only prints the record.
  *
  * `GrantedException` is the only exception record `appendLedger` takes, and `grantException` is the only function that
- * makes one: its brand is not exported. It takes an open P0 of the ledger that blocks exactly that commit now.
- * Everything else throws `NoReleaseExceptionError`, and nothing is recorded.
+ * makes one: its brand is not exported. It takes a P0 of the ledger that blocks exactly that commit now: an open one, or one
+ * that main closed with a fix this commit lacks. Everything else throws `NoReleaseExceptionError`, and nothing is recorded.
  */
 import { backlogPathForLedger } from './pmr-backlog-reconcile.mts'
 import { unfiledBacklogP0s } from './post-merge-review-backlog-p0.mts'
@@ -62,17 +62,21 @@ function grantException(o: ExceptOpts, env: NodeJS.ProcessEnv): GrantedException
     const { blocking, fixed } = unfiledBacklogP0s(backlogPathForLedger(ledger, env), records)
     if ([...blocking, ...fixed].some(row => row.id === id))
       refuse(
-        `${id} is a P0 that only the backlog names, and only an open finding of the ledger can have an exception: ` +
+        `${id} is a P0 that only the backlog names, and only a finding of the ledger can have an exception: ` +
           `file it first with --file ${id} --findings <json file>`,
       )
     throw new NoReleaseExceptionError(`unknown finding id ${id}`)
   }
-  if (f.status !== 'open') refuse(`finding ${id} is ${f.status}: only an open one can have one`)
-  if (!isOpenP0(f)) refuse(`finding ${id} is a ${f.severity}: only a P0 blocks a release`)
+  if (f.severity !== 'P0') refuse(`finding ${id} is a ${f.severity}: only a P0 blocks a release`)
   const earlier = releaseExceptions.find(e => e.id === id && e.release === release)
   if (earlier)
     refuse(`finding ${id} already has an exception for ${release}, by decision ${earlier.decision}`)
-  if (judgeRelease(root, release, { open: [f], closed: [] }).open.get(id)?.kind !== 'blocking')
+  const judged = judgeRelease(
+    root,
+    release,
+    isOpenP0(f) ? { open: [f], closed: [] } : { open: [], closed: [f] },
+  )
+  if ((judged.open.get(id) ?? judged.closed.get(id))?.kind !== 'blocking')
     refuse(`finding ${id} does not block ${release}`)
   const record: ReleaseExceptionRecord = {
     ...{ kind: 'release_exception', id, release, decision, by, reason },

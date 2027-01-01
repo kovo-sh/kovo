@@ -61,8 +61,9 @@
  *                                                                       (scripts/lib/post-merge-review-absence-proof.mts)
  *   node scripts/check-post-merge-review.mts --except <id> --commit <full sha> --decision <tag> --by <name>
  *       --reason <text> [--dry-run] [--json]                            record the owner's decision to ship exactly that
- *                                                                       commit although this open P0 blocks it. It stays
- *                                                                       open and blocks every other commit. Every run of
+ *                                                                       commit although this P0, open or closed by a fix
+ *                                                                       it lacks, blocks it. The finding stays as it is,
+ *                                                                       every other commit is judged as before. Every run of
  *                                                                       --fail-on-open and --list-open names each
  *                                                                       exception: EXCEPTED for its commit, EXCEPTION in
  *                                                                       any other run. A P0 only the backlog names has

@@ -1,6 +1,6 @@
 /**
  * The `release_exception` ledger record: the owner's decision to ship one release commit although one known P0 is in it.
- * The finding stays open and blocks every other commit. Only post-merge-review-release-exception.mts makes one. This
+ * The finding stays as it is, open or closed, and every other commit is judged as before. Only post-merge-review-release-exception.mts makes one. This
  * module reads them back and words their report lines. It loads nothing, because the ledger module reads every ledger
  * through it.
  */
