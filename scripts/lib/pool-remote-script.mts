@@ -32,7 +32,7 @@ import {
   remoteJobExitCode,
 } from './kovo-dispatch-timeout-rescue.mjs'
 import {
-  REMOTE_GATE_SLOT_RELEASE_LINES,
+  remoteGateSlotReleaseLines,
   REMOTE_WORKTREE_DEPS_LINES,
   commandMemory,
   remoteProcessGroupRunLines,
@@ -334,7 +334,7 @@ export function buildRemoteGateScript(
     remoteExitRecordLine(),
     remoteGateSetupFaultTrapLine(runId),
     REMOTE_WORKTREE_CLEANUP,
-    ...REMOTE_GATE_SLOT_RELEASE_LINES,
+    ...remoteGateSlotReleaseLines(),
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(transferRef)} >/dev/null 2>&1 || true`,
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(baseTransferRef)} >/dev/null 2>&1 || true`,
     // KEEP_TMP=1 (green gate, tsc buildinfo staged for the pull-back): runRemoteGate removes the dir after the scp.

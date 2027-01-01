@@ -31,7 +31,7 @@ import type { SshExec } from './pool-node-probe.mts'
 import { PoolConfigError, loadPoolConfig } from './pool-registry.mts'
 import { copyIndex } from './worktree-snapshot.mts'
 import {
-  REMOTE_GATE_SLOT_RELEASE_LINES,
+  remoteGateSlotReleaseLines,
   REMOTE_WORKTREE_CLEANUP_FAILED,
   REMOTE_WORKTREE_DEPS_LINES,
   commandMemory,
@@ -195,7 +195,7 @@ export function buildRemoteExecScript(
     'cleanup() {',
     '  rc=$?',
     ...remoteWorktreeCleanupLines(INFRA_FAULT_EXIT),
-    ...(gate ? REMOTE_GATE_SLOT_RELEASE_LINES : []),
+    ...(gate ? remoteGateSlotReleaseLines() : []),
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(transferRef)} >/dev/null 2>&1 || true`,
     // Staged artifacts outlive the worktree; pool-exec removes $REMOTE_TMP after verifying their SHA-256.
     ...(artifacts.length

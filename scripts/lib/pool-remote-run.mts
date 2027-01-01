@@ -469,27 +469,26 @@ export function remoteWorktreeCleanupLines(faultExit: number): string[] {
  */
 const GATE_SLOT_CACHE_MB = 200
 
-const COMPILE_CACHE_PRUNE = readFileSync(
-  new URL('./node-compile-cache-prune.sh', import.meta.url),
-  'utf8',
-)
-
 /**
  * Run in the EXIT trap after disposing of the worktree, with the slot lease still held on fd 9. A slot that keeps its
  * checkout keeps its compile cache, trimmed here once no process is left in the checkout; a disposed slot takes it along.
  */
-export const REMOTE_GATE_SLOT_RELEASE_LINES = [
-  '  if [ -n "$SLOT_DIR" ]; then',
-  `    slot_cache="$SLOT_DIR/${CHECKOUT_COMPILE_CACHE_DIR}"`,
-  '    if [ ! -e "$SLOT_DIR/wt" ] && [ ! -L "$SLOT_DIR/wt" ]; then',
-  '      rm -rf -- "$slot_cache" || true',
-  '      rmdir -- "$SLOT_DIR" 2>/dev/null || true',
-  '    elif [ "$wt_reaped" = 1 ] && [ -d "$slot_cache" ]; then',
-  `      bash -c ${shellQuote(`${COMPILE_CACHE_PRUNE}kovo_prune_compile_cache "$1" "$2"`)} kovo-cache-trim ` +
-    `"$slot_cache" ${GATE_SLOT_CACHE_MB * 1024} >&2 || echo "node-compile-cache: could not trim $slot_cache" >&2`,
-  '    fi',
-  '  fi',
-]
+export function remoteGateSlotReleaseLines(): string[] {
+  // Read here, not on import: a tool that copies only the imported modules (run-babysitter.mjs alone) has no .sh file.
+  const prune = readFileSync(new URL('./node-compile-cache-prune.sh', import.meta.url), 'utf8')
+  return [
+    '  if [ -n "$SLOT_DIR" ]; then',
+    `    slot_cache="$SLOT_DIR/${CHECKOUT_COMPILE_CACHE_DIR}"`,
+    '    if [ ! -e "$SLOT_DIR/wt" ] && [ ! -L "$SLOT_DIR/wt" ]; then',
+    '      rm -rf -- "$slot_cache" || true',
+    '      rmdir -- "$SLOT_DIR" 2>/dev/null || true',
+    '    elif [ "$wt_reaped" = 1 ] && [ -d "$slot_cache" ]; then',
+    `      bash -c ${shellQuote(`${prune}kovo_prune_compile_cache "$1" "$2"`)} kovo-cache-trim ` +
+      `"$slot_cache" ${GATE_SLOT_CACHE_MB * 1024} >&2 || echo "node-compile-cache: could not trim $slot_cache" >&2`,
+    '    fi',
+    '  fi',
+  ]
+}
 
 /**
  * Link the shared checkout's node_modules into $WT. Self-heal first: a nested `<dep>/node_modules` symlink is always
