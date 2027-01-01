@@ -25,25 +25,27 @@ const TOKEN = 'pat_Wq7Lm2Xr9Kt4Zb8Nv3'
 const MARKER = 'seed_Hc5Tq8Rm2Lx7Wb4K'
 const CLEAN_WIRE: RuntimeWireRequestAttestation = { hostAddedHeaders: [], csrf: 'not_bound' }
 
-const rpMessage: CrossSitePostMessage = {
+const rpMessage = (token: string): CrossSitePostMessage => ({
   isTrusted: true,
   origin: RP,
   frameUrl: `${RECEIVER}/`,
   dataType: 'string',
-  data: { kind: 'text', text: JSON.stringify({ access_token: TOKEN }) },
+  data: { kind: 'text', text: JSON.stringify({ access_token: token }) },
   receivedAt: 1500,
   target: 'page',
   receiver: { frameId: 'F-0', securityOrigin: RECEIVER, selfOrigin: RECEIVER, windowName: '' },
-}
+})
 
-const page: SsoPageRef = {
+const pageOf = (token: string): SsoPageRef => ({
   origin: RECEIVER,
   targetOrigin: RP,
   session: {
-    witnesses: rootWitness({ messageLog: () => ({ kind: 'complete', messages: [rpMessage] }) }),
+    witnesses: rootWitness({
+      messageLog: () => ({ kind: 'complete', messages: [rpMessage(token)] }),
+    }),
     wireLog: losslessWire([]),
   } as unknown as CrossSiteOriginPageSession,
-}
+})
 
 function anonRead(
   id: string,
@@ -72,7 +74,11 @@ function anonRead(
 /** Judge 3A over anonymous baselines (sent before the 1500 callback) and one bearer redemption reading `MARKER`. */
 type Baseline = readonly [number, string, Readonly<Record<string, string>>?]
 
-function judge(baselines: ReadonlyArray<Baseline>) {
+function judge(
+  baselines: ReadonlyArray<Baseline>,
+  delivered = TOKEN,
+  onJudge: () => void = () => {},
+) {
   const spans = new Map<RecordedProveExchange, { sent: number; done: number }>()
   const exchanges = baselines.map(([status, body, headers], i) => {
     const ex = anonRead(`x_base_${i}`, null, status, body, headers)
@@ -87,7 +93,10 @@ function judge(baselines: ReadonlyArray<Baseline>) {
   })
   const state = { exchanges: [...exchanges, redeem], canaries: [] } as unknown as RoundState
   const spanOf = (ex: RecordedProveExchange) => spans.get(ex) ?? null
-  return judgeCrossSiteSso3A(core, state, [page], spanOf, evaluate => evaluate())?.judgement
+  return judgeCrossSiteSso3A(core, state, [pageOf(delivered)], spanOf, evaluate => {
+    onJudge()
+    return evaluate()
+  })?.judgement
 }
 
 const PUBLIC = `{"note":"${MARKER}"}`
@@ -95,6 +104,17 @@ const PUBLIC = `{"note":"${MARKER}"}`
 describe('browser_sso 3A inconclusive anonymous baseline', () => {
   it('clean twin: a 401 anonymous baseline still confirms', () => {
     assert.equal(judge([[401, '{"error":"invalid_token"}']])?.confirmed, true)
+  })
+
+  it('a delivered token the redemption never carries is refused once, not once per baseline', () => {
+    const callsOver = (n: number): number => {
+      let calls = 0
+      const baselines = Array.from({ length: n }, (): Baseline => [401, '{"error":"no"}'])
+      const v = judge(baselines, 'pat_never_redeemed_0123456789', () => calls++)
+      assert.deepEqual([v?.confirmed, v?.reasonCode], [false, 'sso_redemption_unbound'])
+      return calls
+    }
+    assert.equal(callsOver(20), callsOver(1))
   })
 
   it('a sibling 200 baseline already leaking the canary keeps rejecting', () => {

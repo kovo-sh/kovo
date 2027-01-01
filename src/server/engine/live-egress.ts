@@ -2,7 +2,6 @@
  * C17 Live Broker Egress — HTTP, synchronized race burst, WebSocket transport adapters,
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
-import { toCanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import { tryStore } from '../core/fx/try-store.ts'
 import type { Phase1AbortSignal, Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
@@ -403,11 +402,12 @@ const hostBreakerHooks = (e: V9EgressCtx): HostBreakerHooks => ({
 const viaHostBreaker = async <T>(
   e: V9EgressCtx,
   rawOrigin: string,
+  forkDial: RuntimeForkDial | null,
   send: () => Promise<T>,
 ): Promise<T> => {
-  const origin = toCanonicalOrigin(rawOrigin)
-  if (origin === null) throw new HostQuarantinedError(rawOrigin, UNPARSABLE_ORIGIN_REASON, false)
-  return sendThroughHostBreaker(e.breaker, origin, hostBreakerHooks(e), send)
+  const scope = e.breaker.dialScope(rawOrigin, forkDial)
+  if (scope === null) throw new HostQuarantinedError(rawOrigin, UNPARSABLE_ORIGIN_REASON, false)
+  return sendThroughHostBreaker(e.breaker, scope, hostBreakerHooks(e), send)
 }
 
 /** A refused seam WebSocket request (thrown before any dial); `code` is the structured reason. */
@@ -445,7 +445,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
         wsConversationCustody(e, actor, exchangeId, forkDial),
         { ...req, originHeader: req.originHeader ?? req.origin },
         sent =>
-          viaHostBreaker(e, sent.origin, () =>
+          viaHostBreaker(e, sent.origin, forkDial, () =>
             executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
               ...{ runId: e.run.id, round },
               // The jar key `toBrokerRequest` gives the round's HTTP hops: the held lease's worker, else the caller's.
@@ -777,7 +777,9 @@ export const createV9BrokerTransport =
     // Dispatch-order mark: `queued` at send, re-stamped when the quiesce barrier admits the hop (parked = off the wire).
     const slot: { dispatch: OriginDispatch | null } = { dispatch: null }
     try {
-      const res = await viaHostBreaker(e, req.origin, () => sendEgressDispatch(e, brokerReq, slot))
+      const res = await viaHostBreaker(e, req.origin, req.forkDial ?? null, () =>
+        sendEgressDispatch(e, brokerReq, slot),
+      )
       return recordV9Exchange(e, req, usePersona, brokerReq, res, raw, sent0, slot.dispatch)
     } finally {
       slot.dispatch?.settle()

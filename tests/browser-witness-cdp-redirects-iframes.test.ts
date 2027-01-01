@@ -217,6 +217,26 @@ describe('redirect hops and their ExtraInfo', () => {
     assert.equal(recorder.wireLog().kind, 'lossless')
   }
 
+  test('every hop of a chain keeps its CDP request id, whatever else the page loads in between', async () => {
+    const { recorder, play } = await fakePage()
+    const as = (requestId: string, [method, params]: Event): Event => [
+      method,
+      { ...params, requestId },
+    ]
+    play([RENDERER[0]!, as('other', issue('/asset', 'GET')), ...RENDERER.slice(1)])
+    assert.deepEqual(
+      recorder
+        .wireLog()
+        .exchanges.map(e => [e.requestId, new URL(e.exchange.url).pathname, e.redirectFollowUp]),
+      [
+        ['r', '/login', false],
+        ['other', '/asset', false],
+        ['r', '/mid', true],
+        ['r', '/cb', true],
+      ],
+    )
+  })
+
   const unproven = [hop('/login', 303, [], null), hop('/mid', 302, ['state'], null)]
   for (const [name, network, expected] of [
     [

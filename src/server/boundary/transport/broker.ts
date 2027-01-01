@@ -46,7 +46,7 @@ import { requireExchangeResult } from './pipeline.ts'
 import type { BrokerPort, ExchangeCtx, ExchangeHooks, ExchangeRequest, PipelineTrace, Protocol } from './spi.ts'
 import { type BrokerForkDial, forkDialExchangeHooks, requestForkDialOf } from './broker-fork-dial.ts'
 import { underDeadline } from './broker-wire-deadline.ts'
-import { acquireOriginWirePermit, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
+import { acquireOriginWirePermit, breakerScopeOf, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
 import { computeTokenWaitMs, refillTokenBucket } from './broker-admission-helpers.ts'
 import { resolveJarKey } from './broker-jar.ts'
 import {
@@ -411,7 +411,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, lane, state.tokens, inFlightCap))) {
         const emitBudget = this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage)
         const wire = acquireOriginWirePermit(
-          telemetryRunId, requireCanonicalOrigin(origin), this.options.originBudgetBreaker, emitBudget, this.runtime,
+          telemetryRunId, breakerScopeOf(requireCanonicalOrigin(origin), lane),
+          this.options.originBudgetBreaker, emitBudget, this.runtime,
         )
         if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
         const settleHalfOpenProbe = this.claimHalfOpenProbe(state)

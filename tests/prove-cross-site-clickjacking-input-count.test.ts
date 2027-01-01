@@ -41,6 +41,7 @@ function framedLoad(
   loadFailed: boolean,
 ): CrossSiteRecordedWireExchange {
   return {
+    requestId: `load-${frameId}-${at}`,
     redirectFollowUp: false,
     exchange: {
       sealed: true,

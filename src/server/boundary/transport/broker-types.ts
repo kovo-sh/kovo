@@ -557,6 +557,8 @@ export interface BrokerLoadEvent {
   kind: BrokerLoadEventKind
   runId: string | null
   origin: string
+  /** The fork lane a budget event is about; absent when it is about the live origin. */
+  forkLane?: string
   status?: number
   statusClass?: TargetLoadStatusClass
   retryAfterSec?: number

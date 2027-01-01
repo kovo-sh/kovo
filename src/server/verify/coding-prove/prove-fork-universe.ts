@@ -500,7 +500,10 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
   }
 }
 
-/** Run `body` on one checked-out fork as `role`, disposed with the scope (a teardown failure surfaces). */
+/**
+ * Run `body` on one checked-out fork as `role`, disposed with the scope. A failed teardown never replaces what the probe
+ * scope answered ({@link disposeExploreFork}); a twin's surfaces, so no later twin runs beside a fork still up.
+ */
 async function onFork<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
   state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore' | 'round' | 'mints' | 'oobMints'>,
@@ -527,7 +530,7 @@ async function onFork<T>(
   } finally {
     setScopeDial(state.fork, null)
     leaveForkSentinels(state.fork.sentinels)
-    await fork.dispose()
+    await (role === 'probe' ? disposeExploreFork(fork, core.onCounter) : fork.dispose())
   }
 }
 

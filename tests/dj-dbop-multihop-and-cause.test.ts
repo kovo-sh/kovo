@@ -8,6 +8,7 @@
  *     `AmbiguousCause`: a 0-FK audit copy beside the owned row stays refused (`owned_plus_no_fk_copy`, CE-12), as do
  *     `multiple_owned_rows`, `multiple_cells` and `multiple_databases`; an FK-dominant walked pair still narrows;
  *     `requestVerdict` covers `unkeyed_companion` / `unowned_copy` and `standingOf` every `RowOwnerCustody`;
+ *     a copy in a composite-key or key-less table refuses too, whatever text surrounds the draw in its cell;
  *   - P38 `created_wire_key`: `requestVerdict` narrows an all-owned, non-FK-dominated pair to the ONE row the create's
  *     wire keys name; a key naming both rows, or none, stays `multiple_owned_rows`, and a no-FK or foreign copy refuses
  *     before any key narrowing.
@@ -199,6 +200,57 @@ describe('E2: typed AmbiguousCause on locateDbCanaries (strictly fail-closed)', 
     const c = marker()
     const sql = `INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}');`
     assert.deepEqual(await locate([seedDb(sql), seedDb(sql)], c), ambiguous('multiple_databases'))
+  })
+})
+
+describe('E2: a canary in a table with no single-column key counts as a located row', () => {
+  const hex = (): string => randomBytes(16).toString('hex')
+  const PINS = `CREATE TABLE pins (user_id INTEGER NOT NULL REFERENCES users(id),
+      article_id INTEGER NOT NULL REFERENCES articles(id), label TEXT, extra TEXT,
+      PRIMARY KEY (user_id, article_id));
+    CREATE TABLE scraps (label TEXT);`
+  const locate = (sql: string, ...plaintexts: string[]) =>
+    locateDbCanaries(
+      [plantOf(seedDb(`${PINS} ${sql}`))],
+      plaintexts.map(plaintext => ({ owner: 'bob', plaintext })),
+      CTX,
+      signal(),
+      'one',
+    )
+  const review = (id: number, title: string): string =>
+    `INSERT INTO reviews (id, article_id, title) VALUES (${id}, 10, '${title}');`
+  const pin = (user: number, label: string, extra = ''): string =>
+    `INSERT INTO pins VALUES (${user}, 10, '${label}', '${extra}');`
+  const companion = { kind: 'refused', reason: 'row_ambiguous', cause: 'unkeyed_companion' }
+
+  const layouts: readonly (readonly [string, string])[] = [
+    ['prefixed hex', `kovo_tc_${hex()}`],
+    ['prefixed base64url', 'kovo_tc_Zk3_pQ9xR-tLw7VnYs2HgA'],
+    ['tagged', `kovo_tc_item_${hex()}`],
+    ['email', `${hex()}@kovo-mint.invalid`],
+    ['bare hex', hex()],
+  ]
+  for (const [name, c] of layouts)
+    it(`${name}: a foreign composite-key or key-less copy refuses the keyed row`, async () => {
+      assert.deepEqual(await locate(review(5, c) + pin(101, c), c), [companion])
+      assert.deepEqual(await locate(review(5, c) + pin(101, '', `see ${c}!`), c), [companion])
+      const scrap = `INSERT INTO scraps VALUES ('${c}');`
+      assert.deepEqual(await locate(review(5, c) + scrap, c), [companion])
+    })
+
+  it('a canary only such a row holds is row_unkeyed, and two such rows are ambiguous', async () => {
+    const c = marker()
+    assert.deepEqual(await locate(pin(101, c), c), [{ kind: 'refused', reason: 'row_unkeyed' }])
+    assert.deepEqual(await locate(pin(101, c) + pin(102, c), c), [companion])
+  })
+
+  it("another canary's copy, or an unrelated pin, never refuses a canary's one row", async () => {
+    const [a, b] = [marker(), marker()]
+    const sql = review(5, a) + review(6, b) + pin(101, b) + pin(102, marker())
+    assert.deepEqual(await locate(sql, a, b), [
+      { kind: 'row', table: 'reviews', pk: '5', plantIndex: 0 },
+      companion,
+    ])
   })
 })
 
