@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -17,8 +17,10 @@ import {
   createWarmRunnerPool,
   FAST_TEST_WORKER_HEAP_RECYCLE_BYTES,
 } from '../scripts/lib/fast-test-worker-pool.mts'
+import { type FileStop, watchStuckFile } from '../scripts/lib/fast-test-stuck-watch.mts'
 import { classifyFileRun } from '../scripts/lib/fast-test-hang-classifier.mts'
 import { gateTimeoutFiles } from '../scripts/lib/kovo-dispatch-unrelated-flake.mts'
+import { classifyMergeFailure } from '../scripts/lib/kovo-dispatch-merge-failure.mts'
 import { slowPassLines, slowTestsField } from '../scripts/lib/pre-enqueue-slow-tests.mts'
 import { buildHermeticNodeTestArgs, buildHermeticTestEnv } from '../scripts/runtime-profile.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
@@ -122,6 +124,14 @@ async function warm(
 const MAC = process.platform === 'darwin'
 const LEAVES_OUT_WAITS = '1.5s limit that leaves out waits for a core'
 const STUCK = MAC ? '1.5s wall cap' : LEAVES_OUT_WAITS
+/** What follows `STUCK` in the text of a stop: what the threads were doing (nothing on macOS). */
+const THREADS = MAC
+  ? /^$/
+  : /^ \[threads: \d+ runnable, (none in D, \d+ asleep|in D: \d+ cmd_\w+ at [\w.]+(, \d+ cmd_\w+ at [\w.]+)*); \d+\.\ds CPU\]$/
+function assertStuck(how: string, limit: string): void {
+  assert.equal(how.slice(0, limit.length), limit)
+  assert.match(how.slice(limit.length), THREADS)
+}
 const UNKNOWN = MAC ? 'not known here (macOS keeps none)' : 'unreadable ('
 
 const HANGS = {
@@ -147,7 +157,7 @@ const stuckFiles = (): void => {
     for (const [n, [what, body]] of Object.entries(HANGS).entries()) {
       test(`${what} is stopped at the limit (${name})`, async () => {
         const r = await run(fixture(`${name}-hang-${n}`, body))
-        assert.equal(r.how, STUCK)
+        assertStuck(r.how, STUCK)
         assert.ok(r.wallMs >= STUCK_MS)
       })
     }
@@ -234,18 +244,94 @@ test('the clock of a warm file starts at that file', async () => {
   assert.equal(first.how, 'passed')
   const next = await warm(fixture('hangs', HANGS['a silent, idle hang']), FAR_MS, CROWDED_MS)
   assert.equal(next.worker, first.worker)
-  assert.equal(next.how, STUCK.replace('1.5s', '3s'))
+  assertStuck(next.how, STUCK.replace('1.5s', '3s'))
   // With the time of the first file on its clock it would have been stopped sooner, however busy the host is.
   assert.ok(next.wallMs >= CROWDED_MS, `${next.wallMs}ms`)
+})
+
+describe('the text of a stop, over a written process table', { skip: MAC && 'no /proc' }, () => {
+  const LIMIT_MS = 400
+  const PID = 10
+  const stat = (name: string, state: string, ticks: number) =>
+    `7 (${name}) ${state} 1 ${PID} ${PID} 0 -1 0 0 0 0 0 ${ticks} 0 0 0 20 0\n`
+
+  /** A process table with one process, `threads` its [state, wchan, name]; a null wchan is no file. */
+  function procTable(threads: readonly (readonly [string, string | null, string])[]) {
+    const root = mkdtempSync(join(dir, 'proc-'))
+    const write = (path: string, text: string) => writeFileSync(join(root, path), text)
+    mkdirSync(join(root, 'self'))
+    write('self/schedstat', '1 0 1\n')
+    mkdirSync(join(root, `${PID}/task`), { recursive: true })
+    write(`${PID}/stat`, stat('node', 'S', 500))
+    for (const [n, [state, wchan, name]] of threads.entries()) {
+      const task = `${PID}/task/${PID + n}`
+      mkdirSync(join(root, task))
+      write(`${task}/schedstat`, '1000 0 1\n')
+      write(`${task}/stat`, stat(name, state, 0))
+      if (wchan !== null) write(`${task}/wchan`, wchan)
+    }
+    return { root, write }
+  }
+  const stopOf = (root: string) =>
+    new Promise<FileStop>(stopped => watchStuckFile(PID, LIMIT_MS, stopped, root))
+  const LIMIT = '0.4s limit that leaves out waits for a core'
+
+  test('names the kernel function, the count and the command of blocked threads', async () => {
+    const { root } = procTable([
+      ['D', 'vfs_rename', 'tsc'],
+      ['D', 'btrfs_tree_read_lock', 'git (a) b'],
+      ['R', '0', 'node'],
+      ['D', 'btrfs_tree_read_lock', 'git (a) b'],
+      ['D', null, 'rm'],
+      ['S', 'ep_poll', 'node'],
+    ])
+    const blocked =
+      '2 cmd_git__a__b at btrfs_tree_read_lock, 1 cmd_tsc at vfs_rename, 1 cmd_rm at unknown'
+    assert.deepEqual(await stopOf(root), {
+      limitMs: LIMIT_MS,
+      text: `${LIMIT} [threads: 1 runnable, in D: ${blocked}; 0.0s CPU]`,
+    })
+  })
+
+  test('says that no thread is blocked, and the CPU time used on the clock only', async () => {
+    const { root, write } = procTable([
+      ['S', 'ep_poll', 'node'],
+      ['S', 'futex_wait', 'libuv-worker'],
+    ])
+    const stopped = stopOf(root)
+    // After the first poll; the 5 s from before it are not this file's.
+    setTimeout(() => write(`${PID}/stat`, stat('node', 'S', 530)), LIMIT_MS / 4)
+    assert.equal(
+      (await stopped).text,
+      `${LIMIT} [threads: 0 runnable, none in D, 2 asleep; 0.3s CPU]`,
+    )
+  })
+
+  test('without a readable thread it names the limit only, and the stop still comes', async () => {
+    const { root } = procTable([])
+    // A thread that ended: its folder was listed, its files are gone.
+    mkdirSync(join(root, `${PID}/task/${PID}`))
+    assert.equal((await stopOf(root)).text, LIMIT)
+  })
 })
 
 test('every reader of a timeout verdict reads each limit as one', () => {
   const file = 'tests/x.test.ts'
   const failed = 'TAP version 13\nnot ok 1 - slow case\n1..1\n'
-  for (const text of [LEAVES_OUT_WAITS, '55s wall cap', '600s wall cap']) {
+  const look = (threads: string) => `${LEAVES_OUT_WAITS} [threads: ${threads}]`
+  const texts = [
+    LEAVES_OUT_WAITS,
+    look('0 runnable, none in D, 14 asleep; 0.3s CPU'),
+    // The names of processes that hang in a check the readers look for.
+    look('1 runnable, in D: 2 cmd_tsc at btrfs_tree_read_lock, 1 cmd_npm_run_lint at unknown; 3.0s CPU'),
+    '55s wall cap',
+    '600s wall cap',
+  ]
+  for (const text of texts) {
     const row = `  FAIL ${file} (1 unlisted / 1 cases, 60000ms) — <timeout> — TIMEOUT (>55s) killed at the ${text}`
     assert.deepEqual([...gateTimeoutFiles(row)], [file], text)
     assert.equal(isPureTimeoutFlake({ log: row, failedSteps: ['Run fast tests'] }), true, text)
+    assert.equal(classifyMergeFailure(row).reason, 'fast-test', text)
     const exit = { kind: 'timed_out', detail: text } as const
     const verdict = classifyFileRun({
       file,
