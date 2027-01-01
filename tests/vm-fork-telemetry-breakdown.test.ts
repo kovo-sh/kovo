@@ -22,7 +22,10 @@ import type {
   StartedUniverse,
 } from '../src/server/runtime/lab/lab-fork-pool-types.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { openCloneIngress, restoreClone } from '../src/server/runtime/lab/vm/vm-clone-materializer.ts'
+import {
+  openCloneIngress,
+  restoreClone,
+} from '../src/server/runtime/lab/vm/vm-clone-materializer.ts'
 import { templateFiles } from '../src/server/runtime/lab/vm/vm-template-store.ts'
 import {
   boundForkUniverse,
@@ -66,7 +69,9 @@ function runningMonitors(t: TestContext): () => number {
 test('a served clone records every restore step, which add up to its restore, and the event-loop delay', async t => {
   const monitors = runningMonitors(t)
   const events: { kind: string; detail: Record<string, unknown> }[] = []
-  t.after(recordRunForkLaunches(VM_RUN, (kind, _text, detail) => void events.push({ kind, detail })))
+  t.after(
+    recordRunForkLaunches(VM_RUN, (kind, _text, detail) => void events.push({ kind, detail })),
+  )
   t.after(() => disposeRunCloneRestores(VM_RUN))
   const { clone, signal } = await paused(t, { ...HEALTHY, load: 'slow', guest: 'slow' }, 'ok')
   assert.equal(monitors(), 1)
