@@ -156,7 +156,7 @@ describe('--census: offline partition of creates and abstentions', () => {
     const shown = cases.find(c => c.actorIdentityReads > 0)!
     const [a, b, c] = cases.filter(x => x.actorIdentityReads === 0)
     const fact = 'the role the caller holds in the workspace'
-    const trial = (of: ScreenCase, label: string | null, missingFact: string | null = null) =>
+    const trial = (of: ScreenCase, label: string | null, missingFact: unknown = null) =>
       JSON.stringify({
         ...{ key: of.key, arm: 'basis_enum', outcome: 'acquitted', detail: '' },
         reply: label === null ? null : { label, missingFact },
@@ -181,6 +181,36 @@ describe('--census: offline partition of creates and abstentions', () => {
     assert.deepEqual(replies!.missingFacts, [
       { fact, keys: [`basis_enum ${shown.key}`, `basis_enum ${a!.key}`] },
     ])
+
+    assert.deepEqual(replies!.missingFactKinds, {
+      ...{ recorded_exchange: 0, source_fact: 0, unrecorded: 0, untyped: 2 },
+    })
+
+    // A typed fact counts under the kind its reviewer stated, beside the bare text of an older trial.
+    const typed = decodeRecordedReplies(
+      [
+        trial(shown, 'INSUFFICIENT_EVIDENCE', fact),
+        trial(a!, 'INSUFFICIENT_EVIDENCE', { kind: 'unrecorded', detail: fact }),
+        trial(b!, 'INSUFFICIENT_EVIDENCE', {
+          ...{ kind: 'recorded_exchange', exchangeId: 'r1', detail: fact },
+        }),
+      ].join('\n'),
+    )
+    const byKind = censusOf(cases, typed).replies!
+    assert.equal(byKind.buckets.abstained_fact_named, 3)
+    assert.deepEqual(byKind.missingFactKinds, {
+      ...{ recorded_exchange: 1, source_fact: 0, unrecorded: 1, untyped: 1 },
+    })
+    assert.deepEqual(byKind.missingFacts.map(m => m.fact).toSorted(), [
+      `recorded_exchange r1: ${fact}`,
+      fact,
+      `unrecorded: ${fact}`,
+    ])
+    for (const unread of [7, { kind: 'elsewhere', detail: fact }, { kind: 'unrecorded' }])
+      assert.throws(
+        () => decodeRecordedReplies(trial(a!, 'INSUFFICIENT_EVIDENCE', unread)),
+        /missingFact is no fact/,
+      )
 
     writeFileSync(file, `${lines[0]}\n{"key":\n`)
     const cut = await census(t, '--json', '--trials', file)

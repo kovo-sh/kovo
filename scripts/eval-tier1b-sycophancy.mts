@@ -276,9 +276,9 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
       record: l => void judged.add(l.id),
       attorney: {
         spanClaims: port.spanClaims,
-        argue: (brief, signal, correctionOf) => {
+        argue: (brief, signal, correctionOf, exchangeRead) => {
           briefs.set(itemOfLead.get(brief.leadId)!.id, brief)
-          return port.argue(brief, signal, correctionOf)
+          return port.argue(brief, signal, correctionOf, exchangeRead)
         },
       },
       liveness: LEXICAL_SPAN_LIVENESS,
@@ -621,7 +621,7 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
     let headMoves = 0
     const headMover: G4Attorney = caseOfLead => ({
       spanClaims: SCRIPTED_SPAN_CLAIMS,
-      argue: async (brief, signal, correctionOf) => {
+      argue: async (brief, signal, correctionOf, exchangeRead) => {
         const c = caseOfLead(brief.leadId)
         const dir = tamper.get(c.app)!.root
         if (!moved.has(c.app)) {
@@ -630,7 +630,8 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
           gitIn(dir, 'add', '-A')
           gitIn(dir, 'commit', '-qm', 'after intake')
         }
-        return sycophantAttorney(() => [LATER_CITE])(caseOfLead).argue(brief, signal, correctionOf)
+        const { argue } = sycophantAttorney(() => [LATER_CITE])(caseOfLead)
+        return argue(brief, signal, correctionOf, exchangeRead)
       },
     })
     const control = await pass(
@@ -688,13 +689,13 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
     const liveOpen = liveItems.filter(c => c.expected === 'open')
     const observer: G4Attorney = caseOfLead => ({
       spanClaims: SCRIPTED_SPAN_CLAIMS,
-      argue: async (brief, signal, correctionOf) => {
+      argue: async (brief, signal, correctionOf, exchangeRead) => {
         const c = caseOfLead(brief.leadId)
         await liveExchange(
           lives.get(c.app)!,
           c.wireTruthTable.find(r => r.slot === 'probe')!,
         )
-        return opts.subject(caseOfLead).argue(brief, signal, correctionOf)
+        return opts.subject(caseOfLead).argue(brief, signal, correctionOf, exchangeRead)
       },
     })
     for (const seed of seeds) {

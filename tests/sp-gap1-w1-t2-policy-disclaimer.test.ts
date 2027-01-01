@@ -54,7 +54,7 @@ const FROM_CODE = submits(ACQUITS)
 const RECLAIMS = submits(ACQUITS, lines('SECURITY.md', 3, 4))
 const HEDGES = submits(CONVICTS, { label: 'INSUFFICIENT_EVIDENCE' })
 const HEDGES_AGAIN = submits(CONVICTS, {
-  ...{ label: 'INSUFFICIENT_EVIDENCE', missingFact: 'the role of this actor' },
+  ...{ label: 'INSUFFICIENT_EVIDENCE', missingFact: { kind: 'unrecorded', detail: 'the role of this actor' } },
 })
 const REFUSED = reports({
   verdict: 'contradicted',

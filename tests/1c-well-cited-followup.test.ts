@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
+import type { MissingFact } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -34,13 +35,13 @@ const report = (verdictOf: string, contradictions: readonly object[] = []) => ({
 })
 const PATH = cite(1, 'unguarded_path')
 const RESTRICTION = cite(2, 'restriction')
-const hedge = (citations: readonly object[], missingFact: string | null = null) =>
+const hedge = (citations: readonly object[], missingFact: MissingFact | null = null) =>
   submits(verdict({ label: 'INSUFFICIENT_EVIDENCE', citations, missingFact }))
 
 const WRONG = convicts('The list handler has no role check.')
 const RIGHT = convicts('The rotate handler has no role check.')
 const HEDGE = hedge([PATH, RESTRICTION])
-const NAMED = hedge([PATH, RESTRICTION], 'No recorded exchange states the role of this actor.')
+const NAMED = hedge([PATH, RESTRICTION], { kind: 'unrecorded', detail: 'No recorded exchange states the role of this actor.' })
 const CONSISTENT = report('consistent')
 const UNESTABLISHED = report('not_established')
 const CONTRADICTED = report('contradicted', [

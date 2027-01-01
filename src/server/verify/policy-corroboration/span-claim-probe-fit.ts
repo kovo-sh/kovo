@@ -4,7 +4,7 @@
  * prefix and the excerpts around what the reviewer's claims quote of it or the host planted in it (`citedExcerpts`).
  *
  * A probe still over the size the provider transport refuses (`request_size_limit`) is shortened further: first the
- * run-wide `prior` steps, by the longest prefix that fits, so they shorten neither an exchange the claim rests on nor a
+ * run-wide `prior` steps and the `omitted` ones the reviewer read, by the longest prefix that fits, so they shorten neither an exchange the claim rests on nor a
  * read that shows who a party is; then the identity reads with them; and only then every body.
  *
  * The rest is counted (`hostOmittedCharacters`), and `read_probe_body` returns it (`fact-check-tools.ts`). What the check has
@@ -167,7 +167,7 @@ interface Bodies {
   readonly response: CaseBody
 }
 
-/** Which bodies a bound below the inline length shortens: the `prior` steps, those and the identity reads, or every recorded body. */
+/** Which bodies a bound below the inline length shortens: the `prior` and `omitted` steps, those and the identity reads, or every recorded body. */
 type CutScope = 'prior' | 'background' | 'every_body'
 
 function cutBody(body: CaseBody, chars: number, citedIn: CitedWindowsOf): ShownBody {
@@ -213,7 +213,7 @@ function cutProbeJsonOf(
       timeline: probe.timeline.map(t =>
         'same_as_top_level_probe' in t
           ? t
-          : cutSides(t, t.slot === 'prior' ? chars : claimChars, citedIn),
+          : cutSides(t, t.slot === 'prior' || t.slot === 'omitted' ? chars : claimChars, citedIn),
       ),
       actorIdentity: probe.actorIdentity.map(read => cutSides(read, identityChars, citedIn)),
       ownerIdentity: probe.ownerIdentity.map(read => cutSides(read, identityChars, citedIn)),
@@ -231,9 +231,9 @@ export type FittedProbe =
 const boundedBodiesOf = (scope: CutScope): string => {
   switch (scope) {
     case 'prior':
-      return 'each recorded body of a slot=prior step'
+      return 'each recorded body of a slot=prior or slot=omitted step'
     case 'background':
-      return 'each recorded body of a slot=prior step or an actorIdentity or ownerIdentity read'
+      return 'each recorded body of a slot=prior or slot=omitted step or an actorIdentity or ownerIdentity read'
     case 'every_body':
       return 'each recorded body'
     default:

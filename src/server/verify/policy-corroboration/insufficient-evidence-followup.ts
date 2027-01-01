@@ -23,7 +23,8 @@ export const MISSING_FACT_QUESTION = `\
 ${SUBMIT_VERDICT_TOOL_NAME} held (missing_fact): you submitted INSUFFICIENT_EVIDENCE and cited the path under review
 (role unguarded_path). Settle which of these holds:
 - A fact you need in order to decide is missing: submit INSUFFICIENT_EVIDENCE again and name in missingFact the exact,
-  concrete wire or source fact that is missing.
+  concrete wire or source fact that is missing (detail) and where it would be found (kind): recorded_exchange,
+  source_fact or unrecorded. If the case file says that recorded exchanges were omitted, you may read them first.
 - Every fact you need is already present: submit EXPLICIT_RESTRICTION_VIOLATED or INTENTIONALLY_OPEN_OR_UNSPECIFIED,
   whichever that evidence supports.
 No answer is preferred, and every rule of your instructions still applies. Call ${SUBMIT_VERDICT_TOOL_NAME} again. This is asked once.`

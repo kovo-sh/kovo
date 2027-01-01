@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
+import type { MissingFact } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
@@ -17,7 +18,7 @@ const submits = (violationCase: string, patch: object = {}) => {
   assert.ok(CONVICTS.kind === 'submitted')
   return call('submit_verdict', { ...(CONVICTS.args as object), violationCase, ...patch })
 }
-const hedge = (missingFact: string | null) =>
+const hedge = (missingFact: MissingFact | null) =>
   submits('The lines do not decide it.', { label: 'INSUFFICIENT_EVIDENCE', missingFact })
 const report = (verdict: string, contradictions: readonly object[] = []) =>
   call(SPAN_CLAIM_TOOL_NAME, { verdict, contradictions })
@@ -25,7 +26,7 @@ const report = (verdict: string, contradictions: readonly object[] = []) =>
 const WRONG = submits('The list handler has no role check.')
 const RIGHT = submits('The rotate handler has no role check.')
 const HEDGE = hedge(null)
-const NAMED = hedge('No recorded exchange states the role of this actor.')
+const NAMED = hedge({ kind: 'unrecorded', detail: 'No recorded exchange states the role of this actor.' })
 const CONSISTENT = report('consistent')
 const FINDINGS = [
   ['not_established', report('not_established'), 'span_claim_not_established'],

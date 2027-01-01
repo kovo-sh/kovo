@@ -28,7 +28,7 @@ export const WRITE_PREMISE: ReviewPremise = {
 export const offerOf = (
   labels: LabelPermutation,
   premise: ReviewPremise = WRITE_PREMISE,
-): VerdictOffer => ({ labels, ...premise })
+): VerdictOffer => ({ labels, timelineCount: 0, omittedCount: 0, ...premise })
 
 /** One span cited for both sides: a check on this path that is misapplied. */
 export const bothRoles = (cite: SpanCitation): RoledCitation[] =>

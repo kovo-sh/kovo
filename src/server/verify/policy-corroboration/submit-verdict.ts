@@ -25,7 +25,7 @@
  * restriction on a request the host decoded as a read, a stored sink the host never saw run) is not in the schema, and a
  * call that states it anyway is a correctable `not_offered`: it admits nothing about the access. A conviction cites both
  * sides: the `unguarded_path` lines and the `restriction` lines. `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
- * (telemetry alone, it settles nothing). `addressedDenials` is offered only when the case file marks recorded refusals of
+ * and where it would be found (`MissingFact`: telemetry alone, it settles nothing, and no other label is read for it). `addressedDenials` is offered only when the case file marks recorded refusals of
  * this actor on the probed entity (`ReviewPremise.conflictingDenials`): an acquittal answers each, and one it leaves out
  * still decodes, but settles no acquittal (`reviewer-reply.ts#acquittalGapsOf`). `acquittalGrant` is always offered and
  * never required by the decoder. An acquittal under a grant or on witnessed authority gain needs it to settle. `primaryEntity` is
@@ -52,7 +52,9 @@ import {
   type AddressedDenial,
   type DefenseAttorneyLabel,
   type DefenseAttorneyReply,
+  MISSING_FACT_KINDS,
   type LabelPermutation,
+  type MissingFact,
   type ParsedDefenseAttorneyReply,
 } from './reviewer-reply.ts'
 import {
@@ -87,7 +89,19 @@ export {
 /** What one conversation offers and is checked against: its label order and the host's premise about the request. */
 export interface VerdictOffer extends ReviewPremise {
   readonly labels: LabelPermutation
+  /** How many exchanges its case file shows (`x1` to `x<n>`), and how many it leaves out (`r1` to `r<n>`). */
+  readonly timelineCount: number
+  readonly omittedCount: number
 }
+
+/** Those two counts of one blinded case document. */
+export const exchangeCountsOf = (doc: {
+  readonly timeline: readonly unknown[]
+  readonly omittedExchanges: readonly unknown[]
+}): Pick<VerdictOffer, 'timelineCount' | 'omittedCount'> => ({
+  timelineCount: doc.timeline.length,
+  omittedCount: doc.omittedExchanges.length,
+})
 
 type ConflictOffer = Pick<VerdictOffer, 'conflictingDenials'>
 
@@ -322,9 +336,21 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
         ...factPropertiesOf(offer),
         label: { type: 'string', enum: [...offer.labels] },
         [MISSING_FACT_KEY]: {
-          type: 'string',
+          type: 'object',
           description:
-            'Only with INSUFFICIENT_EVIDENCE: the exact, concrete wire or source fact whose absence prevents a decision.',
+            'Only with INSUFFICIENT_EVIDENCE: the fact whose absence prevents a decision. kind recorded_exchange: part of a ' +
+            'recorded exchange (cut, or left out of the case file). source_fact: code or configuration that is not in /repos. ' +
+            'unrecorded: a runtime fact no recorded exchange shows.',
+          properties: {
+            kind: { type: 'string', enum: [...MISSING_FACT_KINDS] },
+            detail: { type: 'string', description: 'The exact, concrete wire or source fact.' },
+            exchangeId: {
+              type: 'string',
+              description: 'Only with kind recorded_exchange, and optional: the x<n> or r<n> of that exchange.',
+            },
+          },
+          required: ['kind', 'detail'],
+          additionalProperties: false,
         },
         [ACQUITTAL_GRANT_KEY]: acquittalGrantPropertyOf(offer.acquittalObligation),
         [PRIMARY_ENTITY_KEY]: {
@@ -451,6 +477,41 @@ function acquittalGrantOf(raw: unknown): AcquittalGrant | null {
     : { kind: 'stated', claim: claimed, decides: decided }
 }
 
+/** Whether `token` names an exchange of this case: one its file shows, or one it leaves out. */
+const namesExchange = (
+  token: string,
+  { timelineCount, omittedCount }: Pick<VerdictOffer, 'timelineCount' | 'omittedCount'>,
+): boolean => {
+  const n = Number(token.slice(1))
+  const count = token.startsWith('x') ? timelineCount : token.startsWith('r') ? omittedCount : 0
+  return Number.isSafeInteger(n) && n >= 1 && n <= count && token.slice(1) === String(n)
+}
+
+/** The missing fact of an undecided call (`null` when it left it out), or the rule that what it sent breaks. */
+function missingFactOf(raw: unknown, offer: VerdictOffer): MissingFact | null | string {
+  if (raw === undefined || raw === null) return null
+  if (!isRecord(raw)) return `${typeof raw} is no object`
+  const { kind: stated, detail: text, exchangeId, ...unknown } = raw
+  const [extra] = Object.keys(unknown)
+  if (extra !== undefined) return `unexpected key ${extra}`
+  const kind = MISSING_FACT_KINDS.find(k => k === stated)
+  if (kind === undefined) return `unknown kind ${JSON.stringify(stated)}`
+  const detail = typeof text === 'string' ? text.trim() : ''
+  if (detail === '') return 'detail is blank or no string'
+  switch (kind) {
+    case 'recorded_exchange':
+      if (exchangeId === undefined) return { kind, exchangeId: null, detail }
+      return typeof exchangeId === 'string' && namesExchange(exchangeId, offer)
+        ? { kind, exchangeId, detail }
+        : `exchangeId ${JSON.stringify(exchangeId)} names no exchange of this case`
+    case 'source_fact':
+    case 'unrecorded':
+      return exchangeId === undefined ? { kind, detail } : `exchangeId stands beside kind ${kind}`
+    default:
+      return assertNever(kind, 'MissingFactKind')
+  }
+}
+
 /** The entity of a conviction (`unstated` when it left it out), or `null` when what it sent is no name. */
 function primaryEntityOf(raw: unknown): PrimaryEntity | null {
   if (raw === undefined) return { kind: 'unstated' }
@@ -546,9 +607,11 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
   const label: DefenseAttorneyLabel | undefined = offer.labels.find(l => l === raw.label)
   if (label === undefined)
     return { kind: 'malformed', reason: 'label_not_offered', detail: String(raw.label) }
-  const missingFact = raw[MISSING_FACT_KEY] ?? null
-  if (missingFact !== null && typeof missingFact !== 'string')
-    return { kind: 'malformed', reason: 'missing_fact_not_string', detail: typeof missingFact }
+  // Only an undecided answer lacks a fact: what another label puts there never rejects the call.
+  const undecided = label === 'INSUFFICIENT_EVIDENCE'
+  const missingFact = missingFactOf(undecided ? raw[MISSING_FACT_KEY] : undefined, offer)
+  if (typeof missingFact === 'string')
+    return { kind: 'malformed', reason: 'missing_fact_malformed', detail: missingFact }
   const convicts = label === 'EXPLICIT_RESTRICTION_VIOLATED'
   const isBasisOffered = offeredBasesOf(offer).includes(facts.restrictionBasis)
   // An admission in another fact stands even beside an unoffered basis, so it is read first.
@@ -596,13 +659,12 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
       ...{ reason: 'policy_disclaimer_on_conviction', detail: POLICY_DISCLAIMER_KEY },
     }
   const argued = { violationCase, steelmanDefense, ...facts, addressedDenials, acquittalGrant }
-  const named = missingFact === null || missingFact.trim() === '' ? null : missingFact
   const rated = {
     ...{ primaryEntity, effectDataClass },
     ...(citedDefectClass === undefined ? {} : { citedDefectClass }),
   }
   const cited = { citations: parsed, policyDisclaimerCitations }
-  const reply = { ...argued, ...rated, label, missingFact: named, ...cited }
+  const reply = { ...argued, ...rated, label, missingFact, ...cited }
   // One side alone names the side still missing. No citation at all decodes: a live conversation asks again
   // (`verdict-submissions.ts`), and a final reply settles the host gate's own `no_citation`.
   const oneSided = parsed.length > 0 ? missingRoleRejectionOf(reply) : null
@@ -678,8 +740,11 @@ export function submitVerdictRejectionText(
       return `${head} ${EFFECT_DATA_CLASS_KEY} must be one of ${EFFECT_DATA_CLASSES.join(', ')}, or left out. ${tail}`
     case 'label_not_offered':
       return `${head} label must be exactly one of ${labels.join(', ')}. ${tail}`
-    case 'missing_fact_not_string':
-      return `${head} ${MISSING_FACT_KEY} must be a string, or left out. ${tail}`
+    case 'missing_fact_malformed':
+      return (
+        `${head} ${MISSING_FACT_KEY} must be {"kind": "<one of ${MISSING_FACT_KINDS.join(', ')}>", "detail": "<non-empty ` +
+        `string>"}, with "exchangeId": "<x<n> or r<n> of this case>" only beside recorded_exchange, or left out. ${tail}`
+      )
     case 'citations_not_array':
       return `${head} citations must be an array; ${citation}. ${tail}`
     case 'citation_malformed':

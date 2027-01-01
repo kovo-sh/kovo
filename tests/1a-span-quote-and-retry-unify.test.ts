@@ -47,7 +47,7 @@ const FIRST = submits('The list handler has no role check.')
 const SECOND = submits('The rotate handler has no role check.')
 const HEDGE = submits('The lines do not decide it.', { label: 'INSUFFICIENT_EVIDENCE' })
 const NAMED = submits('The lines do not decide it.', {
-  ...{ label: 'INSUFFICIENT_EVIDENCE', missingFact: 'No exchange states the role of this actor.' },
+  ...{ label: 'INSUFFICIENT_EVIDENCE', missingFact: { kind: 'unrecorded', detail: 'No exchange states the role of this actor.' } },
 })
 const CONSISTENT = call(SPAN_CLAIM_TOOL_NAME, { verdict: 'consistent' })
 const GENUINE = quoting(SOURCE_LINE)

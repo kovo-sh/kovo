@@ -6,11 +6,13 @@
  *     warm container pool, one lease per command, wiped before the next (`judged-attorney-sandbox.ts`);
  *   - it is offline, also while the scan still runs (`streaming-tier2-coordinator.ts`): its containers reach no network, and
  *     the prompt and tool text say `There is no network.`;
+ *   - a case that left recorded exchanges out also offers the two in-process tools that read them
+ *     (`omitted-exchange-tools.ts`);
  *   - its one host builtin is the read-only `kovo-graph` (`judged-attorney-shell.ts`) over a code graph built from that
  *     same export onto the pass's own plane; a graph that cannot be built fails open to `rg`;
  *   - the conversation ends when the caller's `ReviewSubmissions` accept a verdict call (or on a second text-only
  *     turn: the first gets ONE `[host notice]` asking for a tool call, and a reply cut at the output ceiling continues);
- *   - it also ends `unfinished` on zero progress: a rejection repeated with no `bash` call in between
+ *   - it also ends `unfinished` on zero progress: a rejection repeated with nothing read in between
  *     (`verdict-submissions.ts`), or more than `SWARM_EMPTY_RESPONSE_RETRIES` cut replies in a row without a tool call;
  *   - every conversation and span-claim check of the pass shares one turn-driver substrate, so one stall or dead profile
  *     is seen by all; a lone profile's stalls and broken streams are re-sent `defaultMaxTransportRetries` times, and its
@@ -54,6 +56,12 @@ import { resolveProfilePoolForRole } from '../runtime/llm/model-settings.ts'
 import { defaultMaxTransportRetries } from '../runtime/llm/provider-core-options.ts'
 import type { ReviewLimitEnd } from '../verify/policy-corroboration/host-review-fault.ts'
 import { exportPinnedTree, type PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
+import {
+  omittedExchangeToolsOf,
+  serveOmittedExchangeTool,
+  type ExchangeReadSink,
+  type OmittedExchangeCatalog,
+} from '../verify/policy-corroboration/omitted-exchange-tools.ts'
 import type { PriorExchangeBody } from '../verify/policy-corroboration/prior-exchange-bodies.ts'
 import { packetOf } from '../verify/policy-corroboration/review-packet.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
@@ -167,7 +175,7 @@ export interface PinnedRepoReviewerInput extends ReviewPassWindow {
 }
 
 /** The reviewer's ENTIRE input: the system prompt, the case file with the files it names, and this call's verdict tool. */
-export interface PinnedReviewBrief {
+export interface PinnedReviewBrief extends OmittedExchangeCatalog {
   readonly leadId: string
   readonly system: string
   readonly caseFile: string
@@ -191,8 +199,10 @@ export interface ReviewSubmissions<End> {
     turnToolCalls: number,
     rawArguments: string,
   ) => SubmissionAnswer<End> | Promise<SubmissionAnswer<End>>
-  /** One turn's tool calls are all answered; `explored`: a `bash` call was among them. */
+  /** One turn's tool calls are all answered; `explored`: a `bash` call, or a read of the omitted exchanges, was among them. */
   readonly turnEnded: (explored: boolean) => void
+  /** The conversation read one of the exchanges its case file leaves out. */
+  readonly exchangeRead: ExchangeReadSink
   /** What the conversation settles with when it ends without an accepted call. */
   readonly unfinished: () => End
 }
@@ -277,7 +287,7 @@ export function attorneyPoolOf(
   return pool
 }
 
-const verdictToolDefOf = (t: PinnedReviewBrief['verdictTool']): SwarmLlmToolDef => ({
+const hostToolDefOf = (t: PinnedReviewBrief['verdictTool']): SwarmLlmToolDef => ({
   type: 'function',
   function: { name: t.name, description: t.description, parameters: t.parameters },
 })
@@ -487,10 +497,14 @@ export function bindPinnedRepoReviewer(
   ): Promise<End> => {
     assertLimit()
     const verdictTool = brief.verdictTool
-    const llm = llmOf({ tools: [bashPiTool, verdictTool], purpose: 'worker' }, callSignal, {
+    const omittedTools = omittedExchangeToolsOf(brief)
+    const tools = [bashPiTool, ...omittedTools, verdictTool]
+    const llm = llmOf({ tools, purpose: 'worker' }, callSignal, {
       kind: 'judge',
       caseId: brief.leadId,
     })
+    const offered = [bashTool, ...omittedTools.map(hostToolDefOf), hostToolDefOf(verdictTool)]
+    const readNames = [bashTool.function.name, ...omittedTools.map(tool => tool.name)]
     const bash = await shell.open(brief.priorBodies)
     const nth = (openedOf.get(brief.leadId) ?? 0) + 1
     openedOf.set(brief.leadId, nth)
@@ -525,7 +539,7 @@ export function bindPinnedRepoReviewer(
         const res = await conversation.ask(() =>
           llm.complete({
             messages: [...messages],
-            tools: [bashTool, verdictToolDefOf(verdictTool)],
+            tools: offered,
             conversation: { id: conversationId, turn },
             signal: callSignal,
           }),
@@ -568,11 +582,17 @@ export function bindPinnedRepoReviewer(
           if (name === bashTool.function.name) {
             const parsed = attorneyCommandOf(raw)
             content = typeof parsed === 'string' ? parsed : await bash(parsed.command, callSignal)
-          } else content = `unknown tool ${name}: use bash or ${verdictTool.name}`
+          } else {
+            const omitted = omittedTools.find(tool => tool.name === name)
+            content =
+              omitted === undefined
+                ? `unknown tool ${name}: use ${readNames.join(', ')} or ${verdictTool.name}`
+                : serveOmittedExchangeTool(omitted.name, raw, brief, submissions.exchangeRead)
+          }
           messages.push({ role: 'tool', tool_call_id: call.id, content })
           conversation.toolResult(call, content)
         }
-        submissions.turnEnded(res.toolCalls.some(c => c.function.name === bashTool.function.name))
+        submissions.turnEnded(res.toolCalls.some(c => readNames.includes(c.function.name)))
       }
     } finally {
       conversation.end()

@@ -10,6 +10,7 @@ import type {
   CaseParty,
   DefenseCaseDoc,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { NO_SIBLING_SPANS } from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
 import {
   SPAN_CLAIM_SYSTEM_PROMPT,
@@ -43,6 +44,7 @@ const leadDoc: DefenseCaseDoc = {
   authorityGain: 'none',
   presentedValueSources: [],
   siblingSpans: NO_SIBLING_SPANS,
+  ...NOTHING_OMITTED,
   timeline: [
     {
       step: 1,

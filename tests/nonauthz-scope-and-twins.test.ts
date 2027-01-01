@@ -193,12 +193,13 @@ describe('reviewer contract', () => {
   // The class of the cited defect a conviction may name, in `system` and the tool, had 12 live decoy reviews: no false positive,
   // but too few to settle the rate. The credential minted above the actor's own tier, and the token an unguarded read handed the
   // actor, which is no grant, in `system` and the claim check alone, have had no live run yet: they are held for one before they merge.
+  // The same holds for the kind of a missing fact, in the tool, and the omitted exchanges a reviewer read, in the claim check.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
       'f6ecf2869307951f530c43dd6fdab34c06285dd9c5346fba38bd7a20f3b42e9c',
-      'b2b661056501c96cfc7da1229110a7da843d4dab749903c08cfd1064c15ca9a3',
-      'cf2a5de92873832fd8f309323688567eb947df9d98d1ad8130f15feb284bc21b',
+      '71ec09e1b508436858cecebeb1882ccc2329315d5fe65e645eae273a4d8c99b1',
+      '53ee0d528a3fa2b9917aa98e64e7b2cd46c4d28dd31242dff7b48631b20079c5',
     ])
   })
 })

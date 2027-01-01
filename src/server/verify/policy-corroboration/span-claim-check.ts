@@ -23,7 +23,7 @@
 import type { EffectDataClass } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { FactCheckWatch } from '../../observability/post-loop-verdict-records.ts'
-import type { CaseBody, CaseSlot } from './blindness.ts'
+import type { CaseBody, CaseSlot, ShownSlot } from './blindness.ts'
 import {
   UNTRUSTED_DATA_RULE,
   type CaseIdentityRead,
@@ -41,6 +41,7 @@ import {
   STRING_LITERAL_LEGEND,
 } from './fact-check-tools.ts'
 import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
+import type { OmittedExchangeCatalog, OmittedExchangeId } from './omitted-exchange-tools.ts'
 import type { PolicyDisclaimerClaims } from './policy-disclaimer-check.ts'
 import type { PrivilegeCeilingClaims, VerifiedCeiling } from './privilege-ceiling-check.ts'
 import {
@@ -71,7 +72,7 @@ interface SpanClaimStepRow {
   readonly step: number
   /** The case file's own token for the exchange (`x<n>`), the name a claim cites it by. */
   readonly exchangeId: string
-  readonly slot: CaseSlot
+  readonly slot: ShownSlot
   readonly method: string
   readonly path: string
   readonly status: number
@@ -87,6 +88,17 @@ interface SpanClaimStepRow {
 export type SpanClaimTimelineStep =
   | (SpanClaimStepRow & { readonly request: CaseBody; readonly response: CaseBody })
   | (SpanClaimStepRow & { readonly same_as_top_level_probe: true })
+  | SpanClaimRetrievedStep
+
+/** An exchange the case file left out and its reviewer then read, under the name it was read by. */
+type SpanClaimRetrievedStep = Omit<SpanClaimStepRow, 'step' | 'slot'> & {
+  readonly step: null
+  /** The last step recorded before it (0: none; `null`: not recorded). */
+  readonly afterStep: number | null
+  readonly slot: Exclude<CaseSlot, ShownSlot>
+  readonly request: CaseBody
+  readonly response: CaseBody
+}
 
 /**
  * Which database a step ran on, relative to the probe's own: `proved` the same one, `isolated` a separate copy whose rows
@@ -266,6 +278,25 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
   }
 }
 
+/** `probe` beside the omitted exchanges its reviewer read, so a claim that cites one is checked against its recorded bytes. */
+export function withRetrievedExchanges(
+  probe: SpanClaimProbe,
+  { omittedExchanges }: Pick<OmittedExchangeCatalog, 'omittedExchanges'>,
+  retrieved: readonly OmittedExchangeId[],
+): SpanClaimProbe {
+  if (retrieved.length === 0) return probe
+  const steps = retrieved.map((id): SpanClaimRetrievedStep => {
+    const r = omittedExchanges.find(({ exchangeId }) => exchangeId === id)
+    if (r === undefined) throw new Error('A reviewer read an exchange its case does not hold.')
+    const { exchangeId, afterStep, method, target: path, status, party, fork } = r
+    return {
+      ...{ step: null, afterStep, exchangeId, slot: 'omitted', method, path, status, party, fork },
+      ...{ database: databaseOf(fork, probe.provedFork), request: r.request, response: r.response },
+    }
+  })
+  return { ...probe, timeline: [...probe.timeline, ...steps] }
+}
+
 export const SPAN_CLAIM_TOOL_NAME = 'report_span_check'
 const VERDICTS = ['consistent', 'contradicted', 'not_established'] as const
 type SpanClaimVerdict = (typeof VERDICTS)[number]
@@ -418,7 +449,9 @@ export const PROBE_GUIDE = `\
   contradicted by them. actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
-  means the timeline step with that exchangeId. fork names the copy of the application an exchange ran on: live_target, a
+  means the timeline step with that exchangeId. A step of slot omitted (r<n>) is a recorded exchange that case file left out and
+  the reviewer then read: a claim cites it like any other, and afterStep is the last numbered step recorded before it (0: none,
+  null: unknown). fork names the copy of the application an exchange ran on: live_target, a
   lab fork (fork_<n>: its own copy, whose later state no other fork and not the live target shares) or unattested (not
   recorded). FORK ISOLATION: provedFork is the fork the probe ran on, and the claims about what the probe did are proved on
   that database alone. Every other fork is an isolated database universe: a create, update, delete or read there never
