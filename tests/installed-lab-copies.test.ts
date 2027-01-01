@@ -231,6 +231,28 @@ for (const [what, [fault, said]] of Object.entries(NO_ANSWER))
     assert.deepEqual(gate.held(), [])
   })
 
+test('a gate that restarts between the freeze and the first copy said no to nothing either', async t => {
+  serverLog(t)
+  let reads = 0
+  const back = Promise.withResolvers<void>()
+  const { gate, copies } = await lab(t, (...asked) => {
+    // The lab is read once before the freeze, and once after it.
+    if (++reads !== 2) return plainAnswer(...asked)
+    void gate.stop().then(() => {
+      plainAnswer(...asked)
+      setTimeout(() => void gate.runsAgain().then(back.resolve, back.reject), 50)
+    })
+  })
+  const port = copies.portFor('run-a', gate.at)
+  const out = await port.fork(never, FRESH)
+  await back.promise
+  assert.ok(out.kind === 'unavailable')
+  assert.equal(out.reason, 'fork_volume_clone_failed')
+  forked(await port.fork(never, FRESH))
+  await copies.disposeRun('run-a')
+  assert.deepEqual(gate.held(), [])
+})
+
 /** What the server's log hears while the test runs. */
 function serverLog(t: Pick<TestContext, 'mock'>): () => string {
   const { mock } = t.mock.method(console, 'warn', () => {})

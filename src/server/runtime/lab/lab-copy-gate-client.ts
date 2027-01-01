@@ -14,6 +14,7 @@ import type {
   LabCopyRequest,
 } from '../../../domain/lab-copies.ts'
 import { isCopyId, isFrozenId } from '../../../domain/lab-copies.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { err, isErr, ok, tryResultAsync } from '../../core/fx/result.ts'
 import type { Err, Result } from '../../core/fx/result.ts'
 
@@ -105,22 +106,39 @@ const answer: z.ZodType<LabCopyAnswer> = z.union([
 ])
 
 /** What the gate answers to each request that it did. */
-const DONE = {
-  freeze: 'frozen',
-  copy: 'copied',
-  read: 'rows',
-  lost: 'not_known',
-  remove: 'removed',
-} as const satisfies Record<LabCopyRequest['kind'], LabCopyAnswer['kind']>
+interface Done {
+  readonly freeze: 'frozen'
+  readonly copy: 'copied'
+  readonly read: 'rows'
+  readonly lost: 'not_known'
+  readonly remove: 'removed'
+}
 type Asked = LabCopyRequest['kind']
 /** What the gate may answer to a request of kind `K`. */
 export type LabCopyAnswerTo<K extends Asked> =
-  | Extract<LabCopyAnswer, { readonly kind: (typeof DONE)[K] }>
+  | Extract<LabCopyAnswer, { readonly kind: Done[K] }>
   | LabCopyRefusal
 export type LabCopyAsked<K extends Asked> = Promise<Result<LabCopyAnswerTo<K>, LabCopyGateFault>>
 
+/** The request that `given` says is done. */
+function doneBy(given: Exclude<LabCopyAnswer, LabCopyRefusal>): Asked {
+  switch (given.kind) {
+    case 'frozen':
+      return 'freeze'
+    case 'copied':
+      return 'copy'
+    case 'rows':
+      return 'read'
+    case 'not_known':
+      return 'lost'
+    case 'removed':
+      return 'remove'
+    default:
+      return assertNever(given)
+  }
+}
 const isAnswerTo = <K extends Asked>(asked: K, given: LabCopyAnswer): given is LabCopyAnswerTo<K> =>
-  'reason' in given || given.kind === DONE[asked]
+  'reason' in given || doneBy(given) === asked
 
 /** Takes an answer while it comes. `end`: the last line, which is the answer itself and has no end of its own. */
 export interface AnswerLines {

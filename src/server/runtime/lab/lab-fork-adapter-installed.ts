@@ -7,8 +7,8 @@
  *     copy ready, serves the checkouts in order and gives every copy back when its proof ends, fails or is cut off.
  *   - Start: read the original, freeze, read it again, make the first copy and compare its answers
  *     (`lab-copy-answers.ts`). Only then is the lab forkable. Whatever fails on the way leaves the run without copies, as
- *     it would be without a gate, and its report says why ({@link LAB_COPIES_REFUSED}). The next proof asks again
- *     after what is of the moment: the app held a table back, or the gate took a request and gave no answer Kovo can read.
+ *     without a gate, and its report says why ({@link LAB_COPIES_REFUSED}). The next proof asks again after what is of the moment:
+ *     the app held a table back, or the gate took a request and gave no answer Kovo can read.
  *   - Every later copy is compared too, before anyone gets it.
  *   - A gate that restarted knows none of its copies any more. The next checkout freezes the lab again: another `S_0`,
  *     attested anew.
@@ -189,8 +189,8 @@ class FrozenLab {
 
   /**
    * The answer to a request that has the gate work on the lab, sent by `ask`, which calls `begun` when the gate has come to it. When
-   * the gate was lost over it, or has lost what an earlier one held, the gate that runs now is asked why. A run that has copies also
-   * asks a gate that did not answer at all: one that starts again within the time of every fork has the next answer.
+   * the gate was lost over it, or has lost what an earlier one held, the gate that runs now is asked why. Once
+   * the lab is frozen, so is one that did not answer at all: if it starts again within the time of every fork, it has the next answer.
    * `standstill` is the freeze's own; no other request pauses the lab.
    */
   async #worked<A extends LabCopyAnswer>(
@@ -209,7 +209,7 @@ class FrozenLab {
         case 'unreachable':
         case 'no_answer':
           standstill.gateAway()
-          if (!begun && !this.#hasCopies) return asked
+          if (!begun && this.#frozen === null && !this.#hasCopies) return asked
           break
         case 'unreadable':
         case 'not_kept':
@@ -285,11 +285,12 @@ class FrozenLab {
     return { kind: 'refused', reason }
   }
 
-  /** What a request without an answer says of the next try. */
+  /** What a request without an answer says of the next try. A gate that froze the lab and is not reached has restarted since. */
   #unanswered(fault: LabCopyGateFault | GateGone): MadeCopy {
     const made = this.#failed(labCopyGateError(fault))
     switch (fault.kind) {
       case 'unreachable':
+        return this.#frozen === null ? made : { kind: 'not_now', reason: fault.reason }
       case 'gone':
         return made
       case 'no_answer':
@@ -504,10 +505,9 @@ class FrozenLab {
   ): Promise<LabCopyReading> {
     const rows = await LabCopySpool.in(this.#stateDir)
     try {
-      const asked = await this.#worked(signal, begun =>
-        askLabCopyGate(this.#at.gate, { kind: 'read', copy }, signal, begun, rows),
-      )
-      const answer = unwrapOrThrow(asked, labCopyGateError)
+      const ask = (begun: () => void) =>
+        askLabCopyGate(this.#at.gate, { kind: 'read', copy }, signal, begun, rows)
+      const answer = unwrapOrThrow(await this.#worked(signal, ask), labCopyGateError)
       if (answer.kind === 'unknown_copy') this.lost = true
       if (answer.kind !== 'rows') throw new Error(answer.reason)
       const close = (): Promise<void> => rows.close()

@@ -55,6 +55,8 @@ export interface FakeGate {
   restart(): Promise<void>
   /** It does not answer any more. */
   stop(): Promise<void>
+  /** After a stop: another one answers at the same address, and knows nothing of what this one held. */
+  runsAgain(): Promise<void>
   /** Settles when a request of `kind` arrived; it is answered once `go` is called. */
   hold(kind: LabCopyRequest['kind']): { readonly arrived: Promise<void>; readonly go: () => void }
 }
@@ -151,7 +153,7 @@ export async function fakeLabCopyGate(
   }
 
   let turn: Promise<unknown> = Promise.resolve()
-  const gate = await listenDisposable(t, (req, res) => {
+  const serve = (req: IncomingMessage, res: ServerResponse): void => {
     let body = ''
     let gone = false
     res.on('close', () => (gone = !res.writableFinished))
@@ -199,9 +201,11 @@ export async function fakeLabCopyGate(
         if (answer.kind === 'copied') await dropCopies(copy => copy === answer.copy)
       })
     })
-  })
+  }
+  let gate = await listenDisposable(t, serve)
+  const { origin: address, port } = gate
   return {
-    at: { origin: app.origin, lab: LAB, gate: gate.origin, reads: ['/'] },
+    at: { origin: app.origin, lab: LAB, gate: address, reads: ['/'] },
     asked,
     held: () => [...frozen.keys(), ...copies.keys()],
     refuse: (kind, refusal, once = true) => void refusals.push({ kind, refusal, once }),
@@ -216,6 +220,11 @@ export async function fakeLabCopyGate(
       await dropCopies(() => true)
     },
     stop: () => gate.close(),
+    runsAgain: async () => {
+      frozen.clear()
+      await dropCopies(() => true)
+      gate = await listenDisposable(t, serve, { port })
+    },
     hold: kind => {
       const arrived = Promise.withResolvers<void>()
       const go = Promise.withResolvers<void>()
