@@ -95,7 +95,7 @@ import {
 } from './tenancy-foreign-fork.ts'
 import { innermostCanaryObjectId, responseLeaf } from './canary-object-custody.ts'
 import { stripErrorSubtrees } from './tenancy-response-leaf-primitives.ts'
-import { capabilityTokens } from './wire-capability-tokens.ts'
+import { capabilityTokensLenient } from './wire-capability-tokens.ts'
 import { isWireIdentityValue } from './wire-identity-floor.ts'
 import {
   ambiguousTarget,
@@ -721,7 +721,7 @@ function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: Sco
     (ownerIssued ? mailbox(v) : idSeg(v) && !(allDigits(v) && v.length <= 3) && !mount.has(v))
   const texts = [g.path, f.pathAndQuery, req?.text ?? '', ...shown, ...leaves.vals]
   const split = (ts: readonly string[]): string[] =>
-    ts.flatMap(t => [t, percentDecode(t)]).flatMap(capabilityTokens)
+    ts.flatMap(t => [t, percentDecode(t)]).flatMap(capabilityTokensLenient)
   const tokens = split([...texts, ...keys]),
     named = [...new Set(tokens.map(normStr).filter(names))]
   const common = new Set(
@@ -808,8 +808,10 @@ function redeemsShown(
   if (leaves.truncated) return true
   const [body = '', json = '', ...heads] = served
   // A JSON member name counts only when it is id-shaped (a map keyed by id); any other one is the app's schema.
-  const words = [...leaves.vals, ...heads, ...textWords(body)].flatMap(capabilityTokens),
-    ids = [body, json].flatMap(capabilityTokens).filter(t => idValue(t) && !t.startsWith(':')),
+  const words = [...leaves.vals, ...heads, ...textWords(body)].flatMap(capabilityTokensLenient),
+    ids = [body, json]
+      .flatMap(capabilityTokensLenient)
+      .filter(t => idValue(t) && !t.startsWith(':')),
     shown = [...new Set([...words, ...ids].map(normStr))].filter(opaqueRun)
   return hops.some(y => {
     const fy = cv.fact(y),
@@ -877,7 +879,7 @@ function foreignForkUnpresented(
       .filter(x => ownerSide(x) && !plainRead(cv.fact(x)) && !onForeignFork(x, others))
       .every(x => {
         const sent = sentTexts(x, cv)
-        return sent?.every(t => !capabilityTokens(percentDecode(t)).some(mailbox)) ?? false
+        return sent?.every(t => !capabilityTokensLenient(percentDecode(t)).some(mailbox)) ?? false
       })
   )
 }

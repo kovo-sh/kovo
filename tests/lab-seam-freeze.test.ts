@@ -239,7 +239,7 @@ const FROZEN: Record<string, FrozenSurface> = {
         'entryIndex: number | null = null); }',
       StaticPersonaBundleEntry:
         "interface StaticPersonaBundleEntry extends PersonaBundleEntryBase { authKind: 'cookie' | 'bearer' | 'header'; " +
-        'headerName: string | null; email: string | null; }',
+        'headerName: string | null; email: string | null; verifyPath?: string; }',
       LoginPersonaBundleEntry:
         "interface LoginPersonaBundleEntry extends PersonaBundleEntryBase { authKind: 'login'; loginConfig: PersonaLoginConfig; }",
       PersonaBundleEntry:
