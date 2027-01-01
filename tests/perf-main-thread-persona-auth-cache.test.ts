@@ -23,6 +23,7 @@ import { Execution } from '../src/server/execution.ts'
 import type { ExecutionContext } from '../src/server/orchestration/execution-contract.ts'
 import { needsLoginPersonaAuth } from '../src/server/orchestration/execution-lanes.ts'
 import { Store } from '../src/server/store.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -38,6 +39,7 @@ function setup(t: TestContext) {
     ...{ requestId: randomUUID(), name: 'Persona auth cache' },
     ...{ seeds: [ORIGIN], environment: 'local-lab' },
   }).id
+  mountSourceRepo(dir, projectId) // a wake starts no run without readable source
   const persona = (handle: string, signIn: 'bearer' | 'login') =>
     createProjectPersona(
       store,

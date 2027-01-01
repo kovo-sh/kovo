@@ -10,7 +10,7 @@ import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
-const ORIGIN = 'https://app.active-jobs.example'
+const ORIGIN = 'http://active-jobs-app:3000'
 const assignment = (id: string, runId = 'run-1') => ({ id, runId }) as Assignment
 const admit = (jobs: ActiveJobs, scope: DisposableStack, row: Assignment) =>
   jobs.admit(scope, { assignment: row }, [ORIGIN], {
@@ -86,7 +86,7 @@ test('a job is off the list while a person decides, and the same job is back aft
     store.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const { runId } = await setupApprovedRun(store, { environment: 'public', seeds: [ORIGIN] })
+  const { runId } = await setupApprovedRun(store, { seeds: [ORIGIN] })
   store.updateRun(runId, {
     phase: 'investigation',
     status: 'running',

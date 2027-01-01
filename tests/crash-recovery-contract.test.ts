@@ -46,7 +46,7 @@ import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
-const ORIGIN = 'https://crash-recovery.example.test'
+const ORIGIN = 'http://crash-recovery-lab:8080'
 
 function makeTempDir(t: test.TestContext, prefix = 'kovo-crash-matrix-'): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
