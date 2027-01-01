@@ -1,0 +1,4 @@
+{
+  "id": "r305-stored-sink-order-review-fp",
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:clean_twin_not_same_page+causal_boundary_uncontrolled:frame_precedes_sink_write+causal_boundary_uncontrolled:message_twin_vacuous+causal_boundary_uncontrolled:writer_viewer_persona_unattested+causal_effect_unwitnessed:browser_doc_non_cookie_auth_header+causal_effect_unwitnessed:message_probe_load_carries_nonce+causal_effect_unwitnessed:reflected_load_lacks_payload+causal_effect_unwitnessed:sink_nonce_delivered_off_probe+causal_effect_unwitnessed:stored_render_carries_payload"
+}
