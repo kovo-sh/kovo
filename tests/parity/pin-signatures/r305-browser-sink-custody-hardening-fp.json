@@ -1,0 +1,4 @@
+{
+  "id": "r305-browser-sink-custody-hardening-fp",
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:clean_twin_not_viewer+causal_boundary_uncontrolled:clean_twin_unserved+causal_boundary_uncontrolled:viewer_not_attested_persona+causal_effect_unwitnessed:stored_render_carries_payload+causal_effect_unwitnessed:stored_write_unserved+causal_spec_malformed:ledger_unsealed"
+}

@@ -5,7 +5,6 @@
  */
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import { setImmediate } from 'node:timers/promises'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { KOVO_BOARD_USAGE } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
@@ -138,17 +137,18 @@ describe('what the workers are told', () => {
 })
 
 describe('shouldWakeRoot beside a running fork', () => {
-  const slots = { activeProvers: 1, liveMaxProvers: 3, activeForkParents: new Set(['w1']) }
+  const slots = { activeProvers: 1, liveMaxProvers: 3 }
   const { board } = factBoundBoard()
   const by = (workerId: string, text: string): RootWakeEvent => ({
     kind: 'board',
     event: board.postLead(workerId, 'src', text, { kind: 'model_authored' }).event,
   })
 
-  it('a lead waits only for its own auditor’s fork', () => {
-    assert.equal(shouldWakeRoot(by('w1', 'a'), { ...slots, activeForkParents: new Set() }), true)
-    assert.equal(shouldWakeRoot(by('w1', 'b'), slots), false)
-    assert.equal(shouldWakeRoot(by('w2', 'c'), slots), true)
+  it('a lead wakes it whoever posted it, and waits only for a free prover slot', () => {
+    for (const auditor of ['w1', 'w2']) {
+      assert.equal(shouldWakeRoot(by(auditor, 'a'), slots), true, auditor)
+      assert.equal(shouldWakeRoot(by(auditor, 'b'), { ...slots, activeProvers: 3 }), false, auditor)
+    }
   })
 
   it('a settled or silent worker and a confirmation wake it all the same', () => {
@@ -162,8 +162,9 @@ describe('shouldWakeRoot beside a running fork', () => {
   })
 })
 
-it('a sibling lead leaves the Root parked beside a running fork; a push names forks and holders; another fork is served', async () => {
-  const [published, held, posted, release, done] = [gate(), gate(), gate(), gate(), gate()]
+it('a sibling lead wakes the Root beside a running fork; a push names forks and holders; another fork is served', async () => {
+  const [published, held, woken, release, done] = [gate(), gate(), gate(), gate(), gate()]
+  let siblingWake = ''
   const pushes: string[] = []
   /** The push of the Root's current turn (`''`: it was woken without one). */
   const pushIn = (req: SwarmLlmRequest): string =>
@@ -190,7 +191,13 @@ it('a sibling lead leaves the Root parked beside a running fork; a push names fo
         return act(spawn({ lead: 2 }), spawn({ duty: 'auditor', area: 'web' }))
       },
       waiting,
-      // The next wake is w3's report: the sibling lead posted before it was none.
+      // The sibling lead wakes it while every worker still runs; w3 ends only after that.
+      req => {
+        siblingWake = req.messages.find(m => m.content?.includes('no tenant check'))?.content ?? ''
+        assert.equal(pushIn(req), '')
+        woken.open()
+        return waiting()
+      },
       req => {
         pushes.push(pushIn(req))
         return act(spawn({ fork_from: 'w1' }))
@@ -208,11 +215,7 @@ it('a sibling lead leaves the Root parked beside a running fork; a push names fo
         await held.opened
         return act(lead('no tenant check'))
       },
-      async () => {
-        posted.open()
-        await done.opened
-        return act(end())
-      },
+      async () => (await done.opened, act(end())),
     ],
     w2: [
       () => act(bash('kovo-board claim 2')),
@@ -222,16 +225,11 @@ it('a sibling lead leaves the Root parked beside a running fork; a push names fo
         return act(bash('kovo-board release 2'))
       },
     ],
-    w3: [
-      async () => {
-        await posted.opened
-        for (let i = 0; i < 20; i++) await setImmediate() // time for a wrong wake to ask the model
-        return act(end())
-      },
-    ],
+    w3: [async () => (await woken.opened, act(end()))],
     w4: [async () => (await done.opened, act(end()))],
   })
   const [first, last] = pushes
+  assert.match(siblingWake, /lead \(w1\) -> src .*: no tenant check$/m)
   assert.match(first!, /^report .*"workerId":"w3"/m)
   assert.match(first!, /^running .*"workerId":"w1".*"activeForks":\["w2"\]/m)
   assert.match(first!, /^held_lead \{"seq":2,"claimedBy":"w2","priorAttempts":1\}$/m)

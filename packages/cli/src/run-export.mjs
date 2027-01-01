@@ -17,6 +17,8 @@
 //                   known shape go (private keys, URL passwords, JWTs, known tokens), a password it writes under any name stays
 //   prose           goes through the redactor: credentials, cookies and auth headers, by their name or their shape. What the finding's
 //                   own text says in words can still name a value, and so can the app's security policy where a SARIF cites it
+//   a fingerprint   (SARIF `fingerprints`, `partialFingerprints` of a result) is a hash the server made, and stays: tools tell
+//                   findings apart by it
 // Each file is written through tmp + fsync + rename.
 import { existsSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -24,7 +26,9 @@ import { appFolders, knownFolder } from './app-folder.mjs'
 import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
-import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, redactCode, redactText } from './fix-prompt.mjs'
+import {
+  SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, omittedPlacesLine, redactCode, redactText,
+} from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { databaseGap } from './lab-database.mjs'
@@ -302,8 +306,17 @@ export function sarifWithoutSource(sarifContent) {
   }
 }
 
+/** A hash alone is kept; anything else in a field for fingerprints is text like any other. @param {string} text */
+const redactFingerprint = text => (/^[0-9a-f]{64}$/.test(text) ? text : redactProse(text))
+
 /** The text that a fix of a SARIF inserts is applied, so it is code. @param {string[]} path */
-const sarifText = path => (path.slice(-2).join('.') === 'insertedContent.text' ? redactCode : redactProse)
+function sarifText(path) {
+  if (path.slice(-2).join('.') === 'insertedContent.text') return redactCode
+  const [runs, results, field] = path
+  const isFingerprint = path.length === 4 && runs === 'runs' && results === 'results'
+    && (field === 'fingerprints' || field === 'partialFingerprints')
+  return isFingerprint ? redactFingerprint : redactProse
+}
 
 /**
  * Deep copy with every string redacted and every credential-named key's value replaced (no item or depth caps).
@@ -427,9 +440,11 @@ function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproduction
   return `${lines.join('\n')}\n`
 }
 
-/** The places in the source a finding carries, each as an editor opens it. */
-const sourceLines = f => f.codeLocations.map(({ file, startLine, label }) =>
-  `- **Source:** \`${file}:${startLine}\`${label ? ` (${label})` : ''}`)
+/** The places in the source a finding carries, each as an editor opens it, and how many more it has. */
+const sourceLines = f => [
+  ...f.codeLocations.map(({ file, startLine, label }) => `- **Source:** \`${file}:${startLine}\`${label ? ` (${label})` : ''}`),
+  omittedPlacesLine(f),
+].filter(line => line !== null)
 
 function findingSection(f, n, reproductions, runUrl) {
   const kind = f.disposition === 'advisory' ? 'verified statically (not runtime-confirmed)' : 'confirmed at runtime'

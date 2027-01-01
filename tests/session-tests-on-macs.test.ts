@@ -65,7 +65,7 @@ const until = async (what: string, ready: () => boolean, t: TestContext) => {
 
 /** `apart`: the worktree belongs to a clone with objects of its own, as on another node. */
 function rigOf(t: TestContext, files: readonly string[] = MANY, apart = false) {
-  const rig = fanoutRig(t, { files, probes: { local: IDLE_PROBE } })
+  const rig = fanoutRig(t, { files, keepsCalls: true, probes: { local: IDLE_PROBE } })
   rig.change(Object.fromEntries(files.map(f => [f, body(rig.dir, f)])))
   const wt = join(rig.dir, 'wt')
   if (apart) rig.git('clone', '-q', '--no-local', rig.local, wt)

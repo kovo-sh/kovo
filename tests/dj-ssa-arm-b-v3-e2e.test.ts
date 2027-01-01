@@ -413,9 +413,8 @@ describe('one scan through the production engine', () => {
 })
 
 describe('shouldWakeRoot', () => {
-  const activeForkParents = new Set<string>()
-  const free = { activeProvers: 1, liveMaxProvers: 2, activeForkParents }
-  const full = { activeProvers: 2, liveMaxProvers: 2, activeForkParents }
+  const free = { activeProvers: 1, liveMaxProvers: 2 }
+  const full = { activeProvers: 2, liveMaxProvers: 2 }
   const { board } = factBoundBoard()
   const anchor = { origin: null, route: operationKey(REPORT), oracle: null }
   const leadBy = (workerId: string): RootWakeEvent => ({

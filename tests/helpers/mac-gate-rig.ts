@@ -29,12 +29,14 @@ export interface GateNodeScript {
   readonly loseOpen?: number
   /** The queue told it END; it runs on until the machine's run is over and its lease is gone. */
   readonly outlastsMac?: boolean
+  /** Told to wait for a batch, it loses its inbox: no delivery reaches it, and it waits on. */
+  readonly loseInbox?: boolean
   /** Its head waits for the machine's run to start. */
   readonly headAfterMac?: boolean
 }
 
 const GATE_STUB = (dir: string) => `
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 const dir = ${JSON.stringify(dir)}
 const argv = process.argv.slice(2)
 const flag = name => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : '')
@@ -83,6 +85,10 @@ mkdirSync(inbox, { recursive: true })
 for (let n = 1; failed.length === 0; n++) {
   if (n === 2) later(me.thenAfter)
   say('[gate-batch] WANT ' + token + ' ' + n + ' ' + inbox)
+  if (me.loseInbox) {
+    until('a hold', () => existsSync(inbox + '/' + n + '.hold'))
+    rmSync(inbox, { recursive: true })
+  }
   until('batch ' + n, () => existsSync(inbox + '/' + n))
   const batch = readFileSync(inbox + '/' + n, 'utf8').split('\\n').filter(Boolean)
   if (batch[0] === 'END') {

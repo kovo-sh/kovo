@@ -158,7 +158,14 @@ test('role doctrine carries no framework or bug-pattern hint', () => {
     'graphql',
     'trpc',
   ]
-  for (const text of [PROVER_LINE, WIRE_ONLY_SENTENCE]) {
+  // The one approved exception (DJ-SSA-INTENT-FRAMING, pick a), word for word: everything around it stays banned.
+  const approved =
+    'Choose personas from `/kovo-shared/personas.json` that actually cross an unintended boundary (peer-to-peer across ' +
+    'tenants, teams, or owners, or a lower-privilege actor invoking a higher-privilege action); proving an intended ' +
+    'feature for an authorized role is never a finding. '
+  const around = PROVER_LINE.split(approved)
+  assert.equal(around.length, 2)
+  for (const text of [...around, WIRE_ONLY_SENTENCE]) {
     const words = new Set(text.toLowerCase().split(/[^a-z]+/))
     for (const term of banned) assert.equal(words.has(term), false, term)
   }

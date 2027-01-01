@@ -521,6 +521,8 @@ function sameRenewedSession(p: FactEvidenceProjection, twin: CustodyArm, probe: 
 /**
  * No plane names a principal: the broker attests zero credential atoms, no persona, no auth header and none withheld,
  * and neither the recorded headers nor the host's actor label shows one (an unattested hop is never credential-free).
+ * Callers refuse an unread header plane, which may hide a session cookie: `requestMayCarry` on a view or twin,
+ * `headerPlaneUnread` on a write.
  */
 const attestedCredentialFree = (f: CustodyArm['fact']): boolean =>
   f.wireAuthCustody !== null &&
@@ -608,22 +610,24 @@ function storedViewGate(
     return miss('causal_effect_unwitnessed', 'stored_render_carries_payload')
   // The writer rode its own persona's credential and the viewer none at all, so the page served the copy to the public.
   if (visitor) return null
-  // A broker-attested credential-free write (the gate admits an `anon` writer only so) is no principal: the viewer must be.
-  if (attestedCredentialFree(write.fact))
-    return viewer !== null
-      ? null
-      : miss('causal_boundary_uncontrolled', 'viewer_not_attested_persona')
+  const viewerHandle = soleHandle(p, probe)
+  const twinIsViewer = orderOnly || soleHandle(p, twin) === viewerHandle
+  // A broker-attested credential-free write (the gate admits an `anon` writer only so) is no principal: the viewer must be
+  // one persona and nothing else, and the clean twin that persona's own visit (`same` principal compares wire atoms only).
+  if (attestedCredentialFree(write.fact) && !headerPlaneUnread(p, write)) {
+    if (viewerHandle === null)
+      return miss('causal_boundary_uncontrolled', 'viewer_not_attested_persona')
+    return twinIsViewer ? null : miss('causal_boundary_uncontrolled', 'clean_twin_not_viewer')
+  }
   const distinct = tree(p, WRITER_NOT_VIEWER, { write: arms.write, probe: arms.probe })
   if (distinct !== null) return distinct
   // Two sessions of one account contradict on atoms yet are one principal: only two broker-attested personas with
   // different handles, and no vault value behind both (a renewed cookie hides its root), prove writer != viewer. An
   // unbound, unattested or jar-mixed persona on either hop is indistinguishable from a self-render and fails closed.
   const writerHandle = soleHandle(p, write)
-  const viewerHandle = soleHandle(p, probe)
   if (writerHandle === null || viewerHandle === null)
     return miss('causal_boundary_uncontrolled', 'writer_viewer_persona_unattested')
-  if (!orderOnly && soleHandle(p, twin) !== viewerHandle)
-    return miss('causal_boundary_uncontrolled', 'clean_twin_not_viewer')
+  if (!twinIsViewer) return miss('causal_boundary_uncontrolled', 'clean_twin_not_viewer')
   return writerHandle === viewerHandle ||
     sharesSealedLineage(write.fact.wireAuthCustody, probe.fact.wireAuthCustody)
     ? miss('causal_boundary_uncontrolled', 'frame_is_writer_self_render')

@@ -20,8 +20,8 @@ import { ORACLE_SPEC_REGISTRY } from '../../src/server/verify/coding-prove/oracl
 
 /** Measured static head + opening tail tokens per session kind (re-pin in the diff that changes the prompt). */
 export const SESSION_PROMPT_TOKEN_CEILINGS: Readonly<Record<SwarmSessionKind, number>> = {
-  root: 3260,
-  child_auditor: 406,
+  root: 3266,
+  child_auditor: 506,
   child_prover: 2072,
 }
 

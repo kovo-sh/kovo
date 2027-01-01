@@ -30,8 +30,8 @@
  *     try, so a file runs across hosts at most twice after its shard, and only while shards time out; each run keeps
  *     the runner's per-file cap and the remote gate's wall ceiling;
  *   - fails fast on anything else: the first non-zero shard, protocol break, or shard that ended after a failed
- *     delivery cancels its siblings (a cross-host retry already running for another shard ends on its own). A failed
- *     delivery alone cancels nothing: that shard ends on its own first, and its own conclusive failure is the gate's
+ *     delivery cancels its siblings (a cross-host retry already running for another shard ends on its own). After a failed
+ *     delivery a shard ends on its own first (one told to wait is cancelled); its own conclusive failure is the gate's
  *     FAIL (`settleLostShard`), anything else is inconclusive. Its exit goes through the merge-infra verdict primitive:
  *     only a shard that printed a worker-gate
  *     verdict is a conclusive FAIL; a killed / crashed / lost shard is inconclusive (`unavailable`: GATE_UNAVAILABLE,

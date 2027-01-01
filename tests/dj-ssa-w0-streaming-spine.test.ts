@@ -449,7 +449,7 @@ describe('board state written once is read back whole', () => {
       let woke = false
       const park = events
         .parkUntilEvent(giveUp.signal, () => ({
-          ...{ activeProvers: 1, liveMaxProvers: 2, activeForkParents: new Set<string>() },
+          ...{ activeProvers: 1, liveMaxProvers: 2 },
         }))
         .then(() => void (woke = true))
       await new Promise(r => setImmediate(r))

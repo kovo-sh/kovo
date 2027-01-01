@@ -19,10 +19,9 @@ import {
 } from './model-providers.mjs'
 import {
   dropPendingKey,
-  isPidAlive,
   pendingKeyPlace,
   pendingKeyRecord,
-  readSignInState,
+  signInNow,
 } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
@@ -135,16 +134,8 @@ const linkOutcome = (reason, { action, url, way }, command, place) => ({
  */
 export function liveSignInUrl(ctx, home, flags) {
   if (isRemoteSession(ctx.env) && !flags['browser-signin']) return null
-  const nowMs = ctx.now()
-  const state = readSignInState(home)
-  if (
-    state?.kind !== 'waiting' ||
-    state.way === 'code' ||
-    state.expiresAt <= nowMs ||
-    !isPidAlive(state.pid)
-  )
-    return null
-  return state.url
+  const state = signInNow(home, ctx.now())
+  return state?.kind === 'waiting' && state.way !== 'code' ? state.url : null
 }
 
 /**

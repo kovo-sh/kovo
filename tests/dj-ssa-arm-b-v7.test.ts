@@ -36,7 +36,7 @@ interface Regime {
 const slotsAt = (r: Regime, activeAuditors: number, activeProvers: number) =>
   liveWorkerSlotsOf({
     ...{ activeChildren: activeAuditors + activeProvers, activeAuditors },
-    ...{ activeForkParents: new Set<string>(), auditorLimit: r.auditorLimit },
+    auditorLimit: r.auditorLimit,
     provers: { maxChildren: r.provers, bound: 'topology' },
     anyHost: { maxChildren: r.opening, ceilingChildren: r.ceiling },
   })

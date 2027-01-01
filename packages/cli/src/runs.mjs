@@ -15,8 +15,8 @@ import { asksForBudget, budgetAnswer } from './run-first.mjs'
 import { assertModelCredit, paidProvider, scanCreditBelowCap } from './model-credit.mjs'
 import { refusedCalls } from './model-in-use.mjs'
 import {
-  BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion,
-  confirmationRemediation, gateScanTarget, liveApprovalPolicy, normalizeOrigin, unscannableLiveMessage,
+  LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion, confirmationRemediation, gateScanTarget,
+  liveApprovalPolicy, unscannableLiveMessage,
 } from './live-target.mjs'
 import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified, sourceOnlySummary } from './live-verified.mjs'
 import { personaViews, planScanPersonas } from './persona-scan.mjs'
@@ -27,6 +27,7 @@ import { everyRun, findingReproductions, resolveConnection, resolveHome, rpcCall
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
 import { goneScan, hadFiles, isScanAtWork, readScan, recordScan, scanEnd, scanFiles, stoppedScan } from './scan-record.mjs'
 import { coveredTarget, leftOutSentence, scanCoverage, scopeAssetIds } from './scan-scope.mjs'
+import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, normalizeOrigin } from './scan-target.mjs'
 import { orTellCutOff, stopText, tellCutOff } from './run-stop.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { screenOf } from './terminal-progress.mjs'
@@ -36,7 +37,7 @@ import { CliError, parseIntOption, parseNumberOption, readState, table } from '.
 
 export const FAIL_ON_LEVELS = Object.freeze(['critical', 'high', 'medium', 'low'])
 export const DEFAULT_GOAL = 'Find, verify, and report exploitable security vulnerabilities in the approved origins.'
-/** Named spend caps (USD); live-target.mjs holds the table (setup's ready step reads it too). */
+/** Named spend caps (USD); scan-target.mjs holds the table (setup's ready step reads it too). */
 export { BUDGET_PRESETS }
 const DEFAULT_BUDGET_PRESET = LAB_DEFAULT_BUDGET_PRESET
 

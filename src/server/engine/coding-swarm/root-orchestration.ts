@@ -685,7 +685,6 @@ export class RootOrchestrator {
     return liveWorkerSlotsOf({
       activeChildren: this.o.host.activeChildren(),
       activeAuditors: this.activeAuditors(),
-      activeForkParents: this.auditorSnapshots.activeForkParents(this.isRunning),
       auditorLimit: resolveMaxConcurrentAuditors(),
       provers: this.liveMaxChildren(),
       anyHost: this.topologyUnder(Number.MAX_SAFE_INTEGER),

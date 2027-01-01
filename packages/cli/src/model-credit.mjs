@@ -9,10 +9,10 @@
 // Only OpenRouter tells a balance. A key of another provider is recorded with an unknown one, so nothing here speaks of it: when the
 // money is gone, the scan says what that provider answered (`refusedCalls` in `model-in-use.mjs`).
 import { redactText } from './fix-prompt.mjs'
-import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET } from './live-target.mjs'
 import { modelProfile, OPENROUTER_PLACE, placeInUse, providerAt, wantedPlace } from './model-providers.mjs'
 import { lowCreditNotice, OPENROUTER_CREDITS_URL } from './openrouter-auth.mjs'
 import { rpcCall } from './rpc.mjs'
+import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET } from './scan-target.mjs'
 import { localConnection } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState } from './setup-state.mjs'
 import { kovoCommand } from './user-command.mjs'

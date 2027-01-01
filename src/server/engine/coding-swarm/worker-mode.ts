@@ -79,6 +79,9 @@ const PROVE_STEP_B_LIVE =
   'and mark its phases with `await kovo.setup(fn)`, `await kovo.control(fn)` and `await kovo.probe(fn)`: ' +
   'in setup, principal_b creates or reads an object; in control, principal_a requests its own baseline object; ' +
   "in probe, principal_a sends the same request with principal_b's object as the only variant_input. " +
+  'Choose personas from `/kovo-shared/personas.json` that actually cross an unintended boundary (peer-to-peer across ' +
+  'tenants, teams, or owners, or a lower-privilege actor invoking a higher-privilege action); proving an intended ' +
+  'feature for an authorized role is never a finding. ' +
   'The host sends the anonymous control itself. When the lead is not AuthZ and names an oracle, run ' +
   '`kovo-run --oracle <id> --dry-run` first (0 requests) and write the script its contract asks for instead of the ' +
   'two-persona one. When it is not AuthZ and names no oracle, keep the shape: control sends the benign input, ' +
