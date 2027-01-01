@@ -3,8 +3,9 @@
  *
  *  1. Every changed or new test.
  *  2. Every test at most `NEAR_IMPORT_STEPS` steps from a changed file, and none farther away.
- *  3. Starting a program is a step like importing it: a test that names a file's path and a shell script that runs it are one
- *     step from it. A path that other code names is no link, except for a changed file nobody can import.
+ *  3. Starting a program is a step like importing it: a test that names a file's path, code that can start it, and a shell
+ *     script that runs it are one step from it. A path that other code names is no link, except for a changed file nobody can
+ *     import. The search for a guilty change knows every link that the picker knows.
  *  4. The repo rule tests (`test-impact-repo-guards.mts`) and a small fixed set always run.
  *  5. A change to a kernel file, or to one that kernel code imports, runs every kernel test and the near ones, not the rest.
  *  6. Only a file that can change how every test runs, or an error, runs every test.
@@ -35,6 +36,7 @@ import {
   type GateFailureHistory,
 } from '../scripts/lib/gate-failure-history.mts'
 import { selectGateTests } from '../scripts/lib/gate-graph-select.mts'
+import { isCodeFile } from '../scripts/lib/test-impact-code-file.mts'
 import { unversionedDirs } from '../scripts/lib/test-impact-guard-rules.mts'
 import { NEAR_IMPORT_STEPS } from '../scripts/lib/test-impact-links.mts'
 import { parityShardOf, type ChangeBase } from '../scripts/lib/test-impact-parity-routes.ts'
@@ -44,6 +46,7 @@ import {
   ALWAYS_ON_SPINE,
   computeImpactedTests,
   importGraphSession,
+  linksFor,
   listFastTests,
   type ImpactResult,
 } from '../scripts/lib/test-impact.ts'
@@ -169,6 +172,43 @@ describe('the tests near a change', () => {
       importGraphSession(),
     )
     assert.deepEqual(closureTests, ['tests/runs-outer.test.ts', ...near])
+  })
+
+  test('a program that another program starts, a module chosen at run time, and a folder that a test names', t => {
+    const root = repo(t, {
+      'src/outer.ts':
+        "import { spawn } from 'node:child_process'\nexport const run = () => spawn('node', ['src/inner.ts'])\n",
+      'src/inner.ts': "import './deep.ts'\n",
+      'src/deep.ts': '',
+      'tests/outer.test.ts': USES('../src/outer.ts'),
+      'src/list.ts': "export const all = ['src/inner.ts', 'src/inside.ts']\n",
+      'tests/list.test.ts': USES('../src/list.ts'),
+      // Read and run in a container.
+      'src/sends.ts':
+        "import { readFileSync } from 'node:fs'\n" +
+        "export const text = () => readFileSync(new URL('./inside.ts', import.meta.url), 'utf8')\n",
+      'src/inside.ts': "import './deep-inside.ts'\n",
+      'src/deep-inside.ts': '',
+      'tests/sends.test.ts': USES('../src/sends.ts'),
+      'src/loads.ts':
+        "const beside = (f: string) => new URL(f, import.meta.url).href\nexport const late = () => import(beside('./late.ts'))\n",
+      'src/late.ts': '',
+      'tests/loads.test.ts': USES('../src/loads.ts'),
+      'src/parts/a.ts': "import '../part-of-a.ts'\n",
+      'src/part-of-a.ts': '',
+      'tests/helpers/part.ts':
+        'export const part = (n: string) => import(`../../src/parts/${n}.ts`)\n',
+      'tests/part.test.ts': USES('./helpers/part.ts'),
+      'tests/folder.test.ts': NAMES('src/parts'),
+    })
+    for (const file of ['src/inner.ts', 'src/deep.ts'])
+      assertPicks(root, [file], ['tests/outer.test.ts'])
+    for (const file of ['src/inside.ts', 'src/deep-inside.ts'])
+      assertPicks(root, [file], ['tests/sends.test.ts'])
+    assertPicks(root, ['src/late.ts'], ['tests/loads.test.ts'])
+    assertPicks(root, ['src/parts/a.ts'], ['tests/folder.test.ts', 'tests/part.test.ts'])
+    // Only the import carries on: the text of the file in the folder is the same.
+    assertPicks(root, ['src/part-of-a.ts'], ['tests/part.test.ts'])
   })
 
   for (const file of [
@@ -716,9 +756,8 @@ describe('the check before queueing adds recorded failures', () => {
  */
 const graphs = importGraphSession()
 
-describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
-  // Reads (never writes) what this host's gates already derived for the same content; a miss computes. The fixture cases
-  // above and below keep this file's empty cache directory.
+/** Reads (never writes) what this host's gates already derived for the same content; a miss computes. */
+function readsHostCache(): void {
   before(() => {
     const host = process.env.KOVO_HOST_CACHE_DIR
     if (host) process.env.KOVO_TEST_IMPACT_READ_CACHE_DIR = host
@@ -726,6 +765,10 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
   after(() => {
     delete process.env.KOVO_TEST_IMPACT_READ_CACHE_DIR
   })
+}
+
+describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
+  readsHostCache()
   const SHARD = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
   /** The shard suites picked for `changed` (every test fails: the pick must stay scoped). */
   const selectedShards = (
@@ -819,6 +862,88 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
     const index = 'src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
     assert.deepEqual(selectedShards([index]), allShards())
   })
+})
+
+/**
+ * The links of this repository's real files (`scripts/lib/test-impact-links.mts`). A test that the repo rule scan takes off
+ * the always-run list, because it bounded every path that the test reads or starts, has a link to each of those files, and
+ * whatever the picker follows or chooses, the search for the guilty change follows or reaches too.
+ */
+describe('real repo: one set of links', () => {
+  readsHostCache()
+
+  test('a test that does not always run has a link to each file that the scan bounded for it', () => {
+    const scan = graphs.guards(REPO_ROOT)
+    const links = linksFor(REPO_ROOT, [], graphs)
+    const always = new Set(scan.tests)
+    const files = [...links.graph.forward.keys()]
+    const noticedBy = new Map<string, ReadonlySet<string>>()
+    const missing: string[] = []
+    let checked = 0
+    for (const [suite, edges] of scan.edges) {
+      if (always.has(suite)) continue
+      for (const [path, kind] of edges) {
+        // A folder bounds what is in it and what will be. A program that does not exist is no file yet.
+        const bounded =
+          kind === 'directory'
+            ? [
+                `${path}/new.json`,
+                `${path}/deep/new.ts`,
+                ...files.filter(f => f.startsWith(`${path}/`)),
+              ]
+            : !isCodeFile(path) || links.graph.forward.has(path)
+              ? [path]
+              : []
+        for (const file of bounded) {
+          let by = noticedBy.get(file)
+          if (!by) noticedBy.set(file, (by = new Set(links.sure(file, true))))
+          checked++
+          if (file !== suite && !by.has(suite)) missing.push(`${suite} -> ${file}`)
+        }
+      }
+    }
+    assert.ok(checked > scan.edges.size, `${checked} links checked`)
+    assert.deepEqual(missing, [])
+  })
+
+  test('the search for the guilty change follows each link that the picker follows', () => {
+    const links = linksFor(REPO_ROOT, [], graphs)
+    const files = new Set([...links.graph.forward].flatMap(([from, to]) => [from, ...to.keys()]))
+    for (const file of files)
+      for (const changed of [true, false]) {
+        const possible = new Set(links.possible(file, changed))
+        const extra = links.sure(file, changed).filter(by => !possible.has(by))
+        assert.deepEqual(extra, [], file)
+      }
+  })
+
+  for (const file of [
+    'scripts/lib/test-impact-links.mts',
+    'scripts/merge-stream.sh',
+    'scripts/kernel-manifest.json',
+    'src/server/kernel/support/write-held.ts',
+  ])
+    test(`each test that the picker chooses for ${file} is reached`, () => {
+      const pick = computeImpactedTests(REPO_ROOT, [file], { env: {}, graphs })
+      const reach = reachedTests(REPO_ROOT, [file], graphs)
+      assert.deepEqual([pick.mode, reach.mode], ['scoped', 'scoped'], pick.reason)
+      const reached = new Set<string>(reach.closureTests)
+      assert.deepEqual(
+        pick.closureTests.filter(t => !reached.has(t)),
+        [],
+      )
+    })
+
+  for (const [file, own] of [
+    // Its path is put together from a constant folder.
+    ['scripts/stale-script-sweep.mts', 'tests/stale-script-sweep.test.ts'],
+    // A shell part runs it, and the test names only the script that sources the part.
+    ['scripts/lib/merge-stream-sweep-mark.mts', 'tests/r3-01-main-guard.test.ts'],
+  ] as const)
+    test(`an edit to ${file} runs ${own}`, () => {
+      const { closureTests, reason } = computeImpactedTests(REPO_ROOT, [file], { env: {}, graphs })
+      assert.ok(closureTests.includes(own), reason)
+    })
 })
 
 const TP_SCENARIO = 'tests/parity/tp-scenarios/x.json'

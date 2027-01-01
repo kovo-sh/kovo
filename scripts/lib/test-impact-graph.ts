@@ -323,7 +323,9 @@ export function buildImportGraph(
       }
       for (const p of resolvePathLiteral(file, dep.spec)) {
         if (p.kind === 'file') {
-          addEdge(p.rel, 'path', false)
+          // A program that code finds beside itself (`new URL('./x.mjs', import.meta.url)`) is run, here or in a container.
+          const located = !testSide && dep.at.length === 0 && isCodeFile(p.rel)
+          addEdge(p.rel, located ? 'import' : 'path', true)
           sites.add(p.rel, 'file', dep.at)
         } else sites.add(p.rel, 'dir', dep.at)
       }
@@ -336,8 +338,12 @@ export function buildImportGraph(
       } else if (isCode(index)) dynamicOpaque = true // template import rooted at repo root
     }
     for (const call of scan.unknownCalls) {
-      if (call.literals.some(l => resolvePathLiteral(file, l).length > 0)) continue
-      if (isCode(call.index)) dynamicOpaque = true
+      const named = call.literals.flatMap(l => resolvePathLiteral(file, l))
+      if (!isCode(call.index)) continue
+      // `import(new URL('./x.mts', import.meta.url).href)`, or the same through a helper, loads the file it names.
+      for (const p of named)
+        if (p.kind === 'file' && isCodeFile(p.rel)) addEdge(p.rel, 'import', true)
+      if (named.length === 0) dynamicOpaque = true
     }
     if (dynamicOpaque) {
       dynamicFiles.add(file)

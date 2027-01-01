@@ -2,7 +2,8 @@
  * The one set of links between the files of a tree: who can notice that a file changed. The picker (`test-impact.ts`)
  * walks it for `NEAR_IMPORT_STEPS` steps, the search for the change that broke a test (`test-impact-reach.mts`) without a
  * limit. One step leads from a file to
- *   - what imports it, also an import whose name is put together at run time from a known folder;
+ *   - what imports it, also by a name put together at run time below a known folder, and code that finds it beside itself
+ *     (`new URL('./x.mjs', import.meta.url)`);
  *   - the shell scripts that run or source it;
  *   - what names its path: test code, and code that starts programs. Whether it starts the file it names, or only reads or
  *     mentions it, cannot be told for certain, so every such name counts. A file nobody can import (shell, YAML, JSON, a
