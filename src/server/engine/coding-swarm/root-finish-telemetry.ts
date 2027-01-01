@@ -37,12 +37,27 @@ import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { MethodSiblings } from './method-sibling-frontier.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
+import { personaGradesOf } from './access-settlement.ts'
 import type { RouteLedgerTally, SurfaceCoverage } from './seam-surface-adapter.ts'
 import { renderOpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { LeadAnchor } from './swarm-board.ts'
-import { renderNamedRows, type namedOpenRowsOf } from './unproved-operations.ts'
+import type { MinimalSwarmRuntime } from './worker-loop.ts'
+import { renderNamedRows, sealedStillOpenOf, type namedOpenRowsOf } from './unproved-operations.ts'
+
+/** The run counter of sealed access claims the open work still lists (`sealedStillOpenOf`). */
+export const SEALED_STILL_OPEN_COUNTER = 'frontier.sealed_still_open'
+
+/** Record {@link SEALED_STILL_OPEN_COUNTER} once, at the end of a run; a `0` is recorded too, so an absent one is no pass. */
+export function recordFrontierConvergence(
+  { surfaceLedger, personas }: Pick<MinimalSwarmRuntime, 'surfaceLedger' | 'personas'>,
+  recordCounter: (name: string, delta: number) => void,
+): void {
+  const [roster, gradeOf] = [(personas ?? []).map(p => p.id), personaGradesOf(personas ?? [])]
+  const stillOpen = sealedStillOpenOf(surfaceLedger.snapshot(), roster, gradeOf)
+  recordCounter(SEALED_STILL_OPEN_COUNTER, stillOpen)
+}
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>

@@ -136,6 +136,7 @@ test('a database of form 17 gains the index in the numbered step, with its event
     { version: 19, name: 'v19_patch_trial_job' },
     { version: 20, name: 'v20_steps_and_patches' },
     { version: 21, name: 'v21_unfinished_checks' },
+    { version: 22, name: 'v22_mvp_cleanup' },
   ])
   assertKindLookupUsesIndex(storage, runId)
   assert.deepEqual(storage.eventsOfKinds(runId, [KIND]), [{ kind: KIND, detail: { n: 1 } }])

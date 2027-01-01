@@ -18,22 +18,16 @@ import type { MigrationContext } from './store-session.ts'
 
 // Store schema helpers moved verbatim from `src/server/store.ts` (facade re-wires them).
 
-const RETIRED_COLUMNS = {
+/** Columns that step v22 dropped. Only a database that an older Kovo left, opened read-only, still has them. */
+const COLUMNS_BEFORE_V22: Readonly<Record<string, Readonly<Record<string, true>>>> = {
   projects: { environment: true },
   project_assets: { include_subdomains: true, prepared: true, dns_source: true },
   runs: {
     source_mode: true,
     environment_mode: true,
     route_denylist: true,
-    approved_endpoint_patterns: true,
   },
-  approval_requests: {
-    original_judge_decision: true,
-    original_risk_level: true,
-    host_floor: true,
-    fail_safe_reason: true,
-  },
-} as const
+}
 
 /**
  * Runtime columns outside the Drizzle tables: added lazily by `RunsRepository` (`ensureDeclinedOriginsColumn`,
@@ -43,16 +37,12 @@ const RETIRED_COLUMNS = {
  * Allowed by `Store.verifySchema()` on reopened DBs so existing user data dirs remain valid without relaxing drift detection on any unexpected column.
  * For old stores only, nothing new goes here: a new column is a numbered step and a Drizzle column (`applyAdditiveStoreTables` says why).
  *
- * {@link RETIRED_COLUMNS}: no code reads or writes them. An older Kovo added those of `approval_requests` on first use; the numbered
- * migrations still create the others, each with a default. The schema step that drops them (21) also deletes them here.
+ * `runs.approved_endpoint_patterns`: no code reads or writes it. The numbered migrations still create it, with a default.
  */
 export const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<
   Record<string, Readonly<Record<string, true>>>
 > = {
-  projects: RETIRED_COLUMNS.projects,
-  project_assets: RETIRED_COLUMNS.project_assets,
-  runs: { declined_origins: true, label: true, ...RETIRED_COLUMNS.runs },
-  approval_requests: RETIRED_COLUMNS.approval_requests,
+  runs: { declined_origins: true, label: true, approved_endpoint_patterns: true },
   board_messages: Object.fromEntries(
     BOARD_MESSAGE_SOURCE_LEAD_COLUMNS.map(([column]) => [column, true] as const),
   ),
@@ -165,6 +155,20 @@ function tolerateMissingTable(open: StoreSchemaOpen, table: string): boolean {
   }
 }
 
+function tolerateExtraColumn(open: StoreSchemaOpen, table: string, column: string): boolean {
+  const allowed = (columns: Readonly<Record<string, Readonly<Record<string, true>>>>) =>
+    Object.hasOwn(columns, table) && Object.hasOwn(columns[table]!, column)
+  if (allowed(ALLOWED_LAZY_RUNTIME_COLUMNS)) return true
+  switch (open) {
+    case 'migrated':
+      return false
+    case 'read_only_snapshot':
+      return allowed(COLUMNS_BEFORE_V22)
+    default:
+      return assertNever(open, 'StoreSchemaOpen')
+  }
+}
+
 function getDrizzleSchemaTables(): Array<ReturnType<typeof getTableConfig>> {
   const results: Array<ReturnType<typeof getTableConfig>> = []
   for (const value of Object.values(tables)) {
@@ -206,9 +210,6 @@ export function verifyStoreSchema(client: DatabaseSync, open: StoreSchemaOpen): 
     }
     const sqliteByName = new Map(rows.map(r => [r.name, r]))
     const drizzleByName = new Map(config.columns.map(c => [c.name, c]))
-    const allowedLazy = Object.hasOwn(ALLOWED_LAZY_RUNTIME_COLUMNS, config.name)
-      ? ALLOWED_LAZY_RUNTIME_COLUMNS[config.name]!
-      : {}
 
     for (const [colName, drCol] of drizzleByName) {
       const sqCol = sqliteByName.get(colName)
@@ -226,7 +227,7 @@ export function verifyStoreSchema(client: DatabaseSync, open: StoreSchemaOpen): 
     }
 
     for (const colName of sqliteByName.keys()) {
-      if (!drizzleByName.has(colName) && !Object.hasOwn(allowedLazy, colName)) {
+      if (!drizzleByName.has(colName) && !tolerateExtraColumn(open, config.name, colName)) {
         drift.push(`unexpected column "${config.name}.${colName}"`)
       }
     }

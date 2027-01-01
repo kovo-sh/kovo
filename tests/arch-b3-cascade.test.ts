@@ -36,8 +36,7 @@ function withTempStore(
 
 const RUN_SCOPED_TABLES = [
   'runs', 'assignments', 'facts', 'graph_edges', 'threat_models',
-  'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'approval_requests',
-  'approval_leases', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
+  'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
   'evidence', 'findings', 'patch_proposals', 'reports',
   'messages', 'events', 'endpoints', 'endpoint_params', 'api_dependencies',
   'second_order_canaries', 'board_members', 'board_messages',
@@ -163,18 +162,6 @@ function seedFullRunGraph(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(exchangeId, run.id, origin, 'GET', '/api/items', '{}', '{}', '{"ok":true}')
   }
-
-  // Rows an older Kovo left in the retired approval tables: deleting the run removes them too.
-  store.client.prepare(
-    `INSERT INTO approval_requests (id, run_id, assignment_id, scope_revision, origin, method, path_and_query, rationale,
-       request_preview, status, expires_at, created_at)
-     VALUES (?, ?, ?, 1, ?, 'POST', '/api/items', 'Verify write path', 'POST /api/items', 'denied', ?, ?)`,
-  ).run(randomUUID(), run.id, assignmentId, origin, now + 60_000, now)
-  store.client.prepare(
-    `INSERT INTO approval_leases (id, run_id, scope_revision, origin, method, route_pattern, status, created_by, created_at,
-       updated_at)
-     VALUES (?, ?, 1, ?, 'POST', '/api/items', 'revoked', 'operator', ?, ?)`,
-  ).run(randomUUID(), run.id, origin, now, now)
 
   const evidenceId = randomUUID()
   store.db.insert(schema.evidence).values({
@@ -498,11 +485,7 @@ test('schema authority: zero DDL drift across all schema.ts tables, columns, def
   assert.ok(schemaTables.length > 0, 'Expected Drizzle schema tables to be exported by schema.ts')
 
   // Derive expected table set from Drizzle config and confirm exact parity with non-virtual, non-ledger SQLite tables.
-  // No code reads or writes the two retired approval tables; the schema step that drops them (21) ends this allowance.
-  const drizzleTableNames = [
-    ...schemaTables.map(t => t.config.name),
-    ...['approval_leases', 'approval_requests'],
-  ].sort()
+  const drizzleTableNames = schemaTables.map(t => t.config.name).sort()
   const sqliteManagedTables = (store.client.prepare(
     `SELECT name FROM sqlite_master
      WHERE type = 'table'
@@ -811,9 +794,9 @@ test('raw SQL intermediate cascades on assignments, endpoints, and replay_specs'
     0,
   )
 
-  // 3. Deleting an assignment cascades facts, broker_exchanges, approval_requests, evidence
+  // 3. Deleting an assignment cascades facts, broker_exchanges, evidence
   store.client.prepare('DELETE FROM assignments WHERE id = ?').run(seeded.assignmentId)
-  for (const table of ['facts', 'broker_exchanges', 'approval_requests', 'evidence'] as const) {
+  for (const table of ['facts', 'broker_exchanges', 'evidence'] as const) {
     const count = Number(
       (store.client.prepare(`SELECT count(*) AS c FROM ${table} WHERE assignment_id = ?`).get(seeded.assignmentId) as { c: number }).c,
     )

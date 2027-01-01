@@ -22,6 +22,8 @@ import type { OperationParts } from '../../core/url/lead-operation-key.ts'
 import { type ParamName, schemaParamNameOf } from '../../protocol/param-name.ts'
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
 import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
+import type { SiblingPersona } from './method-sibling-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 
 /** What a request presented. `signed_in`: a persona's own session. `unrecorded`: signed out, and no record says. */
@@ -176,6 +178,19 @@ export interface PersonaGrade {
   readonly rank: number | null
   /** Its host-attested tenant (`null`: none attested, which it shares with nobody). */
   readonly tenant: string | null
+}
+
+/** Reads each persona of the run's roster its grade; one the roster does not hold is ordered against nobody. */
+export function personaGradesOf(
+  roster: readonly SiblingPersona[],
+): (persona: string) => PersonaGrade {
+  const grades = new Map(
+    roster.map(({ tenant = null, role = null, ...p }) => [
+      p.id,
+      { rank: declaredPersonaRank({ ...p, role }), tenant },
+    ]),
+  )
+  return persona => grades.get(persona) ?? { rank: null, tenant: null }
 }
 
 /** A signed-in persona the app acted for on one operation. */

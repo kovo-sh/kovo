@@ -4,7 +4,7 @@
  *   - CLEAN: a request answered `200` that changes nothing and renders a prefilled foreign label backs no write claim;
  *   - TP: a `POST` search that leaks a foreign mint still convicts as a disclosure; an attested change, as a write;
  *   - COLLAPSE: a `GET` and a `POST` that show one mint through one cited span are one row, in a resumed close too;
- *   - TWIN: another mint, another span or another operation of the same method keeps its own row.
+ *   - TWIN: another mint, span, route (whatever its method) or actor scope keeps its own row.
  * SYNTHETIC app and capsules.
  */
 import assert from 'node:assert/strict'
@@ -220,7 +220,7 @@ async function scanOf(t: TestContext, capsules: readonly KernelInputSnapshotV1[]
   return { ...s, rows, folded }
 }
 
-describe('one mint through one cited span is one root cause, whatever the method', () => {
+describe('one mint through one cited span of one route is one root cause, whatever the method', () => {
   test('GET and POST: both are argued, one row stands, and the other names it', async t => {
     const s = await scanOf(t, [leaking('GET'), leaking('POST')])
     const { argued } = await s.close(s.open(), 'complete', async () => CONVICTS)
@@ -271,6 +271,17 @@ describe('one mint through one cited span is one root cause, whatever the method
     ['another mint', leaking('POST', { mint: 'kovo_beef00112233445566778899' }), CONVICTS],
     ['another span', leaking('POST'), ELSEWHERE],
     ['another operation of one method', leaking('GET', { path: `${ROTATE}/all` }), CONVICTS],
+    ['another method on a nested route', leaking('POST', { path: `${ROTATE}/all` }), CONVICTS],
+    [
+      'another method on a sibling route',
+      leaking('POST', { path: ROTATE.replace(/[^/]+$/, 'export') }),
+      CONVICTS,
+    ],
+    [
+      'the same-tenant role question beside the cross-tenant one',
+      { ...leaking('POST'), oracle: 'intra_tenant_rbac' },
+      CONVICTS,
+    ],
   ] as const)
     test(`TWIN: ${what} keeps its own row`, async t => {
       const s = await scanOf(t, [leaking('GET'), other])

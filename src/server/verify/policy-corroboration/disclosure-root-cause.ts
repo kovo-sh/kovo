@@ -1,14 +1,17 @@
 /**
- * One unguarded code path that answers several methods is one defect: a `GET` and a `POST` that disclose the same host mints
- * through the same cited lines are one root cause, so one conviction row. Which lines expose the data is known only once
+ * One unguarded route that answers several methods is one defect: a `GET` and a `POST` of one route that disclose the same
+ * host mints to the same actors through the same cited lines are one root cause, so one conviction row. Which lines expose the data is known only once
  * a reviewer cited them and the host resolved them, so this is asked as a conviction settles, never before a review.
  *
- * Anything less than an exact match keeps its own row: another mint, another span, another origin or contract, a signed-in
- * and a signed-out reader, two requests of one method, or a disclosure that the probe's own decoded answer does not show.
+ * Anything less than an exact match keeps its own row: another mint, another span, another origin, contract or actor scope (a
+ * tenant filter leaves a role gap open), another route or protocol operation (a guard on one leaves the other open, even
+ * behind one shared loader), a signed-in and a signed-out reader, two requests of one method, an operation the host could
+ * not decode, or a disclosure that the probe's own decoded answer does not show.
  */
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import { leadOperationKeyCovers, splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import { counterpartyMintsOf } from './readback-delta.ts'
@@ -55,7 +58,7 @@ export function disclosureRootCauseOf(
     question,
     disclosedMintSeal,
   }: {
-    readonly lead: Pick<StoredVerificationLead, 'origin'>
+    readonly lead: Pick<StoredVerificationLead, 'origin' | 'operationKey'>
     readonly question: ReviewQuestion
     readonly disclosedMintSeal: string
   },
@@ -63,7 +66,11 @@ export function disclosureRootCauseOf(
   /** The reply's citations, which the verified spans of a conviction follow one by one. */
   citations: readonly Pick<RoledCitation, 'role'>[],
 ): string {
-  if (disclosedMintSeal === 'none') return 'none'
+  const { operationKey } = lead
+  // An undecoded key does not even cover itself: two such requests may be two operations.
+  if (disclosedMintSeal === 'none' || !leadOperationKeyCovers(operationKey, operationKey))
+    return 'none'
+  const { contract, actor } = reviewTermsOf(question)
   const exposing = citedSpans.flatMap((s, i) =>
     citations[i]?.role === 'unguarded_path'
       ? [JSON.stringify([s.path, s.startLine, s.endLine, s.spanSha256])]
@@ -73,7 +80,9 @@ export function disclosureRootCauseOf(
     ? 'none'
     : sealOf([
         normalizeOrigin(lead.origin),
-        reviewTermsOf(question).contract,
+        splitLeadOperationKey(operationKey).path,
+        contract,
+        actor,
         disclosedMintSeal,
         [...new Set(exposing)].toSorted(),
       ])

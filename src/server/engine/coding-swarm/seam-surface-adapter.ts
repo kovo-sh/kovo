@@ -46,9 +46,8 @@ import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operat
 import type { ParamName, SentParams } from '../../protocol/sent-params.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
-import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
 import { graphqlOperationSuffix } from '../../discovery/declared-spec-operation.ts'
-import type { PersonaGrade } from './access-settlement.ts'
+import { type PersonaGrade, personaGradesOf } from './access-settlement.ts'
 import { frontierItemsOf, getOnlyWorkOf } from './board-frontier.ts'
 import type { FrontierItem, TracedSink } from './board-frontier.ts'
 import {
@@ -205,10 +204,7 @@ export class RunSurfaceAdapter {
     })
     this.settlement = new RouteLedgerSettlement(target, o.counter)
     this.personas = o.personas.map(p => p.id)
-    const grades = new Map<string, PersonaGrade>()
-    for (const { tenant = null, role = null, ...p } of o.personas)
-      grades.set(p.id, { rank: declaredPersonaRank({ ...p, role }), tenant })
-    this.gradeOf = persona => grades.get(persona) ?? { rank: null, tenant: null }
+    this.gradeOf = personaGradesOf(o.personas)
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.onAnomaly = o.onAnomaly
   }
