@@ -13,7 +13,7 @@ import {
 } from './stack-engine.mjs'
 import { beforeNewServer, newServerWorks, orLabsAsBefore, unhealthyError } from './stack-back.mjs'
 import {
-  COPY_GATE_SERVICE, SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
+  COPY_GATE_SERVICE, SERVICES, dataVolumeName, materializeStack, renderPinFile, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
 import { followWork, refusedError, watchRefusal } from './server-refusal.mjs'
 import { onlyOtherKovo, readEngine } from './stack-owner.mjs'
@@ -47,9 +47,9 @@ import {
 export { STATE_FILE, readState }
 export {
   BUNDLED_COMPOSE, BUNDLED_COPIES, BUNDLED_SECCOMP, COMPOSE_FILE, COPIES_NETWORKS, COPIES_VOLUMES, COPY_GATE_SERVICE, DEFAULT_BIND,
-  DEFAULT_PORT, DEFAULT_PROJECT, LOCAL_LAB_FILE, PIN_FILE,
-  SECCOMP_FILE, SERVICES, USER_OVERRIDE_FILE, composeFiles, dataVolumeName, localLabConsent, materializeStack, pulledImages, readDotEnv,
-  recordPulledImage, renderLocalLabFile, renderPinFile, scratchVolumeName, stackPaths, writeAtomic, writeState,
+  DEFAULT_PORT, DEFAULT_PROJECT, PIN_FILE, RETIRED_LAB_FILE,
+  SECCOMP_FILE, SERVICES, USER_OVERRIDE_FILE, composeFiles, dataVolumeName, materializeStack, pulledImages, readDotEnv,
+  recordPulledImage, renderPinFile, scratchVolumeName, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
 export {
   ManagedEngineError, UsersDockerDownError, compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, dockerTime, engineHome, isOwnEngine,
@@ -64,22 +64,21 @@ export {
 export { pullProxyImage, pullStackImages }
 
 /**
- * Write the consent overlay and recreate the `kovo` service through the normal `kovo up` path (the image this CLI
- * pins, same port and bind), waiting for /health. Callers invoke it only when the running server lacks the opt-in, so it
- * runs once. A tag an older CLI saved is not passed on: after a reinstall it would name a server this CLI refuses. Nobody asked for
- * this restart, so it turns private copies neither on nor off, whatever switch the command that needs it was given.
- * @returns {ReturnType<import('./lab-network.mjs').EnableLocalLab>}
+ * Start the `kovo` service for a lab boot through the normal `kovo up` path (the image this CLI pins, same port and bind), waiting
+ * for /health: it is off, or runs the image of an older CLI. A tag an older CLI saved is not passed on: after a reinstall it would
+ * name a server this CLI refuses. Nobody asked for this restart, so it turns private copies neither on nor off, whatever switch the
+ * command that needs it was given.
+ * @returns {Promise<{ kind: 'started' } | { kind: 'failed', reason: string, fixes: import('./lab-network.mjs').KovoFix[] }>}
  */
-export async function enableLocalLab(ctx, home) {
-  writeAtomic(stackPaths(home).localLab, renderLocalLabFile())
+export async function restartServer(ctx, home) {
   try {
     await startStack({ ...ctx, env: { ...ctx.env, KOVO_LAB_COPIES: hasCopyGate(home) ? '1' : '' } }, { json: true, dir: home })
-    return { kind: 'enabled' }
+    return { kind: 'started' }
   } catch (error) {
     if (isQuestion(error)) throw error
     const hint = error instanceof CliError && error.hint ? ` ${error.hint}` : ''
     const message = String(error?.message ?? error).replace(/\.$/, '')
-    const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`, { max: Number.POSITIVE_INFINITY })
+    const reason = redactText(`Kovo could not restart: ${message}.${hint}`, { max: Number.POSITIVE_INFINITY })
     return { kind: 'failed', reason, fixes: errorFixes(error) }
   }
 }

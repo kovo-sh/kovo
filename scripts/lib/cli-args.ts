@@ -12,8 +12,7 @@ import {
 } from './cli-auditor-backend-args.ts'
 
 /** `--budget-requests` defaults and the one CLI ceiling (the parser bound; the run row is never clamped below it). */
-export const CLI_DEFAULT_BUDGET_REQUESTS = 4_000
-export const CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS = 10_000
+export const CLI_DEFAULT_BUDGET_REQUESTS = 10_000
 export const CLI_MAX_BUDGET_REQUESTS = 25_000
 /** `--lab-port` / `--lab-health` defaults for a CLI-booted lab stack. */
 export const CLI_DEFAULT_LAB_PORT = 8080
@@ -48,8 +47,6 @@ export interface CliOptions {
   budgetRequests?: number
   sarifPath?: string
   failOn: FailOnSeverity
-  /** Always true: every scan is of a local lab. The `--local-lab` flag no longer changes anything. */
-  localLab: true
   composeFile?: string
   labPort?: number
   labHealthPath?: string
@@ -101,7 +98,7 @@ export function formatCliHelp(): string {
     '  kovo agent-help [--json]                          Print the coding-agent guide (docs/agent/SKILL.md)',
     '',
     'Options:',
-    '  --repo <path>              Local repository path to mount read-only into /repos (repeatable)',
+    '  --repo <path>              Local source repository, mounted read-only into /repos (required; repeatable)',
     '  --diff-base <ref>          PR-diff CI mode: scope audit to `git diff --name-only <ref>...HEAD`',
     '  --origin <url>             Target on this computer or in one of its labs: localhost, 127.0.0.1, a .localhost',
     '                             name or a lab container name, with an optional port (repeatable)',
@@ -112,11 +109,10 @@ export function formatCliHelp(): string {
     '  --max-rps <n>              Max requests per second per origin (default: 5)',
     '  --budget-usd <n>           Max LLM spend budget in USD (default: 15)',
     `  --budget-requests <n>      Max brokered requests, 0..${CLI_MAX_BUDGET_REQUESTS} ` +
-      `(default: ${CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS})`,
+      `(default: ${CLI_DEFAULT_BUDGET_REQUESTS})`,
     '  --sarif <path>             Write OASIS SARIF 2.1.0 report JSON to path (Tier 2 Live Verified and Tier 3',
     '                             Source-Evidenced rows are kind "review": never confirmed, never an exit code)',
     '  --fail-on <severity>       Exit code 2 threshold: critical|high|medium|low (default: high)',
-    '  --local-lab                Deprecated, does nothing: every scan is of a local lab',
     '  --compose <file>           Docker Compose file relative to --repo for the lab stack',
     `  --lab-port <n>             Internal port for the lab container (default: ${CLI_DEFAULT_LAB_PORT})`,
     `  --lab-health <path>        Health check path for the lab container (default: ${CLI_DEFAULT_LAB_HEALTH_PATH})`,
@@ -156,7 +152,7 @@ export function formatCliHelp(): string {
   ].join('\n')
 }
 
-/** The normalized origin, or a throw. A scan always asks for a lab origin; `retest` and `auth-capture` still pass a flag. */
+/** The normalized origin, or a throw. `scan` and `auth-capture` always ask for a lab origin; `retest` passes a flag. */
 export function validateOriginForCli(raw: string, localLab: boolean): string {
   return assetOriginForEnvironment(localLab ? 'local-lab' : 'public').parse(raw)
 }
@@ -175,7 +171,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       maxRps: 5,
       budgetUsd: 15,
       failOn: 'high',
-      localLab: true,
       iast: false,
       fix: false,
       outputDir: resolve('.kovo', 'cli-run'),
@@ -196,7 +191,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     maxRps: 5,
     budgetUsd: 15,
     failOn: 'high',
-    localLab: true,
     iast: false,
     fix: false,
     outputDir: resolve('.kovo', `cli-run-${Date.now()}`),
@@ -295,11 +289,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         i++
         break
       }
-      case '--local-lab':
-        console.error(
-          '[kovo] --local-lab is deprecated and does nothing: every scan is of a local lab.',
-        )
-        break
       case '--compose':
         opts.composeFile = nextValue(arg, i).trim()
         i++

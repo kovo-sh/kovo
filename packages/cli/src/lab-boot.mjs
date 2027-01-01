@@ -22,7 +22,6 @@
 //             there (`lab-host-wall.mjs`); only then does anything of the app start
 //             every lab also gets `kovo-ext`, Kovo's mail catcher and sign-in provider (`lab-ext.mjs`), and Kovo's
 //             Supabase stack when `.kovo/lab.json` turns it on (`lab-supabase.mjs`)
-//   consent   the running Kovo server must carry KOVO_ALLOW_LOCAL_LAB=1 (else enable it once via the CLI overlay)
 //   health    attach the Kovo server to the entry service's network (no alias), give the entry service its lab-unique
 //             names through a compose override on stdin, and probe the origin from inside the Kovo server
 //   emulate   send every Emulate service a random credential Kovo never seeded, from inside the Kovo server; any 2xx
@@ -92,7 +91,7 @@ import { readLabModel } from './lab-model.mjs'
 import { foreignAddresses, foreignRefusal, labOrigin, readNamedLab } from './lab-own-names.mjs'
 import { labMounts, recordLabMounts, startAgain, stopForNewStart, tellingStops } from './lab-mounted-files.mjs'
 import {
-  consentedKovoContainer,
+  kovoContainer,
   diagnoseReach,
   joinNetwork,
   lastLine,
@@ -191,7 +190,6 @@ export { readLabRecord, recordLabHostPorts } from './lab-record.mjs'
  * @typedef {import('./lab-boot-result.mjs').CredentialCheck} CredentialCheck
  * @typedef {import('./lab-boot-result.mjs').LabBootResult} LabBootResult
  * @typedef {import('./lab-boot-result.mjs').LabRpc} LabRpc
- * @typedef {import('./lab-boot-result.mjs').EnableLocalLab} EnableLocalLab
  * @typedef {import('./lab-boot-result.mjs').LabProgress} LabProgress
  * @typedef {import('./lab-boot-result.mjs').LabBootInput} LabBootInput
  * @typedef {import('./lab-boot-result.mjs').LabCtx} LabCtx
@@ -554,10 +552,7 @@ async function bootLab(ctx, input, secrets, egress) {
   // Another lab may have started meanwhile.
   const still = await beside()
   if (still.kind === 'refused') return failed('start', 'kovo', [], still.reason + (await stop()), still.fixes)
-  const askedAt = ctx.now()
-  const kovo = await consentedKovoContainer(engine, input.enableLocalLab)
-  // Turning local labs on restarts Kovo, which may download its images first: that uses up none of the lab's time.
-  deadline += ctx.now() - askedAt
+  const kovo = await kovoContainer(engine)
   if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason, kovo.fixes)
   // The entry networks, then any other network an Emulate sidecar answers on (probed after the app answers).
   const networks = new Map(targets.map(t => [t.network.name, t.alias]))

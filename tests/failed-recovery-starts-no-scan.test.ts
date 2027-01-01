@@ -15,6 +15,7 @@ import { Store } from '../src/server/store.ts'
 import { runNode } from './helpers/drainer-fixture.ts'
 import { HARDENED_NODE_FLAGS, spawnKovoServer } from './helpers/kovo-server.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { admitTestRepos } from './helpers/repo-admission.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -149,15 +150,17 @@ for (const recovery of ['works', 'fails'] as const)
 for (const recovery of ['works', 'fails'] as const)
   test(`kovo scan over the directory of a dead scan: recovery ${recovery}`, async t => {
     const { root, env, runId, status, kinds, before } = await crashed(t, recovery)
+    const scanEnv = { ...env, HOME: join(root, 'home'), KOVO_DATA_DIR: join(root, 'operator') }
+    admitTestRepos(scanEnv)
     // The dead run saved no checkpoint, so a scan that gets past recovery ends at once, and asks no model.
     const scan = ['scan', '--origin', 'http://127.0.0.1:9', '--resume-run', runId]
     const r = await runNode(
       t,
       [
         ...[...HARDENED_NODE_FLAGS, join(ROOT, 'scripts/cli.ts'), ...scan],
-        ...['--output-dir', join(root, 'out')],
+        ...['--repo', join(ROOT, 'tests/helpers'), '--output-dir', join(root, 'out')],
       ],
-      { ...env, KOVO_DATA_DIR: join(root, 'operator') },
+      scanEnv,
       ROOT,
     )
     assert.equal(r.code, 1, r.stderr)

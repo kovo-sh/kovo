@@ -251,7 +251,7 @@ test('a typed boot looks at the other labs before Kovo starts, and says it also 
         },
         sandbox: { ...ctx, env, err: () => {} },
       }),
-      enableLocalLab: async () => {
+      restartServer: async () => {
         events.push('Kovo starts')
         return { kind: 'failed', reason: 'no image', fixes: [] }
       },
@@ -279,9 +279,9 @@ test('the typed boot of the lab behind the link goes on, and starts Kovo for it'
     ...{ stdout: text => (stdout += text), stderr: () => {} },
     setup: {
       ...setup,
-      enableLocalLab: async () => {
+      restartServer: async () => {
         started.push('Kovo')
-        return { kind: 'enabled' }
+        return { kind: 'started' }
       },
       labBoot: async (_ctx, { repo }) => {
         started.push(repo)

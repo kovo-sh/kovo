@@ -38,10 +38,9 @@ Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
   doctor    Diagnose Node, Docker, compose, stack files, health, and isolation
 
 Scanning (Web-RPC against the running server):
-  scan      Create a project + run for --origin URLs and wait for results
-  runs      list | inspect | export | approvals | approve | deny | stop | pause | resume | budget <run-id>
+  scan      Scan an app in its lab and wait for results
+  runs      list | inspect | export | stop | pause | resume | budget <run-id>
   persona   add | list | remove | test | subscribe: the test accounts Kovo signs in as (pass them to scan --persona)
-  target    confirm <url> | show | clear: record the user's permission to scan a live staging/production app
 
 Coding agents:
   guide     Print the guide for setup, lab and first scan, or one of its pages
@@ -65,9 +64,7 @@ const withVendors = async module => {
   const [loaded] = await Promise.all([module, import('./lab-vendor-catalog.mjs').then(catalog => catalog.loadVendorServices())])
   return loaded
 }
-const [persona, runControl, runs, target] = [
-  () => import('./persona.mjs'), () => import('./run-control.mjs'), () => import('./runs.mjs'), () => import('./live-target.mjs'),
-]
+const [persona, runControl, runs] = [() => import('./persona.mjs'), () => import('./run-control.mjs'), () => import('./runs.mjs')]
 
 /** Only where this Kovo makes private copies of labs. */
 const NO_COPIES = 'With KOVO_LAB_COPIES=0 in the environment, Kovo starts without private copies of labs and removes those there are.'
@@ -173,7 +170,7 @@ its memory is free. Data volumes (projects, runs, findings) are kept unless --vo
 
 Install or resume the sandbox and Kovo stack, connect OpenRouter, and choose an app.
 \`npx @kovo-sh/cli setup\` first installs Kovo into ~/.kovo and puts \`kovo\` on the PATH.
-Use --app-current, --app-folder <path>, --app-github <url>, or --app-url <url> to select the app.
+Use --app-current, --app-folder <path>, --app-github <url>, or --app-url <url> (an app that runs on this computer) to select the app.
 With --json, setup never waits for the OpenRouter browser sign-in: it continues in the background (15 minutes);
 \`kovo wait --json\` ends when it is over. In your own terminal, setup waits for the sign-in and goes on by itself.
 Use --key-stdin to read an existing OpenRouter key from stdin.
@@ -360,7 +357,7 @@ Exits 1 if any required check fails.`,
     options: {
       ...DIR, ...CONN,
       origin: { type: 'string', multiple: true },
-      project: str, name: str, repo: str, goal: str, tier: str, persona: { type: 'string', multiple: true },
+      project: str, goal: str, tier: str, persona: { type: 'string', multiple: true },
       budget: str, 'budget-usd': str, 'max-rps': str, wait: bool, 'no-wait': bool, timeout: str,
       sarif: str, markdown: str, json: bool, 'fail-on': str,
     },
@@ -368,33 +365,28 @@ Exits 1 if any required check fails.`,
     run: ({ cmdScan }, ctx, flags) => cmdScan(ctx, flags),
     help: `Usage: kovo scan --origin <url> [--origin <url> ...] [options]
 
-Create a project and run on the running Kovo server, approve the requested origins, wait for the
-run to finish, and gate on verified findings. A scan of one app runs for up to 25 minutes and then checks what it
+Start a run of an app in one of Kovo's labs on the running Kovo server, wait for the run to
+finish, and gate on verified findings. A scan of one app runs for up to 25 minutes and then checks what it
 found, which can take as long again; it never spends more than its budget. Run in the repo of a lab Kovo booted, it scans that lab's
 project; the envelope lists the project's test accounts in data.personas. When the run's app is a
 local repo Kovo booted, the readable results (report.md, findings.json, findings.sarif, run.json) go to
 <repo>/.kovo/runs/<run-id>/.
 
-A live app (any origin that is not a lab Kovo booted) needs the user's permission first: the first scan stops with
-needs_human (exit 3) and a question to relay, answered with \`kovo target confirm\`. Live scans default to
---max-rps 10 and --budget quick; production scans run read-only and refuse --tier 3.
+Kovo scans only apps in a lab that it booted (\`kovo lab boot\`). Any other origin is refused (exit 8).
 
 While waiting, the scan also stops with needs_human (exit 3) when the run waits for the user: a step to approve
-(answered with \`kovo runs approve|deny\`), a spent budget (\`kovo runs budget --resume\`) or a pause
+in the dashboard, a spent budget (\`kovo runs budget --resume\`) or a pause
 (\`kovo runs resume\`). The envelope names the exact command for each answer; the run keeps waiting meanwhile.
 
 Options:
-  --origin <url>        Origin to scan (repeatable; at most one live app). In a lab it says which lab: a scan covers
-                        every address of its project
-  --project <id>        Reuse an existing project (new --origin values are added to it)
-  --name <text>         Project name for a new project
-  --repo <url>          Source repository URL recorded as run context
+  --origin <url>        Origin in the lab to scan (repeatable). It says which lab: a scan covers every address of its project
+  --project <id>        Project of the lab to scan (new --origin values are added to it)
   --goal <text>         Run goal (default: find and verify exploitable vulnerabilities)
   --tier <0-3>          Capability tier (default 2 with --persona, else the server default)
   --persona <handle|id> Sign in as this test account of the project (repeatable; see \`kovo persona list\`)
   --budget <preset>     Spend cap: quick ($10), standard ($25, default) or deep ($50)
   --budget-usd <n>      Custom spend cap in USD (0.1-500; not with --budget)
-  --max-rps <n>         Max requests per second per origin (live apps: default 10)
+  --max-rps <n>         Max requests per second per origin
   --no-wait             Print the run id and return immediately
   --timeout <sec>       Overall timeout (default 3600); the run is stopped on timeout
   --sarif <path>        Write a SARIF report
@@ -404,9 +396,8 @@ Options:
   --url, --token        Server and session (default: saved session / KOVO_URL / KOVO_TOKEN)
 
 Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified findings >= --fail-on ·
-            1 error, timeout, auth failure, or incomplete run · 3 live app not confirmed yet, or the run
-            waits for the user (approval, budget, pause) ·
-            8 unknown --budget, or --budget with --budget-usd`,
+            1 error, timeout, auth failure, or incomplete run · 3 the run waits for the user (approval,
+            budget, pause) · 8 an origin outside Kovo's labs, unknown --budget, or --budget with --budget-usd`,
   },
   runs: {
     subcommands: {
@@ -424,23 +415,6 @@ Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified find
         options: { ...DIR, ...CONN, repo: str, format: str, out: str, json: bool },
         load: runs,
         run: ({ cmdRunsExport }, ...given) => cmdRunsExport(...given),
-      },
-      approvals: {
-        options: { ...DIR, ...CONN, json: bool },
-        load: runControl,
-        run: ({ cmdRunsApprovals }, ...given) => cmdRunsApprovals(...given),
-      },
-      approve: {
-        options: { ...DIR, ...CONN, all: bool, scope: str, json: bool },
-        load: runControl,
-        run: ({ cmdRunsApprove }, ...given) => cmdRunsApprove(...given),
-        positionals: Infinity,
-      },
-      deny: {
-        options: { ...DIR, ...CONN, all: bool, json: bool },
-        load: runControl,
-        run: ({ cmdRunsDeny }, ...given) => cmdRunsDeny(...given),
-        positionals: Infinity,
       },
       stop: {
         options: { ...DIR, ...CONN, json: bool },
@@ -468,11 +442,6 @@ Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified find
   kovo runs inspect <run-id> [--json]
   kovo runs export <run-id> [--repo <path>] [--json]
   kovo runs export <run-id> --format sarif|markdown|json [--out <path>] [--json]
-  kovo runs approvals <run-id> [--json]
-  kovo runs approve <run-id> <approval-id>... [--json]   (each step once)
-  kovo runs approve <run-id> <approval-id> --scope once|route|prefix [--json]
-  kovo runs deny <run-id> <approval-id>... [--json]
-  kovo runs approve|deny <run-id> --all       (in your own terminal: shows the steps and asks)
   kovo runs stop|pause|resume <run-id> [--json]
   kovo runs budget <run-id> --budget-usd <n> [--resume] [--json]
 
@@ -483,9 +452,6 @@ export: (re)write the readable results into <repo>/.kovo/runs/<run-id>/: report.
 findings.sarif (SARIF 2.1.0) and run.json, secrets redacted; <repo>/.kovo/.gitignore keeps runs/ out of git.
 Without --repo, Kovo writes to the local repo it booted for the run's project and skips URL apps.
 --format/--out print one report instead (SARIF by default), or write it to --out (needed with --json).
-approvals/approve/deny: the steps a run waits on before sending them to the app. Approve or deny only with the
-user's own answer, and name the steps they saw: with --json, --all decides nothing and names the steps.
---scope route|prefix also allows similar requests for a while (default once).
 budget: raise the run's spend cap (USD, up to 500); --resume continues a budget-paused run.
 
 Common options: --url <url>, --token <hex>, --dir <path>`,
@@ -605,39 +571,6 @@ Options:
   --checkout-path <p>   The app's path that redirects to Stripe Checkout (subscribe)
   --json                One kovo.agent/v1 envelope
   --url, --token, --dir Server, session and Kovo home (default: saved session / KOVO_URL / KOVO_TOKEN)`,
-  },
-  target: {
-    subcommands: {
-      confirm: {
-        options: { ...DIR, environment: str, 'owner-confirmed': bool, approvals: str, 'staging-unavailable': str, json: bool },
-        load: target,
-        run: ({ cmdTargetConfirm }, ...given) => cmdTargetConfirm(...given),
-      },
-      show: {
-        options: { ...DIR, json: bool },
-        load: target,
-        run: ({ cmdTargetShow }, ...given) => cmdTargetShow(...given),
-      },
-      clear: {
-        options: { ...DIR, json: bool },
-        load: target,
-        run: ({ cmdTargetClear }, ...given) => cmdTargetClear(...given),
-      },
-    },
-    help: `Usage:
-  kovo target confirm <url> --environment staging|production --owner-confirmed --approvals review|auto
-      [--staging-unavailable <reason>] [--json]
-  kovo target show [--json]
-  kovo target clear [--json]
-
-Record the user's own answer before Kovo scans a live app (not a lab Kovo booted). Only run confirm after the user
-said, in their own words, that the app is staging or production and that they own it or have written permission
-to test it. Production also needs their reason why staging is not available (--staging-unavailable).
---approvals records the user's own choice: review (they approve every risky request) or auto (Kovo approves
-low-risk requests itself and asks about the rest; it always asks before deleting data, sending email or text
-messages, payments, and account, role or permission changes).
-One app is confirmed at a time: confirming another URL replaces it. Scans then default to 10 requests per second
-and the quick spend preset; production scans run read-only.`,
   },
   mcp: {
     options: { ...DIR, ...CONN },

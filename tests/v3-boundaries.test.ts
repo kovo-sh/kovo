@@ -330,12 +330,11 @@ test('A6 CLI: exit codes 0/1/2, --help, flag validation, local-lab gate, 0600 pe
   assert.equal((await run(['scan', '--bogus-flag'])).code, 1)
   assert.equal((await run(['scan', '--tier', '7', '--origin', 'example.com'])).code, 1)
   assert.equal((await run(['scan'])).code, 1, 'no target is a usage error')
-  // Only a lab on this computer is a target, with or without the deprecated flag.
-  for (const args of [['--local-lab', '--origin', 'https://example.com'], ['--origin', 'http://192.168.1.20:8080']]) {
-    const refused = await run(['scan', ...args], { KOVO_ALLOW_LOCAL_LAB: undefined })
+  // Only a lab on this computer is a target.
+  for (const origin of ['https://example.com', 'http://192.168.1.20:8080']) {
+    const refused = await run(['scan', '--origin', origin])
     assert.equal(refused.code, 1)
     assert.match(refused.stderr, /Enter an allowed local-lab HTTP\/HTTPS origin/)
-    assert.equal(/--local-lab is deprecated/.test(refused.stderr), args[0] === '--local-lab')
   }
 
   const dir = mkdtempSync(join(tmpdir(), 'kovo-v3-cli-'))
@@ -355,7 +354,7 @@ test('A6 CLI: exit codes 0/1/2, --help, flag validation, local-lab gate, 0600 pe
   assert.equal(opts.tier, 0)
   assert.equal(opts.failOn, 'medium')
   assert.equal(opts.diffBase, 'origin/main')
-  assert.throws(() => parseCliArgs(['scan', '--local-lab', '--no-llm', '--origin', 'http://127.0.0.1:3000']), /--no-llm was retired/)
+  assert.throws(() => parseCliArgs(['scan', '--no-llm', '--origin', 'http://127.0.0.1:3000']), /--no-llm was retired/)
 
   const f = (status: string, severity: Finding['severity'], verificationTier?: string) => ({ status, severity, verificationTier })
   assert.equal(determineExitCode([], 'high', 'complete'), 0)
@@ -370,13 +369,12 @@ test('A6 CLI: exit codes 0/1/2, --help, flag validation, local-lab gate, 0600 pe
   }
 })
 
-test('M5-5 cli.ts parses v4 local-lab flags cleanly', () => {
+test('M5-5 cli.ts parses v4 lab flags cleanly', () => {
   const opts = parseCliArgs([
-    'scan', '--local-lab', '--repo', '/tmp/demo', '--compose', 'docker-compose.yml',
+    'scan', '--repo', '/tmp/demo', '--compose', 'docker-compose.yml',
     '--lab-port', '3000', '--lab-health', '/healthz', '--iast',
     '--sarif', '/tmp/out.sarif', '--tier', '2',
   ])
-  assert.equal(opts.localLab, true)
   assert.equal(opts.composeFile, 'docker-compose.yml')
   assert.equal(opts.labPort, 3000)
   assert.equal(opts.labHealthPath, '/healthz')

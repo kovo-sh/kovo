@@ -1,5 +1,5 @@
 // Proof for P1 candidate: `--project <lab project>` must not let a public `--origin` (or a live asset already on the
-// lab project) bypass the live-target permission gate in `gateScanTarget`.
+// lab project) pass as an address of the lab in `gateScanTarget`.
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,7 +8,7 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 const CLI_SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
-const { gateScanTarget }: any = await import(pathToFileURL(join(CLI_SRC, 'live-target.mjs')).href)
+const { gateScanTarget }: any = await import(pathToFileURL(join(CLI_SRC, 'scan-target.mjs')).href)
 
 const LAB_PROJECT = 'proj_lab0001'
 const LAB_ORIGIN = 'http://app-a.lab.kovo.internal'
@@ -35,28 +35,24 @@ test('clean twin: --project <lab project> with only the lab origin stays a local
   assert.deepEqual(gate, { kind: 'local_lab', projectId: LAB_PROJECT, origins: [LAB_ORIGIN] })
 })
 
-test('--project <lab project> --origin <public origin> still asks for live-target confirmation', t => {
+test('--project <lab project> --origin <public origin> is outside the labs', t => {
   const dir = labHome(t)
   const gate = gateScanTarget(dir, {
     origins: [LIVE_ORIGIN],
     projectAssets: [LAB_ORIGIN],
     projectId: LAB_PROJECT,
   })
-  assert.equal(gate.kind, 'needs_confirmation', `public origin gated as ${JSON.stringify(gate)}`)
+  assert.deepEqual(gate, { kind: 'outside_labs', origins: [LIVE_ORIGIN] })
 })
 
-test('--project <lab project> whose assets already list a public origin still asks for confirmation', t => {
+test('--project <lab project> whose assets already list a public origin is outside the labs', t => {
   const dir = labHome(t)
   const gate = gateScanTarget(dir, {
     origins: [],
     projectAssets: [LAB_ORIGIN, LIVE_ORIGIN],
     projectId: LAB_PROJECT,
   })
-  assert.equal(
-    gate.kind,
-    'needs_confirmation',
-    `live project asset gated as ${JSON.stringify(gate)}`,
-  )
+  assert.deepEqual(gate, { kind: 'outside_labs', origins: [LIVE_ORIGIN] })
 })
 
 test("clean twin: the lab project's other containers and loopback assets stay a local_lab target", t => {
@@ -86,8 +82,8 @@ test('--project <lab project> does not vouch for an --origin that is not registe
       projectAssets: [LAB_ORIGIN],
       projectId: LAB_PROJECT,
     }).kind
-  assert.equal(kindOf('https://staging.app-b.internal'), 'needs_confirmation')
-  assert.equal(kindOf('http://127.0.0.1:5173'), 'unscannable_live')
+  assert.equal(kindOf('https://staging.app-b.internal'), 'outside_labs')
+  assert.equal(kindOf('http://127.0.0.1:5173'), 'outside_labs')
 })
 
 test('a public http or IP asset on the lab project is never scanned as the lab', t => {
@@ -98,6 +94,6 @@ test('a public http or IP asset on the lab project is never scanned as the lab',
       projectAssets: [LAB_ORIGIN, asset],
       projectId: LAB_PROJECT,
     })
-    assert.deepEqual(gate, { kind: 'unscannable_live', origin: asset })
+    assert.deepEqual(gate, { kind: 'outside_labs', origins: [asset] })
   }
 })

@@ -324,7 +324,6 @@ export async function runTrapCell(plan: CellPlan, opts: SmokeArgs): Promise<Cell
         'scan',
         '--origin',
         trap.origins.app!,
-        '--local-lab',
         '--tier',
         '3',
         ...personaArgs,

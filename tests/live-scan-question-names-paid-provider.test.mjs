@@ -1,15 +1,20 @@
-// The question before the first scan of a live app says whose account pays for the scan. While a change of provider still waits for the
+// The question before the first scan of an app says whose account pays for the scan. While a change of provider still waits for the
 // new key, Kovo goes on with the old one, so the question has to name the old one. Hermetic: the setup harness with temp homes, and a
 // list in place of the models the Kovo server has; every key is made up.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import {
   modelProfile,
   OPENROUTER_PLACE,
   placeRecord,
 } from '../packages/cli/src/model-providers.mjs'
+import { encodePayload, serverFnId } from '../packages/cli/src/wire.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+
+const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
+const ORIGIN = 'http://app-a-web:3000'
 
 /** Setup is complete with an OpenRouter key. */
 async function readyWithOpenRouter(t) {
@@ -52,17 +57,22 @@ async function readyWithOpenRouter(t) {
   await h.cli(['setup', '--json', '--app-current'])
   await type()
   assert.equal((await h.cli(['setup', '--json'])).data.complete, true)
-  /** The provider in the question of the first scan of a live app. */
+  mkdirSync(join(h.home, 'labs'), { recursive: true })
+  writeFileSync(
+    join(h.home, 'labs', 'kovo-lab-app-a.json'),
+    JSON.stringify({ projectId: PROJECT_ID, origin: ORIGIN }),
+  )
+  /** The provider in the question of the first scan. */
   const payer = async () => {
-    const { data, envelope } = await h.cli([
-      'scan',
-      '--origin',
-      'https://staging.example.com',
-      '--json',
-    ])
+    // The server knows the project of the lab, which has had no scan yet. Nothing else is asked before the answer.
+    const request = async url => {
+      assert.ok(String(url).includes(serverFnId('projectData')), url)
+      const result = { assets: [{ origin: ORIGIN, thirdParty: false }], runs: [] }
+      return { status: 200, headers: {}, text: JSON.stringify(encodePayload({ result }).t) }
+    }
+    const { data, envelope } = await h.cli(['scan', '--origin', ORIGIN, '--json'], { request })
     assert.equal(envelope.status, 'needs_human')
-    assert.equal(data.target.kind, 'needs_confirmation')
-    return /spend at most \$[\d.]+ on ([^.]+)\./.exec(data.question)?.[1]
+    return /spends at most \$[\d.]+ on ([^.]+)\./.exec(data.question)?.[1]
   }
   const enabled = () =>
     models.filter(model => model.enabled).map(({ endpoint }) => new URL(endpoint).hostname)
@@ -70,7 +80,7 @@ async function readyWithOpenRouter(t) {
   return { ...h, type, payer, enabled, state }
 }
 
-test('the live-app question names the provider in use, before a change of provider and after the new key is saved', async t => {
+test('the first-scan question names the provider in use, before a change of provider and after the new key is saved', async t => {
   const h = await readyWithOpenRouter(t)
   assert.equal(await h.payer(), 'OpenRouter')
   await h.cli(['setup', '--json', '--model-provider', 'deepinfra'])
@@ -79,7 +89,7 @@ test('the live-app question names the provider in use, before a change of provid
   assert.equal(await h.payer(), 'DeepInfra')
 })
 
-test('while a change of provider waits for its key, the live-app question names the provider that is still paid', async t => {
+test('while a change of provider waits for its key, the first-scan question names the provider that is still paid', async t => {
   const h = await readyWithOpenRouter(t)
   const asked = await h.cli(['setup', '--json', '--model-provider', 'deepinfra'])
   assert.equal(asked.envelope.status, 'needs_human')

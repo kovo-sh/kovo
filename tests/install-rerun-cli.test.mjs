@@ -16,11 +16,10 @@ import test from 'node:test'
 import { redactText } from '../packages/cli/src/fix-prompt.mjs'
 import { egressOverride } from '../packages/cli/src/lab-egress.mjs'
 import { signInReports } from '../packages/cli/src/lab-idp.mjs'
-import { consentedKovoContainer } from '../packages/cli/src/lab-network.mjs'
 import { cmdPersonaTest } from '../packages/cli/src/persona.mjs'
 import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
-import { enableLocalLab, readState, writeState } from '../packages/cli/src/stack.mjs'
+import { restartServer, readState, writeState } from '../packages/cli/src/stack.mjs'
 import { cmdUp } from '../packages/cli/src/stack-up.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { parseInstallMetadata } from '../packages/cli/src/version.mjs'
@@ -82,7 +81,7 @@ function reinstalled(t, env = {}) {
 
 test('a tag an older CLI saved follows the pin when a lab boot restarts Kovo after a reinstall', async t => {
   const { home, ctx } = reinstalled(t)
-  assert.deepEqual(await enableLocalLab(ctx, home), { kind: 'enabled' })
+  assert.deepEqual(await restartServer(ctx, home), { kind: 'started' })
   assert.equal(readState(home).tag, NEW_TAG)
 })
 
@@ -104,14 +103,7 @@ test('only an explicit --tag or KOVO_IMAGE is named as an override of the pin', 
 test("a refused server's fix command is the remediation of the lab boot and of the start job", async t => {
   const { home, ctx } = reinstalled(t, { KOVO_IMAGE: `${REPOSITORY}:${OLD_TAG}` })
   const fix = `kovo up --dir ${home} --pull --json`
-  const docker = async args => ({
-    code: 0,
-    stdout: args[0] === 'ps' ? 'kovoid\n' : '[]',
-    stderr: '',
-  })
-  const looked = await consentedKovoContainer({ kovoProject: 'kovo', docker }, () =>
-    enableLocalLab(ctx, home),
-  )
+  const looked = await restartServer(ctx, home)
   assert.equal(looked.kind, 'failed')
   assert.ok(looked.reason.includes(fix))
   const failed = { kind: 'failed', fixBy: 'kovo', fixes: looked.fixes }
