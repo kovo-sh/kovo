@@ -80,7 +80,7 @@ function fixture(t: TestContext, tickets: readonly object[]) {
   }
   const check = (probes: ProbeLines = FREE) => fleetCheck(env, probes).run('--repo', repo, WAKE)
   /** The worker's own record, as if it had last started work `h` hours ago and has held since. */
-  const startedHoursAgo = (h: number, reason = 'merge-queue-depth: mergeQueueDepth 2') =>
+  const startedHoursAgo = (h: number, reason = 'no-headroom') =>
     json('coord-backlog-drainer-progress.json', {
       schema: 'kovo.coord-backlog-drainer-progress/v1',
       recordedSince: hoursAgo(50),
@@ -115,11 +115,7 @@ test(
   { timeout },
   async t => {
     const f = fixture(t, [ticket('wait-p1'), ticket('later', { priority: 'p2' })])
-    const policy = {
-      mode: 'proof-gt-war-room',
-      resumeMode: 'proof-gt-war-room',
-      maxMergeQueueDepth: 2,
-    }
+    const policy = { mode: 'paused', resumeMode: 'balanced' }
     f.json('drainer-policy.json', { schema: 'kovo_drainer_policy_v1', ...policy, updatedAt: null })
     const daemon = [join(SCRIPTS, 'coord-backlog-drainer.mts'), '--daemon', '--interval', '600']
     const { child } = spawnDisposable(t, process.execPath, [...daemon, '--quiet'], {
@@ -134,7 +130,7 @@ test(
     }
     const own = readDrainerProgress(f.dir)!
     assert.equal(own.lastStartedAt, null)
-    assert.match(own.hold!.reason, /^merge-queue-depth: mergeQueueDepth 2, maxMergeQueueDepth 2$/)
+    assert.match(own.hold!.reason, /^paused\b/)
     // Only the clock is moved: the record is the daemon's own, and the daemon lives on.
     f.json('coord-backlog-drainer-progress.json', { ...own, lastStartedAt: hoursAgo(2) })
 
@@ -146,7 +142,7 @@ test(
     assert.equal(second.status, 10, second.stderr)
     assert.match(
       second.stdout,
-      /<pino-msg to="coordinator" kind="task">\nGet the ticket worker starting work again\n.*1 p0\/p1 ticket\(s\) could start \(first: `wait-p1`\) and 2 machine\(s\) are free .*since \S+ \(120 min\)\. Its last reason, at \S+: merge-queue-depth: mergeQueueDepth 2, maxMergeQueueDepth 2\.\n<\/pino-msg>/,
+      /<pino-msg to="coordinator" kind="task">\nGet the ticket worker starting work again\n.*1 p0\/p1 ticket\(s\) could start \(first: `wait-p1`\) and 2 machine\(s\) are free .*since \S+ \(120 min\)\. Its last reason, at \S+: paused[^\n]*\.\n<\/pino-msg>/,
     )
     assert.equal(second.stdout.match(/<pino-msg/g)?.length, 1)
     const repeat = await f.check()
@@ -156,7 +152,7 @@ test(
     const told = await room(t, f)
     const posts = await told()
     assert.equal(posts.length, 1)
-    assert.match(posts[0]!, /FLEET_STALLED: 1 p0\/p1 ticket.*merge-queue-depth/)
+    assert.match(posts[0]!, /FLEET_STALLED: 1 p0\/p1 ticket.*paused/)
     t.diagnostic(posts[0]!)
     // Another reason for the same standstill is not another message.
     f.startedHoursAgo(2, 'red-lock')

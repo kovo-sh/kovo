@@ -11,7 +11,7 @@ import { writeFileAtomic } from './atomic-write.mts'
 import { filesMeet, rankNext } from './coord-backlog.mts'
 import type { BacklogItem } from './coord-backlog.mts'
 import type { DrainerProgress } from './coord-backlog-drainer-progress.mts'
-import { APPROVED_TRACKS } from './coord-backlog-drainer-route.mts'
+import { startsByItself } from './coord-backlog-drainer-route.mts'
 
 export const TICKS_FILE = 'fleet-saturation-ticks.json'
 const TICKS_SCHEMA = 'kovo.fleet-saturation-ticks/v1' as const
@@ -108,10 +108,7 @@ function startableTickets(items: readonly BacklogItem[]): BacklogItem[] {
   const claimed = items.filter(i => i.status === 'claimed').flatMap(i => i.files)
   return items.filter(
     i =>
-      i.status === 'open' &&
-      i.urgency === 'pull' &&
-      (i.priority === 'p0' || i.priority === 'p1') &&
-      APPROVED_TRACKS.has(i.track) &&
+      startsByItself(i) &&
       !i.files.some(f => claimed.some(c => filesMeet(f, c))),
   )
 }

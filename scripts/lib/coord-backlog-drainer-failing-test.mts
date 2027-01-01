@@ -1,6 +1,6 @@
 /**
- * Backlog rows whose bug is already proven: the summary or ref names a local branch and a test file that branch's own
- * commits touch. The drainer starts these first inside their lane, ships the branch tip to the worker, and asks it to
+ * Backlog rows whose bug is already proven: the summary or ref names a local branch and a test file that differs
+ * there from main. The drainer starts these first inside their lane, ships the branch tip to the worker, and asks it to
  * bring the test along. Git decides which words are a branch and its test, so no wording is required of the row.
  */
 import { spawnSync } from 'node:child_process'
@@ -24,6 +24,16 @@ function gitLines(repoDir: string, args: readonly string[]): string[] {
 /** The lookup of one plan: branches are listed once, and git reads a branch only when a row names it. */
 export function failingTestOf(repoDir: string): (item: BacklogItem) => FailingTest | null {
   let tips: ReadonlyMap<string, string> | null = null
+  const changedTests = new Map<string, readonly string[]>()
+  /** Two trees, not `main..tip`: a branch cut before main's history was rewritten has all of it as its own commits. */
+  const changedTestsOf = (sha: string): readonly string[] => {
+    const known = changedTests.get(sha)
+    if (known !== undefined) return known
+    const differs = ['diff-tree', '-r', '--name-only', '--diff-filter=d', 'refs/heads/main', sha]
+    const files = gitLines(repoDir, differs).filter(file => TEST_FILE_RE.test(file))
+    changedTests.set(sha, files)
+    return files
+  }
   return item => {
     tips ??= new Map(
       gitLines(repoDir, [
@@ -37,13 +47,12 @@ export function failingTestOf(repoDir: string): (item: BacklogItem) => FailingTe
         .split(/[^\w./-]+/)
         .map(word => word.replace(/[./]+$/, '')),
     )
+    if (![...words].some(word => TEST_FILE_RE.test(word))) return null
     for (const branch of words) {
       const sha = tips.get(branch)
       if (sha === undefined) continue
-      const own = ['log', '--format=', '--name-only', '--diff-filter=d', `refs/heads/main..${sha}`]
-      const files = [...new Set(gitLines(repoDir, own))].filter(
-        file =>
-          TEST_FILE_RE.test(file) && (words.has(file) || words.has(file.replace(/^.*\//, ''))),
+      const files = changedTestsOf(sha).filter(
+        file => words.has(file) || words.has(file.replace(/^.*\//, '')),
       )
       if (files.length) return { branch, sha, files }
     }
