@@ -251,7 +251,15 @@ describe('bwrap sandbox cgroup', { skip }, () => {
       'systemd-run',
       [
         ...['--user', '--scope', '--quiet', '--collect', `--unit=${scope}`, '-p', 'Delegate=yes'],
-        ...['--expand-environment=no', '--', '/bin/bash', '-c', FROM_ANOTHER_SCOPE, 'bash', ...join],
+        ...[
+          '--expand-environment=no',
+          '--',
+          '/bin/bash',
+          '-c',
+          FROM_ANOTHER_SCOPE,
+          'bash',
+          ...join,
+        ],
       ],
       { env: { ...withSessionBus(process.env), XDG_RUNTIME_DIR } },
     )
