@@ -92,6 +92,7 @@ function rejectedView(fact: RoundRejectFacts, reasonCode: string): ProveTextView
       targetPath: null,
       oracle: 'intra_tenant_rbac',
       scope: { kind: 'operation' },
+      tier1Reach: null,
     },
     outcome,
     mode: 'read',

@@ -1,14 +1,13 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { detectMethodOverride, isVerifiedReadOnlyGraphqlQuery } from '../../core/scope/policy.ts'
+import { detectMethodOverride } from '../../core/scope/policy.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { requestRepresentationFacts } from '../../core/http/representation-facts.ts'
 
 // v6: keyword escalation ("billing", "delete", "admin", "password", …) is retired. The
-// environment contract plus durable operator leases own the safety decision; English words in a
+// environment contract owns the safety decision; English words in a
 // path or body are not a security boundary and caused approval storms on benign staging routes.
 // C50: the keyword fast paths (search/filter POST, benign sign-in/inference paths) are retired
-// too; a deterministic auto-approval is method-structural only, so every mutating request reaches
-// the Safety Judge or a human.
+// too; the floor is structural only.
 
 // kovo-cap: physical:APPROVAL_BODY_CLASSIFICATION_DOS_GUARD
 /**
@@ -48,19 +47,6 @@ export function detectMultipartRequest(input: {
 
 export function hasCompressedContentEncoding(headers: HeaderBag): boolean {
   return requestRepresentationFacts(headers).isCompressed
-}
-
-/**
- * Compatibility wrapper: the full-request verdict (path + URL carriers + headers + body, through the protocol codec)
- * lives in `core/scope/policy.ts`, so the environment contract, broker and browser all agree on a verified read.
- */
-export function isGraphqlReadOnlyQuery(
-  pathAndQuery: string,
-  body: string | null | undefined,
-  headers?: HeaderBag,
-  options?: { confirmedEndpoints?: readonly string[]; origin?: CanonicalOrigin; method?: string },
-): boolean {
-  return isVerifiedReadOnlyGraphqlQuery(pathAndQuery, body, headers ?? undefined, options)
 }
 
 /**

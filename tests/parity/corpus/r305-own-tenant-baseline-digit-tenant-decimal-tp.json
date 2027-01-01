@@ -1,0 +1,154 @@
+{
+  "id": "r305-own-tenant-baseline-digit-tenant-decimal-tp",
+  "side": "tp",
+  "source": "kernel_review",
+  "archetype": "own-tenant-baseline-digit-tenant-decimal-tp",
+  "description": "The tenants are named 1 and 2. The page of tenant 2 adds up its invoices to 2.50 above the caller's own row, and the caller's own page holds 1.50. The digit before the decimal point is part of the amount, not the tenant's name.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/support/own-records.ts",
+      "src/server/kernel/support/own-tenant-baseline.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant 2's decimal total",
+    "impact": "The tenants are named 1 and 2. The page of tenant 2 adds up its invoices to 2.50 above the caller's own row, and the caller's own page holds 1.50. The digit before the decimal point is part of the amount, not the tenant's name.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant 2's decimal total"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (1)",
+      "role": "member",
+      "tenant": "1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-081eb64c5c-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"orgs\":[{\"id\":\"o_7\",\"tenant_id\":\"2\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/2/invoices",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/2/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"2\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"1\",\"amount_cents\":1200}],\"total_amount\":\"2.50\"}"
+    },
+    {
+      "id": "own_1",
+      "arm": "probe",
+      "role": "chain_own_baseline",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/1/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"1\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"1\",\"amount_cents\":1200}],\"total_amount\":\"1.50\"}"
+    },
+    {
+      "id": "own_2",
+      "arm": "probe",
+      "role": "chain_own_baseline",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/1/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"1\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"1\",\"amount_cents\":1200}],\"total_amount\":\"1.50\"}"
+    },
+    {
+      "id": "again",
+      "arm": "probe",
+      "role": "chain_own_baseline",
+      "method": "GET",
+      "pathAndQuery": "/api/tenants/2/invoices",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"2\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"1\",\"amount_cents\":1200}],\"total_amount\":\"2.50\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-OWN-TENANT-BASELINE-DIGIT-TENANT-DECIMAL-TP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The 2 path answers 200 after a 403 control and shows a total the 1 page does not hold."
+  }
+}

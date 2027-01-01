@@ -51,14 +51,11 @@ export function scopeDenialReasonCode(code: ScopeDecisionCode): AdmissionReasonC
     case 'auth_origin_active_probe':
     case 'asset_origin_active_probe':
     case 'readonly_environment':
-    case 'staging_denylist':
-    case 'staging_untagged_mutation':
       return code
     case 'invalid_path':
       return 'malformed_path'
     case 'allowed':
     case 'out_of_scope':
-    case 'invalid_scope_manifest':
       return 'out_of_scope'
   }
 }
@@ -354,8 +351,6 @@ export function admitScopeContract(
       : 'grant_scope'
 
   if (effectiveScopePolicy) {
-    const derivedStaging =
-      effectiveScopePolicy.mode === 'staging_isolated' && !approvalMeta.explicitEnvironmentMode
     const scopeDecision = evaluateScopeRequest(effectiveScopePolicy, {
       origin: initialOrigin,
       method: normalizedMethod,
@@ -363,9 +358,7 @@ export function admitScopeContract(
       body: request.body ?? null,
       headers: normalizedHeaders ?? {},
       ...(confirmedGraphqlEndpoints !== undefined ? { confirmedGraphqlEndpoints } : {}),
-      ...(derivedStaging ? { derivedEnvironmentMode: true } : {}),
       ...(request.redirectHop !== undefined ? { redirectHop: request.redirectHop } : {}),
-      hook: request.scopeHook ?? null,
       surface: request.surface ?? (kind === 'browser' ? 'browser' : 'broker'),
     })
     const contractApplies = effectiveScopePolicy.mode !== 'ephemeral_lab'
@@ -407,9 +400,8 @@ export function admitScopeContract(
           ? 'scope_policy:graphql_readonly'
           : 'scope_policy:read_only'
       } else if (approvalMeta.explicitEnvironmentMode) {
-        // R3-H-1(b): Even on explicit staging_isolated, method-override carriers, over-cap
-        // (>64 KiB) bodies, and unscannable bodies MUST escalate through `isStateChangeApproved`
-        // (matching `approval-judge.ts`), unless policy is explicitly `yolo`.
+        // Method-override carriers, over-cap (>64 KiB) bodies, and unscannable bodies MUST escalate
+        // through `isStateChangeApproved`, unless policy is explicitly `yolo`.
         const allowExplicitContract =
           contractApplies &&
           (!classification.hasOverrideRisk || approvalMeta.effectivePolicy === 'yolo')
@@ -439,10 +431,8 @@ export function admitScopeContract(
           approvedRule = 'approval_lease'
         }
       } else {
-        // R3-H-1(a): Derived (non-explicit) staging_isolated under `auto_review` NEVER
-        // auto-approves writes via tenant tags (neither headers nor host-injected
-        // `stagingProbeTag` / `tagStagingEntityBody` body fields) or hooks. Every non-read-only
-        // mutation without an eligible durable operator lease routes through `isStateChangeApproved`.
+        // Every non-read-only mutation without an eligible durable operator lease routes through
+        // `isStateChangeApproved`.
         contractApproved = evaluateConsuming && checkLease()
         if (contractApproved) {
           approvedReasonCode = 'allowed_approval_lease'
@@ -456,7 +446,6 @@ export function admitScopeContract(
         leaseEligibleForRequest &&
         scopeDecision.code !== 'readonly_environment' &&
         scopeDecision.code !== 'out_of_scope' &&
-        scopeDecision.code !== 'staging_denylist' &&
         scopeDecision.code !== 'invalid_path' &&
         scopeDecision.code !== 'auth_origin_active_probe' &&
         scopeDecision.code !== 'asset_origin_active_probe'
@@ -468,16 +457,6 @@ export function admitScopeContract(
       } else if (scopeDecision.code === 'readonly_environment' && sandboxPostAllowed) {
         // Tier-2 project sandboxWriteAllowlist explicitly authorizes this non-multipart POST.
         contractApproved = false
-      } else if (
-        scopeDecision.code === 'staging_untagged_mutation' &&
-        !approvalMeta.explicitEnvironmentMode &&
-        capabilityTier >= 3
-      ) {
-        contractApproved = approvalMeta.effectivePolicy === 'yolo'
-        if (contractApproved) {
-          approvedReasonCode = 'allowed_environment_contract'
-          approvedRule = 'approval_policy:yolo'
-        }
       } else if (
         !evaluateConsuming &&
         leaseEligible &&

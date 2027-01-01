@@ -389,7 +389,7 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
     const grant = {
       tier: 3 as const,
       canRead: (o: string) => o === ORIGIN,
-      scopePolicy: store.scopePolicy(runId),
+      scopePolicy: { ...store.scopePolicy(runId), mode: 'ephemeral_lab' as const },
       approvalPolicy: 'auto_review' as const,
       approvalLeases: store.approvalLeaseAuthorizer(runId),
       isStateChangeApproved: tier3ApprovalRequired,
@@ -523,7 +523,7 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
     const grant = {
       tier: 3 as const,
       canRead: (o: string) => o === ORIGIN,
-      scopePolicy: store.scopePolicy(runId),
+      scopePolicy: { ...store.scopePolicy(runId), mode: 'ephemeral_lab' as const },
       approvalPolicy: 'auto_review' as const,
       approvalLeases: store.approvalLeaseAuthorizer(runId),
       isStateChangeApproved: tier3ApprovalRequired,

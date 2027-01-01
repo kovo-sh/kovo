@@ -12,6 +12,7 @@ import { isTrustworthyCookieOrigin } from '../src/server/boundary/custody/vault-
 import { assertOriginsWithinProjectScope } from '../src/server/boundary/custody/vault-scope-anchors.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
+import { tier3ApprovalInput } from './helpers/tier3-approval-input.ts'
 import { DEFAULT_ORIGIN_POLICY } from '../src/server/core/dedup/origin-policy.ts'
 import {
   isLocalLabAutoApprovalOrigin,
@@ -179,17 +180,13 @@ describe('a project that is no local lab', () => {
     for (const { cookie } of app.came) assert.equal(cookie, `sid=session_of_${WEB}`)
   })
 
-  test('gets no approval without a person', async () => {
-    const asked = {
-      ...{ policy: 'auto_review' as const, origin: requireCanonicalOrigin(`http://${WEB}:3000`) },
-      ...{ method: 'POST', pathAndQuery: '/orders', personaHandle: 'owner', bodyPreview: '{}' },
-      offline: true,
-    }
-    const by = async (environment: 'public' | 'local-lab' | undefined) =>
-      (await evaluateTier3Approval({ ...asked, ...(environment ? { environment } : {}) })).stage
-    assert.equal(await by('local-lab'), 'local_lab')
-    assert.notEqual(await by('public'), 'local_lab')
-    assert.notEqual(await by(undefined), 'local_lab')
+  test('gets no approval without a person', () => {
+    const origin = requireCanonicalOrigin(`http://${WEB}:3000`)
+    const by = (environment: 'public' | 'local-lab') =>
+      evaluateTier3Approval(tier3ApprovalInput({ policy: 'auto_review', origin, environment }))
+        .decision
+    assert.equal(by('local-lab'), 'approve')
+    assert.equal(by('public'), 'escalate_human')
   })
 })
 

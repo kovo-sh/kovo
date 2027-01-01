@@ -132,6 +132,8 @@ describe('a search route proved as a tenancy read', () => {
       {
         ...{ kind: 'policy_effect_sealed', effect: 'disclosure' },
         sealedClaims: ['tenancy_canary'],
+        // The probe varied no id of this round: another premise than the refusal is missing.
+        tier1Reach: null,
       },
       why,
     )

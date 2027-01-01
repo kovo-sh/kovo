@@ -42,7 +42,7 @@ function makeJar(session: string, token: string | null): SessionJar {
     },
     ...{ csrfWorkers: null, csrfWorker: null, roundBaseKey: null },
     ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map(), lineage: { value: 0 } },
-    ...{ lifecycle: { kind: 'live' }, lastUsedAt: Date.now() },
+    ...{ lifecycle: { kind: 'live' }, vaultRefreshedAt: 0, lastUsedAt: Date.now() },
   }
   if (token !== null)
     jar.csrfTokens.set(`${ORIGIN}\0/`, {

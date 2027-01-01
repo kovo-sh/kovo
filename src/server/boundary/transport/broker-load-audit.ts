@@ -27,7 +27,6 @@ export function publishBrokerLoadEvent(
   if (store === undefined) return
   const detail: Record<string, unknown> = {
     origin: fullEvent.origin,
-    targetClass: fullEvent.targetClass,
     ...(fullEvent.status !== undefined ? { status: fullEvent.status } : {}),
     ...(fullEvent.statusClass !== undefined ? { statusClass: fullEvent.statusClass } : {}),
     ...(fullEvent.retryAfterSec !== undefined ? { retryAfterSec: fullEvent.retryAfterSec } : {}),
@@ -38,8 +37,6 @@ export function publishBrokerLoadEvent(
       : {}),
     ...(fullEvent.backoffMs !== undefined ? { backoffMs: fullEvent.backoffMs } : {}),
     ...(fullEvent.routeTemplate !== undefined ? { routeTemplate: fullEvent.routeTemplate } : {}),
-    ...(fullEvent.bucketKind !== undefined ? { bucketKind: fullEvent.bucketKind } : {}),
-    ...(fullEvent.bucketKey !== undefined ? { bucketKey: fullEvent.bucketKey } : {}),
     ...(fullEvent.waitMs !== undefined ? { waitMs: fullEvent.waitMs } : {}),
   }
   tryRecordEvent(store, fullEvent.runId, fullEvent.kind, fullEvent.reason, detail)

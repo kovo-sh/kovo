@@ -29,7 +29,6 @@ import {
   newRun,
   runCommand,
 } from '../src/domain.ts'
-import { authorizeStateChange, evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   deriveOperatorPrefixPattern,
   evaluateLeaseEligibility,
@@ -186,7 +185,7 @@ test('R4-H-1: active prefix OR host lease refuses high-risk paths, GraphQL mutat
     const grant = {
       tier: 3 as const,
       canRead: (o: string) => o === ORIGIN,
-      scopePolicy: store.scopePolicy(runId),
+      scopePolicy: { ...store.scopePolicy(runId), mode: 'ephemeral_lab' as const },
       approvalPolicy: 'auto_review' as const,
       approvalLeases: store.approvalLeaseAuthorizer(runId),
       isStateChangeApproved: (o: string, m: string, p: string) => {
@@ -315,55 +314,6 @@ test('R4-H-1: active prefix OR host lease refuses high-risk paths, GraphQL mutat
       assert.equal(dec.allowed, false, `${leaseMode}: body-destructive payload ${body} must not bypass Judge`)
       assert.equal(dec.reasonCode, 'approval_required')
       assert.equal(counters.judgeHookCalls, beforeCalls + 1, `${leaseMode}: body-destructive payload MUST call Judge`)
-    }
-
-    // 5. Judge Stage 1B itself enforces the exact same predicate on stored prefix patterns.
-    if (leaseMode === 'prefix') {
-      const patterns = store.run(runId).approvedEndpointPatterns
-      let llmCalls = 0
-      const llmCall = async () => {
-        llmCalls += 1
-        return JSON.stringify({ decision: 'escalate_human', riskLevel: 'high', reason: 'High risk' })
-      }
-      const judgeAdmin = await evaluateTier3Approval({
-        policy: 'auto_review',
-        origin: ORIGIN,
-        method: 'POST',
-        pathAndQuery: '/api/v1/admin/roles',
-        personaHandle: 'qa_member',
-        bodyPreview: '{"ok":true}',
-        approvedPatterns: patterns,
-        llmCall,
-      })
-      assert.equal(judgeAdmin.decision, 'escalate_human', 'Stage 1B must NOT approve high-risk path via prefix pattern')
-      assert.notEqual(judgeAdmin.stage, 'approved_pattern')
-      assert.equal(llmCalls, 1, 'High-risk path under prefix pattern must reach Safety Judge')
-
-      const judgeGql = await evaluateTier3Approval({
-        policy: 'auto_review',
-        origin: ORIGIN,
-        method: 'POST',
-        pathAndQuery: '/api/v1/graphql',
-        personaHandle: 'qa_member',
-        headers: { 'content-type': 'application/json' },
-        bodyPreview: JSON.stringify({ query: 'mutation { wipeAll { ok } }' }),
-        approvedPatterns: patterns,
-        llmCall,
-      })
-      assert.equal(judgeGql.decision, 'escalate_human', 'Stage 1B must NOT approve GraphQL mutation via prefix pattern')
-      assert.notEqual(judgeGql.stage, 'approved_pattern')
-      assert.equal(llmCalls, 2, 'GraphQL mutation under prefix pattern must reach Safety Judge')
-
-      const authAdmin = authorizeStateChange({
-        runId,
-        origin: ORIGIN,
-        method: 'POST',
-        pathAndQuery: '/api/v1/billing/refund',
-        scopeRevision: store.run(runId).scopeRevision,
-        context: { personaHandle: 'qa_member', body: '{"amount":10}' },
-        approvedPatterns: patterns,
-      })
-      assert.equal(authAdmin.approved, false, 'authorizeStateChange must reject high-risk path on prefix pattern')
     }
   }
 })
