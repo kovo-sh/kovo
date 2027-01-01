@@ -227,6 +227,16 @@ export function withAskedPlace(state, place) {
   return /** @type {S} */ (rest)
 }
 
+/** `state` without a wish that what setup has saved meets already. @template {KeyState} S @param {S} state @returns {S} */
+export const withoutMetWish = state => (state.modelProvider === undefined ? state : withAskedPlace(state, state.modelProvider))
+
+/** `state` after the user has put the key off: that any region will do was about that key. @template {KeyState} S @param {S} state @returns {S} */
+export function withoutAnyWish(state) {
+  if (!state.modelProvider?.isAsked) return state
+  const { isAsked: _, ...modelProvider } = state.modelProvider
+  return { ...state, modelProvider }
+}
+
 /** The options that name `place` in a command. Without them setup means OpenRouter. @param {ModelPlace} place */
 export const placeArgs = ({ provider, region, isAsked }) =>
   provider === 'openrouter' ? [] : ['--model-provider', provider, ...(region === 'us' || isAsked ? ['--model-region', region] : [])]

@@ -266,13 +266,14 @@ export async function wantsOtherKey(ctx, home, state, flags, deps, notKnown) {
   }
   if (flags['model-region'] !== undefined) {
     // The user can have changed it in the dashboard since setup noted it.
-    const saved = await savedModelsIfSaid(ctx, home, deps)
-    if (saved === null)
-      throw new CliError('Kovo cannot check in which region its AI model runs: its server does not list the models now.', {
-        remediation: [
-          { code: 'try_again', message: 'Try again', command: kovoCommand(['setup', '--model-region', String(flags['model-region'])]) },
-        ],
+    const saved = await savedModels(ctx, home, deps).catch(error => {
+      if (!(error instanceof CliError)) throw error
+      const command = kovoCommand(['setup', '--model-region', String(flags['model-region'])])
+      throw new CliError(`Kovo cannot check in which region its AI model runs. ${error.message}`, {
+        hint: error.hint,
+        remediation: [{ code: 'try_again', message: 'Try again', command }],
       })
+    })
     const used = modelAt(saved, wantedPlace(state), state)
     if (used !== undefined && regionOf(used) !== flags['model-region']) return true
   }

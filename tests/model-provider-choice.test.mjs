@@ -1537,3 +1537,58 @@ test('the region the user asked for is in the command to try again', async t => 
     assert.deepEqual(regionsOn(h), [asked])
   }
 })
+
+for (const [asked, moved] of [
+  ['us', 'any'],
+  ['any', 'us'],
+]) {
+  for (const [how, give] of [
+    ['piped', h => h.pipe(THIRD)],
+    ['from the environment', h => h.run(['--model-key'], { env: { TOGETHER_API_KEY: THIRD } })],
+  ]) {
+    test(`setup noted ${asked}, the dashboard says ${moved}, the key is refused, the user asks for ${asked}: the key ${how} in the next call runs there`, async t => {
+      const h = await withModelServer(t, [...TOGETHER, '--model-region', asked])
+      await h.edit(h.own, { region: moved })
+      h.loseKey(h.own)
+      const asks = await h.run([...TOGETHER, '--model-region', asked])
+      assert.equal(asks.envelope.status, 'needs_human', asks.stdout)
+      const out = await give(h)
+      assert.equal(out.data.modelKey.kind, 'saved', out.stdout)
+      assert.deepEqual(regionsOn(h), [asked], out.data.message)
+      assert.equal(h.state().modelProvider, undefined)
+    })
+  }
+}
+
+test('a region asked for while no key worked is no wish any more once the key works again', async t => {
+  const h = await withModelServer(t, [...TOGETHER, '--model-region', 'any'])
+  const { listProviders } = h.answers
+  h.loseKey(h.own)
+  await h.run([...TOGETHER, '--model-region', 'any'])
+  assert.equal(h.state().modelProvider.isAsked, true)
+  h.answers.listProviders = data => listProviders(data).map(({ keyHealth: _, ...rest }) => rest)
+  done(await h.run([]))
+  assert.equal(h.state().modelProvider, undefined)
+})
+
+test('any region was asked for, the key put off, and a US model added in the dashboard: finishing the key step keeps the limit', async t => {
+  const h = await withModelServer(t)
+  h.remove(h.own)
+  await h.run(['--reset', '--app-current', ...TOGETHER, '--model-region', 'any'])
+  await h.run(['--skip-model-key'])
+  assert.equal(h.state().steps.model_key.status, 'skipped')
+  await h.answers.saveModel({
+    ...{ endpoint: 'https://api.together.ai/v1', protocol: 'chat-completions', enabled: true },
+    ...{ name: 'Mine', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1017', key: SECOND, region: 'us' },
+  })
+  await h.run(['--model-key'])
+  assert.deepEqual(regionsOn(h), ['us'])
+})
+
+test('the server refuses the session of the command line: `--model-region` names the sign-in, not the same call again', async t => {
+  const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
+  const request = async () => ({ status: 401, headers: {}, text: '' })
+  const out = await h.cli(['setup', '--json', '--model-region', 'us'], { request })
+  assert.equal(out.envelope.status, 'error', out.stdout)
+  assert.match(out.envelope.remediation[0].message, /kovo login/)
+})

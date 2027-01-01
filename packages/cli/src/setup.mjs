@@ -7,7 +7,9 @@ import { forgottenUsersNow } from './lab-clerk-events.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
 import { keyPlace, keyReceived, keyReceivedText, withReceivedKey } from './model-key-state.mjs'
-import { aKey, askedPlace, placeOfCall, samePlace, wantedPlace, withAskedPlace } from './model-providers.mjs'
+import {
+  aKey, askedPlace, placeOfCall, samePlace, wantedPlace, withAskedPlace, withoutAnyWish, withoutMetWish,
+} from './model-providers.mjs'
 import { dropPendingKey, movePendingKey, pendingKeyFile, pendingKeyRecord, signInNow } from './openrouter-signin.mjs'
 import { withInstallBehind } from './install-behind.mjs'
 import { withCreditWarning } from './model-credit.mjs'
@@ -433,6 +435,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     // A browser sign-in listener an earlier call started has no one to wait for.
     deps.stopSignInListener(home)
     rmSync(pendingKeyFile(home), { force: true })
+    saveSetupState(home, (state = withoutAnyWish(state)))
   }
   // A key kept since is newer than a recorded "Later".
   const keyChoice = keyReceived(home) ? 'ask' : modelKeyChoice(flags, state)
@@ -748,6 +751,9 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   /** Save a key after its step has passed. @returns the answer that ends this call, or null once the key is saved */
   const redoKey = async () => {
     const kept = pendingKeyRecord(home)
+    // The key can come in a later call. Setup can have noted that very region, and the dashboard has moved the model since.
+    const wish = flags['model-region'] === undefined ? null : askedPlace(flags, state)
+    if (wish !== null) saveSetupState(home, (state = { ...state, modelProvider: wish }))
     const outcome = await takeKey(FINISH_MODEL_KEY, false)
     // A redo only records success: the skipped record keeps later steps valid until the key is saved.
     if (outcome.kind !== 'done' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, home, state, outcome)
@@ -764,7 +770,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   if (isPassed(state.steps.model_key) && (hasNewKey || (await wantsOtherKey(ctx, home, state, flags, deps, keyNotKnown)))) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
-  }
+  } else if (withoutMetWish(state) !== state) saveSetupState(home, (state = withoutMetWish(state)))
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
   if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done')
     return emitKeySaved(emit, flags, home, state, dataOf(state))
