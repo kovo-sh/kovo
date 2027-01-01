@@ -9,7 +9,7 @@ import { basename, join } from 'node:path'
 import { knownAmount } from '../terminal-progress.mjs'
 import { ENGINE_VERSION_ARGS, engineAnswer, notStarted } from './docker-answer.mjs'
 import { downloadErrorText } from './download-error.mjs'
-import { usersDockerBlocked, usersDockerMissing } from './last-docker.mjs'
+import { usersDockerBlocked, usersDockerMissing, usersDockerSilent } from './last-docker.mjs'
 import { hiddenMarker, hideDistro, registerResumeTask, removeStartMenu, RESUME_TASK, unregisterResumeTask } from './windows-desktop.mjs'
 import { adoptDistro, earlierDisk, provisionDistro } from './windows-distro.mjs'
 import * as folders from './windows-folders.mjs'
@@ -148,12 +148,12 @@ export const detect = async ctx => (await detectDesktop(ctx)) ?? detectDistro(ct
  * The Docker that Kovo runs in, for a command that only looks. {@link detect} starts the distro, and so does every other `wsl` command
  * in it: nothing is asked in a distro that is off.
  * @param {RuntimeCtx} ctx @param {import('./last-docker.mjs').LastDocker} last
- * @returns {Promise<Ready | ReturnType<typeof usersDockerMissing> | import('./docker-answer.mjs').NotStarted>}
+ * @returns {Promise<Ready | import('./docker-answer.mjs').NotStarted>}
  */
 export async function look(ctx, last) {
   const desktop = last.kind === 'own' ? null : await detectDesktop(ctx)
   if (desktop !== null) return desktop
-  if (last.kind === 'users') return usersDockerMissing()
+  if (last.kind === 'users') return usersDockerSilent()
   const isOn = await distroRuns(ctx)
   if (isOn === null) return notStarted("WSL did not say whether Kovo's WSL distro is on")
   if (!isOn) return notStarted("Kovo's WSL distro is off")

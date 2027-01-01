@@ -1,14 +1,18 @@
+// @ts-check
 // The Kovo VM as a sandbox runtime (detect / ensureRunning / install / cleanup), the Linux default: Alpine QEMU
 // artifacts (`vm-artifacts.mjs`) boot a small Docker guest (`linux-vm.mjs`), and Kovo's pinned host clients
 // (`linux-clients.mjs` `installClients`) drive its Docker through the 0600 forwarded socket `~/.kovo/run/docker.sock`.
 // Long work reports through `ctx.notice({ kind: 'progress', ... })`, which the setup runtime job publishes.
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { ENGINE_VERSION_ARGS, engineAnswer, notStarted } from './docker-answer.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer, NO_CLIENT, notStarted } from './docker-answer.mjs'
 import { clientsInstalled, installClients, kovoClientsReady } from './linux.mjs'
+import { programRuns } from './linux-clients.mjs'
 import { engineEnv, run } from './linux-host.mjs'
 import * as vm from './linux-vm.mjs'
+import { assertNever } from './linux-vm-qemu.mjs'
 import { updateKovo } from '../install-behind.mjs'
+// @ts-expect-error `vm-artifacts.d.mts` names only what the server reads.
 import { ensureVmArtifacts } from './vm-artifacts.mjs'
 
 export const VM_ENGINE = 'kovo-vm'
@@ -121,19 +125,28 @@ export function createVmRuntime(ports) {
       return ready(host)
     },
     /**
-     * The VM for a command that only looks: it is not started, and nobody waits for one that starts.
-     * @param {VmHost} host @returns {Promise<VmReady | VmMissing | import('./docker-answer.mjs').NotStarted>}
+     * The VM for a command that only looks: it is not started. Where another command has its turn while it is on, that goes first.
+     * @param {VmHost} host @returns {Promise<VmReady | import('./docker-answer.mjs').NotStarted>}
      */
     async look(host) {
-      const status = await ports.vmStatus(vmCtx(host))
-      if (status.kind === 'absent') return NO_DISK
-      if (!(await ports.clientsInstalled(host))) return PROGRAMS_DAMAGED
-      if (status.kind === 'stopped') return notStarted("Kovo's virtual machine is off")
       const found = ready(host)
       const [command, ...args] = found.dockerArgv([...ENGINE_VERSION_ARGS])
       const answers = async () => engineAnswer(await run(host, command, args, engineEnv(host, found.dockerHost))).kind === 'answers'
-      if ((await answers()) || ((await ports.reconnect(vmCtx(host))) && (await answers()))) return found
-      return notStarted("Kovo's virtual machine is on, and its Docker does not answer")
+      if (await answers()) return found
+      const canAsk = await programRuns(host, 'kovo_docker', 'docker')
+      if (canAsk && (await ports.reconnect(vmCtx(host))) && (await answers())) return found
+      // Only now: a command that had the turn may have stopped it.
+      const status = await ports.vmStatus(vmCtx(host))
+      switch (status.kind) {
+        case 'absent':
+        case 'stopped':
+          return notStarted("Kovo's virtual machine is off")
+        case 'running':
+        case 'degraded':
+          return notStarted(`Kovo's virtual machine is on, and ${canAsk ? 'its Docker does not answer' : NO_CLIENT}`)
+        default:
+          return assertNever(status)
+      }
     },
     /**
      * Start the installed VM when it is stopped (e.g. after a host reboot) or attach to the running one (clock resync,
@@ -155,7 +168,7 @@ export function createVmRuntime(ports) {
       try {
         await ports.installClients(host)
       } catch (error) {
-        return vmBlocked(`Installing Kovo's Docker client tools failed: ${error?.message ?? error}`, [
+        return vmBlocked(`Installing Kovo's Docker client tools failed: ${/** @type {any} */ (error)?.message ?? error}`, [
           { title: 'Check the network connection, then resume setup', command: 'kovo setup --json' },
         ])
       }

@@ -532,28 +532,18 @@ export async function closeForwards(ctx) {
 
 /**
  * Make the way to Docker in the VM again, which an earlier command made and which ends with the sleep of a laptop, for example. For who
- * only looks: nothing starts, and where a command starts or stops the VM right now, or the VM does not run, nothing is done.
+ * only looks: nothing starts, and nothing is done where the VM does not run. Another command that has the turn goes first: it may make the
+ * way itself, start the VM anew or stop it.
  * @param {VmCtx} ctx @returns {Promise<boolean>} whether the way is there
  */
 export async function reconnect(ctx) {
-  const p = vmPaths(ctx.homedir)
-  const sshPort = await sshPortOf(ctx, p)
-  if (sshPort === null || (await vmStatus(ctx)).kind !== 'running') return false
-  const taken = Symbol('another command has the turn')
-  let endTurn
-  try {
-    endTurn = await startTurn(ctx, p, () => {
-      throw taken
-    })
-  } catch (error) {
-    if (error === taken) return false
-    throw error
-  }
-  try {
-    return (await ensureDockerForward(ctx, p, sshPort)).kind === 'ok'
-  } finally {
-    endTurn()
-  }
+  const runs = async () => (await vmStatus(ctx)).kind === 'running'
+  if (!(await runs())) return false
+  const way = await inTurn(ctx, async p => {
+    const sshPort = await sshPortOf(ctx, p)
+    return sshPort !== null && (await runs()) ? ensureDockerForward(ctx, p, sshPort) : null
+  })
+  return way?.kind === 'ok'
 }
 
 /**
@@ -567,7 +557,7 @@ export async function stopVm(ctx) {
 }
 
 /**
- * A command that starts the VM waits until this one is done with it.
+ * A command that starts the VM waits until this one is done with it, and this one waits for that.
  * @template R @param {VmCtx} ctx @param {(p: ReturnType<typeof vmPaths>) => Promise<R>} work
  * @returns {Promise<R | { kind: 'failed', reason: string }>}
  */

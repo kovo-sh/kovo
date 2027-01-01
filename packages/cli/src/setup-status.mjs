@@ -1,5 +1,5 @@
 // `kovo status`: setup progress, a running setup or job, and whether a finished setup is still live and can still scan. It only looks:
-// what is off stays off, and it waits for nothing that starts (`onlyLooking`).
+// what is off stays off, and what is missing stays missing (`onlyLooking`).
 import { agentExitCode } from './agent-envelope.mjs'
 import { chosenAppEmit } from './chosen-app-emit.mjs'
 import { withGuide } from './guide.mjs'

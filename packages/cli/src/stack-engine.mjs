@@ -10,7 +10,8 @@ import { redactText } from './fix-prompt.mjs'
 import { clearCopies, findLostGate, forgetGate, leaveGate, settleCopies } from './lab-copy-gate.mjs'
 import { clearLeftovers } from './lab-copy-leftovers.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
-import { onSystemDocker, runtimeCommandContext, runtimeFor, runtimeNow, systemDocker } from './runtime/index.mjs'
+import { lastDocker, onSystemDocker, runtimeCommandContext, runtimeFor, runtimeNow, systemDocker } from './runtime/index.mjs'
+import { notStarted } from './runtime/docker-answer.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { engineStop } from './runtime/linux-engine.mjs'
 import { isLeftContainer } from './runtime/linux-left-containers.mjs'
@@ -123,7 +124,7 @@ export function managedEngineError(result) {
 /** @typedef {import('./runtime/index.mjs').LookingCtx} LookingCtx */
 
 /**
- * The context of a command that only looks. Where Docker does not answer it, a Docker command throws, by {@link whyNotStarted}.
+ * The context of a command that only looks. Where it cannot ask Docker, a Docker command throws, by {@link whyNotStarted}.
  * @param {import('./runtime/index.mjs').Ctx} ctx @returns {LookingCtx}
  */
 export const onlyLooking = ctx => ({ ...ctx, onlyLooks: true })
@@ -162,6 +163,17 @@ export async function stackRuntime(ctx, config) {
   return published
 }
 
+/**
+ * The Docker of this home for a {@link LookingCtx}. Whatever keeps it from an answer, {@link whyNotStarted} reads the error.
+ * @param {LookingCtx} ctx @param {string} home
+ */
+async function engineNow(ctx, home) {
+  const now = await runtimeNow(ctx, home)
+  if (now.kind === 'ready') return now
+  const down = lastDocker(ctx, home).kind === 'users' ? await reusedDockerDown(ctx, home) : null
+  throw managedEngineError(down === null ? now : notStarted(down.cause))
+}
+
 async function engineRuntime(ctx, config) {
   // One on record (`live-proof.mjs`) can be Kovo's WSL distro, off by now, and any command in that starts it.
   const isLookedAt = ctx.onlyLooks && ctx.stackRuntime?.engine === 'wsl-kovo'
@@ -176,15 +188,13 @@ async function engineRuntime(ctx, config) {
     // ensureRunning restarts Kovo's own stopped engine (e.g. after a reboot) so every stack command self-heals.
     // `--dir` may name another home than the environment: the Docker of that one counts.
     const ofHome = { ...ctx, env: { ...ctx.env, KOVO_HOME: config.home } }
-    const found = ctx.onlyLooks ? runtimeNow(ofHome, config.home) : runtimeFor(ofHome, false, onStart).ensureRunning()
-    pending = found.then(async result => {
+    pending = ctx.onlyLooks ? engineNow(ofHome, config.home) : runtimeFor(ofHome, false, onStart).ensureRunning().then(async result => {
       if (result.kind === 'ready') {
         const notice = restartNotice(result)
         // Kovo's own containers start with the VM; a lab does not.
         if (notice !== null) ctx.err(`[kovo] ${notice} If a lab was running, \`kovo setup --json\` brings it back.`)
         return result
       }
-      if (result.kind === 'not_started') throw managedEngineError(result)
       // A stopped Docker of the user's looks like none at all: `result` would then ask for what Kovo's own Docker needs.
       const down = await reusedDockerDown(ctx, config.home)
       throw down === null ? managedEngineError(result) : new UsersDockerDownError(down)

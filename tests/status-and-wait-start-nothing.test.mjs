@@ -1,12 +1,12 @@
 // @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 /**
  * Who only looks starts nothing: `kovo status`, with and without `--url`, and `kovo wait`, with Kovo's machine on, starting, off and without
- * its disk, whether or not something answers as Kovo's server, and while a job starts Kovo. Every command that would start something is
- * counted. Of the labs they say what Kovo's files say, and that Docker did not say the rest. The real commands and runtimes on stand-in
- * computers.
+ * its disk, with a part of the docker client missing or too old, whether or not something answers as Kovo's server, and while a job starts
+ * Kovo. Every command that would start something and every download is counted, and each of them gives its answer. Of the labs they say what
+ * Kovo's files say, and that Docker did not say the rest. The real commands and runtimes on stand-in computers.
  */
 import assert from 'node:assert/strict'
-import { renameSync, writeFileSync } from 'node:fs'
+import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -14,6 +14,7 @@ import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.m
 import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { liveProof } from '../packages/cli/src/live-proof.mjs'
 import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
+import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
 import { takeTurn } from '../packages/cli/src/setup-lock.mjs'
@@ -34,14 +35,24 @@ const LOOKS = [
   ['wait', '--json'],
 ]
 const VM = "Kovo's virtual machine"
+const macFiles = pc => macPaths({ homedir: () => pc.homedir, env: {} })
+/** `client`: the programs that ask Docker, where they are files of this computer. */
 const COMPUTERS = {
-  Linux: { ...SYSTEMS.Linux, disk: pc => vmPaths(pc.homedir).disk },
-  'Linux without a machine': { ...onLinux, make: native, machine: "Kovo's Docker", disk: null },
-  macOS: {
-    ...SYSTEMS.macOS,
-    disk: pc => macPaths({ homedir: () => pc.homedir, env: {} }).dataDisk,
+  Linux: {
+    ...SYSTEMS.Linux,
+    disk: pc => vmPaths(pc.homedir).disk,
+    client: pc => linuxPaths(pc.homedir),
   },
-  Windows: { ...SYSTEMS.Windows, disk: pc => join(pc.home, 'wsl', 'ext4.vhdx') },
+  'Linux without a machine': {
+    ...{ ...onLinux, make: native, machine: "Kovo's Docker", disk: null },
+    client: pc => linuxPaths(pc.homedir),
+  },
+  macOS: { ...SYSTEMS.macOS, disk: pc => macFiles(pc).dataDisk, client: macFiles },
+  Windows: {
+    ...SYSTEMS.Windows,
+    disk: pc => join(pc.home, 'wsl', 'ext4.vhdx'),
+    client: () => null,
+  },
 }
 
 /** Would this command start the machine, its Docker, a container or Kovo? */
@@ -93,6 +104,9 @@ async function computer(t, make) {
       const { envelope, said } = await pc.cli(...look)
       const about = `kovo ${look.join(' ')}, ${what}, ${isUp ? 'something' : 'nothing'} answers\n${said}`
       assert.deepEqual([started, world.did, world.on, world.engine], [[], [], ...was], about)
+      assert.equal(globalThis.fetch.mock.callCount(), 0, about)
+      if (look.includes('--url')) assert.equal(envelope.data?.health.ok, isUp, about)
+      else assert.equal(envelope.status, 'ok', about)
       answers.push({ ...envelope, said: about })
     }
     return answers
@@ -135,12 +149,8 @@ for (const [system, { make, machine, skip, disk }] of Object.entries(COMPUTERS))
         assert.equal(url.data.composeError, null, url.said)
       })
 
-      // The machine is on and its Docker is not up yet. On Linux the command that starts the VM has its turn.
+      // The machine is on and its Docker is not up yet.
       const isNative = make === native
-      const endTurn =
-        system === 'Linux'
-          ? await takeTurn(join(pc.home, 'run', 'vm-start.lock'), delay, () => {})
-          : () => {}
       Object.assign(world, isNative ? { mute: true } : { engine: false })
       const silent = isNative
         ? "Kovo's Docker is on, and it does not answer"
@@ -167,7 +177,6 @@ for (const [system, { make, machine, skip, disk }] of Object.entries(COMPUTERS))
       world.ending = () => assert.fail('it waits for what starts')
       await both('starting', saysWhy(silent))
       world.ending = ending
-      endTurn()
       Object.assign(world, { mute: false, engine: true })
       await world.runner('docker', ['ps'])
 
@@ -189,9 +198,81 @@ for (const [system, { make, machine, skip, disk }] of Object.entries(COMPUTERS))
 
       if (disk === null) return
       renameSync(disk(pc), `${disk(pc)}-before`)
-      for (const isUp of [true, false]) await pc.looks('its disk is gone', isUp)
+      await both('its disk is gone', saysWhy(`${machine} is off`))
     },
   )
+
+/** What each part of the docker client says of itself when it is too old for a lab. */
+const TOO_OLD = { compose: '2.20.0\n', buildx: 'github.com/docker/buildx v0.9.0 abc\n' }
+/** From now on this part of the docker client is missing, or too old. */
+function lacks(pc, files, part, isOld) {
+  if (files !== null && !isOld) rmSync(files[part])
+  const { runner } = pc.world
+  const notThere =
+    part === 'docker'
+      ? { code: 127, stdout: '', stderr: 'docker: not found' }
+      : { code: 1, stdout: '', stderr: `docker: '${part}' is not a docker command.` }
+  pc.world.runner = async (cmd, args, options) => {
+    const words = [cmd, ...args]
+    const at = words.findIndex(word => /(^|[\\/])docker(\.exe)?$/.test(word))
+    const isMeant = at >= 0 && (part === 'docker' || words.includes(part, at))
+    if (!isMeant) return runner(cmd, args, options)
+    if (!isOld) return notThere
+    return words.includes('version', at)
+      ? { code: 0, stdout: TOO_OLD[part], stderr: '' }
+      : runner(cmd, args, options)
+  }
+}
+
+for (const [system, { make, machine, skip, client }] of Object.entries(COMPUTERS))
+  for (const [part, isOld] of [
+    ['docker', false],
+    ['compose', false],
+    ['compose', true],
+    ['buildx', false],
+    ['buildx', true],
+  ])
+    test(
+      `${system}: status and wait answer and install nothing while the ${part} of the docker client is ${isOld ? 'too old' : 'missing'}`,
+      { skip },
+      async t => {
+        const pc = await computer(t, make)
+        const files = client(pc)
+        lacks(pc, files, part, isOld)
+        const noClient =
+          system === 'Windows'
+            ? 'its Docker does not answer'
+            : 'the docker program that Kovo runs is missing or damaged'
+        const said = {
+          docker: `${machine} is on, and ${noClient}.`,
+          // It is compose that says what Kovo runs: as for every Docker that does not say it, its own words.
+          compose: isOld ? null : "docker: 'compose' is not a docker command.",
+          buildx: null,
+        }
+        for (const isUp of [true, false]) {
+          const [status, url] = await pc.looks(`${part} is not right`, isUp)
+          assert.equal(url.data.composeError, said[part], url.said)
+          // Docker itself answers, so the lab is not one that nobody could ask about.
+          const isAsked = !status.warnings.some(({ code }) => code === 'lab_down')
+          assert.equal(isAsked, part !== 'docker' || !isUp, status.said)
+        }
+        if (files !== null) assert.equal(existsSync(files[part]), isOld)
+      },
+    )
+
+test(
+  "status and wait answer while the Docker of the user's that Kovo runs in is off",
+  onLinux,
+  async t => {
+    const pc = await computer(t, native)
+    const record = { fingerprint: null, engine: 'docker', host: 'unix:///var/run/docker.sock' }
+    writeFileSync(join(pc.home, 'run', 'stack-started.json'), JSON.stringify(record))
+    for (const isUp of [true, false]) {
+      const [, url] = await pc.looks("the user's Docker is off", isUp)
+      assert.match(url.data.composeError, /^Kovo runs in .*, and it does not answer\.$/, url.said)
+    }
+  },
+)
 
 test('of a lab that did not come back, status says with the machine off what it says when Docker does not answer', async t => {
   const pc = await computer(t, SYSTEMS.Windows.make)
@@ -209,31 +290,67 @@ test('of a lab that did not come back, status says with the machine off what it 
   assert.equal(await aboutLabs(), "Kovo could not check which labs run: Kovo's WSL distro is off.")
 })
 
+/** The way to Docker in the VM has ended, as with a sleep of the computer. `world.hasWay`: somebody has made it again. */
+async function withoutWay(t) {
+  const pc = await computer(t, SYSTEMS.Linux.make)
+  const { world } = pc
+  const { runner } = world
+  Object.assign(world, { hasWay: false, ways: 0 })
+  world.runner = async (cmd, args, options) => {
+    if (cmd === 'sh' && args.includes('-L')) {
+      world.ways += 1
+      // A login over ssh takes its time.
+      await delay(20)
+      world.hasWay = true
+    }
+    if (cmd === 'ssh' && args.includes('-O') && world.hasWay)
+      return { code: 0, stdout: '', stderr: '' }
+    const isClient = args.some(arg => arg.endsWith('docker')) && args.includes('info')
+    if (isClient && !world.hasWay) return { code: 1, stdout: '', stderr: 'no way' }
+    return runner(cmd, args, options)
+  }
+  const look = () => pc.cli('status', '--url', URL_OF_KOVO, '--json')
+  return { ...pc, look }
+}
+
 test(
-  'status makes the way to Docker in the VM again that a sleep of the computer ended, unless a command starts the VM',
+  'two looks at the same time make the way to Docker in the VM again once, and both reach it',
   onLinux,
   async t => {
-    const pc = await computer(t, SYSTEMS.Linux.make)
-    const { runner } = pc.world
-    let hasWay = false
-    pc.world.runner = async (cmd, args, options) => {
-      if (cmd === 'sh' && args.includes('-L')) hasWay = true
-      const isClient = args.some(arg => arg.endsWith('docker')) && args.includes('info')
-      if (isClient && !hasWay) return { code: 1, stdout: '', stderr: 'no way' }
-      return runner(cmd, args, options)
-    }
-    const endTurn = await takeTurn(join(pc.home, 'run', 'vm-start.lock'), delay, () => {})
-    const during = await pc.cli('status', '--url', URL_OF_KOVO, '--json')
-    endTurn()
-    assert.deepEqual(
-      [hasWay, during.envelope.data.composeError],
-      [false, `${VM} is on, and its Docker does not answer.`],
-    )
-    const after = await pc.cli('status', '--url', URL_OF_KOVO, '--json')
-    assert.deepEqual([hasWay, after.envelope.data.composeError], [true, null], after.said)
-    assert.deepEqual(pc.world.did, [])
+    const { world, look } = await withoutWay(t)
+    const both = await Promise.all([look(), look()])
+    for (const { envelope, said } of both) assert.equal(envelope.data.composeError, null, said)
+    assert.deepEqual([world.ways, world.did], [1, []])
   },
 )
+
+for (const [what, becomes, says] of [
+  ['makes the way to its Docker', world => (world.hasWay = true), null],
+  ['leaves the way to its Docker to others', () => {}, null],
+  ['stops it', world => world.runner('kill', []), `${VM} is off.`],
+])
+  test(
+    `a look waits for the command that has the turn of the VM, which ${what}, and then looks again`,
+    onLinux,
+    async t => {
+      const { world, look, home } = await withoutWay(t)
+      const endTurn = await takeTurn(join(home, 'run', 'vm-start.lock'), delay, () => {})
+      let waits = 0
+      // Called at each sleep of the look.
+      world.ending = async () => {
+        waits += 1
+        if (waits !== 3) return
+        assert.equal(world.ways, 0, 'not while another command has the turn')
+        await becomes(world)
+        while (says !== null && world.on) await delay(5)
+        endTurn()
+      }
+      const { envelope, said } = await look()
+      assert.equal(envelope.data.composeError, says, said)
+      assert.deepEqual([waits, world.did], [3, says === null ? [] : ['the machine stopped']])
+      assert.equal(world.hasWay, says === null)
+    },
+  )
 
 test('what starts Docker does not take the context of a command that only looks', () => {
   const ctx = onlyLooking(/** @type {any} */ ({ platform: 'win32', homedir: '/nowhere', env: {} }))

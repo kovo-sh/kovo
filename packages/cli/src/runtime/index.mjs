@@ -90,9 +90,10 @@ export function runtimeFor(ctx, interactive, onStart = () => {}) {
 }
 
 /**
- * The Docker that {@link runtimeFor} would bring up, as it is now: it starts and repairs nothing, and waits for nothing that starts.
+ * The Docker that {@link runtimeFor} would bring up, as it is now: it starts and installs nothing. In a VM of Kovo's on Linux whose Docker
+ * does not answer, it waits for the command that starts or stops that VM right now.
  * @param {LookingCtx} ctx @param {string} home
- * @returns {Promise<ReadyRuntime | import('../stack-engine.mjs').EngineNotReady>}
+ * @returns {Promise<ReadyRuntime | import('./docker-answer.mjs').NotStarted>}
  */
 export async function runtimeNow(ctx, home) {
   const host = hostFor(ctx, false)

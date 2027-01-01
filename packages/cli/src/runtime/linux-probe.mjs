@@ -1,10 +1,11 @@
+// @ts-check
 // Finding a Docker engine on Linux: which one answers, with which client, and what it lacks. Only looks: nothing is installed,
 // started or stopped here (`linux.mjs` does that).
 import { join } from 'node:path'
-import { ENGINE_VERSION_ARGS, engineAnswer, notStarted } from './docker-answer.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer, NO_CLIENT, notStarted } from './docker-answer.mjs'
 import { BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, managedDocker, programRuns } from './linux-clients.mjs'
 import { engineEnv } from './linux-engine.mjs'
-import { NEVER_RAN, usersDockerMissing } from './last-docker.mjs'
+import { NEVER_RAN, usersDockerMissing, usersDockerSilent } from './last-docker.mjs'
 import { answeringFolder, engineRunsOn, isSideFolder, sameFolder } from './linux-engine-folder.mjs'
 import { exists, identity, linuxArch, linuxPaths, readOrNull, run, runtimeDir } from './linux-host.mjs'
 import { chromiumFix, describeBlocked, hostFixes, userThenSetup } from './linux-root-fixes.mjs'
@@ -32,7 +33,7 @@ async function dockerClients(ctx) {
 /**
  * Readiness with a known engine + compose, as the Ready ADT. `docker` is the client argv prefix; compose defaults to
  * its plugin.
- * @param {string[]} docker @param {string[]} [compose]
+ * @param {Ready['engine']} engine @param {string | null} dockerHost @param {string[]} docker @param {string[]} [compose] @returns {Ready}
  */
 export function ready(engine, dockerHost, docker, compose = [...docker, 'compose']) {
   return { kind: 'ready', engine, dockerHost, dockerArgv: args => [...docker, ...args], composeArgv: args => [...compose, ...args] }
@@ -128,6 +129,13 @@ export async function probe(ctx, last) {
 }
 
 /**
+ * The Docker that answers, by a client that lacks a plugin or has it damaged.
+ * @param {RuntimeCtx} ctx @param {Extract<Probe, { kind: 'needs_compose' | 'needs_buildx' }>} found
+ */
+const withoutPlugin = (ctx, found) =>
+  ready(found.engine, found.endpoint, clientArgv(linuxPaths(ctx.homedir), found.client))
+
+/**
  * The Docker that answers now, for a stop of the Kovo in it. Only looks: nothing is started or prepared.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<{ kind: 'none' } | { kind: 'answers', engine: Ready } | { kind: 'no_compose', engine: Ready }
@@ -140,11 +148,9 @@ export async function engineThatAnswers(ctx) {
     case 'ready':
       return { kind: 'answers', engine: found }
     case 'needs_buildx':
-    case 'needs_compose': {
-      const engine = ready(found.engine, found.endpoint, clientArgv(linuxPaths(ctx.homedir), found.client))
+    case 'needs_compose':
       // Only a build needs buildx.
-      return { kind: found.kind === 'needs_buildx' ? 'answers' : 'no_compose', engine }
-    }
+      return { kind: found.kind === 'needs_buildx' ? 'answers' : 'no_compose', engine: withoutPlugin(ctx, found) }
     case 'stopped':
     case 'absent':
     case 'users_down':
@@ -205,13 +211,28 @@ export const detect = async ctx => describe(ctx, await probe(ctx, NEVER_RAN))
 /**
  * The Docker that Kovo runs in, for a command that only looks.
  * @param {RuntimeCtx} ctx @param {import('./last-docker.mjs').LastDocker} last
- * @returns {Promise<DetectResult | import('./docker-answer.mjs').NotStarted>}
+ * @returns {Promise<Ready | import('./docker-answer.mjs').NotStarted>}
  */
 export async function look(ctx, last) {
   const found = await probe(ctx, last)
-  if (found.kind !== 'stopped') return describe(ctx, found)
-  const isOn = await engineRunsOn(ctx, linuxPaths(ctx.homedir).dataRoot)
-  return notStarted(isOn ? "Kovo's Docker is on, and it does not answer" : "Kovo's Docker is off")
+  switch (found.kind) {
+    case 'ready':
+      return found
+    case 'needs_compose':
+    case 'needs_buildx':
+      return withoutPlugin(ctx, found)
+    case 'users_down':
+      return usersDockerSilent()
+    case 'blocked':
+      return notStarted(found.reason.replace(/\.$/, ''))
+    case 'stopped':
+    case 'absent': {
+      if (!(await engineRunsOn(ctx, linuxPaths(ctx.homedir).dataRoot))) return notStarted("Kovo's Docker is off")
+      return notStarted(`Kovo's Docker is on, and ${(await programRuns(ctx, 'kovo_docker', 'docker')) ? 'it does not answer' : NO_CLIENT}`)
+    }
+    default:
+      return assertNever(found)
+  }
 }
 
 /** @param {RuntimeCtx} ctx @param {Probe} found @returns {Promise<DetectResult>} */
@@ -263,11 +284,12 @@ export async function recordedEngineDir(ctx) {
   return dir ? dir : null
 }
 
-/** @param {never} value */
+/** @param {never} value @returns {never} */
 function assertNever(value) {
   throw new Error(`unhandled runtime probe: ${JSON.stringify(value)}`)
 }
 
+/** @param {string} reason @param {string} title @returns {Extract<Probe, { kind: 'blocked' }>} */
 export function blocked(reason, title) {
   return { kind: 'blocked', reason, remediation: userThenSetup(title) }
 }
