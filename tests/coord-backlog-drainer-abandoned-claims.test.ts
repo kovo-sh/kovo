@@ -21,8 +21,7 @@ const ROOT = join(import.meta.dirname, '..')
 const STAMP = '2026-12-15T00:00:00.000Z'
 const timeout = 60_000 // Hang guard, never a speed budget.
 const DRAINER = 'coord-backlog-drainer'
-const lib = (name: string) =>
-  JSON.stringify(pathToFileURL(join(ROOT, 'scripts/lib', name)).href)
+const lib = (name: string) => JSON.stringify(pathToFileURL(join(ROOT, 'scripts/lib', name)).href)
 
 /**
  * Preloaded into the drainer and its children. `KILL_AFTER` names the write after which the drainer kills itself.
@@ -269,7 +268,12 @@ describe('claims that stay', { concurrency: 2 }, () => {
   test('one with a merge ticket', { timeout }, async t => {
     const f = fixture(t, claimed('abandon-ticket'), claimed('abandon-own'))
     const at = new Date().toISOString()
-    const entry = { branch: 'agents/abandon-ticket', state: 'queued', enqueuedAt: at, updatedAt: at }
+    const entry = {
+      branch: 'agents/abandon-ticket',
+      state: 'queued',
+      enqueuedAt: at,
+      updatedAt: at,
+    }
     const queue = { schema: 'kovo.merge-train-queue/v1', entries: [entry] }
     f.put('merge-train-queue.json', JSON.stringify(queue))
     await f.look()
