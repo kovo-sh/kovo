@@ -694,10 +694,12 @@ await kovo.probe(async () => kovo.user('viewer').fetch('/api/notes/' + (await ma
     const out = await host.runProofScript({ oracle: 'cross_tenant_read', script: readScript })
     return { out, counters }
   }
-  test('TP twin: a created note read across tenants confirms live (C-26)', async t => {
+  // AKS-M4-READ-IDOR: nobody refused the viewer, and a note shared with it answers the same, so the live lead stays open.
+  test('TP twin: a created note read across tenants stays an open policy live (C-26)', async t => {
     const { out, counters } = await proveRead(t, who => who !== 'peer')
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-    assert.ok((counters.get('coding_prove.causal_read.confirmed') ?? 0) > 0)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint))
+    assert.ok((counters.get('coding_prove.tenancy.standing.effect_policy_open') ?? 0) > 0)
   })
   test('FP: an owner-only note never confirms live (C-26)', async t => {
     const { out } = await proveRead(t, who => who === 'owner')
