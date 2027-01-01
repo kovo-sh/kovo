@@ -1,6 +1,7 @@
-// The `kovo` command of a permanent install: the launcher in `~/.kovo/bin` and its place on the PATH. install/install.sh and
-// install/install.ps1 write the same ones, and they cannot share this file: they run before any CLI is there, and they also
-// install releases that do not have it. `tests/npx-setup-installs-kovo.test.mjs` installs both ways and compares every file.
+// The `kovo` command of a permanent install: the launcher in `~/.kovo/bin` and its place on the PATH, for `npx @kovo-sh/cli setup`
+// and `bin/install.mjs`. install/install.sh and install/install.ps1 write the same ones, each with its own copy of these rules: they
+// also install releases that do not have `bin/install.mjs`. `tests/npx-setup-installs-kovo.test.mjs` compares every file the first
+// three leave, and the launcher of install.ps1.
 import { randomUUID } from 'node:crypto'
 import {
   accessSync, appendFileSync, chmodSync, chownSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync,
@@ -15,9 +16,9 @@ import { addToUserPath } from './windows-user-path.mjs'
 const INSTALLERS = 'https://raw.githubusercontent.com/kovo-sh/kovo'
 
 /**
- * @typedef {{ systemNode: string, version: string }} Launcher `systemNode`: the Node.js to run on when Kovo has none of its
- *   own ('' for none, then the one on the PATH); `version`: of the release, whose installer the launcher names when there is no
- *   Node.js at all
+ * @typedef {{ systemNode: string, version: string } | { systemNode: string, ref: string }} Launcher `systemNode`: the Node.js to run
+ *   on when Kovo has none of its own ('' for none, then the one on the PATH). `version` of a release, or the git `ref` this Kovo was
+ *   installed from: the launcher names its installer when there is no Node.js at all
  */
 
 /** Ends with 0 on a Node.js that is new enough. @param {string} quote */
@@ -25,21 +26,28 @@ const nodeCheck = quote =>
   `var v=process.versions.node.split(${quote}.${quote}).map(Number),m=[${MIN_NODE_VERSION.replaceAll('.', ',')}];` +
   'for(var i=0;i<3;i++){if(v[i]>m[i])process.exit(0);if(v[i]<m[i])process.exit(1)}'
 
-/** The installer picks the newest release by itself, which is older than a prerelease: that one it has to be told. @param {string} version */
-const installerRef = version => (version.includes('-') ? `v${version}` : null)
+/**
+ * The git ref whose installer a launcher names, and the ref that installer has to be told: it picks the newest release by itself,
+ * which is older than a prerelease. @param {Launcher} launcher @returns {{ of: string, told: string | null }}
+ */
+function installerRef(launcher) {
+  if ('ref' in launcher) return { of: launcher.ref, told: launcher.ref }
+  const of = `v${launcher.version}`
+  return { of, told: launcher.version.includes('-') ? of : null }
+}
 
 /** @param {string} value */
 const shString = value => `'${value.replaceAll("'", `'\\''`)}'`
 
 /** `~/.kovo/bin/kovo`. @param {Launcher} launcher */
-export function posixLauncher({ systemNode, version }) {
-  const ref = installerRef(version)
+export function posixLauncher(launcher) {
+  const { of, told } = installerRef(launcher)
   return `#!/bin/sh
 # Kovo CLI shim (written by the Kovo installer): runs the CLI in ~/.kovo with the private Node runtime when present,
 # otherwise with the system Node the installer found (empty when it downloaded the private runtime), otherwise with
 # the \`node\` on PATH: a system update can remove the folder the found Node was in.
-SYSTEM_NODE=${shString(systemNode)}
-REINSTALL='${INSTALLERS}/v${version}/install/install.sh | ${ref === null ? '' : `KOVO_INSTALL_REF=${ref} `}sh'
+SYSTEM_NODE=${shString(launcher.systemNode)}
+REINSTALL='${INSTALLERS}/${of}/install/install.sh | ${told === null ? '' : `KOVO_INSTALL_REF=${told} `}sh'
 NODE_MIN='${MIN_NODE_VERSION}'
 NODE_OK='${nodeCheck('"')}'
 KOVO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -83,10 +91,10 @@ function batchPath(path, home) {
 }
 
 /** `~\.kovo\bin\kovo.cmd`. @param {Launcher} launcher @param {string} home */
-export function windowsLauncher({ systemNode, version }, home) {
-  const ref = installerRef(version)
-  const fromRef = ref === null ? '' : `$env:KOVO_INSTALL_REF='${ref}'; `
-  const installer = `irm ${INSTALLERS}/v${version}/install/install.ps1`
+export function windowsLauncher(launcher, home) {
+  const { of, told } = installerRef(launcher)
+  const fromRef = told === null ? '' : `$env:KOVO_INSTALL_REF='${told}'; `
+  const installer = `irm ${INSTALLERS}/${of}/install/install.ps1`
   const envelope = {
     schemaVersion: 'kovo.agent/v1',
     command: 'kovo',
@@ -114,7 +122,7 @@ export function windowsLauncher({ systemNode, version }, home) {
     'rem otherwise with the node.exe on PATH: an update can remove the folder the found Node was in.',
     'setlocal',
     'set "KOVO_ROOT=%~dp0.."',
-    `set "SYSTEM_NODE=${batchPath(systemNode, home)}"`,
+    `set "SYSTEM_NODE=${batchPath(launcher.systemNode, home)}"`,
     'if exist "%KOVO_ROOT%\\runtime\\node\\node.exe" goto private',
     'if not defined SYSTEM_NODE goto onpath',
     'if not exist "%SYSTEM_NODE%" goto onpath',
@@ -177,7 +185,7 @@ function readOrNull(file, encoding) {
 }
 
 /** Something has this name, also a link that leads nowhere. @param {string} path */
-function isTaken(path) {
+export function isTaken(path) {
   try {
     lstatSync(path)
     return true
@@ -266,8 +274,9 @@ function shellFiles(ctx) {
 }
 
 /**
- * Put the block into one shell file. False: the marks in it are not in order, so it stays as it is.
+ * Put the block into one shell file.
  * @param {{ file: string, line: string, first: boolean }} target @param {string} kovoDir
+ * @returns {'added' | 'there' | 'marks_out_of_order'} `marks_out_of_order`: the file stays as it is
  */
 function addBlock({ file, line, first }, kovoDir) {
   const block = `${MARK_BEGIN}\n${line}\n${MARK_END}\n`
@@ -277,13 +286,13 @@ function addBlock({ file, line, first }, kovoDir) {
     // `kovo uninstall` deletes a file Kovo made when nothing else is in it.
     if (!isTaken(file)) appendFileSync(join(kovoDir, 'created-rc-files'), `${file}\n`)
     appendFileSync(file, block, BYTES)
-    return true
+    return 'added'
   }
   const found = withoutPathBlocks(text)
-  if (found.kind === 'out_of_order') return false
-  if (first ? found.atTop : found.rest !== text) return true
+  if (found.kind === 'out_of_order') return 'marks_out_of_order'
+  if (first ? found.atTop : found.rest !== text) return 'there'
   replaceShellFile(file, first ? `${block}${found.rest}` : `${text}${text === '' ? '' : '\n'}${block}`)
-  return true
+  return 'added'
 }
 
 /**
@@ -295,16 +304,19 @@ function addBlock({ file, line, first }, kovoDir) {
 /**
  * Put `~/.kovo/bin` on the PATH of new terminals. A file that cannot be changed (a home manager's, for example) does not stop the
  * install: Kovo works by its full path.
- * @param {object} ctx CLI context @param {string} kovoDir @returns {Promise<NotOnPath[]>} where it did not work
+ * @param {object} ctx CLI context @param {string} kovoDir @param {(file: string, change: 'added' | 'there') => void} [onFile] called
+ *   for each shell file that has the block now @returns {Promise<NotOnPath[]>} where it did not work
  */
-export async function addToPath(ctx, kovoDir) {
+export async function addToPath(ctx, kovoDir, onFile = () => {}) {
   if (ctx.platform === 'win32') return (await addToWindowsPath(ctx, join(kovoDir, 'bin'))) ? [] : [{ kind: 'windows_path' }]
   /** @type {NotOnPath[]} */
   const failed = []
   for (const target of shellFiles(ctx)) {
     const { file, line } = target
     try {
-      if (!addBlock(target, kovoDir)) failed.push({ kind: 'marks_out_of_order', file, line })
+      const change = addBlock(target, kovoDir)
+      if (change === 'marks_out_of_order') failed.push({ kind: change, file, line })
+      else onFile(file, change)
     } catch (error) {
       ctx.err(`[kovo] ${String(/** @type {any} */ (error)?.message ?? error)}`)
       failed.push({ kind: 'not_changed', file, line })
