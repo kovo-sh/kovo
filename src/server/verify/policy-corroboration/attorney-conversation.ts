@@ -122,7 +122,11 @@ async function assess(
         const claim = { packet, review, reply, checks, policySpans: disclaimed.spans }
         const text = await checkPolicyDisclaimer(pass, claim)
         spanClaim = text
-        if (text.kind === 'host_fault' || text.kind === 'wall_exhausted' || text.kind === 'not_paid')
+        if (
+          text.kind === 'host_fault' ||
+          text.kind === 'wall_exhausted' ||
+          text.kind === 'not_paid'
+        )
           break
         memory.disclaimer = disclaimerAfterCheck(reply, text)
         if (memory.disclaimer.kind !== 'none' || !brief.authorityRaised) break
@@ -218,7 +222,8 @@ async function converse(
     const { spanClaim } = end
     if (end.reply.label === 'INTENTIONALLY_OPEN_OR_UNSPECIFIED') {
       // While policy text is held, the finding is about that text, never about a ceiling.
-      if (memory.disclaimer.kind !== 'none') return disclaimerCorrectionOf(before, memory.disclaimer)
+      if (memory.disclaimer.kind !== 'none')
+        return disclaimerCorrectionOf(before, memory.disclaimer)
       const refused = spanClaim.kind === 'contradicted' || spanClaim.kind === 'not_established'
       if (!refused || open.ceilingAsked) return null
       state = { ...open, ceilingAsked: true }

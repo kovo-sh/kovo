@@ -399,9 +399,7 @@ export function settleAdjudicatedConviction(
   const argued = convictionBeforeSpanClaimOf(input)
   const { spanClaim } = input
   if (argued.kind === 'gap')
-    return argued.reason === 'label_intentionally_open'
-      ? settleAcquittal(argued, input)
-      : argued
+    return argued.reason === 'label_intentionally_open' ? settleAcquittal(argued, input) : argued
   switch (spanClaim.kind) {
     case 'consistent':
       return argued
