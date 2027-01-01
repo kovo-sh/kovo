@@ -17,7 +17,7 @@ import { proofEndOf } from './worker-call-facts.ts'
 
 /** The verdict as the proof's own tool card has it. */
 function verdictOf(stage: ProveRunStage): ProofVerdict {
-  const end = proofEndOf({ stage, requests: { kind: 'proofs_overlapped' }, boarded: null })
+  const end = proofEndOf({ stage, requests: { kind: 'proofs_overlapped' }, boarded: [] })
   if (end.kind === 'failed') return end
   const { result } = end
   if (result.kind === 'confirmed') return { kind: 'confirmed', receiptId: result.receiptId }

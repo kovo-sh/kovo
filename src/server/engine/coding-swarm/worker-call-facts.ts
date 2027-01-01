@@ -92,13 +92,22 @@ class ProofRequestCollector {
   }
 }
 
+/** One confirmed claim of a proof, as the board took it. */
+export interface BoardedClaim {
+  readonly oracle: string
+  readonly receiptId: string
+  /** False when the board already held a confirmation on the same evidence. */
+  readonly scored: boolean
+  readonly leads: readonly LeadMove[]
+}
+
 interface EndedProof {
   readonly stage: ProveRunStage
   readonly requests: ProofRequests
   /** The leads whose effect it sealed for the policy review. */
   readonly sealed: readonly LeadMove[]
-  /** Null unless a receipt reached the board. */
-  readonly boarded: { readonly scored: boolean; readonly leads: readonly LeadMove[] } | null
+  /** The proof's own claim, then every further one; empty unless a receipt reached the board. */
+  readonly boarded: readonly BoardedClaim[]
 }
 
 /** A verdict the host or the kernel reached is a result; a script that never got one failed. */
@@ -108,8 +117,12 @@ export function proofEndOf({ stage, boarded }: Omit<EndedProof, 'sealed'>): Call
   const code = reasonCode ?? failedStage ?? errorClass ?? 'no_reason_code'
   switch (disposition) {
     case 'confirmed': {
-      const scored = boarded?.scored ?? false
-      return { kind: 'result', result: { kind: 'confirmed', receiptId: receiptId ?? '', scored } }
+      const [own, ...further] = boarded
+      const alsoConfirmed = further.map(c => ({
+        ...{ oracle: c.oracle, receiptId: c.receiptId, scored: c.scored },
+      }))
+      const claim = { receiptId: receiptId ?? '', scored: own?.scored ?? false }
+      return { kind: 'result', result: { kind: 'confirmed', ...claim, alsoConfirmed } }
     }
     case 'rejected': {
       const { witnessKind, round } = record
@@ -205,7 +218,8 @@ export class CallObserver {
       return {
         ...{ kind: 'proof', proofId: `p${seq}`, script: this.scriptOf(`p${seq}`) },
         ...{ oracle, mode: mode ?? null, target: opKey },
-        ...{ requests: proof.requests, leads: [...proof.sealed, ...(proof.boarded?.leads ?? [])] },
+        requests: proof.requests,
+        leads: [...proof.sealed, ...proof.boarded.flatMap(({ leads }) => leads)],
       }
     })
     facts.settle(() => proofEndOf(proof))

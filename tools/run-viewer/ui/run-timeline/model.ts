@@ -188,7 +188,9 @@ export type StepResult = NonNullable<LoopStepRow['result']>
 export function resultLabel(result: StepResult): string {
   switch (result.kind) {
     case 'confirmed':
-      return result.scored ? 'confirmed' : 'confirmed again'
+      return [result, ...result.alsoConfirmed].some(({ scored }) => scored)
+        ? 'confirmed'
+        : 'confirmed again'
     case 'rejected':
       return `rejected: ${result.reasonCode}`
     case 'refused':
