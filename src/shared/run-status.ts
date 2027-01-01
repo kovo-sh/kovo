@@ -9,7 +9,6 @@
  *  - strictly terminal (`'complete'`, `'stopped'`, `'failed'` + legacy aliases)
  */
 import type { RunStatus, WorkerStatus } from '../domain.ts'
-import { STEP_STATUS, type ChainStepStatus } from '../step-status.ts'
 
 /** Exhaustiveness helper enforced by TypeScript and `scripts/check-exhaustive.ts`. */
 export function assertNever(value: never, context = 'Unexpected union member'): never {
@@ -460,66 +459,4 @@ export function isRunInProgress(
     return activityOrStatus.hasLiveWork || isNonTerminalRunStatus(activityOrStatus.lifecycle)
   }
   return isNonTerminalRunStatus(activityOrStatus)
-}
-
-// ---------------------------------------------------------------------------
-// Report chain-step metrics derived directly from `STEP_STATUS` (`R3-18`)
-// ---------------------------------------------------------------------------
-
-export interface ReportChainStepMetrics {
-  completed: number
-  untested: number
-  tainted: number
-  incompleteByStatus: Partial<Record<ChainStepStatus, number>>
-}
-
-/**
- * Derive report step counts exclusively from `STEP_STATUS` partitions so newly added
- * statuses (`turn_capped`, `model_failure`, `infra_failed`, `nudged_out`, `rotated_partial`)
- * are never dropped from report gap accounting.
- */
-export function summarizeReportChainSteps(
-  steps: readonly { status: ChainStepStatus }[],
-): ReportChainStepMetrics {
-  let completed = 0
-  let untested = 0
-  let tainted = 0
-  const incompleteByStatus: Partial<Record<ChainStepStatus, number>> = {}
-
-  for (const step of steps) {
-    const bucket = classifyReportStepBucket(step.status)
-    if (bucket === 'completed') {
-      completed += 1
-    } else if (bucket === 'tainted') {
-      tainted += 1
-    } else {
-      untested += 1
-      incompleteByStatus[step.status] = (incompleteByStatus[step.status] ?? 0) + 1
-    }
-  }
-  return { completed, untested, tainted, incompleteByStatus }
-}
-
-/** Compile-time check ensuring every `STEP_STATUS` entry is explicitly classified by `summarizeReportChainSteps`. */
-function classifyReportStepBucket(status: ChainStepStatus): 'completed' | 'tainted' | 'untested' {
-  const meta = STEP_STATUS[status]
-  switch (status) {
-    case 'complete':
-      return meta.satisfiesDependency ? 'completed' : 'untested'
-    case 'tainted':
-      return 'tainted'
-    case 'pending':
-    case 'ready':
-    case 'running':
-    case 'blocked':
-    case 'canceled':
-    case 'infra_failed':
-    case 'turn_capped':
-    case 'nudged_out':
-    case 'rotated_partial':
-    case 'model_failure':
-      return !meta.terminal || meta.lostWork ? 'untested' : 'completed'
-    default:
-      return assertNever(status, 'Unhandled ChainStepStatus')
-  }
 }

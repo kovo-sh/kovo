@@ -8,7 +8,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { isFixTrial, workerHistory } from '../../../domain.ts'
 import { isLiveWorkerStatus } from '../../../shared/run-status.ts'
-import { isTerminalStepStatus } from '../../../step-status.ts'
+import { isOpenStep } from '../../../step-status.ts'
 import { useRunModel } from '../data.tsx'
 import type { Assignment, ChainStep, RunEvent, RunModel } from '../model.ts'
 
@@ -60,7 +60,6 @@ export interface WfLayout {
 
 export const QUEUE_ID = 'queued-steps'
 export const isLive = (a: Assignment) => isLiveWorkerStatus(a.status)
-const isOpenStep = (status: ChainStep['status']) => !isTerminalStepStatus(status) || status === 'blocked'
 
 /** ≥ 8 workers in one phase sharing one title template ("Baseline capture · host") fold into a stack. */
 export function buildStacks(assignments: readonly Assignment[]): Stacks {
@@ -81,8 +80,8 @@ export function buildStacks(assignments: readonly Assignment[]): Stacks {
   return { of, groups }
 }
 
-/** Chain steps that are planned but have no worker yet (the original trace's "Queued chain steps" lane). */
-export const queuedSteps = (m: RunModel) => m.detail.chainSteps.filter(s => !s.assignedWorkerId && isOpenStep(s.status)).sort((a, b) => a.seq - b.seq)
+/** Follow-ups of the operator that wait for the model. */
+export const queuedSteps = (m: RunModel) => m.detail.chainSteps.filter(isOpenStep).sort((a, b) => a.seq - b.seq)
 
 export function buildLayout(m: RunModel, stacks: Stacks, expanded: ReadonlySet<string>): WfLayout {
   const d = m.detail

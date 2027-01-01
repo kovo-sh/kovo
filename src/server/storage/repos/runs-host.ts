@@ -24,7 +24,7 @@ export interface RunsFacadeHost {
   makeWorker: R['makeWorker']
   recordInventory: R['recordInventory']
   addChainStep: R['addChainStep']
-  updateChainStep: R['updateChainStep']
+  sendStep: R['sendStep']
   boardMember: R['boardMember']
   boardHandleAllowList: R['boardHandleAllowList']
   cleanBoardBody: R['cleanBoardBody']

@@ -36,8 +36,8 @@ Selection kinds (each has exactly one inspector; kinds are unique across views):
 | `finding`  | finding id                                                                                                       | `FindingInspector` (`views/findings-inspector.tsx`) |
 | `worker`   | assignment id                                                                                                    | `WorkerInspector` (`views/workflow-inspector.tsx`)  |
 | `stack`    | stack group id (collapsed sibling workers in the graph)                                                          | `StackInspector`                                    |
-| `steps`    | `queued` (the queued-steps node: planned chain steps not yet dispatched)                                         | `StepsInspector`                                    |
-| `step`     | chain step id (a queued step without a worker)                                                                   | `StepInspector`                                     |
+| `steps`    | `queued` (the open-follow-ups node: sent, but not yet answered by the model)                                     | `StepsInspector`                                    |
+| `step`     | chain step id (a follow-up of the operator)                                                                      | `StepInspector`                                     |
 | `cell`     | `<origin>\|<category>` (surface matrix cell)                                                                     | `CellInspector` (`views/surface.tsx`)               |
 | `host`     | origin                                                                                                           | `HostInspector` (`views/surface.tsx`)               |
 | `endpoint` | endpoint id (Surface → Endpoints mode)                                                                           | `EndpointInspector` (`views/surface-endpoints.tsx`) |
@@ -69,7 +69,7 @@ const v = useVerdict() // B's headline + confidence (also the Findings strip and
   live. `eventsReady` turns true once the replay settles. Thousands of rows: virtualise.
 - `model` (see `model.ts` for types and comments):
   - `findings` (current, non-superseded) / `allFindings`, `findingById`
-  - `workerById`, `stepById`, `stepByWorker`, `exchangeById`, `evidenceById`, `factById`, `approvalById`
+  - `workerById`, `stepById`, `exchangeById`, `evidenceById`, `factById`, `approvalById`
   - `factsByWorker`, `evidenceByWorker`, `exchangesByWorker`, `exchangesByOrigin`
   - cross-links: `findingWorkers` (finding → worker ids that recorded its cited evidence or made its cited exchanges;
     chain-fact authors are upstream inputs, not counted),
@@ -83,7 +83,7 @@ const v = useVerdict() // B's headline + confidence (also the Findings strip and
   - `coordinatorMessages`, `workerMessages`; `base` / `end` timestamps
   - helpers: `worstSeverity`, `coverageCounts`, `trafficHistogram`
 - Vocabulary lives in `meta.ts` (`VIEWS`, `SEV*`, `normFStatus` (confirmed covers `static_verified`),
-  `stLabel`, `stepLabel` (chain-step / approval scope), `CATS`, `covCat`, `prettyCat`, `COV_L`, `RISKL`, `PHASE_LABEL`, `CHECK_HEADERS`); formatting in `format.ts`.
+  `stLabel`, `approvalLabel`, `CATS`, `covCat`, `prettyCat`, `COV_L`, `RISKL`, `PHASE_LABEL`, `CHECK_HEADERS`); formatting in `format.ts`.
 
 ## 3. Selection, the inspector, cross-links
 

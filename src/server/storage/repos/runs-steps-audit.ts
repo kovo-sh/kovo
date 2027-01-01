@@ -1,17 +1,12 @@
 /**
- * Runs repository, layer 4 of the class chain behind `RunsRepository` (`./runs.ts`): chain steps +
- * dependency readiness, run status transitions, and the append-only, hash-chained `tenant_audit_log`.
+ * Runs repository, layer 4 of the class chain behind `RunsRepository` (`./runs.ts`): steps (the operator's
+ * follow-ups), run status transitions, and the append-only, hash-chained `tenant_audit_log`.
  */
 import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
-import { specialistProfiles, type OwaspCategory, type SpecialistProfile } from '../../../domain.ts'
-import {
-  isTerminalStepStatus,
-  stepKillsDependents,
-  stepSatisfiesDependency,
-  type ChainStepStatus,
-} from '../../../step-status.ts'
-import { validateLifecycleTransition } from '../../core/ports/lifecycle.ts'
+import type { OwaspCategory } from '../../../domain.ts'
+import { isOpenStep } from '../../../step-status.ts'
+import { type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { applyRunStatusCoTransitions } from './lifecycle-persistence.ts'
 import { redact, redactZdrJsonValue } from '../../redact.ts'
 import { isTerminalRunStatus } from '../../run-status.ts'
@@ -39,6 +34,15 @@ import {
   saveRun,
   statusOf,
 } from '../run-machine.ts'
+import {
+  loadStep,
+  type NoStep,
+  OnStep,
+  Step,
+  step,
+  stepStatusOf,
+  UNANSWERED_BECAUSE,
+} from '../step-machine.ts'
 import { RunsEventsRepository } from './runs-events.ts'
 import { SQLITE_CONSTRAINT_UNIQUE } from '../store-facade-migrations.ts'
 
@@ -59,18 +63,6 @@ const tenantAuditCodec: RowCodec<RawTenantAuditRow> = {
     entry_hash: sqlText,
     created_at: sqlNumber,
   },
-}
-
-type TerminalParentDisposition = 'satisfies' | 'kills' | 'blocks'
-
-/** Derived directly from `STEP_STATUS` partitions so new terminal statuses never drift. */
-function classifyParentStepStatus(
-  status: ChainStepStatus | undefined,
-): 'missing' | 'active' | TerminalParentDisposition {
-  if (!status) return 'missing'
-  if (!isTerminalStepStatus(status)) return 'active'
-  if (stepSatisfiesDependency(status)) return 'satisfies'
-  return stepKillsDependents(status) ? 'kills' : 'blocks'
 }
 
 /** True when `error` (or any error in its `.cause` chain) carries SQLite's typed `SQLITE_CONSTRAINT_UNIQUE` code. */
@@ -97,6 +89,7 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
       .all()
   }
 
+  /** Stores a follow-up of the operator, as a message that the model is to answer and a step with the id of that message. */
   addChainStep(
     run: Run,
     input: {
@@ -109,23 +102,11 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
       dependsOnFactIds?: string[]
       dependsOnStepIds?: string[]
       sourceOrigins?: string[]
-      specialistProfile?: SpecialistProfile | null
-      trialGroupId?: string | null
-      trialIndex?: number
     },
   ): ChainStep {
-    if (
-      input.specialistProfile !== undefined &&
-      input.specialistProfile !== null &&
-      !(specialistProfiles as readonly string[]).includes(input.specialistProfile)
-    ) {
-      throw new Error(
-        `Invalid specialistProfile "${String(input.specialistProfile)}": expected one of ${specialistProfiles.join(', ')}.`,
-      )
-    }
     const depFactIds = [...new Set(input.dependsOnFactIds ?? [])]
     const depStepIds = [...new Set(input.dependsOnStepIds ?? [])]
-    const step = this.session.transaction(
+    return this.session.transaction(
       () => {
         const currentRun = this.run(run.id)
         const maxSeqRow = this.session.db
@@ -133,8 +114,6 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
           .from(tables.chainSteps)
           .where(eq(tables.chainSteps.runId, currentRun.id))
           .get()
-        const nextSeq = Number(maxSeqRow?.value ?? 0) + 1
-        const existingSteps = depStepIds.length ? this.listChainSteps(currentRun.id) : []
         const origins = new Set<string>(input.sourceOrigins ?? [])
         for (const assetId of input.targetAssetIds) {
           const asset = currentRun.candidates.find(c => c.id === assetId)
@@ -149,44 +128,21 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
               )
               .all()
           : []
-        for (const f of depFacts) {
-          origins.add(f.origin)
-          for (const o of f.sourceOrigins) origins.add(o)
-        }
-        const existingById = new Map(existingSteps.map(s => [s.id, s]))
-        const hasTaintedFact = depFacts.some(f => f.tainted)
-        const depParentDispositions = depStepIds.map(sid => {
-          const parent = existingById.get(sid)
-          return {
-            parent,
-            disposition: classifyParentStepStatus(parent?.status),
-          }
-        })
-        const killedByParent = depParentDispositions.some(d => d.disposition === 'kills')
-        const blockedByParent = depParentDispositions.some(
-          d => d.disposition === 'missing' || d.disposition === 'blocks',
-        )
-        const allDepStepsSatisfied = depParentDispositions.every(d => d.disposition === 'satisfies')
-        let initialStatus: ChainStepStatus
-        if (killedByParent || hasTaintedFact) {
-          initialStatus = 'tainted'
-        } else if (blockedByParent) {
-          initialStatus = 'blocked'
-        } else if (allDepStepsSatisfied) {
-          initialStatus = 'ready'
-        } else {
-          initialStatus = 'pending'
-        }
-        const skills = [...new Set(input.skills ?? [])]
+        for (const f of depFacts) for (const o of [f.origin, ...f.sourceOrigins]) origins.add(o)
         const now = Date.now()
         const created = this.session.db
           .insert(tables.chainSteps)
           .values({
-            id: randomUUID(),
+            id: this.session.message(
+              currentRun.id,
+              currentRun.coordinatorId,
+              'operator',
+              input.hypothesis,
+            ),
             runId: currentRun.id,
             goalRevision: currentRun.goalRevision,
             scopeRevision: currentRun.scopeRevision,
-            seq: nextSeq,
+            seq: Number(maxSeqRow?.value ?? 0) + 1,
             // Redact the full text first: truncating first can split a secret past the redactor.
             // kovo-cap: render:chain step title/hypothesis display width
             title: redact(input.title).slice(0, 200),
@@ -194,42 +150,31 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
             category: input.category ?? 'misconfig-exposure',
             priority: Math.max(0, Math.min(100, Math.round(input.priority ?? 50))),
             targetAssetIds: [...new Set(input.targetAssetIds)],
-            skills,
+            skills: [...new Set(input.skills ?? [])],
             dependsOnFactIds: depFactIds,
             dependsOnStepIds: depStepIds,
-            status: initialStatus,
-            assignedWorkerId: null,
-            specialistProfile: input.specialistProfile ?? null,
-            trialGroupId: input.trialGroupId ?? null,
-            trialIndex: Math.max(0, Math.round(input.trialIndex ?? 0)),
+            status: stepStatusOf(Step.Waiting()),
             sourceOrigins: [...origins],
             createdAt: now,
             updatedAt: now,
           })
           .returning()
           .get()
-        for (const fId of depFactIds) {
+        const needs = [
+          ...depFactIds.map(toId => ({ toKind: 'fact' as const, toId })),
+          ...depStepIds.map(toId => ({ toKind: 'step' as const, toId })),
+        ]
+        for (const to of needs)
           this.findings.addGraphEdge(currentRun.id, {
             fromKind: 'step',
             fromId: created.id,
-            toKind: 'fact',
-            toId: fId,
+            ...to,
             edgeKind: 'depends_on',
           })
-        }
-        for (const sId of depStepIds) {
-          this.findings.addGraphEdge(currentRun.id, {
-            fromKind: 'step',
-            fromId: created.id,
-            toKind: 'step',
-            toId: sId,
-            edgeKind: 'depends_on',
-          })
-        }
         this.session.event(
           currentRun.id,
           'chain_step.created',
-          `Planned step #${created.seq}: ${created.title}`,
+          `Follow-up #${created.seq}: ${created.title}`,
           {
             stepId: created.id,
             seq: created.seq,
@@ -241,110 +186,58 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
       },
       { behavior: 'immediate' },
     )
-    return step
   }
 
-  updateChainStep(stepId: string, patch: Partial<ChainStep>): ChainStep {
+  /** The one writer of a step's `status`. */
+  private readonly steps = own(step, {
+    store: this.session,
+    table: 'chain_steps',
+    columns: ['status'],
+    save: s => [stepStatusOf(s)],
+    load: loadStep,
+    born: [Step.Waiting()],
+    deletable: ['Waiting', 'Answered', 'Unanswered', 'Canceled', 'Revoked'],
+    together: () => {},
+  })
+
+  /** Tells a step what happened. When that ends the wait without the model, the operator reads why under the follow-up. */
+  sendStep(stepId: string, event: OnStep): Result<Step, NoStep> {
     return this.session.transaction(
       () => {
-        const existing = this.session.db
+        const row = this.session.db
           .select()
           .from(tables.chainSteps)
           .where(eq(tables.chainSteps.id, stepId))
           .get()
-        if (!existing) throw new Error('Chain step not found.')
-        this.session.requireRun(existing.runId)
-        // `canceled` is terminal: a sibling trial's worker can finish after early-stop and must not
-        // resurrect its step as complete/running.
-        if (existing.status === 'canceled' && patch.status && patch.status !== 'canceled') {
-          return existing
-        }
-        if (patch.status && patch.status !== existing.status) {
-          validateLifecycleTransition('chainStep', existing.status, patch.status, {
-            context: 'updateChainStep',
-            runId: existing.runId,
-            entityId: stepId,
-            onWarning: w =>
-              this.session.event(
-                existing.runId,
-                'lifecycle.transition_warning',
-                `Illegal chainStep transition ${w.from} -> ${w.to}.`,
-                { entity: w.entity, from: w.from, to: w.to, entityId: stepId },
-              ),
-          })
-        }
-        const updated = this.session.db
+        if (!row) throw new Error('Chain step not found.')
+        const { coordinatorId } = this.run(row.runId)
+        const answer = this.steps.send(stepId, event)
+        if (!answer.ok || stepStatusOf(answer.value) === row.status) return answer
+        this.session.db
           .update(tables.chainSteps)
-          .set({ ...patch, updatedAt: Date.now() })
+          .set({ updatedAt: Date.now() })
           .where(eq(tables.chainSteps.id, stepId))
-          .returning()
-          .get()
-        if (!updated) throw new Error('Chain step not found.')
-        return updated
+          .run()
+        // The chat writes the other two: the model's own answer, and that it was not reached.
+        if (isOpenStep(row) && event.kind !== 'Answer' && event.kind !== 'Fail')
+          this.session.message(
+            row.runId,
+            coordinatorId,
+            'kovo',
+            UNANSWERED_BECAUSE[event.kind],
+            stepId,
+          )
+        return answer
       },
       { behavior: 'immediate' },
     )
   }
 
-  refreshReadyChainSteps(runId: string, goalRevision: number) {
-    this.session.transaction(
-      () => {
-        this.assertTenantRun(runId)
-        const steps = this.listChainSteps(runId, goalRevision)
-        const stepById = new Map(steps.map(s => [s.id, { ...s }]))
-        const runFacts = new Map(
-          this.session.db
-            .select({ id: tables.facts.id, tainted: tables.facts.tainted })
-            .from(tables.facts)
-            .where(eq(tables.facts.runId, runId))
-            .all()
-            .map(f => [f.id, f]),
-        )
-        // Fixed-point propagation derived from STEP_STATUS (compile-time exhaustive over
-        // ChainStepTerminalStatus) so transitive chains resolve in one pass and zero pending steps
-        // stay stranded on terminal non-satisfying or missing dependencies.
-        let changed = true
-        while (changed) {
-          changed = false
-          for (const step of stepById.values()) {
-            if (step.status !== 'pending') continue
-            const parentDispositions = step.dependsOnStepIds.map(sid => {
-              const parent = stepById.get(sid)
-              return { parent, disposition: classifyParentStepStatus(parent?.status) }
-            })
-            const killedByStep = parentDispositions.some(d => d.disposition === 'kills')
-            const taintedFact = step.dependsOnFactIds.some(fid => runFacts.get(fid)?.tainted)
-            if (killedByStep || taintedFact) {
-              this.updateChainStep(step.id, { status: 'tainted' })
-              step.status = 'tainted'
-              changed = true
-              continue
-            }
-            const blockedByStep = parentDispositions.some(
-              d => d.disposition === 'missing' || d.disposition === 'blocks',
-            )
-            if (blockedByStep) {
-              this.updateChainStep(step.id, { status: 'blocked' })
-              step.status = 'blocked'
-              changed = true
-              continue
-            }
-            const ready =
-              parentDispositions.every(d => d.disposition === 'satisfies') &&
-              step.dependsOnFactIds.every(fid => {
-                const f = runFacts.get(fid)
-                return f && !f.tainted
-              })
-            if (ready) {
-              this.updateChainStep(step.id, { status: 'ready' })
-              step.status = 'ready'
-              changed = true
-            }
-          }
-        }
-      },
-      { behavior: 'immediate' },
-    )
+  /** Tells every step of the run that still waits for the model. Returns how many there were. */
+  protected sendOpenSteps(runId: string, event: OnStep): number {
+    const open = this.listChainSteps(runId).filter(isOpenStep)
+    for (const { id } of open) unwrapOrThrow(this.sendStep(id, event), no => new Error(no))
+    return open.length
   }
 
   /** The one writer of a run's `status` and `phase`. Its workers, steps, board and approvals change with it. */
@@ -363,10 +256,9 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
           client: this.session.client,
           sendWorkers: (runId, event, outcome) => this.sendWorkers(runId, event, outcome),
           event: (runId, kind, message, detail) => this.session.event(runId, kind, message, detail),
-          refreshReadyChainSteps: (runId, goalRevision) =>
-            this.refreshReadyChainSteps(runId, goalRevision),
+          endSteps: runId => this.sendOpenSteps(runId, OnStep.RunEnded()),
         },
-        { id, status: statusOf(from), goalRevision: this.run(id).goalRevision },
+        { id, status: statusOf(from) },
         statusOf(to),
       )
       // Once anybody can read that the run is over, a power cut must not take back the end, its report, what was found before or

@@ -9,13 +9,9 @@ import {
   type ProductEventRecord,
 } from '../benchmarks/realistic-bench/grader/attribution.ts'
 
-import { classifyWorkerErrorToStepStatus } from '../src/server/orchestration/assignments/exec-dispatch.ts'
-import { isTerminalStepStatus } from '../src/step-status.ts'
+import { classifyProviderFailure } from '../src/server/runtime/llm/provider.ts'
+import { type ChainStepStatus, isOpenStep, STEP_STATUS } from '../src/step-status.ts'
 import { KOVO_PROVIDER_FAILURE_MESSAGES } from '../src/server/runtime/llm/provider-core-errors.ts'
-import {
-  chainStepRetryableStatuses,
-  chainStepTerminalStatuses,
-} from '../src/server/storage/schema.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -25,39 +21,28 @@ process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 describe('CQ-5 typed terminal outcomes', () => {
   const ORIGIN = 'https://cq5-app.example.invalid'
   // ============================================================================
-  // 1. Typed terminal chain-step statuses & worker-runner mapping
+  // 1. Closed step words & the provider-failure classifier
   // ============================================================================
-  test('CQ-5.1: typed terminal statuses are defined, mapped accurately, and treated as terminal by scheduler', () => {
-    for (const status of [
-      'infra_failed',
-      'turn_capped',
-      'nudged_out',
-      'rotated_partial',
-      'model_failure',
-      'complete',
-    ] as const) {
-      assert.ok(
-        (chainStepTerminalStatuses as readonly string[]).includes(status),
-        `missing terminal status ${status}`,
-      )
-      assert.equal(isTerminalStepStatus(status), true, `${status} must be terminal`)
-    }
-    assert.deepEqual([...chainStepRetryableStatuses].sort(), ['nudged_out', 'turn_capped'])
+  test('CQ-5.1: every step word but one is closed, and a provider failure is read from structured signals', () => {
+    const closed = (Object.keys(STEP_STATUS) as ChainStepStatus[]).filter(
+      status => !isOpenStep({ status }),
+    )
+    assert.deepEqual(closed.sort(), ['canceled', 'complete', 'model_failure', 'tainted'])
     // Classification reads structured signals only (HTTP status, wire code, Kovo-minted messages), never prose.
     const rateLimited = Object.assign(new Error('rate limit'), { status: 429 })
-    assert.equal(classifyWorkerErrorToStepStatus(rateLimited), 'model_failure')
-    assert.equal(
-      classifyWorkerErrorToStepStatus(new Error(KOVO_PROVIDER_FAILURE_MESSAGES.idleTimeout)),
-      'model_failure',
+    assert.notEqual(classifyProviderFailure(rateLimited), null)
+    assert.notEqual(
+      classifyProviderFailure(new Error(KOVO_PROVIDER_FAILURE_MESSAGES.idleTimeout)),
+      null,
     )
     assert.equal(
-      classifyWorkerErrorToStepStatus(new Error('OpenRouter 429 rate limit exceeded')),
-      'infra_failed',
+      classifyProviderFailure(new Error('OpenRouter 429 rate limit exceeded')),
+      null,
       'free-form prose must not be read as a provider failure',
     )
     assert.equal(
-      classifyWorkerErrorToStepStatus(new Error('Docker daemon container start ECONNREFUSED')),
-      'infra_failed',
+      classifyProviderFailure(new Error('Docker daemon container start ECONNREFUSED')),
+      null,
     )
   })
   // ============================================================================

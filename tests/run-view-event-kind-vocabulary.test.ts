@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import { EVENT_KIND_LABELS } from '../src/components/run/event-kind-labels.ts'
 import { deriveRound0PipelineState, fmtEventKind } from '../src/components/run/format.ts'
 import type { Round0DerivationInput } from '../src/components/run/format.ts'
-import { ST_LABEL, stepLabel, stLabel } from '../src/components/run/meta.ts'
+import { approvalLabel, ST_LABEL, stLabel } from '../src/components/run/meta.ts'
 import type { CoverageStatus, FindingDisplayStatus } from '../src/components/run/meta.ts'
 import type { RunStatus, WorkerStatus } from '../src/domain/run.ts'
 import type { ApprovalRequestStatus } from '../src/server/core/ports/lifecycle.ts'
@@ -154,13 +154,8 @@ describe('status labels', () => {
     ready: true,
     running: true,
     complete: true,
-    blocked: true,
     tainted: true,
     canceled: true,
-    infra_failed: true,
-    turn_capped: true,
-    nudged_out: true,
-    rotated_partial: true,
     model_failure: true,
     queued: true,
     paused: true,
@@ -192,11 +187,10 @@ describe('status labels', () => {
     assert.deepEqual(missing, [])
   })
 
-  it('pending steps and approvals never read as awaiting verification; findings still do', () => {
-    for (const scope of ['step', 'approval'] as const) {
-      assert.doesNotMatch(stepLabel('pending', scope), /verification/i)
-      assert.equal(stepLabel('turn_capped', scope), ST_LABEL.turn_capped)
-    }
+  it('open steps and pending approvals never read as awaiting verification; findings still do', () => {
+    for (const text of Object.values(STEP_STATUS)) assert.doesNotMatch(text, /verification/i)
+    assert.doesNotMatch(approvalLabel('pending'), /verification/i)
+    assert.equal(approvalLabel('denied'), ST_LABEL.denied)
     assert.equal(stLabel('pending'), 'Awaiting verification')
   })
 })

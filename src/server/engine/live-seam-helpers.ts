@@ -32,7 +32,6 @@ import { assertNever } from '../../shared/run-status.ts'
 import type { Phase } from '../../domain/run.ts'
 import type { LabGateway } from '../../domain/lab-gateway.ts'
 import type { LabVendorRoutes } from '../../domain/lab-vendor-routes.ts'
-import type { ChainStepStatus } from '../../step-status.ts'
 import { phase0TransportDeadReason, type Phase0TransportDeadReason } from '../discovery/providers/phase0/edge-wall.ts'
 
 /** Stable, actionable denial code for an unapproved public-target state change (kept in audit meta + events). */
@@ -438,31 +437,6 @@ export function createV9CoverageLedger(
       return closed
     },
   }
-}
-
-/** Whether a seeded step is still open at v9 close; exhaustive over `ChainStepStatus` so a new status must be classified. */
-function isOpenSeededStep(status: ChainStepStatus): boolean {
-  switch (status) {
-    case 'pending': case 'ready': case 'running': case 'blocked': return true
-    case 'complete': case 'tainted': case 'canceled': case 'infra_failed': case 'turn_capped': case 'nudged_out':
-    case 'rotated_partial': case 'model_failure': return false
-    default: return assertNever(status)
-  }
-}
-
-/** Cancel every open Phase-0 seeded chain step at v9 close, so Workflow `queuedSteps` drains. */
-export function settleV9SeededSteps(storage: Store, run: Run, assignmentId: string): { canceled: number } {
-  let canceled = 0
-  const goalRevision = storage.run(run.id).goalRevision
-  for (const step of storage.listChainSteps(run.id, goalRevision)) {
-    if (!isOpenSeededStep(step.status)) continue
-    storage.updateChainStep(step.id, { status: 'canceled' }); canceled += 1
-  }
-  if (canceled > 0) {
-    const message = `Option 7 v9 canceled ${canceled} open seeded step(s).`
-    storage.event(run.id, 'v9.option7.steps_settled', message, { canceled, assignmentId })
-  }
-  return { canceled }
 }
 
 /** Persist one threat-model entry per approved origin (the Report's Threat Model section). */

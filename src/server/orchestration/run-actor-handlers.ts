@@ -338,25 +338,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
             approvalParkedAt: null,
             outcome: `Tier 3 approval ${decision}.`,
           })
-          if (current.phase === 'investigation' && current.stepId) {
-            const latestRun = this.host.storage.run(runId)
-            const step = this.host.storage
-              .listChainSteps(latestRun.id, latestRun.goalRevision)
-              .find(s => s.id === current.stepId)
-            // H-28e ownership guard: never overwrite a step reassigned to a replacement worker.
-            const ownsStep = step
-              ? step.status === 'running'
-                ? step.assignedWorkerId === assignmentId
-                : !step.assignedWorkerId || step.assignedWorkerId === assignmentId
-              : false
-            if (step && ownsStep && ['pending', 'ready', 'running'].includes(step.status)) {
-              this.host.storage.updateChainStep(step.id, {
-                status: 'canceled',
-                assignedWorkerId: assignmentId,
-              })
-              this.host.storage.refreshReadyChainSteps(latestRun.id, latestRun.goalRevision)
-            }
-          } else if (current.phase === 'verification' && current.stepId) {
+          if (current.phase === 'verification' && current.stepId) {
             // H-28d: durably mark pending verification findings inconclusive when approval is denied/expired/canceled.
             const latestRun = this.host.storage.run(runId)
             const rows = this.host.storage.db
@@ -415,19 +397,6 @@ export abstract class RunTier3ApprovalCoordinatorBase {
             approvalParkedAt: null,
             outcome: `Reconciled parked worker (${reason}).`,
           })
-          if (current.phase === 'investigation' && current.stepId) {
-            const latestRun = this.host.storage.run(runId)
-            const step = this.host.storage
-              .listChainSteps(latestRun.id, latestRun.goalRevision)
-              .find(s => s.id === current.stepId)
-            if (step && step.status === 'running' && step.assignedWorkerId === current.id) {
-              this.host.storage.updateChainStep(step.id, {
-                status: 'ready',
-                assignedWorkerId: null,
-              })
-              this.host.storage.refreshReadyChainSteps(latestRun.id, latestRun.goalRevision)
-            }
-          }
         },
         { behavior: 'immediate' },
       )

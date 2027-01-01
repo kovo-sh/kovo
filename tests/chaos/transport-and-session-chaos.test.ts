@@ -12,6 +12,7 @@
  *   6. Hostile loopback target (prompt injection, 302 loops, gzip bomb, slowloris, NUL / invalid UTF-8, metadata /
  *      loopback redirects) through RequestBroker + the production seam's CodingProveHost + policy-corroboration.
  */
+import { OnStep } from '../../src/server/storage/step-machine.ts'
 import { custodyHeaderMap } from '../../src/server/boundary/custody/vault-bundle.ts'
 import { livePhase2Signal } from '../helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -865,7 +866,8 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
 
     const runWorker = async ({ w, step, assignment }: (typeof workers)[number]): Promise<void> => {
       const rng = mulberry32(0xbeef ^ (w * 104729))
-      const stepPath = ['ready', 'running'] as const
+      // A late event after the answer must change nothing.
+      const stepEvents = [OnStep.Answer(), OnStep.Cancel()] as const
       const guard = async (op: string, fn: () => unknown): Promise<void> => {
         try {
           fn()
@@ -939,11 +941,8 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
               source: 'surface_probe',
             }),
         ])
-        if (round < stepPath.length)
-          ops.push([
-            'updateChainStep',
-            () => storage.updateChainStep(step.id, { status: stepPath[round]! }),
-          ])
+        if (round < stepEvents.length)
+          ops.push(['sendStep', () => assert.ok(storage.sendStep(step.id, stepEvents[round]!).ok)])
         if (round === 0)
           ops.push([
             'updateWorker:running',
@@ -956,9 +955,6 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
         }
         for (const [op, fn] of ops) await guard(op, fn)
       }
-      await guard('updateChainStep:complete', () =>
-        storage.updateChainStep(step.id, { status: 'complete' }),
-      )
       await guard('updateWorker:complete', () =>
         placeWorker(storage, assignment.id, { status: 'complete' }),
       )

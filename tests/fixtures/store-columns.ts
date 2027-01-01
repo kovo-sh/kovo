@@ -7,7 +7,7 @@ export const STORE_COLUMNS: {
   readonly form: number
   readonly tables: Readonly<Record<string, string>>
 } = {
-  form: 19,
+  form: 20,
   tables: {
     api_dependencies:
       'consumer_endpoint_id created_at id observed_transitions persona_handle producer_endpoint_id resource_key ' +
@@ -52,7 +52,7 @@ export const STORE_COLUMNS: {
       'parent_hop_receipt_ids_json promotion_status provenance run_id service_origin surface temporal_state ' +
       'tenant_scope terminal_impact_oracle_verified updated_at_ms validity_ttl_ms',
     chain_steps:
-      'assigned_worker_id category created_at depends_on_fact_ids depends_on_step_ids goal_revision hypothesis id ' +
+      'category created_at depends_on_fact_ids depends_on_step_ids goal_revision hypothesis id ' +
       'priority run_id scope_revision seq skills source_origins specialist_profile status target_asset_ids title ' +
       'trial_group_id trial_index updated_at',
     coverage_entries:
@@ -90,7 +90,7 @@ export const STORE_COLUMNS: {
     operations: 'created_at fingerprint id result workspace_id',
     patch_proposals:
       'caller_compatibility code_locations created_at diff dynamic_retest_verdict finding_id id repo review_notes ' +
-      'run_id status updated_at',
+      'run_id status undecided_status updated_at',
     personas:
       'auth_kind canary_markers created_at credential_id entitlement handle header_name id login_config ' +
       'origin_allowlist parent_tenant_ref platform_scope privilege project_id role_label sign_in_check tenant_ref ' +

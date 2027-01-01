@@ -4,7 +4,7 @@
  * review, and operator triage.
  */
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import type {
   CallerCompatibility,
   CodeLocation,
@@ -23,9 +23,12 @@ import {
   type RawFindingRow,
   type TriagedFinding,
 } from '../../core/dedup/finding-codec.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { own } from '../../interlock/owner.ts'
 import { normalizeFindingSeverityOverride } from '../../../findings-view.ts'
 import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
 import { storedOperatorNote } from '../operator-note.ts'
+import { loadPatch, OnPatch, Patch, patch, savePatch } from '../patch-machine.ts'
 import * as tables from '../schema.ts'
 import type { PatchProposal, RetestRun, Run } from '../store-session.ts'
 import {
@@ -57,6 +60,12 @@ export interface PatchProposalReviewInput {
 const operatorTriageStatusSet = new Set<string>(operatorTriageStatuses)
 
 const operatorSeverityOverrideSet = new Set<string>(operatorSeverityOverrides)
+
+const REVIEWED: Readonly<Record<PatchProposalReviewStatus, OnPatch>> = {
+  approved: OnPatch.Approve(),
+  rejected: OnPatch.Reject(),
+  pending: OnPatch.Reopen(),
+}
 
 const patchProposalReviewStatusSet = new Set<string>(patchProposalReviewStatuses)
 
@@ -155,10 +164,7 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
     diff: string
     codeLocations: CodeLocation[]
     reviewNotes: string
-    dynamicRetestVerdict?: DynamicRetestVerdict
-    labRevision?: string | null
-    compositeVerdict?: string | null
-    patchBrokeHopId?: string | null
+    dynamicRetestVerdict: DynamicRetestVerdict
     secrets?: readonly NamedSecret[]
   }): PatchProposal {
     this.assertTenantRun(input.runId)
@@ -188,16 +194,14 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
               .get()
           : undefined
 
-        const saved = existing
+        const { id } = existing
           ? this.session.db
               .update(tables.patchProposals)
               .set({
-                status: input.status,
                 callerCompatibility: input.callerCompatibility,
                 diff: cleanDiff,
                 codeLocations: cleanLocations,
                 reviewNotes: cleanNotes,
-                dynamicRetestVerdict: input.dynamicRetestVerdict ?? existing.dynamicRetestVerdict,
                 updatedAt: now,
               })
               .where(eq(tables.patchProposals.id, existing.id))
@@ -210,17 +214,19 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
                 runId: input.runId,
                 findingId: input.findingId,
                 repo: redact(input.repo.slice(0, 200)),
-                status: input.status,
                 callerCompatibility: input.callerCompatibility,
                 diff: cleanDiff,
                 codeLocations: cleanLocations,
                 reviewNotes: cleanNotes,
-                dynamicRetestVerdict: input.dynamicRetestVerdict ?? 'skipped',
                 createdAt: now,
                 updatedAt: now,
               })
               .returning()
               .get()
+        const saved = this.sendPatch(
+          id,
+          OnPatch.Check({ found: input.status, verdict: input.dynamicRetestVerdict }),
+        )
 
         this.session.event(
           input.runId,
@@ -233,15 +239,6 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
             status: saved.status,
             callerCompatibility: saved.callerCompatibility,
             dynamicRetestVerdict: saved.dynamicRetestVerdict,
-            ...(input.labRevision ? { labRevision: redact(input.labRevision, secrets) } : {}),
-            ...(input.compositeVerdict ? { compositeVerdict: input.compositeVerdict } : {}),
-            ...(input.patchBrokeHopId !== undefined
-              ? {
-                  patchBrokeHopId: input.patchBrokeHopId
-                    ? redact(input.patchBrokeHopId, secrets)
-                    : null,
-                }
-              : {}),
           },
         )
         return saved
@@ -274,30 +271,30 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
     return row
   }
 
-  /**
-   * The status the patch checks decided, read from the latest `patch.saved` event: `savePatchProposal` writes it in
-   * the same transaction as the row, and operator reviews never write one. The row status is a review-mutable copy.
-   */
-  private checkedPatchStatus(patch: PatchProposal): unknown {
-    const saved = this.session.db
-      .select({ status: sql<unknown>`json_extract(${tables.events.detail}, '$.status')` })
-      .from(tables.events)
-      .where(
-        and(
-          eq(tables.events.runId, patch.runId),
-          eq(tables.events.kind, 'patch.saved'),
-          sql`json_extract(${tables.events.detail}, '$.patchId') = ${patch.id}`,
-        ),
-      )
-      .orderBy(desc(tables.events.id))
-      .get()
-    return saved?.status ?? patch.status
+  /** The one writer of a patch proposal's status and of the verdict of its retest. */
+  private readonly patches = own(patch, {
+    store: this.session,
+    table: 'patch_proposals',
+    columns: ['status', 'undecided_status', 'dynamic_retest_verdict'],
+    save: savePatch,
+    load: loadPatch,
+    born: [Patch.Open({ undecided: 'draft', verdict: 'skipped' })],
+    deletable: ['Open', 'Approved', 'Rejected', 'Blocked'],
+    together: () => {},
+  })
+
+  private sendPatch(id: string, event: OnPatch): PatchProposal {
+    unwrapOrThrow(this.patches.send(id, event), no => new Error(no))
+    return this.session.db
+      .select()
+      .from(tables.patchProposals)
+      .where(eq(tables.patchProposals.id, id))
+      .all()[0]!
   }
 
   /**
    * Persist operator approval/rejection and review notes on a patch proposal.
-   * Maps `'pending'` to the domain `'draft'` status (a Gate-6 `'withheld'` patch returns to `'withheld'`).
-   * An export-blocked patch stays `'export_blocked'` through every review: only a new `savePatchProposal` clears it.
+   * What follows from each decision is in `patch-machine.ts`.
    */
   updatePatchProposalReview(
     proposalId: string,
@@ -320,22 +317,7 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
         if (!existing) throw new Error('Patch proposal not found.')
         this.session.requireRun(existing.runId)
 
-        // An export-blocked diff holds credential placeholders, not the verified bytes: it can never be approved.
-        const checkedStatus = this.checkedPatchStatus(existing)
-        const exportBlocked = checkedStatus === 'export_blocked'
-        if (exportBlocked && input.status === 'approved') {
-          throw new Error(
-            'Patch proposal is export-blocked: its verified diff contains credential material.',
-          )
-        }
-        // BH1-11: a notes-only save (`pending`) never promotes a Gate-6 `withheld` patch to `draft`.
-        const nextStatus: PatchProposalStatus = exportBlocked
-          ? 'export_blocked'
-          : input.status !== 'pending'
-            ? input.status
-            : checkedStatus === 'withheld'
-              ? 'withheld'
-              : 'draft'
+        this.sendPatch(existing.id, REVIEWED[input.status])
         const nextNotes =
           input.reviewNotes !== undefined
             ? (storedOperatorNote(input.reviewNotes, `Patch proposal ${existing.id}`) ?? '')
@@ -345,7 +327,6 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
         const updated = this.session.db
           .update(tables.patchProposals)
           .set({
-            status: nextStatus,
             reviewNotes: nextNotes,
             updatedAt: now,
           })

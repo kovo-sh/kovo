@@ -156,7 +156,7 @@ describe('moved primitives keep their behavior', () => {
     assert.ok(existsSync(join(dir, 'credentials')))
   })
 
-  test('a repository claim settles its paired chain step and readies the dependent step', t => {
+  test('a repository claim settles its worker, once, and leaves the steps alone', t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-dag-storage-claim-'))
     const store = new Store(dir)
     t.after(() => {
@@ -178,28 +178,15 @@ describe('moved primitives keep their behavior', () => {
     const run = store.run(runId)
     const asset = run.candidates[0]!
     const stepInput = { hypothesis: 'h', targetAssetIds: [asset.id], sourceOrigins: [LAB_ORIGIN] }
-    const parent = store.addChainStep(run, { ...stepInput, title: 'parent' })
-    const child = store.addChainStep(run, {
-      ...stepInput,
-      title: 'child',
-      dependsOnStepIds: [parent.id],
-    })
-    assert.equal(child.status, 'pending')
+    const step = store.addChainStep(run, { ...stepInput, title: 'step' })
     const worker = store.makeWorker(run, 'investigation', asset, 'worker', 'g')
-    store.updateChainStep(parent.id, { status: 'running', assignedWorkerId: worker.id })
 
     const claim = store.runsRepo.claimAssignment({ runId, assignmentId: worker.id })
     assert.ok(claim)
-    const result = claim.settle({
-      status: 'complete',
-      stepId: parent.id,
-      stepStatus: 'complete',
-    })
-    assert.equal(result.settled, true)
-    const statusById = new Map(
-      store.listChainSteps(runId, run.goalRevision).map(s => [s.id, s.status]),
-    )
-    assert.equal(statusById.get(parent.id), 'complete')
-    assert.equal(statusById.get(child.id), 'ready')
+    assert.equal(claim.settle({ status: 'complete' }).settled, true)
+    assert.equal(claim.settle({ status: 'failed' }).settled, false)
+    assert.equal(store.worker(worker.id).status, 'complete')
+    const steps = store.listChainSteps(runId, run.goalRevision).map(s => [s.id, s.status])
+    assert.deepEqual(steps, [[step.id, 'ready']])
   })
 })
