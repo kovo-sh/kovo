@@ -137,7 +137,7 @@ export {
   GATE_PRIORITY_JOB_KINDS, admissionFloor, inflightLoad, resolveProfile, roleAdmittedNodes, selectNode,
 } from './lib/pool-node-select.mts'
 export {
-  DEFAULT_GATE_CMD, DEFAULT_REMOTE_REPO_DIR, PRELUDE_POOL_ENV, REMOTE_COMPILE_CACHE, REMOTE_RESCUE_KIT,
+  DEFAULT_GATE_CMD, DEFAULT_REMOTE_REPO_DIR, PRELUDE_POOL_ENV, REMOTE_RESCUE_KIT,
 } from './lib/pool-remote-script.mts'
 export { buildRemoteGateScript, buildRemoteJobScript, buildRemotePreflightScript, parseRemotePreflight } from './lib/pool-remote-script.mts'
 export { normalizeExtraRefs, remoteGateSlotLines, remotePathExpr, validateBranchName, validateSha } from './lib/pool-remote-script.mts'
