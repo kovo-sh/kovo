@@ -14,6 +14,7 @@ import {
   isAnonymousKisFact,
   isSameOperation,
   namesProbedObject,
+  pathAndQueryOf,
 } from '../policy-corroboration/wire-facts.ts'
 import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import {
@@ -112,6 +113,31 @@ function probeSelectionOf(s: KernelInputSnapshotV1): ProbeSelection {
     return seeds.some(seed => carriesCanaryBytes(shown, seed))
   })
   return isSelected ? 'owner_object' : 'unattested'
+}
+
+/**
+ * Whether the sealed wire shows that the object a delete probed is still there: the owner's after-read, or a later repeat
+ * of that same read, was served and carries the victim canary. A throttled, failed, refused or cut read shows neither.
+ */
+export function isOwnerCanaryStillServed(s: KernelInputSnapshotV1): boolean {
+  const { victimCanary } = s.claims
+  const after = s.facts.find(f => f.exchangeId === s.claims.after)
+  if (!victimCanary || after === undefined) return false
+  const isRepeat = (f: KisFact): boolean =>
+    typeof f.seq === 'number' &&
+    typeof after.seq === 'number' &&
+    f.seq > after.seq &&
+    f.actorPersona === after.actorPersona &&
+    f.origin === after.origin &&
+    f.method === after.method &&
+    pathAndQueryOf(f) === pathAndQueryOf(after) &&
+    (f.requestBody ?? '') === (after.requestBody ?? '')
+  return s.facts.some(
+    f =>
+      (f === after || isRepeat(f)) &&
+      outcomeIsOk(foldStatus(f.status)) &&
+      carriesCanaryBytes(responseTextOf(f), victimCanary),
+  )
 }
 
 /** The browser round's sealed reflection fact; a capsule of another family, or an older one, holds none. */
