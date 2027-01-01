@@ -187,7 +187,20 @@ async function appLab(t, form = 'plain') {
     JSON.stringify({ secureAddress: form === 'secure' }),
   )
   const origins = () => added.map(a => a.origin)
-  return { app, api, services, lab, added, origins, assets, cli, boot, restore: back, writeRecord, repo }
+  return {
+    app,
+    api,
+    services,
+    lab,
+    added,
+    origins,
+    assets,
+    cli,
+    boot,
+    restore: back,
+    writeRecord,
+    repo,
+  }
 }
 
 const codes = result => result.warnings.map(w => w.code)

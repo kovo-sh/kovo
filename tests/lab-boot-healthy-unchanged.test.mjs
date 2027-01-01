@@ -24,7 +24,12 @@ import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/l
 import { foundInFiles } from '../packages/cli/src/lab-found-again.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
-import { jobDeps, labJobName, runJobTask, startStoppedLabs } from '../packages/cli/src/setup-jobs.mjs'
+import {
+  jobDeps,
+  labJobName,
+  runJobTask,
+  startStoppedLabs,
+} from '../packages/cli/src/setup-jobs.mjs'
 import { cmdLabBoot } from '../packages/cli/src/setup-lab-commands.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -286,7 +291,13 @@ test('the users that new data lacks are named again by later answers of boot and
 
 /** Every code that the types in `lab-boot-result.mjs` have for the warnings of a boot, but the one with a test of its own above. */
 const CODES = [
-  ...['lab_not_looked_at', 'committed_vendor_key', 'egress_log_unread', 'build_redirect_followed', 'old_better_auth'],
+  ...[
+    'lab_not_looked_at',
+    'committed_vendor_key',
+    'egress_log_unread',
+    'build_redirect_followed',
+    'old_better_auth',
+  ],
   ...['google_sends_no_roles', 'auth0_sends_no_roles', 'lab_data_refilled', 'short_shutdown'],
   ...['lab_stand_in_data_lost', 'lab_firestore_empty', 'lab_firestore_older', 'other_folder'],
   ...['lab_firestore_not_saved', 'lab_copies_not_ready', 'lab_address_added', 'lab_stopped'],
@@ -794,7 +805,10 @@ test('a boot warned of a live key in a committed file and nobody read it: each l
   const end = await leave(() => run('--force'))
   await end()
   const unread = readJob(home, labJobName(repo)).result.warnings
-  assert.deepEqual(unread.map(({ code }) => code), ['committed_vendor_key'])
+  assert.deepEqual(
+    unread.map(({ code }) => code),
+    ['committed_vendor_key'],
+  )
 
   /** What `kovo up` does for the labs once Kovo runs; setup is the next to read how it ended. */
   const up = async () => {
