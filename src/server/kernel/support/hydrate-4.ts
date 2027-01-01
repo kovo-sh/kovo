@@ -9,13 +9,8 @@ import {
   preProbeBaselineFingerprints,
 } from '../invariants/crypto-forgery.ts'
 import { ctlBound, ctlRead, sumBalance } from './econ-binding.ts'
-import {
-  KERNEL_JSON_WALK_MAX_DEPTH,
-  KERNEL_JSON_WALK_MAX_NODES,
-  leafVisitor,
-  walkJsonBounded,
-  walkJsonLeavesBounded,
-} from './bounded-json-walk.ts'
+import { walkJsonLeavesBounded } from './bounded-json-walk.ts'
+import { echoedCredit, requestCredit } from './credit-reading.ts'
 import { hostBefore, refIn, reqJsonOf, reqPlane, sealHost } from './transcript-host-view.ts'
 import { controlIdempotencyKeyOf, formBodyNamesId } from './batch-control-binding.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from './host-order.ts'
@@ -410,66 +405,6 @@ const CREDIT_KEYS = keyVars(
   'credited deposited deposit_amount deposit credit amount amount_cents delta',
 )
 const CREDIT_KEY_SET: ReadonlySet<string> = new Set(CREDIT_KEYS)
-function requestCredit(req: unknown, seen = new Set<number>()): number | undefined {
-  if (req != null && typeof req !== 'object') return NaN
-  // QA-4C9322568-FLUSH2: a credit past the walk ceiling is unread, never "no credit" (an under-count confirms)
-  const walk = walkJsonBounded(
-    req,
-    leafVisitor(() => undefined, {
-      onEntry: (k, v) => {
-        if (!CREDIT_KEY_SET.has(k.toLowerCase())) return 'descend'
-        seen.add(typeof v === 'number' && Number.isFinite(v) ? v : NaN)
-        return 'skip'
-      },
-    }),
-  )
-  if (walk.kind === 'budget_exhausted') return NaN
-  return seen.size === 1 ? [...seen][0] : seen.size > 0 ? NaN : undefined // BH35: unread / ambiguous: NaN
-}
-/**
- * QA-B5CBADA71 n13: the credit a response echoes at the shallowest depth naming a credit key. A credit-keyed number
- * binds; a credit-keyed container binds its own unique credit-keyed value (`requestCredit`), so `{deposit: {amount}}`
- * is read in its own scope and a sibling's (or a nested sub-object's) `fee.amount` never stands in. A flag
- * (`deposited: true`, a word) names no amount. Several distinct values at that depth, a numeric string, a list or an
- * unread container is NaN. c60-81b2cc5c18: a walk stopped by the node or depth ceiling is NaN too (a partial level may
- * hide a conflicting credit); `undefined` only when the whole tree was walked and names no credit key.
- * `deep` marks a credit first named below depth 4, where an unrelated amount is likelier: see `authorizedCreditTotal`.
- */
-type EchoedCredit = { readonly amt: number | undefined; readonly deep: boolean }
-function echoedCredit(json: unknown): EchoedCredit {
-  if (json == null || typeof json !== 'object') return { amt: undefined, deep: false }
-  let level: unknown[] = [json],
-    nodes = 1
-  for (let depth = 0; depth < KERNEL_JSON_WALK_MAX_DEPTH && level.length > 0; depth++) {
-    const hits = new Set<number>(),
-      next: unknown[] = []
-    for (const node of level) {
-      if (!node || typeof node !== 'object') continue
-      for (const [k, v] of Array.isArray(node)
-        ? node.map(x => ['', x] as const)
-        : Object.entries(node)) {
-        if (nodes >= KERNEL_JSON_WALK_MAX_NODES) return { amt: NaN, deep: false }
-        nodes += 1
-        if (!CREDIT_KEY_SET.has(k.toLowerCase())) {
-          if (v !== null && typeof v === 'object') next.push(v)
-        } else if (typeof v === 'number') hits.add(Number.isFinite(v) ? v : NaN)
-        else if (v && typeof v === 'object') {
-          // R3-05 review: the container's OWN credit-keyed leaf binds, never a nested scope's (`deposit: {fee: {amount}}`)
-          const r = Array.isArray(v) ? NaN : (requestCredit(v) ?? NaN)
-          hits.add(
-            Object.entries(v).some(([ck, cv]) => CREDIT_KEY_SET.has(ck.toLowerCase()) && cv === r)
-              ? r
-              : NaN,
-          )
-        } else if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)))
-          hits.add(NaN)
-      }
-    }
-    if (hits.size > 0) return { amt: hits.size === 1 ? [...hits][0] : NaN, deep: depth > 4 }
-    level = next
-  }
-  return { amt: level.length > 0 ? NaN : undefined, deep: false }
-}
 const NEG_AMOUNT_KEYS: ReadonlySet<string> = keyVarSet(
   'amount amount_cents delta credit credited debit deposit deposited deposit_amount withdraw withdrawal ' +
     'withdraw_amount transfer_amount quantity qty price total',
@@ -602,12 +537,19 @@ function authorizedCreditTotal(
     // sibling's amount). A request naming an amount under no credit key is `unread`, never "no credit" (the caller decides
     // which licenses may stand beside it); a request naming no amount at all authorizes no credit.
     const req = reqFields(e.step), // pair only in decoded form: internal transfer or external top-up, unattested
-      echo = echoedCredit(e.step.json),
-      echoedAmt = repeatsJsonKey(e.step.body) ? NaN : echo.deep ? undefined : echo.amt, // qa-05ed: two echoes = unread
-      asked = echoedAmt ?? requestCredit(req),
+      echo = echoedCredit(e.step.json, CREDIT_KEY_SET),
+      ask = requestCredit(req, CREDIT_KEY_SET),
+      // c60-719a2f2c14: equal batch rows each credit. Only the ceiling counts them; `proven` keeps the single amount.
+      rows = bound === 'at_least_authorized',
+      askAmt = rows ? ask.total : ask.amt,
+      echoAmt = rows ? echo.total : echo.amt,
+      echoedAmt = repeatsJsonKey(e.step.body) ? NaN : echo.deep ? undefined : echoAmt, // qa-05ed: two echoes = unread
+      // an echo of one row's amount never lowers what a request of several equal rows names
+      batchAsk = rows && ask.total !== ask.amt && !Number.isNaN(ask.total) ? (ask.total ?? 0) : 0,
+      asked = echoedAmt === undefined ? askAmt : Math.max(echoedAmt, batchAsk),
       named = asked === undefined && namesAnAmount(e.step, req),
       // c60-81b2cc5c18: a deep echo (`edges[0].node.fee.amount`) never lowers or explains away what the request names
-      ceiling = echo.deep && !named ? Math.max(echo.amt ?? NaN, asked ?? 0) : asked,
+      ceiling = echo.deep && !named ? Math.max(echoAmt ?? NaN, asked ?? 0) : asked,
       // R3-05 review: an unreadable (NaN) deep echo is unread under either bound, so it never licenses as `proven`
       deepAmt = bound === 'at_least_authorized' || Number.isNaN(ceiling) ? ceiling : asked,
       amt = isInternalTransferRequest(req) ? NaN : deepAmt
