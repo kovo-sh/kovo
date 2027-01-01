@@ -95,10 +95,7 @@ describe('a yielding pre-enqueue check on a pool with a gateDisabled node', () =
     const board = memoryBoard()
     const store = createMemoryLeaseStore()
     const pick = (rows: Row[], o: Row) =>
-      quiet(
-        () =>
-          pickWithLeases(rows, { noLease: true, ...o }, { store, board, env: {} }).decision,
-      )
+      quiet(() => pickWithLeases(rows, { noLease: true, ...o }, { store, board, env: {} }).decision)
     const full = [node(6), node(6, { name: SLOW, host: SLOW, gateDisabled: true })]
     const critical = { priority: 'critical', leasePid: process.pid }
     assert.equal(pick(full, { job: 'pre-enqueue-check', ...critical }).action, 'wait')
