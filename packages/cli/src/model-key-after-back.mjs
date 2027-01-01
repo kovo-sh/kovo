@@ -40,7 +40,7 @@ export function keyQuestion(home, keys) {
 /**
  * Leave setup's notes to the version before, with the key step open when the key it saved is gone; and what the answer says. Once more
  * does the same.
- * @param {object} ctx @param {string} home @param {ModelKeys} keys of the database that was put back @returns {Told}
+ * @param {{ platform: string }} ctx @param {string} home @param {ModelKeys} keys of the database that was put back @returns {Told}
  */
 export function leaveKeyToEarlier(ctx, home, keys) {
   const isGone = keys.modelKey === 'missing'
