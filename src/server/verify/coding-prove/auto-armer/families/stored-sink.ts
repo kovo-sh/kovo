@@ -3,7 +3,8 @@
  * `browser_exec` custody builder reads. The host planned and sent each attempt (`choreography/stored-sink.ts`); an
  * attempt is adopted ONLY when the untouched kernel confirms it citing a write on the planned write's endpoint template,
  * otherwise the original rejection is relayed verbatim. One rejection is adopted too: a visitor's own view
- * (`revisit_as_visitor`) that the kernel refuses only because its clean twin is another page. Telemetry never carries nonce or marker plaintext.
+ * (`revisit_as_visitor`) that the kernel refuses only because its clean twin is another page.
+ * Telemetry never carries nonce or marker plaintext.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import type { SealedBrowserExecRound } from '../../prove-causal-browser-exec-producer.ts'
