@@ -314,7 +314,6 @@ test('a run of an older Kovo says that it was not recorded, ended before or resu
     const { id } = first.createRun({
       ...{ requestId: randomUUID(), projectId, goal, budgetUsd: 5, budgetRequests: 100 },
       ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 10 },
-      sourceMode: 'public',
       capabilityTier: 1,
     })
     first.send(id, On.Approve({ phase: 'investigation' }))
