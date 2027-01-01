@@ -655,10 +655,10 @@ function titleOf(
   pathAndQuery: string,
   dispatch: string,
 ): string {
-  const path = pathAndQuery.split('?', 1)[0]
+  const route = `${pathAndQuery.split('?', 1)[0]}${dispatch && `?${dispatch}`}`
   const own = hypothesis?.trim()
-  if (!own) return `${label} ${path}${dispatch && `?${dispatch}`}`
-  return dispatch === '' || own.includes(dispatch) ? own : `${own} (${path}?${dispatch})`
+  if (!own) return `${label} ${route}`
+  return own.includes(dispatch) ? own : `${own} (${route})`
 }
 
 function persistHostConfirmedReceipt(
@@ -697,7 +697,7 @@ function persistHostConfirmedReceipt(
   const mutation = mutationIdentityOf(r, target, recorded)
   const cited = recorded.map(f => ({
     ...{ origin: f.origin, method: f.method, pathAndQuery: f.pathAndQuery },
-    ...{ headers: f.requestHeaders ?? {}, body: f.rawRequestBody ?? null },
+    ...{ headers: f.requestHeaders, body: f.rawRequestBody ?? null },
   }))
   const dispatch = confirmedDispatchOf(target, cited, mutation, deps.operationOf)
   const title = redact(

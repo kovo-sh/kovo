@@ -84,4 +84,4 @@ export function confirmedDispatchOf(
 }
 
 const sentFormFieldsOfCited = ({ headers, body }: CitedRequest): Param[] =>
-  sentFormFieldsOf({ headers, body: body ?? '' })
+  sentFormFieldsOf({ headers: headers ?? {}, body: body ?? '' })
