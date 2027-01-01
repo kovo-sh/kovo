@@ -99,7 +99,9 @@ function requestBodyOf(
   } catch (error) {
     if (error instanceof TypeError) throw error
     const { code } = error as NodeJS.ErrnoException
-    console.warn(JSON.stringify({ type: 'storage.fingerprint.body_unreadable', runId, blobId, code }))
+    console.warn(
+      JSON.stringify({ type: 'storage.fingerprint.body_unreadable', runId, blobId, code }),
+    )
     return undefined
   }
 }
