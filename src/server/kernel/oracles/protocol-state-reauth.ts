@@ -675,16 +675,19 @@ const outsideWindow = (x: H.ProtocolExchange, open: LifecycleArm, close: Lifecyc
 
 /**
  * C-BIND-2 / c60-fce987ea7f G3: `ctrl` is a bound control arm of the probe (`controlArmBound`) running its decoded
- * operation. c60-8c7ee98750: a redemption twin keeps its anchor's body keys and shape; its client / secret leaf values
- * and its principal differ by construction and the oracle binds each itself (`requestTextModulo`, `requestCarries`,
- * the actor / anonymous / registered-principal custody checks), so the arm relation is `caller_bound`.
+ * operation. Its principal differs by construction and the oracle binds it itself (the actor / anonymous /
+ * registered-principal custody checks), so the arm relation is `caller_bound`. Its body relates by `body`:
+ * c60-ff122bee44: a denied control of the probe sends the probe's own body (`DENIED_BODY_EQUAL`), for a refusal of
+ * another body value says nothing about the probe's. c60-8c7ee98750: a redemption twin keeps only its anchor's keys and
+ * shape (`CALLER_BOUND_SHAPE`), for the oracle binds its client / secret leaves (`requestTextModulo`, `requestCarries`).
  */
 function boundOperation(
   ctrl: ProtocolReadArm,
   probe: ProtocolReadArm,
+  body: DeniedControlBody,
 ): 'target_mismatch' | 'operation_unbound' | 'operation_unobserved' | null {
   if (
-    controlArmBound(probe, ctrl, 'caller_bound', CALLER_BOUND_SHAPE) &&
+    controlArmBound(probe, ctrl, 'caller_bound', body) &&
     bindEvidence([armOperation(probe, ctrl)]).bound
   )
     return null
@@ -1388,12 +1391,12 @@ export function evaluateCredentialRedemption(
   if (![redeem, wrong, ownRedeem].every(credentialFree)) return fail('redemption_not_anonymous')
   if (H.principal(probe) || H.principal(ownProbe)) return fail('probe_registered_principal')
   for (const c of [base, anon, ownProbe]) {
-    const op = boundOperation(c, probe)
+    const op = boundOperation(c, probe, DENIED_BODY_EQUAL)
     if (op) return fail(op)
   }
-  const twinOp = boundOperation(wrong, redeem)
+  const twinOp = boundOperation(wrong, redeem, CALLER_BOUND_SHAPE)
   if (twinOp) return fail(twinOp === 'target_mismatch' ? 'wrong_secret_twin_mismatch' : twinOp)
-  if (boundOperation(ownRedeem, redeem)) return fail('redemption_twin_mismatch')
+  if (boundOperation(ownRedeem, redeem, CALLER_BOUND_SHAPE)) return fail('redemption_twin_mismatch')
   const order: readonly (readonly [LifecycleArm, LifecycleArm])[] = [
     [base, probe],
     [anon, probe],
