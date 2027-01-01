@@ -118,7 +118,11 @@ async function warm(
   return { how: r.detail.replace('no result at the ', ''), wallMs: r.wallMs, worker }
 }
 
-const STUCK = '1.5s limit that leaves out waits for a core'
+/** macOS keeps no waits for a core: there a file gets a plain wall limit, and the runner says so. */
+const MAC = process.platform === 'darwin'
+const LEAVES_OUT_WAITS = '1.5s limit that leaves out waits for a core'
+const STUCK = MAC ? '1.5s wall cap' : LEAVES_OUT_WAITS
+const UNKNOWN = MAC ? 'not known here (macOS keeps none)' : 'unreadable ('
 
 const HANGS = {
   'a hang that keeps polling': 'setInterval(() => {}, 50); await new Promise(() => {})',
@@ -131,6 +135,14 @@ const HANGS = {
 const runners = { isolated, warm }
 
 const stuckFiles = (): void => {
+  // One started runner process per warm case below: a plain wall limit (macOS) would count the start of it, too.
+  before(async () => {
+    const ready = fixture('ready', '')
+    const cases = [...Object.keys(HANGS), 'the outer stop']
+    const started = await Promise.all(cases.map(() => warm(ready, FAR_MS, FAR_MS)))
+    assert.equal(new Set(started.map(s => s.worker)).size, cases.length)
+  })
+
   for (const [name, run] of Object.entries(runners)) {
     for (const [n, [what, body]] of Object.entries(HANGS).entries()) {
       test(`${what} is stopped at the limit (${name})`, async () => {
@@ -160,8 +172,9 @@ console.log(JSON.stringify((await Promise.all([one(), one()])).map(r => [r.err.k
     assert.equal(r.status, 0, r.stderr)
     const plain = [true, '1.5s wall cap']
     assert.deepEqual(JSON.parse(r.stdout), [plain, plain], r.stderr)
-    const said = r.stderr.match(/fast-test-stuck-watch: waits for a core unreadable/g)
-    assert.equal(said?.length, 1, r.stderr)
+    const said = r.stderr.split('\n').filter(l => l.startsWith('fast-test-stuck-watch: '))
+    assert.equal(said.length, 1, r.stderr)
+    assert.ok(said[0]!.startsWith(`fast-test-stuck-watch: waits for a core ${UNKNOWN}`), r.stderr)
   })
 }
 
@@ -221,7 +234,7 @@ test('the clock of a warm file starts at that file', async () => {
   assert.equal(first.how, 'passed')
   const next = await warm(fixture('hangs', HANGS['a silent, idle hang']), FAR_MS, CROWDED_MS)
   assert.equal(next.worker, first.worker)
-  assert.equal(next.how, '3s limit that leaves out waits for a core')
+  assert.equal(next.how, STUCK.replace('1.5s', '3s'))
   // With the time of the first file on its clock it would have been stopped sooner, however busy the host is.
   assert.ok(next.wallMs >= CROWDED_MS, `${next.wallMs}ms`)
 })
@@ -229,7 +242,7 @@ test('the clock of a warm file starts at that file', async () => {
 test('every reader of a timeout verdict reads each limit as one', () => {
   const file = 'tests/x.test.ts'
   const failed = 'TAP version 13\nnot ok 1 - slow case\n1..1\n'
-  for (const text of [STUCK, '55s wall cap', '600s wall cap']) {
+  for (const text of [LEAVES_OUT_WAITS, '55s wall cap', '600s wall cap']) {
     const row = `  FAIL ${file} (1 unlisted / 1 cases, 60000ms) — <timeout> — TIMEOUT (>55s) killed at the ${text}`
     assert.deepEqual([...gateTimeoutFiles(row)], [file], text)
     assert.equal(isPureTimeoutFlake({ log: row, failedSteps: ['Run fast tests'] }), true, text)

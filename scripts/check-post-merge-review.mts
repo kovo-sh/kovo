@@ -41,7 +41,8 @@
  *                                                                       reviews and unparsable lines.
  *                                                                       (scripts/lib/post-merge-review-release-scope.mts)
  *   A P0 that only the coordinator's backlog names blocks --fail-on-open too, with --commit for every release, until it is
- *   done and names its fix. After that it blocks with --commit alone, each release that does not hold the fix. A missing
+ *   done and names its fix. After that it blocks with --commit alone, each release that does not hold the fix. A `recall`
+ *   row that says `missed_finding` is left out and named (LEFT_OUT); one that does not say its defect blocks. A missing
  *   backlog fails like a missing ledger (scripts/lib/post-merge-review-backlog-p0.mts).
  *   node scripts/check-post-merge-review.mts --file <row id> --findings <json file> [--dry-run] [--json]
  *                                                                       file every defect of that backlog row as an open
@@ -127,6 +128,7 @@ import {
 import {
   asClosedFinding,
   type BacklogP0,
+  backlogP0Lines,
   filedRecords,
   unfiledBacklogP0s,
 } from './lib/post-merge-review-backlog-p0.mts'
@@ -351,8 +353,8 @@ function gateScan(o: Opts, env: NodeJS.ProcessEnv, read = readRequiredLedger(o.l
     if (verdict.kind === 'excluded') continue
     const row = fixed.get(id)
     if (row) {
-      const { source, summary } = row
-      backlogP0.push({ id, source, summary, reason: 'fix_not_in_release' })
+      const { fix: _, ...p0 } = row
+      backlogP0.push({ ...p0, reason: 'fix_not_in_release' })
       continue
     }
     if (verdict.reason === 'restored_by_revert') {
@@ -803,11 +805,7 @@ export async function main(
         `EXCLUDED ${p.id} proven absent from release commit ${p.release} by ${p.tests.length} test(s) of its fix ` +
           `${p.closing}, not by git (control ${JSON.stringify(p.control)}, review ${p.review.id} by ${p.review.model})`,
       )
-    for (const p of scan.backlogP0)
-      out(
-        `BLOCKING ${p.id} only_in_backlog (${p.reason}): P0 of ${p.source} with no finding that names its commits; ` +
-          `file it with --file ${p.id} --findings <json file>`,
-      )
+    for (const line of backlogP0Lines(scan.backlogP0, scan.backlogMissedFindings)) out(line)
     for (const r of scan.reviewErrors)
       out(
         `REVIEW_ERROR ${r.reviewId} ${r.base.slice(0, 8)}..${r.head.slice(0, 8)} ` +

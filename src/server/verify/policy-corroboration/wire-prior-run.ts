@@ -19,6 +19,7 @@ import { authzCoreOf } from '../replay/kis-authz-core-shape.ts'
 import { NO_DECLARED_ROUTES } from './declared-route-words.ts'
 import { mayHaveReached, ranOnForeignFork } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
+import { jsonScalarsIn } from './json-scalars.ts'
 import { perFact } from './per-fact-memo.ts'
 import { foldedName, leafKeyOf, pathSegmentsOf } from './referent-names.ts'
 import { settledQuestionOf } from './verdict-facts-shared.ts'
@@ -89,13 +90,10 @@ export function mintsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Map<st
 /** Every string a claim field other than `priorRunGrants` carries (a structural walk, never a key or value list). */
 export function claimReferencedIds(snapshot: KernelInputSnapshotV1): Set<string> {
   const out = new Set<string>()
-  const walk = (v: unknown): void => {
-    if (typeof v === 'string') out.add(v)
-    else if (Array.isArray(v)) for (const x of v) walk(x)
-    else if (v !== null && typeof v === 'object') for (const x of Object.values(v)) walk(x)
-  }
   for (const [key, value] of Object.entries(snapshot.claims))
-    if (key !== 'priorRunGrants') walk(value)
+    if (key !== 'priorRunGrants')
+      for (const [, v] of jsonScalarsIn(value, null, () => null))
+        if (typeof v === 'string') out.add(v)
   return out
 }
 
@@ -201,14 +199,12 @@ function namedAt(f: KisFact, path: string, value: string, bareId: Referent): Nam
 const sentNamesOf = perFact((f): readonly NamedValue[] => {
   const named: NamedValue[] = []
   const { bareId } = pathNamesOf(f)
-  const walk = (value: unknown, path: string): void => {
-    if (typeof value === 'string' || typeof value === 'number') {
-      if (value !== '') named.push(namedAt(f, path, String(value).toLowerCase(), bareId))
-    } else if (Array.isArray(value)) for (const v of value) walk(v, path)
-    else if (value !== null && typeof value === 'object')
-      for (const [key, v] of Object.entries(value)) walk(v, `${path}.${key}`)
-  }
-  walk(decodedRequestOf(f).args, '')
+  const scalars = jsonScalarsIn(decodedRequestOf(f).args, '', (path, name) =>
+    name === null ? path : `${path}.${name}`,
+  )
+  for (const [path, value] of scalars)
+    if ((typeof value === 'string' && value !== '') || typeof value === 'number')
+      named.push(namedAt(f, path, String(value).toLowerCase(), bareId))
   return named
 })
 

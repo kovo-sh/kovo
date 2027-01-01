@@ -108,6 +108,12 @@ export function jobAim(home, name) {
   return { step: 'lab_boot', repo: task.repo, isBoot: task.kind === 'lab_boot' }
 }
 
+/** What goes on, for the user. @param {JobStep} step @param {Extract<JobPoll, { kind: 'running' }>} poll */
+export function runningText(step, poll) {
+  const { what, onUser } = /** @type {Extract<JobTurn, { kind: 'working' }>} */ (jobTurn(step, poll))
+  return onUser ? `${what} on this computer. ${UAC_THEN}` : `Setup in progress: ${what}.`
+}
+
 /**
  * A setup step's background job is still running: its progress, and the command that waits for its end. A job waiting on the
  * Windows permission dialog is needs_human (only the person at the computer can approve it); anything else is ok.
@@ -116,11 +122,9 @@ export function jobAim(home, name) {
  */
 export function emitRunning(emit, state, step, poll) {
   const human = waitsOnHuman(poll.progress)
-  const { what } = /** @type {Extract<JobTurn, { kind: 'working' }>} */ (jobTurn(step, poll))
-  const message = human ? `${what} on this computer. ${UAC_THEN}` : `Setup in progress: ${what}. ${WAIT_UNTIL_OVER}`
   return emit(
     human ? 'needs_human' : 'ok',
-    message,
+    human ? runningText(step, poll) : `${runningText(step, poll)} ${WAIT_UNTIL_OVER}`,
     { ...stoppedData(state, { kind: 'running', step, command: WAIT_COMMAND }), job: runningJobData(poll) },
     [WAIT_FIX],
   )
@@ -147,7 +151,9 @@ export function withLastStart(home, state) {
   const told = state.steps[step]
   if (job?.kind !== 'finished' || job.result.kind !== 'ready') return { state, bootUnread: false }
   if ('at' in told && job.startedAt <= Date.parse(told.at)) return { state, bootUnread: false }
-  return { state: doneBy(state, step, job), bootUnread: false }
+  const done = doneBy(state, step, job)
+  // The job that prepares the sandbox goes on with the start, which can have ended too.
+  return step === 'runtime' ? withLastStart(home, done) : { state: done, bootUnread: false }
 }
 
 /** @param {SetupState} state @param {JobStep} step @param {{ startedAt: number, finishedAt?: number }} job that ended well */
@@ -245,7 +251,7 @@ export function dropShownFailures(home, state, now) {
  * (e.g. after a reboot) is `crashed`, never `running`, so an agent polling status is sent back to `kovo setup`.
  * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} step @param {number} now
  * @returns {{ kind: 'running', message: string, job: ReturnType<typeof runningJobData> }
- *   | { kind: 'crashed', message: string, job: { kind: 'crashed', reason: string } } | null}
+ *   | { kind: 'crashed', message: string, job: { kind: 'crashed' } } | null}
  */
 export function stepJobStatus(home, state, step, now) {
   const name = stepJobName(state, step)
@@ -254,7 +260,8 @@ export function stepJobStatus(home, state, step, now) {
   const turn = jobTurn(/** @type {JobStep} */ (step), poll)
   if (poll.kind === 'crashed') {
     const message = `${poll.reason} Run \`${SETUP_AGAIN}\` to continue setup.`
-    return { kind: 'crashed', message, job: { kind: 'crashed', reason: poll.reason } }
+    // Why is in the message; an answer says each fact once.
+    return { kind: 'crashed', message, job: { kind: 'crashed' } }
   }
   const job = runningJobData(poll)
   if (turn.kind === 'working' && turn.onUser) return { kind: 'running', message: `${turn.what}. ${UAC_THEN}`, job }
@@ -319,9 +326,12 @@ function setupRunStatus(home, state, owner, step, at) {
 export function workNow(home, state, run, at) {
   const command = WAIT_COMMAND
   if (run) {
-    const step = run.step ?? nextStep(state) ?? 'preflight'
+    const next = nextStep(state)
+    // The sandbox job goes on with the start, while that setup still asks the user for something.
+    const isPast = run.step === 'runtime' && next === 'start' && stepJobStatus(home, state, next, at.now)?.kind === 'running'
+    const step = (isPast ? next : run.step) ?? next ?? 'preflight'
     const { message, job } = setupRunStatus(home, state, run, step, at)
-    const data = { setupRun: { kind: 'running', ...run }, ...(job ? { job } : {}), next: { kind: 'running', step, command } }
+    const data = { setupRun: { kind: 'running', ...run, ...(isPast ? { step } : {}) }, ...(job ? { job } : {}), next: { kind: 'running', step, command } }
     return { kind: /** @type {const} */ ('running'), message, data }
   }
   const job = state.restartPending ? null : setupJobStatus(home, state, at.now)

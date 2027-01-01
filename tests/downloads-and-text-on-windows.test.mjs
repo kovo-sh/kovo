@@ -330,6 +330,10 @@ test('kovo up in a terminal shows the download, says that it tries again, and na
   const full = await firstUp(t, 'docker-socket-proxy', [failed('no space left on device')], [])
   assert.deepEqual([full.code, full.pulls], [1, 1])
   assert.equal(full.said.split('no space left on device').length, 2, full.said)
+  assert.match(
+    full.said,
+    /The disk with Docker's images is too full .* Make room on it, then go on\./,
+  )
 })
 
 test("a lab's base image is downloaded again after a connection that failed, and not when the registry wants no more", async t => {

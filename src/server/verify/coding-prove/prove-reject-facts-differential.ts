@@ -42,7 +42,14 @@ export interface TwinRequestFingerprint {
 /** A stored clean twin whose request fingerprint is not its probe's: the first differing dimension, both sides. */
 export interface StoredTwinParityDrift {
   readonly kind: 'stored_twin_parity_drift'
-  readonly dimension: 'persona' | 'origin' | 'route_template' | 'query_shape'
+  readonly dimension:
+    | 'persona'
+    /** One side names no single wire-rendered page, so the two can never be compared. */
+    | 'unattributable_page'
+    | 'origin'
+    | 'query_shape'
+    /** The sole difference: every other dimension agrees. */
+    | 'route_template'
   readonly probe: TwinRequestFingerprint
   readonly twin: TwinRequestFingerprint
 }

@@ -112,11 +112,13 @@ describe('dynamic surfacing', () => {
       'mounts',
       'open_operations',
       'unsent_mutating_ops',
+      'unsent_source_reads',
       'get_only_paths',
       'unsent_allowed_methods',
       'declared_spec_ops',
       'unplaced_graphql_operations',
       'unanchored_sibling_files',
+      'route_files',
     ])
   })
 })

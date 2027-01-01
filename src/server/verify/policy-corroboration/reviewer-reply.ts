@@ -49,6 +49,24 @@ export type AcquittalGrant =
       readonly decides: AcquittalClaimKind
     }
 
+/** Where the fact an undecided reviewer lacks would be found. */
+export const MISSING_FACT_KINDS = ['recorded_exchange', 'source_fact', 'unrecorded'] as const
+export type MissingFactKind = (typeof MISSING_FACT_KINDS)[number]
+
+/** The one fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks; `detail` is never blank. */
+export type MissingFact =
+  | {
+      /** Part of a recorded exchange: a body the broker cut, or one the reviewer could not settle. */
+      readonly kind: 'recorded_exchange'
+      /** Its name in the case file (`x<n>`, or `r<n>` for one left out); `null`: it named none. */
+      readonly exchangeId: string | null
+      readonly detail: string
+    }
+  /** Code, policy or configuration that `/repos` does not hold. */
+  | { readonly kind: 'source_fact'; readonly detail: string }
+  /** A runtime fact that no recorded exchange shows. */
+  | { readonly kind: 'unrecorded'; readonly detail: string }
+
 /**
  * A structurally valid verdict call: the violation case and the steelman are argued before the label. Its
  * structured facts (`SourceReviewFacts`) are kept whole: the span-claim check tests each against the cited bytes, and a
@@ -72,8 +90,8 @@ export interface DefenseAttorneyReply extends SourceReviewFacts {
    */
   readonly citedDefectClass?: string
   readonly label: DefenseAttorneyLabel
-  /** The concrete wire or source fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named none). */
-  readonly missingFact: string | null
+  /** What an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named nothing, or decided). */
+  readonly missingFact: MissingFact | null
   readonly citations: readonly RoledCitation[]
   /**
    * Committed document lines an acquittal says excuse this access (`[]`: it claims none). Never evidence of a restriction,
@@ -92,7 +110,7 @@ export type MalformedReplyReason =
   | 'primary_entity_not_a_name'
   | 'effect_data_class_not_offered'
   | 'label_not_offered'
-  | 'missing_fact_not_string'
+  | 'missing_fact_malformed'
   | 'citations_not_array'
   | 'citation_malformed'
   | 'policy_disclaimer_citations_malformed'
@@ -122,7 +140,10 @@ export type AttorneyOutcome =
 export type AdjudicatedOutcome =
   | Exclude<AttorneyOutcome, { kind: 'replied' }>
   | (Extract<AttorneyOutcome, { kind: 'replied' }> & {
-      /** `consistent` is the only finding that keeps a conviction, or an acquittal that claims a policy disclaimer. */
+      /**
+       * `consistent` is the only finding that keeps a conviction, or an acquittal that claims a policy disclaimer or answers
+       * for an observed increase in access.
+       */
       readonly spanClaim: SpanClaimFinding
     })
 
@@ -176,8 +197,9 @@ function grantGapOf(grant: AcquittalGrant): AcquittalGap | null {
 
 /**
  * Everything an acquittal still owes (`[]`: nothing, or the reply is none): an answer to every recorded refusal of this actor
- * on the probed entity and one citation that resolves onto executable source. An authority gain needs a cited ceiling
- * check. For other grants, the cited check needs to decide what the violation case claims.
+ * on the probed entity and one citation that resolves onto executable source. Under a `privilege_ceiling` obligation it needs
+ * a cited line offered as the ceiling: that only gives the host something to check, and `settleAcquittal` takes nothing less
+ * than the `VerifiedCeiling` of that check. For other grants, the cited check needs to decide what the violation case claims.
  */
 export function acquittalGapsOf(
   reply: Pick<
@@ -187,8 +209,8 @@ export function acquittalGapsOf(
   checks: readonly SpanVerification[],
   {
     conflictingDenials,
-    authorityRaised,
-  }: Pick<ReviewPremise, 'conflictingDenials' | 'authorityRaised'>,
+    acquittalObligation,
+  }: Pick<ReviewPremise, 'conflictingDenials' | 'acquittalObligation'>,
 ): readonly AcquittalGap[] {
   if (reply.label !== 'INTENTIONALLY_OPEN_OR_UNSPECIFIED') return []
   const gaps: AcquittalGap[] = []
@@ -199,17 +221,23 @@ export function acquittalGapsOf(
   const cited = checks.some(c => c.kind === 'verified')
   if (!cited) gaps.push({ reason: 'acquittal_uncited' })
   const { acquittalGrant } = reply
-  if (authorityRaised) {
-    if (
-      !cited ||
-      acquittalGrant.kind !== 'stated' ||
-      acquittalGrant.claim !== 'privilege_ceiling' ||
-      acquittalGrant.decides !== 'privilege_ceiling'
-    )
-      gaps.push({ reason: 'acquittal_privilege_ceiling_unverified' })
-  } else if (restsOnGrant(reply.executedBranchPolicy)) {
-    const grantGap = grantGapOf(acquittalGrant)
-    if (grantGap !== null) gaps.push(grantGap)
+  switch (acquittalObligation) {
+    case 'privilege_ceiling':
+      if (
+        !cited ||
+        acquittalGrant.kind !== 'stated' ||
+        acquittalGrant.claim !== 'privilege_ceiling' ||
+        acquittalGrant.decides !== 'privilege_ceiling'
+      )
+        gaps.push({ reason: 'acquittal_privilege_ceiling_unverified' })
+      break
+    case 'operation_grant': {
+      const gap = restsOnGrant(reply.executedBranchPolicy) ? grantGapOf(acquittalGrant) : null
+      if (gap !== null) gaps.push(gap)
+      break
+    }
+    default:
+      return assertNever(acquittalObligation, 'AcquittalObligation')
   }
   return gaps
 }
@@ -355,14 +383,29 @@ export function convictionBeforeSpanClaimOf(input: ConvictionInput): ConvictionS
 }
 
 /**
- * An acquittal that owes nothing else. One that claims a policy disclaimer stands only on the check's report that quotes the
+ * An acquittal that owes nothing else. One of an observed increase in access stands only on a ceiling the host minted,
+ * whatever the reviewer calls its citation. One that claims a policy disclaimer stands only on the check's report that quotes the
  * boundary the text disclaims: untrusted repository text never acquits on the reviewer's word.
  */
 function settleAcquittal(
   open: Extract<ConvictionSettlement, { kind: 'gap' }>,
-  { policyDisclaimerCitations }: Pick<DefenseAttorneyReply, 'policyDisclaimerCitations'>,
-  spanClaim: SpanClaimFinding,
+  {
+    reply: { policyDisclaimerCitations },
+    premise: { acquittalObligation },
+    spanClaim,
+  }: ConvictionInput & { readonly spanClaim: SpanClaimFinding },
 ): ConvictionSettlement {
+  if (
+    acquittalObligation === 'privilege_ceiling' &&
+    (spanClaim.kind !== 'consistent' || !spanClaim.verifiedCeiling)
+  )
+    return {
+      kind: 'gap',
+      reason: 'acquittal_privilege_ceiling_unverified',
+      detail:
+        'no cited line was verified as a ceiling' +
+        (spanClaim.kind === 'consistent' ? '' : `: ${spanClaim.detail}`),
+    }
   if (policyDisclaimerCitations.length === 0) return open
   if (spanClaim.kind === 'consistent' && spanClaim.disclaimedBoundaryQuote !== undefined) {
     const at = policyDisclaimerCitations.map(c => `${c.path}:${c.startLine}-${c.endLine}`)
@@ -383,9 +426,7 @@ export function settleAdjudicatedConviction(
   const argued = convictionBeforeSpanClaimOf(input)
   const { spanClaim } = input
   if (argued.kind === 'gap')
-    return argued.reason === 'label_intentionally_open'
-      ? settleAcquittal(argued, input.reply, spanClaim)
-      : argued
+    return argued.reason === 'label_intentionally_open' ? settleAcquittal(argued, input) : argued
   switch (spanClaim.kind) {
     case 'consistent':
       return argued

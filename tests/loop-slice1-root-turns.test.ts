@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test, { type TestContext } from 'node:test'
+import test, { after, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type {
   AgentChat,
@@ -69,6 +69,7 @@ import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -392,6 +393,7 @@ test('saving host messages changes nothing a transcript reader sees', async t =>
     const sessionId = randomUUID()
     const observed: Option7TurnRecord[] = []
     const seam = createTestExecutionSeam({
+      storage: realRunStore(after, { runs: ['run-1'] }).store,
       transcript: { directory, sessionId, secrets: [] },
       onTurn: (record: Option7TurnRecord) => void observed.push(record),
     })

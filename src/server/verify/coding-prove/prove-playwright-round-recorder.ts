@@ -45,10 +45,12 @@ import type {
   LiveRoundTap,
   LiveUnansweredHop,
   LiveUncommittedHop,
+  LiveUnsentHop,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { isTopLevelDocumentExchange } from '../../boundary/browser/browser-session-hydration.ts'
 import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   pageHopDialOf,
@@ -58,6 +60,7 @@ import {
 } from './prove-fork-universe.ts'
 import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import { admitPageHop } from './prove-live-page-write-seal.ts'
+import { sessionFieldsOf, voidSessionGaps } from './prove-session-gap.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import { acquireSurfaceCsrfPreWindow } from './choreography/csrf-surface-custody.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -80,6 +83,7 @@ import {
   diffArmJarForkRole,
   noteDiffArmUnrecordedPageHop,
   recordDiffArmPageHop,
+  type UnrecordedPageHop,
 } from './prove-diff.ts'
 import { hostPreProbeLanes, recordedTargetOf } from './prove-host-dispatch.ts'
 import {
@@ -92,6 +96,7 @@ import { commitRoundExchange, onRoundJarRotated } from './prove-round-exchange-l
 import { nextHostTick } from './prove-host-order.ts'
 import { runPreProbeSpine } from './choreography/pre-probe-spine.ts'
 import { bracketDbRowPreWindow } from './prove-db-row-bracket.ts'
+import { isReadOperationRequest } from './prove-request-targets.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
@@ -293,6 +298,19 @@ async function beforeProbePageHop(
   await bracketDbRowPreWindow(core, state, pre, signal, arms, lanes.hop, UNPLANTED_HOP, dial)
 }
 
+/** A page hop without an answer, as its phase's attribution reads it. */
+function unansweredHopOf(
+  hop: Omit<LiveUnansweredHop, 'sentAtMs'>,
+): Extract<UnrecordedPageHop, { readonly cause: 'unanswered' }> {
+  const { method, resourceType } = hop
+  const requestBody = pageHopBodyOf(hop).text
+  return {
+    ...{ cause: 'unanswered', method, resourceType, ...recordedTargetOf(hop.url) },
+    ...{ requestHeaders: hop.headers, requestBody, requestJson: tryParseJson(requestBody) },
+    actorPersona: hop.persona ?? ANONYMOUS_PERSONA,
+  }
+}
+
 /** The round tap a live page of `state` living on `page` binds (`jar: 'round'`). */
 export function openPlaywrightRoundRecorder(
   core: ProveHostCore,
@@ -334,13 +352,29 @@ export function openPlaywrightRoundRecorder(
     onUnrecorded: (hop: LiveUnansweredHop) => {
       core.onCounter?.(LIVE_ROUND_UNANSWERED_UNRECORDED)
       noteUncommittedHop(core, state, hop, senderOf('other'), hop.sentAtMs)
-      const { method, resourceType } = hop
-      const requestBody = pageHopBodyOf(hop).text
-      noteDiffArmUnrecordedPageHop({
-        ...{ cause: 'unanswered', method, resourceType, ...recordedTargetOf(hop.url) },
-        ...{ requestHeaders: hop.headers, requestBody, requestJson: tryParseJson(requestBody) },
-        actorPersona: hop.persona ?? ANONYMOUS_PERSONA,
-      })
+      noteDiffArmUnrecordedPageHop(unansweredHopOf(hop))
+    },
+    onUnsent: (hop: LiveUnsentHop) => {
+      const { url, cause, preflightSentAtMs } = hop
+      // The preflight showed the app the URL, never the page's header values or body.
+      const shown = { url, headers: asRawCallerHeaders({}), body: { kind: 'none' } } as const
+      if (preflightSentAtMs !== null)
+        noteUncommittedHop(core, state, shown, senderOf('other'), preflightSentAtMs)
+      switch (cause) {
+        // No browser sends it, so the phase lost nothing; `beforeSend` told the phase itself.
+        case 'preflight_refused':
+        case 'before_send_refused':
+          return
+        case 'host_refused': {
+          // A withheld write fails the phase; a read without an answer stays background, like any other.
+          const lost = unansweredHopOf(hop)
+          return noteDiffArmUnrecordedPageHop(
+            isReadOperationRequest(lost) ? lost : { cause: 'withheld' },
+          )
+        }
+        default:
+          return assertNever(cause, 'LiveUnsentHop cause')
+      }
     },
     commit: (hop: LiveRoundHop) => {
       const { request, exchange, url } = hop
@@ -390,6 +424,9 @@ export function openPlaywrightRoundRecorder(
           responseJson: parseStructuredProveResponse(resBody, resHeaders),
           ...responseBinaryCustodyOf(exchange),
           ...(typeof exchange.egressIp === 'string' ? { egressIp: exchange.egressIp } : {}),
+          ...(exchange.evidenceInvalid ? { evidenceInvalid: exchange.evidenceInvalid } : {}),
+          ...(exchange.sessionDoubt ? { sessionDoubt: true } : {}),
+          ...sessionFieldsOf(exchange.personaSession, undefined),
           actorPersona: persona,
           actorTenant: pInfo.tenant,
           actorRole: pInfo.role,
@@ -398,6 +435,8 @@ export function openPlaywrightRoundRecorder(
         }),
       })
       settlePageReleases(state, persona, usedHandles, recorded.exchangeId)
+      if (exchange.personaSession)
+        voidSessionGaps(state.exchanges, exchange.personaSession, core.onCounter)
       const session = exchange.forkSession ?? UNREAD_FORK_SESSION
       recordForkScope(state, recorded.exchangeId, { dial: page }, session)
       recordDiffArmPageHop(recorded, hop.redirectedFrom)

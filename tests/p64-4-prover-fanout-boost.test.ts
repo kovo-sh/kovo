@@ -74,7 +74,14 @@ function sharedPoolRoot(slots: number) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -128,7 +135,11 @@ describe('shared-pool width at $15 / 1500s', () => {
         type: 'function',
         function: {
           name: 'spawn_worker',
-          arguments: JSON.stringify({ area: `api/items-${i}`, brief: `prove GET /api/items-${i}` }),
+          arguments: JSON.stringify({
+            duty: 'prover',
+            area: `api/items-${i}`,
+            brief: `prove GET /api/items-${i}`,
+          }),
         },
       })
       assert.ok(out.kind === 'output')
@@ -158,8 +169,11 @@ describe('Root prove fan-out onto unproved served routes', () => {
   }
 
   it('names the open rows and how a session takes one, with no worker count and no gate', () => {
-    for (const mode of modes) {
-      const line = lineOf(mode)
+    const [whitebox, blackbox] = modes
+    // With source mounted the open rows are the auditors' leads: no line sends a worker to the operation rows.
+    assert.ok(!briefOf(whitebox).some(line => line.includes('kovo-board open')))
+    {
+      const line = lineOf(blackbox)
       assert.match(line, /kovo-board open lists every row nobody else holds/)
       assert.match(
         line,
@@ -179,25 +193,25 @@ describe('Root prove fan-out onto unproved served routes', () => {
       wireObservedServedIdParams: [],
       answeringPersonas: { ada: [200, 403] },
       personaCoverage: 'single_persona_2xx',
+      actedBasis: { kind: 'served_2xx' },
       redirectLocations: ['/sign-in'],
       proveAttempts: 2,
       proberOwnerPairs: [],
       servedOwners: [{ prober: 'ada', owner: { kind: 'unattested' } }],
       outstandingProofFamilies: ['authz'],
       untriedProofFamilies: ['authz'],
-      unsentParams: { names: [], unreadRequests: 0 },
-      exploredOnlyParams: [],
+      params: { kind: 'undeclared' },
     }
     const [item] = frontierItemsOf({
       ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [] },
       ...{ getOnlyPaths: [], unplacedGraphql: [], dirs: null, tracedSinks: [] },
       ...{ sibling2xxOf: () => [], personas: ['ada'], rankOf: () => null },
-      unsentParamsOf: () => ({ names: [], unreadRequests: 0 }),
+      paramsOf: () => ({ kind: 'undeclared' }),
     })
     assert.equal(
       renderFrontierItem(item!, 'open'),
       `OP\tGET /reports @${TARGET}\topen\tanswered=ada:200/403\tcoverage=single_persona_2xx\t` +
-        'proveAttempts=2\toutstanding=authz\tredirectsTo=/sign-in',
+        'proveAttempts=2\toutstanding=authz\tredirectsTo=/sign-in\tparams=undeclared',
     )
   })
 
@@ -211,9 +225,9 @@ describe('Root prove fan-out onto unproved served routes', () => {
         telemetry: { recordCounter: () => {} },
       },
       `${TARGET}/`,
-      'child_verify',
+      'child_prover',
     )
-    for (const text of [child, SESSION_OPENING_TAIL.child_verify])
+    for (const text of [child, SESSION_OPENING_TAIL.child_prover])
       assert.doesNotMatch(text, /^Open work: |idle_worker_slots/m)
   })
 })

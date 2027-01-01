@@ -13,7 +13,6 @@ import { cn, runBtn, RW } from '../tw.ts'
 import {
   defaultScopeAssetIds,
   draftScanMode,
-  isSubdomainDiscoveryActive,
   PUBLIC_MAX_RPS_CAP,
   shouldShowZeroPersonaWarning,
   useScopeModel,
@@ -35,8 +34,8 @@ const SCAN_MODE_OPTIONS: readonly { key: ScanModeKey; label: string; summary: st
 ]
 
 /**
- * The scope card: compact read-only-styled scan config KV bar, target domains & subdomains
- * checklist (with live discovery banner & search/quick-select bar), bind test accounts section,
+ * The scope card: compact read-only-styled scan config KV bar, target host
+ * checklist (with search/quick-select bar), bind test accounts section,
  * and a footer with the primary action.
  */
 export function ScopeCard({
@@ -56,17 +55,12 @@ export function ScopeCard({
   inDialog?: boolean
   scopeOnly?: boolean
 }) {
-  const { detail, events } = useRun()
+  const { detail } = useRun()
   const rpsMax =
     detail.project.environment === 'local-lab' ? maxRpsPerOriginCeiling : PUBLIC_MAX_RPS_CAP
   const { discovery, hosts } = useScopeModel()
   const [hostQuery, setHostQuery] = useState('')
   const [editingBudget, setEditingBudget] = useState(false)
-  const discoveringSubdomains = isSubdomainDiscoveryActive(
-    detail.run.phase,
-    detail.subdomainDiscoveryPending,
-    events,
-  )
   const selected = new Set(draft.assetIds)
   const shownHosts = editing || discovery ? hosts : hosts.filter(h => selected.has(h.id))
   const canEditConfig = editing && !discovery
@@ -375,27 +369,7 @@ export function ScopeCard({
         </div>
       )}
 
-      {/* (b) Target Domains & Subdomains */}
-      {discoveringSubdomains && (
-        <div
-          className="flex items-center gap-2 border-b border-line bg-accent-soft/40 px-4 py-2 text-[12px] text-fg-muted"
-          role="status"
-          aria-live="polite"
-          data-testid="subdomain-discovery-banner"
-        >
-          <span
-            className="inline-block size-3 flex-none animate-spin rounded-full border-[1.5px] border-accent border-t-transparent motion-reduce:animate-none"
-            aria-hidden="true"
-          />
-          <span>
-            Discovering subdomains (CT logs + DNS)…
-            <span className="num ml-1.5 text-fg-subtle">
-              · {plural(hosts.length, 'host')} found
-            </span>
-          </span>
-        </div>
-      )}
-
+      {/* (b) Target hosts */}
       {editing && !discovery && hosts.length > LARGE_HOST_FILTER_THRESHOLD && (
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunk/40 px-3 py-1.5">
           <div className="relative flex min-w-[160px] flex-1 items-center">
@@ -431,11 +405,7 @@ export function ScopeCard({
                   'flex min-w-0 cursor-pointer items-center gap-[7px] whitespace-nowrap rounded-[4px] px-2 py-[3px] hover:bg-hover',
                   on ? 'text-fg-muted' : 'text-fg-subtle',
                 )}
-                title={
-                  h.sameApexOutsideAnchor
-                    ? `${h.origin} · ${h.source} · Same apex (different host) — unchecked by default`
-                    : `${h.origin} · ${h.source}`
-                }
+                title={`${h.origin} · ${h.source}`}
               >
                 <input
                   className="m-0 flex-none accent-[var(--accent)]"
@@ -455,15 +425,6 @@ export function ScopeCard({
                     }
                   >
                     3P
-                  </span>
-                )}
-                {!h.thirdParty && h.sameApexOutsideAnchor && (
-                  <span
-                    data-testid="scope-apex-sibling-badge"
-                    className="flex-none rounded bg-warn-soft px-1 py-px font-sans text-[10px] font-medium text-warn"
-                    title="Same apex (different host) — outside seed anchor; unchecked by default"
-                  >
-                    Same apex
                   </span>
                 )}
               </label>
@@ -495,7 +456,7 @@ export function ScopeCard({
           {!discovery && hosts.length > shownHosts.length && (
             <span className="col-span-full px-2 pt-1 font-sans text-[11.5px] text-fg-subtle">
               {plural(hosts.length - shownHosts.length, 'discovered host')} unchecked by default
-              (e.g. third-party or subdomains). Click Edit scope to review all {hosts.length}.
+              (e.g. third-party). Click Edit scope to review all {hosts.length}.
             </span>
           )}
         </div>

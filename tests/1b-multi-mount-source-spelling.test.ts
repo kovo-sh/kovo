@@ -43,7 +43,12 @@ function appServing(...mounts: string[]) {
     const id = `x${++exchanges}`
     const out = ledger.recordExchange({
       ...{ origin: APP, ...splitOp(op), persona, status, authenticated: true },
-      ...{ locationTemplate: null, wireObservedServedIdParams: [], attestedOwners: [] },
+      ...{
+        locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
+        wireObservedServedIdParams: [],
+        attestedOwners: [],
+      },
       ...{ exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null },
       universe: { kind: 'canonical' },
     })
@@ -206,7 +211,12 @@ function sightedAt(kind: ObservedMountKind, path: string, mountedStatus = 200): 
   ] as const)
     ledger.recordExchange({
       ...{ origin: APP, method: 'GET', path: at, persona: 'mia', status, authenticated: true },
-      ...{ locationTemplate: null, wireObservedServedIdParams: [], attestedOwners: [] },
+      ...{
+        locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
+        wireObservedServedIdParams: [],
+        attestedOwners: [],
+      },
       ...{ exchangeId: at, workerId: 'w1', roundId: at, liveExemplar: null },
       universe: { kind: 'canonical' },
     })

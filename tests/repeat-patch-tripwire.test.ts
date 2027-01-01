@@ -524,6 +524,7 @@ describe('kovo-dispatch wiring', () => {
       repo,
       baseRef: 'main',
       waveTitle: '',
+      kernelFlags: { allowKernel: false, kernelReview: false },
       appendWindowSec: 600,
       normalizeJob: (raw: Record<string, unknown>) => ({
         stream: String(raw.stream),

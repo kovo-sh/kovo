@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { classifyPersonaPrivilege } from '../../persona-privilege.ts'
 import type { BrokerExchangeResult } from '../../boundary/transport/broker.ts'
 import { recordBrokerExchange } from '../exec-exchange.ts'
-import { adoptOwnScopeAdmissions } from '../run-revision-ownership.ts'
 import { runPhase0Recon } from '../../discovery/providers/phase0-recon.ts'
 import { runRuntimeDeclaredSpecDiscovery } from '../../discovery/providers/runtime-spec-discovery.ts'
 import { getRunWireCatalog, type WireTemplateCatalog } from '../../engine/wire-template-catalog.ts'
@@ -10,14 +9,7 @@ import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
 import type { Phase0ActiveDiscoveryHandoff } from '../../discovery/providers/phase0/types.ts'
-import {
-  applyDiscoveredSubdomainsToRun,
-  discoverSubdomainsForOrigins,
-} from '../../discovery/surface/subdomain-discovery.ts'
-import {
-  recordSkippedStep,
-  type SurfaceMapTimeline,
-} from '../../discovery/providers/phase0/surface-map-trace.ts'
+import type { SurfaceMapTimeline } from '../../discovery/providers/phase0/surface-map-trace.ts'
 import { StepAttempt } from '../../observability/run-timeline-tracer.ts'
 import { redact } from '../../redact.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
@@ -37,7 +29,6 @@ export type Phase0Context = Phase0Grant & {
   job: Active
   claimed: Assignment
   approvedOrigins: Set<string>
-  approvedAssets: Run['candidates']
   reposDir: string | undefined
 }
 /** `phase0RootExchanges`: root `GET /` exchanges recorded by Phase-0, reused by the baseline capture. */
@@ -163,7 +154,7 @@ function servedSpecsDetail(served: ServedSpecs) {
 }
 
 /**
- * Phase-0 deterministic surface discovery (CT/DNS subdomain admission, `runPhase0Recon` root probes,
+ * Phase-0 deterministic surface discovery (`runPhase0Recon` root probes,
  * runtime-declared spec discovery) inside the caller's claimed `threat_model` worker. Idempotent on
  * `phase0CompletedAt`, so a resumed run never maps twice. The host acts ONLY on `transport_dead` origins (recorded
  * for breaker seeding + the `$0` preflight); every other origin (401 / 403 roots included) stays live.
@@ -175,82 +166,14 @@ export async function runPhase0InWorker(
   task: CoordinatorTask,
   ctx: Phase0Context,
 ): Promise<Phase0Outcome> {
-  let freshRun = host.storage.run(run.id),
-    { grant, secrets } = ctx
-  const { job, claimed, approvedOrigins, approvedAssets, reposDir } = ctx
+  let freshRun = host.storage.run(run.id)
+  const { grant, secrets, job, claimed, approvedOrigins, reposDir } = ctx
   // Zero-LLM Phase-0 deterministic surface mapper (runs before LLM Turn 1)
   const phase0RootExchanges = new Map<string, BrokerExchangeResult>()
   if (!freshRun.phase0CompletedAt && approvedOrigins.size > 0 && host.authorize(job)) {
     const timeline = openSurfaceMapTimeline(host.storage, freshRun.id, text =>
       redact(text, secrets),
     )
-    // Passive CT-log + live DNS subdomain discovery for public origins. `discoverSubdomainsForOrigins` (seeds) and
-    // `applyDiscoveredSubdomainsToRun` (admission) own the PSL / shared-PaaS / SaaS / CNAME scope boundary; the
-    // planner only withholds assets already attested third-party (operator flag or recorded external DNS alias).
-    if (
-      freshRun.sourceMode !== 'prepared' &&
-      freshRun.capabilityTier > 0 &&
-      host.storage.project(freshRun.projectId).environment === 'public'
-    ) {
-      try {
-        await timeline.attempt.trace({
-          atom: { kind: 'subdomains_found' },
-          run: async () => {
-            const firstPartyOrigins = [...approvedOrigins].filter(origin => {
-              const asset = approvedAssets.find(a => a.origin === origin)
-              return !asset?.thirdParty && !asset?.dnsSource?.externalAliases?.length
-            })
-            const subResult = await discoverSubdomainsForOrigins(firstPartyOrigins, {
-              signal: task.controller.signal,
-            })
-            const applied =
-              subResult.queriedApexes.length > 0
-                ? applyDiscoveredSubdomainsToRun(
-                    host.storage,
-                    freshRun.id,
-                    subResult,
-                    approvedOrigins,
-                  )
-                : { admitted: [] }
-            if (applied.admitted.length > 0) {
-              for (const cand of applied.admitted) {
-                job.origins.add(cand.origin)
-                if (!approvedAssets.some(a => a.origin === cand.origin)) approvedAssets.push(cand)
-              }
-              freshRun = host.storage.run(freshRun.id)
-              adoptOwnScopeAdmissions(task, applied.admitted.length, freshRun) // own admit != supersede
-              const refreshed = host.buildGrant(job, freshRun, approvedOrigins)
-              grant = refreshed.grant
-              secrets = refreshed.secrets
-            }
-            return { subResult, admittedCount: applied.admitted.length }
-          },
-          succeeded: ({ subResult, admittedCount }) => ({
-            kind: 'subdomains_found',
-            result: {
-              kind: 'ran',
-              queriedDomainCount: subResult.queriedApexes.length,
-              discoveredCount: subResult.discovered.length,
-              admittedCount,
-              warnings: subResult.warnings.map(timeline.scrub),
-            },
-          }),
-          failed: () => null,
-          scrub: timeline.scrub,
-        })
-      } catch (err) {
-        if (task.controller.signal.aborted) throw err
-        // Passive CT discovery is advisory: surface the failure and continue Phase-0 on the approved roots.
-        noteLifecycleWarning(host.storage, freshRun.id, 'phase0.subdomainDiscovery', err)
-      }
-    } else {
-      const live = freshRun.sourceMode !== 'prepared' && freshRun.capabilityTier > 0
-      recordSkippedStep(
-        timeline,
-        'subdomains_found',
-        live ? 'not_public_target' : 'live_requests_not_allowed',
-      )
-    }
     try {
       const phase0Browser = freshRun.capabilityTier >= 2 ? host.browser : undefined
       if (!phase0Browser) {

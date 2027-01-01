@@ -11,6 +11,7 @@
  * long as nothing has the mounted operation itself on record: until then only the open work moves, and nothing closes.
  */
 import { isQueryVariant, type ScopedOperationKey } from '../../core/coverage/operation-identity.ts'
+import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import type {
   ObservedMountFact,
@@ -22,6 +23,7 @@ import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { surfaceOperationOf, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
+import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import {
   isMountRedirect,
   joinMountPath,
@@ -96,7 +98,7 @@ const witnessOf = (a: SurfaceAnswer): string | null =>
 const isLive = (a: SurfaceAnswer): boolean => witnessOf(a) !== null && a.status !== 404
 
 /** Whether one universe answered both on the spelling and, with anything but `404`, on its mounted twin. */
-function isObservedPair(
+export function isObservedPair(
   spelled: readonly SurfaceAnswer[],
   mounted: readonly SurfaceAnswer[],
 ): boolean {
@@ -106,15 +108,15 @@ function isObservedPair(
 
 const isBare = ({ dispatch, opId }: SurfaceOperation): boolean => dispatch === '' && opId === ''
 
-/** Whether a template names anything: one without a literal segment (`/`, `/:id`) matches any path. */
-const hasLiteral = (template: string): boolean =>
-  template.split('/').some(s => s !== '' && s !== ':id')
+/** Whether a template names anything: one without a literal segment (`/`, `/:id`, `/*`) matches any path. */
+export const hasLiteral = (template: string): boolean =>
+  template.split('/').some(s => s !== '' && s !== ':id' && s !== '*')
 
 /**
- * The numeric mount each origin's live paths run through (`observedNumericMountOf`), read off the templates that answered and
- * the concrete paths kept for them. A path that only redirects to itself under a prefix is not served where it is spelled.
+ * Each origin's live paths: the templates that answered and the concrete paths kept for them. A path that only redirects to
+ * itself under a prefix is not served where it is spelled.
  */
-function numericMountsOf(
+function livePathsOf(
   operations: readonly SurfaceOperationRecord[],
 ): ReadonlyMap<CanonicalOrigin, readonly string[]> {
   const livePaths = new Map<CanonicalOrigin, string[]>()
@@ -128,7 +130,7 @@ function numericMountsOf(
     livePaths.set(identity.origin, known)
     known.push(template, ...(liveExemplar === null ? [] : [liveExemplar]))
   }
-  return new Map([...livePaths].map(([origin, paths]) => [origin, observedNumericMountOf(paths)]))
+  return livePaths
 }
 
 /**
@@ -171,12 +173,15 @@ const filesOf = ({ handlers }: SurfaceOperationRecord): string[] => [
  * The mounts each handler file's own routes show: a literal prefix `P` under which two or more of its routes, each answered
  * only `404` as spelled, drew `2xx` at `P + template` with the same method in the same universe. A live path another file
  * registered is that file's route, and a template without a literal segment (`/`, `/:id`) matches any path: neither counts.
+ * `P` may run through one number (`/en/123`) that every route showing it was served under; a second id ends it.
  */
 function handlerMountsOf(
   operations: readonly SurfaceOperationRecord[],
 ): (o: SurfaceOperationRecord) => ReadonlySet<string> {
   interface ServedUnder {
     readonly prefix: string
+    /** `prefix` with its number as it was sent. */
+    readonly sentPrefix: string
     readonly answers: readonly SurfaceAnswer[]
     readonly files: readonly string[]
   }
@@ -187,39 +192,161 @@ function handlerMountsOf(
     const answers = o.answers.filter(a => a.status >= 200 && a.status < 300)
     if (answers.length === 0 || !isBare(operation)) continue
     const segments = operation.template.split('/').slice(1)
-    for (let cut = 1; cut < segments.length && segments[cut - 1] !== ':id'; cut += 1) {
+    const sent = o.liveExemplar?.split('?')[0]!.split('/').slice(1) ?? []
+    const isMountNumber = (i: number): boolean =>
+      segments.indexOf(':id') === i && isNumericSegment(sent[i] ?? '')
+    for (let cut = 1; cut < segments.length; cut += 1) {
+      const last = segments[cut - 1]
+      if (last === '*' || (last === ':id' && !isMountNumber(cut - 1))) break
       const key = placeOf(origin, `${operation.method} /${segments.slice(cut).join('/')}`)
-      const under = { prefix: `/${segments.slice(0, cut).join('/')}`, answers, files: filesOf(o) }
+      const prefix = `/${segments.slice(0, cut).join('/')}`
+      const sentPrefix = prefix.includes(':id') ? `/${sent.slice(0, cut).join('/')}` : prefix
+      const under = { prefix, sentPrefix, answers, files: filesOf(o) }
       served.set(key, [...(served.get(key) ?? []), under])
     }
   }
-  /** `<origin> <file>` -> prefix -> the routes that show it. */
-  const shown = new Map<string, Map<string, Set<string>>>()
+  interface ShownMount {
+    readonly prefix: string
+    readonly routes: Set<string>
+  }
+  /** `<origin> <file>` -> prefix as sent -> the routes that show it. */
+  const shown = new Map<string, Map<string, ShownMount>>()
   for (const o of operations) {
     const { origin, operation } = o.identity
     if (!hasLiteral(operation.template) || !isBare(operation) || !isUnservedSourceSpelling(o))
       continue
-    for (const { prefix, answers, files } of served.get(placeOf(origin, operation.key)) ?? []) {
+    for (const { prefix, sentPrefix, answers, files } of served.get(
+      placeOf(origin, operation.key),
+    ) ?? []) {
       if (!isObservedPair(o.answers, answers)) continue
       for (const file of filesOf(o)) {
         if (files.length > 0 && !files.includes(file)) continue
         const at = placeOf(origin, file)
-        const byPrefix = shown.get(at) ?? new Map<string, Set<string>>()
-        shown.set(at, byPrefix.set(prefix, (byPrefix.get(prefix) ?? new Set()).add(operation.key)))
+        const byPrefix = shown.get(at) ?? new Map<string, ShownMount>()
+        const mount = byPrefix.get(sentPrefix) ?? { prefix, routes: new Set<string>() }
+        mount.routes.add(operation.key)
+        shown.set(at, byPrefix.set(sentPrefix, mount))
       }
     }
   }
   return o =>
     new Set(
       filesOf(o)
-        .flatMap(file => [...(shown.get(placeOf(o.identity.origin, file)) ?? [])])
-        .flatMap(([prefix, routes]) => (routes.size >= 2 ? [prefix] : [])),
+        .flatMap(file => [...(shown.get(placeOf(o.identity.origin, file))?.values() ?? [])])
+        .flatMap(({ prefix, routes }) => (routes.size >= 2 ? [prefix] : [])),
     )
 }
 
+/** Whether every segment of a mount path is literal: the id of a record (`/orgs/7`) heads a resource, never a mount. */
+export const isMountPrefix = (path: string): boolean => {
+  const segments = normalizeRouteShape(path).split('/').filter(Boolean)
+  return segments.length > 0 && !segments.includes('{id}')
+}
+
+/**
+ * The mounts the source routes of one origin show: a prefix `P` under which two or more routes only source spells, none of
+ * them served as spelled, were answered at `P + template` with the same method. One origin may show several (`/site-a`
+ * beside `/site-b`). `numericMount`, spelled `:id` in templates, is the one number a mount may hold. A live path that other
+ * files alone registered is their own route: `/admin/users` is no mounted `/users` when source spells both.
+ */
+export function sourceRouteMountsOf(
+  onOrigin: readonly SurfaceOperationRecord[],
+  isServed: (o: SurfaceOperationRecord) => boolean,
+  numericMount: readonly string[],
+): readonly string[] {
+  const spelled = new Map(
+    onOrigin
+      .filter(o => {
+        const { operation } = o.identity
+        const isSource = o.sources.includes('source_attested') && isBare(operation)
+        return isSource && hasLiteral(operation.template) && !isServed(o)
+      })
+      .map(o => [o.identity.operation.key as string, o]),
+  )
+  const spelledMount = numericMount.map((s, i) => (i === numericMount.length - 1 ? ':id' : s))
+  const isMount = (prefix: readonly string[]): boolean => {
+    const isUnder = spelledMount.length > 0 && spelledMount.every((s, i) => s === prefix[i])
+    return !prefix.slice(isUnder ? spelledMount.length : 0).some(s => s === ':id' || s === '*')
+  }
+  const shown = new Map<string, Set<string>>()
+  for (const o of onOrigin) {
+    const { method, template } = o.identity.operation
+    if (!isBare(o.identity.operation) || !o.answers.some(isLive) || !isServed(o)) continue
+    const segments = template.split('/').slice(1)
+    const files = filesOf(o)
+    for (let cut = 1; cut < segments.length; cut += 1) {
+      const route = `/${segments.slice(cut).join('/')}`
+      const source = spelled.get(`${method} ${route}`)
+      if (source === undefined || !isMount(segments.slice(0, cut))) continue
+      const ownFiles = filesOf(source)
+      const isOther = files.length > 0 && ownFiles.length > 0
+      if (isOther && !files.some(f => ownFiles.includes(f))) continue
+      const prefix = `/${segments.slice(0, cut).join('/')}`
+      shown.set(prefix, (shown.get(prefix) ?? new Set()).add(route))
+    }
+  }
+  return [...shown].flatMap(([prefix, routes]) => (routes.size >= 2 ? [prefix] : []))
+}
+
 /** A template and, for an item, its collection: a hidden or missing record answers `404` on a path its collection proves live. */
-const withCollection = (template: string): string[] =>
-  template.endsWith('/:id') ? [template, template.slice(0, -'/:id'.length) || '/'] : [template]
+export const withCollection = (template: string): string[] =>
+  template.endsWith('/:id') || template.endsWith('/*')
+    ? [template, template.slice(0, template.lastIndexOf('/')) || '/']
+    : [template]
+
+/** Where one run's app is mounted, as its own answers tell. */
+export interface ObservedMounts {
+  /** Every mount prefix observed on an origin, its number spelled `:id` as in the ledger's templates. */
+  readonly prefixes: ReadonlyMap<CanonicalOrigin, ReadonlySet<string>>
+  /** Each operation the app redirected to its mounted twin (`redirectedRecordOf`). */
+  readonly redirected: ReadonlyMap<SurfaceOperationRecord, SurfaceOperationRecord>
+  readonly livePaths: ReadonlyMap<CanonicalOrigin, readonly string[]>
+  /** The numeric mount each origin's live paths run through, read beside the routes as source spells them. */
+  readonly numericMounts: ReadonlyMap<CanonicalOrigin, readonly string[]>
+}
+
+export function observedMountsOf(
+  operations: readonly SurfaceOperationRecord[],
+  mounts: readonly ObservedMountFact[],
+): ObservedMounts {
+  const byKey = new Map(
+    operations.map(o => [placeOf(o.identity.origin, o.identity.operation.key), o]),
+  )
+  const prefixes = new Map<CanonicalOrigin, Set<string>>()
+  const observe = (origin: CanonicalOrigin, path: string): void => {
+    const prefix = path.endsWith('/') ? path.slice(0, -1) : path
+    if (prefix !== '') prefixes.set(origin, (prefixes.get(origin) ?? new Set()).add(prefix))
+  }
+  // A `root_redirect` / `auth_path` sighting counts as the path it is, never the directory above it: `/ctx/login` names a
+  // page, `/ctx/` a mount. Either way only an answer beneath it (`isObservedPair`) makes it one.
+  for (const m of mounts) observe(m.origin, m.path)
+  const livePaths = livePathsOf(operations)
+  const spelled = new Map<CanonicalOrigin, string[]>()
+  for (const { identity, sources } of operations) {
+    if (!sources.includes('source_attested')) continue
+    const known = spelled.get(identity.origin) ?? []
+    spelled.set(identity.origin, known)
+    known.push(identity.operation.template)
+  }
+  const numericMounts = new Map(
+    [...livePaths].map(([origin, paths]) => [
+      origin,
+      observedNumericMountOf(paths, spelled.get(origin) ?? []),
+    ]),
+  )
+  // The ledger spells the number `:id`, in templates and redirect targets alike.
+  for (const [origin, mount] of numericMounts)
+    if (mount.length > 0) observe(origin, `/${[...mount.slice(0, -1), ':id'].join('/')}`)
+  const redirected = new Map<SurfaceOperationRecord, SurfaceOperationRecord>()
+  for (const o of operations) {
+    const record = redirectedRecordOf(o, byKey, numericMounts.get(o.identity.origin))
+    if (record === null) continue
+    redirected.set(o, record)
+    const { origin, operation } = record.identity
+    observe(origin, operation.template.slice(0, -o.identity.operation.template.length))
+  }
+  return { prefixes, redirected, livePaths, numericMounts }
+}
 
 /**
  * Reads the mounted spellings of each operation: the one the app redirected it to, else, for a source spelling the app
@@ -254,26 +381,7 @@ export function mountedSpellingsOf(
           (isRedirect(a.status) && a.locationTemplate === joinMountPath(prefix, path)),
       ),
     )
-  const prefixes = new Map<CanonicalOrigin, Set<string>>()
-  const observe = (origin: CanonicalOrigin, path: string): void => {
-    const prefix = path.endsWith('/') ? path.slice(0, -1) : path
-    if (prefix !== '') prefixes.set(origin, (prefixes.get(origin) ?? new Set()).add(prefix))
-  }
-  // A `root_redirect` / `auth_path` sighting counts as the path it is, never the directory above it: `/ctx/login` names a
-  // page, `/ctx/` a mount. Either way only an answer beneath it (`isObservedPair`) makes it one.
-  for (const m of mounts) observe(m.origin, m.path)
-  // The ledger spells the number `:id`, in templates and redirect targets alike.
-  const numericMounts = numericMountsOf(operations)
-  for (const [origin, mount] of numericMounts)
-    if (mount.length > 0) observe(origin, `/${[...mount.slice(0, -1), ':id'].join('/')}`)
-  const redirected = new Map<SurfaceOperationRecord, SurfaceOperationRecord>()
-  for (const o of operations) {
-    const record = redirectedRecordOf(o, byKey, numericMounts.get(o.identity.origin))
-    if (record === null) continue
-    redirected.set(o, record)
-    const { origin, operation } = record.identity
-    observe(origin, operation.template.slice(0, -o.identity.operation.template.length))
-  }
+  const { prefixes, redirected } = observedMountsOf(operations, mounts)
   const mountsOfHandler = handlerMountsOf(operations)
   return o => {
     const to = redirected.get(o)

@@ -10,7 +10,7 @@ import {
   VaultCookieReissueLedger,
 } from './broker-vault-cookie-samesite.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
-import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import { freezeHostArmIdentity, type HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { splitResponseCookies } from './broker-token-alone.ts'
 import {
   companionRequestOf,
@@ -232,6 +232,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     },
   ): BrokerExchangeResult {
     const { response, rawBody, url, personaHandle, outboundHeaders, obs } = s
+    // A made-up account is nobody: its exchange names no persona and attests no persona credential.
+    const isNobody = s.isMadeUpTwin
     const vaultCookieSameSite = attestVaultCookieSameSite({
       vaultCookieNames: s.wireCredentialProvenance.vaultCookieNames,
       vaultCookies: s.vaultCookies,
@@ -315,13 +317,22 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     })
     const hopInput = this.hopWireAuthInput(s, req, grant, hops.method, effectiveSecrets)
     // COUNCIL-ARM-IDENTITY W1 (E1): the pre-redaction wire-auth atoms + the arm identity minted from them.
-    const { wireAuth: projected, armIdentity } = projectHopWireAuth(
+    const { wireAuth: projected, armIdentity: hopIdentity } = projectHopWireAuth(
       this.wireAuthCustody,
       store,
       runKey,
       hopInput,
       hops.redirectHopArmIdentities,
     )
+    const armIdentity = isNobody
+      ? freezeHostArmIdentity({ kind: 'unattested', reason: 'ambiguous_source' })
+      : hopIdentity
+    const speaker: ExchangeHopState = isNobody
+      ? {
+          ...{ ...s, includePersona: false, personaHandle: undefined },
+          wireCredentialProvenance: { ...s.wireCredentialProvenance, personaHandle: null },
+        }
+      : s
     const vaultSecretAbsent = this.attestVaultSecretAbsent(s, req, grant, hops.redirectPaths)
     const wireAuth = { ...projected, vaultSecretAbsent }
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
@@ -340,7 +351,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       method: req.method,
       url: sseOpen.url,
       status: response.status,
-      personaHandle: personaHandle ?? null,
+      personaHandle: speaker.personaHandle ?? null,
       credentialFingerprint: principalCredentialFingerprint,
     })
     const reqPlane = scrubOutboundRequestPlane({
@@ -365,7 +376,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
             },
       method: req.method,
       pathAndQuery: redact(req.pathAndQuery, effectiveSecrets),
-      personaHandle: personaHandle ?? null,
+      personaHandle: speaker.personaHandle ?? null,
       status: response.status,
       mediaType: obs.mediaType,
       reqHeaders: brokerHeaderFields(reqPlane.headers),
@@ -388,10 +399,10 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
         Math.min(req.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes),
       ),
       durationMs: this.now() - s.started,
-      wireCredentialProvenance: s.wireCredentialProvenance,
+      wireCredentialProvenance: speaker.wireCredentialProvenance,
       csrfWireCarriers: hops.csrfCarriers,
       csrfWireBinding: hops.csrfWireBinding,
-      ...(reqPlane.credentialFingerprint !== null
+      ...(reqPlane.credentialFingerprint !== null && !isNobody
         ? { credentialFingerprint: reqPlane.credentialFingerprint }
         : {}),
       principalCredentialFingerprint,
@@ -402,10 +413,11 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
       ...(s.sessionDoubt ? { sessionDoubt: true } : {}),
-      jarLineage: this.mintExchangeJarLineage(s, runKey),
+      ...(s.personaSession ? { personaSession: s.personaSession } : {}),
+      jarLineage: this.mintExchangeJarLineage(speaker, runKey),
       wireFraming: projectWireFraming(this.wireAuthCustody, runKey, hopInput, req),
       ...(s.jarSnapshot ? { jarSnapshot: s.jarSnapshot } : {}),
-      ...(req.forkDial ? { forkSession: forkHopSessionOf(req.forkDial, s) } : {}),
+      ...(req.forkDial ? { forkSession: forkHopSessionOf(req.forkDial, speaker) } : {}),
       ...(response.setCookieLineTruncated === true
         ? { responseSetCookieHeaderTruncated: true }
         : {}),

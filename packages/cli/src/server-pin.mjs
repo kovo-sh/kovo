@@ -225,6 +225,19 @@ export function serverOutdated(ctx, home) {
 }
 
 /**
+ * That the server which runs is still the one from before an update, for `kovo status`; null when it is not. Reads what
+ * {@link serverOutdated} reads.
+ * @param {object} ctx @param {string} home @param {string} command what goes on with the update @returns {string | null}
+ */
+export function unfinishedUpdate(ctx, home, command) {
+  const running = readState(home).server?.running
+  if (!running || !serverOutdated(ctx, home)) return null
+  const pin = describePin(serverPin((ctx.installSource ?? installSource)()))
+  return `An update of Kovo is not finished: its server is still ${describeRunning(running)}, and this Kovo needs ${pin}. ` +
+    `\`${command}\` goes on with it.`
+}
+
+/**
  * Refuse to call a Kovo up to date whose server is not the image this CLI pins, in the words of a start that finds one. Reads what
  * {@link serverOutdated} reads.
  * @param {object} ctx @param {{ home: string, pin: ServerPin }} config @param {{ dir?: string, tag?: string }} flags

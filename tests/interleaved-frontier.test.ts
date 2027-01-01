@@ -20,7 +20,8 @@ import { crossPersonaOps, unjudgedPersonasOn } from './helpers/open-rows.ts'
 
 const ORIGIN = 'https://app-a.test'
 const CANONICAL = { kind: 'canonical' } as const
-const fork = (forkId: string) => ({ kind: 'fork', forkId }) as const
+const fork = (forkId: string) =>
+  ({ kind: 'fork', forkId, baselineEpoch: { kind: 'unread' } }) as const
 
 const ADMIN = { id: 'root', authenticated: true, role: 'admin' }
 
@@ -65,6 +66,7 @@ function surface() {
         authenticated: true,
         status,
         locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
         wireObservedServedIdParams: [],
         attestedOwners: [],
         universe,
@@ -108,7 +110,10 @@ describe('the open work', () => {
     s.answer('GET /notes/7', 'mia', 500)
     for (const persona of ['max', ADMIN.id]) s.answer('GET /notes/7', persona, 404)
     s.answer('GET /plain', 'mia', 200)
-    assert.match(s.line('GET /items/:id'), /\tanswered=mia:200\t.*\tstateChangingSent=none$/)
+    assert.match(
+      s.line('GET /items/:id'),
+      /\tanswered=mia:200\t.*\tstateChangingSent=none\tparams=undeclared$/,
+    )
     assert.equal(
       s.line('GET /notes/:id'),
       `OP\tGET /notes/:id @${ORIGIN}\topen\tgetStatuses=500/404\tstateChangingSent=none`,

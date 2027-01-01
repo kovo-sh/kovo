@@ -96,7 +96,7 @@ import { createSeamRoundCustody } from './seam-round-custody.ts'
 import { seamLogsPort } from './seam-logs-port.ts'
 import { ForkBootMeter } from './fork-boot-meter.ts'
 import { recordingForkUniverse } from './refused-write-lead.ts'
-import { persistSourceLead, recordSeamEvent } from './seam-run-events.ts'
+import { madeUpTwinRecorder, persistSourceLead, recordSeamEvent } from './seam-run-events.ts'
 import { refusedExploreOutcome } from '../../verify/coding-prove/prove-explore-refused.ts'
 
 export { createSeamRoundCustody, type SeamRoundCustody } from './seam-round-custody.ts'
@@ -309,6 +309,7 @@ export function createSeamKernelPort(
     declaredRoutes,
     kernelSnapshots: kis.port,
     onCounter: (name, delta) => st.bump(name, delta),
+    onMadeUpTwin: madeUpTwinRecorder(st),
     // `kovo.ws` hops of a proof round re-enter the round's quiesce lease on the run broker (as `send` above).
     sendWebsocket: recording.websocket(rounds.sendWebsocket),
     // `kovo.browser`: the run's ONE broker-proxied `ScopedBrowser`, its round subrequests on the round's lease (as `ws`).

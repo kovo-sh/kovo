@@ -35,6 +35,7 @@ import { moneyLeft } from './helpers/main-part-money.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -58,7 +59,10 @@ const bash = (command: string, stdin?: string): Call => [
   'bash',
   stdin === undefined ? { command } : { command, stdin },
 ]
-const spawn = (area: string): Call => ['spawn_worker', { area, brief: `read ${area}` }]
+const spawn = (area: string): Call => [
+  'spawn_worker',
+  { duty: 'prover', area, brief: `read ${area}` },
+]
 const FINISH: Call = ['finish_scan', { disposition: 'inconclusive', summary: 'done' }]
 
 /** A promise the test opens. */
@@ -106,7 +110,7 @@ function start(w: World) {
   const transcript: RuntimeTranscriptTurn[] = []
   const rootTurnsBegun: number[] = []
   const agentOf = (id: string): string => id.split('.')[0]!
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => served.length,
@@ -126,7 +130,7 @@ function start(w: World) {
       })
       return Promise.race([script(n, req), stopped])
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     ...(w.runtime ? { hostRuntime: w.runtime } : {}),
@@ -380,7 +384,8 @@ describe('event-driven Root', () => {
     const [, , rejected, fresh, next] = run.roots()
     assert.equal(fresh!.id, `${ROOT}.r1`)
     assert.equal(pushesIn(rejected!).length, 1)
-    assert.match(pushesIn(rejected!)[0]!, /frontier_added.*GET \/pending/)
+    for (const { messages } of [rejected!, next!])
+      assert.ok(messages.some(m => m.includes('[host facts] unsent_source_reads=1 (rows: ')))
     assert.deepEqual(pushesIn(fresh!), pushesIn(rejected!), 'byte-identical')
     assert.equal(pushesIn(next!).length, 1, 'acknowledged: never pushed a third time')
     assert.equal(run.c('root.finish.inconclusive'), 1)
@@ -584,11 +589,13 @@ describe('event-driven Root', () => {
       const { content } = JSON.parse(push) as { content: string }
       const rows = content.split('\n')
       assert.ok(rows[1]!.startsWith(`report {"workerId":"${id}"`), content)
-      const frontier = rows.filter(row => row.startsWith('frontier_'))
       assert.deepEqual(
-        frontier,
-        turn === 2 ? ['frontier_added {"unsentSourceReads":["GET /pending"]}'] : [],
+        rows.filter(row => row.startsWith('frontier_')),
+        [],
       )
+      const { messages } = run.roots()[turn]!
+      const stated = messages.filter(m => m.includes('[host facts] unsent_source_reads='))
+      assert.equal(stated.length, 1, 'the unsent read is stated once, on a progress line')
       const coverage = rows.at(-1) ?? ''
       assert.match(coverage, /^route_coverage=\S+\/route-coverage\.json$/)
       const progress = run.roots()[turn]!.messages.findLast(m => m.includes('[host progress]'))

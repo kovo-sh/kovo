@@ -7,6 +7,7 @@ import {
   isNumericSegment,
   isRedactedPlaceholderSegment,
   isUuidSegment,
+  uuidFileTemplateOf,
 } from './id-segment-shape.ts'
 
 export interface RouteTemplateOptions {
@@ -27,7 +28,7 @@ export interface RouteTemplateOptions {
   preserveColonParams?: boolean
   /**
    * Collapse concrete runtime ID segments (UUIDs, ULIDs, numeric IDs, hex/base64url opaque
-   * tokens, prefixed IDs) to `:id`. Default `true`.
+   * tokens, prefixed IDs) to `:id`, and a UUID-named file to `:id.<ext>`. Default `true`.
    */
   collapseConcreteIds?: boolean
   /**
@@ -387,8 +388,8 @@ export type CanonicalRouteTemplate = string & { readonly [canonicalRouteTemplate
  *
  * Handles Express (`:id`), OpenAPI (`{id}`), Next.js (`[id]` / `[...slug]`), and Django/Flask
  * (`<int:id>` / `<id>`) param templates as well as concrete runtime IDs (UUIDs, ULIDs, numeric IDs,
- * hex/base64url opaque tokens, and generic prefixed IDs). The text is a persisted key, so a catch-all reads `:id` too: a
- * reader that has to tell them apart asks {@link routeSegmentOf} of the template as spelled.
+ * hex/base64url opaque tokens, and generic prefixed IDs). A catch-all in any spelling (`[...slug]`, `:slug+`, `*rest`) reads
+ * `*`, so {@link routeSegmentOf} still tells it from a one-segment `:id`; its name and whether it may be empty are dropped.
  */
 export function normalizeRouteTemplate(path?: string | null, options?: RouteTemplateOptions): CanonicalRouteTemplate {
   return toCanonicalRouteTemplate(path ?? '', options)
@@ -434,6 +435,8 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
 
     const decoded = decodeSegmentSafe(seg)
 
+    if (routeSegmentOf(seg).kind === 'catch_all') return '*'
+
     const expressName = expressParamName(decoded)
     if (expressName !== undefined) {
       return preserveParamNames || preserveColonParams ? `:${expressName}` : ':id'
@@ -451,7 +454,8 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
       return ':id'
     }
 
-    return preserveCase ? seg : seg.toLowerCase()
+    const template = (collapseConcreteIds ? uuidFileTemplateOf(decoded) : null) ?? seg
+    return preserveCase ? template : template.toLowerCase()
   })
 
   return segments.join('/') || '/'

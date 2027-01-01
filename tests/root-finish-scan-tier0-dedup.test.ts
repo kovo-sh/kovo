@@ -36,7 +36,14 @@ function harness(open: {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -101,7 +108,7 @@ describe('finish_scan: no frontier cage', () => {
 
   it('still holds while a sub-worker runs (the one structural hold), then accepts', async () => {
     const h = harness({ refused: [APPROVE] })
-    await h.call('spawn_worker', { area: 'src/orders', brief: 'probe approve' })
+    await h.call('spawn_worker', { duty: 'prover', area: 'src/orders', brief: 'probe approve' })
     assert.equal(h.state.active, 1)
     const held = await h.finish('inconclusive')
     assert.equal(held.kind, 'output')

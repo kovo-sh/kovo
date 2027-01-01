@@ -105,7 +105,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       { kind: 'model_authored' },
       { origin: null, route: null, oracle: 'bola' },
     )
-    const rows = boardLeadRows(board.readDeltaSince(0).events)
+    const rows = boardLeadRows(board.leads.rows())
     assert.deepEqual(
       rows.map(({ seq: _seq, ...row }) => row),
       [
@@ -145,7 +145,14 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       unresolvedTransportErrorProves: () => 0,
       repeatedRejectClasses: () => [],
       proveRejects: () => ({
-        split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+        split: {
+          policySealed: 0,
+          notApplicable: 0,
+          noRound: 0,
+          hostUnarmed: 0,
+          kernelOpen: 0,
+          transient: 0,
+        },
       }),
       forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
       authenticatedPersonaSends: () => [],

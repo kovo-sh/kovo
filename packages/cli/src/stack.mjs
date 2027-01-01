@@ -3,6 +3,7 @@
 // The commands and `startStack`. The files of the Kovo home are in `stack-files.mjs`, the engine and compose calls in
 // `stack-engine.mjs`, the Docker preflights in `stack-preflight.mjs`; their public members are re-exported here.
 import { existsSync } from 'node:fs'
+import { whyServerOff } from './active-scans.mjs'
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { assertKnownRun, linkTerms, mintDashboardLink } from './dashboard-link.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
@@ -10,10 +11,11 @@ import {
   compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, readContainerSessionToken, requireStack,
   resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
 } from './stack-engine.mjs'
-import { beforeNewServer, newServerWorks, unhealthyError } from './stack-back.mjs'
+import { beforeNewServer, newServerWorks, orLabsAsBefore, unhealthyError } from './stack-back.mjs'
 import {
   COPY_GATE_SERVICE, SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
+import { refusedError, watchRefusal } from './server-refusal.mjs'
 import { onlyOtherKovo, readEngine } from './stack-owner.mjs'
 import { assertChromiumSandbox, assertDockerPreflights } from './stack-preflight.mjs'
 import { pullProxyImage, pullStackImages } from './stack-pull.mjs'
@@ -46,7 +48,7 @@ export { STATE_FILE, readState }
 export {
   BUNDLED_COMPOSE, BUNDLED_COPIES, BUNDLED_SECCOMP, COMPOSE_FILE, COPIES_NETWORKS, COPIES_VOLUMES, COPY_GATE_SERVICE, DEFAULT_BIND,
   DEFAULT_PORT, DEFAULT_PROJECT, LOCAL_LAB_FILE, PIN_FILE,
-  SECCOMP_FILE, SERVICES, USER_OVERRIDE_FILE, dataVolumeName, localLabConsent, materializeStack, pulledImages, readDotEnv,
+  SECCOMP_FILE, SERVICES, USER_OVERRIDE_FILE, composeFiles, dataVolumeName, localLabConsent, materializeStack, pulledImages, readDotEnv,
   recordPulledImage, renderLocalLabFile, renderPinFile, scratchVolumeName, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
 export {
@@ -91,14 +93,18 @@ async function readContainerBootstrap(ctx, config) {
 
 /**
  * Poll /health until `ok` or the timeout. Connection errors and non-degraded failures (still starting) are retried;
- * a definite `degraded` body (the server is up but docker-proxy cannot reach the engine) returns at once.
+ * a definite `degraded` body (the server is up but docker-proxy cannot reach the engine) returns at once, and so does a server that
+ * `refused` to start (`server-refusal.mjs`): the answer then has its `refusal`.
+ * @param {() => Promise<string | null>} refused
  */
-export async function waitForHealth(ctx, conn, timeoutSec) {
+export async function waitForHealth(ctx, conn, timeoutSec, refused) {
   const deadline = ctx.now() + timeoutSec * 1000
   let last
   for (;;) {
     last = await checkHealth(ctx, conn, { timeoutMs: 3_000 })
     if (last.ok || last.degraded) return last
+    const refusal = await refused()
+    if (refusal !== null) return { ...last, refusal }
     if (ctx.now() >= deadline) return last
     await ctx.sleep(ctx.pollMs ?? 1_000)
   }
@@ -124,7 +130,10 @@ export async function recordServerPin(ctx, config, flags) {
   return { pinned: pin, running }
 }
 
-export async function startStack(ctx, flags) {
+/** When it fails in an update, the labs are as before it. */
+export const startStack = (ctx, flags) => orLabsAsBefore(ctx, flags, () => startServer(ctx, flags))
+
+async function startServer(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const resolved = resolveStackConfig(ctx, home, flags, { forUp: true })
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '180', { min: 1, max: 3600 })
@@ -151,6 +160,7 @@ export async function startStack(ctx, flags) {
 
   const dockerSock = await stackDockerSocket(ctx, config)
   log(`[kovo] Starting stack in ${home} (${config.kovoImage}; docker-proxy socket ${dockerSock.path} via ${dockerSock.source}) ...`)
+  const refused = await watchRefusal(ctx, config)
   const up = await compose(ctx, config, ['up', '-d', '--no-build'])
   if (up.code !== 0) {
     throw await stoppedDistroError(ctx, config, `\`docker compose up -d\` failed (exit ${up.code})`) ?? await composeUpFailure(ctx, up)
@@ -170,19 +180,20 @@ export async function startStack(ctx, flags) {
   }
   if (flags.wait === false) return { config, note, summary: { ...summary, healthy: null } }
   log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
-  const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec)
+  const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec, refused)
   if (health.degraded) {
     const { command } = degradedDockerRemediation(flags.dir)
     throw new CliError(`Kovo started but its Docker engine is unavailable (${describeHealth(health)}).`, {
       hint: `${DEGRADED_DOCKER_HINT} docker-proxy mounts ${dockerSock.path} (resolved from ${dockerSock.source}). Then run: ${command}`,
     })
   }
+  if (health.refusal) throw await refusedError(ctx, config, health.refusal)
   if (!health.ok) {
     const failure = `Kovo did not become healthy within ${timeoutSec}s (last: ${describeHealth(health)})`
     throw await stoppedDistroError(ctx, config, failure) ??
       await unhealthyError(ctx, config, flags, failure, 'Inspect `kovo logs --service kovo` and `kovo doctor`.')
   }
-  newServerWorks(home)
+  newServerWorks(config)
   const sandbox = await assertChromiumSandbox(ctx, config)
   if (sandbox.kind === 'unknown') {
     log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
@@ -461,7 +472,8 @@ export async function cmdLogin(ctx, flags) {
     const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
     // The hint of an unknown run is the command that lists all of them.
     const command = flags.run !== undefined && error.hint?.startsWith('kovo runs ') ? error.hint : null
-    const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command }] : []
+    const hinted = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command }] : []
+    const fixes = error.remediation.length > 0 ? error.remediation : hinted
     return emitWithNews(ctx, envelope(status, { message: redactText(error.message) }, fixes))
   }
   const remote = isRemoteSession(ctx.env)
@@ -491,6 +503,14 @@ async function loginStack(ctx, flags) {
   }
   if (flags.url && !explicitToken && !existsSync(stackPaths(home).compose)) {
     throw new CliError(`Cannot read a session for ${target.url} without a local stack.`, { hint: 'Pass --token or set KOVO_TOKEN.' })
+  }
+  const why = flags.url ? null : await whyServerOff(ctx, config)
+  if (why !== null) {
+    const start = kovoCommand(['up', ...(flags.dir ? ['--dir', flags.dir] : [])], ctx)
+    throw new CliError(`Kovo does not run, so there is no sign-in link. ${why}`, {
+      hint: `Start Kovo: ${start}`,
+      remediation: [{ code: 'next_step', message: 'Start Kovo', command: start }],
+    })
   }
   const { pairing, sessionFile } = await loginLocal(ctx, target, {
     runId: flags.run ?? null,

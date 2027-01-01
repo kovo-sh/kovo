@@ -19,6 +19,7 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import { rootOpenWorkOf } from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
 import { renderWorkerEvents } from '../src/server/engine/coding-swarm/root-session.ts'
 import type { PendingWorkerEventBatch } from '../src/server/engine/coding-swarm/root-worker-events.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
@@ -98,7 +99,14 @@ function run(t: TestContext) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     ...{ authenticatedPersonaSends: () => [], personaExchanges: () => [] },
@@ -125,7 +133,7 @@ function run(t: TestContext) {
       batchId: 'e1',
       reports: settled.map(id => ({ ...facts(id), status: 'finished', summary: 'ok' })),
       workers: running.map(id => ({ ...facts(id), status: 'running' })),
-      ...{ openLeads: [], quietWorkers: [] },
+      ...{ openLeads: [], heldLeads: [], quietWorkers: [] },
     }
     root.bindWorkerEvents({
       peekEvents: () => batch,
@@ -247,9 +255,10 @@ describe('4. the named frontier and the declared parameters', () => {
     ])
     s.send('POST /gate', 303, { location: '/orders' })
     const { frontier } = s.push([], [])
-    assert.deepEqual(frontier.unsentMutatingOps, ['PUT /orders/:id'])
+    const named = rootOpenWorkOf(s.adapter.tally(), [])
+    assert.deepEqual([...named.unsent_mutating_ops.keys()], ['PUT /orders/:id'])
     assert.deepEqual(frontier.unprovedRedirectOps, ['POST /gate'])
-    assert.deepEqual(frontier.unplacedGraphqlOps, ['query me (schema.graphql:4)'])
+    assert.deepEqual([...named.unplaced_graphql_ops.keys()], ['query me (schema.graphql:4)'])
   })
 
   it('keeps the parameters each spec declares on an operation, merged over its rows', t => {
@@ -342,12 +351,16 @@ describe('5. source routes', () => {
 })
 
 describe('6. what a sub-worker is told', () => {
-  it('is warned once that its next text-only reply ends it, with no count of leftover work', () => {
+  it('reports its end_task summary, else its latest narration, and is told no count of leftover work', () => {
+    const narrated = { text: 'reading on', toolCalls: [] }
     const shape = new WorkerTurnShape()
-    const notice = shape.endWarning() ?? assert.fail('the first text-only reply is warned')
-    assert.match(notice, /reply again to finish\.$/)
-    assert.doesNotMatch(notice, /open_work/)
-    assert.equal(shape.endWarning(), null, 'given once: the next text-only reply ends it')
+    shape.noteTurn(narrated)
+    assert.deepEqual(shape.textOnlyTurn(), { kind: 'reply' })
+    shape.noteTurn({ text: '', toolCalls: [{}] })
+    assert.equal(shape.exitSummary(), 'reading on')
+    shape.endTask('covered src/orders')
+    assert.equal(shape.exitSummary(), 'covered src/orders')
+    assert.equal(shape.lastWord, 'covered src/orders')
   })
 })
 

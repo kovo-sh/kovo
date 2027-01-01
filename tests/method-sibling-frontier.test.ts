@@ -19,6 +19,7 @@ import {
   type RouteCoverageFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type { SeamCodingSwarmRuntime } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
+import { rootOpenWorkOf } from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
 import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SOURCE_ROUTES_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
@@ -26,9 +27,11 @@ import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { WORKER_TOOL_DOCS } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+const AUDITOR_LINE = workerDutyLine('auditor', 'mounted')
 
 const TARGET = 'http://app-a.test'
 const AT = 'app/items.py:2'
@@ -79,10 +82,13 @@ function harness(t: TestContext) {
       adapter.recordHop(hop)
       return hop
     },
-    /** What the Root's `[worker events]` push names of the operations no request reached. */
+    /** What the Root's `[host facts]` lines and `[worker events]` push hold of the operations no request reached. */
     unsent: () => {
       const f = rootFrontierOf(adapter.tally())
-      const { unsentMutatingOps: writes, unsentSourceReads: reads } = f
+      const named = rootOpenWorkOf(adapter.tally(), [])
+      const [writes, reads] = [named.unsent_mutating_ops, named.unsent_source_reads].map(rows => [
+        ...rows.keys(),
+      ])
       return { writes, reads, forms: f.unsentForms, allowed: f.unsentAllowed }
     },
     states: () => adapter.coverage().operations.map(o => `${o.op} ${o.state}`),
@@ -356,10 +362,10 @@ describe('through the real engine and wire', () => {
   })
 })
 
-describe('the area worker reminder', () => {
-  it('rides the area worker line of messages[2] only, never the shared head', () => {
+describe('the source auditor reminder', () => {
+  it('rides the auditor line of messages[2] only, never the shared head', () => {
     const form = 'kovo-board route GET,POST,DELETE /path --at <file:line>'
-    assert.ok(AREA_WORKER_LINE.includes(form))
+    assert.ok(AUDITOR_LINE.includes(form))
     // `sys-contract-canary` pins the SHA-256 of both session heads this text is part of.
     assert.ok(!WORKER_TOOL_DOCS.includes('GET,POST'))
   })

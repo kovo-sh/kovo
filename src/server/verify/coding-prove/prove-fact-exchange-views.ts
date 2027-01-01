@@ -17,6 +17,7 @@ import type { HostOrderFields } from './prove-host-order.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { attestedAuthHeadersOf, wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
+import { armIdentityInSession, custodyInSession } from './prove-session-gap.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { AbsentAnonControls } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 
@@ -71,8 +72,8 @@ export function roundFactExchanges(
       attestedAuthHeaders: attestedAuthHeadersOf(fact),
       requestBody: wire.requestBody ?? null,
       ...kernelOrderOf({ kind: 'round_tick', state }, ex.exchangeId),
-      wireAuthCustody: wireAuthCustodyPlane(factLog, fact, core.onCounter),
-      armIdentity: recordedArmIdentityOf(fact),
+      wireAuthCustody: custodyInSession(ex, wireAuthCustodyPlane(factLog, fact, core.onCounter)),
+      armIdentity: armIdentityInSession(ex, recordedArmIdentityOf(fact)),
       ...(ex.absentAnonControls ? { absentAnonControls: ex.absentAnonControls } : {}),
       // A refusal the broker tagged as session loss must reach the kernel tagged: it denies nobody.
       ...sessionEvidenceTagsOf(ex),

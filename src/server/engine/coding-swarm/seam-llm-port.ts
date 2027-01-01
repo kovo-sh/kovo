@@ -131,7 +131,7 @@ export function createSeamLlmPort(llm: V9SeamLlm, counters: SeamLlmCounterSink):
     async complete(req: SwarmLlmRequest): Promise<SwarmLlmResponse> {
       // A one-shot caller (route triage, an engine without worker conversations) gets a scoped ephemeral branch:
       // a fresh id per request, so it never extends (or drifts the frozen KV prefix of) any worker conversation.
-      const conv = req.conversation ?? {
+      const conv: NonNullable<SwarmLlmRequest['conversation']> = req.conversation ?? {
         id: `${EPHEMERAL_CONVERSATION_PREFIX}${++ephemeral}`,
         turn: 0,
       }
@@ -139,6 +139,7 @@ export function createSeamLlmPort(llm: V9SeamLlm, counters: SeamLlmCounterSink):
         asset,
         branchId: conv.id,
         turn: conv.turn,
+        ...(conv.forkedFrom !== undefined ? { forkedFromBranchId: conv.forkedFrom } : {}),
         messages: toContextMessages(req.messages),
         toolNames: (req.tools ?? []).map(t => t.function.name),
         expand: false,

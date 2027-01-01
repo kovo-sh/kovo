@@ -16,6 +16,8 @@ export type RootFooterKey =
   | 'unsent_allowed_methods'
   | 'idle_worker_slots'
   | 'max_children'
+  | 'active_auditors'
+  | 'active_provers'
   | 'lab_copy'
   | 'uncollected_reports'
   | 'proves_run'
@@ -52,14 +54,18 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there',
-  idle_worker_slots: 'area workers you can still spawn',
+  idle_worker_slots: 'provers you can still spawn (auditors share the pool)',
   max_children: 'live sub-worker ceiling',
+  active_auditors: 'running auditors',
+  active_provers: 'running provers',
   lab_copy: 'first lab copy, while being prepared',
   uncollected_reports: 'settled reports not pushed to you yet',
   proves_run: 'kernel proves as N (authz=A non_authz=B)',
   confirmed: 'kernel confirmations, same split',
   transport_error_unresolved: 'prove keys last settled by a transport failure',
-  reject_split: 'all rejected proves by kind; only kernel_open gaps reached the kernel',
+  reject_split:
+    'all unconfirmed proves by kind; policy_sealed: live effects sealed for policy review; ' +
+    'only kernel_open gaps reached the kernel',
   status_403: 'sends answered 403 / all sends',
   persona_exchanges: 'sends per persona as <id>:<n>,...',
   persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',
@@ -74,14 +80,15 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   live_routes: 'distinct METHOD /template operations the wire answered 2xx / 3xx',
   verbs_sent: 'sends per HTTP method, all rounds',
   declared_spec_ops: 'operations a repo or served spec names (0: none seen)',
-  unanchored_sibling_files: 'files with no registered route beside one that has (kovo-board route)',
+  unanchored_sibling_files:
+    'files with no registered route beside one that has (kovo-board route); route_files shows what was read of the rest',
   open_work:
     'left to try (none: nothing): untried or unsettled 2xx writes, unsent writes, unproved reads and redirects (access control); ' +
     'unsent_source_reads named in source; all open proofs beside access control; unplaced GraphQL fields and open leads',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
     'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each open_operations, get_only_paths ' +
-    'and unsent_allowed_methods row, each unanchored_sibling_files path (jq it)',
+    'and unsent_allowed_methods row, each unanchored_sibling_files path and route_files row (jq it)',
 }
 
 /** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */
@@ -89,15 +96,42 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
   ROOT_PROGRESS_LEGEND,
 ) as RootFooterKey[]
 
+/** The lists named under a `[host progress]` line (`root-open-work-lines.ts`). */
+export type RootOpenWorkKey =
+  | 'unproved_served_claims'
+  | 'traced_sinks'
+  | 'route_files'
+  | 'unsent_mutating_ops'
+  | 'unvisited_source_dirs'
+  | 'unsent_source_reads'
+  | 'unplaced_graphql_ops'
+
+/** What each {@link RootOpenWorkKey} line says. */
+const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
+  unproved_served_claims:
+    'writes the app carried out, redirects that set a cookie, and reads served across personas, issuing a ' +
+    'credential or showing a crossed marker (their open claim classes)',
+  traced_sinks:
+    '<write>(<persona>)-><read>(<persona>): a marker the write stored, shown by the read; raw, no verdict',
+  route_files:
+    'files with a registered route: ops=<operations registered there> read=<lines bash showed any session>/<all lines>',
+  unsent_mutating_ops: 'the footer count, named',
+  unvisited_source_dirs: 'topmost live-code directories with no anchor below them',
+  unsent_source_reads: 'other unsent operations, counted (+new -closed)',
+  unplaced_graphql_ops: 'schema fields with no known path, counted likewise',
+}
+
 /** The static legend of the Root's `[host progress]` footer, one `key: meaning` row per {@link RootFooterKey}. */
 export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
+  const openWork = Object.entries(ROOT_OPEN_WORK_LEGEND).map(([key, says]) => `${key}: ${says}`)
   return (
     'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
-    'route_coverage and changed facts (one that drops out reads ' +
+    'worker and open lead counts, route_coverage and changed facts (one that drops out reads ' +
     '<key>=none: now zero / cleared); ' +
     'other zero or empty facts are omitted; host notices ' +
-    `carry the full footer: ${rows.join('; ')}.`
+    `carry the full footer: ${rows.join('; ')}. ` +
+    `[host facts] lines under it name rows, later only new or changed (+) and closed (-) ones: ${openWork.join('; ')}.`
   )
 }
 
@@ -107,12 +141,9 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
     'writes answered 2xx, or only by a 302 / 303, on which no access prove reached a verdict',
   untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
   unprovedServedReads: 'reads answered 2xx to a persona with no settled access prove there yet',
-  unsentMutatingOps: 'discovered state-changing operations no request has reached',
-  unsentSourceReads: 'the other discovered operations no request has reached',
   unsentForms: 'operations a served page submits a <form> to that no request has reached',
   unsentAllowed: 'methods a 405 / OPTIONS Allow header named that no request used on that path',
   unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',
-  unplacedGraphqlOps: 'declared GraphQL root fields no answered request has shown a path for',
   unprovedNonAuthzOps:
     'operations with open input_execution, header_contract, cross_site or protocol_state: 2xx responses, writes that acted ' +
     'and redirected, answers that issued a credential, ' +
@@ -126,8 +157,11 @@ export function renderWorkerEventsLegend(): string {
     'Sub-worker results come to you by themselves, as a [worker events] message before your next turn. Its rows: ' +
     'report (a settled worker, its slot free: workerId, area, status, turns, wireHops: host-recorded wire exchanges, ' +
     'proves: host-run prove rounds, confirmed: kernel confirmations, elapsedSec, summary), running (the same live ' +
-    'counters of every running worker), quiet_worker (no turn, wire hop, prove or board post for silent_sec), open_lead ' +
-    '(an open lead posted, or given back by a stopped worker, since you were last told), frontier_added and ' +
+    'counters of every running worker; activeForks on an auditor: the running provers forked from it), quiet_worker ' +
+    '(no turn, wire hop, prove or board post for silent_sec), open_lead ' +
+    '(an open lead posted, or given back by a stopped worker, since you were last told), held_lead (a lead a session is ' +
+    'settling now; seq: its number, claimedBy: who holds it), priorAttempts on either (times a worker claimed it, a current ' +
+    'claim included; left out at 0), frontier_added and ' +
     'frontier_removed (entries added to or removed from each list since the last push), and route_coverage (the full ' +
     `route-coverage.json). Frontier lists: ${lists.join('; ')}. ` +
     'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +

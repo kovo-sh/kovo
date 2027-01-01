@@ -19,8 +19,8 @@
  *     `node:test/reporters` TAP reporter plus the summary diagnostics, so `parseTapOutput` sees the same stream an
  *     isolated run prints (per-case attribution and quarantine matching unchanged).
  *   - `cpuMs` = `process.cpuUsage()` delta over the file plus the CPU of descendants reaped meanwhile
- *     (`/proc/self/stat` cutime + cstime delta), the isolated `fast-test-cpu-preload.mts` accounting; null when
- *     `/proc` or `getconf CLK_TCK` is unavailable (reported once). `wallMs` covers import + tests + settle.
+ *     (`reapedChildCpuMs` delta), the isolated `fast-test-cpu-preload.mts` accounting; null when that time cannot be
+ *     read (reported once). `wallMs` covers import + tests + settle.
  *   - Leak settle: handles the file left referenced (`process.getActiveResourcesInfo()` delta, polled up to
  *     LEAK_SETTLE_MAX_MS like the leak-detector preload) are reported (`KOVO_LEAK_DETECT=report`, the default),
  *     trip `handle-leak` (`enforce`: the isolated re-run, whose preload enforces the baseline, is authoritative), and
@@ -49,6 +49,7 @@ import { pathToFileURL } from 'node:url'
 import { getHeapStatistics } from 'node:v8'
 import { liveHandles } from './fast-test-hang-classifier.mts'
 import { metrology } from './gate-unit-metrology.mts'
+import { reapedChildCpuMs } from './host-counters.mts'
 import type {
   FastTestCounts,
   IsolationTrapOperation,
@@ -97,8 +98,8 @@ interface FileFrame {
   exitCodeBefore: typeof process.exitCode
   resourcesBefore: string[]
   cpuBefore: NodeJS.CpuUsage
-  /** Reaped-descendant CPU ticks at arm time (null: `/proc/self/stat` unavailable). */
-  childTicksBefore: number | null
+  /** Reaped-descendant CPU at arm time (null: not armed yet, or not readable). */
+  childMsBefore: number | null
 }
 
 interface TrapState {
@@ -158,15 +159,13 @@ function replaceEnv(next: NodeJS.ProcessEnv): void {
   for (const [k, v] of Object.entries(next)) if (v !== undefined) process.env[k] = v
 }
 
-const PROC_SELF_STAT = '/proc/self/stat'
-// Runner metrology (`/proc/self/stat`, `getconf CLK_TCK`) reads through `gate-unit-metrology.mts`: the driver's own
-// bookkeeping is never a unit input or taint.
 /** A shadow-traced driver's per-file unit segments (`fast-test-warm-units.mts`; absent when untraced). */
 const segments = Reflect.get(globalThis, Symbol.for(UNIT_SEGMENT_API)) as UnitSegmentApi | undefined
 /** The traced root's env API: re-key its env reads after the per-file in-place swap (absent when untraced). */
 const tracedEnv = Reflect.get(globalThis, Symbol.for('kovo.gate-unit-trace.env')) as
   | { rebase(): void }
   | undefined
+// The CPU readings go through `gate-unit-metrology.mts`: the driver's own bookkeeping is never a unit input or taint.
 const cpuWarned = new Set<string>()
 function cpuUnavailable(reason: string): null {
   if (!cpuWarned.has(reason)) {
@@ -176,43 +175,23 @@ function cpuUnavailable(reason: string): null {
   return null
 }
 
-/** cutime + cstime (fields 16, 17) of `/proc/self/stat`: CPU of every descendant this process reaped. */
-function reapedChildCpuTicks(): number | null {
-  const raw = metrology()
-  if (!raw.existsSync(PROC_SELF_STAT)) return cpuUnavailable(`${PROC_SELF_STAT} missing`)
-  const stat = raw.readFileSync(PROC_SELF_STAT, 'utf8')
-  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-  const ticks = Number(fields[13]) + Number(fields[14])
-  return Number.isFinite(ticks)
-    ? ticks
-    : cpuUnavailable(`${PROC_SELF_STAT}: unparseable cutime/cstime`)
-}
-
-let clockTicksPerSec: number | null | undefined
-function clkTck(): number | null {
-  if (clockTicksPerSec !== undefined) return clockTicksPerSec
+/** CPU of every descendant this process reaped so far. */
+function childCpuMs(): number | null {
   try {
-    const n = Number(
-      metrology().execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8', timeout: 5_000 }).trim(),
-    )
-    clockTicksPerSec =
-      Number.isFinite(n) && n > 0 ? n : cpuUnavailable(`getconf CLK_TCK returned ${n}`)
+    return reapedChildCpuMs(metrology())
   } catch (err) {
-    clockTicksPerSec = cpuUnavailable(`getconf CLK_TCK: ${(err as Error).message.split('\n')[0]}`)
+    return cpuUnavailable((err as Error).message.split('\n')[0]!)
   }
-  return clockTicksPerSec
 }
 
 /** Own CPU delta plus reaped-descendant CPU over one file (the isolated preload's own + descendants total). */
 function fileCpuMs(
   own: NodeJS.CpuUsage,
-  ticksBefore: number | null,
-  ticksAfter: number | null,
+  childBefore: number | null,
+  childAfter: number | null,
 ): number | null {
-  if (ticksBefore === null || ticksAfter === null) return null
-  const tck = clkTck()
-  if (tck === null) return null
-  return Math.round((own.user + own.system) / 1000 + ((ticksAfter - ticksBefore) * 1000) / tck)
+  if (childBefore === null || childAfter === null) return null
+  return Math.round((own.user + own.system) / 1000 + childAfter - childBefore)
 }
 
 /** Arm right before the file imports: install its hermetic env, snapshot exitCode, resources and CPU. */
@@ -227,7 +206,7 @@ function armTrap(state: TrapState): void {
   frame.exitCodeBefore = process.exitCode
   frame.resourcesBefore = process.getActiveResourcesInfo()
   frame.cpuBefore = process.cpuUsage()
-  frame.childTicksBefore = reapedChildCpuTicks()
+  frame.childMsBefore = childCpuMs()
 }
 
 /**
@@ -369,7 +348,7 @@ async function runFile(
     exitCodeBefore: undefined,
     resourcesBefore: [],
     cpuBefore: process.cpuUsage(),
-    childTicksBefore: reapedChildCpuTicks(),
+    childMsBefore: null,
   }
   trap.frame = frame
   ;(globalThis as Record<symbol, unknown>)[ARM_KEY] = () => armTrap(trap)
@@ -417,7 +396,7 @@ async function runFile(
   removeRunListeners(listenersBefore)
   unlinkSync(wrapper)
   const cpu = process.cpuUsage(frame.cpuBefore)
-  const childTicksAfter = reapedChildCpuTicks()
+  const childMsAfter = childCpuMs()
   const violations = disarmTrap(trap, frame)
   trap.frame = null
   const leakMode = fileEnv.KOVO_LEAK_DETECT ?? 'report'
@@ -440,7 +419,7 @@ async function runFile(
     counts: tally.counts,
     bodyMs: Math.round(bodyMs),
     wallMs,
-    cpuMs: fileCpuMs(cpu, frame.childTicksBefore, childTicksAfter),
+    cpuMs: fileCpuMs(cpu, frame.childMsBefore, childMsAfter),
     heapUsedBytes: getHeapStatistics().used_heap_size,
     violations,
     failures: tally.failures,

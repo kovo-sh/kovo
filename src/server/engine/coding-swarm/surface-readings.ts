@@ -10,13 +10,20 @@ import {
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
 import { declaredNamesReader, type ParamFrontier } from './param-frontier.ts'
-import type { RouteLedgerTally, SurfaceCoverage, SurfaceWorkCounts } from './surface-rows.ts'
+import { fileOfAnchor, type SourceReadRanges } from './source-read-ranges.ts'
+import type {
+  RouteFileRow,
+  RouteLedgerTally,
+  SurfaceCoverage,
+  SurfaceWorkCounts,
+} from './surface-rows.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
   openActedOf,
   openOperationsOf,
   openRedirectedOf,
   openServedOf,
+  owingOf,
   untriedWritesOf,
   type AskedProofFamily,
   type OpenOperationRow,
@@ -31,6 +38,21 @@ interface SurfaceReading {
   readonly personas: readonly string[]
   /** Declared GraphQL root fields no answered request has shown a path for yet. */
   readonly unplaced: readonly DeclaredGraphqlRow[]
+  readonly sourceReads: SourceReadRanges
+}
+
+/** Each file a registered route is anchored in: its distinct operations and the lines served, by path. */
+function routeFilesOf(
+  operations: readonly SurfaceOperationRecord[],
+  reads: SourceReadRanges,
+): RouteFileRow[] {
+  const registered = new Map<string, number>()
+  for (const { handlers } of operations)
+    for (const file of new Set(handlers.map(fileOfAnchor)))
+      registered.set(file, (registered.get(file) ?? 0) + 1)
+  return [...registered]
+    .map(([path, registeredOperations]) => ({ path, registeredOperations, read: reads.of(path) }))
+    .sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
 /** The rows the open-work counts stand for. */
@@ -46,11 +68,9 @@ function openWorkCountsOf(r: OpenWireRows): SurfaceWorkCounts {
   const served = openServedOf(r.open)
   const redirected = openRedirectedOf(r.open)
   const untried = untriedWritesOf(r.open)
-  const owing = (rows: readonly OpenOperationRow[], family: AskedProofFamily) =>
-    rows.filter(row => row.outstandingProofFamilies.includes(family))
   const untriedCount = (family: AskedProofFamily): number =>
     untried.filter(row => row.untriedProofFamilies.includes(family)).length
-  const access = owing(served, 'authz')
+  const access = owingOf(served, 'authz')
   const writes = access.filter(row => isStateChangingMethod(row.method)).length
   return {
     untriedWritesCount: untriedCount('authz'),
@@ -58,13 +78,13 @@ function openWorkCountsOf(r: OpenWireRows): SurfaceWorkCounts {
     unsentSourceReadsCount: r.unsentSourceReads.length,
     unsettledWritesCount: writes,
     unprovedReadsCount: access.length - writes,
-    unprovedRedirectsCount: owing(redirected, 'authz').length,
-    unprovedInputExecutionCount: owing(openActedOf(r.open), 'input_execution').length,
+    unprovedRedirectsCount: owingOf(redirected, 'authz').length,
+    unprovedInputExecutionCount: owingOf(openActedOf(r.open), 'input_execution').length,
     // An open redirect answers `3xx` and never `2xx`: the `Location` is the header to prove.
-    unprovedHeaderContractCount: owing([...served, ...redirected], 'header_contract').length,
+    unprovedHeaderContractCount: owingOf([...served, ...redirected], 'header_contract').length,
     // Asked on the answer that issued the credential alone, so every row that owes one was answered.
-    unprovedCrossSiteCount: owing(r.open, 'cross_site').length,
-    unprovedProtocolStateCount: owing(r.open, 'protocol_state').length,
+    unprovedCrossSiteCount: owingOf(r.open, 'cross_site').length,
+    unprovedProtocolStateCount: owingOf(r.open, 'protocol_state').length,
     untriedInputExecutionWritesCount: untriedCount('input_execution'),
     untriedHeaderContractWritesCount: untriedCount('header_contract'),
     unplacedGraphqlCount: r.unplacedGraphql.length,
@@ -78,6 +98,7 @@ export function surfaceTallyOf({
   siblings,
   personas,
   unplaced,
+  sourceReads,
   verbsSent,
   tracedSinks,
 }: SurfaceReading & {
@@ -99,6 +120,7 @@ export function surfaceTallyOf({
     siblings,
     declaredSpecOps: declaredSpecOps + unplaced.length,
     unanchoredSiblingFiles: unanchoredSiblingFiles.length,
+    routeFiles: routeFilesOf(operations, sourceReads),
     unplacedGraphql: unplaced,
     tracedSinks,
     openWork: openWorkCountsOf({
@@ -117,9 +139,10 @@ export function surfaceCoverageOf({
   siblings,
   personas,
   unplaced,
+  sourceReads,
 }: SurfaceReading): SurfaceCoverage {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
-  const { unsentMutating, getOnlyPaths, unsentAllowed } = siblings
+  const { unsentMutating, unsentSourceReads, getOnlyPaths, unsentAllowed } = siblings
   const declaredNamesOf = declaredNamesReader(operations)
   return {
     operations: operations.map(o => ({
@@ -135,10 +158,12 @@ export function surfaceCoverageOf({
     mounts,
     open_operations: openOperationsOf(operations, mounts, params, personas),
     unsent_mutating_ops: unsentMutating,
+    unsent_source_reads: unsentSourceReads,
     get_only_paths: getOnlyPaths,
     unsent_allowed_methods: unsentAllowed,
     declared_spec_ops: declaredSpecOps + unplaced.length,
     unplaced_graphql_operations: unplaced,
     unanchored_sibling_files: unanchoredSiblingFiles,
+    route_files: routeFilesOf(operations, sourceReads),
   }
 }

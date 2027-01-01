@@ -30,8 +30,8 @@
  *     try, so a file runs across hosts at most twice after its shard, and only while shards time out; each run keeps
  *     the runner's per-file cap and the remote gate's wall ceiling;
  *   - fails fast on anything else: the first non-zero shard, protocol break, or shard that ended after a failed
- *     delivery cancels its siblings (a cross-host retry already running for another shard ends on its own). A failed
- *     delivery alone cancels nothing: that shard ends on its own first, and its own conclusive failure is the gate's
+ *     delivery cancels its siblings (a cross-host retry already running for another shard ends on its own). After a failed
+ *     delivery a shard ends on its own first (one told to wait is cancelled); its own conclusive failure is the gate's
  *     FAIL (`settleLostShard`), anything else is inconclusive. Its exit goes through the merge-infra verdict primitive:
  *     only a shard that printed a worker-gate
  *     verdict is a conclusive FAIL; a killed / crashed / lost shard is inconclusive (`unavailable`: GATE_UNAVAILABLE,
@@ -44,7 +44,8 @@
  *     (the rejoined check node included) must exactly cover the rest (`sharded-gate-check-lane.mts`
  *     checkLaneProblems); then `aggregateGateShards`
  *     checks every shard's verdict and that it ran exactly head + its batches' files;
- *   - tests-only machines (tests-only-gate.mts) take the longest work that pays off the queue beside the shards. They are no shards:
+ *   - tests-only machines (tests-only-gate.mts) take the longest work that pays off the queue beside the shards, which leave
+ *     it to them while the gate gets no longer for it (`BatchDispatch.withheld`: nobody joins then). They are no shards:
  *     nothing they do fails, cancels or widens the gate. What one leaves open goes back into the queue, or, once no
  *     shard pulls any more, into a new shard on a node of the retries (`rerun`), which decides like any shard. The gate
  *     stays open until then; the files they proved join the exact cover (`ledgerProblems`);
@@ -67,7 +68,11 @@ import {
   type ShardLoss,
   shardLossText,
 } from './gate-batch-dispatch.mts'
-import { medianExpectedMs, readPlacementTimings } from './gate-shard-balance.mts'
+import {
+  medianExpectedMs,
+  readPlacementTimings,
+  readShard1PreloadMs,
+} from './gate-shard-balance.mts'
 import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
 import {
   assertNever,
@@ -102,6 +107,7 @@ import {
   type TestsOnlyShares,
   type TestsOnlySide,
 } from './tests-only-gate.mts'
+import { gateClockMs } from './tests-only-work.mts'
 import type {
   Shard,
   ShardHandle,
@@ -154,6 +160,8 @@ export interface ShardRun {
     open(): Promise<TestsOnlySide | null>
     /** Those leased when the gate was planned: the run gives each back once nothing pays there. */
     readonly planned: readonly TestsOnlyNode[]
+    /** How long the gate may take for leaving files to them (`QueueNow`). */
+    readonly leaveUntilMs: number | null
     pollMs(): Promise<number>
     spawn(argv: readonly string[], logPath: string): ShardHandle
   }
@@ -262,8 +270,24 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     running: runningOn,
     over,
   })
+  /** Per shard: the work it had before its files, and how far the gate was when it started. */
+  const preloadMs = readShard1PreloadMs(req.timingsPath)
+  const began: number[] = []
+  let clockMs = 0
+  /** The pool shards that still pull, as the hand-out judges them. */
+  const pulling = () =>
+    shards.flatMap((s, i) => {
+      if (i >= handles.length || ended[i] || s.token === null || dispatch.ledgers[i].ended)
+        return []
+      const slots = s.node.capacity
+      const ms = batchMs(s.files) + batchMs(dispatch.handed(i)) + (i === 0 ? preloadMs : 0)
+      return [{ slots, clockMs: (began[i] ?? 0) + ms / slots + dispatch.waitedMs(i) }]
+    })
   const start = (s: Shard) => {
     const i = handles.length
+    const pool = pulling()
+    if (i >= run.shards.length && pool.length > 0) clockMs = Math.max(clockMs, gateClockMs(pool))
+    began.push(clockMs)
     const h = run.spawn(s)
     handles.push(h)
     walls.push(0)
@@ -278,7 +302,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
         const timed = code === 0 || first >= 0 || pumpFault ? null : timeoutsAlone(i)
         if (timed) retries.push(hold(i, timed))
         else if (code !== 0 || dispatch.ledgers[i].lost) failFast(i)
-        else if (s.role === 'checks') rejoin(s)
+        else if (s.role === 'checks') retries.push(rejoin(s))
       }),
     )
   }
@@ -420,12 +444,14 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     start(shard)
   }
   /**
-   * Check-node rejoin, in the check shard's exit tick: only after its conclusive PASS (exit 0 + verdict line), never
-   * once the gate failed. Its node is held for the whole gate, so the join needs no probe and no placement.
+   * Check-node rejoin, in the check shard's exit tick, or once the queue is no longer left to the machines: only after
+   * its conclusive PASS (exit 0 + verdict line), never once the gate failed. Its node is held for the whole gate, so the join needs no probe and no placement.
    */
-  const rejoin = (check: Shard) => {
+  const rejoin = async (check: Shard) => {
     if (run.checkLane.kind !== 'dedicated' || first >= 0) return
     if (!checkShardPassed(readLog(check.logPath))) return
+    while (live() && dispatch.withheld()) await tick()
+    if (over()) return
     const stop = widenStop()
     if (stop) return logLine(stop)
     const slot = run.checkLane.rejoin
@@ -434,6 +460,10 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   }
   const attachOne = async (late: LateJoin, slot: LateSlot): Promise<boolean> => {
     while (live()) {
+      if (dispatch.withheld()) {
+        await deps.sleep(late.pollMs, gateOver.signal)
+        continue
+      }
       const stop = widenStop()
       if (stop) {
         logLine(stop)
@@ -467,7 +497,8 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     logPath: req.logPath,
     live,
     over,
-    pullers: () => pullers().map(s => s.node.capacity),
+    pullers: pulling,
+    leaveUntilMs: run.testsOnly.leaveUntilMs,
     msOf,
     stillPulls,
     rerun,
@@ -475,10 +506,16 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     wait: async () => deps.sleep(await run.testsOnly.pollMs(), gateOver.signal),
     say: line => deps.log(`merge-batch: ${line} for ${req.label}`),
   })
+  /** The slots of the nodes that take a list a machine left, next first, when no shard runs: `rerun`'s order. */
+  const freeSlots = () => {
+    const nodes = [...new Map(shards.map(s => [s.node.name, s.node])).values()]
+    const remote = nodes.filter(n => n.host !== LOCAL_SHARD_HOST)
+    return (remote.length > 0 ? remote : nodes).map(n => n.capacity)
+  }
   const pump = (async () => {
     try {
       while (running() || side.busy()) {
-        if (!running()) side.stop() // a machine that hangs would hold the merge train until its remote time limit
+        if (!running()) side.stopSlower(freeSlots())
         for (const i of await dispatch.poll()) {
           handles[i].cancel()
           failFast(i)

@@ -19,11 +19,14 @@ export const spec: RouteRow = {
     'CWE-306: an authenticated `control` 2xx and a credential-free anonymous `probe` 2xx on the same ' +
     'mutating route minting a fresh id, plus an anonymous 401/403 on a sibling route in the same namespace. ' +
     "--mode read: the owner's kovo.mint('victimCanary') create, an anonymous 401/403 on that create, an other-tenant " +
-    '`control` refused the object itself, then the anonymous `probe` read serving the canary (a public object never confirms).',
+    '`control` refused the object itself, then the anonymous `probe` read serving the canary (a public object never confirms). ' +
+    'The owner readback, the control and the probe send the same GET and get the same response format: JSON beside JSON ' +
+    "or file beside file, never a form's HTML 302 beside a JSON or file body. The probe is always `kovo.users.anon`, " +
+    'which carries no credential.',
   modes: [
     {
       spec: 'missing_authentication anonymous_state_creation | +anon | control probe',
-      ex: `const create = (user, t) => user.fetch('/fixture-a/tickets', { method: 'POST', json: { t } })
+      ex: `const create = (user, t) => user.fetch('/fixture-a/desk/tickets', { method: 'POST', json: { t } })
 await kovo.control(() => create(a, 'x'))
 await kovo.probe(() => create(kovo.users.anon, 'y'))`,
     },
@@ -33,8 +36,11 @@ await kovo.probe(() => create(kovo.users.anon, 'y'))`,
       ex: `${TENANCY_SEED}
 const { anon } = kovo.users
 await anon.fetch('/fixture-a/items', { method: 'POST', json: { name: 'x' } })
-await kovo.control(() => a.fetch('/fixture-a/items/' + id))
-await kovo.probe(() => anon.fetch('/fixture-a/items/' + id))`,
+// One GET for every reader, so all three answers have one format (JSON here).
+const read = user => user.fetch('/fixture-a/items/' + id)
+await read(b) // owner readback: 200 with the canary
+await kovo.control(() => read(a))
+await kovo.probe(() => read(anon))`,
     },
   ],
   menuRank: 140,
@@ -50,10 +56,13 @@ await kovo.probe(() => anon.fetch('/fixture-a/items/' + id))`,
 
 /**
  * Universal `kovo-run --prove` candidate (auto): an unauthenticated probe, never beside a cross-site recording (its
- * credential-free redemption of a leaked artifact is `browser_sso`'s).
+ * credential-free redemption of a leaked artifact is `browser_sso`'s). A probe that signed in a jar already holding a
+ * session cookie was not credential-free: it is a sign-in, which this kernel could only refuse as `probe_not_anonymous`.
  */
 export const canSettle: RouteCanSettle = f =>
-  crossSiteClaimOf(f) === null && singleProbe(f)?.authenticated === false
+  crossSiteClaimOf(f) === null &&
+  singleProbe(f)?.authenticated === false &&
+  f.signedInJar?.kind !== 'unprivileged_pre_auth_jar'
 
 /** A served read claims a `read`; a refused one disclosed nothing, so its default mode names the denial. */
 export const admitModes: RouteAdmitModes = f => {

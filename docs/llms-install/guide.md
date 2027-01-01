@@ -85,11 +85,12 @@ status is `ok` and `data.complete` is `true`. `data.message` says why setup stop
 | `8`  | `usage`           | You typed the command wrong. Fix it and re-run.                                           |
 | `1`  | `error`           | Show the user `data.message` and `remediation`. Re-run once. If it fails again, stop.     |
 
-**Work in progress.** Long work (the Windows sandbox, starting Kovo, booting the lab) runs in the background: the call
-returns `ok` with `data.job.kind` = `running`, `data.complete` = `false` and the progress in `data.message`. This is not
-`needs_human`: do not ask the user anything. Run its `next.command`, `kovo wait --json`. On Windows, when
-the progress says "Windows is installing updates first; this can take a while", tell the user once, in plain words,
-that this can take 20 minutes or more and nothing is stuck; do not repeat it on every check.
+**Work in progress.** Long work (the Windows sandbox, starting Kovo, booting the lab) runs in the background: the answer
+has `data.job.kind` = `running` and the progress in `data.message`. With `ok`, do not ask the user anything, and never
+promise a link for later. With `needs_human`, the same answer asks for the model key (below). Run its `next.command`,
+`kovo wait --json`. Once the sandbox is ready, Kovo downloads its server and starts it without another call; the steps after that
+wait for your next `kovo setup --json`. On Windows, when the progress says "Windows is installing updates first; this can take a while",
+tell the user once, in plain words, that this can take 20 minutes or more and nothing is stuck; do not repeat it on every check.
 
 **`install_behind` in `warnings`.** The installer may take an older commit while the newest one's server images are still
 building. It is not an error: mention it to the user once and carry on with setup. To update later, run
@@ -100,10 +101,9 @@ case not listed here.
 
 - **Admin dialog (Windows).** "Windows will ask for admin permission once, to turn on WSL. Please click Yes within
   about 2 minutes; the dialog closes by itself after that." Then run `kovo wait --json`.
-- **OpenRouter sign-in.** Explain first, then the link: relay `data.message` word for word, with the full
-  `data.signInUrl` in it. A last paragraph that starts with "Agent:" is for you: leave it out. Kovo opens no browser; never
-  open the link for the user unless they ask. Then wait (next point). If a later run returns a fresh `data.signInUrl`, write
-  that new link out in full again.
+- **OpenRouter sign-in.** As soon as an answer has `data.signInUrl`, also while Kovo still downloads or starts, relay
+  `data.message` word for word: what goes on, what the link is for, the full link. Leave out a last paragraph that starts with
+  "Agent:". Never open the link for the user unless they ask. Then wait. Write a fresh link out in full again.
 - **An OpenRouter key that is there already.** Kovo uses one from `OPENROUTER_API_KEY` or an earlier install without a
   question: tell the user the sentence in `data.message` that says which one, with its command for another key. When Kovo
   asks whether it may use a key that another tool saved, ask the user exactly that, and run the command in `remediation`
@@ -116,16 +116,23 @@ case not listed here.
   `remediation[0].command` in full, then wait (next point). The key never goes into the chat. After a change, tell the user the
   sentence that says which model stays in Kovo, switched off. Details: "Another provider than OpenRouter" in
   `kovo guide troubleshooting`.
-- **Waiting for the key.** The user needs the link (or the line of a remote session) in full in your reply: with a wait in the
+- **Waiting for the key.** The user needs the link (or the line for a typed key) in full in your reply: with a wait in the
   background, start it first and write the text with the link last, as the end of your turn; else write the text first and then wait.
-  `kovo wait --json` ends by itself when the key is there, when it was refused, or when the link has ended, so the
-  user does not have to tell you. If the same answer also asks the user about the app or a restart, do not wait: they reply in
+  `kovo wait --json` ends by itself when the key is there, was refused, or the link has ended, and when Kovo's own work is
+  over, whichever is first. If the same answer also asks the user about the app or a restart, do not wait: they reply in
   the chat anyway. Every answer of wait, setup and status says in `data.modelKey.kind` where the key stands: at the first `received` (Kovo saves it as
-  soon as it runs) or `saved`, tell the user at once that their key arrived, and do not offer the sign-in again.
-- **Remote session (`data.remote` is `true`).** The user creates a key and runs one line in their own terminal: relay
-  `data.message` and `remediation[0].command` in full, then wait as above. Never run `--key-prompt` yourself, never ask the user to paste
-  the key into the chat, and never pipe a key the user pasted. Details: "Setting up on a remote machine (SSH)" in
-  `kovo guide troubleshooting`.
+  soon as it runs) or `saved`, tell the user at once, and only once, that their key arrived.
+- **A sign-in link that shows a code (`remediation[0].command` has `--signin-code <code>`).** Kovo gives one in a remote session. Relay
+  `data.message` in full and end your turn: do not wait, the user answers in the chat, and Kovo works on meanwhile until its server
+  runs. `kovo status --json` has the same link and command while the code is awaited, also with `ok`. Once they have pasted the code, run
+  `kovo setup --json --signin-code <code>` with it at once; the code works once, for 10 minutes. The answer says that the key is there,
+  or why not, with a new link. When the user says that a normal link leads nowhere (a container, a remote desktop), run
+  `kovo setup --json --signin-code` without a code for such a link.
+- **The code may go into the chat; a key never.** A code is worth nothing without a secret that stays on this computer. A key works for
+  everybody who has it: never ask for one in the chat, and never pipe a key the user pasted. When the user pastes a key, do not use or
+  repeat it: tell them to delete it at https://openrouter.ai/settings/keys.
+- **The line for a typed key (`kovo setup … --key-prompt`).** The user runs it in their own terminal. Never run `--key-prompt` yourself.
+  Details: "Setting up on a remote machine (SSH)" in `kovo guide troubleshooting`.
 - **Low credit (a `model_credit_low` or `model_credit_below_cap` warning).** It comes right after the key step, in the
   first envelope once the key is saved, and stays in later ones. Tell the user its text and link then, once; do not
   wait for the end of setup. Setup goes on; only a scan needs credit.

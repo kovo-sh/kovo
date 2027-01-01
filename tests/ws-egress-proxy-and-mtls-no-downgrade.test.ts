@@ -346,6 +346,7 @@ test('the broker stages its TransportConfig proxy + mTLS on every WebSocket wire
           truncatedFrames: 0,
           truncatedBytes: 0,
           captureTruncated: false,
+          closeFrameReceived: false,
           closeCode: null,
           closeReason: null,
           error: null,

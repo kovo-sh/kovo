@@ -21,14 +21,14 @@ import type { LabelPermutation } from '../../src/server/verify/policy-corroborat
 export const WRITE_PREMISE: ReviewPremise = {
   operation: { kind: 'decoded', effect: 'write' },
   effectPlane: 'state',
-  authorityRaised: false,
+  acquittalObligation: 'operation_grant',
   conflictingDenials: [],
 }
 
 export const offerOf = (
   labels: LabelPermutation,
   premise: ReviewPremise = WRITE_PREMISE,
-): VerdictOffer => ({ labels, ...premise })
+): VerdictOffer => ({ labels, timelineCount: 0, omittedCount: 0, ...premise })
 
 /** One span cited for both sides: a check on this path that is misapplied. */
 export const bothRoles = (cite: SpanCitation): RoledCitation[] =>
@@ -50,6 +50,7 @@ export const BARE_PROBE: SpanClaimProbe = {
   provedFork: 'live_target',
   request: { kind: 'none' },
   response: { kind: 'none' },
+  responseContentType: null,
   timeline: [],
   probedObjectDenials: [],
   probedObjectNotFound: [],

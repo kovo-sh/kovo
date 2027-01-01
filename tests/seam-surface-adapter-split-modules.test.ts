@@ -22,6 +22,7 @@ import {
   spellingOf,
   transportOf,
 } from '../src/server/engine/coding-swarm/surface-spelling.ts'
+import { SourceReadRanges } from '../src/server/engine/coding-swarm/source-read-ranges.ts'
 import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { tappedHop } from './helpers/route-hops.ts'
@@ -37,6 +38,7 @@ function seededLedger(): RunSurfaceLedger {
     persona: 'alice',
     status: 200,
     locationTemplate: null,
+    credentialBearing: { kind: 'none' } as const,
     wireObservedServedIdParams: [],
     attestedOwners: [],
     workerId: 'w1',
@@ -84,7 +86,10 @@ describe('surface spelling', () => {
     assert.equal(liveExemplarOf(hop(199, '/a/7')), null)
     assert.equal(liveExemplarOf(hop(300, '/a/7')), null)
     assert.equal(liveExemplarOf(hop(200, '/a/:id')), null)
-    const forked = { ...hop(200, '/a/7'), fork: { kind: 'fork', forkId: 'f1' } } as const
+    const forked = {
+      ...hop(200, '/a/7'),
+      fork: { kind: 'fork', forkId: 'f1', baselineEpoch: { kind: 'unread' } },
+    } as const
     assert.equal(liveExemplarOf(forked), null)
     const { origin, method, path } = hopSpellingOf(hop(200, '/a/7'))
     assert.deepEqual([origin, method, path], [TARGET, 'GET', hop(200, '/a/7').surfacePath])
@@ -108,6 +113,7 @@ describe('surface readings', () => {
     const reading = {
       ...{ snapshot, params, siblings, personas: ['alice'] },
       ...{ unplaced: [], tracedSinks: [], verbsSent },
+      sourceReads: new SourceReadRanges(),
     }
     const tally = surfaceTallyOf(reading)
     assert.deepEqual(tally.openWork, {
@@ -139,6 +145,7 @@ describe('surface readings', () => {
   test('the coverage lists every operation, and the open ones once', () => {
     const read = surfaceCoverageOf({
       ...{ snapshot, params, siblings, personas: ['alice'], unplaced: [] },
+      sourceReads: new SourceReadRanges(),
     })
     assert.deepEqual(
       read.operations.map(o => [o.op, o.state]),

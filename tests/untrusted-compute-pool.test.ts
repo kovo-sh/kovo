@@ -23,8 +23,7 @@ import {
   getSharedContainerSupervisor,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { LAB_LABELS, LabRunner, getSharedLabRunner } from '../src/server/lab-runner.ts'
-import type { DockerRunner, LabContainerStore } from '../src/server/lab-runner.ts'
-import type { Store } from '../src/server/store.ts'
+import type { DockerRunner } from '../src/server/lab-runner.ts'
 import {
   DEFAULT_WORKER_RESOURCE_LIMITS,
   UntrustedComputePool,
@@ -34,6 +33,7 @@ import {
   parseComposeInWorker,
   runUntrustedTask,
 } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
@@ -265,32 +265,9 @@ test('ContainerSupervisor tracks owner-PID labels, skips live sibling PIDs, and 
     await Promise.all(servers.map(s => new Promise<void>(r => s.close(() => r()))))
   })
 
-  const rows = new Map<string, { runId: string; containerName: string; status: string }>()
-  const store: LabContainerStore & {
-    deleteLabContainer: (runId: string, containerName: string) => void
-    listOrphanedLabContainers: () => Array<{ runId: string; containerName: string; status: string }>
-  } = {
-    recordLabContainer(input) {
-      rows.set(`${input.runId}/${input.containerName}`, {
-        runId: input.runId,
-        containerName: input.containerName,
-        status: input.status ?? 'running',
-      })
-    },
-    markLabContainerOrphaned(runId, containerName) {
-      const row = rows.get(`${runId}/${containerName}`)
-      if (row) row.status = 'orphaned'
-    },
-    listLabContainers(runId) {
-      return [...rows.values()].filter(r => r.runId === runId)
-    },
-    listOrphanedLabContainers() {
-      return [...rows.values()].filter(r => r.status === 'orphaned')
-    },
-    deleteLabContainer(runId, containerName) {
-      rows.delete(`${runId}/${containerName}`)
-    },
-  }
+  const { store } = realRunStore(fn => t.after(fn), {
+    runs: ['run-dead-pid', 'run-live-sibling', 'run-store-orphan', 'run-supervised-1'],
+  })
 
   const supervisor = new ContainerSupervisor({
     docker,
@@ -333,7 +310,7 @@ test('ContainerSupervisor tracks owner-PID labels, skips live sibling PIDs, and 
       runId: 'run-supervised-1',
       environment: 'local-lab',
       repoDir,
-      storage: store as unknown as Store,
+      storage: store,
       labConfig: {
         enabled: true,
         image: 'node:24-bookworm-slim',

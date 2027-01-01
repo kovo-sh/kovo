@@ -105,10 +105,10 @@ export class ExecReconPlanner {
     if (approvedOrigins.size === 0) return
     using scope = new DisposableStack()
     const { claimed, job } = claimThreatModelWorker(scope, host, freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
-      `Map the deterministic surface (endpoints, JS, forms, subdomains) of ${approvedAssets.length} approved hosts before planning.`)
+      `Map the deterministic surface (endpoints, JS, forms) of ${approvedAssets.length} approved hosts before planning.`)
     const { grant, secrets } = host.buildGrant(job, freshRun, approvedOrigins)
     const { reposDir } = host.projectReposMount(freshRun.projectId)
-    const ctx = { job, claimed, approvedOrigins, approvedAssets, reposDir, grant, secrets }
+    const ctx = { job, claimed, approvedOrigins, reposDir, grant, secrets }
     const outcome = await runPhase0InWorker(host, this.state, freshRun, task, ctx)
     if (host.storage.worker(claimed.id).status !== 'running') return
     const latest = host.storage.run(freshRun.id)

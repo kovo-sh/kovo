@@ -95,6 +95,9 @@ export interface HopWireAuthInput {
     | 'companionHeaders'
     | 'hopCookieLineage'
     | 'livenessAblatedAtomHmac'
+    | 'sessionStanding'
+    | 'sessionVerifiedAlive'
+    | 'isMadeUpTwin'
     | 'jar'
     | 'response'
   >
@@ -188,7 +191,8 @@ function wireAuthJarOf(
   if (req.session !== undefined && isRoundEphemeralJarSessionKey(req.session))
     return { kind: 'round_ephemeral', session: req.session }
   if (!s.includePersona) return { kind: 'visitor' }
-  if (!s.personaHandle || !s.jar) return { kind: 'other' }
+  // An account nobody has renews no session, and a word it shares with the real one is no second holder's.
+  if (!s.personaHandle || !s.jar || s.isMadeUpTwin) return { kind: 'other' }
   return {
     kind: 'persona_store',
     personaHandle: s.personaHandle,
@@ -199,11 +203,13 @@ function wireAuthJarOf(
     credentialsWithheld:
       req.hostOnlyVaultAtom !== undefined ||
       req.hostOmitCredentialAtoms !== undefined ||
-      (request.kind === 'companion_proof' && request.rides === 'steady'),
+      (request.kind === 'companion_proof' && request.rides !== 'renewed'),
     request,
     status: s.response.status,
+    sessionVerifiedAlive: s.sessionVerifiedAlive,
     inRedirectChain,
     heldCookieNames: s.heldCookieNames,
+    standing: s.sessionStanding,
   }
 }
 

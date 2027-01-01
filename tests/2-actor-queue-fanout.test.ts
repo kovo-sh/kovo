@@ -49,6 +49,7 @@ function surface() {
         authenticated: persona !== 'anonymous',
         status,
         locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
         wireObservedServedIdParams: [],
         attestedOwners: [],
       }
@@ -248,7 +249,7 @@ describe('prompt facts, never gates', () => {
     )
 
   it('both heads say an unwitnessed lead is never scored and to try an unguarded mount as anon', () => {
-    for (const kind of ['root', 'child_verify'] as const) {
+    for (const kind of ['root', 'child_prover'] as const) {
       assert.match(
         head(kind),
         /A board lead no prove round witnessed is never scored: never park one/,

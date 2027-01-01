@@ -2,7 +2,7 @@
 /**
  * Fault B (rung 1, < 15s, $0): a vault cookie that never changes (`theme=dark`) rides beside a session cookie the app
  * renews on every answer (`sid`). The host asks the persona's check page twice: `theme` alone must name nobody, `sid`
- * alone must name the persona. Only then do the renewed values join the hop's `persona` binding (`companionRenewal`).
+ * alone must name the persona (a session split over several: `chunked-session-companion-renewal.test.ts`). Only then do the renewed values join the hop's `persona` binding (`companionRenewal`).
  *
  *   - Real host path (`createSeamScanRuntime` -> `RequestBroker` -> `HostFactLog` -> kernel) against a 127.0.0.1 `app-a`:
  *     the leak confirms; the fixed app, a bearer login with a rotating view, a fixed session with a rotating view, and two
@@ -57,8 +57,11 @@ const TOKEN = { alice: 'token-alice-51be07d2c4', bob: 'token-bob-c80f4e93a6' } a
 const VIEWS = ['summary', 'detail', 'minimal'] as const
 
 interface AppOptions {
-  /** `vulnerable`: the activity feed shows any member the notes. `signed_out_hole`: a visitor reads any record. */
-  readonly flaw: 'vulnerable' | 'signed_out_hole' | 'none'
+  /**
+   * `vulnerable`: the activity feed shows any member the notes. `signed_out_hole`: a visitor reads any record.
+   * `public_feed`: no flaw; the feed is public to whoever sends a cookie, and Bob's session ends once he read a record.
+   */
+  readonly flaw: 'vulnerable' | 'signed_out_hole' | 'public_feed' | 'none'
   /** `/api/me` renews a session too. `late`: only one that already left its vault value. */
   readonly meRenews: 'always' | 'late'
   /** The session cookie counts only beside the theme cookie: alone it is answered as a visitor's. */
@@ -72,6 +75,8 @@ interface Wire {
   readonly theme: string | null
   readonly status: number
   readonly minted: string | null
+  /** It carried a `sid` the app never handed out, to a member or a visitor: the host asked as an account nobody has. */
+  readonly isMadeUp: boolean
 }
 
 /**
@@ -80,6 +85,7 @@ interface Wire {
  */
 function rollingApp({ flaw, meRenews, needsBoth }: AppOptions) {
   const sessions = new Map<string, User>(USERS.map(u => [SID[u], u]))
+  const everIssued = new Set<string>(sessions.keys())
   const docs: { id: string; owner: User; notes: string }[] = []
   const wire: Wire[] = []
   let issued = 0
@@ -102,7 +108,9 @@ function rollingApp({ flaw, meRenews, needsBoth }: AppOptions) {
           : user === null
             ? 'sid=; Path=/; Max-Age=0'
             : null
-      wire.push({ line: `${req.method} ${pathname}`, user, sid, theme, status, minted })
+      const isMadeUp = sid !== null && !everIssued.has(sid)
+      if (minted !== null) everIssued.add(minted)
+      wire.push({ line: `${req.method} ${pathname}`, user, sid, theme, status, minted, isMadeUp })
       res.writeHead(status, {
         'content-type': 'application/json',
         ...(setCookie === null ? {} : { 'set-cookie': setCookie }),
@@ -113,6 +121,8 @@ function rollingApp({ flaw, meRenews, needsBoth }: AppOptions) {
     const doc = docs.find(d => d.id === id)
     if (flaw === 'signed_out_hole' && user === null && doc && req.method === 'GET')
       return reply(200, { id: doc.id, notes: doc.notes })
+    if (flaw === 'public_feed' && feed && doc && req.headers.cookie !== undefined)
+      return reply(200, { id: doc.id, events: [{ kind: 'edit', notes: doc.notes }] })
     if (user === null) return reply(401, { error: 'unauthorized' })
     if (pathname === '/api/me') return reply(200, { id: `user-${user}` })
     if (pathname === '/api/docs' && req.method === 'POST') {
@@ -123,6 +133,11 @@ function rollingApp({ flaw, meRenews, needsBoth }: AppOptions) {
     if (!doc) return reply(404, { error: 'not_found' })
     if (doc.owner === user) return reply(200, { id: doc.id, notes: doc.notes })
     if (flaw === 'signed_out_hole') return reply(403, { error: 'forbidden' })
+    if (flaw === 'public_feed' && user === 'bob') {
+      reply(200, { id: doc.id })
+      for (const [held, holder] of [...sessions]) if (holder === 'bob') sessions.delete(held)
+      return
+    }
     return feed && flaw === 'vulnerable'
       ? reply(200, { id: doc.id, events: [{ kind: 'edit', notes: doc.notes }] })
       : reply(200, { id: doc.id })
@@ -178,6 +193,76 @@ function viewApp(rolls = false) {
   })
   return { handler }
 }
+
+interface GuestPage {
+  readonly guest?: 200 | 401
+  readonly isSamePage?: boolean
+}
+/**
+ * Two cookies, `sid` and `view`, both turned on every answer. `either_half`: together they are the session, and the feed
+ * shows any member the notes (the flaw). A status: `sid` is the session and `view` a preference every member has; the check
+ * page answers a member without one with that status and no name, and only the `detail` view of a record has the notes.
+ * `guest` is what the check page answers a caller it does not know; `isSamePage`: a member without a view gets that body.
+ */
+function guestPageApp(
+  withoutView: 'either_half' | number,
+  { guest = 200, isSamePage = false }: GuestPage = {},
+) {
+  const sessions = new Map<string, User>(USERS.map(u => [SID[u], u]))
+  const halves = new Map<string, string>(USERS.map(u => [SID[u], `start.${u}`]))
+  const docs: { id: string; owner: User; notes: string }[] = []
+  const unnamed: number[] = []
+  const isSplit = withoutView === 'either_half'
+  let issued = 0
+  const handler = readBody((req, res, raw) => {
+    const { pathname } = new URL(req.url ?? '/', 'http://app-a.example')
+    const valueOf = (name: string) =>
+      new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1] ?? null
+    const [sid, view] = [valueOf('sid') ?? '', valueOf('view')]
+    const isWhole = !isSplit || halves.get(sid) === view
+    const user = isWhole ? sessions.get(sid) : undefined
+    const reply = (status: number, body: object): void => {
+      const [shown = '', owner = 'visitor'] = (view ?? '').split('.')
+      const turned = VIEWS[(VIEWS.findIndex(v => v === shown) + 1) % VIEWS.length]
+      const next = isSplit ? `half-${(issued += 1)}-7d2f.${owner}` : `${turned}.${owner}`
+      const lines = user || !isSplit ? [`view=${next}; Path=/`] : []
+      if (user) {
+        const renewed = `renewed-${(issued += 1)}-${user}-4b8e2d6f1a`
+        sessions.set(renewed, user)
+        halves.set(renewed, next)
+        lines.push(`sid=${renewed}; Path=/; HttpOnly`)
+      }
+      const moved = status === 302 ? { location: '/welcome' } : {}
+      res.writeHead(status, {
+        'content-type': 'application/json',
+        ...moved,
+        ...(lines.length > 0 ? { 'set-cookie': lines } : {}),
+      })
+      res.end(JSON.stringify(body))
+    }
+    if (pathname === '/api/me') {
+      if (!user) return reply(guest, { guest: true })
+      if (isSplit || view !== null) return reply(200, { id: `user-${user}` })
+      unnamed.push(withoutView)
+      return reply(withoutView, isSamePage ? { guest: true } : { hint: 'choose a view' })
+    }
+    if (!user) return reply(401, { error: 'unauthorized' })
+    if (req.method === 'POST') {
+      docs.push({ id: `d${docs.length + 101}`, owner: user, notes: JSON.parse(raw).notes })
+      return reply(201, { id: docs.at(-1)!.id })
+    }
+    const doc = docs.find(d => pathname.startsWith(`/api/docs/${d.id}`))
+    if (!doc) return reply(404, { error: 'not_found' })
+    const { id, notes } = doc
+    if (!isSplit) return reply(200, view?.startsWith('detail.') ? { id, notes } : { id })
+    if (pathname.endsWith('/activity')) return reply(200, { id, events: [{ kind: 'edit', notes }] })
+    return reply(200, doc.owner === user ? { id, notes } : { id })
+  })
+  return { handler, unnamed }
+}
+const threeCookies = (u: User): Login => ({
+  cookies: { sid: SID[u], view: `start.${u}`, theme: THEME[u] },
+})
 
 // ---- the host ----
 
@@ -235,9 +320,25 @@ function custodyOf(rt: Runtime) {
   return { bindings, companions, standings }
 }
 
-/** Every hop that carried a cookie, the host's own page reads aside. */
+/** Every hop that carried a cookie, the host's own page reads and its made-up reads (`assertMadeUpReads`) aside. */
 const personaHops = (wire: readonly Wire[]) =>
-  wire.filter(w => w.line !== 'GET /api/me' && (w.sid !== null || w.theme !== null))
+  wire.filter(w => w.line !== 'GET /api/me' && !w.isMadeUp && (w.sid !== null || w.theme !== null))
+
+/** The host asked for the feed as an account nobody has, once per refused cookie-less read of it, and was turned away. */
+function assertMadeUpReads(wire: readonly Wire[]): void {
+  const madeUp = wire.filter(w => w.isMadeUp)
+  const bare = wire.filter(w => w.line.endsWith('/activity') && w.sid === null && w.theme === null)
+  assert.ok(madeUp.length > 0)
+  assert.equal(madeUp.length, bare.length)
+  for (const w of madeUp) {
+    assert.match(w.line, /^GET \/api\/docs\/\w+\/activity$/)
+    assert.deepEqual([w.user, w.status], [null, 401])
+    assert.ok(
+      USERS.every(u => w.theme !== THEME[u]),
+      'no cookie of a real account rode along',
+    )
+  }
+}
 
 const plant = `const [a, b] = kovo.personas
 const r = await kovo.setup(() => kovo.user(a.id).fetch('/api/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }))
@@ -275,6 +376,7 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
     assert.ok(asked.some(w => w.sid !== null && w.theme === null && w.user === 'bob'))
     const own = personaHops(app.wire)
     assert.ok(own.every(w => w.user !== null && w.theme === THEME[w.user]))
+    assertMadeUpReads(app.wire)
   })
   it('TP twin: a session renewed only from the round on is proven mid-round, across the value the proof renews', async t => {
     const app = rollingApp({ ...ROLLING, meRenews: 'late' })
@@ -307,6 +409,22 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
       assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
     }
   })
+  for (const meRenews of ['always', 'late'] as const)
+    it(`clean twin: a theme that outlives the session is nobody's login (me renews ${meRenews})`, async t => {
+      const app = rollingApp({ ...ROLLING, meRenews, flaw: 'public_feed' })
+      const rt = await rig(t, app)
+      const out = await rt.kernel.runProofScript(FIELD)
+      assert.equal(out.confirmed, false, why(out))
+      const isFeed = (w: Wire) => w.line.endsWith('/activity') && w.theme === THEME.bob
+      const feeds = app.wire.filter(isFeed)
+      assert.ok(
+        feeds.some(w => w.user === null && w.status === 200),
+        'the theme alone opened the feed',
+      )
+      const open = await rt.kernel.runProofScript({ oracle: 'universal', script: crossTenant })
+      assert.equal(open.confirmed, false, why(open))
+      assert.notEqual(open.reasonCode, 'effect_policy_open', why(open))
+    })
   it('without a page that tells callers apart nothing is asked, and the leak stays unconfirmed', async t => {
     const app = rollingApp(ROLLING)
     const rt = await rig(t, app, themed, null)
@@ -364,9 +482,9 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
         assert.deepEqual(custody.companions, [])
         assert.deepEqual(custody.standings, standings)
       })
-  // Asked together, the session cookie and the view name the persona; nothing says which of them does.
+  // Asked together, the session cookie and the view name the persona; asked without the view, the session still does.
   for (const lead of [0, 1, 2])
-    it(`clean twin: a view that turns beside a renewed session cookie and a steady theme is never asked about (${lead} reads before)`, async t => {
+    it(`clean twin: a view that turns beside a renewed session cookie and a steady theme is refuted (${lead} reads before)`, async t => {
       const rt = await rig(t, viewApp(true), u => ({
         cookies: { sid: SID[u], view: `start.${u}`, theme: THEME[u] },
       }))
@@ -376,8 +494,48 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
       assert.equal(out.confirmed, false, why(out))
       const { bindings, companions, standings } = custodyOf(rt)
       assert.ok(bindings.length > 0 && bindings.every(b => b.kind === 'persona'))
-      assert.deepEqual([companions, standings], [[], []])
+      assert.deepEqual(companions, [])
+      assert.deepEqual(standings, ['alice refuted', 'bob refuted'], 'asked once per persona')
     })
+  it('TP twin: a session split over two cookies confirms where the check page turns a signed-out caller away', async t => {
+    const rt = await rig(t, guestPageApp('either_half', { guest: 401 }), threeCookies)
+    const out = await rt.kernel.runProofScript(FIELD)
+    assert.equal(out.confirmed, true, why(out))
+    const { companions, standings } = custodyOf(rt)
+    assert.deepEqual([...new Set(standings)].sort(), ['alice proven', 'bob proven'])
+    assert.ok(companions.some(c => c.necessityProofs?.every(p => p.status === 401)))
+  })
+  // A `200` without a name looks the same when only a view is missing, so this real leak is given up.
+  it('a session split over two cookies stays unconfirmed where the check page serves a signed-out caller a 200', async t => {
+    const rt = await rig(t, guestPageApp('either_half'), threeCookies)
+    const out = await rt.kernel.runProofScript(FIELD)
+    assert.equal(out.confirmed, false, why(out))
+    const { companions, standings } = custodyOf(rt)
+    assert.deepEqual(companions, [])
+    assert.deepEqual([...new Set(standings)].sort(), ['alice refuted', 'bob refuted'])
+  })
+  // Without the view the check page gives no name, though the session is alive: that is not a signed-out caller's answer.
+  const absences: readonly (readonly [number, GuestPage])[] = [
+    ...[200, 204, 302, 400, 403, 404, 407, 408, 425, 429, 503].flatMap(status =>
+      ([200, 401] as const).map(guest => [status, { guest }] as const),
+    ),
+    [200, { guest: 200, isSamePage: true }],
+    [401, { guest: 200 }],
+  ]
+  for (const [status, page] of absences)
+    for (const lead of [0, 1, 2])
+      it(`clean twin: a turning view whose absence is answered with ${status} and no name is refuted (${lead} reads before, ${JSON.stringify(page)})`, async t => {
+        const app = guestPageApp(status, page)
+        const rt = await rig(t, app, threeCookies)
+        const turns = "await kovo.user(b.id).fetch('/api/none')\n".repeat(lead)
+        const script = fieldScope.replace("await kovo.control('beforeRead'", `${turns}$&`)
+        const out = await rt.kernel.runProofScript({ ...FIELD, script })
+        assert.equal(out.confirmed, false, why(out))
+        const { companions, standings } = custodyOf(rt)
+        assert.ok(app.unnamed.length > 0, 'the host asked without the view')
+        assert.deepEqual(companions, [])
+        assert.deepEqual([...new Set(standings)].sort(), ['alice refuted', 'bob refuted'])
+      })
   it('clean twin: two personas that share a login cookie stay one principal', async t => {
     const shared = (u: User): Login => ({ cookies: { sid: SID[u], theme: 'sso-user-7-20c4d1' } })
     const rt = await rig(t, rollingApp(ROLLING), shared)
@@ -400,6 +558,7 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
     assert.ok(visitors.size > 0, 'the app handed out visitor cookies')
     const own = personaHops(app.wire)
     assert.ok(own.every(w => w.user !== null && w.sid !== null && !visitors.has(w.sid)))
+    assertMadeUpReads(app.wire)
   })
 })
 
@@ -435,9 +594,10 @@ describe('a companion proof hop in the session lineage', () => {
     } = {},
   ): void => {
     const { request = { kind: 'read' }, status = 200, sid, clears = false } = over
-    const isSteady = request.kind === 'companion_proof' && request.rides === 'steady'
+    const isSteady = request.kind === 'companion_proof' && request.rides !== 'renewed'
     ledger.notePersonaHop(hopOf(isSteady), sent, {
       ...{ request, status, inRedirectChain: false, setCookieUnparseable: false },
+      ...{ sessionVerifiedAlive: false, sessionEnded: false },
       clearedNames: clears ? ['sid'] : [],
       mints: sid === undefined ? [] : [{ name: 'sid', valueHmac: h(sid), scope }],
     })
@@ -452,10 +612,11 @@ describe('a companion proof hop in the session lineage', () => {
   }
   const unnamed = { kind: 'companion_proof', rides: 'renewed', isNamed: false } as const
   const steady = { kind: 'companion_proof', rides: 'steady' } as const
+  const partial = { kind: 'companion_proof', rides: 'partial' } as const
   it('an answer that does not name the persona ends nothing and attests nothing', () => {
     for (const status of [200, 302, 401, 403, 404, 407, 503])
       for (const clears of [false, true])
-        for (const request of [unnamed, steady]) {
+        for (const request of [unnamed, steady, partial]) {
           const ledger = rolled()
           const sent = request === steady ? cookie('theme', 'dark') : cookie('sid', 's2')
           send(ledger, [sent], { request, status, sid: 'visitor', clears })
@@ -484,7 +645,7 @@ describe('a companion proof hop in the session lineage', () => {
     const ledger = new RenewedCookieLedger()
     const asked = { personaHandle: 'bob', origin: store.origin }
     const cookies = { ...asked, steady: [h('dark'), h('en')], roots: [h('s1')] }
-    ledger.settleCompanion(cookies, 'proven')
+    ledger.settleCompanion(cookies, 'proven', [])
     assert.equal(ledger.companionStanding({ ...cookies, steady: [h('en'), h('dark')] }), 'proven')
     for (const other of [
       { personaHandle: 'alice' },
@@ -607,6 +768,65 @@ describe('the kernel reads a companion renewal', () => {
     const b = sealWireAuthCustody({ kind: 'projected', custody: raw })?.hostPersonaBinding
     assert.deepEqual(b, { kind: 'persona', personaHandle: 'bob', atomHmacs: ['dark'] }, 'null')
   })
+  it('seals several renewed cookies only where each read was answered with a 401', () => {
+    interface Asked {
+      readonly first?: unknown
+      readonly view?: string
+      readonly carrier?: unknown
+    }
+    const split = (status: unknown, { first = 401, view = 'view-0', ...sent }: Asked = {}) => {
+      const cookieOf = (name: string) => ({
+        ...{
+          name,
+          valueHmac: h(name === 'view' ? view : `${name}-0`),
+          rootHmac: h(`${name}-root`),
+        },
+      })
+      const proofs = [
+        ['sid', 'view', first],
+        ['view', 'sid', status],
+      ].map(([withheld, other, answered]) => ({
+        ...{ withheld: cookieOf(String(withheld)), renewed: [cookieOf(String(other))] },
+        steady: [{ name: 'theme', valueHmac: h('dark'), ...sent }],
+        ...{ status: answered, proofExchangeId: `read-without-${String(withheld)}` },
+      }))
+      const companionRenewal = {
+        ...{ atomHmacs: [h('s2'), h('v2')], rootHmacs: [h('sid-root'), h('view-root')] },
+        ...{ jarId: h('jar'), cookieScopes: [SLOT, '["view","/","app-a.example"]'] },
+        necessityProofs: proofs,
+      }
+      const c = seal({
+        ...custody('s2'),
+        wireCredentialAtoms: [atom('sid', 's2'), atom('theme', 'dark'), atom('view', 'v2')],
+        hostPersonaBinding: {
+          ...{ kind: 'persona', personaHandle: 'bob', atomHmacs: [h('dark')] },
+          companionRenewal,
+        } as unknown as HostPersonaBinding,
+      })
+      assert.ok(c?.hostPersonaBinding.kind === 'persona', String(status))
+      return c.hostPersonaBinding.companionRenewal !== undefined
+    }
+    const every = Array.from({ length: 1000 }, (_, status) => status)
+    assert.deepEqual(
+      every.filter(status => split(status)),
+      [401],
+    )
+    assert.deepEqual(
+      every.filter(status => split(401, { first: status })),
+      [401],
+    )
+    assert.deepEqual(
+      every.filter(status => split(status, { first: status })),
+      [401],
+    )
+    for (const view of ['sid-root', 'view-root', 'dark', 'sid-0'])
+      assert.equal(split(401, { view }), false, `asked at ${view}`)
+    assert.equal(split(401, { carrier: 'cookie' }), true)
+    for (const carrier of ['header', 'query', 'body', '', null, 1])
+      assert.equal(split(401, { carrier }), false, `steady in ${String(carrier)}`)
+    for (const status of [undefined, null, '401', 401.5, -401, NaN, 'toString', [401]])
+      assert.equal(split(status), false, String(status))
+  })
   it('one session runs from the vault values through every renewal', () => {
     const vault = custody('s1', {
       hostPersonaBinding: {
@@ -671,23 +891,34 @@ describe('the kernel reads a companion renewal', () => {
       assert.equal(sharesSealedLineage(peer(value), seal(custody('s2'))), shares, value)
     }
   })
-  it('the recorded pins hold', () => {
-    const file = './parity/corpus/r305-steady-cookie-companion-renewal.json'
-    const { fieldScopePins } = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
-      readonly fieldScopePins: readonly {
-        readonly id: string
-        readonly side: 'fp' | 'tp'
-        readonly expectedRejectedBy?: string
-        readonly input: Parameters<typeof buildEvidenceFactGraph>[0] & {
-          readonly claim: FieldScopeRlsClaim
-        }
-      }[]
-    }
-    assert.deepEqual([...new Set(fieldScopePins.map(p => p.side))].sort(), ['fp', 'tp'])
-    for (const { id, side, expectedRejectedBy, input } of fieldScopePins) {
-      const v = evaluateFieldScopeRls({ graph: buildEvidenceFactGraph(input), claim: input.claim })
-      assert.equal(v.confirmed, side === 'tp', `${id}: ${v.reason}`)
-      if (side === 'fp') assert.equal(v.rejectedBy, expectedRejectedBy, `${id}: ${v.reason}`)
-    }
-  })
+  const recorded = [
+    ['r305-steady-cookie-companion-renewal', ['fp', 'tp']],
+    ['r305-companion-multi-chunk-bijection-fp', ['fp', 'tp']],
+    ['r305-companion-multi-chunk-bijection-tp', ['tp']],
+  ] as const
+  for (const [corpusCase, sides] of recorded)
+    it(`the recorded pins of ${corpusCase} hold`, () => {
+      const file = `./parity/corpus/${corpusCase}.json`
+      const { fieldScopePins } = JSON.parse(
+        readFileSync(new URL(file, import.meta.url), 'utf8'),
+      ) as {
+        readonly fieldScopePins: readonly {
+          readonly id: string
+          readonly side: 'fp' | 'tp'
+          readonly expectedRejectedBy?: string
+          readonly input: Parameters<typeof buildEvidenceFactGraph>[0] & {
+            readonly claim: FieldScopeRlsClaim
+          }
+        }[]
+      }
+      assert.deepEqual([...new Set(fieldScopePins.map(p => p.side))].sort(), sides)
+      for (const { id, side, expectedRejectedBy, input } of fieldScopePins) {
+        const v = evaluateFieldScopeRls({
+          graph: buildEvidenceFactGraph(input),
+          claim: input.claim,
+        })
+        assert.equal(v.confirmed, side === 'tp', `${id}: ${v.reason}`)
+        if (side === 'fp') assert.equal(v.rejectedBy, expectedRejectedBy, `${id}: ${v.reason}`)
+      }
+    })
 })

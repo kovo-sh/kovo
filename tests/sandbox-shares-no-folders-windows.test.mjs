@@ -1,7 +1,8 @@
 // @linux-only: one case finds a real process by its folder in /proc
 // The sandbox shares no folders with the computer, on Windows: its Linux sees no drive and starts no program of Windows. A new one is
 // made that way, the one of an older Kovo is started anew once at the next start of Kovo, but never under something that runs in it,
-// and `kovo doctor` says how it is. What Docker and Compose read there goes in through `wsl` itself.
+// and `kovo doctor` says how it is. What Docker and Compose read there goes in through `wsl` itself. `kovo upgrade --back` gives an older
+// Kovo the drives back, and the next start of this one turns them off again.
 // Hermetic: the real CLI, jobs and runtime over temp homes. WSL, Docker and the Kovo server are fakes, but a script that Kovo gives the
 // distro runs under a real `sh`, in a folder that stands for the disk of the distro.
 import assert from 'node:assert/strict'
@@ -13,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs'
@@ -34,7 +36,7 @@ import { runtimeCommandContext } from '../packages/cli/src/runtime/index.mjs'
 import { importRepo } from '../packages/cli/src/runtime/windows.mjs'
 import { provisionDistro } from '../packages/cli/src/runtime/windows-distro.mjs'
 import { wslComposeArgv } from '../packages/cli/src/runtime/windows-engine.mjs'
-import { giveFolder } from '../packages/cli/src/runtime/windows-files.mjs'
+import { giveFolder, usersFiles } from '../packages/cli/src/runtime/windows-files.mjs'
 import { sharedFolders } from '../packages/cli/src/runtime/windows-folders.mjs'
 import { jobDeps, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { reviveStack } from '../packages/cli/src/setup-revival.mjs'
@@ -107,6 +109,8 @@ function distroShell(disk, attached, docker = 'exit 1') {
   }
 }
 
+const updated = () => ({ form: 8, copy: { form: 7, madeAt: Date.UTC(2026, 11, 30) } })
+
 /** A Windows computer. `distro`: made by an `older` Kovo, or by this one; it runs, with Kovo and a lab in it. */
 function pc(t, { older = true } = {}) {
   t.mock.method(globalThis, 'fetch', async url => assert.fail(`no download expected: ${url}`))
@@ -130,6 +134,8 @@ function pc(t, { older = true } = {}) {
   const world = {
     ...{ on: true, engine: true, stops: true, sees: older, keeps: false, runs: null },
     ...{ did: [], commands: [], stack: null, ends: false, over: false },
+    /** The database: its form, and the form of the copy beside it. `left`: how many commands of `wsl` this Kovo still gets to. */
+    ...{ data: null, left: Infinity },
     containers: new Map([
       ['kovo-kovo-1', 'kovo'],
       [`${LAB}-web-1`, LAB],
@@ -156,8 +162,31 @@ function pc(t, { older = true } = {}) {
     for (const file of [...files, join(folder, 'docker', 'chromium-seccomp.json')])
       if (!existsSync(at(file))) return failed(`open ${file}: no such file or directory`)
     const env = at(join(folder, '.env'))
-    world.stack = { files, env: existsSync(env) ? readFileSync(env, 'utf8') : null }
+    const pin = files.find(file => file.endsWith('compose.kovo-cli.yml'))
+    world.stack = {
+      ...{ files, env: existsSync(env) ? readFileSync(env, 'utf8') : null },
+      pin: pin === undefined ? null : readFileSync(at(pin), 'utf8'),
+    }
     return null
+  }
+  /** The server with its database, which an update changed from form 7 to 8. */
+  const onStack = args => {
+    if (args.at(-1) === 'look')
+      return ok(`${JSON.stringify({ kind: 'database', refusal: null, ...world.data })}\n`)
+    if (args.at(-1) === 'back') {
+      world.data = { form: 7, copy: null }
+      return ok('{"kind":"back","form":7,"kept":"kovo.sqlite.newer"}\n')
+    }
+    if (args.at(-2) === 'stop') {
+      world.containers.delete('kovo-kovo-1')
+      world.runs = null
+    }
+    if (args.includes('up')) {
+      world.containers.set('kovo-kovo-1', 'kovo')
+      world.runs = []
+      world.data = updated()
+    }
+    return ok()
   }
   const docker = args => {
     if (!world.engine) return failed('Cannot connect to the Docker daemon')
@@ -173,6 +202,7 @@ function pc(t, { older = true } = {}) {
       if (args.includes('-q')) return ok('kovo-kovo-1\n')
       if (args.includes('stop')) drop(args[args.indexOf('-p') + 1], 'lab stopped')
       if (args.includes('up')) world.did.push('Kovo up')
+      if (world.data !== null) return onStack(args)
       return ok()
     }
     if (args[0] !== 'ps' || args.includes('--no-trunc') || args.includes('-aq')) return ok()
@@ -202,9 +232,14 @@ function pc(t, { older = true } = {}) {
     start()
     const command = args.slice(args.indexOf('--exec') + 1)
     if (command[0] === 'docker') return docker(command.slice(1))
-    if (command.at(-1).includes('/proc/mounts')) {
+    if (command.at(-1).startsWith('cat /proc/mounts')) {
       const listed = [...OWN_MOUNTS, ...(world.sees ? DRIVES : [])].join('\n')
-      return ok(`${listed}\nKOVO_INTEROP=${world.sees ? 'on' : ''}\n`)
+      const look = command.at(-1)
+      const ofConf = look
+        .slice(look.indexOf('echo KOVO_CLOSED'))
+        .replace('/etc/wsl.conf', `'${conf}'`)
+      const closed = await defaultRunner('sh', ['-c', ofConf])
+      return ok(`${listed}\nKOVO_INTEROP=${world.sees ? 'on' : ''}\n${closed.stdout}`)
     }
     if (command.at(-1).includes('kovo-dockerd-up')) {
       if (!world.engine) world.did.push('Docker on')
@@ -232,6 +267,10 @@ function pc(t, { older = true } = {}) {
     },
     runner: fittingRunner(async (cmd, args, options) => {
       if (world.over) return failed('this Kovo has ended')
+      if (cmd === 'wsl' && world.left-- <= 0) {
+        world.over = true
+        return failed('this Kovo has ended')
+      }
       world.commands.push([cmd, ...args])
       if (cmd === 'wsl') return wsl(args, options)
       if (cmd === 'powershell') return ok('KOVO_LISTED=kovo\r\n')
@@ -550,6 +589,283 @@ test('a sandbox that still has drives after the restart is reported as it is', P
   assert.equal(result.kind, 'ready', result.reason)
   assert.match(result.note, /still shares folders .* a restart without them did not help/)
 })
+
+// ---- Back to an older Kovo, which has only the drives to read its files by ----
+
+const OLDER = { kind: 'release', tag: 'v0.0.5' }
+const OLDER_PIN = 'services:\n  kovo:\n    image: "ghcr.io/kovo-sh/kovo:v0.0.5"\n'
+const AS_BEFORE = '[interop]\nappendWindowsPath = false\n'
+const marker = c => join(c.home, 'wsl', 'shares-nothing')
+
+/** Kovo 0.0.5 was updated to this one, which has run: its files are in the distro, and the database has the new form. */
+async function afterUpdate(t) {
+  const c = pc(t, { older: false })
+  c.world.data = updated()
+  c.world.runs = []
+  const up = await c.cli('up', '--no-wait')
+  assert.equal(up.code, 0, up.said)
+  assert.ok(existsSync(marker(c)))
+  const file = join(c.home, 'kovo-cli.json')
+  const state = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(
+    file,
+    JSON.stringify({ ...state, formerServers: { from: null, byForm: { 7: OLDER } } }),
+  )
+  c.world.did.length = 0
+  return c
+}
+
+/** Kovo 0.0.5 starts: it writes its files here, and its Compose reads them at the path of the drive. */
+async function olderUp(c) {
+  const files = ['docker-compose.yml', 'compose.kovo-cli.yml'].map(name => join(c.home, name))
+  writeFileSync(files[1], OLDER_PIN)
+  c.world.engine = true
+  const stack = ['--project-directory', c.home, ...files.flatMap(file => ['-f', file])]
+  return c.host.runner('wsl', ['-d', 'kovo', '--exec', 'docker', 'compose', ...stack, 'config'], {})
+}
+
+/** This Kovo starts, whatever was before, and is as it was after its install. */
+async function thisUp(c) {
+  const up = await c.cli('up', '--no-wait')
+  assert.equal(up.code, 0, up.said)
+  assert.equal(c.world.sees, false, 'the drives are off again')
+  assert.match(readFileSync(c.conf, 'utf8'), /\[automount\]\nenabled = false/)
+  assert.ok(existsSync(marker(c)))
+  assert.match(c.world.stack.pin, new RegExp(`kovo:v${version}"`))
+  assert.equal(
+    c.world.stack.pin,
+    readFileSync(join(c.disk, c.home, 'compose.kovo-cli.yml'), 'utf8'),
+  )
+  return up
+}
+
+test(
+  'kovo upgrade --back leaves the distro as an older Kovo needs it, and this one closes it again',
+  POSIX,
+  async t => {
+    const c = await afterUpdate(t)
+    put(join(c.disk, 'var/lib/docker/volumes/kovo_data'), 'the volume')
+    const asked = await c.cli('upgrade', '--back', '--json')
+    assert.equal(asked.envelope.status, 'needs_human', asked.said)
+    assert.deepEqual(c.world.did, [])
+
+    const back = await c.cli('upgrade', '--back', '--yes', '--json')
+    assert.equal(back.envelope.status, 'ok', back.said)
+    assert.match(back.envelope.data.message, /is off, and set as the version before needs it\./)
+    assert.match(back.envelope.remediation[0].command, /@0\.0\.5 up$/)
+    assert.deepEqual(c.world.did, ['lab stopped', 'Docker off', 'machine off'])
+    assert.equal(readFileSync(c.conf, 'utf8'), AS_BEFORE)
+    assert.deepEqual([existsSync(marker(c)), existsSync(join(c.disk, c.home))], [false, false])
+    assert.ok(existsSync(join(c.disk, 'var/lib/docker/volumes/kovo_data')))
+    assert.ok(existsSync(join(c.home, 'wsl', 'ext4.vhdx')), 'the real folder is not touched')
+
+    const older = await olderUp(c)
+    assert.equal(older.code, 0, older.stderr)
+    assert.deepEqual([c.world.sees, c.world.stack.pin], [true, OLDER_PIN])
+    // Once more, now with the drives there: the path of the copies is the real folder.
+    assert.equal((await c.cli('upgrade', '--back', '--json')).envelope.status, 'ok')
+    assert.ok(existsSync(join(c.home, 'wsl', 'ext4.vhdx')))
+
+    assert.match((await thisUp(c)).said, RESTARTED)
+  },
+)
+
+test(
+  "kovo upgrade --back removes only Kovo's own copies: what a container wrote into a folder there stays",
+  POSIX,
+  async t => {
+    const c = await afterUpdate(t)
+    const there = join(c.disk, c.home)
+    const copies = [
+      ...['.env', 'compose.override.yml', 'compose.kovo-local-lab.yml', '.given.4194305/.env'],
+      ...['compose.kovo-lab-copies.yml', ...LIVE],
+    ]
+    for (const name of copies) put(join(there, name), 'a copy')
+    assert.ok(filesIn(there).includes('docker-compose.yml'))
+    // Docker made the folders of the mounts in the user's compose.override.yml, also inside those that Kovo uses.
+    const users = ['data/app.db', 'docker/data/app.db', 'lab-images/mine/a.png', 'labs/notes.txt']
+    for (const name of users) put(join(there, name), 'only here')
+
+    const back = await c.cli('upgrade', '--back', '--yes', '--json')
+    assert.equal(back.envelope.status, 'ok', back.said)
+    assert.deepEqual(filesIn(there), users)
+    assert.equal((await olderUp(c)).code, 0)
+    await thisUp(c)
+    for (const name of users) assert.equal(readFileSync(join(there, name), 'utf8'), 'only here')
+  },
+)
+
+test(
+  "kovo upgrade --back names the user's own files in the sandbox, in the question and in the answer, and only when there are some",
+  POSIX,
+  async t => {
+    const c = await afterUpdate(t)
+    const there = join(c.disk, c.home)
+    const none = await c.cli('upgrade', '--back', '--json')
+    assert.equal(none.envelope.status, 'needs_human')
+    // Docker makes an empty folder for each mount, and starts of labs leave files of Kovo's.
+    mkdirSync(join(there, 'empty', 'inside'), { recursive: true })
+    for (const name of LIVE) put(join(there, name), 'a copy')
+    const { message } = (await c.cli('upgrade', '--back', '--json')).envelope.data
+    assert.equal(message, none.envelope.data.message)
+
+    // The container of a lab that an older Kovo started for an app in the Kovo home wrote the last one.
+    const users = ['data/deep/app.db', 'docker/more/x', 'labs/notes.txt', 'apps/shop/.cache/a b']
+    for (const name of users) put(join(there, name), 'only here')
+    const names = ['data', 'docker/more', 'labs/notes.txt', 'apps']
+    const question = (await c.cli('upgrade', '--back', '--json')).envelope.data.message
+    const back = await c.cli('upgrade', '--back', '--yes', '--json')
+    assert.equal(back.envelope.status, 'ok', back.said)
+    for (const said of [question, back.envelope.data.message]) {
+      const listed = /does not see them: (.*?)\. A container of yours starts there with/.exec(said)
+      const shown = listed[1]
+        .split(', ')
+        .map(path => path.slice(path.indexOf(there) + there.length + 1))
+      assert.deepEqual(shown.sort(), names.sort())
+      assert.match(said, /They are back at their place after the next update\./)
+    }
+    const kept = () =>
+      users.forEach(name => assert.equal(readFileSync(join(there, name), 'utf8'), 'only here'))
+    kept()
+    assert.equal((await c.cli('upgrade', '--back', '--json')).envelope.status, 'ok')
+    kept()
+    await thisUp(c)
+    kept()
+  },
+)
+
+test(
+  "the user's files are named by their paths on Windows, also beside the Kovo home",
+  POSIX,
+  async t => {
+    const disk = tempDir(t, 'kovo-distro-')
+    const sh = distroShell(disk, () => false)
+    const exec = async (_cmd, args) => {
+      const words = args.slice(args.indexOf('--exec') + 1)
+      const answer = await sh(words)
+      return { ...answer, stdout: answer.stdout.replaceAll(disk, '') }
+    }
+    const user = join(disk, 'mnt/c/Users/tom')
+    for (const name of ['.kovo/.env', '.kovo/docker-compose.yml', '.kovo/db/a', 'beside/b'])
+      put(join(user, name))
+    const { paths } = await usersFiles({ exec }, 'C:\\Users\\tom\\.kovo')
+    assert.deepEqual(paths.sort(), ['C:\\Users\\tom\\.kovo\\db', 'C:\\Users\\tom\\beside'])
+  },
+)
+
+test(
+  'nothing that Kovo removes in the distro is reached through a link that a container put there',
+  POSIX,
+  async t => {
+    const c = await afterUpdate(t)
+    const there = join(c.disk, c.home)
+    const outside = join(c.disk, 'var', 'users')
+    const files = [
+      `${c.LAB}.checked-1/env-0`,
+      `${c.LAB}/dockerfiles/Dockerfile`,
+      'chromium-seccomp.json',
+    ]
+    for (const name of files) put(join(outside, name), 'not of Kovo')
+    for (const name of ['docker', 'labs', 'lab-images']) {
+      rmSync(join(there, name), { recursive: true, force: true })
+      symlinkSync(outside, join(there, name))
+    }
+    await dropEndedStarts(c.ctx, c.home, null)
+    const given = join(c.home, 'lab-images', c.LAB, 'dockerfiles')
+    put(join(given, 'Dockerfile'), 'FROM a')
+    const ofBoot = filesInDistro(c.ctx)
+    assert.equal((await ofBoot.give(given)).kind, 'failed')
+    await ofBoot.clear(given)
+    assert.equal((await c.cli('upgrade', '--back', '--yes', '--json')).envelope.status, 'ok')
+    for (const name of files)
+      assert.equal(readFileSync(join(outside, name), 'utf8'), 'not of Kovo', name)
+  },
+)
+
+test(
+  'kovo upgrade --back is cut off before any of its commands: this version still starts, or --back goes on',
+  POSIX,
+  async t => {
+    const counted = await afterUpdate(t)
+    const ran = () => counted.world.commands.filter(([cmd]) => cmd === 'wsl')
+    const before = ran().length
+    assert.equal((await counted.cli('upgrade', '--back', '--yes', '--json')).envelope.status, 'ok')
+    const steps = ran().slice(before)
+    // Up to there it only looks.
+    const first = steps.findIndex(command => command.at(-2) === 'stop')
+    assert.ok(first > 0)
+    const seen = new Set()
+    for (let left = first; left < steps.length; left++) {
+      const cut = async () => {
+        const c = await afterUpdate(t)
+        c.world.left = left
+        await c.cli('upgrade', '--back', '--yes', '--json')
+        const { form } = c.world.data
+        const isSet = readFileSync(c.conf, 'utf8') === AS_BEFORE
+        seen.add(`${form === 7 ? 'database back' : 'untouched'}${isSet ? ', distro set' : ''}`)
+        Object.assign(c.world, { left: Infinity, over: false })
+        return c
+      }
+      await thisUp(await cut())
+      const c = await cut()
+      const again = await c.cli('upgrade', '--back', '--yes', '--json')
+      assert.equal(again.envelope.status, 'ok', `after ${left} commands: ${again.said}`)
+      assert.equal((await olderUp(c)).code, 0)
+      assert.equal(c.world.stack.pin, OLDER_PIN, `after ${left} commands`)
+    }
+    assert.deepEqual([...seen], ['untouched', 'database back', 'database back, distro set'])
+  },
+)
+
+test(
+  'a distro that was set for an older Kovo but has not ended is named by doctor, and closed by the next start',
+  POSIX,
+  async t => {
+    const c = await afterUpdate(t)
+    c.world.stops = false
+    const back = await c.cli('upgrade', '--back', '--yes', '--json')
+    assert.equal(back.envelope.status, 'error')
+    assert.match(
+      back.envelope.data.message,
+      /database is as it was .* not ready for the version before: .*E_UNEXPECTED/,
+    )
+    assert.match(back.envelope.remediation[0].command, /^kovo upgrade --back\b/)
+    c.world.stops = true
+    const row = foldersRow(await c.cli('doctor', '--json'))
+    assert.equal(row.status, 'FAIL')
+    assert.match(row.detail, /set to see the folders of this computer again from its next start/)
+    await thisUp(c)
+  },
+)
+
+test(
+  'going back never ends a distro in which a program of the user runs, and changes nothing then',
+  POSIX,
+  async t => {
+    const c = await afterUpdate(t)
+    c.world.containers.set('my-db', null)
+    const back = await c.cli('upgrade', '--back', '--yes', '--json')
+    assert.equal(back.envelope.status, 'error')
+    assert.match(
+      back.envelope.data.message,
+      /^Kovo changed nothing: .*not Kovo's runs in it: my-db/,
+    )
+    assert.deepEqual([c.world.did, c.world.data.form], [[], 8])
+  },
+)
+
+test(
+  'an update that left the database alone is taken back too: the distro still needs it',
+  POSIX,
+  async t => {
+    const c = await afterUpdate(t)
+    c.world.data = { form: 7, copy: null }
+    const back = await c.cli('upgrade', '--back', '--json')
+    assert.equal(back.envelope.status, 'ok', back.said)
+    assert.equal((await olderUp(c)).code, 0)
+    assert.equal(c.world.stack.pin, OLDER_PIN)
+  },
+)
 
 // ---- The way of an app into it ----
 

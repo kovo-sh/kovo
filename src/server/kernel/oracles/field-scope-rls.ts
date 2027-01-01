@@ -35,7 +35,12 @@ import {
   isHttpAuthDenied,
 } from '../fact-graph/predicates.ts'
 import { canonicalizeReflectionText, threeAlignmentBase64Cores } from '../fact-graph/text-codecs.ts'
-import type { EvidenceFactGraph, FactExchange, MintedCanaryFact } from '../fact-graph/types.ts'
+import {
+  isSessionUnattested,
+  type EvidenceFactGraph,
+  type FactExchange,
+  type MintedCanaryFact,
+} from '../fact-graph/types.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { BindingStep } from '../invariants/impact-step-binding.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
@@ -580,14 +585,13 @@ const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
   if (ea.length === 0 || eb.length === 0) return false
   return credentialAtomContrast(credentialValueAtoms(ea), credentialValueAtoms(eb)) !== 'disjoint'
 }
-/** A `2xx` renews the session cookie. A safe read's `403` / `404` may hand out a visitor's; a `401` ended the session. */
+/** A `2xx` renews the session cookie. A safe read's `401` / `403` / `404` may hand out a visitor's: only a proof links it. */
 export function renewalBasisOf({
   method,
   status,
 }: Pick<FactExchange, 'method' | 'status'>): RenewalBasis {
   if (isHttp2xx(status)) return 'renewed'
-  const outcome = foldStatus(status)
-  const refused = outcomeIsDeniedOrNotFound(outcome) && outcome.kind !== 'unauthenticated'
+  const refused = outcomeIsDeniedOrNotFound(foldStatus(status))
   return refused && (method === 'GET' || method === 'HEAD') ? 'needs_proof' : 'none'
 }
 /**
@@ -726,6 +730,8 @@ const bindMask = (v: EvidenceView | null, priv: FactExchange, low: FactExchange,
     { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
   ])
 const BRACKET_REASON = 'bypass must be bracketed by masked replays under its own credentials'
+const UNATTESTED_REASON =
+  'a cited read, or every bound mask on one side of the bypass, ran on an unattested session'
 const reject = (
   stage: FieldScopeRlsRejectCode,
   reason: string,
@@ -1061,6 +1067,9 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       )
     }
     // W3B-1: off the canonical operation, the verbatim `c` in the sealed body is the leak (aggregate / audit / HTML).
+    // kernel-94b5023415: what a lost session was not shown says nothing about the persona, so it never reads as safe.
+    if (!objectLeak && !projection && isSessionUnattested(low))
+      return reject('witness_session_unobserved', UNATTESTED_REASON, { ...ctx, masks: after })
     if (!objectLeak && !projection)
       return reject(
         'witness_no_canary',
@@ -1104,6 +1113,13 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       'a same-tenant HTTP 401/403 or typed denial denies the record, not the field',
       { ...ctx, masks: after },
     )
+  // kernel-94b5023415: a hop the broker tagged as session loss shows neither what its persona may read nor a policy mask,
+  // however well its credential binds. It earns no credit and vetoes nothing: the cited reads must be attested, and each
+  // side of the bypass needs one mask that is both bound and attested. Missing evidence, so it is judged last.
+  const attestedMask = (m: FactExchange) =>
+    !isSessionUnattested(m) && bindMask(view, priv, low, m).bound
+  if ([priv, low].some(isSessionUnattested) || !sides.every(side => side.some(attestedMask)))
+    return reject('witness_session_unobserved', UNATTESTED_REASON, { ...ctx, masks: after })
   return verdict(
     true,
     null,

@@ -6,6 +6,7 @@
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import type { HttpMethod, PreparedObservation } from '../../../domain.ts'
+import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import type { ReauthOutcome } from '../auth/session-liveness.ts'
 import type { RefreshTrigger } from '../auth/persona-auth-types.ts'
@@ -21,6 +22,7 @@ import type {
   RuntimeHostCookieSlotSwap,
   RuntimeHostOnlyVaultAtom,
   RuntimeJarSnapshotHandle,
+  RuntimeMadeUpTwinSource,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
   JarLineage,
@@ -177,6 +179,11 @@ export interface BrokerHttpRequest {
    * `disableAutoReauth` and follows no redirect. A hop that lacks one of them is denied, and nothing is sent.
    */
   readonly hostOmitCredentialAtoms?: readonly HostOmitCredentialAtom[]
+  /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this anonymous read is sent with the
+   * credentials of that persona or signed-in jar, their values made up (`madeUpTwinExchangeOf`). It speaks for nobody.
+   */
+  readonly hostMadeUpTwinOf?: RuntimeMadeUpTwinSource
   /**
    * DJ-AFL S2.5 host-only: a `frozen_jar` session whose jar is a clone of this source session label's existing jar on
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
@@ -464,6 +471,8 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
    * it is session loss, never a role denial (`sessionExpiredOf`).
    */
   readonly sessionDoubt?: true
+  /** Where the hop stands beside the persona's last unasked session end; absent = the hop was not judged. */
+  readonly personaSession?: PersonaSessionStamp
   /**
    * C91 M2: the final hop's bounded `text/event-stream` capture (dispatched events secret-redacted, horizon, host ticks);
    * absent for other media and on exchanges no H1/H2 dispatch projected.

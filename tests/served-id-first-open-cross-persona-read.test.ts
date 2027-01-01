@@ -5,27 +5,14 @@
  */
 import assert from 'node:assert/strict'
 import type { TestContext } from 'node:test'
-import { after, describe, it } from 'node:test'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
+import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { realSeamSend } from './helpers/real-seam-send.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-const RUN_ID = 'run-served-id-first-open'
-const brokerStore = primedEventStore('served-id-first-open', after)
 
 const SESSIONS = { ada: 'sid=synthetic-session-ada', bob: 'sid=synthetic-session-bob' } as const
 type Persona = keyof typeof SESSIONS
@@ -54,47 +41,6 @@ async function startApp(t: TestContext, isOwnerChecked: boolean): Promise<string
 
 async function startRun(t: TestContext, isOwnerChecked: boolean) {
   const origin = await startApp(t, isOwnerChecked)
-  const personaOf = (handle: Persona) =>
-    [
-      handle,
-      {
-        ...{ id: `persona-${handle}`, handle, roleLabel: 'member', originAllowlist: [origin] },
-        ...{ authKind: 'cookie', headerName: null, secret: SESSIONS[handle], canaryMarkers: [] },
-      },
-    ] as const
-  const grant = {
-    ...{ origin, tier: 3, maxRpsPerOrigin: 300, allowLocalLab: true },
-    canRead: (o: string) => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map([personaOf('ada'), personaOf('bob')]),
-  } as unknown as Grant
-  const factLog = new HostFactLog()
-  const broker = new SealedRunBroker({ rejectUnauthorized: false, storage: brokerStore })
-  t.after(() => broker.closeTransport())
-  let n = 0
-  const transport = createV9BrokerTransport({
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: RUN_ID, scopeRevision: 1 },
-    assignmentId: 'asg-served-id-first-open',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx)
   const adapter = new RunSurfaceAdapter({
     ...{ target: origin, ledger: new RunSurfaceLedger(), counter: () => {}, onAnomaly: () => {} },
     personas: [
@@ -103,16 +49,13 @@ async function startRun(t: TestContext, isOwnerChecked: boolean) {
       { id: 'bob', authenticated: true },
     ],
   })
-  const seam = createTestExecutionSeam({
-    swarmRuntime: { factLog, persistSwarmLead: () => {} },
-    v9Transport: transport,
+  const run = realGrant(t, {
+    ...{ origins: [origin], maxRpsPerOrigin: 300 },
+    personas: (Object.keys(SESSIONS) as Persona[]).map(handle => ({
+      ...{ handle, roleLabel: 'member', authKind: 'cookie', secret: SESSIONS[handle] },
+    })),
   })
-  const { send } = createSeamSend(
-    createTestSeamBridgeState(RUN_ID, seam),
-    new Set(Object.keys(SESSIONS)),
-    hop => adapter.recordHop(hop),
-    transport,
-  )
+  const { send } = realSeamSend(run, hop => adapter.recordHop(hop))
   const get = async (persona: Persona, path: string): Promise<number> => {
     const round = { kind: 'no_round', reason: 'test' } as const
     return (await send(persona, { method: 'GET', url: `${origin}${path}`, round })).status

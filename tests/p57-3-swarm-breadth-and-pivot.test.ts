@@ -44,6 +44,7 @@ const footerOf = (anchored: readonly string[], live: LiveSourceDirs): RootFooter
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,
+  activeAuditors: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 2,
@@ -53,7 +54,14 @@ const footerOf = (anchored: readonly string[], live: LiveSourceDirs): RootFooter
   provesRun: { authz: 0, nonAuthz: 0 },
   confirmed: { authz: 0, nonAuthz: 0 },
   transportErrorUnresolved: 0,
-  rejectSplit: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+  rejectSplit: {
+    policySealed: 0,
+    notApplicable: 0,
+    noRound: 0,
+    hostUnarmed: 0,
+    kernelOpen: 0,
+    transient: 0,
+  },
   forbidden: { forbidden: 0, sends: 0 },
   personaExchanges: [],
   authenticatedSends: [],
@@ -107,7 +115,7 @@ describe('unvisited source directories: counted in the footer, named in route-co
     const text = 'anchored_dirs=1/3'
     assert.ok(renderRootFooter(before).includes(` ${text} route_ledger=`))
     const { state } = renderRootFooterDelta(rootFooterSegments(before), FRESH_ROOT_FOOTER)
-    const left = 'left=$10.00 (100%) / 300s'
+    const left = 'left=$10.00 (100%) / 300s active_children=0 idle_worker_slots=2'
     assert.equal(renderRootFooterDelta(rootFooterSegments(before), state).text, left)
     const after = rootFooterSegments(footerOf(['src/a/', 'src/c/'], live))
     assert.equal(renderRootFooterDelta(after, state).text, `${left} anchored_dirs=2/3`)

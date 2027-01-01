@@ -429,7 +429,7 @@ for kv in "${PROXY_ENV[@]}"; do PROXY_ENV_ARGS+=(-e "$kv"); done
 say "booting docker-proxy sidecar $PROXY_IMAGE (EXEC=0, docker.sock:ro) on internal $PROXY_NETWORK..."
 docker run -d --name "$PROXY" --label "$LABEL" --restart no \
   --network "$PROXY_NETWORK" --network-alias "$PROXY_ALIAS" \
-  -v /var/run/docker.sock:/var/run/docker.sock:ro \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro --security-opt label=disable \
   "${PROXY_ENV_ARGS[@]}" \
   "$PROXY_IMAGE" >/dev/null \
   || fail "docker run failed for the docker-proxy sidecar '$PROXY_IMAGE'."
@@ -492,6 +492,7 @@ compose_proxy="$(grep -v '^[[:space:]]*#' <<<"$(compose_service docker-proxy)")"
 for needle in \
   "image: ${PROXY_IMAGE}" \
   '- ${KOVO_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro' \
+  '- label=disable' \
   '- docker_socket_net'; do
   grep -qF -- "$needle" <<<"$compose_proxy" \
     || fail "docker-compose.yml services.docker-proxy drifted: missing '$needle' (update this smoke in lockstep)."

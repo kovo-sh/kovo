@@ -9,7 +9,7 @@ import { resolveHome } from './rpc.mjs'
 import { agentCommand, answerRun, connect, requireRunId, runUntilTurn } from './runs.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { personText } from './setup-person.mjs'
-import { FINISH_MODEL_KEY, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
+import { FINISH_MODEL_KEY, PASTE_CODE, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { shownSteps } from './setup-shown-steps.mjs'
 import { isPassed, loadSetupState, SETUP_STEPS } from './setup-state.mjs'
 import { answerStatus } from './setup-status.mjs'
@@ -142,8 +142,12 @@ const listed = items => (items.length < 2 ? items.join('') : `${items.slice(0, -
 /** @param {Going[]} going @param {string} [said] what the answer says before it: maybe how to wait */
 const restText = (going, said = '') => {
   if (going.length === 0) return ''
-  return ` Not over yet: ${listed(going.map(one => one.what))}.${said.includes(WAIT_UNTIL_OVER) ? '' : ` ${WAIT_UNTIL_OVER}`}`
+  const isSaid = said.includes(WAIT_UNTIL_OVER) || going.some(one => one.inChat)
+  return ` Not over yet: ${listed(going.map(one => one.what))}.${isSaid ? '' : ` ${WAIT_UNTIL_OVER}`}`
 }
+
+/** How an agent goes on with the rest. @param {Going[]} going */
+const restFixes = going => (going.length === 0 ? [] : [going.some(one => one.inChat) ? PASTE_CODE : WAIT_ON])
 
 /** What an answer says of the rest. @param {Going[]} going */
 const goingData = going => going.map(({ id, onUser, job }) => {
@@ -202,7 +206,7 @@ async function answer(ctx, flags, overrides, emit, home, { over, faults, going, 
     const say = (status, message, data, fixes = [], more = []) => {
       nameAll()
       return emit(status, message, { ...data, stillGoingOn: goingData(going) }, [
-        ...fixes, ...others.map(waitForScan), ...(going.length > 0 ? [WAIT_ON] : []),
+        ...fixes, ...others.map(waitForScan), ...restFixes(going),
       ], more)
     }
     const endedAt = waited ? new Date(ctx.now()).toISOString() : null
@@ -220,12 +224,15 @@ async function answer(ctx, flags, overrides, emit, home, { over, faults, going, 
     ...ended.filter(one => !message.includes(one.core ?? one.said)).map(one => one.said),
     ...open,
   ].join(' ')
-  // A sign-in after the key step has passed (an account without credit, a skipped key): a plain setup would not look for its key.
+  // A sign-in after the key step has passed (an account without credit, a skipped key): a plain setup would not look for its key. Before
+  // that step a plain one asks for the key again, also while Kovo is at work.
   const key = ended.find(one => one.id === MODEL_KEY)
   const passed = isPassed(loadSetupState(home, ctx.now()).steps.model_key)
   const saved = key !== undefined && !key.failed && signInNow(home, ctx.now())?.kind === 'saved'
   const redo = { step: 'model_key', text: 'Finish the key step', command: FINISH_MODEL_KEY }
-  const own = passed && (saved || key?.failed) ? redo : labToGoOn(ended)
+  const askAgain = { step: 'model_key', text: 'Go on with the model key', command: STEP_COMMAND_RESUME }
+  const isAtWork = going.some(one => one.id === 'setup')
+  const own = passed && (saved || key?.failed) ? redo : key?.failed && isAtWork ? askAgain : labToGoOn(ended)
   if (!flags.json) {
     const next = ended.length === 0 ? '' : ` Next: ${own?.command ?? STEP_COMMAND_RESUME}`
     nameAll()
@@ -233,12 +240,16 @@ async function answer(ctx, flags, overrides, emit, home, { over, faults, going, 
   }
   try {
     return await answerStatus(ctx, flags, overrides, (status, message, data = {}, fixes = [], more = []) => {
-      // The answer itself is about the job that goes on.
-      const apart = data.next?.kind === 'running' ? going.filter(one => one.id !== 'setup') : going
-      const text = `${`${leadTo(message)} ${message}`.trimStart()}${restText(apart, message)}`
+      // The answer itself is about the job that goes on, and about the sign-in whose link it has.
+      const hasWork = data.next?.kind === 'running' || data.job?.kind === 'running' || data.setupRun !== undefined
+      const hasLink = Boolean(data.signInUrl) && message.includes(data.signInUrl)
+      const apart = going.filter(one => !(one.id === 'setup' && hasWork) && !(one.inChat && hasLink))
+      // That wait comes after the command that is next.
+      const shown = own === askAgain ? message.replace(` ${WAIT_UNTIL_OVER}`, '') : message
+      const text = `${`${leadTo(shown)} ${shown}`.trimStart()}${restText(apart, message)}`
       const all = { ...data, stillGoingOn: goingData(going) }
-      const isNamed = fixes.some(fix => fix.command === WAIT_COMMAND)
-      const steps = [...fixes, ...scans.map(waitForScan), ...(apart.length > 0 && !isNamed ? [WAIT_ON] : [])]
+      const rest = restFixes(apart).filter(({ command }) => !fixes.some(fix => fix.command === command))
+      const steps = [...fixes, ...scans.map(waitForScan), ...rest]
       nameAll()
       if (own === null) return emit(status, text, all, steps, more)
       const next = { kind: 'run', step: own.step, command: own.command }

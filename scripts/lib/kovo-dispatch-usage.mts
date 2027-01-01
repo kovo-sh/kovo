@@ -126,6 +126,7 @@ export const USAGE = `Usage:
       before launch ($0; a miss fails the node with PREFLIGHT_MISSING_PREREQ).
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
       --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>]
+      [--kernel-review|--allow-kernel] (default: the live run's)
       | --dag <extra.json>) [--no-auto-chain] [--dry-run]   (every job check a launch runs: validateDispatchJobs)
       [${ALLOW_PROACTIVE_CYBER_FLAG}] [${ALLOW_DEEP_DAG_FLAG} <reason>] [--repo <dir>] [--any-room]   (latest = newest live run of
       this repo + room; the live DAG plus appended nodes passes the same DAG_PARALLELISM_VIOLATION gate)
@@ -200,8 +201,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          leaseWait, --append auto-chains it; per-node claim across dispatchers until it terminates).
                          A job starts early, on main + its upstreams' checked heads, once they passed their pre-enqueue
                          check; it is still enqueued only after they landed, as its own change on main (DAG_EARLY_START).
-                         "earlyStart": false waits for the landed SHA. Kernel, targetBranch, hold, exclusive, leaseWait
-                         and cmd jobs always wait.
+                         "earlyStart": false waits for the landed SHA. targetBranch, hold, exclusive, leaseWait and cmd
+                         jobs always wait, and so does a job whose lease covers a kernel file (or that has a kernel
+                         switch and no lease). A job whose finished change touches a kernel file releases none early.
                          --dry-run prints the topological wave plan and which jobs could start early.
   --batch <jobs.json>    Deprecated alias for --dag. Dry runs retain the JSON worker plan.
   --pool <mode>          auto (default; local under KOVO_POOL_OFF=1) | local | remote. When compute-pool.json

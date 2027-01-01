@@ -28,6 +28,7 @@ import {
 } from '../../host-fact-evidence-view.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { EvidenceView } from '../../kernel/evidence-view/types.ts'
+import { isSessionUnattested } from '../../kernel/fact-graph/types.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { foldIdentityText } from '../../kernel/support/entity-handle.ts'
@@ -158,7 +159,7 @@ export interface SealedSighting {
 
 /**
  * A whole round as the kernel's sighting ledger over `view`, the caller's own seal of the same hops (`null`: the host log
- * does not attest and credit every hop, or `view` misses one).
+ * does not attest and credit every hop, `view` misses one, or nobody knows whose answer the probe is).
  */
 export function sealRoundSightings(
   factLog: HostFactLog | null,
@@ -166,6 +167,9 @@ export function sealRoundSightings(
   view: EvidenceView,
 ): readonly SealedSighting[] | null {
   if (factLog === null) return null
+  // Read by a caller whose session was over, the probe shows what a visitor sees, never what the persona may.
+  const slot = probeSlotOf(exchanges)
+  if (slot.kind === 'one' && isSessionUnattested(slot.probe)) return null
   const agreed = exchanges.map(ex => ({ ex, fact: agreeingFact(factLog, ex) }))
   if (agreed.some(({ fact }) => fact === null)) return null
   const logged = sealHostFactEvidence(factLog, null)

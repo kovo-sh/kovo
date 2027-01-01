@@ -44,7 +44,14 @@ function harness() {
       confirmed: () => ({ authz: 0, nonAuthz: 0 }),
       unresolvedTransportErrorProves: () => 0,
       proveRejects: () => ({
-        split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+        split: {
+          policySealed: 0,
+          notApplicable: 0,
+          noRound: 0,
+          hostUnarmed: 0,
+          kernelOpen: 0,
+          transient: 0,
+        },
       }),
       forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
       authenticatedPersonaSends: () => [],
@@ -56,6 +63,7 @@ function harness() {
       counter: () => {},
     },
     board: new SwarmBoard(() => {}),
+    activeAuditors: 0,
     maxChildren: 0,
     secondsLeft: null,
     routeCoverageFile: null,
@@ -137,14 +145,15 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     assert.ok(first.text.includes(` ${rows.join(' ')} `), first.text)
     const second = renderRootFooterDelta(h.segments(), first.state)
     const third = renderRootFooterDelta(h.segments(), second.state)
-    for (const { text } of [second, third]) assert.equal(text, 'left=$1.00 (100%) / none')
+    const standing = 'left=$1.00 (100%) / none active_children=0 idle_worker_slots=0'
+    for (const { text } of [second, third]) assert.equal(text, standing)
     h.hop('POST', `${A}/items`, 403)
     h.hop('POST', `${A}/orders`, 403)
     const cleared = renderRootFooterDelta(h.segments(), third.state)
     assert.deepEqual(h.adapter.coverage().unsent_mutating_ops, [])
     for (const key of KEYS) assert.ok(cleared.text.includes(`${key}=none`), key)
     const after = renderRootFooterDelta(h.segments(), cleared.state)
-    assert.equal(after.text, 'left=$1.00 (100%) / none')
+    assert.equal(after.text, standing)
   })
 })
 

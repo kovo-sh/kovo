@@ -225,6 +225,7 @@ describe('a repair knows the tests its pre-queue check failed on', () => {
         kernelScope: { touchesKernel: false },
         branchFiles: () => ({ kind: 'known', files: [CHANGED] }),
         deriveLease: () => assert.fail('no derived lease'),
+        leaseHolders: async files => new Map(files.map(f => [f, []])),
         mainRedLocked: () => false,
       },
     )

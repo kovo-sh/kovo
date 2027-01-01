@@ -74,7 +74,14 @@ function orchestrator(f: Facts) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -121,7 +128,8 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
       activeChildren: 2,
     })
     const expected =
-      'left=$1.50 (75%) / 500s active_children=2 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
+      'left=$1.50 (75%) / 500s active_children=2 idle_worker_slots=0 max_children=2 active_provers=2 ' +
+      'proves_run=7 (authz=4 non_authz=3) ' +
       'confirmed=3 (authz=1 non_authz=2) refused_writes=3 anchored_dirs=1/2 ' +
       'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0) ' +
       'declared_spec_ops=0'
@@ -366,7 +374,8 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     assert.match(first, / route_ledger=13d\/0s unsent_operations=13 /)
     const footer = appended(seen, 2)
     assert.match(footer, / proves_run=2 \(authz=1 non_authz=1\)/)
-    assert.doesNotMatch(footer, /active_children=|unsent_operations=/)
+    assert.match(footer, / active_children=0 idle_worker_slots=0 proves_run=2 /)
+    assert.doesNotMatch(footer, /max_children=|unsent_operations=/)
     assert.doesNotMatch(footer, EXIT_NUDGE)
     for (const gone of [
       'root.finish.reflection.no_confirmed',

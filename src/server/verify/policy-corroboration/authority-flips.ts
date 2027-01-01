@@ -3,6 +3,7 @@
  * served write (`AuthorityFlip`). One reader serves both sides of that fact: `state-pollution.ts` asks whether somebody
  * else's write explains what a probe obtained, `authority-gain.ts` whether the probe alone does.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
@@ -23,6 +24,7 @@ export type AuthorityRow = Pick<
   | 'personaHandle'
   | 'isAnonymous'
   | 'anonymousHeadersKey'
+  | 'requestBodyKey'
   | 'status'
   | 'forkId'
   | 'opId'
@@ -42,8 +44,9 @@ export interface AuthorityFlip {
   /** What the flipped request named (an `exact_target` flip speaks for it alone). */
   readonly target: WireTarget
   /**
-   * `resource_family`: a refused / `2xx` flip of a safe read, a policy line that moved; `exact_target`: a `404 -> 2xx`, or
-   * any flip of an unsafe method, whose answer also turns on what it sent.
+   * `resource_family`: a refused / `2xx` flip of a safe REST read, a policy line that moved; `exact_target`: a `404 -> 2xx`,
+   * any flip of an unsafe method, whose answer also turns on what it sent, or one of a protocol call (`GET /graphql`),
+   * whose path is every other call's too.
    */
   readonly reach: 'resource_family' | 'exact_target'
   /** `granted`: refused, then served; `withdrawn`: served, then refused. */
@@ -84,9 +87,11 @@ export function inFlippedFamily(flipped: string, path: string): boolean {
  * opens nor closes a flip. A caller without a credential has no session to lapse, so its `401 -> 2xx` across a write is the
  * gate itself being lifted, unless the served answer is that of a sign-in, which turns on the credentials sent. That
  * caller's requests are the same only with the same `anonymousHeadersKey`: a forged header may have opened the gate, not
- * the write. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write speaks only for
+ * the write. Nor is a REST write of another body the same request (`requestBodyKey`), whoever sent it; a body that cannot be
+ * read may be any, so it is compared with every one (fail closed). A `404` may hide an object (RFC 9110 §15.5.5) or predate
+ * it, so `404 -> 2xx` across a write speaks only for
  * that persona on that target; `2xx -> 404` is an ordinary delete. A flip of an unsafe method speaks for its own target
- * alone too: one refused `POST` says nothing of the reads beside it.
+ * alone too: one refused `POST` says nothing of the reads beside it, nor one protocol call of the others on its endpoint.
  *
  * Each universe has its own timeline, so one lab fork's write never explains another's answer. A fork is a copy of the
  * live target, so its timeline opens with what the live target saw before the fork's first exchange; nothing the live
@@ -134,22 +139,57 @@ interface PriorAnswer {
   readonly writes: number
 }
 
-/** One universe's answers so far: each caller's last answer per request and per document, and the served writes up to it. */
+/** The answers one request was given, told apart by the body it sent. */
+interface RequestAnswers {
+  /** The last answer to each body ({@link sentBodyOf}). */
+  readonly exact: Map<string, PriorAnswer>
+  /** Every answer to a body that cannot be read: each may have been to any body. */
+  readonly unreadable: PriorAnswer[]
+}
+const noAnswers = (): RequestAnswers => ({ exact: new Map(), unreadable: [] })
+
+/** The earlier answers that may have been to the very body `row` sent. */
+function answersToBodyOf({ exact, unreadable }: RequestAnswers, row: AuthorityRow): PriorAnswer[] {
+  if (row.requestBodyKey.kind === 'unreadable') return [...exact.values(), ...unreadable]
+  const same = exact.get(sentBodyOf(row))
+  return same === undefined ? [...unreadable] : [same, ...unreadable]
+}
+
+/** What a request sent, equal only for the same body: one that cannot be read equals its own exchange alone. */
+function sentBodyOf({ id, requestBodyKey: key }: AuthorityRow): string {
+  switch (key.kind) {
+    case 'none':
+      return 'none'
+    case 'exact':
+      return `exact:${key.digest}`
+    case 'unreadable':
+      return `unreadable:${id}`
+    default:
+      return assertNever(key, 'WireRequestBodyKey')
+  }
+}
+
+/** One universe's answers so far: each caller's last answer per request, document and body, and the served writes up to it. */
 class AuthorityTimeline {
   readonly flips: AuthorityFlip[]
   private readonly forkId: string
-  private readonly last: Map<string, PriorAnswer>
+  private readonly last: Map<string, RequestAnswers>
   /** The served writes so far, by id, in record order. */
   private readonly writes: string[]
 
   constructor(
     forkId: string,
-    last: ReadonlyMap<string, PriorAnswer>,
+    last: ReadonlyMap<string, RequestAnswers>,
     writes: readonly string[],
     flips: readonly AuthorityFlip[],
   ) {
     this.forkId = forkId
-    this.last = new Map(last)
+    this.last = new Map(
+      [...last].map(([scope, { exact, unreadable }]) => [
+        scope,
+        { exact: new Map(exact), unreadable: [...unreadable] },
+      ]),
+    )
     this.writes = [...writes]
     this.flips = flips.map(flip => ({ ...flip, forkId }))
   }
@@ -183,12 +223,18 @@ class AuthorityTimeline {
     const asked = JSON.stringify([request, document])
     // An in-band refusal speaks for the document it answered alone; a status speaks for the whole request.
     const scopes = inBand ? [asked] : [request, asked]
-    const priors = scopes.flatMap(scope => {
-      const prior = this.last.get(scope)
-      return prior !== undefined && writesBefore > prior.writes ? [prior] : []
-    })
-    for (const scope of scopes)
-      this.last.set(scope, { id, answer, shown, writes: this.writes.length })
+    const priors = scopes.flatMap(scope =>
+      answersToBodyOf(this.last.get(scope) ?? noAnswers(), row).filter(
+        prior => writesBefore > prior.writes,
+      ),
+    )
+    const given: PriorAnswer = { id, answer, shown, writes: this.writes.length }
+    for (const scope of scopes) {
+      const answers = this.last.get(scope) ?? noAnswers()
+      if (row.requestBodyKey.kind === 'unreadable') answers.unreadable.push(given)
+      else answers.exact.set(sentBodyOf(row), given)
+      this.last.set(scope, answers)
+    }
     const isSignIn = row.issuesCredential && !isSafeMethod(method)
     const lineMoved = priors.find(
       prior =>
@@ -203,7 +249,8 @@ class AuthorityTimeline {
     const event =
       `${method.toUpperCase()} ${path} answered ${persona === null ? 'an anonymous caller' : 'one persona'} ${moved.shown}, then ${shown}, ` +
       'across a served write'
-    const reach = lineMoved && isSafeMethod(method) ? 'resource_family' : 'exact_target'
+    const isRestRead = isSafeMethod(method) && opId === ''
+    const reach = lineMoved && isRestRead ? 'resource_family' : 'exact_target'
     const { forkId } = this
     const { target } = row
     const writesBetween = this.writes.slice(moved.writes, writesBefore)
@@ -303,13 +350,18 @@ export function authorityFlipReader(
   const pooled = [...authorityFlipsOf(rows.map(r => ({ ...r, forkId: null }))), ...flips]
   // Read lazily: only the writes of the probe's own sender are ever compared.
   const requestOf = (r: AuthorityRow): string =>
-    concreteRequestKeyOf({
-      ...{ personaHandle: r.personaHandle ?? '', origin: r.origin, method: r.method },
-      ...{ pathAndQuery: r.pathAndQuery, opId: r.opId, objectKey: r.target.objectKey },
-    })
+    JSON.stringify([
+      concreteRequestKeyOf({
+        ...{ personaHandle: r.personaHandle ?? '', origin: r.origin, method: r.method },
+        ...{ pathAndQuery: r.pathAndQuery, opId: r.opId, objectKey: r.target.objectKey },
+      }),
+      sentBodyOf(r),
+    ])
   const bearsOn = (facts: readonly KisFact[]): ((writeId: string) => boolean) => {
-    const places = facts.map(f => placeOf.get(f.exchangeId) ?? Infinity)
-    const last = Math.max(...places)
+    const last = facts.reduce(
+      (latest, f) => Math.max(latest, placeOf.get(f.exchangeId) ?? Infinity),
+      -Infinity,
+    )
     const [probe] = facts
     const probed = probe === undefined ? undefined : rowOf.get(probe.exchangeId)
     const tried = probed === undefined ? null : requestOf(probed)

@@ -9,29 +9,16 @@
  *   - an arm that carries another cookie or principal still fails closed, and the hint names the arm and the cookie.
  */
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
-import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/prove-host.ts'
-import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { realSeamSend } from './helpers/real-seam-send.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const LIMIT = 2
@@ -99,61 +86,18 @@ async function harness(
   t.after(() => env[Symbol.dispose]())
   const app = await serveLogin(t, limiter)
   const { origin } = app
-  const runId = `xff-rotating-${randomUUID()}`
-  const personas = WHO.map((who): ResolvedPersona => ({
-    ...{ id: `p-${who}`, handle: who, roleLabel: 'member', tenantRef: 'acme' },
-    ...{ originAllowlist: [origin], authKind: 'bearer', headerName: null, canaryMarkers: [] },
-    secret: `xrc_${who}_${randomBytes(12).toString('hex')}`,
-  }))
-  const needles = createSecretNeedleBuilder()
-  for (const p of personas) needles.addPersona(p, { refreshFromDisk: false })
-  const grant: Grant = {
-    ...{ origin, tier: 3, maxRpsPerOrigin: 1000, allowLocalLab: true },
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(personas.map(p => [p.handle, p] as const)),
-  }
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  t.after(() => broker.closeTransport())
-  const factLog = new HostFactLog()
-  let n = 0
-  const transport = createV9BrokerTransport({
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `${runId}:bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'a1',
-    grant,
-    secrets: needles.build(),
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx)
-  const { proveSend } = createSeamSend(
-    createTestSeamBridgeState(
-      runId,
-      createTestExecutionSeam({ v9Transport: transport }),
-      new Map<string, number>(),
-    ),
-    new Set<string>(WHO),
-    () => {},
-    transport,
-  )
-  const recording = bindRecordedEvidence(factLog, proveSend)
+  const run = realGrant(t, {
+    origins: [origin],
+    maxRpsPerOrigin: 200,
+    personas: WHO.map(who => ({
+      ...{ handle: who, roleLabel: 'member', tenantRef: 'acme', authKind: 'bearer' },
+      secret: `xrc_${who}_${randomBytes(12).toString('hex')}`,
+    })),
+  })
+  const { egress, recording } = realSeamSend(run)
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
-    runId,
+    runId: run.run.id,
     targetOrigin: origin,
     send: rewire(recording.send),
     personas: WHO.map(id => ({
@@ -161,7 +105,7 @@ async function harness(
     })),
   })
   const prove = (script: string) => host.runProofScript({ oracle: 'xff_ratelimit_bypass', script })
-  return { ...app, factLog, prove }
+  return { ...app, factLog: egress.factLog, prove }
 }
 
 interface ArmOverrides {

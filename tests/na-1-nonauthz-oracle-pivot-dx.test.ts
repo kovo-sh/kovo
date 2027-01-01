@@ -58,12 +58,12 @@ describe('the non-AuthZ families are first-class proving paths', () => {
       kernel: { listOracles: () => [] },
       telemetry: { recordCounter: () => {} },
     }
-    for (const kind of ['root', 'child_verify'] as const) {
+    for (const kind of ['root', 'child_prover'] as const) {
       const [head = ''] = buildWorkerSystemPrompt(rt, 'https://app-a.test/', kind).split(
         '\nRun facts:\n',
       )
       assert.ok(head.includes(NON_AUTHZ_PROVING_PATHS), kind)
-      assert.match(head, /tenancy_canary \/ access_control is no default/, kind)
+      assert.match(head, /tenancy_canary \/ intra_tenant_rbac is no default/, kind)
     }
   })
 

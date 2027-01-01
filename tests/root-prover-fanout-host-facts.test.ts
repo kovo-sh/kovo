@@ -79,6 +79,7 @@ function surface() {
         authenticated: true,
         status,
         locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
         wireObservedServedIdParams: [],
         attestedOwners: [],
       }
@@ -153,7 +154,7 @@ describe('the unproved facts', () => {
     answer('GET', '/keys', 'bob', 403)
     const facts = (): RootFooterFacts => ({
       ...{ money: moneyLeft(10, 0), spendUsd: 0, secondsLeft: null },
-      ...{ maxChildren: 0, activeChildren: 0, idleSlots: 0 },
+      ...{ maxChildren: 0, activeChildren: 0, activeAuditors: 0, idleSlots: 0 },
       labCopy: { kind: 'idle' },
       openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
       servedLeads: [],
@@ -161,7 +162,14 @@ describe('the unproved facts', () => {
       provesRun: { authz: 0, nonAuthz: 0 },
       confirmed: { authz: 0, nonAuthz: 0 },
       transportErrorUnresolved: 0,
-      rejectSplit: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      rejectSplit: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
       forbidden: { forbidden: 0, sends: 0 },
       ...{ personaExchanges: [], authenticatedSends: [], surfaceCollapse: '', boardLeads: 0 },
       ...{
@@ -179,9 +187,9 @@ describe('the unproved facts', () => {
     const first = renderRootFooterDelta(rootFooterSegments(facts()), FRESH_ROOT_FOOTER)
     assert.ok(first.text.includes(` ${getOnly} idle_worker_slots=0 `), first.text)
     assert.ok(first.text.endsWith(` ${open}`), first.text)
-    const left = 'left=$10.00 (100%) / none'
+    const left = 'left=$10.00 (100%) / none active_children=0 idle_worker_slots=0'
     const again = renderRootFooterDelta(rootFooterSegments(facts()), first.state)
-    assert.equal(again.text, left, 'an unchanged count is not repeated')
+    assert.equal(again.text, left, 'no unchanged count but the worker ones is repeated')
     prove('DELETE', '/keys/7')
     prove('DELETE', '/keys/7', 'bob')
     const closed = renderRootFooterDelta(rootFooterSegments(facts()), again.state)

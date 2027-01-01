@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto'
-import { describe, it, type TestContext } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import {
   OriginBudgetBreaker,
@@ -41,6 +41,7 @@ import {
   testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -440,7 +441,11 @@ describe('5. settlement hold, timeout headroom and explore resets', () => {
       const res = await fetch(`${wire.origin}${wire.path}`, { method: wire.method })
       return { status: res.status, headers: {}, bodyText: await res.text() }
     }
-    const st = createTestSeamBridgeState('run-w1e2', createTestExecutionSeam(), counters)
+    const st = createTestSeamBridgeState(
+      'run-w1e2',
+      createTestExecutionSeam({ storage: realRunStore(after, { runs: ['run-w1e2'] }).store }),
+      counters,
+    )
     const { proveSend } = createSeamSend(st, new Set(), () => {}, transport as never)
     const send = (method: string, hopCustody: HopCustody) =>
       proveSend(

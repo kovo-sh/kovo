@@ -174,7 +174,7 @@ async function sealedBy(calls: readonly { readonly oracle: string; readonly mode
 
 test('live: alias and mode seal the sub-oracle, and each keeps its lead on one endpoint', async () => {
   const run = await sealedBy([
-    { oracle: 'protocol_state', mode: 'step_up_bypass' },
+    { oracle: 'step_up_bypass', mode: 'step_up_bypass' },
     { oracle: 'jwt_oauth_bypass' },
     { oracle: 'step_up_bypass' },
   ])

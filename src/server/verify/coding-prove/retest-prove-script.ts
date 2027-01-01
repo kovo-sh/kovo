@@ -11,7 +11,7 @@
  * `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
  * / `retest_rate_limited` (a dead session or a rate limiter is never a fix).
  * A universal proof's finding is judged on the claims it holds (`settledClaims`): a sibling claim's confirmation never
- * reproduces it.
+ * reproduces it, and a finding that holds several is `fixed` only when the round refuted every one of them.
  * An SQL round the retest could not re-probe for statement containment (no DB statement journal in a trial lab) was
  * judged by its response windows alone: its refutation is `retest_statement_journal_unavailable` unless those same windows
  * confirmed the finding (`queryEvidence`) or the unpatched baseline reproduced under them (a blind sink confirmed by its
@@ -472,24 +472,17 @@ function classifyConfirmed(
     : { verdict: 'inconclusive', reasonCode: 'retest_confirmed_another_claim' }
 }
 
-function classifySettled(
-  outcome: ProofScriptOutcome,
-  artifact: PersistedProveArtifact,
-): {
-  verdict: ProveScriptRetestVerdict
-  reasonCode: string
-} {
-  if (outcome.confirmed) return classifyConfirmed(outcome, artifact)
-  if (outcome.errorClass) {
-    return { verdict: 'inconclusive', reasonCode: `retest_${outcome.errorClass}` }
-  }
-  // Round 1 re-confirmed, Round 2 did not: the contract violation still partially reproduces, never `fixed`.
-  if (outcome.round === 2) return { verdict: 'inconclusive', reasonCode: 'retest_round2_diverged' }
-  if (!outcome.reasonCode) return { verdict: 'inconclusive', reasonCode: 'retest_unsettled' }
+type RetestClassification = { verdict: ProveScriptRetestVerdict; reasonCode: string }
+
+/** One rejected claim of the retest round, read on the round's own decisive probe. */
+function classifyRejection(
+  code: string,
+  mutatedInput: ProofScriptOutcome['mutatedInput'],
+  { decisive }: ProofScriptOutcome,
+): RetestClassification {
   // `fixed` needs a positive, explicitly classified kernel refutation, or the kernel's refusal code for this proof's own
   // probe (no refutation of a sibling attempt, but the patched target denying the reproduced access); a host setup / plumbing code (e.g. a 503 on the
   // owner setup) or an unclassified code never judged the probe, so it stays inconclusive (fail closed).
-  const code = outcome.reasonCode
   if (!isKernelRefutation(code) && !isProbeRefusalCode(code)) {
     const rejectClass = isClassifiedRejectCode(code)
       ? classifyKernelRejectCode(code)
@@ -499,14 +492,69 @@ function classifySettled(
   // A query differential's failed true arms are a fix only when the target served the benign baseline and refused every
   // mutated arm: an input-validation patch answers `400` / `422`, which is no access decision but is the fixed control.
   if (code === TRUE_ARM_ERROR)
-    return outcome.mutatedInput === 'refused'
+    return mutatedInput === 'refused'
       ? { verdict: 'fixed', reasonCode: `kernel_refuted:${code}` }
       : { verdict: 'inconclusive', reasonCode: 'retest_mutated_input_undecided' }
   // Any other must rest on a decisive probe the target answered with an access decision: a missing / ambiguous probe
   // or an undecided answer (a 5xx, a 429, a dead session) observed no fixed control (NEON-01c).
-  if (outcome.decisive?.probe?.accessDecision !== 'observed')
+  if (decisive?.probe?.accessDecision !== 'observed')
     return { verdict: 'inconclusive', reasonCode: 'retest_probe_access_unobserved' }
-  return { verdict: 'fixed', reasonCode: `kernel_refuted:${outcome.reasonCode}` }
+  return { verdict: 'fixed', reasonCode: `kernel_refuted:${code}` }
+}
+
+/**
+ * Whether the round judged every one of the `held` claims. A sibling reject names its oracle; the headline names none, so
+ * it stands for at most one claim. A chain composite settles over its oracle's single hops and has no reject of its own.
+ */
+function judgedEveryClaim(
+  held: readonly SettledProofClaim[],
+  siblings: NonNullable<ProofScriptOutcome['candidateRejects']>,
+): boolean {
+  const unmatched = siblings.map(r => r.oracle)
+  const owed = held.filter(
+    c =>
+      c.settledAs.kind === 'mode' ||
+      !held.some(o => o.settledAs.kind === 'mode' && o.oracle === c.oracle),
+  )
+  const unjudged = owed.filter(({ oracle }) => {
+    const at = unmatched.indexOf(oracle)
+    if (at >= 0) unmatched.splice(at, 1)
+    return at < 0
+  })
+  return unjudged.length <= 1
+}
+
+/** A finding that holds several claims is `fixed` only when the round refuted each of them, whichever one is the headline. */
+function classifyHeldSiblings(
+  headline: RetestClassification,
+  outcome: ProofScriptOutcome,
+  { settledClaims }: PersistedProveArtifact,
+): RetestClassification {
+  const held = settledClaims.filter((c, i) => settledClaims.findIndex(o => isSameClaim(o, c)) === i)
+  if (headline.verdict !== 'fixed' || held.length <= 1) return headline
+  const siblings = outcome.candidateRejects ?? []
+  if (!judgedEveryClaim(held, siblings))
+    return { verdict: 'inconclusive', reasonCode: 'retest_held_claim_unjudged' }
+  // `mutatedInput` is the headline's own fact: a sibling's failed true arms stay undecided.
+  const open = siblings
+    .map(r => classifyRejection(r.reasonCode, undefined, outcome))
+    .find(c => c.verdict !== 'fixed')
+  return open ?? headline
+}
+
+function classifySettled(
+  outcome: ProofScriptOutcome,
+  artifact: PersistedProveArtifact,
+): RetestClassification {
+  if (outcome.confirmed) return classifyConfirmed(outcome, artifact)
+  if (outcome.errorClass) {
+    return { verdict: 'inconclusive', reasonCode: `retest_${outcome.errorClass}` }
+  }
+  // Round 1 re-confirmed, Round 2 did not: the contract violation still partially reproduces, never `fixed`.
+  if (outcome.round === 2) return { verdict: 'inconclusive', reasonCode: 'retest_round2_diverged' }
+  if (!outcome.reasonCode) return { verdict: 'inconclusive', reasonCode: 'retest_unsettled' }
+  const headline = classifyRejection(outcome.reasonCode, outcome.mutatedInput, outcome)
+  return classifyHeldSiblings(headline, outcome, artifact)
 }
 
 /** Re-execute a persisted proof script with fresh host-minted values and map the kernel verdict to a retest one. */

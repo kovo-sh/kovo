@@ -1,6 +1,12 @@
+import { assertNever } from '../../../shared/run-status.ts'
 import type { MintedCredentialReachWitness } from '../../core/ports/sealed-effect-witness.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { authorityGainEffectOf, contestedGainOf } from './authority-gain.ts'
+import {
+  authorityGainEffectOf,
+  contestedGainOf,
+  type AuthorityGain,
+  type ContestedGain,
+} from './authority-gain.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
 import { mintedReachEffectOf } from './minted-reach-effect.ts'
 import { rowStateUniverseOf, sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
@@ -36,8 +42,9 @@ export const mintedReachClaimOf = (
   scope === 'access_control' && plane === 'state' ? mintedReachEffectOf(snapshot, probe) : null
 
 /**
- * A request that only answered, whose answer issued a credential that opened another principal's data in a later read. It
- * upgrades `served_only` alone: a refusal, a disclosure and a changed state each stand as they are.
+ * A request whose answer issued a credential that a later request reached another principal's data with. It says more than
+ * a bare answer, and more than the row or the value the request itself changed. A refusal, a disclosure and every other
+ * effect stand as they are.
  */
 export function withMintedCredentialReach(
   snapshot: KernelInputSnapshotV1,
@@ -45,9 +52,42 @@ export function withMintedCredentialReach(
   probe: KisFact | undefined,
   axes: ClaimAxes,
 ): ObtainedSettlement {
-  if (settled.kind !== 'source_only' || settled.witness.kind !== 'served_only') return settled
+  if (settled.kind === 'refused') return settled
+  if (settled.kind === 'source_only' && settled.witness.kind !== 'served_only') return settled
+  if (settled.kind === 'obtained' && settled.effect.kind !== 'state_delta') return settled
   const effect = probe === undefined ? null : mintedReachClaimOf(snapshot, probe, axes)
   return effect === null ? settled : { kind: 'obtained', effect, bearing: settled.bearing }
+}
+
+/**
+ * A withdrawal says only that another principal lost a read, so every effect that shows more of the same write stands instead:
+ * a settled delta, an account it handed over, or what a credential it issued opened.
+ */
+const isOutranked = (
+  snapshot: KernelInputSnapshotV1,
+  settled: ObtainedSettlement,
+  probe: KisFact,
+  gain: AuthorityGain,
+): boolean =>
+  gain.change === 'read_withdrawn' &&
+  (settled.kind === 'obtained' ||
+    credentialTakeoverEffectOf(snapshot, probe) !== null ||
+    mintedReachEffectOf(snapshot, probe) !== null)
+
+/**
+ * A withdrawal or an opened write is not credited beside a read of the actor's own that a write before the probe may have
+ * opened: that write may be what authorised the probe. An opened read is credited only when the probe alone explains it.
+ */
+function isUndercut(gain: AuthorityGain, contested: ContestedGain): boolean {
+  switch (contested.kind) {
+    case 'uncontested':
+    case 'cause_in_doubt':
+      return false
+    case 'may_authorise_probe':
+      return gain.change !== 'read_opened'
+    default:
+      return assertNever(contested, 'ContestedGain')
+  }
 }
 
 /**
@@ -80,14 +120,17 @@ export function withAuthorityGain(
 
   const input = { snapshot, probe, record }
   const gain = isReach ? null : authorityGainEffectOf(input)
-  if (gain !== null) {
+  const contested: ContestedGain =
+    run.pollution === 'set_aside' ? { kind: 'uncontested' } : contestedGainOf(input)
+  if (
+    gain !== null &&
+    !isUndercut(gain, contested) &&
+    !isOutranked(snapshot, settled, probe, gain)
+  ) {
     const effect = { ...gain, probeExchangeId: gain.causeExchangeId }
     return { settled: { kind: 'obtained', effect, bearing: settled.bearing }, contested: null }
   }
-  if ((settled.kind !== 'source_only' && !isReach) || run.pollution === 'set_aside')
+  if ((settled.kind !== 'source_only' && !isReach) || contested.kind === 'uncontested')
     return { settled, contested: null }
-  const flip = contestedGainOf(input)
-  if (flip === null) return { settled, contested: null }
-  const others = flip.writesBetween.filter(id => id !== probe.exchangeId)
-  return { settled, contested: flipPollution(flip, others) }
+  return { settled, contested: flipPollution(contested.flip, contested.otherWrites) }
 }

@@ -7,7 +7,8 @@
  * lead) unless it is a served state change touching the probed object or actor (`priorRunExchangesOf`): it may be the
  * active grant that explains the access, so it is shown under the neutral slot `prior`. So is a grant only the round's
  * window ties to the probe (`SuspectedGrantFact`), which the document also lists for the reviewer to weigh. Every exchange any other claim field
- * cites is shown. No body is ever shortened: a long one is a whole file on the pass's shared plane (`prior-exchange-bodies.ts`).
+ * cites is shown. What is left out is counted, and its reviewer may read it (`omitted-exchange-tools.ts`).
+ * No body is ever shortened: a long one is a whole file on the pass's shared plane (`prior-exchange-bodies.ts`).
  *
  * Blindness firewall (G4 P2): the `DefenseCaseDoc` type admits ONLY the fields it declares, so no verifier reject code,
  * `why` / `fix` / `docs` / error card / `hint` / `repeatCount` / disposition kind / hypothesis / severity / board note
@@ -39,7 +40,7 @@ import {
   reviewerFactsOf,
   reviewerIdentityReadsOf,
   type CaseBody,
-  type CaseSlot,
+  type ShownSlot,
   type MintedReachRefs,
   type PriorAccountAccess,
   type ReviewerFact,
@@ -54,6 +55,12 @@ import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
 import type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
 import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'
 import type { ActorOwnerRelation } from './actor-standing.ts'
+import type { WritePersistence } from './authority-write-opening.ts'
+import {
+  omittedCatalogOf,
+  type CaseOmittedExchange,
+  type OmittedExchangeCatalog,
+} from './omitted-exchange-tools.ts'
 import type { OwnerReference } from './pre-write-owner.ts'
 import type { RecordedHeader } from './replay-provenance.ts'
 import { vaultCredentialOwnersOf } from './vault-credential-match.ts'
@@ -81,7 +88,7 @@ export type CaseExchangeRow = {
   readonly requestReplayHeaders: readonly RecordedHeader[]
   readonly responseReplayHeaders: readonly RecordedHeader[]
 } & (
-  | { readonly slot: Exclude<CaseSlot, 'prior'> }
+  | { readonly slot: Exclude<ShownSlot, 'prior'> }
   | {
       readonly slot: 'prior'
       /** The broker's record order over the whole run. */
@@ -108,7 +115,7 @@ export type CaseOwnerIdentityRead = CaseIdentityRead & {
 }
 
 /** The attorney's ENTIRE case input: nothing outside these fields can be projected (blindness by construction). */
-export interface DefenseCaseDoc {
+export interface DefenseCaseDoc extends OmittedExchangeCatalog {
   readonly contract: string
   readonly operation: string
   readonly actor: CaseParty | 'none'
@@ -147,18 +154,39 @@ export interface DefenseCaseDoc {
   readonly siblingSpans: SymmetricSiblingSpanPool
 }
 
-/** The same refusal and later served read, with the controls that establish the access change. */
-export interface CaseAuthorityGain {
+/** Who holds the access an opened request shows. */
+type CaseGrantee =
+  | { readonly kind: 'actor' | 'issued_credential' }
+  | { readonly kind: 'persona'; readonly party: CaseParty }
+
+/**
+ * One request answered differently before and after the probe, with the controls that establish the access change. The run
+ * recorded each control, but the capsule may not carry its exchange row (`not_shown`).
+ */
+export type CaseAuthorityGain = {
   readonly probe: string
-  readonly grantee:
-    | { readonly kind: 'actor' | 'issued_credential' }
-    | { readonly kind: 'persona'; readonly party: CaseParty }
   readonly before: CaseReadAnswer
   readonly after: CaseReadAnswer
-  /** The run recorded these controls, but the capsule may not carry their exchange rows. */
-  readonly otherPrincipal: CaseReadAnswer | 'not_shown'
-  readonly anonymous: CaseReadAnswer | 'not_shown'
-}
+} & (
+  | {
+      readonly change: 'read_opened'
+      readonly grantee: CaseGrantee
+      readonly otherPrincipal: CaseReadAnswer | 'not_shown'
+      readonly anonymous: CaseReadAnswer | 'not_shown'
+    }
+  | {
+      readonly change: 'read_withdrawn'
+      readonly reader: CaseParty
+      readonly otherPrincipal: CaseReadAnswer | 'not_shown'
+      /** The same reader's later served read: its session still worked. */
+      readonly sessionAlive: CaseReadAnswer | 'not_shown'
+    }
+  | {
+      readonly change: 'persisted_write_opened'
+      readonly grantee: CaseGrantee
+      readonly persistence: WritePersistence
+    }
+)
 
 /** Input one party stored that ran as script in another's browser: a host-witnessed fact, in the case file's own tokens. */
 export interface CaseStoredExecution {
@@ -231,7 +259,7 @@ export type CaseMintedCredential =
       readonly tokenClaims: string | 'opaque'
     }
 
-/** A read that the credential issued by the probe opened, in the case file's own tokens; the credential is never shown. */
+/** A request that the credential issued by the probe opened, in the case file's own tokens; the credential is never shown. */
 export interface CaseMintedReach {
   readonly probe: string
   readonly actor: CaseParty
@@ -239,8 +267,12 @@ export interface CaseMintedReach {
   readonly read: CaseReadAnswer
   /** The same read without that credential. */
   readonly refused: CaseReadAnswer & { readonly when: MintedReachRefs['control']['kind'] }
-  /** The persona whose planted value the read served. */
+  /** The persona whose data the read served: a value planted as it, or the identity its own account read shows. */
   readonly counterparty: CaseParty
+  /** That persona's own read of the same address, only when the served data is its identity and no planted value. */
+  readonly ownAccountRead?: CaseReadAnswer
+  /** Present only where `read` is a write: what one reader was answered before and after it. */
+  readonly changedRecord?: { readonly before: CaseReadAnswer; readonly after: CaseReadAnswer }
 }
 
 export interface CasePreWriteOwner {
@@ -309,14 +341,22 @@ function redactedBodyOf(
 /** What a reader is shown in place of a value the probe wrote and a session then signed in with. */
 const SIGN_IN_VALUE_MARK = '[sign-in value withheld]'
 
-/** Host-drawn neutral tokens for every distinct value (`prefix<n>`; the draw decides which value gets which token). */
-function tokensFor(values: readonly string[], prefix: string, draw: HostDraw): Map<string, string> {
-  const distinct = [...new Set(values)]
+/**
+ * Host-drawn neutral tokens for every distinct value (`prefix<n>`; the draw decides which value gets which token). Those
+ * `named` already keep theirs.
+ */
+function tokensFor(
+  values: readonly string[],
+  prefix: string,
+  draw: HostDraw,
+  named: ReadonlyMap<string, string> = new Map(),
+): ReadonlyMap<string, string> {
+  const fresh = [...new Set(values)].filter(v => !named.has(v))
   const order = shuffled(
-    distinct.map((_, i) => i + 1),
+    fresh.map((_, i) => named.size + i + 1),
     draw,
   )
-  return new Map(distinct.map((v, i) => [v, `${prefix}${order[i]}`]))
+  return new Map([...named, ...fresh.map((v, i) => [v, `${prefix}${order[i]}`] as const)])
 }
 
 export interface DefenseCaseInput {
@@ -425,13 +465,11 @@ function caseDocOf(
     ...runSecrets,
     ...(signedIn?.withheldValues ?? []).map(value => ({ value, placeholder: SIGN_IN_VALUE_MARK })),
   ]
-  const facts = [...reviewed.facts]
-    .map((f, i) => ({ f, i }))
-    .sort(
-      (a, b) =>
-        (a.f.seq ?? Number.MAX_SAFE_INTEGER) - (b.f.seq ?? Number.MAX_SAFE_INTEGER) || a.i - b.i,
+  const inOrder = (recorded: readonly ReviewerFact[]): readonly ReviewerFact[] =>
+    recorded.toSorted(
+      (a, b) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER),
     )
-    .map(({ f }) => f)
+  const facts = inOrder(reviewed.facts)
   const tenantOfHandle = new Map(personas.map(p => [p.handle, p.tenantRef]))
   const isAnon = (f: ReviewerFact): boolean => f.isAnonymous
   const probe = facts.find(f => f.exchangeId === slots.probe)
@@ -447,11 +485,10 @@ function caseDocOf(
     ...(minted === null || minted.mintActor === null ? [] : [minted.mintActor]),
     ...(reached === null ? [] : [reached.counterparty]),
   ]
-  const personaTokens = tokensFor(
-    [
-      ...facts.flatMap(f => (isAnon(f) ? [] : [f.actorPersona!])),
-      ...siblingPersonas.map(p => p.handle),
-    ],
+  const handlesOf = (of: readonly ReviewerFact[]): readonly string[] =>
+    of.flatMap(f => (isAnon(f) ? [] : [f.actorPersona!]))
+  let personaTokens = tokensFor(
+    [...handlesOf(facts), ...siblingPersonas.map(p => p.handle)],
     'P',
     draw,
   )
@@ -459,12 +496,11 @@ function caseDocOf(
     f.actorTenant ?? (f.actorPersona === null ? null : (tenantOfHandle.get(f.actorPersona) ?? null))
   const tenantOfPersona = (p: ReviewerPersona): string | null =>
     p.tenantRef ?? tenantOfHandle.get(p.handle) ?? null
-  const tenantTokens = tokensFor(
+  const tenantsOf = (of: readonly ReviewerFact[]): readonly string[] =>
+    of.flatMap(f => tenantOf(f) ?? [])
+  let tenantTokens = tokensFor(
     [
-      ...facts.flatMap(f => {
-        const t = tenantOf(f)
-        return t === null ? [] : [t]
-      }),
+      ...tenantsOf(facts),
       ...siblingPersonas.flatMap(p => {
         const t = tenantOfPersona(p)
         return t === null ? [] : [t]
@@ -495,7 +531,7 @@ function caseDocOf(
     fork: forkOf(x.universe),
   })
   const grants = new Set(reviewed.priorRunGrants)
-  const slotOf = (id: string): CaseSlot =>
+  const slotOf = (id: string): ShownSlot =>
     grants.has(id) ? 'prior' : (slots.nameOf.get(id) ?? 'other')
   const byId = new Map(facts.map(f => [f.exchangeId, f]))
   const anchor = slots.anchor === null ? undefined : byId.get(slots.anchor)
@@ -518,22 +554,34 @@ function caseDocOf(
     contentType === null ? null : redact(contentType, secrets)
   const headersOf = (headers: readonly RecordedHeader[]): readonly RecordedHeader[] =>
     headers.map(([name, value]) => [name, redact(value, secrets)])
+  const recordedOf = (f: ReviewerFact) => ({
+    party: partyOf(f),
+    fork: forkOf(f.universe),
+    status: f.status,
+    request: redactedBodyOf(f.request, secrets, canaries),
+    response: redactedBodyOf(f.response, secrets, canaries),
+    requestContentType: typeOf(f.requestContentType),
+    responseContentType: typeOf(f.responseContentType),
+    requestReplayHeaders: headersOf(f.requestReplayHeaders),
+    responseReplayHeaders: headersOf(f.responseReplayHeaders),
+  })
   const rows = facts.map((f, i): CaseExchangeRow => {
     const slot = slotOf(f.exchangeId)
-    const recorded = {
-      step: i + 1,
-      party: partyOf(f),
-      fork: forkOf(f.universe),
-      status: f.status,
-      request: redactedBodyOf(f.request, secrets, canaries),
-      response: redactedBodyOf(f.response, secrets, canaries),
-      requestContentType: typeOf(f.requestContentType),
-      responseContentType: typeOf(f.responseContentType),
-      requestReplayHeaders: headersOf(f.requestReplayHeaders),
-      responseReplayHeaders: headersOf(f.responseReplayHeaders),
-    }
+    const recorded = { step: i + 1, ...recordedOf(f) }
     return slot === 'prior' ? { ...recorded, slot, seq: f.seq } : { ...recorded, slot }
   })
+  /** Asked for last: what the case file shows keeps its tokens, whatever is left out. */
+  const omittedExchangesOf = (): readonly CaseOmittedExchange[] => {
+    const omitted = inOrder(reviewed.omittedFacts)
+    personaTokens = tokensFor(handlesOf(omitted), 'P', draw, personaTokens)
+    tenantTokens = tokensFor(tenantsOf(omitted), 'T', draw, tenantTokens)
+    return omitted.map((f, i) => ({
+      ...{ exchangeId: `r${i + 1}`, seq: f.seq, method: f.method.toUpperCase() },
+      afterStep: f.seq === null ? null : facts.filter(s => s.seq !== null && s.seq < f.seq!).length,
+      target: redact(withOperationSuffix(requestTargetOf(f), f.opId), secrets),
+      ...recordedOf(f),
+    }))
+  }
   const identityReadOf = (r: ReviewerIdentityRead): CaseIdentityRead => ({
     operation: `${r.method.toUpperCase()} ${redact(requestTargetOf(r), secrets)}`,
     fork: forkOf(r.universe),
@@ -567,15 +615,31 @@ function caseDocOf(
     if (gain === 'none') return 'none'
     const controlOf = (id: string): CaseReadAnswer | 'not_shown' =>
       byId.has(id) ? answerOf(id) : 'not_shown'
+    const probe = readAnswerOf(gain.causeExchangeId).exchangeId
+    if (gain.change === 'read_withdrawn') {
+      const { party: reader, ...after } = readAnswerOf(gain.afterRefusedExchangeId)
+      return {
+        ...{ change: gain.change, probe, reader, after },
+        before: answerOf(gain.beforeServedExchangeId),
+        otherPrincipal: controlOf(gain.superiorServedExchangeId),
+        sessionAlive: controlOf(gain.victimSessionAliveId),
+      }
+    }
     const { party, ...after } = readAnswerOf(gain.afterServedExchangeId)
-    return {
-      probe: readAnswerOf(gain.causeExchangeId).exchangeId,
-      grantee:
-        gain.grantee.kind === 'persona' ? { kind: 'persona', party } : { kind: gain.grantee.kind },
-      before: answerOf(gain.beforeRefusedExchangeId),
-      after,
-      otherPrincipal: controlOf(gain.superiorServedExchangeId),
-      anonymous: controlOf(gain.anonRefusedExchangeId),
+    const { kind } = gain.grantee
+    const grantee: CaseGrantee = kind === 'persona' ? { kind, party } : { kind }
+    const opened = { probe, grantee, before: answerOf(gain.beforeRefusedExchangeId), after }
+    switch (gain.change) {
+      case 'read_opened':
+        return {
+          ...{ change: gain.change, ...opened },
+          otherPrincipal: controlOf(gain.superiorServedExchangeId),
+          anonymous: controlOf(gain.anonRefusedExchangeId),
+        }
+      case 'persisted_write_opened':
+        return { change: gain.change, ...opened, persistence: gain.persistence }
+      default:
+        return assertNever(gain, 'AuthorityGain')
     }
   }
   const anonymousWriteOf = (): DefenseCaseDoc['anonymousWrite'] => {
@@ -617,12 +681,23 @@ function caseDocOf(
     read,
     control,
     counterparty: owner,
+    ownAccountRead,
+    changedRecord,
   }: MintedReachRefs): CaseMintedReach => {
     const { exchangeId, party } = readAnswerOf(issuer)
     return {
       ...{ probe: exchangeId, actor: party, carrier, read: answerOf(read) },
       refused: { ...answerOf(control.exchangeId), when: control.kind },
       counterparty: partyOfPersona(owner),
+      ...(ownAccountRead === null ? {} : { ownAccountRead: answerOf(ownAccountRead) }),
+      ...(changedRecord === null
+        ? {}
+        : {
+            changedRecord: {
+              before: answerOf(changedRecord.before),
+              after: answerOf(changedRecord.after),
+            },
+          }),
     }
   }
   const { storedExecution: ran } = reviewed
@@ -706,5 +781,6 @@ function caseDocOf(
     ...(reached === null ? {} : { mintedReach: mintedReachOf(reached) }),
     hostMints: canaries,
     siblingSpans: NO_SIBLING_SPANS,
+    ...omittedCatalogOf(omittedExchangesOf()),
   }
 }

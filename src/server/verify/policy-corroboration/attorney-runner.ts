@@ -111,6 +111,7 @@ import {
   type FirstReviews,
 } from './first-review.ts'
 import { briefOfCase, prepareInSteps, type PreparedPass } from './prepared-pass.ts'
+import type { ExchangeReadSink, OmittedExchangeCatalog } from './omitted-exchange-tools.ts'
 import type { PriorExchangeBody } from './prior-exchange-bodies.ts'
 import { packetOf } from './review-packet.ts'
 import { reviewPlanOf } from './review-plan.ts'
@@ -129,7 +130,8 @@ export type { AbstainedOutcome, LeadAbstention, LeadJudgedOutcome } from './atto
  * `VerdictOffer` half (label order, fact scope, decoded operation) is what the decoder checks the call against. No field
  * can carry what an earlier judge or worker said about the lead (`WithholdsPriorJudgment`).
  */
-export interface AttorneyBrief extends VerdictOffer, WithholdsPriorJudgment {
+export interface AttorneyBrief
+  extends VerdictOffer, OmittedExchangeCatalog, WithholdsPriorJudgment {
   readonly leadId: string
   readonly system: string
   readonly caseFile: string
@@ -193,13 +195,15 @@ export type VerdictCorrection = (args: unknown) => Promise<string | null>
 /**
  * The injected attorney: every `argue` call is one fresh, isolated conversation. One that ends without asking `correctionOf`
  * is checked all the same after it ended, and then nothing is sent back. `spanClaims` is the fresh-context
- * check every would-be conviction passes (an offline replay injects its own explicit one).
+ * check every would-be conviction passes (an offline replay injects its own explicit one). `exchangeRead` is told of each omitted
+ * exchange the conversation reads, before the verdict that may rest on it.
  */
 export interface AttorneyPort {
   readonly argue: (
     brief: AttorneyBrief,
     signal: AbortSignal,
     correctionOf: VerdictCorrection,
+    exchangeRead: ExchangeReadSink,
   ) => Promise<AttorneyInvocation>
   readonly spanClaims: SpanClaimCheck
 }
@@ -288,7 +292,7 @@ export interface Tier2JudgedSummary {
   readonly peakSandboxes: number
   /** How the provider's health paced the pass. */
   readonly burst: BurstTelemetry
-  /** What the fresh-context span-claim check reported on would-be convictions and on policy text an acquittal rests on. */
+  /** What the fresh-context span-claim check reported on would-be convictions and on the policy text or ceiling an acquittal rests on. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
   /** Convictions with a contradicted or unestablished claim that went back to their reviewer (at most one per review). */
   readonly spanClaimsSentBack: number
@@ -360,10 +364,10 @@ const settle = (
 /** The one caller of `record`, and of `onAbstain` for an argued case. */
 function recordSettled(
   pass: Tier2JudgedPass,
-  { lead, shown, entry }: BriefedCase,
+  { lead, shown, entry, brief }: BriefedCase,
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome {
-  const { verdict, reply } = settled.review
+  const { verdict, reply, retrievedExchangeIds } = settled.review
   switch (verdict.tier) {
     case 'abstain': {
       const outcome: AbstainedOutcome = {
@@ -373,6 +377,8 @@ function recordSettled(
           assessment: verdict,
           reply,
           observedDenialCount: shown.denials,
+          omittedExchangeCount: brief.omittedCount,
+          retrievedExchangeIds,
           acquittalKey: sealAcquittal(pass.repo.intakeHeadSha, entry, settled),
         },
       }
@@ -506,7 +512,7 @@ export async function runTier2JudgedPass(
   /** The packet the timeline knows a case by: the one its first reviewer read. */
   const shownAs = (c: BriefedCase): BriefedCase => early.get(c)?.sealed ?? c
   function* planned(): Generator<void, PreparedPass> {
-    const prepared = yield* prepareInSteps(pass, hostDrawOf(pass.random))
+    const prepared = yield* prepareInSteps(pass, hostDrawOf(pass.random), settlementFaulted)
     for (const c of prepared.briefed) {
       const claimed = firstReviews.claim(c)
       if (claimed !== null) early.set(c, claimed)

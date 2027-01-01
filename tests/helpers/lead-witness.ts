@@ -1,15 +1,16 @@
 /** Test inputs of the post-loop review: a lead's read-back witness, and a close's recorded evidence. */
+import { createHash } from 'node:crypto'
 import { ownWitnessRefOf, type StoredLeadWitnesses, type StoredWitnessRef } from '../../src/lead.ts'
 import { createSeamTrace } from '../../src/server/core/ports/run-graph.ts'
-import {
-  readRunEvidence,
-  type RunEvidence,
-  type RunEvidenceStore,
-} from '../../src/server/orchestration/run-evidence.ts'
+import { readRunEvidence, type RunEvidence } from '../../src/server/orchestration/run-evidence.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
+import { assignments, brokerExchanges } from '../../src/server/storage/schema.ts'
 import type { Store } from '../../src/server/store.ts'
 import { hydrateWireFact } from '../../src/server/verify/leads/run-wire-rows.ts'
-import { saveKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  saveKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { createConfirmedOperationLedger } from '../../src/server/verify/leads/lead-admission.ts'
 import {
   settleWitnessEffect,
@@ -19,6 +20,7 @@ import type {
   LeadWitness,
   LeadWitnesses,
 } from '../../src/server/verify/policy-corroboration/unified-intake.ts'
+import { realRunStore } from './real-run-store.ts'
 
 /** `snapshot` as the witness `kisSnapshotId` of `lead`, under the lead's own provenance. */
 export const leadWitness = (
@@ -41,16 +43,13 @@ export const evidenceOf = (
   runId: string,
 ): RunEvidence => readRunEvidence({ storage, trace }, runId, createConfirmedOperationLedger())
 
-/**
- * A stored lead's own witness, read back and settled under the run's evidence. A test may hand a store holding only the
- * reads its rows need.
- */
+/** A stored lead's own witness, read back and settled under the run's evidence. */
 export function reviewedWitness(
-  storage: unknown,
+  storage: Store,
   runId: string,
   lead: Partial<StoredVerificationLead>,
 ): WitnessSettlement & Pick<LeadWitness, 'snapshot'> {
-  const evidence = evidenceOf({ storage: storage as RunEvidenceStore }, runId)
+  const evidence = evidenceOf({ storage }, runId)
   const stored = {
     ...{ admitClass: null, rejectCode: null, kisSnapshotId: null, operationKey: '' },
     ...{ exchangeIds: [], evidence: {} },
@@ -63,6 +62,53 @@ export function reviewedWitness(
   const settled = settleWitnessEffect(snapshot, effects, evidence.authority)
   evidence.release()
   return { snapshot, ...settled }
+}
+
+/** One exchange of a run, in record order. An absent `body` is an empty answer, an absent `forkId` an unattested one. */
+export interface RunHit {
+  readonly id: string
+  readonly origin: string
+  readonly who: string | null
+  readonly method: string
+  readonly path: string
+  readonly status: number
+  readonly forkId?: string | null
+  readonly body?: string
+}
+
+/** `reviewedWitness` of the lead `sealed` admits, in a run whose store holds `hits` and that one capsule. */
+export function reviewedAmong(hits: readonly RunHit[], sealed: KernelInputSnapshotV1) {
+  using teardown = new DisposableStack()
+  const runId = 'run-1'
+  const { store } = realRunStore(fn => teardown.defer(fn), { runs: [runId] })
+  const common = { runId, scopeRevision: 0, createdAt: Date.now() }
+  const assignmentId = 'explore'
+  store.db
+    .insert(assignments)
+    .values({
+      ...common,
+      ...{ id: assignmentId, phase: 'investigation', status: 'running', goalRevision: 0 },
+      ...{ sessionId: 's', parentFactIds: [], sourceOrigins: [], title: 't', objective: 'o' },
+    })
+    .run()
+  for (const { who, path, origin, forkId = null, body = '', ...hit } of hits)
+    store.db
+      .insert(brokerExchanges)
+      .values({
+        ...{ ...common, ...hit, assignmentId, origin, finalOrigin: origin, redirectOrigins: [] },
+        ...{ pathAndQuery: path, personaHandle: who, forkId, reqHeaders: {} },
+        ...{ mediaType: body === '' ? '' : 'application/json', bodyPreview: body },
+        respHeaders: body === '' ? {} : { 'content-type': 'application/json' },
+        ...{ bodySha256: createHash('sha256').update(body).digest('hex'), extent: 'whole' },
+        durationMs: 1,
+      })
+      .run()
+  const saved = saveKernelInputSnapshot(store, sealed, { runId })
+  if (!saved.saved) throw new Error('the capsule was not sealed')
+  return reviewedWitness(store, runId, {
+    kisSnapshotId: saved.row.id,
+    admitClass: 'premise_gap',
+  })
 }
 
 /**

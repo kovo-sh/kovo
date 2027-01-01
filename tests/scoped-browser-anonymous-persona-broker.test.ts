@@ -102,6 +102,7 @@ function runtimeOf(trace: Trace, broker: RequestBroker) {
             pageOrigin: req.origin,
             persona: req.persona,
             brokerScope: {},
+            beforeWireSend: async () => undefined,
             quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY,
             requestGuard: req.requestGuard ?? { kind: 'unguarded' },
             secrets: [],

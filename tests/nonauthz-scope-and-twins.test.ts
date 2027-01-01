@@ -118,7 +118,7 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
       })
 
   test('a state-plane defect claim keeps its bare answer apart from a write that shows nothing', () => {
-    assert.deepEqual(settle('protocol_state', 'json'), {
+    assert.deepEqual(settle('serial_twin_race', 'json'), {
       kind: 'source_only',
       witness: { kind: 'bare_answer', probeExchangeId: 'probe', status: 200 },
       bearing: 'wire_only',
@@ -126,7 +126,7 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
   })
 
   test('a state-plane write whose row change a sensor attested is source_only: a safe app writes it too', () => {
-    const settled = settle('protocol_state', 'json', 'POST', SENSOR_SAW_MUTATION)
+    const settled = settle('serial_twin_race', 'json', 'POST', SENSOR_SAW_MUTATION)
     assert.ok(settled.kind === 'source_only' && settled.witness.kind === 'bare_delta')
   })
 
@@ -191,13 +191,17 @@ describe('reviewer contract', () => {
   // acquittal may state as its grant, in the tool alone, has no live decoy run recorded either. The inherited and
   // unfiltered-option checks are now only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   // The class of the cited defect a conviction may name, in `system` and the tool, had 12 live decoy reviews: no false positive,
-  // but too few to settle the rate.
+  // but too few to settle the rate. The credential minted above the actor's own tier, and the token an unguarded read handed the
+  // actor, which is no grant, in `system` and the claim check alone, have had no live run yet: they are held for one before they merge.
+  // The same holds for the kind of a missing fact, in the tool, and the omitted exchanges a reviewer read, in the claim check,
+  // and for the recorded response type that the claim check's PROBE guide names: no rule of that text changed with it.
+  // So does the explicit exemption or open mode that runs before the cited restriction, in `system` and the claim check.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'b46dd74bb04719b6e83cf881aed0254c0af5907565aebec50d2aaa79ad496269',
-      'b2b661056501c96cfc7da1229110a7da843d4dab749903c08cfd1064c15ca9a3',
-      'f2964ffca2037e23f30bbd9904de0f88c0e15cbf366ccee953bcd603b2335cf1',
+      '3398addaf35d6934d332e2b257a296f92800edd56514c73c847bdbbc6a472bb3',
+      '71ec09e1b508436858cecebeb1882ccc2329315d5fe65e645eae273a4d8c99b1',
+      '4818e976366ab9e51f9b654a10f002a7c091ac364bb5cd2f099c15f70c56c174',
     ])
   })
 })

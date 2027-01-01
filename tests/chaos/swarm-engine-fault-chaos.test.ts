@@ -52,7 +52,6 @@ import {
   type RootBrain,
   seamLlm,
   synthPool,
-  textReply,
   toolReply,
 } from '../helpers/engine-chaos-harness.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
@@ -159,13 +158,13 @@ test('429 + first-event stall storm on two profiles: the healthy third serves ev
       kernel: { runProofScript: async i => confirmed(i.oracle, `rcpt-${++receipts}`) },
     })
     const run = await runEngine(rt)
-    const diag = JSON.stringify({ run, events: events.map(e => [e.kind, e.detail?.failureKind]) })
+    const diag = JSON.stringify({ run, events: events().map(e => [e.kind, e.detail?.failureKind]) })
     assert.equal(run.kind, 'completed', diag)
     assert.ok(run.kind === 'completed')
     assert.equal(run.result.confirmedCount, 1, diag)
     assert.equal(c('stop.finished'), 1, `the Root's finish_scan ended the run: ${diag}`)
     const failoverKinds = new Set(
-      events.filter(e => e.kind === 'v9.option7.provider_failover').map(e => e.detail?.failureKind),
+      events('v9.option7.provider_failover').map(e => e.detail.failureKind),
     )
     assert.ok(failoverKinds.has('rate_limited'), `a 429 failed over: ${diag}`)
     assert.ok(failoverKinds.has('stall_timeout'), `a first-event stall failed over: ${diag}`)
@@ -357,11 +356,15 @@ async function stopMidSettlement(deadlineMs: number | undefined) {
     if (!isRoot(view))
       return view.results.length === 0
         ? proveReply('w1-prove-write', WRITE_OP)
-        : textReply('w1-done', 'area covered')
+        : toolReply('w1-done', 'end_task', { summary: 'area covered' })
     const n = view.results.length
     if (n === 0) return proveReply('prove-read', READ_OP)
     if (n === 1)
-      return toolReply('spawn', 'spawn_worker', { area: 'svc/items', brief: 'prove the write' })
+      return toolReply('spawn', 'spawn_worker', {
+        duty: 'prover',
+        area: 'svc/items',
+        brief: 'prove the write',
+      })
     if (!roundEntered) return bashReply('wait-round', 'true')
     if (!stopSent) {
       stopSent = true
@@ -487,9 +490,17 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget', rounds: 'set
       const n = view.results.length
       if (n === 0) return proveReply('prove-read', READ_OP)
       if (n === 1)
-        return toolReply('spawn-a', 'spawn_worker', { area: 'svc/a', brief: 'prove the write' })
+        return toolReply('spawn-a', 'spawn_worker', {
+          duty: 'prover',
+          area: 'svc/a',
+          brief: 'prove the write',
+        })
       if (n === 2)
-        return toolReply('spawn-b', 'spawn_worker', { area: 'svc/b', brief: 'prove the delete' })
+        return toolReply('spawn-b', 'spawn_worker', {
+          duty: 'prover',
+          area: 'svc/b',
+          brief: 'prove the delete',
+        })
       return bashReply(`busy-${n}`, 'true')
     }
     const { pool } = synthPool(server, brain, [clean])
@@ -754,9 +765,15 @@ test('a host builtin that throws on the Root is an exit-3 result: the sibling pr
   const brain: RootBrain = view => {
     const n = view.results.length
     if (!isRoot(view))
-      return n === 0 ? proveReply('w1-prove', WRITE_OP) : textReply('w1-done', 'area covered')
+      return n === 0
+        ? proveReply('w1-prove', WRITE_OP)
+        : toolReply('w1-done', 'end_task', { summary: 'area covered' })
     if (n === 0)
-      return toolReply('spawn', 'spawn_worker', { area: 'svc/items', brief: 'prove the write' })
+      return toolReply('spawn', 'spawn_worker', {
+        duty: 'prover',
+        area: 'svc/items',
+        brief: 'prove the write',
+      })
     if (roundLive && !graphAsked) {
       graphAsked = true
       // The plane says the graph is ready, but its database cannot be opened.

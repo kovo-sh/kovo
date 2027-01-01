@@ -34,18 +34,35 @@ line, or the `npx` or `npm` line with `@latest` (`@next` for a prerelease). Its 
 An install made with `KOVO_INSTALL_REF` set to one commit has no update; install a branch or the newest release instead.
 When Kovo itself says to update, it prints the exact command for this install.
 
+If `message` says that the new server is still at work on Kovo's database, nothing has failed: run the same command again, which goes
+on waiting. Do not go back or stop Kovo then, unless the user asks for it.
+
 If an update does not work, its error says whether the version before can still open Kovo's database; when it cannot,
 `remediation[].command` is `kovo upgrade --back --json`, which puts back the copy that Kovo saved before it changed the
 database. What was done in Kovo since the update is lost to the older version, so it answers `needs_human` first: ask the
-user, and only after a yes run its `remediation[].command`. Then run the commands it returns, which install and start the version before.
+user, and only after a yes run its last `remediation[].command`. Then run the commands it returns, which install and start the version before.
+That version can start the labs again. Kovo keeps a lab off when it cannot tell that the folder at its path is still the lab's:
+relay what `message` says about it. When `kovo lab boot` commands come first in that `remediation[]`, advise the user to settle those labs
+first: run each one only after the user confirmed its folder, then go back again. The last command goes back all the same. The lab's data stays, and after the next update the `kovo lab boot` command named there starts it,
+after a question to the user. `message` also has the command that removes the newer database: run it only when the user asks for that.
+On Windows it may name files of the user's own containers that stay in Kovo's sandbox until the next update; relay that too.
 
 ## Setting up on a remote machine (SSH)
 
-Over SSH (a dev VM, a cloud box), the browser sign-in cannot finish: it returns to `localhost` on the Kovo machine,
-not on the computer running the browser. Kovo detects this, starts no browser sign-in, and returns `needs_human` with
-`data.remote: true` and `data.signInUrl: null`. Its `message` holds the steps for the user (create a key, run one line
-in their own terminal) and `remediation[0].command` holds that line, already shaped for the
-user's shell. Relay them in full. The general fallback for that line:
+Over SSH (a dev VM, a cloud box), the normal sign-in link cannot finish: it returns to `localhost` on the Kovo machine,
+not on the computer running the browser. Kovo detects this and gives a link whose page shows a code. The user opens it on any
+device, approves Kovo and pastes the code into the chat; you run `kovo setup --json --signin-code <code>`.
+
+- The code works once and ends 10 minutes after the page showed it; the link itself ends after 15 minutes. A code that has ended, was
+  used or is from an earlier link is refused, and the answer has a new link.
+- The code may go through the chat: without a secret that only Kovo's process on this computer has, nobody can use it. After a
+  restart of the computer that secret is gone, and the next `kovo setup --json` gives a new link.
+- In a container or a remote desktop Kovo cannot tell: `kovo setup --json --signin-code` without a code gives such a link anywhere.
+  A user who forwards the sign-in port themselves gets the other link over SSH with `kovo setup --json --browser-signin`.
+- What looks like a key is not used and not sent: Kovo says so, and the user should delete that key, because others may have read it.
+
+The second way is a key that the user makes and types into one line in their own terminal. `message` has that line, already shaped for
+the user's shell. The general fallback for it:
 
 - macOS or Linux: `~/.kovo/bin/kovo setup --key-prompt`
 - Windows (PowerShell): `& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`
@@ -453,9 +470,9 @@ dashboard beyond `127.0.0.1` and never suggest a third-party tunnel service.
 When a scan of the lab app finishes, Kovo writes readable results into the repo, in `.kovo/runs/<run-id>/`
 (gitignored): `report.md` (summary and one section per finding: severity, route, proof, how to reproduce; the findings
 Kovo saw live and judged, but did not prove, have a part of their own), `findings.json` (`level` tells the two apart),
-`findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted; the full evidence stays in the
-dashboard. To (re)write any run, use `kovo runs export <run-id> --json` (its `data.export.report` is the path); add
-`--repo <path>` when `data.export.kind` is `skipped` and the user names the repo.
+`findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted, and the source lines of a finding
+are named, not quoted; the full evidence stays in the dashboard. To (re)write any run, use `kovo runs export <run-id> --json`
+(its `data.export.report` is the path); add `--repo <path>` when `data.export.kind` is `skipped` and the user names the repo.
 
 ## Uninstall details
 

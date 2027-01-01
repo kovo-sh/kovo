@@ -20,6 +20,7 @@ import {
   type InProcessExecutionSeamOptions,
   type InProcessPersonaConfig,
 } from '../../src/server/app/in-process-execution-seam.ts'
+import { poolReauthOf } from '../../src/server/app/compose/compose-app.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
 import { type BrokerOptions, RequestBroker } from '../../src/server/boundary/transport/broker.ts'
@@ -30,6 +31,7 @@ import {
   buildCodingSwarmRuntimeFromSeam,
   type SeamCodingSwarmRuntime,
 } from '../../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
+import type { WorkerShellPool } from '../../src/server/engine/worker-shell-pool.ts'
 import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 import { holdEnv } from './env-hold.ts'
@@ -100,10 +102,16 @@ export interface SeamScanRuntimeOptions {
   readonly resolve?: BrokerOptions['resolve']
   /** The broker's upstream-login mint (session-ending rounds re-mint a persona per round); absent => none. */
   readonly mintIsolatedSession?: BrokerOptions['mintIsolatedSession']
+  /** The run's money; absent => $1. */
+  readonly budgetUsd?: number
+  /** The Docker boundary of the run's worker containers; absent => every worker runs on host-only scratch. */
+  readonly workerShellPool?: WorkerShellPool
 }
 
 export interface SeamScanRuntime extends SeamCodingSwarmRuntime {
   readonly cell: InProcessExecutionSeam
+  /** The cell's session pool, which a hosted run's renewal clock drives. */
+  readonly sessions: PersonaAuthManager['sessions']
   /** Bridge counters merged over the cell's `seam.in_process.*` counters (live until `dispose()`). */
   counters(): Readonly<Record<string, number>>
   /** Close the bridge, then the cell, its broker, Store and data dir (idempotent). */
@@ -247,6 +255,7 @@ async function bindSeamScanRuntime(
   env: Disposable,
 ): Promise<SeamScanRuntime> {
   const { storage, canaryBroker, release: removeStore } = await cellHost(choice, opts.canaryBroker)
+  const personaAuth = new PersonaAuthManager()
   let cell: InProcessExecutionSeam
   // Caller-composed (not cell-owned): the warm pooled Chromium lives until this runtime closes it.
   let browser: ScopedBrowser | null = null
@@ -258,12 +267,14 @@ async function bindSeamScanRuntime(
       resolve: opts.resolve ?? (async () => [{ address: '127.0.0.1', family: 4 }]),
       ...(opts.mintIsolatedSession ? { mintIsolatedSession: opts.mintIsolatedSession } : {}),
     })
+    // As `Execution` wires its own broker: every re-login goes through the pool.
+    broker.setReauth(poolReauthOf(personaAuth))
     cell = await createInProcessExecutionSeam({
       storage,
       repo: opts.repoDir ? { kind: 'whitebox', repoDir: opts.repoDir } : { kind: 'blackbox' },
       services: {
         broker,
-        personaAuth: new PersonaAuthManager(),
+        personaAuth,
         canaryBroker,
         ...(opts.browser ? { browser: (browser = new ScopedBrowser(broker, { storage })) } : {}),
       },
@@ -272,7 +283,7 @@ async function bindSeamScanRuntime(
       capabilityTier: opts.capabilityTier ?? 3,
       goal: opts.goal ?? 'Seam scan runtime test cell',
       personas: Object.entries(opts.personas ?? {}).map(([id, wire]) => personaConfig(id, wire)),
-      budgetUsd: 1,
+      budgetUsd: opts.budgetUsd ?? 1,
       maxRpsPerOrigin: maxRpsPerOriginCeiling,
       maxDurationMs: opts.maxDurationMs ?? 60_000,
       signal: new AbortController().signal,
@@ -286,10 +297,14 @@ async function bindSeamScanRuntime(
   }
   let bridge: ReturnType<typeof buildCodingSwarmRuntimeFromSeam>
   try {
+    const { swarmRuntime } = cell.seam
     const seam =
-      opts.forkUniverse || opts.planeCaptures
+      opts.forkUniverse || opts.planeCaptures || opts.workerShellPool
         ? {
             ...cell.seam,
+            ...(opts.workerShellPool && swarmRuntime
+              ? { swarmRuntime: { ...swarmRuntime, workerShellPool: opts.workerShellPool } }
+              : {}),
             ...(opts.forkUniverse ? { v9ForkUniverse: opts.forkUniverse } : {}),
             ...(opts.planeCaptures ? { v9PlaneCaptures: opts.planeCaptures } : {}),
           }
@@ -323,6 +338,7 @@ async function bindSeamScanRuntime(
         broker.send(persona, { ...req, url: new URL(req.url, opts.target).href }),
     } satisfies SeamCodingSwarmRuntime['broker'],
     cell,
+    sessions: personaAuth.sessions,
     counters: () => ({ ...cell.counters(), ...bridge.snapshot().counters }),
     dispose,
   }) as SeamScanRuntime

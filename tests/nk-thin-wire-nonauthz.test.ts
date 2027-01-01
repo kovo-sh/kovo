@@ -224,7 +224,7 @@ describe('clean twins keep their vetoes', () => {
   })
 
   test('the same CRUD write under a state-plane defect claim is reviewed from source', () => {
-    assert.equal(crudWrite('protocol_state', WIRE_ONLY).kind, 'source_only')
+    assert.equal(crudWrite('serial_twin_race', WIRE_ONLY).kind, 'source_only')
   })
 
   test('tenancy_canary: own mint and a no-op POST are refused', () => {
@@ -240,7 +240,7 @@ describe('clean twins keep their vetoes', () => {
     assert.equal(settle('tenancy_canary', { method: 'POST' }, WIRE_ONLY), 'source_only')
   })
 
-  for (const oracle of ['temporal_revocation', 'mixed_op_race', 'protocol_state'])
+  for (const oracle of ['temporal_revocation', 'mixed_op_race', 'serial_twin_race'])
     test(`${oracle}: a state-plane non-authz POST is refused on a no-op`, () => {
       assert.equal(settle(oracle, { method: 'POST' }, SENSOR_SAW_NOOP), 'db_sensor_confirmed_noop')
       assert.equal(settle(oracle, { method: 'POST' }, WIRE_ONLY), 'source_only')
@@ -254,13 +254,14 @@ describe('the declared effect plane', () => {
     assert.ok(sinks.every(routeSettlesNonAuthz))
   })
 
-  test('exactly the four cross-site browser routes claim cross_site_boundary', () => {
+  test('exactly the cross-site routes claim cross_site_boundary', () => {
     const crossSite = describeOracles().filter(r => r.spec.effectPlane === 'cross_site_boundary')
     assert.deepEqual(crossSite.map(r => r.canonical).sort(), [
       'browser_clickjacking',
       'browser_csrf',
       'browser_cswsh',
       'browser_sso',
+      'csrf_bypass',
     ])
   })
 

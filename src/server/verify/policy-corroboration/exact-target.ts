@@ -14,6 +14,7 @@ import {
   probedObjectOf,
   type ProbedObject,
 } from './wire-facts.ts'
+import { jsonScalarsIn } from './json-scalars.ts'
 
 type QueryPair = readonly [name: string, value: string]
 
@@ -41,12 +42,10 @@ const queryPairsOf = (pathAndQuery: string): QueryPair[] => {
 
 /** Nothing but blanks and host mints: a value the host invented names no object of the application. */
 function namesNothing(value: unknown, minted: readonly string[]): boolean {
-  const blank = (v: unknown): boolean => {
-    if (v === null || v === undefined) return true
-    if (typeof v === 'string') return v.replaceAll('\0', '').trim() === ''
-    return typeof v === 'object' && Object.values(v).every(blank)
-  }
-  return blank(maskMinted(value, minted))
+  const isBlank = (v: unknown): boolean =>
+    v === null || v === undefined || (typeof v === 'string' && v.replaceAll('\0', '').trim() === '')
+  const scalars = jsonScalarsIn(maskMinted(value, minted), null, () => null)
+  return scalars.every(([, scalar]) => isBlank(scalar))
 }
 
 /** Whether the body states a value of the application's own (one no codec reads as fields states its whole text). */

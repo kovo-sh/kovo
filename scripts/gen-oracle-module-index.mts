@@ -96,10 +96,9 @@ const GENERATED_HEADER = [
 ]
 
 /**
- * How a module names the modes it settles: `admitModes`, the single `selectMode` a row not yet migrated exports, or
- * neither (its default mode).
+ * How a module names the modes it settles: `admitModes`, or none (its default mode).
  */
-type ModeExport = 'admitModes' | 'selectMode' | 'default'
+type ModeExport = 'admitModes' | 'default'
 
 /** One built-in route row `oracles/<id>.route.ts` and its routing-table position. */
 export interface DiscoveredRouteSpec {
@@ -195,27 +194,20 @@ function propertyOf(obj: ts.ObjectLiteralExpression, name: string): ts.Expressio
 function optionalExport(
   rel: string,
   sf: ts.SourceFile,
-  name: 'roleSlots' | 'admitModes' | 'selectMode',
+  name: 'roleSlots' | 'admitModes',
 ): { readonly present: boolean; readonly errors: string[] } {
   const n = exportedConsts(sf, name).length
   const why = `${rel}: expected at most one top-level \`export const ${name}\`, found ${n}`
   return { present: n === 1, errors: n > 1 ? [why] : [] }
 }
 
-/** Which mode export a module holds; both at once is a fail-closed reason. */
+/** Which mode export a module holds. */
 function modeExportOf(
   rel: string,
   sf: ts.SourceFile,
 ): { readonly modes: ModeExport; readonly errors: string[] } {
-  const [admit, select] = [
-    optionalExport(rel, sf, 'admitModes'),
-    optionalExport(rel, sf, 'selectMode'),
-  ]
-  const both = `${rel}: exports both \`admitModes\` and \`selectMode\`; keep \`admitModes\``
-  return {
-    modes: admit.present ? 'admitModes' : select.present ? 'selectMode' : 'default',
-    errors: [...admit.errors, ...select.errors, ...(admit.present && select.present ? [both] : [])],
-  }
+  const { present, errors } = optionalExport(rel, sf, 'admitModes')
+  return { modes: present ? 'admitModes' : 'default', errors }
 }
 
 /** The mode export of one v8 family candidate `oracles/<id>.candidate.ts` (or why it cannot be discovered). */
@@ -502,25 +494,14 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
       }
 }
 
-const MODE_SUFFIX = { admitModes: 'admit_modes', selectMode: 'select_mode' } as const
-
 /** The generated spec index source for a discovered route set (pure; byte-stable for the same set). */
 export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex): string {
   const slotted = [...routes.filter(r => r.roleSlots), ...candidates].map(r => r.id)
   const judged = [...routes, ...candidates]
   const modeBinding = (r: DiscoveredCandidate): string[] =>
-    r.modes === 'default' ? [] : [`${r.modes} as ${r.id}_${MODE_SUFFIX[r.modes]}`]
-  const modeEntry = (r: DiscoveredCandidate): string => {
-    switch (r.modes) {
-      case 'admitModes':
-        return `${r.id}_${MODE_SUFFIX.admitModes}`
-      case 'selectMode':
-        return `oneMode(${r.id}_${MODE_SUFFIX.selectMode})`
-      case 'default':
-        return 'routeDefaultMode'
-    }
-  }
-  const isBridged = judged.some(r => r.modes === 'selectMode')
+    r.modes === 'default' ? [] : [`admitModes as ${r.id}_admit_modes`]
+  const modeEntry = (r: DiscoveredCandidate): string =>
+    r.modes === 'default' ? 'routeDefaultMode' : `${r.id}_admit_modes`
   return [
     ...GENERATED_HEADER,
     '/**',
@@ -533,7 +514,6 @@ export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex):
     '  RouteAdmitModes,',
     '  RouteAdmitModesIndex,',
     '  RouteCanSettleIndex,',
-    ...(isBridged ? ['  RouteSelectMode,'] : []),
     `} from '${CONTRACT_IMPORT}'`,
     importLine('RouteRow', ROW_HELPERS_IMPORT, true),
     ...routes.flatMap(r =>
@@ -579,15 +559,6 @@ export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex):
     "/** A candidate exporting no `admitModes` settles under its route's default mode. */",
     "const routeDefaultMode: RouteAdmitModes = () => [{ mode: null, phase: 'mutates_target' }]",
     '',
-    ...(isBridged
-      ? [
-          '/** A row still exporting the single `selectMode` claims that one mode. */',
-          'const oneMode =',
-          '  (selectMode: RouteSelectMode): RouteAdmitModes =>',
-          "  f => [{ mode: selectMode(f), phase: 'mutates_target' }]",
-          '',
-        ]
-      : []),
     ...objectLiteral(
       'ROUTE_ADMIT_MODES',
       judged.flatMap(r => entryLines(r.id, modeEntry(r))),

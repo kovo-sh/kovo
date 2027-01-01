@@ -83,11 +83,27 @@ export function h2Headers(
 }
 
 /**
+ * Watch a just-opened request `stream` for the peer's END_STREAM flag, the only proof that an h2 body is whole (RFC 9113
+ * §8.1). Node has no event for it and also ends the readable of a stream that a reset, a GOAWAY or a lost connection cut,
+ * even with `rstCode` 0. But it marks a cut stream closed before it ends the readable, and END_STREAM ends an open one.
+ */
+export function watchH2EndStream(stream: ClientHttp2Stream): () => boolean {
+  let endStream = false
+  const push = stream.push.bind(stream)
+  stream.push = (chunk, encoding) => {
+    if (chunk === null && !stream.closed) endStream = true
+    return push(chunk, encoding)
+  }
+  return () => endStream
+}
+
+/**
  * Extract the response body from an h2 stream via the shared {@link readCappedResponseBody} (a `text/event-stream`
  * stream settles through its bounded SSE capture and is cancelled with `NGHTTP2_CANCEL` on a budget cut).
  */
 export function collectH2Body(
   stream: ClientHttp2Stream,
+  endStreamSeen: () => boolean,
   exchange: WireExchangeHead,
   headers: IncomingHttpHeaders,
   cap: number,
@@ -109,8 +125,7 @@ export function collectH2Body(
       wholeBodyMaxBytes,
       label: 'HTTP/2 stream',
       isDone: () => settled,
-      // Node ends the readable of a dropped stream too: only one closed without an error code delivered its whole body.
-      wireComplete: () => stream.readableEnded && (stream.rstCode ?? 0) === 0,
+      wireComplete: () => stream.readableEnded && endStreamSeen(),
       cancelWire: () => stream.close(8 /* NGHTTP2_CANCEL */),
       settle: body => {
         settled = true

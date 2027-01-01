@@ -12,10 +12,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
-import { newProject, newRun } from '../src/domain.ts'
+import { after, describe, it, type TestContext } from 'node:test'
 import { operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   isHttpOperationMethodKey,
   isOpenApiDocument,
@@ -26,9 +24,9 @@ import { finalizePhase0DiscoverySurface } from '../src/server/discovery/provider
 import { ingestDeclaredSurface } from '../src/server/discovery/providers/phase0/declared-surface.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 import { closeSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
-import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
-import { Store } from '../src/server/store.ts'
+import type { Store } from '../src/server/store.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 after(closeSharedUntrustedComputePool)
 
@@ -137,38 +135,16 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
       '/admin': { get: { security: [{ oauth: ['admin', 'read'], key: [] }, { bearer: [] }] } },
     },
   })
-  const grant = { canRead: (origin: string) => origin === ORIGIN } as unknown as Grant
   const signal = new AbortController().signal
 
-  const withRun = async (
-    use: (storage: Store, runId: string, dir: string) => void | Promise<void>,
-    content = spec,
-  ): Promise<void> => {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-declared-literal-'))
-    const storage = new Store(join(dir, 'data'))
-    try {
-      const project = storage.createProject(
-        newProject.parse({ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] }),
-      )
-      storage.importProjectSpec({
-        requestId: randomUUID(),
-        projectId: project.id,
-        kind: 'openapi',
-        name: 'api',
-        content,
-      })
-      const { id } = storage.createRun(
-        newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'declared' }),
-      )
-      try {
-        await use(storage, id, dir)
-      } finally {
-        runAllRunDisposers(id)
-      }
-    } finally {
-      storage.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
+  /** A run on the app whose project has the imported spec `content`. */
+  const withRun = (t: TestContext, content = spec) => {
+    const { grant, run, stored } = realGrant(t, { environment: 'public', origins: [ORIGIN] })
+    const { store: storage, projectId } = stored
+    storage.importProjectSpec({
+      ...{ requestId: randomUUID(), projectId, kind: 'openapi', name: 'api', content },
+    })
+    return { grant, storage, runId: run.id }
   }
   const templatesOf = (storage: Store, runId: string, source: string): string[] =>
     storage
@@ -177,90 +153,90 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
       .map(r => r.pathTemplate)
       .sort()
 
-  it('an imported spec keeps one endpoint per declared path', () =>
-    withRun(async (storage, runId) => {
-      await ingestDeclaredSurface({
-        storage,
-        runId,
-        scopeRevision: 1,
-        origins: [ORIGIN],
-        grant,
-        reposDir: undefined,
-        staticSnapshot: undefined,
-        signal,
-      })
-      assert.deepEqual(templatesOf(storage, runId, 'openapi'), [
-        ...LITERALS.slice(0, 2),
-        '/files/:id',
-        ...LITERALS.slice(2),
-      ])
-    }))
+  it('an imported spec keeps one endpoint per declared path', async t => {
+    const { grant, storage, runId } = withRun(t)
+    await ingestDeclaredSurface({
+      storage,
+      runId,
+      scopeRevision: 1,
+      origins: [ORIGIN],
+      grant,
+      reposDir: undefined,
+      staticSnapshot: undefined,
+      signal,
+    })
+    assert.deepEqual(templatesOf(storage, runId, 'openapi'), [
+      ...LITERALS.slice(0, 2),
+      '/files/:id',
+      ...LITERALS.slice(2),
+    ])
+  })
 
-  it('an imported spec persists its declared security with scopes, AND groups and optional auth', () =>
-    withRun(async (storage, runId) => {
-      await ingestDeclaredSurface({
-        storage,
-        runId,
-        scopeRevision: 1,
-        origins: [ORIGIN],
-        grant,
-        reposDir: undefined,
-        staticSnapshot: undefined,
-        signal,
-      })
-      assert.deepEqual(
-        Object.fromEntries(
-          storage.listEndpoints(runId).map(r => [r.pathTemplate, r.authRequirement]),
-        ),
+  it('an imported spec persists its declared security with scopes, AND groups and optional auth', async t => {
+    const { grant, storage, runId } = withRun(t, SECURED)
+    await ingestDeclaredSurface({
+      storage,
+      runId,
+      scopeRevision: 1,
+      origins: [ORIGIN],
+      grant,
+      reposDir: undefined,
+      staticSnapshot: undefined,
+      signal,
+    })
+    assert.deepEqual(
+      Object.fromEntries(
+        storage.listEndpoints(runId).map(r => [r.pathTemplate, r.authRequirement]),
+      ),
+      {
+        '/undeclared': null,
+        '/public': 'anonymous',
+        '/optional': 'bearer|anonymous',
+        '/admin': 'oauth[admin,read]+key|bearer',
+      },
+    )
+  })
+
+  it('a repo spec keeps its literals while observed Base62 / UUID ids fold onto :id', t => {
+    const { grant, storage, runId } = withRun(t)
+    const repoRoot = mkdtempSync(join(tmpdir(), 'kovo-declared-literal-'))
+    t.after(() => rmSync(repoRoot, { recursive: true, force: true }))
+    writeFileSync(join(repoRoot, 'openapi.json'), spec)
+    for (const id of ['Ab3dE5fG7hJ9kL2m', '550e8400-e29b-41d4-a716-446655440000'])
+      operationLedgerForRun(runId).record(
         {
-          '/undeclared': null,
-          '/public': 'anonymous',
-          '/optional': 'bearer|anonymous',
-          '/admin': 'oauth[admin,read]+key|bearer',
+          origin: ORIGIN,
+          method: 'GET',
+          routeTemplate: `/seen/${id}`,
+          opKey: `GET /seen/${id}`,
+          transport: 'rest',
+          isReadOperation: true,
+          bodyShape: [],
+          headerNames: [],
+        },
+        {
+          persona: null,
+          stateId: '0',
+          disposition: 'sent',
+          delivery: 'fulfilled',
+          source: 'wire',
         },
       )
-    }, SECURED))
-
-  it('a repo spec keeps its literals while observed Base62 / UUID ids fold onto :id', () =>
-    withRun((storage, runId, dir) => {
-      const repoRoot = join(dir, 'repo')
-      mkdirSync(repoRoot)
-      writeFileSync(join(repoRoot, 'openapi.json'), spec)
-      for (const id of ['Ab3dE5fG7hJ9kL2m', '550e8400-e29b-41d4-a716-446655440000'])
-        operationLedgerForRun(runId).record(
-          {
-            origin: ORIGIN,
-            method: 'GET',
-            routeTemplate: `/seen/${id}`,
-            opKey: `GET /seen/${id}`,
-            transport: 'rest',
-            isReadOperation: true,
-            bodyShape: [],
-            headerNames: [],
-          },
-          {
-            persona: null,
-            stateId: '0',
-            disposition: 'sent',
-            delivery: 'fulfilled',
-            source: 'wire',
-          },
-        )
-      finalizePhase0DiscoverySurface({
-        runId,
-        origins: [ORIGIN],
-        grant,
-        signal,
-        repoRoot,
-        storage,
-      })
-      assert.deepEqual(templatesOf(storage, runId, 'repo_ast'), [
-        ...LITERALS.slice(0, 2),
-        '/files/:id',
-        ...LITERALS.slice(2),
-      ])
-      assert.deepEqual(templatesOf(storage, runId, 'spa_crawl'), ['/seen/:id'])
-    }))
+    finalizePhase0DiscoverySurface({
+      runId,
+      origins: [ORIGIN],
+      grant,
+      signal,
+      repoRoot,
+      storage,
+    })
+    assert.deepEqual(templatesOf(storage, runId, 'repo_ast'), [
+      ...LITERALS.slice(0, 2),
+      '/files/:id',
+      ...LITERALS.slice(2),
+    ])
+    assert.deepEqual(templatesOf(storage, runId, 'spa_crawl'), ['/seen/:id'])
+  })
 })
 
 describe('dropped-operations: static workspace snapshot telemetry', () => {

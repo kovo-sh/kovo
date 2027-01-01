@@ -122,7 +122,9 @@ const target = createServer((req, res) => {
     const [status, value] = await answer(twin === 'vuln' ? 'vuln' : 'clean', req, url, raw, res)
     const { authorization, cookie } = req.headers
     const caller = authorization === undefined && cookie === undefined ? 'anon' : 'user'
-    hits.push(`${caller} ${req.method} ${url.pathname} ${status}`)
+    // The host may ask one page as a made-up account, whose login is nobody's: that is no leg of the round.
+    const isMadeUp = caller === 'user' && authorization !== MEMBER && !cookie?.includes(VICTIM_SID)
+    if (!isMadeUp) hits.push(`${caller} ${req.method} ${url.pathname} ${status}`)
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(JSON.stringify(value))
   })().catch((err: unknown) => {
@@ -192,8 +194,8 @@ const CASES: readonly Case[] = [
       await kovo.probe(() => get(live))`,
   },
   {
-    ...{ name: 'protocol_state step_up_bypass', arm: 'protocol_state' },
-    ...{ oracle: 'protocol_state', mode: 'step_up_bypass' },
+    ...{ name: 'step_up_bypass', arm: 'protocol_state' },
+    ...{ oracle: 'step_up_bypass', mode: 'step_up_bypass' },
     cleanReason: 'step_up_bypass_probe_rejected',
     // Wrong factor, then the host's anonymous replay of it, then the first state read.
     hostLeg: ['user POST /2fa/remove 403', 'anon POST /2fa/remove 401', 'user GET /me 200'],
@@ -205,7 +207,7 @@ const CASES: readonly Case[] = [
     params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`,
   },
   {
-    ...{ name: 'protocol_state csrf_bypass', arm: 'protocol_state', oracle: 'csrf_bypass' },
+    ...{ name: 'csrf_bypass', arm: 'protocol_state', oracle: 'csrf_bypass' },
     cleanReason: 'csrf_bypass_state_not_persisted',
     // The write, its last readback, then the host's anonymous replay of the valid-token control.
     hostLeg: ['user POST /profile 200', 'user GET /profile 200', 'anon POST /profile 401'],

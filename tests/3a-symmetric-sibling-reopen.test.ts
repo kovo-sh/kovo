@@ -44,7 +44,7 @@ const addedTo = ({ briefs }: Pass): string => {
 const decidedBy = (run: Pass) => {
   const { bodies, id } = run.rows()
   const row = leadRows(id, bodies, false).find(r => r.leadId === 'held')!
-  return buildReviewPage(run.events, row.reviewId!, text => text, null)?.second?.decidedBy
+  return buildReviewPage(run.events(), row.reviewId!, text => text, null)?.second?.decidedBy
 }
 
 describe('1. a conviction reopens once on lines it never read', () => {

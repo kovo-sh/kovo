@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
+import { ATTACHMENTS_DIR_ENV } from '../scripts/lib/dispatch-attachments.mts'
 import {
   autoFallbackApplicability,
   buildAutoFallbackPrompt,
@@ -150,6 +151,11 @@ test('invocation: each mode gets its own tools, and cyber auth rides the child e
   assert.equal(flagOf(build('review').args, '--tools'), 'Read,Grep,Glob')
   assert.equal(flagOf(build('research').args, '--tools'), 'Read,Grep,Glob,Agent')
   assert.equal(flagOf(build('ops').args, '--tools'), 'Bash,Read,Grep,Glob')
+  const attached = { baseEnv: { ...baseEnv, [ATTACHMENTS_DIR_ENV]: '/r/attachments' } }
+  for (const mode of ['review', 'research']) {
+    assert.equal(flagOf(build(mode, attached).args, '--add-dir'), '/r/attachments', mode)
+    assert.ok(!build(mode).args.includes('--add-dir'), mode)
+  }
   assert.deepEqual(['implement', 'review', 'research', 'ops'].map(claudeWorkerLoadsHooks), [
     true,
     false,

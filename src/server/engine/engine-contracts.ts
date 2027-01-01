@@ -11,6 +11,7 @@ import type {
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
 } from '../core/ports/kovo-scan-runtime.ts'
+import type { PersonaSessionStamp } from '../core/ports/persona-session-stamp.ts'
 import type { JarLineage } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { TurnToolChoice } from '../runtime/llm/provider-wire-capabilities.ts'
@@ -131,6 +132,8 @@ export interface EngineHttpResponse {
   readonly evidenceInvalid?: 'stale_generation'
   /** The broker's doubt that the persona was signed in on the fork that refused it (`responseSessionDoubtOf`). */
   readonly sessionDoubt?: true
+  /** The broker's session stamp (`responsePersonaSessionOf`); absent = the hop was not judged. */
+  readonly personaSession?: PersonaSessionStamp
   readonly stateMutated?: boolean
   readonly crossTenantData?: boolean
   readonly durationMs?: number
@@ -167,6 +170,11 @@ export interface Option7TurnRequest {
   readonly branchId: string
   /** 0-based turn of the `branchId` conversation. */
   readonly turn: number
+  /**
+   * The conversation this one opens with a byte-identical copy of: its provider cache shard and serving profile are reused,
+   * and the wire of the calls it served is known. Absent: a conversation of its own.
+   */
+  readonly forkedFromBranchId?: string
   readonly messages: readonly ContextMessage[]
   readonly toolNames: readonly string[]
   /** Whether this turn must call a tool (absent = `auto`, the wire default). */

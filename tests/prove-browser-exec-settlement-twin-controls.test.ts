@@ -3,6 +3,7 @@
  *   - B3 stored clean-twin parity: 1 pre-plant `control` + 1 post-plant `probe` on the same persona, origin, route
  *     template and query key shape confirms; a persona, route template or query shape drift fails closed as
  *     `browser_exec_twin_parity_drift` and an ambiguous role count as `browser_exec_ambiguous_role`, BEFORE the kernel.
+ *     A settled silent twin whose route alone differs is sealed, and the kernel rejects it (`clean_twin_not_same_page`).
  *   - B4 reflected inert-mint control: the host replays the reflected probe URL with the minted nonce swapped for a
  *     same-length inert mint (same persona, same nonce armed); a silent control confirms without ever occupying a
  *     role slot, a control that still attests (the page fires regardless of the input) fails closed (0 FP) as
@@ -272,13 +273,13 @@ describe('B3 stored clean-twin request-fingerprint parity', () => {
     assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
   })
 
-  it('fails closed when the pre-plant control hits another route template (/profile/a vs /settings/b)', () => {
+  it('seals a route-only drift for the kernel, which rejects it: the pre-plant control hits another route template (/profile/a vs /settings/b)', () => {
     const out = settleSync(
       storedRound({ twinPath: '/settings/b', probePath: '/profile/a' }).state,
       'xss_stored',
     )
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_exec_twin_parity_drift')
+    assert.equal(out.reasonCode, 'clean_twin_not_same_page')
     assert.match(out.hint ?? '', /differ in route_template/)
   })
 
@@ -306,7 +307,7 @@ describe('B3 stored clean-twin request-fingerprint parity', () => {
         'xss_stored',
       )
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'browser_exec_twin_parity_drift')
+      assert.equal(out.reasonCode, 'clean_twin_not_same_page')
       assert.match(out.hint ?? '', /differ in route_template/)
     })
   }

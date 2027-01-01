@@ -2,7 +2,8 @@
  * The Root's raw finish telemetry (C87 M2, Harness Law #3): the per-turn `[host progress]` footer, the run-scoped
  * prove tallies it reads, and the `/kovo-shared/finish-facts.json` spill a `finish_scan` call writes. Raw facts only:
  * no threshold, no share cap and no gate; the footer counts the long lists, and `kovo-board open` names their operations
- * (`board-frontier.ts`). A held `finish_scan` and the spill name each unproved served write.
+ * (`board-frontier.ts`). The lines under it name the open claims on what the app acted on (`root-open-work-lines.ts`), and
+ * the spill each acted write with one.
  * `finish_scan` is held solely by the structural
  * children-in-flight fact (`root-orchestration.ts`); the model's disposition is advisory and recorded beside the
  * receipt-derived `hostVerified` (`confirmed > 0`), so the jq-able spill carries every list in full.
@@ -13,6 +14,7 @@ import type {
   ProofScriptOutcome,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { proofSettlementStateOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import {
@@ -23,6 +25,7 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import type { RootFooterKey } from './host-facts.ts'
+import type { BoardLeadRow } from './board-lead-lifecycle.ts'
 import {
   renderPersonaAuth401Counts,
   renderPersonaLoginRedirects,
@@ -39,15 +42,8 @@ import type { RouteLedgerTally, SurfaceCoverage } from './seam-surface-adapter.t
 import { renderOpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
-import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
-import {
-  namedOpenRowsOf,
-  openRedirectedOf,
-  renderNamedRows,
-  unprovedServedOf,
-  type OpenOperationRow,
-} from './unproved-operations.ts'
-import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import type { LeadAnchor } from './swarm-board.ts'
+import { renderNamedRows, type namedOpenRowsOf } from './unproved-operations.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>
@@ -113,6 +109,8 @@ export interface RejectClassCount {
 
 /** Settled non-confirmed proves by disposition (`proveDispositionOf`): the footer's `reject_split(...)`. */
 export interface RejectSplit {
+  /** Live effects the host attests sealed for the policy review (`proofSettlementStateOf`), never a failed `kernelOpen`. */
+  readonly policySealed: number
   readonly notApplicable: number
   readonly noRound: number
   readonly hostUnarmed: number
@@ -127,6 +125,7 @@ export interface RejectSplit {
 export class ProveRejectTally {
   private readonly counts = new Map<string, number>()
   private readonly split = {
+    policySealed: 0,
     notApplicable: 0,
     noRound: 0,
     hostUnarmed: 0,
@@ -153,7 +152,9 @@ export class ProveRejectTally {
         this.split.hostUnarmed += 1
         break
       case 'kernel_open':
-        this.split.kernelOpen += 1
+        // `effect_policy_open` alone attests no seal: an unsealed round stays `kernel_open`
+        if (proofSettlementStateOf(outcome).kind === 'policy_sealed') this.split.policySealed += 1
+        else this.split.kernelOpen += 1
         break
       case 'transient':
         this.split.transient += 1
@@ -189,6 +190,8 @@ export interface RootFooterFacts {
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
   readonly activeChildren: number
+  /** The auditors among `activeChildren`; the others are provers. */
+  readonly activeAuditors: number
   /** Board leads in state `open`: not claimed, acquitted or confirmed (raw counts, never a gate). */
   readonly openLeads: OpenLeadSplit
   /** The open leads with a verified source line on an operation that served or carried out a request (`served_2xx`), every one. */
@@ -215,7 +218,7 @@ export interface RootFooterFacts {
   readonly refusedWrites: number
   /** Source directories a verified anchor names, of the checkout's live ones (`anchored_dirs`). */
   readonly anchoredDirs: AnchoredDirShare
-  /** Raw surface-ledger counts: the method siblings, `open_work`, and `route_ledger` through `unanchored_sibling_files`. */
+  /** Raw surface-ledger counts: the method siblings, `open_work`, and `route_ledger` through `unanchored_sibling_files`; and the route files. */
   readonly surface: RouteLedgerTally
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
@@ -266,26 +269,6 @@ function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFo
   return [{ key, text: `${key}=${rows.length} (sibling_2xx=${beside})` }]
 }
 
-/** Every write answered `2xx`, then every one only by an attested Post/Redirect/Get, whose access claim is still open. */
-export const unprovedServedWritesOf = (
-  open: readonly OpenOperationRow[],
-): ReturnType<typeof namedOpenRowsOf> =>
-  namedOpenRowsOf([
-    ...unprovedServedOf(open).filter(r => isStateChangingMethod(r.method)),
-    ...openRedirectedOf(open).filter(
-      r => r.attestedPrgWrite === true && r.outstandingProofFamilies.includes('authz'),
-    ),
-  ])
-
-/**
- * The host-fact line a held `finish_scan` answers with: `unproved_served_writes=N [PATCH /a/:id; ...]`, every one named,
- * on a line of its own; `''` when there is none. A fact beside the hold, never a reason for one.
- */
-export function renderUnprovedServedWrites(open: readonly OpenOperationRow[]): string {
-  const named = renderNamedRows(unprovedServedWritesOf(open))
-  return named === '' ? '' : `\n[host facts] unproved_served_writes=${named}`
-}
-
 /**
  * The method-sibling counts: operations and paths a state-changing or server-declared method was never sent to.
  * `route-coverage.json` names every row under the same key, and `finish-facts.json` under `footer.surface.siblings`.
@@ -319,7 +302,8 @@ function openWorkSegment({ surface, openLeads }: RootFooterFacts): RootFooterSeg
 
 /**
  * The footer's segments in render order. Elided segments (`open_leads`, `unsent_mutating_ops`, `get_only_paths`,
- * `unsent_allowed_methods`, `lab_copy`, `uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
+ * `unsent_allowed_methods`, `active_auditors`, `active_provers`, `lab_copy`, `uncollected_reports`,
+ * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none` (`route_coverage` is
  * elided before the first spill). `active_children`, `proves_run`, `anchored_dirs` (`0/0` on a black-box run),
  * `unsent_operations`, `live_routes`, `verbs_sent` and `declared_spec_ops` always render, zeros included.
@@ -327,7 +311,8 @@ function openWorkSegment({ surface, openLeads }: RootFooterFacts): RootFooterSeg
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   const { forbidden: s, rejectSplit: r } = f
   const pct = s.sends > 0 ? Math.round((100 * s.forbidden) / s.sends) : 0
-  const rejects = r.notApplicable + r.noRound + r.hostUnarmed + r.kernelOpen + r.transient
+  const rejects =
+    r.policySealed + r.notApplicable + r.noRound + r.hostUnarmed + r.kernelOpen + r.transient
   return [
     { key: 'left', text: renderRunway(f) },
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
@@ -335,6 +320,8 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...siblingSegments(f.surface.siblings),
     { key: 'idle_worker_slots', text: `idle_worker_slots=${f.idleSlots}` },
     { key: 'max_children', text: `max_children=${f.maxChildren}` },
+    ...counted('active_auditors', f.activeAuditors),
+    ...counted('active_provers', f.activeChildren - f.activeAuditors),
     ...labCopySegment(f.labCopy),
     ...counted('uncollected_reports', f.uncollectedReports),
     { key: 'proves_run', text: `proves_run=${renderSplit(f.provesRun)}` },
@@ -346,7 +333,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
           {
             key: 'reject_split' as const,
             text:
-              `reject_split(not_applicable=${r.notApplicable} no_round=${r.noRound} ` +
+              `reject_split(policy_sealed=${r.policySealed} not_applicable=${r.notApplicable} no_round=${r.noRound} ` +
               `host_unarmed=${r.hostUnarmed} kernel_open=${r.kernelOpen} transient=${r.transient})`,
           },
         ]),
@@ -385,9 +372,17 @@ export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
-/** The segments every delta repeats unchanged: a lab copy still being prepared, and the file behind the counts. */
+/**
+ * The segments every delta repeats unchanged: the live worker and open lead counts the Root spawns or waits by, a lab
+ * copy still being prepared, and the file behind the counts.
+ */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
+    case 'active_children':
+    case 'open_leads':
+    case 'idle_worker_slots':
+    case 'active_auditors':
+    case 'active_provers':
     case 'lab_copy':
     case 'route_coverage':
       return true
@@ -403,8 +398,8 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
  * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do the
- * `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`); every other unchanged segment is stated
- * once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
+ * live worker and open lead counts, the `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`);
+ * every other unchanged segment is stated once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
  */
 export function renderRootFooterDelta(
   segments: readonly RootFooterSegment[],
@@ -427,26 +422,31 @@ export function renderRootFooterDelta(
 
 /**
  * One `kovo-board lead` note (the `board_leads` footer count + `open_lead` row of a `[worker events]` push): its exact route /
- * oracle anchor and its whole text, readable without the board history. The row is the note as posted: its state (open, claimed, acquitted, confirmed) lives in
- * `BoardLeadLifecycle`, where workers claim leads themselves.
+ * oracle anchor and its whole text, readable without the board history, with who holds it and how often it was claimed. Its
+ * other states (acquitted, confirmed) stay in `BoardLeadLifecycle`, where workers claim leads themselves.
  */
 export interface OpenBoardLead extends LeadAnchor {
   readonly seq: number
   readonly workerId: string
   readonly targetArea: string
   readonly text: string
+  /** The worker holding its claim (left out: nobody does). */
+  readonly claimedBy?: string
+  /** `BoardLeadRow.priorAttempts` (left out: never claimed). */
+  readonly priorAttempts?: number
 }
 
-/** Every `kovo-board lead` note in `events` (board order), as its row without the note's tags (`kind`, `audience`, `authorship`, `input`) and posted path. */
-export function boardLeadRows(events: readonly SwarmBoardEvent[]): OpenBoardLead[] {
-  const rows: OpenBoardLead[] = []
-  for (const e of events)
-    if (e.kind === 'note' && e.audience === 'lead') {
-      const { kind: _note, audience: _lead, routePath: _posted, ...posted } = e
-      const { authorship: _by, input: _named, ...row } = posted
-      rows.push(row)
+/** Each of the board's `leads` as its row, without the note's tags (`kind`, `audience`, `authorship`, `input`) and posted path. */
+export function boardLeadRows(leads: readonly BoardLeadRow[]): OpenBoardLead[] {
+  return leads.map(({ lead, state, priorAttempts }) => {
+    const { kind: _note, audience: _lead, routePath: _posted, ...posted } = lead
+    const { authorship: _by, input: _named, ...row } = posted
+    return {
+      ...row,
+      ...(state.kind === 'claimed' ? { claimedBy: state.workerId } : {}),
+      ...(priorAttempts > 0 ? { priorAttempts } : {}),
     }
-  return rows
+  })
 }
 
 /** The spill doc on the run-shared plane (`/kovo-shared/finish-facts.json`, the latest `finish_scan` call). */
@@ -465,8 +465,8 @@ export interface FinishFacts {
   readonly boardLeads: readonly OpenBoardLead[]
   /** Every refused shared-explore write still open. */
   readonly refusedWrites: readonly RefusedWriteRow[]
-  /** Every write answered `2xx` or by Post/Redirect/Get with no settled access prove, by operation and persona (`unprovedServedWritesOf`). */
-  readonly unprovedServedWrites: ReturnType<typeof unprovedServedWritesOf>
+  /** Every write the app acted on with a proof family still open, by operation and persona (`openActedWritesOf`). */
+  readonly unprovedServedWrites: ReturnType<typeof namedOpenRowsOf>
 }
 
 /** Atomically (re)write the spill. */

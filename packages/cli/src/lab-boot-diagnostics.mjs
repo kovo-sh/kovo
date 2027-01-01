@@ -577,8 +577,11 @@ export const ranOutOfTime = stderr => COMPOSE_TIME_OVER.test(stderr.replaceAll('
  * The services of a start that ran out of time whose health check has not passed yet, when that alone is why: no other service failed
  * and none restarts again and again. A stopped container that this start never came to has not failed. When the engine does not say
  * how the containers are, that is `none`.
- * @typedef {{ kind: 'none' } | { kind: 'starting', services: string[], again: string[] }} StillStarting `again`: the one-shots that
- *   finished in this start and that the next boot runs again
+ * @typedef {{ service: string, exitCode: number | null, restarts: boolean }} EndedService `exitCode`: null while it runs between two
+ *   ends; `restarts`: its restart policy starts it again
+ * @typedef {{ kind: 'none' } | { kind: 'ended', services: EndedService[] }
+ *   | { kind: 'starting', services: string[], again: string[] }} StillStarting `ended`: the services that ended and should not have;
+ *   `again`: the one-shots that finished in this start and that the next boot runs again
  * @param {LabEngine} engine @param {BootStops} boot
  * @param {{ model: import('./lab-oneshot.mjs').OneShotModel, added: import('./lab-oneshot.mjs').OneShotModel,
  *   states: import('./lab-oneshot.mjs').ServiceState[] }} lab `model`: the lab file's; `added`: Kovo's override
@@ -586,12 +589,8 @@ export const ranOutOfTime = stderr => COMPOSE_TIME_OVER.test(stderr.replaceAll('
  */
 export async function stillStarting(engine, boot, { model, added, states }) {
   const services = states.filter(s => s.state === 'running' && s.health === 'starting').map(s => s.service)
-  if (services.length === 0) return { kind: 'none' }
   const once = onceSeeds(model)
   const declared = Object.keys(model.services ?? {})
-  // A seed that is done for good may have no container. Any other service without one is why the start failed.
-  if (declared.some(name => !once.has(name) && !states.some(s => s.service === name))) return { kind: 'none' }
-
   const runs = await serviceRuns(engine, boot.project)
   if (runs.kind === 'unknown') return { kind: 'none' }
   const since = boot.since === null ? Number.NEGATIVE_INFINITY : Date.parse(boot.since)
@@ -599,18 +598,38 @@ export async function stillStarting(engine, boot, { model, added, states }) {
   const ofStart = await statesOfStart(engine, boot, states, new Set())
   const oneShots = new Set([...oneShotServices(model), ...oneShotServices(added)])
   const ended = ofStart.filter(s => !['running', 'created'].includes(s.state) && (s.state !== 'exited' || endedNow(s.service)))
-  if (ended.some(s => !completedOneShot(s, oneShots)) || states.some(s => s.health === 'unhealthy')) return { kind: 'none' }
+  // `compose ps` says 0 for a container that waits for its next start, whatever it ended with.
+  const codeOf = (/** @type {string} */ name) => {
+    const run = runs.runs.find(r => r.service === name)
+    return run === undefined || run.state === 'running' ? null : run.exitCode
+  }
+  /** @type {EndedService[]} */
+  const faults = ended.filter(s => !completedOneShot(s, oneShots))
+    .map(s => ({ service: s.service, exitCode: codeOf(s.service), restarts: s.state === 'restarting' }))
 
   // Between two crashes a container reads as running, and as starting when it has a health check.
   const unproven = states.filter(s => s.state === 'running' && s.health !== 'healthy')
-  const seen = await engine.docker(['inspect', '--type', 'container', '--format', RESTARTS_FORMAT, ...unproven.map(s => s.id)])
-  if (seen.code !== 0) return { kind: 'none' }
-  const restarts = seen.stdout.split(/\r?\n/).filter(line => line.trim() !== '').map(line => line.trim().split(/\s+/))
-  if (restarts.some(([name, count]) => Number(count) > 1 && endedNow(name))) return { kind: 'none' }
+  if (unproven.length > 0) {
+    const seen = await engine.docker(['inspect', '--type', 'container', '--format', RESTARTS_FORMAT, ...unproven.map(s => s.id)])
+    if (seen.code !== 0 && faults.length === 0) return { kind: 'none' }
+    const restarts = seen.code !== 0 ? [] : seen.stdout.split(/\r?\n/).map(line => line.trim().split(/\s+/))
+    for (const [service, count] of restarts)
+      if (Number(count) > 1 && endedNow(service)) faults.push({ service, exitCode: null, restarts: true })
+  }
+  if (faults.length > 0) return { kind: 'ended', services: faults.sort((a, b) => a.service.localeCompare(b.service)) }
+  // A seed that is done for good may have no container. Any other service without one is why the start failed.
+  if (declared.some(name => !once.has(name) && !states.some(s => s.service === name))) return { kind: 'none' }
+  if (services.length === 0 || states.some(s => s.health === 'unhealthy')) return { kind: 'none' }
 
   const again = ended.map(s => s.service).filter(name => declared.includes(name) && !once.has(name))
   return { kind: 'starting', services: services.sort(), again: again.sort() }
 }
+
+/** The sentence for each service that ended and should not have. @param {EndedService[]} services */
+export const endedText = services => services.map(({ service, exitCode, restarts }) => {
+  const code = exitCode === null ? '' : ` with exit code ${exitCode}`
+  return restarts ? ` ${service} keeps ending${code}, and Docker starts it again each time.` : ` ${service} ended${code}.`
+}).join('')
 
 /** How often the restart policy started a container again; a start by Compose sets it back to 0. */
 const RESTARTS_FORMAT = `{{index .Config.Labels "${SERVICE_LABEL}"}} {{.RestartCount}}`

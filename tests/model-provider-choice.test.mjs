@@ -13,6 +13,7 @@ import { pendingKeyFile, runDir } from '../packages/cli/src/openrouter-signin.mj
 import { resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { DEFAULT_PROVIDER, knownProviders, regionsAt } from '../src/domain.ts'
+import { withCodeSignIn } from './helpers/code-sign-in.mjs'
 import { harness, parkedWindows, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const OTHERS = MODEL_PROVIDERS.filter(({ id }) => id !== 'openrouter')
@@ -255,9 +256,9 @@ test('Windows is asked for the variables of the user, too', async t => {
 
 test('OpenRouter stays the first offer, with one sentence about the others, also over SSH', async t => {
   const h = withProviders(t, harness(t))
-  h.setup.browserSignIn = undefined
+  withCodeSignIn(t, h)
   const env = { SSH_TTY: '/dev/pts/1' }
-  const out = await h.run(['setup', '--json'], { env })
+  const out = await h.run(['setup', '--json', '--full'], { env })
   assert.match(out.data.message, /https:\/\/openrouter\.ai\/settings\/keys/)
   assert.equal(out.data.message.split(OTHER_PROVIDERS).length, 2, 'said once')
   const other = await h.run(['setup', '--json', '--model-provider', 'fireworks'], { env })

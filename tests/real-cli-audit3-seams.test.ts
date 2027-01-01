@@ -15,7 +15,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
-import { bashReply, textReply } from './helpers/engine-chaos-harness.ts'
+import { bashReply, toolReply } from './helpers/engine-chaos-harness.ts'
 import {
   assertRefused,
   scanFamily,
@@ -189,7 +189,7 @@ await kovo.probe(id => outsider.fetch('/api/projects/' + id))`,
     bashReply('own-team', 'kovo-run', ATTACH_SEAMS.prove),
     attachProof('/api/tasks', 'json'),
     attachProof('/api/task-forms', 'form'),
-    textReply('report', 'done'),
+    toolReply('report', 'end_task', { summary: 'done' }),
   ],
   violation: 'A project belongs to one org, and nothing compares that org with the caller.',
   reviewRead: null,
@@ -308,8 +308,8 @@ describe('stored browser_exec twins under client-side routing (in process)', () 
       [{ manualProbe, twin: 'fired' }, 'clean_twin_fired'],
       [{ manualProbe, twinAt: LOGIN }, 'browser_exec_clean_twin_missing'],
       [{ manualProbe, twin: 'missing' }, 'browser_exec_clean_twin_missing'],
-      [{ manualProbe, twin: 'missing', manualTwin: login }, 'browser_exec_twin_parity_drift'],
-      [{ manualProbe, twin: 'missing', manualTwin: disguised }, 'browser_exec_twin_parity_drift'],
+      [{ manualProbe, twin: 'missing', manualTwin: login }, 'clean_twin_not_same_page'],
+      [{ manualProbe, twin: 'missing', manualTwin: disguised }, 'clean_twin_not_same_page'],
     ] as const) {
       const out = await settle(null, round)
       assert.deepEqual([out.confirmed, out.reasonCode], [false, reason], out.hint ?? '')

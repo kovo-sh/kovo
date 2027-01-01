@@ -1,8 +1,8 @@
 /**
  * The last check before an advisory bundle is written, and the blinding that keeps lab names out of it to begin with.
  *
- * - `buildRunBlindingMap` / `blindAdvisoryText` replace the run's test-account handles and lab origins with role labels and
- *   `https://target.example` before any prompt or renderer sees them.
+ * - `buildRunBlindingMap` / `blindAdvisoryText` replace the run's test-account handles, sign-in names and lab origins with
+ *   role labels and `https://target.example` before any prompt or renderer sees them.
  * - `assertAdvisoryBundleLeakFree` reads the rendered texts in memory. One violation blocks the whole bundle, and a violation
  *   says only where and what kind: it never holds the text that leaked.
  *
@@ -18,7 +18,7 @@ import {
 } from '../../../secret-redaction.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { ipRangeOf, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { withoutLayers } from '../../core/redact/redact-encoded.ts'
+import { redactAllLayers, withoutLayers } from '../../core/redact/redact-encoded.ts'
 import {
   compileSecretMatcher,
   scanSecrets,
@@ -37,6 +37,8 @@ const BLINDED_ORIGIN = `https://${BLINDED_HOST}`
 
 export interface BlindedActor {
   readonly handle: string
+  /** The email or username the account signs in with; `null`: it does not sign in with one. */
+  readonly loginName: string | null
   /** The operator's role label, else `Account <n>`. */
   readonly label: string
   /** The neutral name of the account in a replay plan. */
@@ -50,12 +52,13 @@ export interface RunBlindingMap {
 }
 
 export function buildRunBlindingMap(
-  personas: readonly Pick<PublicPersona, 'handle' | 'roleLabel'>[],
+  personas: readonly Pick<PublicPersona, 'handle' | 'roleLabel' | 'loginConfig'>[],
   origins: readonly CanonicalOrigin[],
 ): RunBlindingMap {
   return {
-    actors: personas.map(({ handle, roleLabel }, i) => ({
+    actors: personas.map(({ handle, roleLabel, loginConfig }, i) => ({
       handle,
+      loginName: loginConfig?.email || null,
       label: roleLabel.trim() || `Account ${i + 1}`,
       slot: `ACTOR_${i + 1}`,
     })),
@@ -63,22 +66,56 @@ export function buildRunBlindingMap(
   }
 }
 
-/** `text` with recorded origins and test-account handles replaced. Give it raw text, before any escaping. */
-export function blindAdvisoryText(text: string, map: RunBlindingMap): string {
-  let out = text
-  for (const origin of map.origins.toSorted((a, b) => b.length - a.length))
-    for (const needle of originNeedles(origin, 'prose'))
-      out = replaceAt(
-        out,
+interface StandIn {
+  readonly needle: string
+  readonly placesIn: (text: string) => readonly number[]
+  readonly by: string
+}
+
+/**
+ * What the blinding looks for and what it writes there: emails before origins, as an email can end in a recorded host, then
+ * origins before other names, and longer names before shorter ones.
+ */
+function standInsOf(map: RunBlindingMap): StandIn[] {
+  const origins = map.origins
+    .toSorted((a, b) => b.length - a.length)
+    .flatMap(origin =>
+      originNeedles(origin, 'prose').map(needle => ({
         needle,
-        hostPlaces(out, needle),
-        needle === origin ? BLINDED_ORIGIN : BLINDED_HOST,
-      )
-  for (const { handle, label } of privateActors(map).toSorted(
-    (a, b) => b.handle.length - a.handle.length,
-  ))
-    out = replaceAt(out, handle, namePlaces(out, handle), label)
-  return out
+        placesIn: (text: string) => hostPlaces(text, needle),
+        by: needle === origin ? BLINDED_ORIGIN : BLINDED_HOST,
+      })),
+    )
+  const names = privateNameLabels(map)
+    .toSorted((a, b) => b.name.length - a.name.length)
+    .map(({ name, label }) => ({
+      needle: name,
+      placesIn: (text: string) => namePlaces(text, name),
+      by: label,
+    }))
+  return [
+    ...names.filter(({ needle }) => isEmail(needle)),
+    ...origins,
+    ...names.filter(({ needle }) => !isEmail(needle)),
+  ]
+}
+
+/**
+ * `text` with recorded origins, test-account handles and sign-in names replaced. Give it raw text, before any escaping.
+ * The gate also reads a text without its percent-encoding, so a name is found there too (`redirect_uri=https%3A%2F%2F…`).
+ * Its stand-in is written unencoded, as the reproducer looks for it; the rest of the text keeps its encoding.
+ */
+export function blindAdvisoryText(text: string, map: RunBlindingMap): string {
+  const standIns = standInsOf(map)
+  const spans = (decoded: string) =>
+    standIns.flatMap(({ needle, placesIn, by }) =>
+      placesIn(decoded).map(start => ({ start, end: start + needle.length, placeholder: by })),
+    )
+  const outer = text.includes('%') ? redactAllLayers(text, [{ spans }], view => view) : text
+  return standIns.reduce(
+    (out, { needle, placesIn, by }) => replaceAt(out, needle, placesIn(out), by),
+    outer,
+  )
 }
 
 function replaceAt(text: string, needle: string, places: readonly number[], by: string): string {
@@ -159,6 +196,18 @@ function namePlaces(text: string, name: string): number[] {
 function privateNames(names: readonly string[], { actors }: RunBlindingMap): string[] {
   const roleWords = new Set(actors.flatMap(a => a.label.toLowerCase().split(NOT_WORD)))
   return names.filter(name => !roleWords.has(name.toLowerCase()))
+}
+
+const isEmail = (name: string): boolean => name.includes('@')
+
+/** Every private handle and sign-in name, with the label of its account. */
+function privateNameLabels(map: RunBlindingMap): { name: string; label: string }[] {
+  return map.actors.flatMap(({ handle, loginName, label }) =>
+    privateNames(loginName === null ? [handle] : [handle, loginName], map).map(name => ({
+      name,
+      label,
+    })),
+  )
 }
 
 function privateActors(map: RunBlindingMap): BlindedActor[] {
@@ -383,7 +432,6 @@ const exactMatcher = (secrets: readonly NamedSecret[]): SecretMatcher =>
   ])
 
 function needlesOf({ secrets, canaryMarkers, loginNames, blinding }: LeakGateInput): Needles {
-  const isEmail = (name: string): boolean => name.includes('@')
   const addresses = blinding.origins.map(origin => addressKey(new URL(origin).hostname))
   return {
     secrets: exactMatcher(secrets),

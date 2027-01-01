@@ -375,10 +375,6 @@ const UNAMBIGUOUS_NAMES: ReadonlySet<string> = new Set(
 const namesGuardedIn = (file: string): ReadonlySet<string> =>
   REVIEWER_TEXT_FILES.includes(file) ? ORACLE_CLASS_NAMES : UNAMBIGUOUS_NAMES
 
-/** The one documented debt (`DefectContract`), until each sub-oracle has its own `oracles/*.route.ts` row. */
-const debtOf = (file: string): readonly string[] =>
-  file === 'verdict-facts-shared.ts' ? ['protocol_state'] : []
-
 test('corroboration stays oracle-agnostic: no file of the directory names an oracle, class or HTTP method', () => {
   assert.deepEqual([...FACT_SCOPES].sort(), ['access_control', 'not_access_control'])
   const files = CORROBORATION_SOURCES.map(({ name }) => name)
@@ -387,7 +383,7 @@ test('corroboration stays oracle-agnostic: no file of the directory names an ora
   for (const { name, source } of CORROBORATION_SOURCES)
     assert.deepEqual(
       [...new Set(oracleSpecificNamesIn(source, namesGuardedIn(name)))],
-      debtOf(name),
+      [],
       `${name} must branch on FactScope and the route rows only, never on one oracle, class or method`,
     )
 })

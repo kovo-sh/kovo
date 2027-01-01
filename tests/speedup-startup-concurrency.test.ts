@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { defaultWorkerConcurrency, maxWorkerConcurrency, newProject, newRun } from '../src/domain.ts'
 import { PersonaAuthManager, type AuthenticateResult } from '../src/server/boundary/auth/persona-auth.ts'
 import type { PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
@@ -37,7 +37,8 @@ import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS, STARTUP_CONCURRENCY_DEFAULTS } fr
 
 const DEFAULT_AUTH_CONCURRENCY = STARTUP_CONCURRENCY_DEFAULTS.authConcurrency
 const DEFAULT_REPO_SYNC_CONCURRENCY = STARTUP_CONCURRENCY_DEFAULTS.repoSyncConcurrency
-import { Store, type Run } from '../src/server/store.ts'
+import { Store } from '../src/server/store.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
@@ -385,45 +386,47 @@ test('joinScanStartRepoSync consumes an in-flight prefetch; a failed/aborted pre
   assert.equal((await joinScanStartRepoSync(store, run, new AbortController().signal)).status, 'skipped_opt_out')
 })
 
-function fakeRun(overrides: Partial<Run> = {}): Run {
-  return { id: `run-${randomUUID()}`, scopeRevision: 1, workerConcurrency: defaultWorkerConcurrency, budgetUsd: 25, ...overrides } as Run
-}
-
-function fakeStorage() {
-  const updates: Array<{ runId: string; workerConcurrency?: number }> = []
-  const events: Array<{ kind: string; detail?: Record<string, unknown> }> = []
-  return {
-    updates,
-    events,
-    updateRun: (runId: string, state: Partial<Run>) => { updates.push({ runId, workerConcurrency: state.workerConcurrency }); return { ...fakeRun(), ...state } as Run },
-    event: (_runId: string | null, kind: string, _message: string, detail?: Record<string, unknown>) => { events.push({ kind, detail }) },
+/** A real store that keeps every write of a run's worker concurrency, equal values too. */
+function concurrencyStore() {
+  const { store, addRun, events } = realRunStore(after)
+  store.client.exec(`
+    CREATE TABLE test_concurrency_writes (runId TEXT NOT NULL, workerConcurrency INTEGER NOT NULL);
+    CREATE TRIGGER test_concurrency_write AFTER UPDATE OF worker_concurrency ON runs
+    BEGIN INSERT INTO test_concurrency_writes VALUES (NEW.id, NEW.worker_concurrency); END;`)
+  const newRunOf = (workerConcurrency = defaultWorkerConcurrency) => {
+    const id = `run-${randomUUID()}`
+    addRun({ id, scopeRevision: 1, workerConcurrency, budgetUsd: 25 })
+    return store.run(id)
   }
+  const updates = () => store.client.prepare('SELECT * FROM test_concurrency_writes').all().map(row => ({ ...row }))
+  return { store, newRunOf, updates, events }
 }
 
 test('scaleRunWorkerConcurrency: persists the scaled value once for large org runs, never for small runs', () => {
-  const storage = fakeStorage()
-  const big = fakeRun()
-  const scaled = scaleRunWorkerConcurrency(storage as never, big, { approvedHosts: () => 21, mountedRepos: () => 15, env: {} })
+  const { store, newRunOf, updates, events } = concurrencyStore()
+  const big = newRunOf()
+  const scaled = scaleRunWorkerConcurrency(store, big, { approvedHosts: () => 21, mountedRepos: () => 15, env: {} })
   assert.ok(scaled.workerConcurrency >= 12 && scaled.workerConcurrency <= 14)
-  assert.deepEqual(storage.updates, [{ runId: big.id, workerConcurrency: scaled.workerConcurrency }])
-  assert.equal(storage.events[0]?.kind, 'run.worker_concurrency_scaled')
+  assert.deepEqual(updates(), [{ runId: big.id, workerConcurrency: scaled.workerConcurrency }])
+  assert.equal(store.run(big.id).workerConcurrency, scaled.workerConcurrency)
+  assert.equal(events()[0]?.kind, 'run.worker_concurrency_scaled')
   // Same scope revision: memoized no-op (no re-read of hosts/repos, no second write).
   let reads = 0
-  scaleRunWorkerConcurrency(storage as never, scaled, { approvedHosts: () => { reads += 1; return 99 }, mountedRepos: () => 99, env: {} })
+  scaleRunWorkerConcurrency(store, scaled, { approvedHosts: () => { reads += 1; return 99 }, mountedRepos: () => 99, env: {} })
   assert.equal(reads, 0)
-  assert.equal(storage.updates.length, 1)
+  assert.equal(updates().length, 1)
 
-  const small = fakeRun()
-  assert.equal(scaleRunWorkerConcurrency(storage as never, small, { approvedHosts: () => 2, mountedRepos: () => 1, env: {} }).workerConcurrency, 6)
-  assert.equal(storage.updates.length, 1, 'small runs are never rewritten')
+  const small = newRunOf()
+  assert.equal(scaleRunWorkerConcurrency(store, small, { approvedHosts: () => 2, mountedRepos: () => 1, env: {} }).workerConcurrency, 6)
+  assert.equal(updates().length, 1, 'small runs are never rewritten')
 })
 
 test('scaleRunWorkerConcurrency: explicit option, env override, and operator-chosen run concurrency always win', () => {
-  const storage = fakeStorage()
+  const { store, newRunOf, updates } = concurrencyStore()
   const workload = { approvedHosts: () => 21, mountedRepos: () => 15 }
-  assert.equal(scaleRunWorkerConcurrency(storage as never, fakeRun(), { ...workload, explicitOverride: 3, env: {} }).workerConcurrency, 6)
-  assert.equal(scaleRunWorkerConcurrency(storage as never, fakeRun(), { ...workload, env: { KOVO_WORKER_CONCURRENCY: '4' } }).workerConcurrency, 6)
-  assert.equal(scaleRunWorkerConcurrency(storage as never, fakeRun(), { ...workload, env: { KOVO_PHASE_B_CONCURRENCY: '4' } }).workerConcurrency, 6)
-  assert.equal(scaleRunWorkerConcurrency(storage as never, fakeRun({ workerConcurrency: 2 }), { ...workload, env: {} }).workerConcurrency, 2)
-  assert.deepEqual(storage.updates, [])
+  assert.equal(scaleRunWorkerConcurrency(store, newRunOf(), { ...workload, explicitOverride: 3, env: {} }).workerConcurrency, 6)
+  assert.equal(scaleRunWorkerConcurrency(store, newRunOf(), { ...workload, env: { KOVO_WORKER_CONCURRENCY: '4' } }).workerConcurrency, 6)
+  assert.equal(scaleRunWorkerConcurrency(store, newRunOf(), { ...workload, env: { KOVO_PHASE_B_CONCURRENCY: '4' } }).workerConcurrency, 6)
+  assert.equal(scaleRunWorkerConcurrency(store, newRunOf(2), { ...workload, env: {} }).workerConcurrency, 2)
+  assert.deepEqual(updates(), [])
 })

@@ -26,7 +26,7 @@ export {
 } from './windows-desktop.mjs'
 export { importRepo } from './windows-distro.mjs'
 export { distroStopped, startsDockerd, toWslPath, wslComposeArgv } from './windows-engine.mjs'
-export { feedDistro } from './windows-files.mjs'
+export { feedDistro, usersFiles } from './windows-files.mjs'
 export { setToShare, sharedFolders } from './windows-folders.mjs'
 export { restartNow, UAC_WAITING, WINDOWS_BUSY } from './windows-features.mjs'
 export { DISTRO, RESUME_COMMAND, wslFailure } from './windows-host.mjs'
@@ -357,6 +357,9 @@ async function terminateDistro(ctx) {
 
 /** Start the distro of an older Kovo anew, without the drives of Windows. @param {RuntimeCtx} ctx */
 export const closeFolders = ctx => folders.closeFolders(ctx, terminateDistro)
+
+/** End the distro so that an older Kovo finds the drives of Windows in it. @param {RuntimeCtx} ctx @param {string} home */
+export const openFolders = (ctx, home) => folders.openFolders(ctx, home, terminateDistro)
 
 /**
  * Uninstall without --purge: remove what opens Kovo setup (the logon task, the Start-menu shortcut), then {@link stop}.

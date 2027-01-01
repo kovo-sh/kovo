@@ -26,7 +26,6 @@
  */
 import { EFFECT_POLICY_OPEN } from '../../../../core/ports/reject-reason-codes.ts'
 import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
-import { settleBesideJarTakeover } from '../../prove-auth-jar-takeover.ts'
 import type { RouteSettlementContext } from '../../oracle-module-contract.ts'
 import { reconfirmRefusal } from '../refusal-reconfirm.ts'
 import { isDenialWitness } from '../../../../core/auth/persona-rank.ts'
@@ -56,6 +55,7 @@ import type { ProveRoleWitnessPort } from '../../prove-host-ports.ts'
 import { tenancyRouteForOperation } from '../../prove-oracle-routing.ts'
 import { priorRunGrantEpochFacts, roundEpochLedgerOf } from '../../prove-origin-state-epoch.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from '../../prove-prior-run-grants.ts'
+import { zeroMutationPostPlaneOf } from '../../prove-post-read-bracket.ts'
 import { ambiguousProbeTagRejection, probeSlotOf } from '../../prove-probe-tag.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
 import {
@@ -118,12 +118,7 @@ export interface ProveRbacPersona extends TypedPersonaPrivilege {
 }
 
 /** The tenant-wide round settlement: the arm's fallback below every named / scoped sub-oracle. */
-export const choreography: JudgedChoreography = {
-  kind: 'judged',
-  // A password set for a peer of one tenant is an open policy of its own (`prove-auth-jar-takeover.ts`).
-  settle: (buffer, ctx) =>
-    settleBesideJarTakeover(buffer, ctx, 'same_tenant', () => settleRound(buffer, ctx)),
-}
+export const choreography: JudgedChoreography = { kind: 'judged', settle: settleRound }
 
 async function settleRound(
   buffer: JudgeBuffer,
@@ -133,7 +128,10 @@ async function settleRound(
   const pass = openJudgeBuffer(core)
   const standing = await settleTenantWideRbac(pass, core, state, input)
   const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-  const recipe = () => rbacReadbackAdvice(rbacRunScopedDeps(core, state.fork), state.exchanges)
+  const recipe = () =>
+    rbacReadbackAdvice(rbacRunScopedDeps(core, state.fork), state.exchanges, probeId =>
+      zeroMutationPostPlaneOf(state, probeId),
+    )
   return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun, recipe)
 }
 
@@ -437,8 +435,10 @@ export async function settleProveIntraTenantRbac(
         ) + note,
       )
     }
-    // A probe the target did not serve is no observed allow: it leaves no policy open and names no pivot.
-    const isAllowed = served.served
+    // A probe the target did not serve is no observed allow: it leaves no policy open and names no pivot. Nor is one
+    // answered once the prober's session was over: it was served to a visitor.
+    const isSignedOut = probe.sessionOver === true
+    const isAllowed = served.served && !isSignedOut
     if (!isAllowed) count('coding_prove.rbac.probe_not_served')
     // DET-REPLAYS a: the probe persona's host-witnessed wire refusal is the restriction the open policy lacks.
     const rtd = isAllowed
@@ -472,7 +472,9 @@ export async function settleProveIntraTenantRbac(
       ? gap.denialWitnessCount === 0
         ? 'the target served the lower-role probe and never refused it'
         : 'the target served the lower-role probe; the host also recorded role denials on this origin and tenant'
-      : 'the target did not serve the lower-role probe, so this round shows no allow to judge'
+      : isSignedOut
+        ? "the lower-role persona's session was over when the target answered the probe: sign in again and re-run"
+        : 'the target did not serve the lower-role probe, so this round shows no allow to judge'
     const hint =
       rbacRejectHintHead(why, gap, probe, template, served) +
       (isAllowed ? writeDenialFactsNote(gap) : '') +

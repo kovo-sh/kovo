@@ -141,7 +141,7 @@ after(async () => {
 })
 
 const example = (): string => {
-  const route = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'protocol_state')
+  const route = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'prerequisite_omission')
   const m = route?.modes.find(x => x.mode === 'prerequisite_omission')
   assert.ok(m, 'prerequisite_omission mode row registered')
   return m.exampleScript

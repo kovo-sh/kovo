@@ -21,12 +21,7 @@ import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-pers
 import { assertNever } from '../../run-status.ts'
 import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import { unadjudicated } from './prove-round-probe.ts'
-import {
-  captureHostGapSnapshot,
-  sealedOracleOf,
-  type RejectedRoundGap,
-  type NonCodecClaim,
-} from '../replay/kis-host-gap-capsule.ts'
+import { captureHostGapSnapshot, type RejectedRoundGap } from '../replay/kis-host-gap-capsule.ts'
 import { MISSING_AUTHENTICATION_PIVOT_CODE } from '../leads/reject-codes/missing-authentication.ts'
 import { RBAC_PIVOT_CODES } from '../leads/reject-codes/rbac.ts'
 import { TENANCY_PIVOT_CODES } from '../leads/reject-codes/tenancy.ts'
@@ -39,7 +34,6 @@ import {
   shownIntakeOf,
   type LiveIntake,
 } from './projector/authz-core-lane.ts'
-import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { jarTakeoverPlaneOf } from './prove-auth-jar-takeover.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { roundAuthJarIdOf, roundJarBearerMintOf } from './prove-auth-jar-transition.ts'
@@ -50,7 +44,6 @@ import { capsuleCustodyOf, type CapsuleCustody } from './prove-prior-run-custody
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
 import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
-import { settlesProtocolState } from './prove-protocol-state-contracts.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import { sealedDeliveriesOf } from './prove-send-order-ports.ts'
@@ -186,20 +179,16 @@ function documentLoadWireOf(core: ProveHostCore, state: RoundState): GapWire | n
 }
 
 /**
- * What the round claimed when `called` rejected it. A `protocol_state` settlement claims the sub-oracle it settled for
- * (`protocolSubOracleOf`: the called alias, the round's twins, then `mode`); a single-hop round of a
- * route that declares `singleHopSealedAs` claims that oracle; any other route claims the identity its own
- * kernel capsules carry: a gap under the route name would open a lead whose operation that kernel already refuted.
+ * The oracle the round's claim is sealed under when `called` rejected it. A single-hop round of a route that declares
+ * `singleHopSealedAs` claims that oracle; any other route claims the identity its own kernel capsules carry: a gap under the route name would open a lead whose operation that kernel already refuted.
  */
-function roundClaimOf(state: RoundState, input: ProofScriptInput, called: string): NonCodecClaim {
+function roundClaimOf(state: RoundState, input: ProofScriptInput, called: string): string {
   const route = resolveOracleRoute(called)
-  if (route === null) return { kind: 'route', sealedAs: called }
+  if (route === null) return called
   const { singleHopSealedAs } = route.spec
   if (singleHopSealedAs !== undefined && !isMultiStepAuthRound({ state, input }))
-    return { kind: 'route', sealedAs: singleHopSealedAs }
-  if (!settlesProtocolState(route)) return { kind: 'route', sealedAs: route.spec.sealedAs }
-  const sub = protocolSubOracleOf({ ...input, oracle: called }, state)
-  return sub === null ? { kind: 'protocol_state_unresolved' } : { kind: 'protocol_state', sub }
+    return singleHopSealedAs
+  return route.spec.sealedAs
 }
 
 /**
@@ -303,7 +292,7 @@ function hostGapOf(
   if (wire === null) return null
   const { probe, hops } = wire
   const called = rejectingOracleOf(input.oracle, result)
-  const claimOf = (oracle: string) => sealedOracleOf(roundClaimOf(state, input, oracle))
+  const claimOf = (oracle: string) => roundClaimOf(state, input, oracle)
   const policy = openPolicyOf(core, state, called, result)
   const sealed = sealedRejectOf(called, result, policy)
   // Two routes of one sealed family (a read and a write of the tenancy kernel) are one claim of the capsule.
@@ -440,27 +429,35 @@ function withReviewStanding(
     settled.hint?.includes(READ_ONLY_SEEDED_PIVOT) === true &&
     createdProbedObject(state, gap.claims.probe)
   if (gap.openClaims.length === 0 && !isOwnCreate) return settled
-  const intakes = (gap.openClaims.length === 0 ? [gap.oracle] : gap.openClaims).map(oracle =>
-    liveIntakeOf(() => captureHostGapSnapshot({ ...gap, oracle }, gap.custody), core.runId, {
-      kind: 'deliveries',
-      deliveriesOf: () => gap.deliveries,
-    }),
-  )
+  const intakes = (gap.openClaims.length === 0 ? [gap.oracle] : gap.openClaims).map(oracle => ({
+    oracle,
+    intake: liveIntakeOf(
+      () => captureHostGapSnapshot({ ...gap, oracle }, gap.custody),
+      core.runId,
+      { kind: 'deliveries', deliveriesOf: () => gap.deliveries },
+    ),
+  }))
   // The review takes each open claim on its own: one it admits is the round's standing, else the first refusal is.
-  const intake = intakes.find(i => i.kind === 'live_effect') ?? intakes[0]!
+  const admitted = intakes.filter(i => i.intake.kind === 'live_effect')
+  const { intake } = admitted[0] ?? intakes[0]!
   const shown = shownIntakeOf(intake, state)
   const moved = withNextMove(settled, shown, isOwnCreate)
   if (moved.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return moved
   const result = withRecordedRefusal(core, moved, shown)
   const { facts } = result
+  const sealedClaims = [...new Set(admitted.map(i => i.oracle))]
   switch (facts?.kind) {
     case 'role_premise_gap':
-      return withRejectFacts(result, { ...facts, wireEffectSealed: true })
+      return withRejectFacts(result, { ...facts, wireEffectSealed: true, sealedClaims })
     case undefined:
     case 'unwitnessed':
     case 'mint_free_write_miss':
     case 'unborn_address_gap':
-      return withRejectFacts(result, { kind: 'policy_effect_sealed', effect: intake.effect.kind })
+      return withRejectFacts(result, {
+        kind: 'policy_effect_sealed',
+        effect: intake.effect.kind,
+        sealedClaims,
+      })
     default:
       return result
   }

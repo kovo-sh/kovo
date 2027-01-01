@@ -1,0 +1,119 @@
+/**
+ * What shows that an anonymous probe of an access-control question crossed a boundary, and did not just use an open door.
+ * The lead selector (`lead-admission.ts`) admits such a probe on any arm; the thin wire (`thin-wire-effect.ts`) and the
+ * selector alike read a {@link TokenGatedCrossing} to tell the probe's own `2xx` from a public answer.
+ *
+ * An anonymous `2xx` marks its object public, and the probe's own answer is one. That reading is wrong only where the same
+ * operation refused an anonymous request without what the probe presented: the value it presented opened the operation.
+ * So the exemption covers the probe alone, and needs that refusal: any other anonymous serve still shows a public object.
+ * Pure over the sealed facts; any doubt is `null`.
+ */
+import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
+import { isKernelJudged } from '../leads/lead-refutation.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
+import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
+import { mintedReachEffectOf } from './minted-reach-effect.ts'
+import { factScopeOf } from './verdict-facts-shared.ts'
+import {
+  anonymousServesOf,
+  bareRefusalOf,
+  isAnonymousKisFact,
+  probedObjectServedAnonymously,
+  publicServeRefutes,
+} from './wire-facts.ts'
+
+/** A sealed effect on another principal, beside the anonymous request the operation refused without the probe's value. */
+export type TokenGatedCrossing = {
+  readonly kind: 'credential_takeover' | 'minted_credential_reach'
+  readonly bareRefusalId: string
+}
+
+export type AnonCrossingProof =
+  | TokenGatedCrossing
+  /** The credential-free write changed what a signed-in principal reads (`anonymousWriteEffectOf`). */
+  | { readonly kind: 'anonymous_write_effect' }
+  /** A sealed refusal shows that the disclosed object is kept back (`objectExposureOf`). */
+  | { readonly kind: 'withheld_object_exposure' }
+  /** An exported file passed every wire check but the one only the source can answer. */
+  | { readonly kind: 'export_left_to_source' }
+  /** It carried a credential nobody was issued, and the caller without one was refused the same object. */
+  | { readonly kind: 'forged_credential' }
+  /** The claim IS the anonymous serve, and the same object was denied to another anonymous request. */
+  | { readonly kind: 'anon_denied_same_op' }
+
+/** The token-gated crossing `probe` made, or `null`. A claim on a sink or on another site's page never rests on one. */
+export function tokenGatedCrossingOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): TokenGatedCrossing | null {
+  if (!isAnonymousKisFact(snapshot, probe)) return null
+  const oracle = kisOracleIdentityOf(snapshot)
+  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
+    return null
+  // The takeover already rests on the refused write without the token, and on a refused wrong one.
+  const takeover = credentialTakeoverEffectOf(snapshot, probe)
+  if (takeover !== null)
+    return { kind: 'credential_takeover', bareRefusalId: takeover.unauthWriteDeniedExchangeId }
+  if (mintedReachEffectOf(snapshot, probe) === null) return null
+  const refusal = bareRefusalOf(snapshot, probe)
+  return refusal === null
+    ? null
+    : { kind: 'minted_credential_reach', bareRefusalId: refusal.exchangeId }
+}
+
+/**
+ * A credential-free export download the kernel judged on the wire and refused only because the wire cannot say whether
+ * the file was meant to be public: its URL may be a secret link, no other tenant was there to be refused, or another
+ * tenant may read the source record once signed in.
+ */
+const isExportLeftToSource = (s: KernelInputSnapshotV1): boolean =>
+  isKernelJudged(s) &&
+  s.causal?.family === 'exported_artifact_read' &&
+  (s.failedStage === 'artifact_capability_url_unproven' ||
+    s.failedStage === 'single_tenant_scope_unattested' ||
+    s.failedStage === 'authenticated_shared_scope')
+
+/** What the selector already read off the capsule for its other questions. */
+interface SelectorReadings {
+  readonly hasAnonymousWriteEffect: boolean
+  readonly isWithheldElsewhere: boolean
+  /** `isForgedCredentialCrossing` (`lead-forged-credential.ts`). */
+  readonly hasForgedCredential: boolean
+  readonly isAnonDeniedOnSameObject: boolean
+}
+
+/** What shows that the anonymous `probe` crossed a boundary; `null`: it is not anonymous, or nothing does. */
+export function anonCrossingProofOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  read: SelectorReadings,
+): AnonCrossingProof | null {
+  if (!isAnonymousKisFact(snapshot, probe)) return null
+  const gated = tokenGatedCrossingOf(snapshot, probe)
+  if (gated !== null) return gated
+  if (read.hasAnonymousWriteEffect) return { kind: 'anonymous_write_effect' }
+  if (read.isWithheldElsewhere) return { kind: 'withheld_object_exposure' }
+  if (isExportLeftToSource(snapshot)) return { kind: 'export_left_to_source' }
+  if (read.hasForgedCredential) return { kind: 'forged_credential' }
+  return read.isAnonDeniedOnSameObject && !publicServeRefutes(snapshot)
+    ? { kind: 'anon_denied_same_op' }
+    : null
+}
+
+/** The refusal behind a token-gated crossing: the probe's own serve is then no public one. `null`: it counts like any other. */
+export function bareRefusalIdOf(proof: AnonCrossingProof | null): string | null {
+  return proof !== null && 'bareRefusalId' in proof ? proof.bareRefusalId : null
+}
+
+/** {@link probedObjectServedAnonymously}, unless the only anonymous serve is the probe's own token-gated crossing. */
+export function isPublicObjectOf(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
+  if (!probedObjectServedAnonymously(snapshot, probe)) return false
+  return (
+    anonymousServesOf(snapshot, probe).some(f => f !== probe) ||
+    tokenGatedCrossingOf(snapshot, probe) === null
+  )
+}

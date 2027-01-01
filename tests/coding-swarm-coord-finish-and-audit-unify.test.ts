@@ -31,7 +31,14 @@ function harness() {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -66,8 +73,8 @@ const textOf = (r: RootToolOutcome): string => (r.kind === 'output' ? r.text : '
 describe('(a) truthful active_children on a refused finish_scan', () => {
   it('names the exact live active_children=N in the refusal head', async () => {
     const h = harness()
-    await h.call('spawn_worker', { area: 'src/a', brief: 'probe a' })
-    await h.call('spawn_worker', { area: 'src/b', brief: 'probe b' })
+    await h.call('spawn_worker', { duty: 'prover', area: 'src/a', brief: 'probe a' })
+    await h.call('spawn_worker', { duty: 'prover', area: 'src/b', brief: 'probe b' })
     const held = textOf(await h.finish())
     assert.ok(
       held.startsWith(

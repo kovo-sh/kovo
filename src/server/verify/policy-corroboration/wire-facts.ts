@@ -54,12 +54,16 @@ export {
   servesWithoutCredential,
   publicServeRefutes,
   objectExposureOf,
+  anonymousServesOf,
+  bareRefusalOf,
   probedObjectServedAnonymously,
   servesProbeAnonymously,
 } from './wire-public-serving.ts'
 export {
   isTypedRefusalOfProbe,
   isPolicyRefusalOf,
+  carriesSameHeaders,
+  comparableHeadersOf,
   dominatesOnWire,
   isRestrictedOnWire,
   rankingReadsOf,

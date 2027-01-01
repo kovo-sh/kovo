@@ -19,6 +19,7 @@ import {
   type KisFact,
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
+import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import type {
   CredentialTakeoverWitness,
   MintedCredentialReachWitness,
@@ -31,18 +32,19 @@ import { mintWireSpellings, wireCarriesMint } from '../coding-prove/prove-handle
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import {
   crossPrincipalStoredExecutionOf,
   type StoredExecutionRefs,
 } from '../leads/stored-sink-outranked-writer.ts'
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
-import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
-import type { AuthorityGain } from './authority-gain.ts'
+import { ranOnForeignFork, stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
+import { exchangesOfGain, type AuthorityGain } from './authority-gain.ts'
 import { probeMintOf } from './minted-credential.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { replayHeadersOf, type RecordedHeader } from './replay-provenance.ts'
-import { isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
+import { decodedRequestOf, isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
 
 /** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
 type WithheldField =
@@ -83,7 +85,7 @@ export type SymmetricSiblingSpanPool = readonly CommittedSpanCoord[] &
   WithholdsPriorJudgment & { readonly [symmetricPoolBrand]: true }
 
 /** Neutral exchange slots (kernel claim names are never emitted); `prior`: a run-wide state change touching the probe. */
-export type CaseSlot =
+export type ShownSlot =
   | 'setup'
   | 'probe'
   | 'before'
@@ -92,6 +94,9 @@ export type CaseSlot =
   | 'control'
   | 'prior'
   | 'other'
+
+/** `omitted`: an exchange the case file leaves out, which its reviewer then read (`omitted-exchange-tools.ts`). */
+export type CaseSlot = ShownSlot | 'omitted'
 
 /**
  * One recorded body as a reader is shown it: whole, `cut` (the broker kept only this prefix), `binary` (never text; whether the host verified another
@@ -115,6 +120,8 @@ export interface ReviewerFact {
   readonly path: string
   readonly query: KisFact['query']
   readonly queryPairs: KisFact['queryPairs']
+  /** The operation its request names on a multiplexed protocol (`gql:<name>`); `null`: its path alone names it. */
+  readonly opId: string | null
   readonly status: number
   /** Named credential fields sealed (equal values stay equal); every other secret is the renderer's to redact, once. */
   readonly request: CaseBody
@@ -136,7 +143,7 @@ export interface ReviewerFact {
 export interface ReviewerSlots {
   readonly probe: string
   readonly anchor: string | null
-  readonly nameOf: ReadonlyMap<string, CaseSlot>
+  readonly nameOf: ReadonlyMap<string, ShownSlot>
 }
 
 /** What the wire showed of the account before the write, in words that call nobody an attacker or a victim. */
@@ -170,19 +177,28 @@ export interface MintedCredentialRefs {
   readonly tokenClaims: string | null
 }
 
-/** The read that a credential issued by the probe opened, by exchange id, and the persona whose planted value it served. */
+/** The request that a credential issued by the probe opened, by exchange id, and the persona whose data it reached. */
 export interface MintedReachRefs {
   readonly probe: string
   readonly carrier: MintedReachCarrier
   readonly read: string
   readonly control: MintedReachControl
   readonly counterparty: ReviewerPersona
+  /** That persona's own read, which shows the same identity; `null`: nothing rests on one. */
+  readonly ownAccountRead: string | null
+  /** The two reads that show what `read`, then a write, changed of the persona's record; `null`: it was a read. */
+  readonly changedRecord: { readonly before: string; readonly after: string } | null
 }
 
 /** Everything of a sealed capsule the case-file renderer may read. */
 export type ReviewerFacts = {
   /** The claim's exchanges, without the run-wide siblings nothing ties to the probe. */
   readonly facts: readonly ReviewerFact[]
+  /**
+   * Those siblings that the probe's own origin answered and that ran on no fork foreign to it. A reader is told how many there
+   * are, and reads one on request.
+   */
+  readonly omittedFacts: readonly ReviewerFact[]
   readonly personas: readonly ReviewerPersona[]
   /** Host-minted values, kept verbatim through redaction. */
   readonly canaries: readonly string[]
@@ -211,7 +227,7 @@ export type ReviewerFacts = {
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
-const SINGLE_SLOTS: readonly (readonly [keyof KisClaims, CaseSlot])[] = [
+const SINGLE_SLOTS: readonly (readonly [keyof KisClaims, ShownSlot])[] = [
   ['anchor', 'setup'],
   ['before', 'before'],
   ['after', 'after'],
@@ -225,8 +241,8 @@ const SINGLE_SLOTS: readonly (readonly [keyof KisClaims, CaseSlot])[] = [
  * The probe is named first: the exchange a missing-authentication claim rests on is itself anonymous, so it is sealed
  * among the anonymous controls too, and a reader told only `control` has no probe to check a claim against.
  */
-function slotNamesOf(claims: KisClaims): Map<string, CaseSlot> {
-  const out = new Map<string, CaseSlot>([[claims.probe, 'probe']])
+function slotNamesOf(claims: KisClaims): Map<string, ShownSlot> {
+  const out = new Map<string, ShownSlot>([[claims.probe, 'probe']])
   for (const id of [...claims.anonControls, ...claims.controls])
     if (!out.has(id)) out.set(id, 'control')
   for (const [key, slot] of SINGLE_SLOTS) {
@@ -275,6 +291,7 @@ function factProjectionOf(snapshot: KernelInputSnapshotV1): FactProjection {
     path: f.path,
     query: f.query,
     queryPairs: f.queryPairs,
+    opId: protocolOpIdOf(decodedRequestOf(f).opId) || null,
     status: f.status,
     request: requestBodyOf(f, seal),
     response: responseBodyOf(snapshot, f, seal),
@@ -381,11 +398,17 @@ function mintedReachOf(
   { personas }: KernelInputSnapshotV1,
   { probeExchangeId, carrier, readExchangeId, control, counterparty }: MintedCredentialReachWitness,
 ): MintedReachRefs {
-  const { ownerPersona: handle } = counterparty
+  const handle = reachedPersonaOf(counterparty)
   const tenantRef = personas.find(p => p.handle === handle)?.tenantRef ?? null
   return {
     ...{ probe: probeExchangeId, carrier, read: readExchangeId, control },
     counterparty: { handle, tenantRef },
+    ownAccountRead:
+      counterparty.kind === 'attested_account_opened' ? counterparty.ownerMeExchangeId : null,
+    changedRecord:
+      counterparty.kind === 'record_changed'
+        ? { before: counterparty.beforeReadExchangeId, after: counterparty.afterReadExchangeId }
+        : null,
   }
 }
 
@@ -436,18 +459,17 @@ export function reviewerFactsOf(
   const shown = new Set([
     ...suspectedGrants,
     ...presentedValueSources,
-    ...(authorityGain === 'none'
-      ? []
-      : [
-          authorityGain.causeExchangeId,
-          authorityGain.beforeRefusedExchangeId,
-          authorityGain.afterServedExchangeId,
-          authorityGain.superiorServedExchangeId,
-          authorityGain.anonRefusedExchangeId,
-        ]),
+    ...(authorityGain === 'none' ? [] : exchangesOfGain(authorityGain)),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),
-    ...(mintedReach === null ? [] : [mintedReach.read, mintedReach.control.exchangeId]),
+    ...(mintedReach === null
+      ? []
+      : [
+          mintedReach.read,
+          mintedReach.control.exchangeId,
+          mintedReach.ownAccountRead ?? [],
+          Object.values(mintedReach.changedRecord ?? {}),
+        ].flat()),
     ...(signedIn === null
       ? []
       : [
@@ -458,9 +480,14 @@ export function reviewerFactsOf(
         ]),
   ])
   const left = new Set(unrelated.filter(f => !shown.has(f.exchangeId)))
+  const probe = snapshot.facts.find(f => f.exchangeId === claims.probe)
+  const isReadable = (f: KisFact): boolean =>
+    probe !== undefined && f.origin === probe.origin && !ranOnForeignFork(f, [probe])
   const nameOf = slotNamesOf(claims)
+  const projected = factProjectionOf(snapshot)
   return {
-    facts: snapshot.facts.filter(f => !left.has(f)).map(factProjectionOf(snapshot)),
+    facts: snapshot.facts.filter(f => !left.has(f)).map(projected),
+    omittedFacts: [...left].filter(isReadable).map(projected),
     personas: snapshot.personas.map(({ handle, tenantRef }) => ({ handle, tenantRef })),
     canaries: shielded.filter(c => !withheld.has(c)),
     slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf },

@@ -219,6 +219,30 @@ export function serverDies(): void {
 
 export function gateDies(): void {
   const { theRig, shop, server, wallets, over } = besideAGate()
+  test('a gate that runs out of memory in the middle of a proof: nothing false, the run goes on and hears why', async t => {
+    const { lab, origin } = await shop('starved', 'postgres', ['SHOP=repaired'])
+    const kovo = server(t, lab, origin)
+    assert.equal((await kovo.ready()).kind, 'forkable')
+    const copy = kovo.nextCopy()
+    const cut = kovo.prove()
+    const lost = await copy
+    // The pool makes the next copy while the proof has this one.
+    await theRig().atWork(lab.name)
+    await theRig().starve()
+    const out = await cut
+    assert.equal(out.confirmed, false, out.detail)
+    const again = await kovo.prove()
+    assert.deepEqual([again.confirmed, again.copies], [false, []], again.detail)
+    const says = [...new Set([...out.refusals, ...again.refusals])]
+    assert.ok(
+      says.some(why => why.includes('ran out of its memory (512 MB)')),
+      says.join(),
+    )
+    assert.deepEqual(await named(lost), [], 'the gate took its copies away when it started')
+    assert.equal(await wallets(lab, 'postgres'), '0', 'the lab itself took no order')
+    await over(lab, kovo)
+  })
+
   test('a gate that dies in the middle of a proof: nothing false, and the next proof is on a new freeze', async t => {
     for (const kind of ['repaired', 'racy'] as const) {
       const { lab, origin } = await shop(`dies-${kind}`, 'postgres', [`SHOP=${kind}`])
@@ -229,7 +253,7 @@ export function gateDies(): void {
       const lost = await copy
       await docker('restart', '--time', '0', theRig().gate)
       const out = await cut
-      await theRig().listening(kind === 'repaired' ? 2 : 3)
+      await theRig().listening(kind === 'repaired' ? 3 : 4)
       if (kind === 'repaired') assert.equal(out.confirmed, false, out.detail)
       assert.deepEqual(await named(lost), [], 'the gate took its copies away when it started')
 

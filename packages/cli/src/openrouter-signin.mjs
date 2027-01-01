@@ -3,11 +3,14 @@
 // A coding agent's tool call times out after about two minutes, so `kovo setup --json` must never block on the user.
 // The PKCE loopback listener runs in a DETACHED child process (this file is its entry point) for up to 15 minutes.
 // The child owns the PKCE verifier and the key in memory only; it writes non-secret progress to
-// `<kovoHome>/run/openrouter-signin.json` (+ a pidfile). Setup reads that file on every run:
-//   waiting -> needs_human with the same live URL; saved/staged -> the step is done; failure -> recorded durably
+// `<kovoHome>/run/openrouter-signin.json` (+ a pidfile), with which process it is (`process-identity.mjs`). Setup reads that file on
+// every run:
+//   waiting -> needs_human with the same live URL; saved -> the step is done; staged -> the key is kept; failure -> recorded durably
 //   (`signin-failure.mjs`), then a fresh listener and a `retry` result that leads with the failure; an ended link ->
 //   a fresh one, and the message says so.
 // Kovo never opens the sign-in page: the message says what it is for, and the user clicks the link.
+// The code comes back in one of two ways (`SignInWay`): the browser calls the listener, or, where a browser cannot reach this computer
+// (SSH, a container), the page shows the code and the user brings it. Without the verifier nobody can use that code, and it works once.
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,40 +18,44 @@ import { agentWaits, WAIT_COMMAND } from './agent-wait.mjs'
 import { startDetachedNode } from './detached-process.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import {
-  isRemoteSession, keyPromptCommand, LINK_ENDED, prepareOpenRouter, remoteKeySteps, saveOpenRouter, SIGN_IN_TIMEOUT_MS,
+  isRemoteSession, keyPromptCommand, LINK_ENDED, OPENROUTER_KEYS_URL, prepareOpenRouter, saveOpenRouter, SIGN_IN_TIMEOUT_MS,
 } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { forgetKeyLine } from './key-line.mjs'
 import { loadOffAnswer, resolveConnection } from './rpc.mjs'
 import { isPlace, OPENROUTER_PLACE, OTHER_PROVIDERS } from './model-providers.mjs'
+import { HOST_PROCESSES, isSameProcess, isSurelySameProcess, processMark } from './process-identity.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
+import { mtimeOrNull } from './setup-lock.mjs'
 import { SIGN_IN_STAGES } from './setup-state.mjs'
 import { recordSignInFailure, supersedeSignInFailure } from './signin-failure.mjs'
 import { CliError, createContext } from './util.mjs'
 
 const STATE_FILE = 'openrouter-signin.json'
 const PID_FILE = 'openrouter-signin.pid'
+const CODE_FILE = 'openrouter-signin-code'
 /** How long setup waits for a fresh listener to publish its sign-in URL. */
 const LISTENER_START_MS = 10_000
 
 /**
- * @typedef {'save' | 'stage'} SignInSink  save = through the running Kovo server; stage = kept in `pendingKeyFile` over a Windows reboot
- * @typedef {{ sink: SignInSink, home: string, conn: {url: string, origin: string} | null,
+ * @typedef {'save' | 'stage'} SignInSink  save = through the running Kovo server; stage = kept in
+ *   `pendingKeyFile` until that runs
+ * @typedef {'callback' | 'code'} SignInWay  how the code comes back: the browser calls the listener, or the user brings it
+ * @typedef {{ sink: SignInSink, way: SignInWay, home: string, conn: {url: string, origin: string} | null,
  *   openRouterOrigin?: string, timeoutMs: number }} ListenerConfig
  * @typedef {{source: string, profileId: string, profileName: string, model: string,
  *   credit: import('./openrouter-auth.mjs').CreditStatus}} SavedProfile
- * @typedef {{kind:'waiting', pid:number, sink:SignInSink, url:string, expiresAt:number}
+ * @typedef {({kind:'waiting', pid:number, sink:SignInSink, url:string, expiresAt:number}
  *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile}
  *   | {kind:'staged', pid:number, sink:'stage'}
  *   | ({kind:'needs_human', pid:number, sink:SignInSink, action:string, url:string|null} & SignInFailure)
- *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)} ListenerState
+ *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)) & {way: SignInWay}
+ *   & import('./process-identity.mjs').ProcessMark} ListenerState
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
  * @typedef {({kind:'ready'} & SavedProfile) | {kind:'staged'}
- *   | {kind:'needs_human', reason:string, action:string, url:string|null}
- *   | {kind:'retry', failure:SignInFailure, action:string, url:string} the previous listener failed (now recorded);
- *     a fresh one waits at `url`
- *   | {kind:'remote', reason:string, action:string, command:string} an SSH session: the localhost callback cannot reach the user's
- *     browser, so no listener is started and the key route leads
+ *   | {kind:'needs_human', reason:string, action:string, url:string, way:SignInWay}
+ *   | {kind:'retry', failure:SignInFailure, reason:string, action:string, url:string, way:SignInWay} the previous listener failed
+ *     (now recorded); a fresh one waits at `url`, and `reason` explains that link
  *   | {kind:'in_chat'} not signed in yet, and the user's coding agent is the one to explain it (`inChat`): no listener started
  *   | {kind:'blocked', reason:string, remediation:{title:string, command:string}[]}} SignInResult
  */
@@ -78,7 +85,10 @@ export function dropPendingKey(home, record) {
   if (record !== null && pendingKeyRecord(home) === record) rmSync(pendingKeyFile(home), { force: true })
 }
 
-/** True while `pid` names a live process (EPERM: alive but owned by someone else). */
+/**
+ * True while `pid` names a live process (EPERM: alive but owned by someone else): for a process this call started or has just told
+ * apart. Whether a recorded one still lives, `isSameProcess` says.
+ */
 export function isPidAlive(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false
   try {
@@ -104,7 +114,42 @@ export function readSignInState(home) {
   }
   const known = ['waiting', 'saved', 'staged', 'needs_human', 'blocked']
   if (!parsed || !known.includes(parsed.kind) || !Number.isSafeInteger(parsed.pid)) return null
-  return listenerFailure(parsed) === null && (parsed.kind === 'needs_human' || parsed.kind === 'blocked') ? null : parsed
+  if (listenerFailure(parsed) === null && (parsed.kind === 'needs_human' || parsed.kind === 'blocked')) return null
+  // A listener of an older Kovo does not say it.
+  return { ...parsed, way: parsed.way === 'code' ? 'code' : 'callback' }
+}
+
+const codePath = home => join(runDir(home), CODE_FILE)
+
+/** The code the user brought, for the listener `pid`. @returns {string} what {@link dropSignInCode} takes */
+export function giveSignInCode(home, pid, code) {
+  const record = JSON.stringify({ pid, code })
+  writePrivateFile(codePath(home), record)
+  return record
+}
+
+/** @returns {string | null} */
+function signInCodeRecord(home) {
+  try {
+    return readPrivateFile(codePath(home))
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/** The file with the code `record` goes, unless a newer one is in its place. @param {string} home @param {string} record */
+export function dropSignInCode(home, record) {
+  if (signInCodeRecord(home) === record) rmSync(codePath(home), { force: true })
+}
+
+/** The code for the listener `pid`, whose file goes at once. @returns {string | null} */
+function takeSignInCode(home, pid) {
+  const record = signInCodeRecord(home)
+  if (record === null) return null
+  rmSync(codePath(home), { force: true })
+  const given = JSON.parse(record)
+  return given.pid === pid ? given.code : null
 }
 
 /** The failure a finished listener published, else null. @returns {SignInFailure | null} */
@@ -114,6 +159,14 @@ export function listenerFailure(state) {
   return ok ? { stage: state.stage, reason: state.reason, at: state.at } : null
 }
 
+/** The listener of `state` as `process-identity.mjs` takes it: one of an older Kovo left no mark, only when it wrote the file. */
+const listenerOf = (home, state) =>
+  /** @type {const} */ ([{ ...state, startedAt: state.expiresAt }, () => mtimeOrNull(signInStatePath(home)) ?? NaN])
+
+/** Can the link of `state` still be used: it has time left, and its very listener lives. */
+const isLinkOpen = (home, state, nowMs) =>
+  state.kind === 'waiting' && nowMs < state.expiresAt && isSameProcess(...listenerOf(home, state))
+
 /**
  * The background sign-in as it stands now: `waiting` only while its link can still be used. A listener writes how it ended and then
  * exits, so what a gone one left is read once more. One that is gone without a word (the computer slept or restarted) left a link
@@ -121,14 +174,13 @@ export function listenerFailure(state) {
  * @param {string} home @param {number} nowMs @returns {ListenerState | null}
  */
 export function signInNow(home, nowMs) {
-  const open = state => state.kind === 'waiting' && nowMs < state.expiresAt && isPidAlive(state.pid)
   const first = readSignInState(home)
-  if (first?.kind !== 'waiting' || open(first)) return first
+  if (first?.kind !== 'waiting' || isLinkOpen(home, first, nowMs)) return first
   const last = readSignInState(home)
-  if (last?.kind !== 'waiting' || open(last)) return last
-  const { pid, sink, expiresAt } = last
+  if (last?.kind !== 'waiting' || isLinkOpen(home, last, nowMs)) return last
+  const { pid, sink, way, expiresAt } = last
   const at = new Date(expiresAt).toISOString()
-  return { kind: 'needs_human', pid, sink, stage: 'link_ended', at, reason: LINK_ENDED, action: '', url: null }
+  return { kind: 'needs_human', pid, sink, way, stage: 'link_ended', at, reason: LINK_ENDED, action: '', url: null }
 }
 
 /**
@@ -145,20 +197,30 @@ export function recordListenerFailure(home, nowMs) {
 /** Real OS process port; tests inject a fake `{ kill, isAlive }`. */
 export const osProcessPort = { kill: (pid, sig) => process.kill(pid, sig), isAlive: isPidAlive }
 
-/** Stop a running listener and forget its progress, and a line for a typed key: another key or link takes its place, or none is wanted. */
+/**
+ * Stop a running listener and forget its progress, and a line for a typed key: another key or link takes its place, or none is wanted.
+ * @param {string} home @returns {boolean} whether a listener was stopped; a process that only has its number is left alone
+ */
 export function stopSignInListener(home, port = osProcessPort) {
   const state = readSignInState(home)
-  // Only an unexpired listener: after its lifetime the pid may belong to an unrelated process.
-  if (state?.kind === 'waiting' && Date.now() < state.expiresAt && port.isAlive(state.pid)) {
+  let isStopped = false
+  // One whose link has ended ends by itself.
+  if (
+    state?.kind === 'waiting' && Date.now() < state.expiresAt &&
+    isSurelySameProcess(...listenerOf(home, state), { ...HOST_PROCESSES, answers: port.isAlive })
+  ) {
     try {
       port.kill(state.pid)
+      isStopped = true
     } catch {
       // Already gone between the liveness check and the signal.
     }
   }
   rmSync(signInStatePath(home), { force: true })
   rmSync(pidPath(home), { force: true })
+  rmSync(codePath(home), { force: true })
   forgetKeyLine(home)
+  return isStopped
 }
 
 /**
@@ -241,12 +303,13 @@ export async function readStagedModel(ctx, home) {
 }
 
 /**
- * The child half: wait for the browser callback, validate the key, then save or stage it. Never throws.
+ * The child half: wait for the code, validate the key, then save or stage it. Never throws.
  * @param {ReturnType<typeof createContext>} ctx @param {ListenerConfig} config @param {number} pid
  */
 export async function runSignInListener(ctx, config, pid = process.pid) {
-  const { home, sink } = config
-  const publish = state => writeState(home, { pid, sink, ...state })
+  const { home, sink, way } = config
+  const mark = processMark(pid)
+  const publish = state => writeState(home, { pid, ...mark, sink, way, ...state })
   const at = () => new Date(ctx.now()).toISOString()
   /** @param {import('./openrouter-auth.mjs').ConnectNeedsHuman | import('./openrouter-auth.mjs').ConnectBlocked} r */
   const fail = r =>
@@ -262,6 +325,7 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     const prepared = await prepareOpenRouter(ctx, {
       openRouterOrigin: config.openRouterOrigin,
       timeoutMs: config.timeoutMs,
+      ...(way === 'code' ? { takeCode: () => takeSignInCode(home, pid) } : {}),
       publishUrl: url => publish({ kind: 'waiting', url, expiresAt: ctx.now() + config.timeoutMs }),
     })
     if (prepared.kind !== 'prepared') return fail(prepared) // prepareOpenRouter already answered the tab
@@ -287,7 +351,7 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
   } catch (error) {
     const reason = redactText(error?.message ?? error, { max: 500 })
     answer?.({ kind: 'failed', reason })
-    // Before a key exists only the callback can throw; after it, the key is being staged or saved.
+    // Before a key exists only the wait for the code can throw; after it, the key is being staged or saved.
     return publish({ kind: 'blocked', stage: answer ? 'key_save' : 'callback', at: at(), reason })
   }
 }
@@ -303,12 +367,26 @@ const WHY = 'Kovo needs access to an AI model to test your app. OpenRouter provi
   'setting up needs no credit (one test message, under a cent), only a scan does.'
 const REPLACED = 'This is a fresh link: the earlier one has ended.'
 
+/** The link of {@link waitingResult} whose page shows a code. */
+const codeResult = (ctx, url, fresh) => ({
+  kind: /** @type {const} */ ('needs_human'),
+  way: /** @type {const} */ ('code'),
+  reason: `${fresh ? '' : 'Waiting for the code of the OpenRouter sign-in. '}${WHY} ` +
+    `Open this link on any device, sign in or sign up, and approve Kovo: ${url} (or skip this now and add a key later). ` +
+    'The page then shows a code: copy it and paste it here. The code may go into the chat; a key never may. ' +
+    `Or make a key at ${OPENROUTER_KEYS_URL} and type it in your own terminal with \`${keyPromptCommand(ctx)}\`. ${OTHER_PROVIDERS}`,
+  action: `Open ${url} on any device, approve Kovo, and paste the code here.`,
+  url,
+})
+
 /**
- * What the user reads about a waiting sign-in; an agent relays `reason` word for word. @param {string} url
+ * What the user reads about a waiting sign-in; an agent relays `reason` word for word.
+ * @param {Parameters<typeof keyPromptCommand>[0]} ctx @param {{ url: string, way: SignInWay }} link
  * @param {boolean} fresh this call made the link (else an earlier call did, and Kovo still waits)
  */
-export const waitingResult = (url, fresh) => ({
+export const waitingResult = (ctx, { url, way }, fresh) => (way === 'code' ? codeResult(ctx, url, fresh) : {
   kind: /** @type {const} */ ('needs_human'),
+  way,
   reason: fresh
     ? `${WHY} Click this link, sign in or sign up, and approve Kovo: ${url} (or skip this now and add a key later). ${OTHER_PROVIDERS}`
     : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url} (sign up there if you ` +
@@ -320,38 +398,34 @@ export const waitingResult = (url, fresh) => ({
 /**
  * One non-blocking look at the background sign-in; starts a listener when none is live. Returns within ~10 s.
  * @param {ReturnType<typeof createContext>} ctx @param {string} home
- * @param {{ sink: SignInSink, conn: {url:string, origin:string} | null, forceBrowser: boolean, inChat: boolean,
- *   openRouterOrigin?: string, timeoutMs?: number,
- *   spawnListener?: (ctx: object, config: ListenerConfig) => number }} options `inChat`: nobody here can explain a link (the
- *   window after a Windows restart), so only a sign-in that is finished counts
+ * @param {{ sink: SignInSink, conn: {url:string, origin:string} | null, forceBrowser: boolean, forceCode: boolean,
+ *   inChat: boolean, openRouterOrigin?: string, timeoutMs?: number,
+ *   spawnListener?: (ctx: object, config: ListenerConfig) => number }} options `forceBrowser`, `forceCode`: the
+ *   way the user named; else a link keeps the way of the one before, and over SSH the user brings the code; `inChat`: nobody here can
+ *   explain a link (the window after a Windows restart), so only a sign-in that is finished counts
  * @returns {Promise<SignInResult>}
  */
 export async function browserSignIn(ctx, home, options) {
-  if (isRemoteSession(ctx.env) && !options.forceBrowser) {
-    stopSignInListener(home)
-    // The hidden-prompt line leads (never a key pasted into chat); OPENROUTER_API_KEY stays the fallback.
-    const steps = remoteKeySteps(ctx)
-    return {
-      kind: 'remote',
-      reason: `This looks like a remote (SSH) session, so the browser sign-in cannot finish. ${WHY} ${steps} ${OTHER_PROVIDERS}`,
-      action: `${steps} To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.`,
-      command: keyPromptCommand(ctx),
-    }
-  }
   const state = readSignInState(home)
+  const isCode = !options.forceBrowser && (options.forceCode || isRemoteSession(ctx.env) || state?.way === 'code')
+  /** @type {SignInWay} */
+  const way = isCode ? 'code' : 'callback'
   /** @type {SignInFailure | null} */
   let prior = null
-  if (state && state.sink === options.sink) {
+  // A link from before the server ran still works: its key is kept, and saved by the call after it.
+  if (state && (state.sink === options.sink || state.sink === 'stage')) {
     switch (state.kind) {
       case 'saved':
         stopSignInListener(home)
         return { kind: 'ready', ...state.profile }
       case 'staged':
+        // Else that key has been saved, or removed, since.
+        if (pendingKeyRecord(home) === null) break
         stopSignInListener(home)
         return { kind: 'staged' }
       case 'waiting':
-        if (!options.inChat && isPidAlive(state.pid) && ctx.now() < state.expiresAt)
-          return waitingResult(state.url, false)
+        if (!options.inChat && state.way === way && isLinkOpen(home, state, ctx.now()))
+          return waitingResult(ctx, state, false)
         break
       case 'needs_human':
       case 'blocked':
@@ -368,6 +442,7 @@ export async function browserSignIn(ctx, home, options) {
   stopSignInListener(home)
   const config = {
     sink: options.sink,
+    way,
     home,
     conn: options.conn,
     openRouterOrigin: options.openRouterOrigin,
@@ -382,16 +457,10 @@ export async function browserSignIn(ctx, home, options) {
     if (now?.pid === pid && now.kind === 'waiting') {
       // This newer sign-in supersedes a recorded failure (the `retry` result below still names it once).
       supersedeSignInFailure(home, ctx.now())
-      const waiting = waitingResult(now.url, true)
-      if (replaced) return { ...waiting, reason: `${waiting.reason} ${REPLACED}` }
-      if (prior)
-        return {
-          kind: 'retry',
-          failure: prior,
-          action: `Sign in to OpenRouter again and approve Kovo: ${now.url} Then run ${WAIT_COMMAND}.`,
-          url: now.url,
-        }
-      return waiting
+      const waiting = waitingResult(ctx, { url: now.url, way }, true)
+      // Of a refused code, too: the page of the earlier link still shows one, which is worth nothing now.
+      const said = replaced || (prior && way === 'code') ? { ...waiting, reason: `${waiting.reason} ${REPLACED}` } : waiting
+      return prior && !replaced ? { ...said, kind: 'retry', failure: prior } : said
     }
     if (now?.pid === pid && now.kind === 'blocked')
       return {

@@ -213,9 +213,23 @@ session; when the page cannot, Kovo signs in again. The pages that the scan itse
 every visit stays signed in, but the call to its server that waits for that token is never made. Tell the user.
 
 After the sign-in the page may hand its token over to the app: apps swap it for a cookie that way, or make the person in their own
-database. That request has to carry the token of this sign-in, as `Authorization` (`Bearer ...`) or as a value in the body or the query
-(`?token=...`), never as a part of its path. Once the app has answered it without an error, the page may send it again, also with a fresh
-token, but only to the same address with the same method. Every other write to the app is refused.
+database. That request has to carry the ID token of this sign-in, as `Authorization` (`Bearer ...`) or as a value in the body or the query
+(`?token=...`), never as a part of its path. The refresh token may stand beside it, but is not enough alone. Once the app has answered it
+without an error, the page may send it again, also with a fresh token, but only to the same address with the same method.
+
+**An app may also tell its own server who signed in, without the token**, as a server action that gets the user's id, email address and
+name does. A script of the page may send one such request. It has to carry the user id of the account that signed in (`uid`) **and** its
+email address, as two whole values of the body or the query. One of the two alone is not enough, and neither is the id inside a longer text
+or in the path. An account whose user id is its email address cannot be told of this way. Once the app has answered the request without an
+error, only exactly the same one may leave again, with the same headers and body. A page may do both, hand its token over and tell who
+signed in, in either order.
+
+The request without the ID token does not leave with the password or a one-time code anywhere in it, or with a token of the account in its
+address, its body or a header. **A token in a cookie of the app does not hold it back**, because the browser adds the cookies to every request
+to the app. But a token in a cookie alone hands nothing over: the request still has to say who signed in. Beside the ID token
+Kovo looks for none of these, so the page may post the library's whole user object. Both requests have to come from a page of the app itself.
+A form that posts the ID token may stand on a page with `Referrer-Policy: no-referrer`, as Helmet sets it, when that is the page of the
+sign-in itself and not one in a frame. When the app gives no answer, that request is not sent again. Every other write to the app is refused.
 
 At the lab's Firestore the page may read and listen the whole time. From the moment the account has its token until the sign-in is over,
 it may also **write the account's own record**, as often as it likes: every document it names must have the account's user id as the id of

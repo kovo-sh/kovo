@@ -273,6 +273,7 @@ describe('what the gate remembers of a provider that said yes', () => {
         ...(action === undefined ? {} : { 'next-action': action }),
       }),
       body: read ? { kind: 'none' } : { kind: 'bytes', bytes: Buffer.from(JSON.stringify(body)) },
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
     const ruling = await gate.onBeforeRequest(request)

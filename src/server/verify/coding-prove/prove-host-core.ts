@@ -38,6 +38,7 @@ import {
   type PersonaSendPlane,
 } from './prove-host-persona-sessions.ts'
 import { newRoundNamespace } from './prove-round-session-plan.ts'
+import type { MadeUpTwinReport } from './choreography/round-choreography-state.ts'
 import { RunLedger } from './choreography/run-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
@@ -77,7 +78,7 @@ import {
 import type { ProveCredentialVaultPort } from './prove-auth-handshake.ts'
 import type { ProveRedeemedTokenPort } from './prove-redeemed-token-custody.ts'
 import { tappedSettlementKernel } from './prove-settlement-tenancy-tap.ts'
-import type { QuietWindowRace, RoundIsolation } from './prove-quiet-window.ts'
+import type { RoundIsolation } from './prove-quiet-window.ts'
 import type { ProveLogsPort } from './prove-logs.ts'
 export type {
   ProveBrowserBinding,
@@ -182,6 +183,8 @@ export interface CodingProveHostOptions {
   readonly onCounter?: (name: string, delta?: number) => void
   /** Structured round rejection (codes + host exchange ids only) for the run's lead tap. */
   readonly onRejected?: (rejection: CodingProveRejection) => void
+  /** Whether a made-up read left a claim on a page unjudged (`prepared-arm-settlement.ts`), for the run log. */
+  readonly onMadeUpTwin?: (report: MadeUpTwinReport) => void
   /** Every settled proof-script verdict + its probe-tagged (else last) decisive host exchange id (coverage tap). */
   readonly onOutcome?: (outcome: ProofScriptOutcome, probeExchangeId: string | null) => void
   /** Brokered WebSocket port (runtime `sendWebsocket`); `unavailable` => `kovo.ws` fails closed. */
@@ -275,12 +278,11 @@ export interface ProveHostCore {
   /** The registry-derived dialect catalog (`DEFAULT_PROVE_DIALECTS_CATALOG`). */
   readonly catalog: ProveDialectsCatalog
   readonly onCounter: ((name: string, delta?: number) => void) | undefined
+  readonly onMadeUpTwin: CodingProveHostOptions['onMadeUpTwin']
   readonly runHorizon: CodingProveHostOptions['runHorizon']
   readonly originQuiesce: ProveOriginQuiescePort
   /** Live round leases: round session -> origin -> hold (entries dropped at round end, so bounded by live rounds). */
   readonly roundLeases: Map<string, Map<string, RoundQuiesceHold>>
-  /** Round session -> the quiet-window race its settlement met (taken at round end, bounded by live rounds). */
-  readonly quietWindowRaces: Map<string, QuietWindowRace>
   /** Armed lazy quiet windows: round session -> window (dropped at round end, so bounded by live rounds). */
   readonly roundQuietWindows: Map<string, RoundQuietWindow>
   /** C100 M3: proof round session -> its isolation claim / phase (dropped at round end, bounded by live rounds). */
@@ -358,14 +360,14 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     evidence: opts.evidence,
     roleWitnesses: opts.getRoleDenialWitnesses,
     forkRoleWitnesses: opts.forkRoleWitnesses,
-    // C96 SC-4: tenancy evaluations inside a round's settlement phase feed its quiet-window dry check.
+    // Kernel evaluations inside a round's settlement phase are recorded for that round alone.
     kernel: tappedSettlementKernel(opts.kernel),
     catalog: DEFAULT_PROVE_DIALECTS_CATALOG,
     onCounter: opts.onCounter,
+    onMadeUpTwin: opts.onMadeUpTwin,
     runHorizon: opts.runHorizon,
     originQuiesce: opts.originQuiesce,
     roundLeases: new Map(),
-    quietWindowRaces: new Map(),
     roundQuietWindows: new Map(),
     roundIsolation: new Map(),
     fsSentinels: opts.fsSentinels,

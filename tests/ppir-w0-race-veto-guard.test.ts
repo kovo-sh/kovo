@@ -103,7 +103,7 @@ async function proveRace(t: TestContext, app: AppOptions, script: ScriptOptions)
   })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({
-    oracle: 'protocol_state',
+    oracle: 'mixed_op_race',
     mode: 'mixed_op_race',
     script: raceScript(script),
   })

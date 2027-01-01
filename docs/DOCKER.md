@@ -52,6 +52,7 @@ Tag conventions:
 `kovo` never mounts `/var/run/docker.sock` directly. Instead:
 
 - `docker-proxy` mounts `/var/run/docker.sock:ro` on an `internal: true` Docker network (`docker_socket_net`) with `EXEC=0`, `BUILD=0`, `VOLUMES=0`, `NETWORKS=0`, `SECRETS=0`, `SWARM=0`, and `SYSTEM=0`.
+- `docker-proxy` alone runs with `label=disable`: where Docker has its SELinux support on, SELinux refuses the socket to a labelled container. Engines without SELinux ignore the option.
 - `kovo` connects via `DOCKER_HOST=tcp://docker-proxy:2375` to inspect/pull `kovo-worker` and create/start/stop/remove ephemeral worker containers.
 - Each sibling worker runs with `--network none`, `--read-only`, `--user 10001:10001`, `--cap-drop ALL`, and `--security-opt no-new-privileges`.
 

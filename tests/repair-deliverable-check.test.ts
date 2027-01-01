@@ -68,6 +68,7 @@ function fixture(t: TestContext, { change = true, edit = 0 } = {}) {
     attempt: 1,
     attempts: 2,
     touchesKernel: false,
+    autoSalvage: null,
   })
   const says: string[] = []
   const brief = (stream: string, originalPromptFile: string | null) =>

@@ -6,23 +6,21 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { setImmediate as settled } from 'node:timers/promises'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
 import { CallFacts, failedWith } from '../src/server/observability/loop-call-facts.ts'
 import { openLoopTimeline, type AgentStop } from '../src/server/observability/loop-timeline.ts'
-import {
-  buildRunTimeline,
-  type RunTimelineEvent,
-} from '../src/server/observability/run-timeline-tracer.ts'
+import { buildRunTimeline } from '../src/server/observability/run-timeline-tracer.ts'
 import { LoopReader } from '../src/server/observability/loop-timeline-reader.ts'
 import { openChatFeed, type ChatState } from '../tools/run-viewer/ui/run-timeline/chat-feed.ts'
 import { causeOf } from '../tools/run-viewer/ui/run-timeline/failed-turn-reasons.ts'
 import { barMarksOf } from '../tools/run-viewer/ui/run-timeline/failed-turn-marks.ts'
 import { parseOpen, timelineRows } from '../tools/run-viewer/ui/run-timeline/model.ts'
 import type { AgentChat } from '../tools/run-viewer/ui/run-timeline/shown-answers.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 // Node strips types but does not compile JSX.
 registerHooks({
@@ -53,14 +51,10 @@ interface Command {
 }
 
 function recorder() {
-  const events: RunTimelineEvent[] = []
+  const { store, events } = realRunStore(after, { runs: ['run-1'] })
   let now = 1_000
   const clock = { wallNow: () => now, monotonicNow: () => now }
-  const sink = {
-    event: (_run: string, kind: string, _message: string, detail: Record<string, unknown>) =>
-      void events.push({ kind, detail: structuredClone(detail) }),
-  }
-  const loop = openLoopTimeline(sink, 'run-1', 'file-1', clock)
+  const loop = openLoopTimeline(store, 'run-1', 'file-1', clock)
   const root = loop.openAgent({ kind: 'root', sessionId: 'root', signal, scrub: String })
   type Agent = typeof root
   const fail = (facts: CallFacts, [code, message = 'it broke']: Fail) =>
@@ -107,7 +101,7 @@ function recorder() {
       return { exitCode: 0, text: '' }
     })
   const rows = (executing = false, open: ReadonlySet<string> = ALL) =>
-    timelineRows(buildRunTimeline(events, executing).phases, open).filter(
+    timelineRows(buildRunTimeline(events(), executing).phases, open).filter(
       ({ id, level }) => id === 'continuous_loop' || level > 1,
     )
   const row = (id: string, executing = false) => {
@@ -124,7 +118,7 @@ function recorder() {
     const ignore = () => {}
     const page = renderToStaticMarkup(
       createElement(TimelineTable, {
-        ...{ timeline: buildRunTimeline(events, executing), open: parseOpen(open), now },
+        ...{ timeline: buildRunTimeline(events(), executing), open: parseOpen(open), now },
         ...{ activeId: null, panelRowId: null, panelTurn: null, isStepOpen: false },
         ...{ isPanelOpen: false },
         ...{ stepHref: String, onActivate: ignore, onOpenChange: ignore },
@@ -288,7 +282,7 @@ test('10. a line names the turn’s place in the chat, which opens there however
   assert.deepEqual(line.action, { kind: 'open_chat_part', agentId: 'root', place })
   assert.ok(line.time.kind === 'recorded')
 
-  const { turns } = new LoopReader(run.events, false).chat('root')!
+  const { turns } = new LoopReader(run.events(), false).chat('root')!
   assert.equal(line.time.startedAt, turns[6]!.state.startedAt)
   const { promise, resolve } = Promise.withResolvers<ChatState>()
   openChatFeed({

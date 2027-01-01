@@ -26,8 +26,11 @@
 
 ## Remote machine (SSH) key
 
-- Never run `--key-prompt`, never take the key in chat, never pipe a pasted key. «Never run `--key-prompt` yourself» «never pipe a key the user pasted»
-- Recognise a remote session. «**Remote session (`data.remote` is `true`).**»
+- Never run `--key-prompt`, never take the key in chat, never pipe a pasted key. «Never run `--key-prompt` yourself» «never ask for one in the chat» «never pipe a key the user pasted»
+- Recognise a link that shows a code, run its command with the code, and do not wait. «**A sign-in link that shows a code» «do not wait, the user answers in the chat» «`kovo setup --json --signin-code <code>`»
+- Kovo prepares and starts its server without another call, also while a code is awaited, and `kovo status` has the link then. «Kovo downloads its server and starts it without another call» «Kovo works on meanwhile until its server runs» «`kovo status --json` has the same link and command while the code is awaited, also with `ok`»
+- The code may go into the chat, a key never; a pasted key is not repeated. «**The code may go into the chat; a key never.**» «do not use or repeat it»
+- Such a link on any computer. «`kovo setup --json --signin-code` without a code»
 
 ## Step 2: setup loop
 
@@ -44,12 +47,12 @@
 - Say what the sandbox script changes. «Relay the numbered list of changes in `data.message`»
 - Exit 8 `usage`. «You typed the command wrong.»
 - Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
-- Work in progress: `ok` with a running job; do not ask the user; run `kovo wait`. «`data.job.kind` = `running`» «do not ask the user anything» «Run its `next.command`, `kovo wait --json`.»
+- Work in progress: a running job; ask only what the answer asks, promise no link for later; run `kovo wait`. «`data.job.kind` = `running`» «With `ok`, do not ask the user anything, and never promise a link for later.» «the same answer asks for the model key» «Run its `next.command`, `kovo wait --json`.»
 - Windows updates label: tell the user once. «"Windows is installing updates first; this can take a while"» «tell the user once, in plain words» «do not repeat it on every check»
 - `needs_human`: one short sentence, no internals. «Say one short sentence; do not explain internals.»
 - Windows admin dialog sentence. «Please click Yes within about 2 minutes»
-- Explain the OpenRouter sign-in first, then the link; the user opens it. «Explain first, then the link: relay `data.message` word for word» «never open the link for the user unless they ask»
-- Relay a fresh link in full. «write that new link out in full again»
+- The OpenRouter sign-in as soon as an answer has it, also during a download: explained first, then the link; the user opens it. «As soon as an answer has `data.signInUrl`, also while Kovo still downloads or starts, relay `data.message` word for word» «Never open the link for the user unless they ask»
+- Relay a fresh link in full. «Write a fresh link out in full again.»
 - A wait in the background starts before the text with the link, one in the foreground after it. «start it first and write the text with the link last, as the end of your turn» «else write the text first and then wait»
 - `kovo wait --json` waits for whatever goes on: in the background if the tool tells when it ends, else in the foreground, again when cut off; never end the turn while it runs. «it waits for whatever goes on now» «If your tool can run a command in the background and tells you when it ends, do that» «Claude Code: `run_in_background`» «again when it was cut off» «do not end your turn: wait on it again, until it ends.» «(`write_stdin`, `yield_time_ms` 300000)» «nothing would wake you» «answer, then wait on it again in the same turn» «`data.stillGoingOn` lists what is not over yet»
 - The admin script or a vendor's key in the user's own terminal: wait for it. «it ends when the script has ended» «it ends when the key is there»

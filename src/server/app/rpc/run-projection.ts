@@ -17,11 +17,6 @@ import type {
   FindingsViewInputRow,
   RunScopeInput,
 } from '../../../findings-view.ts'
-import {
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
-  rankScopeAssets,
-} from '../../discovery/surface/subdomain-discovery.ts'
 import { modelReady } from '../../runtime/llm/model-settings.ts'
 import * as tables from '../../storage/schema.ts'
 import { toClientProject } from '../../storage/store-projects-core.ts'
@@ -34,20 +29,6 @@ import { findingTextOf } from './run-finding-text.ts'
 import { runLabCopies } from './run-lab-copies.ts'
 import { readRunProgress } from './run-progress.ts'
 import { computeServerScopeRanking, personaScopeOrigins } from './scope-ranking.ts'
-import type { ScopeRankingDeps } from './scope-ranking.ts'
-
-/** True when a `discovery.subdomains_started` event has no subsequent `discovery.subdomains_discovered`. */
-export function isSubdomainDiscoveryPendingFromEvents(
-  events: readonly { id: number; kind: string }[],
-): boolean {
-  let lastStartedId = -1
-  let lastDiscoveredId = -1
-  for (const ev of events) {
-    if (ev.kind === 'discovery.subdomains_started' && ev.id > lastStartedId) lastStartedId = ev.id
-    if (ev.kind === 'discovery.subdomains_discovered' && ev.id > lastDiscoveredId) lastDiscoveredId = ev.id
-  }
-  return lastStartedId > lastDiscoveredId
-}
 
 /** Default inline projection caps for `runData` so huge runs never blow browser RAM on SSE refresh ticks. */
 export const RUN_DETAIL_PROJECTION_CAPS = {
@@ -131,7 +112,7 @@ export function attachFindingProjections<T extends FindingsViewInputRow & { goal
   })
 }
 
-export interface RunProjectionQueryDeps extends ScopeRankingDeps {
+export interface RunProjectionQueryDeps {
   tables: typeof tables
   and: typeof and
   desc: typeof desc
@@ -186,34 +167,6 @@ export function buildBoundedRunProjection(
     includeTotals: true,
   })
 
-  const subdomainDiscoveryPending = detail.run.phase === 'review'
-    ? isSubdomainDiscoveryPendingFromEvents(
-        db.db
-          .select({ id: deps.tables.events.id, kind: deps.tables.events.kind })
-          .from(deps.tables.events)
-          .where(deps.and(
-            deps.eq(deps.tables.events.runId, runId),
-            deps.inArray(deps.tables.events.kind, ['discovery.subdomains_started', 'discovery.subdomains_discovered']),
-          ))
-          .orderBy(deps.desc(deps.tables.events.id))
-          .limit(4)
-          .all(),
-      )
-    : false
-
-  // Query only project asset flags needed for subdomain inheritance — never aggregate full `projectDetail`.
-  const includeSubdomainOrigins = db.db
-    .select({
-      origin: deps.tables.projectAssets.origin,
-      includeSubdomains: deps.tables.projectAssets.includeSubdomains,
-      thirdParty: deps.tables.projectAssets.thirdParty,
-    })
-    .from(deps.tables.projectAssets)
-    .where(deps.eq(deps.tables.projectAssets.projectId, detail.run.projectId))
-    .all()
-    .filter(a => a.includeSubdomains && !a.thirdParty)
-    .map(a => a.origin)
-
   const eventsCountRow = db.db
     .select({ count: deps.sql<number>`count(*)` })
     .from(deps.tables.events)
@@ -237,8 +190,6 @@ export function buildBoundedRunProjection(
   const scopeRanking = computeServerScopeRanking(
     detail.run,
     { ...detail.project, personaOrigins: scopePersonaOrigins },
-    includeSubdomainOrigins,
-    deps,
   )
 
   // The one place that says the phase of a run: the dashboard and the CLI show what stands here.
@@ -252,10 +203,8 @@ export function buildBoundedRunProjection(
     findings: attachFindingProjections(detail.findings, detail.run, detail),
     // Open Tier 2 Judged / Tier 3 Source-Evidenced rows (advisory; never part of any confirmed count).
     reviewedLeads: countReviewedLeads(db, runId),
-    subdomainDiscoveryPending,
-    includeSubdomainOrigins,
     scopePersonaOrigins,
-    rankedAssets: scopeRanking.rankedAssets,
+    rankedScopeAssetIds: scopeRanking.rankedScopeAssetIds,
     recommendedScopeAssetIds: scopeRanking.recommendedScopeAssetIds,
     highSignalScopeAssetIds: scopeRanking.highSignalScopeAssetIds,
     projection: {
@@ -359,9 +308,6 @@ export function queryRunEventsPage(
 function runData({ store, execution }: ActionContext, data: { runId: string }) {
   const db = store()
   const projected = buildBoundedRunProjection(db, data.runId, {
-    rankScopeAssets,
-    autoAdmitAnchorForOrigin,
-    matchesAutoAdmitAnchor,
     tables,
     and,
     desc,

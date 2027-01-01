@@ -25,7 +25,10 @@ import {
   refutedReadingOf,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { Store } from '../src/server/store.ts'
-import { CITED_DEFECT_QUOTE_KEY } from '../src/server/verify/policy-corroboration/cited-defect-class.ts'
+import {
+  CITED_DEFECT_QUOTE_KEY,
+  verifiedCitedDefectClassOf,
+} from '../src/server/verify/policy-corroboration/cited-defect-class.ts'
 import { SENSITIVE_QUOTE_KEY } from '../src/server/verify/policy-corroboration/effect-data-class.ts'
 import {
   decodeSpanClaimReport,
@@ -125,6 +128,55 @@ describe('the CWE of a Tier 2 row', () => {
     })
 })
 
+/** What the write-up of a Tier 2 row says of its class, for `lead` and a defect its cited source was verified to show. */
+async function wordsOf(t: TestContext, lead: string, cited: string | null) {
+  const fixture = await advisoryRun(t, [])
+  const { store, runId } = fixture
+  seedLiveVerified(fixture, '/api/notes/{id}', 8.1, lead)
+  const { judged } = loadRunReviewedLeads(store, runId, () => true)
+  const rows = judged.map(row => ({ ...row, verifiedCitedDefectClass: cited }))
+  const [writeUp, ...more] = liveVerifiedWriteUpsOf(
+    ...([store, runId, rows, openAdvisoryRun(store, runId).policy] as const),
+  )
+  assert.ok(writeUp !== undefined && more.length === 0)
+  const { title, className, cwe, fix } = writeUp
+  return { title, className, cwe, fix }
+}
+
+describe('the words of a Tier 2 write-up', () => {
+  const SQLI = {
+    title:
+      'Input from a request becomes part of a database query, so a user can read or change data they should not reach' +
+      ' (GET /api/notes/{id})',
+    className: 'SQL injection',
+    cwe: 'CWE-89',
+    fix: 'Use parameterized queries / prepared statements; never concatenate input into SQL.',
+  }
+  const BOLA = {
+    title:
+      "A user can reach another user's data by changing the id in a request (GET /api/notes/{id})",
+    className: 'broken object-level authorization',
+    cwe: 'CWE-639',
+    fix: 'Enforce an object-level authorization check on every request that names a resource id.',
+  }
+  /** The taxonomy has no entry for this kernel family. */
+  const PLAIN = {
+    title: 'The app lets a request do what its own code restricts (GET /api/notes/{id})',
+    className: null,
+    cwe: 'CWE-639',
+    fix: 'Enforce the restriction that the source lines above state on every request to this route.',
+  }
+  for (const [lead, cited, words] of [
+    ['tenancy_canary', 'sqli', SQLI],
+    ['bola', 'sqli', SQLI],
+    ['tenancy_canary', null, PLAIN],
+    ['bola', null, BOLA],
+  ] as const)
+    it(`all follow ${cited ?? 'the lead'} on a ${lead} lead`, async t => {
+      assert.deepEqual(await wordsOf(t, lead, cited), words)
+    })
+})
+
 /** SYNTHETIC: a handler that puts the caller's text into its query, and the scope its sibling applies. */
 const SOURCE = [
   'export const view = (req, res) => res.json(db.query(`SELECT * FROM keys WHERE id = ${req.query.id}`))',
@@ -221,6 +273,7 @@ describe('the defect class of the cited source', () => {
   for (const [name, submitted, report] of [
     ['the check quotes nothing', INJECTION, {}],
     ['the quote is in no cited line', INJECTION, { [CITED_DEFECT_QUOTE_KEY]: 'exec(req.body)' }],
+    ['the quote is one letter', INJECTION, { [CITED_DEFECT_QUOTE_KEY]: 'e' }],
     ['the taxonomy has no such class', { citedDefectClass: 'odd_defect' }, QUOTED],
     ['the reviewer named none', {}, QUOTED],
   ] as const)
@@ -232,6 +285,22 @@ describe('the defect class of the cited source', () => {
       if (submitted !== INJECTION) assert.doesNotMatch(bodies[1]!, /DEFECT CLASS/)
       assert.deepEqual(cwes, everywhere(LEAD_CWE))
     })
+
+  it('counts a short defect line, and no quote of one word that any source holds', () => {
+    const executableText = 'const run = (input) => {\n  eval(input)\n  db.query(input)\n}'
+    const span = { path: 'src/run.js', startLine: 1, endLine: 4 }
+    const checks = [{ kind: 'verified', span, executableText }] as unknown as Parameters<
+      typeof verifiedCitedDefectClassOf
+    >[1]
+    const attested = (citedDefectQuote: string) =>
+      verifiedCitedDefectClassOf({ citedDefectClass: 'sqli' }, checks, {
+        ...{ kind: 'consistent', citedDefectQuote },
+      })
+    for (const quote of ['eval(input)', '2|   eval(input)', 'db.query(input)'])
+      assert.equal(attested(quote), 'sqli', quote)
+    for (const quote of ['', '}', 'e', 'input', 'db.query', '2| input', 'input [string literal]'])
+      assert.equal(attested(quote), undefined, quote)
+  })
 
   it('is read from a conviction alone, and an unknown one never rejects the call', () => {
     const { kind, ...submitted } = CONVICTS

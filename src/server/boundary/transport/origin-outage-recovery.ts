@@ -35,6 +35,7 @@ import { BrokerCircuitOpen, BrokerThrottled } from './broker-types.ts'
 import { HostQuarantinedError } from './origin-budget-breaker.ts'
 import { originRecoveryGates, type OriginRecoveryPhase } from './run-keyed-feed.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import type { BrokerCircuitOutcome } from '../../core/coverage/broker-circuit-outcome.ts'
 import { errorCodeOf, socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -114,11 +115,33 @@ export function resendingExploreReset<T>(
   }
 }
 
+/**
+ * The typed outcome of an open circuit (`null`: `err` is none). A quarantine is refused before `send`, so it is always
+ * `unsent`; a circuit stays `in_flight_or_sent` once any hop of its exchange was dispatched.
+ */
+function circuitOutcomeOf(err: unknown): BrokerCircuitOutcome | null {
+  if (err instanceof HostQuarantinedError) return { scope: 'origin', sentState: 'unsent' }
+  if (!(err instanceof BrokerCircuitOpen)) return null
+  return { scope: err.scope, sentState: err.wire === 'unsent' ? 'unsent' : 'in_flight_or_sent' }
+}
+
+/** {@link circuitOutcomeOf} of `err` or the first open circuit on its `cause` chain (a seam refusal wraps it). */
+export function brokerCircuitOutcomeIn(err: unknown): BrokerCircuitOutcome | null {
+  const seen = new Set<unknown>()
+  for (let cur: unknown = err; cur !== null && typeof cur === 'object' && !seen.has(cur);) {
+    const outcome = circuitOutcomeOf(cur)
+    if (outcome !== null) return outcome
+    seen.add(cur)
+    cur = (cur as { cause?: unknown }).cause
+  }
+  return null
+}
+
 /** A pre-wire origin outage the breaker half-opens on its own: worth waiting out. */
 export function isTransientOriginOpen(err: unknown): boolean {
-  if (err instanceof BrokerThrottled) return false
-  if (err instanceof HostQuarantinedError) return err.provenLive
-  return err instanceof BrokerCircuitOpen && err.scope === 'origin' && err.wire === 'unsent'
+  if (err instanceof HostQuarantinedError && !err.provenLive) return false
+  const outcome = circuitOutcomeOf(err)
+  return outcome?.scope === 'origin' && outcome.sentState === 'unsent'
 }
 
 /**

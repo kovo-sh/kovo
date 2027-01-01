@@ -660,6 +660,8 @@ interface DeviceWire {
   readonly device: string | null
   readonly csrf: string | null
   readonly setCookie: readonly string[]
+  /** It carried a `sid` the app never handed out: the host asked as an account nobody has. */
+  readonly isMadeUp: boolean
 }
 
 /**
@@ -672,6 +674,7 @@ function deviceApp(leaks: boolean, proof: ProofAnswer) {
     [VAULT.alice, 'alice'],
     [VAULT.bob, 'bob'],
   ])
+  const everIssued = new Set<string>(sessions.keys())
   const docs: { id: string; owner: string; notes: string }[] = []
   const wire: DeviceWire[] = []
   let issued = 0
@@ -687,15 +690,18 @@ function deviceApp(leaks: boolean, proof: ProofAnswer) {
       const reply = (status: number, body: object, spends = false): void => {
         const n = (issued += 1)
         const setCookie: string[] = []
+        const isMadeUp = sid !== null && !everIssued.has(sid)
         if (user !== null) {
           const next = `renewed-${n}-${user}-5b7d20c9e1`
           sessions.set(next, user)
+          everIssued.add(next)
           if (spends && status === 200) sessions.delete(sid!)
           setCookie.push((spends ? proof : RENEWING).sid(next))
           if (device === null) setCookie.push(`device=device-${n}-${user}-83fa1c; Path=/`)
         }
         const csrf = (req.headers['x-csrf-token'] as string | undefined) ?? null
-        wire.push({ user, line: `${req.method} ${pathname}`, status, sid, device, csrf, setCookie })
+        const line = `${req.method} ${pathname}`
+        wire.push({ user, line, status, sid, device, csrf, setCookie, isMadeUp })
         const token = pathname === '/api/me' ? `me-token-${n}-0a6e94` : 'form-token-6c18d3b7'
         res.writeHead(status, {
           'content-type': 'application/json',
@@ -728,7 +734,7 @@ const missThenWrite = `${plant}
 await kovo.user(b.id).fetch(doc)
 await kovo.user(b.id).fetch('/api/docs', { method: 'POST', json: { notes: 'mine' } })`
 
-/** Runs `script` and splits bob's hops at the first proof hop. */
+/** Runs `script` and splits bob's hops at the first proof hop; the host's made-up reads are no hop of his. */
 async function deviceRun(
   t: TestContext,
   leaks: boolean,
@@ -746,12 +752,13 @@ async function deviceRun(
   })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({ ...FIELD, script })
-  const bob = app.wire.filter(w => w.sid !== null && !w.sid.includes('alice'))
+  const madeUp = app.wire.filter(w => w.isMadeUp)
+  const bob = app.wire.filter(w => w.sid !== null && !w.isMadeUp && !w.sid.includes('alice'))
   const at = bob.findIndex(
     w => w.line === 'GET /api/me' && w.device === null && w.sid !== VAULT.bob,
   )
   assert.ok(at > 0, 'the host asked with the unproven cookie alone')
-  return { out, before: bob.slice(0, at), asked: bob[at]!, after: bob.slice(at + 1) }
+  return { out, before: bob.slice(0, at), asked: bob[at]!, after: bob.slice(at + 1), madeUp }
 }
 const mintedBy = (hop: DeviceWire | undefined, name: string): string | undefined =>
   hop?.setCookie
@@ -761,7 +768,7 @@ const mintedBy = (hop: DeviceWire | undefined, name: string): string | undefined
 
 describe('a renewal proof hop changes nothing of the jar but the cookies it asks about', () => {
   it('TP twin: the leak confirms on one device cookie, and the session the proof hop spent goes on', async t => {
-    const { out, before, asked, after } = await deviceRun(t, true)
+    const { out, before, asked, after, madeUp } = await deviceRun(t, true)
     assert.equal(out.confirmed, true, why(out))
     const held = before.findLast(w => w.device !== null)?.device
     assert.ok(held)
@@ -770,10 +777,17 @@ describe('a renewal proof hop changes nothing of the jar but the cookies it asks
     assert.deepEqual(new Set(own.map(w => w.device)), new Set([held]))
     assert.equal(after[0]?.sid, mintedBy(asked, 'sid'), 'the sid the proof hop renewed rides next')
     assert.ok(own.every(w => w.user === 'bob'))
+    const refused = ['GET /api/docs', 401, null, null, []]
+    assert.deepEqual(
+      madeUp.map(w => [w.line, w.status, w.user, w.device, w.setCookie]),
+      [refused, refused],
+      'the round and its confirmation each asked once as an account nobody has, with no cookie of the jar',
+    )
   })
   it('clean twin: the fixed app never confirms', async t => {
-    const { out } = await deviceRun(t, false)
+    const { out, madeUp } = await deviceRun(t, false)
     assert.equal(out.confirmed, false, why(out))
+    assert.deepEqual(madeUp, [], 'nothing leaked, so no page is asked for again')
   })
   it('the anti-forgery token of its answer never replaces the one a write sends', async t => {
     const { after } = await deviceRun(t, true, RENEWING, missThenWrite)
@@ -1029,6 +1043,10 @@ interface HopSpec {
   /** The body sent; the round minted {@link MINT}. */
   readonly body?: string | Buffer
   readonly status?: number
+  /** The check page named the account right after this answer. */
+  readonly verifiedAlive?: boolean
+  /** The check page said the session was over before this answer. */
+  readonly ended?: boolean
   readonly guestSession?: string
   readonly withheld?: boolean
   /** Names the vault or the jar holds beyond the ones on this hop. */
@@ -1064,7 +1082,9 @@ function broker() {
               credentialsWithheld: spec.withheld === true,
               request: personaRequestOf(spec.method ?? 'GET', spec.body ?? null, ['', MINT]),
               status: spec.status ?? 200,
+              sessionVerifiedAlive: spec.verifiedAlive === true,
               heldCookieNames: new Set([...vault.keys(), ...jarCookieNames, ...(spec.held ?? [])]),
+              standing: spec.ended === true ? 'ended' : 'open',
             }
     const wire = projectWireAuthCustody(custody, undefined, RUN, {
       outboundHeaders: { cookie: pairs.map(([n, v]) => `${n}=${v}`).join('; ') },
@@ -1224,6 +1244,22 @@ describe('renewed cookie lineage in broker custody', () => {
       hop({ vault, cookies: vault, setCookie: ['sid=r4'] })
       assert.equal(kind({ vault, cookies: { sid: 'r4' } }), 'renewed_persona', label)
     }
+  })
+  it('a 401 the check page contradicts keeps the chain, unless it touched the session cookie', () => {
+    const after401 = (spec: Partial<HopSpec>) => {
+      const { hop, kind } = broker()
+      hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+      hop({ cookies: { sid: 'r1' }, status: 401, path: '/vault', ...spec })
+      return ['r1', 'r2'].map(sid => kind({ cookies: { sid } }))
+    }
+    assert.deepEqual(after401({ verifiedAlive: true }), ['renewed_persona', 'unbound'])
+    // Clean twins: nobody vouched for the session, or the refusal replaced or cleared its cookie.
+    for (const ended of [
+      { verifiedAlive: false },
+      { verifiedAlive: true, setCookie: ['sid=r2'] },
+      { verifiedAlive: true, setCookie: ['sid=; Max-Age=0'] },
+    ])
+      assert.deepEqual(after401(ended), ['unbound', 'unbound'], JSON.stringify(ended))
   })
   it('refusal 5a: a replayed copy of the signed-out cookie, beside a token that outlives the sign-out', () => {
     const { hop, kind } = broker()
@@ -1490,7 +1526,7 @@ describe('session cookies minted by a refused read', () => {
     ...{ cookies: { sid }, status, setCookie: [`sid=${next}; Path=/`] },
   })
   it('stay unattested, and prove only through a read that carried nothing else', () => {
-    for (const status of [403, 404]) {
+    for (const status of [401, 403, 404]) {
       const { custody, hop, kind } = broker()
       const ledger = custody.renewed(RUN)
       hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1; Path=/'] })
@@ -1520,6 +1556,42 @@ describe('session cookies minted by a refused read', () => {
       assert.equal('refusalProofs' in later, false, 'a plain renewal carries no proof')
       assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound', 'the replaced cookie')
     }
+  })
+  it('a 401 is held apart only for a new value in the slot, on a safe read of a session nobody found over', () => {
+    const isOpen = (spec: Partial<HopSpec>) => {
+      const { custody, hop, kind } = broker()
+      hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1; Path=/'] })
+      hop({ ...refused('r1', 'p1', 401), ...spec })
+      assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound', JSON.stringify(spec))
+      return custody.renewed(RUN).unprovenOn(store) !== null
+    }
+    for (const open of [{}, { verifiedAlive: true }])
+      assert.equal(isOpen(open), true, JSON.stringify(open))
+    for (const over of [
+      { status: 407 },
+      { ended: true },
+      { method: 'POST', body: MINT },
+      { inRedirectChain: true },
+      { setCookie: ['sid=r1; Path=/'] },
+      { setCookie: ['sid=p1; Path=/admin'] },
+      { setCookie: ['sid=p1; Path=/', 'sid=; Max-Age=0'] },
+      { setCookie: [] },
+    ])
+      assert.equal(isOpen(over), false, JSON.stringify(over))
+  })
+  it('after a 401 the vault value renews nothing in any jar until a read proves the session', () => {
+    const { custody, hop, kind } = broker()
+    const ledger = custody.renewed(RUN)
+    hop(refused(ROOT, 'p1', 401))
+    for (const jarId of ['jar-a', 'jar-b']) {
+      hop({ jarId, cookies: { sid: ROOT }, setCookie: [`sid=${jarId}-1; Path=/`] })
+      assert.equal(kind({ jarId, cookies: { sid: `${jarId}-1` } }), 'unbound', jarId)
+    }
+    const asked = hop({ cookies: { sid: 'jar-a-1' }, setCookie: ['sid=p2; Path=/'] })
+    assert.equal(ledger.prove(store, asked.wire.wireCredentialAtoms, 'x-1'), true)
+    assert.equal(kind({ cookies: { sid: 'p2' } }), 'renewed_persona')
+    hop({ jarId: 'jar-c', cookies: { sid: ROOT }, setCookie: ['sid=c1; Path=/'] })
+    assert.equal(kind({ jarId: 'jar-c', cookies: { sid: 'c1' } }), 'renewed_persona')
   })
   it('never ride unasked: a hop that carried them attests nothing it was handed', () => {
     const { custody, hop, kind } = broker()
@@ -1793,7 +1865,11 @@ describe('the kernel reads a renewed session through one helper', () => {
       [404, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2', 'xsrf'), false],
       [404, 'POST', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
       [302, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
-      [401, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
+      [401, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2'), true],
+      [401, 'GET', 'hm-r2', [], false],
+      [401, 'GET', 'hm-r3', proof('hm-r3', 'hm-other'), false],
+      [401, 'POST', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
+      [407, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
       [200, 'GET', 'hm-r3', proof('hm-r3', 'hm-r2'), false],
     ] as const)
       assert.equal(

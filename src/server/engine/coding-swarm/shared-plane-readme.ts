@@ -193,7 +193,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
       'operations row per operation and origin, parameters and ids as :id; a ?command= / ?action= of a write, or the query ' +
       'pairs of a script (/page.php?view=a/b.php), have their own row once source or a spec declares it, and so has a branch parameter (?source_id) once kovo-board route ' +
-      'names it. A source route stays as the source spells ' +
+      'names it; until then authEvidence and proofs name the action a write sent as undeclaredAction, and open_operations has ' +
+      'a row per action once the app acted on two or more (the bare path counts as one). A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(open_operations and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
       'base path its served spec or its own redirect named, or under which two routes of the ' +
@@ -203,35 +204,42 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialIssued?, ' +
-      'graphqlErrors?: {kind, erroredFields}, wireObservedServedIdParams, ' +
-      "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
-      'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
+      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialBearing, requestAuth?, ' +
+      'graphqlErrors?: {kind, erroredFields}, undeclaredAction?, wireObservedServedIdParams, ' +
+      "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId, " +
+      "baselineEpoch: {kind: 'attested', id} | {kind: 'unread'}}}], " +
+      'proofs: [{phase, oracle, persona, attestedOwners, undeclaredAction?, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts, " +
       "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, ' +
-      'graphqlRefusedPersonas?, noWriteCarriedOut?, attestedPrgWrite?, redirectLocations, ' +
+      'graphqlRefusedPersonas?, actedBasis: {kind}, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
-      'unsentParams: {names: [{plane, name, sources}], unreadRequests}, exploredOnlyParams: [{plane, name, sources}]}], ' +
+      "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
+      'exploredOnly: [{plane, name, sources}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
-      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
+      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], unsent_source_reads: [{op, origin}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
-      'unanchored_sibling_files: [path]} ' +
+      'unanchored_sibling_files: [path], ' +
+      'route_files: [{path, registeredOperations, read: {totalLines, ranges: [{start, end}]} | null}]} ' +
       '(wireObservedServedIdParams: the query parameters, form fields and JSON body paths (source.ref) sent with the id of ' +
       'an object the app had already served; every ' +
       'open_operations row has it, one row per distinct set, each proved on its own, and ' +
       'kovo-board open spells each ?name=:id, body ones too; ' +
+      'route_files: every file a registered route is anchored in, the operations registered there and the lines of it bash ' +
+      'results showed any session by the last write of this file (null: none seen); ' +
       'unvisitedDirs: the topmost source directories with live code and no verified file:line anywhere below them; one that ' +
       'holds an anchoredDirs entry further down is listed for its own files alone; ' +
       'open_operations: a proof family no prove of this run settled is still open there (confirmed, refuted or, for access ' +
       'control, sealed for policy review settles it; a reject that faults only its own attempt settles nothing): the OP ' +
       'rows of kovo-board open, claimed ones included; every row is asked authz, input_execution and header_contract; ' +
-      'protocol_state only where a 2xx or redirect issued a credential, cross_site only where a redirect or a write stored a cookie; ' +
-      'unsent_mutating_ops: discovered state-changing operations no request has reached; ' +
+      'protocol_state only where a 2xx or redirect issued a credential or a write set a value a later request was issued one ' +
+      'for (credentialBearing), cross_site only where a redirect or a write stored a ' +
+      'cookie, or the app acted on a write that a cookie alone signed in (requestAuth cookie_only); ' +
+      'unsent_mutating_ops: discovered state-changing operations no request has reached; unsent_source_reads: the other ones; ' +
       'sibling2xxPersonas: answered 2xx by another operation on the same path; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
       'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +
@@ -241,22 +249,30 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "proberOwnerPairs: who sent a prove probe or an explored request there and which persona's object the host recorded " +
       'in it, whatever the verdict; ' +
       "servedOwners: whose object each persona answered 2xx there was served, by the owner's canary in the body, until an " +
-      'access-control prove as that persona settles; unattested (? in kovo-board open): the host cannot tell, so find the ' +
+      'access-control prove as that persona settles (a row with several wireObservedServedIdParams: one for each, with the ' +
+      'other ids unchanged); unattested (? in kovo-board open): the host cannot tell, so find the ' +
       'owner yourself; crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
       'coverage=redirect_only: a signed-in persona was redirected, or a signed-out one off the ' +
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
       'graphqlRefusedPersonas: every 2xx they drew there held GraphQL errors and none of the fields asked for, so they count ' +
-      'as refused ((graphql_errors) in kovo-board open); noWriteCarriedOut: its 302 / 303 answers show no write done, as one to a sign-in; ' +
-      'attestedPrgWrite: one of them, by its Location, shows the write done; ' +
+      'as refused ((graphql_errors) in kovo-board open); actedBasis: what shows the app acted on a request there: ' +
+      'served_2xx, prg_write_3xx (a write whose 302 / 303 Location is no sign-in), credential_issuing_3xx (a redirect that ' +
+      'stored a cookie and asks for no sign-in) or not_acted; ' +
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
       'redirectTarget: whether the Location leaves the origin, and what its answer did (effect, as in route-ledger.jsonl); ' +
-      "credentialIssued: 'cookie'|'non_cookie'|'both', how its answers handed over a credential (left out: none did); " +
+      "credentialBearing: {kind: 'none'}; {kind: 'issued', carrier: 'cookie'|'non_cookie'|'both'}, how its answers handed " +
+      "over a credential; or {kind: 'issuing_exchange', exchangeId}: this write set a value that the later exchangeId sent " +
+      'and was answered with a credential; ' +
+      "requestAuth: 'cookie_only'|'non_cookie'|'mixed'|'anonymous', what signed the request in, as the host recorded it on " +
+      'the wire (left out: no record says); ' +
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
-      'unsentParams: parameters a spec, GraphQL schema or page form declares there that no ' +
+      'params: undeclared (params=undeclared in kovo-board open): no spec, schema or form names a parameter there or says ' +
+      'there is none, so read the handler for the ones it takes; declared with both lists empty: each was tested, or it ' +
+      'takes none beside path ids and credentials; unsent: parameters a spec, GraphQL schema or page form declares there that no ' +
       '2xx / 3xx explore request sent and no settled prove tested (a 400 / 401 / 403 / 422 leaves them listed), printed by ' +
       'kovo-board open as unsentParams= (body fields meta.source and meta.locale read body:meta.{source,locale}); ' +
-      'exploredOnlyParams (explored_only= there): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
+      'exploredOnly (explored_only= there): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
       'input_execution stays outstanding until every declared parameter has one, ' +
       'and always where nothing declares any, a spec row there has paramRead partial, or two or more path ids or undeclared ' +
       'parameters are left (a round that names no parameter shows one of them at most); unreadRequests: requests there whose ' +

@@ -11,7 +11,7 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
 import { namingIdentitiesOf, standaloneRecordsOf } from './prober-recipient.ts'
 import { sentScalarsOf } from './readback-delta.ts'
-import { decodedRequestOf } from './wire-request.ts'
+import { decodedRequestOf, isAnonymousKisFact } from './wire-request.ts'
 
 /**
  * The answer hands its caller a credential (`responseCredentialIssuance`), or shows the seal this snapshot put in place of
@@ -30,6 +30,7 @@ export function issuesCredential(f: KisFact): boolean {
  *   - its request or a standalone record of its answer states an attested identity of the persona, and neither states one
  *     of another recorded persona;
  *   - the answer repeats no other text the request sent: a role the caller itself wrote into its profile proves nothing.
+ *     A request sent without a credential had no profile to write to, so what it echoes (`channel`) is no such claim.
  */
 export function isSignInAnswer(
   snapshot: KernelInputSnapshotV1,
@@ -53,5 +54,6 @@ export function isSignInAnswer(
   const named = new Set([...sent, ...stated])
   const isNamed = (identity: string): boolean => named.has(identity)
   if (![...own].some(isNamed) || others.some(id => !own.has(id) && isNamed(id))) return false
+  if (isAnonymousKisFact(snapshot, f)) return true
   return !sent.some(v => v !== '' && !own.has(v) && !v.includes(REDACTED) && stated.includes(v))
 }

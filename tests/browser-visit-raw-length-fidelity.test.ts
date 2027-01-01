@@ -26,6 +26,7 @@ import {
   type WireTapRoute,
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
+import { answeredExchangeOf } from '../src/server/boundary/browser/wire-tap-delivery.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerExchangeResult,
@@ -130,6 +131,7 @@ async function visitHarness(
     pageOrigin: origin,
     persona: undefined,
     brokerScope: { session: 'r1-alice', runId: `run-${randomUUID()}` },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],
@@ -140,7 +142,8 @@ async function visitHarness(
     // Mirrors `runIsolatedVisit`: every non-asset exchange reaches the run's `onExchange` (the live recorder).
     onRecord: (rec, ev, raw) => {
       records.push(rec)
-      if (ev.exchange && !ev.assetHydration) exchangeIds.push(recorder.record(ev.exchange, raw))
+      const exchange = answeredExchangeOf(ev)
+      if (exchange && !ev.assetHydration) exchangeIds.push(recorder.record(exchange, raw))
     },
   }
   const route: WireTapRoute = {

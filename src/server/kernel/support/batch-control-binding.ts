@@ -8,6 +8,8 @@
  * its wire spelling, and an unread, digest-only, cut, malformed or repeated-key request binds nothing.
  *
  * recall-8e8794fb00: a declared `application/x-www-form-urlencoded` body has its own lossless plane beside JSON.
+ * recall-00a158e9d5: a JSON document under that declaration (the default of `curl -d`) reads as JSON, only under the guard
+ * of {@link formReadsOneName}.
  * recall-c8f4727227: a narrowed control may carry its own `Idempotency-Key`, only under every guard of
  * {@link freshIdempotencyKeyBound}; no other binder shares that exemption.
  *
@@ -147,29 +149,46 @@ function formValues(text: string): Map<string, string[]> | null {
   return text.includes('#') ? null : queryValues(`?${text}`)
 }
 
+type DecodedBody = BodyPlane & { sent: readonly unknown[]; numerals: readonly string[] }
+const jsonBody = (json: Parameters<typeof spelledJsonReading>[0]): DecodedBody => ({
+  kind: 'json',
+  value: spelledJsonReading(json),
+  sent: [json.value],
+  numerals: [...json.exactNumerals.values()],
+})
+
+/**
+ * Whether a form decoder gives `text` back whole, as one name without a value. A server that reads the body as a form
+ * then finds no field in it, so a JSON reading hides nothing. `{"note":"&op[]=delete&"}` fails: it also sends a form list
+ * that an app may zip with narrowed ids. Stated limit: so does any text holding one of `&=;?#%+`.
+ */
+function formReadsOneName(text: string): boolean {
+  const byKey = text.includes('#') ? null : queryValues(`?${text}`)
+  return byKey?.size === 1 && byKey.has(text)
+}
+
 /**
  * The one reading of a sealed request body: none, one declared UTF-8 urlencoded form, or one lossless JSON document with
- * no repeated key; else `null`. `sent` holds the plain decoded body, whose pairs `value` may keep opaque, once per
- * reading ({@link pairReadings}); `numerals` spells every number `sent` rounds.
+ * no repeated key (when declared a form, only an object or array that {@link formReadsOneName}); else `null`. `sent`
+ * holds the plain decoded body, whose pairs `value` may keep opaque, once per reading ({@link pairReadings}); `numerals`
+ * spells every number `sent` rounds.
  */
-function decodedBody(
-  sealed: string | null,
-  h: Headers,
-): (BodyPlane & { sent: readonly unknown[]; numerals: readonly string[] }) | null {
+function decodedBody(sealed: string | null, h: Headers): DecodedBody | null {
   const text = sealed === null ? null : observedCustodyText(sealed)
   if (text === null) return null
   if (text === '') return { kind: 'none', value: null, sent: [], numerals: [] }
   const [type, ...params] = contentType(h)
+  const json = parseWireJsonText(text)
   if (type === 'application/x-www-form-urlencoded') {
-    const byKey = params.every(p => p === 'charset=utf-8') ? formValues(text) : null
-    const sent = byKey && pairReadings(text)
+    if (!params.every(p => p === 'charset=utf-8')) return null
+    const document = json.kind === 'unique' && (isRecord(json.value) || Array.isArray(json.value))
+    if (document && formReadsOneName(text)) return jsonBody(json)
+    const byKey = formValues(text),
+      sent = byKey && pairReadings(text)
     if (!byKey || !sent) return null
     return { kind: 'form', value: spelledPairs(text, byKey), sent, numerals: [] }
   }
-  const json = parseWireJsonText(text)
-  if (json.kind !== 'unique') return null
-  const numerals = [...json.exactNumerals.values()]
-  return { kind: 'json', value: spelledJsonReading(json), sent: [json.value], numerals }
+  return json.kind === 'unique' ? jsonBody(json) : null
 }
 const bodyPlane = (s: SentBody): BodyPlane | null =>
   decodedBody(stepRequestBody({ step: s }), s.requestHeaders)
@@ -259,6 +278,10 @@ function narrowsToForeign(b: unknown, c: unknown, ids: BatchControlIds): boolean
  * Stated limit (recall-9a7181d326): any direct sibling list, an array or comma-joined, refuses, so a plain projection
  * (`fields=id,title`) does too. The wire cannot tell it from a per-record operation or field mask zipped by index
  * (`ops: ["delete", "read"]`, `fields: ["ssn", "title"]`).
+ *
+ * Stated limit (recall-fbb4a3b576): so does a direct sibling text that merely holds a comma (`reason: "Stale, remove"`,
+ * `amount: "1,000"`). A clean app that splits and zips it sends the same bytes and answers the same statuses, so neither
+ * the spacing nor the number of its parts tells prose from a list. The same batch sent with comma-free text binds.
  */
 function narrowedCarriers(b: unknown, c: unknown, ids: BatchControlIds): number | null {
   if (same(b, c)) return 0

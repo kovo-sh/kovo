@@ -76,6 +76,7 @@ function result(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     truncatedBytes: 0,
     captureTruncated: false,
     originAttestation: null,
+    closeFrameReceived: false,
     closeCode: null,
     closeReason: null,
     error: null,

@@ -291,7 +291,10 @@ function witnessOf(
 /** The structured facts of a settled round's rejection (`onCounter`: `coding_prove.reject.witness_kind.<kind|none>`). */
 export function rejectionFactsOf(input: RejectionFactsInput): ProveRejectionFacts {
   const { leaf, truncation } = leafSanitizer(input.rejecting.scrub)
-  const contractGaps = contractGapsOf(input.contract, input.result.errorLine)
+  // An open circuit cut the round: its script left no slot open, and the slots it never reached say nothing.
+  const { facts } = input.result
+  const isCut = facts?.kind === 'control_or_budget_gap' && facts.gap.gap === 'broker_circuit_open'
+  const contractGaps = isCut ? [] : contractGapsOf(input.contract, input.result.errorLine)
   const witness = witnessOf(input, contractGaps, leaf)
   const state = input.stateDelta
   const veto = input.visibility

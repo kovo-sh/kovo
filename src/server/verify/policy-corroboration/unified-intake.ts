@@ -51,6 +51,7 @@ import {
   type ShownSiblings,
 } from './case-file.ts'
 import { standaloneRecordsOf } from './prober-recipient.ts'
+import { acquittalObligationOf } from './escalated-effect.ts'
 import { personaProbeOf } from './sibling-facts.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
@@ -81,6 +82,7 @@ import {
 import {
   factScopeOf,
   settledQuestionOf,
+  type AcquittalObligation,
   type ReviewPremise,
   type ReviewQuestion,
 } from './verdict-facts-shared.ts'
@@ -143,7 +145,7 @@ export type ReviewIntake =
       readonly kind: 'review'
       readonly lead: StoredVerificationLead
       readonly case: SealedEffectCase
-      readonly authorityRaised: boolean
+      readonly acquittalObligation: AcquittalObligation
       /** The question this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
       readonly question: ReviewQuestion
       /** The sibling denials the case shows (`shownDenialKeysOf`): evidence of its acquittal key, never shown as such. */
@@ -171,7 +173,7 @@ export type ReviewIntake =
 /** What a review's acquittal key covers (`acquittal-cache.ts`). */
 export type SealedReviewRef = Pick<
   Extract<ReviewIntake, { readonly kind: 'review' }>,
-  'lead' | 'question' | 'shownDenials' | 'authorityRaised'
+  'lead' | 'question' | 'shownDenials' | 'acquittalObligation'
 >
 
 /** One `kovo-board lead` post, redacted at persistence. */
@@ -637,7 +639,7 @@ const reviewRefOf = (
 ): SealedReviewRef => ({
   lead,
   question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
-  authorityRaised: settled.effect.kind === 'authority_gain',
+  acquittalObligation: acquittalObligationOf(settled.effect),
   shownDenials: shownDenialKeysOf(
     { lead: witness.caseLead, snapshot: witness.snapshot, observedDenials },
     shown,
@@ -696,7 +698,7 @@ function decideLead(
       premise: {
         operation: reviewedOperationOf(snapshot, settled),
         effectPlane: sealedEffectAxisOf(effect),
-        authorityRaised: review.authorityRaised,
+        acquittalObligation: review.acquittalObligation,
         conflictingDenials: conflictingDenialsOf(
           factScopeOf(kisOracleIdentityOf(snapshot)),
           doc.observedDenials,

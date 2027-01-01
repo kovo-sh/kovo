@@ -7,7 +7,7 @@ import { clerkTestAddress, liveClerkProblem, newClerkPassword, personaClerk, reg
 import { recordToldUser } from './lab-clerk-events.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
-import { normalizeOrigin } from './live-target.mjs'
+import { normalizeOrigin } from './scan-target.mjs'
 import {
   addAgainCommand, checkAddFlags, checkLoginUrlOrigin, mailAccountSecret, mailSignInFixes, PROCESS_IO, readSecret, readStorageState,
   userPromptCommand, withPipedBody,

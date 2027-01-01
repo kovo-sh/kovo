@@ -4,7 +4,8 @@
  *     `trackGateDemand: false` (never a merge-gate demand record), it waits while a merge-gate demand is fresh and
  *     never lands on a node holding a merge-gate lease;
  *   - the streamed run: a late joiner attaches while the tail queue would widen and steals tail batches from a slow
- *     shard; heads + finished batches stay an exact cover of the selection.
+ *     shard; heads + finished batches stay an exact cover of the selection;
+ *   - one look at the pool takes every free node the queue pays for, tests-only machines first.
  */
 import assert from 'node:assert/strict'
 import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
@@ -41,13 +42,16 @@ const rows = [
 /** A shard line no other check stands in. */
 const line = joinShardLine(memoryBoard(), {}, () => {})
 
-function fakeLib(state: { gateDemand: unknown; leases: { node: string; jobKind: string }[] }) {
+function fakeLib(
+  state: { gateDemand: unknown; leases: { node: string; jobKind: string }[] },
+  pool: readonly Row[] = rows,
+) {
   const txs: Tx[] = []
   let leases = 0
   const lib = {
     SHARD_GATE_MIN_HEADROOM: 0.25,
     JOB_PROFILES: { 'pre-enqueue-check': { cores: 8, ramGb: 20, containers: 0 } },
-    probePool: async () => ({ nodes: rows }),
+    probePool: async () => ({ nodes: pool }),
     roleAdmittedNodes: (nodes: Row[]) => nodes,
     // The headroom pass refuses every node (busy pool): only floor picks can place.
     pickWithLeases: () => ({ decision: { action: 'wait', reason: 'headroom' }, lease: null }),
@@ -133,10 +137,16 @@ test('a fresh merge-gate demand makes the floor pick wait: no lease, every peer 
   assert.match(lines.join('\n'), /floor pick: none/)
 })
 
-test('a late joiner attaches and steals tail batches from a slow shard; the cover stays exact', async () => {
+type Late = NonNullable<Parameters<typeof runStreamedShards>[0]['late']>
+
+/** The real stream engine over in-process shards: shard 1 runs `tests[0]` for `holdMs`, every other file is one batch. */
+async function stream(
+  tests: readonly string[],
+  holdMs: number,
+  late: Omit<Late, 'pollMs' | 'done'> & { readonly pollMs?: number },
+) {
   const dir = mkdtempSync(join(tmpdir(), 'pe-stream-'))
   try {
-    const tests = ['t/a', 't/b', 't/c', 't/d', 't/e', 't/f']
     const inbox = new Map<string, (files: readonly string[] | null) => void>()
     const delivered = new Map<string, readonly string[] | null>()
     const deliver: DeliverBatch = async (s, _inbox, n, files) => {
@@ -167,7 +177,6 @@ test('a late joiner attaches and steals tail batches from a slow shard; the cove
       })()
       return { done, cancel: () => undefined }
     }
-    const probes: string[][] = []
     let stoppedWaiting = 0
     const lines: string[] = []
     const shard1: StreamShard = {
@@ -182,21 +191,12 @@ test('a late joiner attaches and steals tail batches from a slow shard; the cove
       gate: 'g1',
       shards: [shard1],
       batches: tests.slice(1).map(t => [t]),
-      late: {
-        slots: 1,
-        pollMs: 5,
-        probe: async held => {
-          probes.push([...held])
-          return { node: { node: 'n1', host: 'h1' }, leaseId: 'L9' }
-        },
-        release: () => assert.fail('the joiner was attached, never released'),
-        done: () => void (stoppedWaiting += 1),
-      },
+      late: { pollMs: 5, ...late, done: () => void (stoppedWaiting += 1) },
       primary: null,
       dir,
       signal: new AbortController().signal,
       deliver,
-      launch: s => launch(s, s.checks ? 250 : 5),
+      launch: s => launch(s, s.checks ? holdMs : 5),
       refused: () => false,
       secondRun: () => null,
       verdict: (_s, status, attests) => {
@@ -213,17 +213,140 @@ test('a late joiner attaches and steals tail batches from a slow shard; the cove
       },
       say: l => lines.push(l),
     })
-    assert.equal(out.joined, 1)
     assert.equal(stoppedWaiting, 1, 'the check leaves the shard line once no probe will run')
-    assert.deepEqual(probes[0], ['n0'], 'the probe excludes the held nodes')
-    assert.match(lines.join('\n'), /PRE_ENQUEUE_LATE_JOIN shard=2@n1/)
     assert.deepEqual(out.pending, [])
     const ran = out.settled.map(s =>
       s.result.kind === 'conclusive' && s.result.value.ok ? (s.result.value.ran ?? []) : [],
     )
-    assert.deepEqual(ran.flat().sort(), tests, 'heads + finished batches cover the selection once')
-    assert.ok(ran[1].length > ran[0].length, `the joiner stole the tail: ${JSON.stringify(ran)}`)
+    assert.deepEqual(
+      ran.flat().sort(),
+      [...tests].sort(),
+      'heads + finished batches cover the selection once',
+    )
+    return { out, ran, lines }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+const files = (n: number) => Array.from({ length: n }, (_, i) => `t/${String.fromCharCode(97 + i)}`)
+
+test('a late joiner attaches and steals tail batches from a slow shard; the cover stays exact', async () => {
+  const probes: string[][] = []
+  const { out, ran, lines } = await stream(files(6), 250, {
+    slots: 1,
+    probe: async held => {
+      probes.push([...held])
+      return [{ node: { node: 'n1', host: 'h1' }, leaseId: 'L9' }]
+    },
+    release: () => assert.fail('the joiner was attached, never released'),
+  })
+  assert.equal(out.joined, 1)
+  assert.deepEqual(probes[0], ['n0'], 'the probe excludes the held nodes')
+  assert.match(lines.join('\n'), /PRE_ENQUEUE_LATE_JOIN shard=2@n1/)
+  assert.ok(ran[1].length > ran[0].length, `the joiner stole the tail: ${JSON.stringify(ran)}`)
+})
+
+/** Online rows of ordinary workers and of tests-only machines. */
+const machines = (workers: readonly string[], macs: readonly string[]) =>
+  [
+    ...workers.map(name => ({ name, host: name, online: true })),
+    ...macs.map(name => ({ name, host: name, online: true, testsOnly: true })),
+  ] as unknown as Row[]
+const look = (pool: readonly Row[], held: readonly string[], limit: number, own = line) =>
+  placePreEnqueuePeers(
+    fakeLib({ gateDemand: null, leases: [] }, pool).lib,
+    pool,
+    held,
+    limit,
+    own,
+    () => undefined,
+    newJobWait('pre-enqueue-check', false),
+  )
+/** `placePreEnqueuePeers` as the late-join probe of a stream. */
+const lateProbe =
+  (pool: readonly Row[], limits: number[]): Late['probe'] =>
+  async (held, limit) => {
+    limits.push(limit)
+    const { picks } = await look(pool, held, limit)
+    return picks.map(p => ({ node: { node: p.node, host: p.host }, leaseId: p.leaseId }))
+  }
+/** Longer than the test may take: a second look, or a wait before the first one, never ends. */
+const NEVER_MS = 2 ** 31 - 1
+
+test('one look, at once: every free tests-only machine joins with files of its own', async () => {
+  const macs = ['m1', 'm2', 'm3']
+  const limits: number[] = []
+  const { out, ran } = await stream(files(12), 100, {
+    slots: 3,
+    pollMs: NEVER_MS,
+    probe: lateProbe(machines([], macs), limits),
+    release: () => assert.fail('every machine was attached'),
+  })
+  assert.deepEqual(limits, [3])
+  assert.deepEqual(
+    out.settled.map(s => s.shard.node.node),
+    ['n0', ...macs],
+  )
+  assert.ok(
+    ran.every(r => r.length > 0),
+    JSON.stringify(ran),
+  )
+})
+
+test('more free machines than batches: none joins without files, and the surplus is released', async () => {
+  const macs = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6']
+  const limits: number[] = []
+  const released: string[] = []
+  const { out, ran } = await stream(files(4), 50, {
+    slots: macs.length,
+    pollMs: NEVER_MS,
+    // The pool gives every machine it has, as when the queue shrinks while it is looked at.
+    probe: (held, limit) => {
+      limits.push(limit)
+      return lateProbe(machines([], macs), [])(held, macs.length)
+    },
+    release: id => void released.push(id),
+  })
+  assert.ok(limits[0] >= 1 && limits[0] <= 3, `asked for no more than the batches: ${limits}`)
+  assert.equal(out.joined, limits[0])
+  assert.equal(released.length, macs.length - out.joined)
+  const used = out.settled.map(s => s.shard.leaseId)
+  assert.ok(!released.some(id => used.includes(id)))
+  assert.ok(
+    ran.every(r => r.length > 0),
+    JSON.stringify(ran),
+  )
+})
+
+test('a tests-only machine is taken before an ordinary worker in the same look', async () => {
+  const pool = machines(['w1', 'w2'], ['m1', 'm2'])
+  const names = async (limit: number) => (await look(pool, [], limit)).picks.map(p => p.node)
+  assert.deepEqual(await names(1), ['m1'])
+  assert.deepEqual(await names(3), ['m1', 'm2', 'w1'])
+  const { out } = await stream(files(12), 100, {
+    slots: 1,
+    probe: lateProbe(machines(['w1'], ['m1']), []),
+    release: () => assert.fail('the joiner was attached'),
+  })
+  assert.equal(out.settled[1].shard.node.node, 'm1')
+})
+
+test('a look for several machines leaves those an older check waits for', async () => {
+  const board = memoryBoard()
+  const older = joinShardLine(board, {}, () => {})
+  await delay(2) // a later join time
+  const younger = joinShardLine(board, {}, () => {})
+  older.wait(['m1', 'm3'])
+  const pool = machines(['w1'], ['m1', 'm2', 'm3'])
+  const first = await look(pool, [], 4, younger)
+  assert.deepEqual(
+    first.picks.map(p => p.node),
+    ['m2', 'w1'],
+  )
+  const taken = first.picks.map(p => p.node)
+  const mine = await look(pool, taken, 2, older)
+  assert.deepEqual(
+    mine.picks.map(p => p.node),
+    ['m1', 'm3'],
+  )
 })

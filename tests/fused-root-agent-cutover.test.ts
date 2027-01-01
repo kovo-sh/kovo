@@ -47,6 +47,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -80,7 +81,7 @@ type Script = (id: string, turn: number, req: SwarmLlmRequest) => Promise<SwarmL
 
 function scriptedLlm(script: Script) {
   const seen: Seen[] = []
-  const port: SwarmLlmPort = {
+  const port = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => seen.length,
@@ -91,7 +92,7 @@ function scriptedLlm(script: Script) {
       await new Promise(r => setImmediate(r))
       return script(id, turn, req)
     },
-  }
+  })
   return { port, seen }
 }
 
@@ -210,7 +211,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       assert.equal(id, ROOT, 'a solo Root run serves the Root conversation only')
       if (turn === 0)
         return reply('', [bash('kovo-run', "await kovo.user('alice').fetch('/api/items/2')")])
-      if (turn === 1) return reply('', [['spawn_worker', { area: 'src/api', brief: 'b' }]])
+      if (turn === 1)
+        return reply('', [['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'b' }]])
       if (turn < 6) return reply('', [bash('ls /kovo-scratch')])
       if (turn === 6) return reply('I have reviewed the main surface and will summarize next.')
       return reply('', [['finish_scan', { disposition: 'verified', summary: 'covered' }]])
@@ -286,9 +288,13 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       assert.equal(id, ROOT)
       switch (turn) {
         case 0:
-          return reply('', [['spawn_worker', { area: 'src/api', brief: 'read handlers' }]])
+          return reply('', [
+            ['spawn_worker', { area: 'src/api', brief: 'read handlers', duty: 'prover' }],
+          ])
         case 1:
-          return reply('', [['spawn_worker', { area: 'src/web', brief: 'probe items' }]])
+          return reply('', [
+            ['spawn_worker', { area: 'src/web', brief: 'probe items', duty: 'prover' }],
+          ])
         case 2:
           await w2Served
           return reply('', [
@@ -310,7 +316,11 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok((counters.get('coding_swarm.board.scoped_delivery') ?? 0) > 0)
     assert.equal(counters.get('coding_swarm.peak_concurrency'), 3)
     const w1 = seen.filter(s => s.id === 'w1')
-    assert.deepEqual(toolNames(w1[0]!.req), ['bash'], 'a child is offered exactly [bash]')
+    assert.deepEqual(
+      toolNames(w1[0]!.req),
+      ['bash', 'end_task'],
+      'a child is offered exactly [bash, end_task]',
+    )
     assert.equal(
       w1[0]!.req.messages[0]!.content,
       seen.find(s => s.id === 'w2')!.req.messages[0]!.content,
@@ -319,7 +329,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[2]!.content ?? ''
     assert.match(
       w2Opening,
-      /Act on your brief now: read your area depth first/,
+      /Act on your brief now: settle its lead live/,
       'a child keeps the child opening tail',
     )
     assert.ok(
@@ -358,15 +368,25 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       `verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=${n} ` +
       `${openWork(n)} route_coverage=`
     assert.ok(appended(rootTurns, 1).includes(footer(3)))
-    assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
-    // After a session's first footer only the runway, the coverage file pointer and
+    const UNSENT = '[host facts] unsent_source_reads='
+    /** The turn's `[host progress]` line, and every line under it. */
+    const progressOf = (n: number): string[] => {
+      const text = appended(rootTurns, n)
+      return text.slice(text.indexOf('[host progress]')).split('\n')
+    }
+    const [first, ...facts] = progressOf(1)
+    assert.ok(first!.endsWith('/route-coverage.json'))
+    assert.deepEqual(facts, [`${UNSENT}3 (rows: .unsent_source_reads in route-coverage.json)`])
+    // After a session's first footer only the runway, the worker counts, the coverage file pointer and
     // changed facts ride the line (delta footer).
     const delta = appended(rootTurns, 2)
     assert.match(
       delta,
-      / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 open_work\(/,
+      / · left=\S+ \(\d+%\) \/ \S+ active_children=0 idle_worker_slots=0 route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 open_work\(/,
     )
-    const coverage = delta.slice(delta.indexOf(`${openWork(4)} route_coverage=`))
+    const [line, ...changed] = progressOf(2)
+    assert.deepEqual(changed, [`${UNSENT}4 +1 -0`])
+    const coverage = line!.slice(line!.indexOf(`${openWork(4)} route_coverage=`))
     assert.match(coverage, /^open_work\(.*\) route_coverage=\S+\/route-coverage\.json$/)
     assertRootKvPrefix(seen)
   })
@@ -393,7 +413,14 @@ function orchestrator(f: {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],

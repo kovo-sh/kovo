@@ -330,7 +330,7 @@ describe('(c) release', () => {
     assert.deepEqual(h.states(), ['open', 'claimed'])
     const { opened } = h.board.leads.openSnapshot({ delivered: seen, read: h.board.head })
     assert.deepEqual(
-      opened.map(l => l.seq),
+      opened.map(r => r.lead.seq),
       [1],
       'a reader who saw it claimed is shown it open',
     )
@@ -423,7 +423,7 @@ describe('(e) wire answers of other workers', () => {
   const sessionOf = (h: ReturnType<typeof harness>, workerId: string) => {
     let shown: string[] = []
     const deps = {
-      o: { board: h.board, workerId, role: { kind: 'subworker', brief: 'x' } },
+      o: { board: h.board, workerId, role: { kind: 'subworker', duty: 'prover', brief: 'x' } },
       session: {
         seenSeq: h.board.head,
         append: async (m: { content: string }) => void shown.push(m.content),

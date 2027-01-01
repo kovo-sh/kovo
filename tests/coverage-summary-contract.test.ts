@@ -211,6 +211,7 @@ function surfaceLedger() {
           path,
           status,
           locationTemplate,
+          credentialBearing: { kind: 'none' } as const,
           wireObservedServedIdParams: [],
           attestedOwners: [],
         },

@@ -273,6 +273,9 @@ export function createContext(overrides = {}) {
   }
 }
 
+/** The address `text` is, or null when it is none: `URL.parse`, which came with Node.js 22.1. @param {string} text @returns {URL | null} */
+export const urlOrNull = text => (URL.canParse(text) ? new URL(text) : null)
+
 /**
  * The default case of a switch over a closed set of kinds: a kind without its own case is a type error here.
  * @param {never} value @param {string} what names the set in the error of an unknown kind that arrives anyway @returns {never}

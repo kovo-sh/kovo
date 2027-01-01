@@ -5,6 +5,7 @@
 import {
   awaitJob, dropRead, endOf, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob, takeOutdatedReady,
 } from './background-job.mjs'
+import { fullDiskNow } from './full-disk.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { isYesFor } from './lab-folders.mjs'
 import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
@@ -186,7 +187,7 @@ export const waitsOnHuman = progress => progress.label === windows.UAC_WAITING
  *   | { kind: 'finished', result: RuntimeJobResult }>}
  */
 export async function installRuntimeJob(local, home, deps, deadline, reader) {
-  const poll = await pollTask(local, home, { kind: 'runtime' }, deps, deadline, reader)
+  const poll = await pollTask(local, home, { kind: 'runtime' }, deps, deadline, onRunning(reader))
   switch (poll.kind) {
     case 'running':
       return { kind: 'running', poll }
@@ -230,6 +231,8 @@ async function awaitOrRestart(ctx, home, name, task, options, toStart) {
   const killed = readJob(home, name)?.task ?? null
   const poll = await awaitJob(ctx, home, name, task, options)
   if (poll.kind !== 'crashed' || killed?.again === true || ctx.onJobRestarted === undefined) return poll
+  // On a full disk it would only end the same way.
+  if (fullDiskNow(home) !== null) return poll
   const next = await toStart(killed)
   if (next === null) return poll
   ctx.onJobRestarted(poll.reason.replace(/\.$/, ', so setup started it again.'))
@@ -241,11 +244,12 @@ async function awaitOrRestart(ctx, home, name, task, options, toStart) {
  * its end: only one `kovo setup` runs at a time).
  * @template {Extract<JobTask, { kind: 'start' | 'runtime' }>} T
  * @param {JobCtx} ctx @param {string} home @param {T} task
- * @param {JobDeps} deps @param {number} deadline @param {JobReader} reader @returns {Promise<JobPoll<JobResultOf<T>>>}
+ * @param {JobDeps} deps @param {number} deadline @param {ReturnType<typeof onRunning>} whileRunning
+ * @returns {Promise<JobPoll<JobResultOf<T>>>}
  */
-export async function pollTask(ctx, home, task, deps, deadline, reader) {
+export async function pollTask(ctx, home, task, deps, deadline, whileRunning) {
   const name = task.kind === 'start' ? START_JOB : RUNTIME_JOB
-  const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep: () => false, onRunning: onRunning(reader) }
+  const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep: () => false, onRunning: whileRunning }
   const poll = await awaitOrRestart(ctx, home, name, task, options, async () => task)
   if (poll.kind === 'finished') {
     tellLabNews(ctx, newsOf(poll.result))
@@ -276,8 +280,8 @@ export function throwQuestion(result) {
  * @typedef {'agent' | 'window' | 'person'} JobReader
  */
 
-/** @param {JobReader} reader @returns {'report' | 'wait'} */
-const onRunning = reader => (reader === 'agent' ? 'report' : 'wait')
+/** What this reader's call does with a job that it did not start. @param {JobReader} reader @returns {'report' | 'wait'} */
+export const onRunning = reader => (reader === 'agent' ? 'report' : 'wait')
 
 /**
  * The window leaves every end the agent must read; a ready lab or a lab file not written yet is none.

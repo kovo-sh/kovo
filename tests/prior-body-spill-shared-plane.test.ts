@@ -274,7 +274,11 @@ test('blindness: two leads name the same files, whatever their case tokens', () 
 
 test('live close: reviewers read every body whole from the read-only plane, which holds nothing else', async t => {
   const dir = `${WORKER_SHARED_MOUNT_TARGET}/${PRIOR_EXCHANGES_DIRNAME}`
-  const command = `cd ${dir} && for f in *; do echo "$f  $f"; done | sha256sum -c --quiet && ls | wc -l`
+  const hashed =
+    `const { createHash } = require("node:crypto"), names = fs.readdirSync("."); ` +
+    `for (const f of names) if (createHash("sha256").update(fs.readFileSync(f)).digest("hex") !== f) throw f; ` +
+    `console.log(names.length)`
+  const command = `cd ${dir} && node -e '${hashed}'`
   assert.ok(ACQUITS.kind === 'submitted')
   const model = await modelServer(t, [
     { text: '', calls: [{ name: 'bash', arguments: { command } }] },

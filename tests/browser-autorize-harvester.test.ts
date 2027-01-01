@@ -201,6 +201,7 @@ function makeTapSite(opts: { harvest?: boolean; responseMedia?: string; response
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: {},
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],

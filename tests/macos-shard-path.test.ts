@@ -1,7 +1,7 @@
 /**
  * The path of a pre-queue test shard on a macOS pool node: the ssh probe and its exit-code proof, the shard receipt, the
- * worktree and temp-folder clean-up, the priority lane, the CPU readers and the merge queue's
- * process readers. No Mac is needed: `ps`, `sysctl`, `vm_stat`,
+ * worktree and temp-folder clean-up, the priority lane, the CPU readers, the merge queue's process readers and the
+ * babysitter's sweep. No Mac is needed: `ps`, `sysctl`, `vm_stat`,
  * `df` and `uname` answer with output in the form macOS prints, and `lsof` tells the real folders of this host's
  * processes in lsof's own format, so the clean-up works on real processes. The scripts under test are the shipped ones.
  */
@@ -41,6 +41,7 @@ import { classifyRemoteExecEnd } from '../scripts/lib/pool-exec-exit.mts'
 import { probeRemote, REMOTE_PROBE_SCRIPT, type SshExec } from '../scripts/lib/pool-node-probe.mts'
 import { remoteWorktreeLifecycle } from '../scripts/lib/pool-remote-run.mts'
 import { shardVerdict } from '../scripts/lib/pre-enqueue-tree-result.mts'
+import { procTreeTicks } from '../scripts/lib/proc-tree-cpu.mts'
 import { REMOTE_TMP_GC_JS } from '../scripts/lib/remote-tmp-gc.mts'
 import { startForTest } from './helpers/spawn-async.ts'
 
@@ -462,36 +463,60 @@ function onMac(t: TestContext, shims: Shims, code: string, env: NodeJS.ProcessEn
   })
 }
 
-test('process trees on a Mac add up across calls, and an odd ps answer throws', t => {
+/** What the process table's perl prints: the clock rate, then `pid ppid pgid` and own and reaped user and system time. */
+const MAC_TABLE = (rows: string) => `24000000\n1 0 1 2400000 0 0 0\n${rows}`
+/** The reading process: 0.10 s, under launchd. */
+const SELF_ROW = 'echo "$PPID 1 $PPID 1200000 1200000 0 0"'
+
+test('process trees on a Mac keep the time of ended children, and an odd answer throws', t => {
   const answers = scratch(t)
-  const table = (rows: string) =>
-    `  PID  PPID  PGID      TIME\n    1     0     1 123:45.67\n${rows}`
-  // The runner (10) loses child 11 (9 s) and starts 12; 11 comes back as a new process that burnt less.
-  writeFileSync(
-    join(answers, '1'),
-    table('   10     1    10   0:01.00\n   11    10    11   0:09.00\n'),
-  )
-  writeFileSync(
-    join(answers, '2'),
-    table('   10     1    10   0:01.50\n   12    10    12   0:02.00\n'),
-  )
-  writeFileSync(
-    join(answers, '3'),
-    table(
-      '   10     1    10   0:01.50\n   11    12    11   1:00.25\n   12    10    12   0:02.00\n',
-    ),
-  )
-  const ps = `read n < '${answers}/n'; echo $((n + 1)) > '${answers}/n'; cat "${answers}/$n"; echo "$PPID 1 $PPID 0:00.10"`
+  // The runner (10) has used 1 s and its child 11 2 s. 11 burns 7 s more and ends; 12 starts, burns 3 s with a child of its
+  // own (1 s) and ends too. No look saw those times in a live process.
+  const looks = [
+    '10 1 10 20000000 4000000 0 0\n11 10 11 40000000 8000000 0 0\n',
+    '10 1 10 30000000 6000000 200000000 16000000\n12 10 12 0 0 0 0\n',
+    '10 1 10 30000000 6000000 290000000 22000000\n',
+  ]
+  for (const [i, rows] of looks.entries()) writeFileSync(join(answers, `${i + 1}`), MAC_TABLE(rows))
   writeFileSync(join(answers, 'n'), '1\n')
+  // `ps` is not asked: one process start per look.
+  const shims = {
+    perl: `read n < '${answers}/n'; echo $((n + 1)) > '${answers}/n'; cat "${answers}/$n"; ${SELF_ROW}`,
+    ps: 'echo asked >&2; exit 1',
+  }
   const code = `const { procTreeTicks } = await import('${lib('proc-tree-cpu.mts')}')
     console.log([1, 2, 3].map(() => procTreeTicks(new Set([10])).get(10)).join(' '))`
-  const r = onMac(t, { ps }, code)
-  assert.equal(r.stdout.trim(), '1000 1250 7275', r.stderr)
-  const odd = (answer: string) => onMac(t, { ps: answer }, code).stderr
-  assert.match(odd('exit 1'), /Command failed: ps/)
-  assert.match(odd('echo " PID TT"'), /unexpected ps header/)
-  assert.match(odd(cat(table('   10     1    10   soon\n'))), /unparseable ps row/)
-  assert.match(odd(cat(table(''))), /did not list this process/)
+  const r = onMac(t, shims, code)
+  assert.equal(r.stdout.trim(), '300 1050 1450', r.stderr)
+  assert.equal(readFileSync(join(answers, 'n'), 'utf8'), '4\n', 'one process start per look')
+  // A process that moves under a root the last call did not have brings all it burnt, as on Linux.
+  writeFileSync(join(answers, 'n'), '1\n')
+  const moved = onMac(
+    t,
+    shims,
+    `const { procTreeTicks } = await import('${lib('proc-tree-cpu.mts')}')
+    procTreeTicks(new Set([10]))
+    console.log(procTreeTicks(new Set([1])).get(1))`,
+  )
+  // launchd's 10, the runner's 150 and its ended child's 900, and 10 of this process.
+  assert.equal(moved.stdout.trim(), '1070', moved.stderr)
+  const odd = (perl: string) => onMac(t, { perl }, code).stderr
+  assert.match(odd('exit 1'), /Command failed: perl/)
+  assert.match(odd('echo odd'), /unreadable hw\.tbfrequency/)
+  assert.match(odd('echo 0'), /hw\.tbfrequency 0/)
+  for (const row of ['10 1 10 soon 0 0 0', '10 1 10 1 2 3', '10 1 10 1 2 3 -4'])
+    assert.match(odd(`${cat(MAC_TABLE(row))}\n${SELF_ROW}`), /unreadable process table row/, row)
+  const noSelf = /holds no CPU time of this process/
+  assert.match(odd(cat(MAC_TABLE(''))), noSelf)
+  assert.match(odd(`${cat(MAC_TABLE(''))}\necho "$PPID 1 $PPID 0 0 0 0"`), noSelf)
+})
+
+test('the tree of this process keeps the time of a child that ended between two looks', () => {
+  const own = () => procTreeTicks(new Set([process.pid])).get(process.pid) ?? 0
+  const before = own()
+  assert.equal(spawnSync(process.execPath, ['-e', BURN]).status, 0)
+  const ms = (own() - before) * 10
+  assert.ok(ms >= BURN_MS - 40 && ms < BURN_MS * 10, `${ms}ms`)
 })
 
 test('the live slot count on a Mac is measured, not taken from the load average', t => {
@@ -694,4 +719,129 @@ test("the merge queue's readers find real processes the way a Mac shows them", a
   assert.match(hidden({ KOVO_HIDE_ENV: String(other.pid) }), noEnv)
   const noCwd = new RegExp(`no working folder of live process ${ours.workerPid}$`)
   assert.match(hidden({ KOVO_HIDE_PID: String(ours.workerPid) }), noCwd)
+})
+
+test('the scripts that ask who works in a folder, or which supervisor lives, ask ps and lsof on a Mac', t => {
+  const root = scratch(t)
+  const dir = join(root, 'with space')
+  const state = join(root, 'state dir')
+  for (const d of [dir, state]) mkdirSync(d)
+  const idle = ['-e', 'setInterval(() => {}, 1e6)', '--']
+  const start = (args: string[]) =>
+    startForTest(t, process.execPath, [...idle, ...args], { cwd: dir, env: process.env }).child.pid!
+  const named = start(['--stream', 'app-a'])
+  const widen = join(ROOT, 'scripts/lib/post-merge-p0-widen.mts')
+  const supervisor = start([widen, '--id', 'pmr-1', '--state-dir', state, '--', 'x'])
+  const code = `
+    const { scanProcesses } = await import('${pathToFileURL(join(ROOT, 'scripts/fleet-gc.mts')).href}')
+    const { liveCwds } = await import('${lib('merge-infra-temp-worktree.mts')}')
+    const { adoptLiveP0Supervisor } = await import('${lib('post-merge-p0-claim.mts')}')
+    const attempt = f => { try { return f() } catch (err) { return String(err) } }
+    const paths = { stateDir: ${JSON.stringify(root)}, pidFile: ${JSON.stringify(join(root, 'none.pid'))} }
+    const probe = (id, stateDir) => adoptLiveP0Supervisor(paths, { id, stateDir, dead: 1 })
+    console.log(JSON.stringify({
+      scan: attempt(() => scanProcesses().processes.find(p => p.pid === ${named}) ?? null),
+      cwds: attempt(() => liveCwds()?.includes(${JSON.stringify(dir)}) ?? null),
+      found: probe('pmr-1', ${JSON.stringify(state)}),
+      others: [probe('pmr-2', ${JSON.stringify(state)}), probe('pmr-1', ${JSON.stringify(root)})],
+      odd: probe('pmr-1', '/tmp/\u00e9').kind,
+    }))`
+  const read = (over: Shims = {}) => {
+    const r = onMac(t, { ...queueShims(t), ...over }, code)
+    assert.equal(r.status, 0, r.stderr)
+    return { ...JSON.parse(r.stdout), stderr: r.stderr }
+  }
+  const seen = read()
+  assert.equal(seen.scan.cwd, dir)
+  assert.ok(seen.scan.argv.includes('app-a'), JSON.stringify(seen.scan))
+  assert.equal(seen.cwds, true)
+  assert.deepEqual(seen.found, { kind: 'live', pid: supervisor })
+  assert.deepEqual(seen.others, [{ kind: 'none' }, { kind: 'none' }])
+  assert.equal(seen.odd, 'unreadable')
+
+  // No answer is never "nobody": the scan throws, the folders are unknown, the supervisor is unread.
+  const noPs = read({ ps: 'exit 1' })
+  assert.match(noPs.scan, /^Error: /)
+  assert.deepEqual([noPs.found.kind, noPs.others[0].kind], ['unreadable', 'unreadable'])
+  const noLsof = read({ lsof: 'exit 1' })
+  assert.match(noLsof.scan, /lsof did not list this process/)
+  assert.equal(noLsof.cwds, null)
+  assert.match(noLsof.stderr, /unowned worktrees kept/)
+})
+
+/** What `ps -axEww -o pid= -o pgid= -o command=` (or without `pgid`) prints on a Mac. */
+const PS_ALL_ENV_JS = `
+const fs = require('node:fs')
+const words = (pid, name) => fs.readFileSync('/proc/' + pid + '/' + name, 'utf8').split('\\0').filter(Boolean)
+for (const pid of fs.readdirSync('/proc').filter(p => /^[0-9]+$/.test(p))) {
+  try {
+    const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8')
+    const group = process.argv.includes('pgid=') ? [stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]] : []
+    const line = [pid, ...group, ...words(pid, 'cmdline'), ...words(pid, 'environ')].join(' ')
+    console.log(line.replaceAll('\\n', '\\\\012').replaceAll('\\t', '\\\\011'))
+  } catch {}
+}`
+
+test("the babysitter's sweep of a Mac ends the run's orphans, here and on a node, and no one else", async t => {
+  const real = !existsSync('/proc/self/cwd')
+  const ps = execFileSync('sh', ['-c', 'command -v ps'], { encoding: 'utf8' }).trim()
+  const js = PS_ALL_ENV_JS.replaceAll("'", `'\\''`)
+  const shims: Shims = real
+    ? {}
+    : {
+        uname: 'echo Darwin',
+        ps: `case "$1" in -axEww) exec '${process.execPath}' -e '${js}' -- "$@";; esac\nexec '${ps}' "$@"`,
+      }
+  const tag = `mac-sweep-${process.pid}`
+  // Like a real orphan: deaf to SIGTERM and in a group of its own.
+  const deaf = `process.on('SIGTERM', () => {}); setInterval(() => {}, 1e6); console.log('armed')`
+  const start = async (runTag: string, ...args: string[]) => {
+    const env = { ...process.env, KOVO_RUN_TAG: runTag }
+    const { child } = startForTest(t, process.execPath, ['-e', deaf, ...args], { env, cwd: '/' })
+    await new Promise(r => child.stdout!.once('data', r))
+    return child
+  }
+  const sweep = (nodes: readonly string[], group: number | null, over: Shims = {}) => {
+    const code = `
+      const { spawnSync } = await import('node:child_process')
+      const { abortRun } = await import('${lib('run-babysitter-abort.mts')}')
+      const kill = process.kill.bind(process)
+      process.kill = (pid, sig) => {
+        if (pid < 0) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
+        return kill(pid, sig)
+      }
+      // The node is swept before this host is: what it reports, it found itself.
+      const sshExec = async (_host, script) => {
+        const r = spawnSync('sh', ['-c', script], { encoding: 'utf8' })
+        return { code: r.status, stdout: r.stdout }
+      }
+      const sweepNodes = ${JSON.stringify(nodes)}.map(node => ({ node, host: node }))
+      const target = { runTag: '${tag}', runDir: '', groupPid: ${group}, graceMs: 200, sweepNodes, sshExec }
+      console.log(JSON.stringify(await abortRun(target)))`
+    const r = onMac(t, { ...shims, ...over }, code)
+    assert.equal(r.status, 0, r.stderr)
+    return { ...JSON.parse(r.stdout), stderr: r.stderr }
+  }
+  const other = await start(`${tag}-other`)
+  const worker = await start(tag, 'claude')
+
+  const onNode = await start(tag)
+  const remote = sweep(['n1'], null)
+  assert.deepEqual([remote.nodes[0].exitCode, remote.nodes[0].killed], [0, [onNode.pid]])
+  assert.deepEqual(remote.localSwept, [], 'the node had ended it')
+  assert.equal(await ended(onNode), 'SIGKILL')
+
+  const here = await start(tag)
+  // The group of `other` still runs and refuses the signal; the group of an ended process does too on a Mac.
+  const local = sweep([], other.pid!)
+  assert.deepEqual([local.localSwept, local.denied], [[here.pid], [-other.pid!]])
+  assert.equal(await ended(here), 'SIGKILL')
+  assert.deepEqual(sweep([], here.pid!).denied, [])
+
+  const unread = sweep([], null, { ps: 'exit 1' })
+  assert.match(
+    unread.stderr,
+    /cannot list processes: Command failed: ps .*orphans of the run may be left/s,
+  )
+  assert.deepEqual([state(other), state(worker)], ['S', 'S'])
 })

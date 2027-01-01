@@ -1,7 +1,10 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
 import type { DeclaredParam, ParamName } from '../../protocol/param-name-types.ts'
-import type { EgressUniverse } from '../ids/exchange-universe.ts'
-import type { RecordedCredentialIssuance } from '../http/credential-response-types.ts'
+import { s0EpochOf, type S0Epoch } from '../ids/state-plane.ts'
+import type {
+  CredentialIssuance,
+  RecordedCredentialIssuance,
+} from '../http/credential-response-types.ts'
 import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
 import type { NonceReflection } from './nonce-reflection.ts'
@@ -28,10 +31,27 @@ export interface SurfaceDiscovery extends OperationSpelling {
 }
 
 /**
- * The state universe an answer was drawn from: the live target, one lab fork of it, or `unattested` (no tapped hop shows
- * which, or the row predates the field). An unattested answer is comparable with no other.
+ * The universe a tapped hop reached: the live target or one lab fork of it. A fork names both what it alone holds
+ * (`forkId`: every record created there) and the start it shares with its sibling forks (`baselineEpoch`), so each
+ * comparison picks one: `answersByUniverse` or `answersByBaseline`.
  */
-export type SightingUniverse = EgressUniverse | { readonly kind: 'unattested' }
+export type AttestedSightingUniverse =
+  | { readonly kind: 'canonical' }
+  | { readonly kind: 'fork'; readonly forkId: string; readonly baselineEpoch: S0Epoch }
+
+/**
+ * The state universe an answer was drawn from, or `unattested` (no tapped hop shows which, or the row predates the field).
+ * An unattested answer is comparable with no other.
+ */
+export type SightingUniverse = AttestedSightingUniverse | { readonly kind: 'unattested' }
+
+/** The universe a hop reached, off its host-stamped fork dial (none: the live target). */
+export const sightingUniverseOf = (
+  fork: { readonly forkId: string; readonly s0Epoch: string | null } | null | undefined,
+): AttestedSightingUniverse =>
+  fork
+    ? { kind: 'fork', forkId: fork.forkId, baselineEpoch: s0EpochOf(fork.s0Epoch) }
+    : { kind: 'canonical' }
 
 /** What the host read off the full `Location` of a redirect to a route, which its template alone no longer tells. */
 export type RedirectReading = Pick<
@@ -46,6 +66,35 @@ export type RedirectReading = Pick<
 export interface GraphqlErrorReading {
   readonly kind: 'refused' | 'partial'
   readonly erroredFields: readonly string[]
+}
+
+/**
+ * What signed a request in, as the broker recorded it on the wire: `cookie_only` is what a browser attaches by itself, so
+ * another site's page can send it too; `mixed`: a cookie and a credential header. `anonymous`: no credential of a persona.
+ * `unattested`: no record says.
+ */
+export type RequestAuthCarrier = 'cookie_only' | 'non_cookie' | 'mixed' | 'anonymous' | 'unattested'
+
+/**
+ * What an answer has to do with a credential, never a value of one. `issued`: the answers of its row handed one over
+ * (`responseCredentialIssuance`). `issuing_exchange`: its request set a value that the later exchange `exchangeId` sent and
+ * was answered with a credential (`credentialLinkReader`). `none`: neither, or no tapped hop shows it.
+ */
+export type CredentialBearing =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'issued'; readonly carrier: RecordedCredentialIssuance }
+  | { readonly kind: 'issuing_exchange'; readonly exchangeId: string }
+
+export const NO_CREDENTIAL: CredentialBearing = Object.freeze({ kind: 'none' })
+
+/** What an answer that issued `carrier` has to do with a credential. */
+export const issuedCredentialOf = (carrier: CredentialIssuance): CredentialBearing =>
+  carrier === 'none' ? NO_CREDENTIAL : { kind: 'issued', carrier }
+
+/** `issuingExchangeId` sent a value that `writeExchangeId` had set, and was answered with a credential. */
+export interface CredentialLink {
+  readonly writeExchangeId: string
+  readonly issuingExchangeId: string
 }
 
 /** What one answered request showed, bound to its host fact-log exchange. */
@@ -63,11 +112,9 @@ export interface SurfaceSighting {
   readonly locationCarriesValue?: true | undefined
   /** Left out: no redirect to a route, no tapped hop shows it, or the row predates the field. */
   readonly redirectTarget?: RedirectReading | undefined
-  /**
-   * How the answers of this row handed over a credential (`responseCredentialIssuance`), never its value. Left out: none
-   * did, no tapped hop shows it, or the row predates the field.
-   */
-  readonly credentialIssued?: RecordedCredentialIssuance | undefined
+  readonly credentialBearing: CredentialBearing
+  /** What signed the request in. Left out: `unattested`, or the row predates the field. */
+  readonly requestAuth?: Exclude<RequestAuthCarrier, 'unattested'> | undefined
   /** Left out: no GraphQL answer with errors, no tapped hop shows it, or the row predates the field. */
   readonly graphqlErrors?: GraphqlErrorReading | undefined
   /**
@@ -168,10 +215,19 @@ export interface ObservedMountFact {
 }
 
 /**
- * One distinct `(universe, persona, status, redirect target, served-id parameters, attested owners)` answer and the first
- * exchange that showed it.
+ * The literal query a request sent to a REST write that its operation's key leaves out, because nothing had declared it
+ * (`undeclaredActionOf`). The ledger reads it off the request itself, never off a producer's word. Left out: it sent none,
+ * or the row predates the field.
  */
-export interface SurfaceAnswer extends SurfaceSighting {
+interface SentAction {
+  readonly undeclaredAction?: string | undefined
+}
+
+/**
+ * One distinct `(universe, persona, request credential carrier, status, redirect target, undeclared action, served-id
+ * parameters, attested owners)` answer and the first exchange that showed it.
+ */
+export interface SurfaceAnswer extends SurfaceSighting, SentAction {
   readonly phase: SurfacePhase
 }
 
@@ -180,7 +236,7 @@ export const isServedAnswer = (a: Pick<SurfaceSighting, 'status' | 'graphqlError
   a.status >= 200 && a.status < 300 && a.graphqlErrors?.kind !== 'refused'
 
 /** One distinct prove verdict and how many rounds ended on it. */
-export interface SurfaceProof extends Omit<SurfaceProve, keyof OperationSpelling> {
+export interface SurfaceProof extends Omit<SurfaceProve, keyof OperationSpelling>, SentAction {
   readonly phase: SurfacePhase
   readonly attempts: number
 }
@@ -230,12 +286,6 @@ export interface SurfaceOperationRecord extends OperationParams {
   readonly handlers: readonly string[]
   readonly answers: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
-  /**
-   * The literal queries its `2xx` writes sent to a REST path that its key leaves out, because nothing had
-   * declared them when the answer landed (`undeclaredActionOf`). Distinct, first-seen order; this
-   * session's only, as a checkpoint carries none over.
-   */
-  readonly undeclared2xxActions: readonly string[]
   /**
    * The distinct request parameters every spec that names it declares, first-seen order (`[]`: no spec declares one). This
    * session's only: a resumed run reads its specs again.

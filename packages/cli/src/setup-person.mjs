@@ -2,7 +2,7 @@
 // Kovo's commands for a person who set Kovo up without a coding agent, which the setup state has on record (`driver`): sentences for
 // a person (`person-words.mjs`), commands in the form people type, and no "run this again" where Kovo can go on by itself.
 import { keyReceived } from './model-key-state.mjs'
-import { isPidAlive, listenerFailure, readSignInState } from './openrouter-signin.mjs'
+import { listenerFailure, readSignInState, signInNow } from './openrouter-signin.mjs'
 import { PERSON_WORDS } from './person-words.mjs'
 import { agentDriven, loadSetupState } from './setup-state.mjs'
 import { CliError } from './util.mjs'
@@ -65,17 +65,16 @@ export const SIGN_IN_ENDED = 'That sign-in link has ended. Run `kovo setup` for 
 /**
  * Wait until the browser sign-in is over: at the latest when its link ends.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<unknown> }} ctx @param {string} home
+ * @param {AbortSignal} [signal] nobody waits any more
  * @returns {Promise<boolean>} whether setup has something to go on with: a key, or a sign-in that failed. False when the link ended.
  */
-export async function signInOver(ctx, home) {
+export async function signInOver(ctx, home, signal) {
   for (;;) {
+    if (signal?.aborted) return false
     if (keyReceived(home)) return true
-    const first = readSignInState(home)
-    // A listener writes how it ended and then exits: read again once it is gone.
-    const listener = first?.kind === 'waiting' && !isPidAlive(first.pid) ? readSignInState(home) : first
+    const listener = signInNow(home, ctx.now())
     if (listener === null) return false
     if (listener.kind !== 'waiting') return listenerFailure(listener)?.stage !== 'link_ended'
-    if (listener !== first || ctx.now() >= listener.expiresAt) return false
     await ctx.sleep(SIGN_IN_POLL_MS)
   }
 }
@@ -88,4 +87,5 @@ export async function signInOver(ctx, home) {
 export const nextCallFlags = flags => ({
   ...(flags['model-key'] || flags['found-key'] === 'no' || flags['model-provider'] ? { 'model-key': true } : {}),
   ...(flags['browser-signin'] === undefined ? {} : { 'browser-signin': flags['browser-signin'] }),
+  ...(flags['signin-code'] === undefined ? {} : { 'signin-code': '' }),
 })

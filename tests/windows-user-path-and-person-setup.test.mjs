@@ -255,6 +255,9 @@ const ONLY_DATA = [
   'The agent continues setup',
 ]
 
+/** The end of `bin/install.mjs`, which a person and an agent both read: the line names whom it is for. */
+const NAMES_ITS_READER = ['coding agents: go on with the guide ']
+
 test('every sentence for an agent in setup and the lab has one for a person', () => {
   const speech =
     /\b(?:ask|tell|show) the user\b(?! (?:when|that has))|\bif the user\b|\bthe user (?:runs|types|wants|says|picks|picked|confirms|can|may|must|opens|ran|has done)\b|\bthe user's (?:own|choice|yes)\b|their own terminal|\bthe agent\b|\bagents:/gi
@@ -263,8 +266,8 @@ test('every sentence for an agent in setup and the lab has one for a person', ()
   for (const file of spokenFiles()) {
     let text = spoken(file)
     all += text
-    for (const words of [...PERSON_WORDS.map(([agent]) => agent), ...ONLY_DATA])
-      text = text.replaceAll(words, '')
+    const known = [...PERSON_WORDS.map(([agent]) => agent), ...ONLY_DATA, ...NAMES_ITS_READER]
+    for (const words of known) text = text.replaceAll(words, '')
     for (const { index } of text.matchAll(speech))
       left.push(`${file}: ${text.slice(Math.max(0, index - 60), index + 80)}`)
   }

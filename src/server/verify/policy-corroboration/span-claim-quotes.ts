@@ -43,26 +43,29 @@ export function quotableTextsOf(
   probeJson: string,
 ): readonly string[] {
   const texts = [...citedSpans.map(span => span.text), probeJson]
-  const collect = (value: unknown): void => {
+  // Iterative: a recorded body nests as deep as the target made it.
+  const stack: unknown[] = [JSON.parse(probeJson)]
+  while (stack.length > 0) {
+    const value = stack.pop()
     if (typeof value === 'string') texts.push(value)
-    else if (Array.isArray(value)) value.forEach(collect)
-    else if (isRecord(value)) {
-      texts.push(...shownStretchesOf(value))
-      Object.values(value).forEach(collect)
+    else if (value !== null && typeof value === 'object') {
+      if (isRecord(value)) for (const stretch of shownStretchesOf(value)) texts.push(stretch)
+      for (const child of Object.values(value).reverse()) stack.push(child)
     }
   }
-  collect(JSON.parse(probeJson))
   return texts
 }
 
 /** The host's own tags on a shown line: no part of the source. */
 const HOST_MARKS = [MASKED_SOURCE_MARK, ATTRIBUTE_OR_COMMENT_MARK, STRING_LITERAL_MARK]
 
+const withoutHostMarks = (text: string): string =>
+  HOST_MARKS.reduce((rest, mark) => rest.replaceAll(mark, ''), text)
+
 /** `text` without what a faithful copy may change: the host's tags, white space and the backslashes of JSON escapes. */
 function comparable(text: string): string {
-  const untagged = HOST_MARKS.reduce((rest, mark) => rest.replaceAll(mark, ''), text)
   // @syntactic-regex: lexer `JSON.stringify` — white space, and the backslash of a JSON string escape
-  return untagged.replace(/[\s\\]+/g, '')
+  return withoutHostMarks(text).replace(/[\s\\]+/g, '')
 }
 
 /** A quote without the line numbers the check's message shows. */
@@ -87,6 +90,16 @@ const POLICY_QUOTE_MIN_WORDS = 3
 /** Unicode word segmentation: it also finds the words of a script that puts no spaces between them. */
 const WORDS = new Intl.Segmenter('und', { granularity: 'word' })
 
+const wordCountOf = (text: string): number =>
+  [...WORDS.segment(text)].filter(segment => segment.isWordLike).length
+
+/**
+ * Whether a source quote relates two words of its own, as `eval(input)` does. A lone bracket, letter or name (`db.query` is
+ * one word) stands in almost any source, so finding it there shows nothing. The host's line numbers and tags are no words.
+ */
+export const quotesMoreThanOneWord = (quote: string): boolean =>
+  wordCountOf(withoutHostMarks(withoutLineNumbers(quote))) > 1
+
 export type PolicyBoundaryQuoteCheck =
   | { readonly kind: 'verified'; readonly span: VerifiedPolicyDisclaimerSpan }
   | { readonly kind: 'decode_failed'; readonly detail: string }
@@ -109,7 +122,7 @@ export function verifyPolicyBoundaryQuote(
 ): PolicyBoundaryQuoteCheck {
   const unwrapped = (text: string): string => text.trim().split(/\s+/).join(' ')
   const wanted = unwrapped(quote)
-  const words = [...WORDS.segment(wanted)].filter(segment => segment.isWordLike).length
+  const words = wordCountOf(wanted)
   if (words < POLICY_QUOTE_MIN_WORDS)
     return {
       kind: 'decode_failed',

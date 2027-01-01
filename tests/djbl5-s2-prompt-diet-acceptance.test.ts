@@ -48,7 +48,7 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
+const KINDS: readonly SwarmSessionKind[] = ['root', 'child_auditor', 'child_prover']
 
 const runtime: WorkerPromptRuntime = {
   allowedOrigins: ['https://app-a.test'],
@@ -96,7 +96,12 @@ describe('KV-shared static head, one-line opening tail', () => {
           estimatePromptTokens(tail) < 40,
           `${kind} tail: ${estimatePromptTokens(tail)} tokens`,
         )
-      assert.ok(head.includes('global settings'), `${kind}: settings-write safety line`)
+      // An auditor sends no request, so it carries no line about safe writes.
+      assert.equal(
+        head.includes('global settings'),
+        kind !== 'child_auditor',
+        `${kind}: settings-write safety line`,
+      )
       for (const hint of DELETED_HINTS) {
         assert.equal(head.includes(hint), false, `${kind} head: ${hint}`)
         assert.equal(opening.includes(hint), false, `${kind} opening: ${hint}`)
@@ -105,7 +110,7 @@ describe('KV-shared static head, one-line opening tail', () => {
       for (const line of [renderRootProgressLegend(), 'kovo-board fact'])
         assert.equal(opening.includes(line), false, `${kind} opening: ${line.slice(0, 40)}`)
     }
-    for (const kind of ['child_verify'] as const) {
+    for (const kind of ['child_auditor', 'child_prover'] as const) {
       assert.ok(headOf(kind).includes('kovo-board fact'), kind)
     }
     assert.ok(headOf('root').includes(renderRootProgressLegend()))
@@ -136,6 +141,7 @@ const fullFacts: RootFooterFacts = {
   spendUsd: 2.5,
   secondsLeft: 300,
   activeChildren: 2,
+  activeAuditors: 1,
   openLeads: { authz: 1, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 4,
@@ -145,7 +151,14 @@ const fullFacts: RootFooterFacts = {
   provesRun: { authz: 2, nonAuthz: 1 },
   confirmed: { authz: 1, nonAuthz: 0 },
   transportErrorUnresolved: 2,
-  rejectSplit: { notApplicable: 1, noRound: 0, hostUnarmed: 1, kernelOpen: 1, transient: 0 },
+  rejectSplit: {
+    policySealed: 0,
+    notApplicable: 1,
+    noRound: 0,
+    hostUnarmed: 1,
+    kernelOpen: 1,
+    transient: 0,
+  },
   forbidden: { forbidden: 3, sends: 10 },
   personaExchanges: [
     { persona: 'alice', sends: 3 },
@@ -174,6 +187,7 @@ const fullFacts: RootFooterFacts = {
     },
     declaredSpecOps: 2,
     unanchoredSiblingFiles: 1,
+    routeFiles: [],
     unplacedGraphql: [],
     tracedSinks: [],
     openWork: {
@@ -222,8 +236,9 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.ok(footer.endsWith(' route_coverage=/kovo-shared/route-coverage.json'), footer)
     assert.equal(footer.includes(origin), false, footer)
-    // Spend moved (left only) and nothing else: the delta is the runway, the lab copy still being prepared
+    // Spend moved (left only) and nothing else: the delta is the runway, the worker and lead counts, the lab copy still being prepared
     // and the coverage file pointer.
+    const leads = 'open_leads=1 (authz=1 non_authz=0 untagged=0)'
     const pointer =
       'lab_copy=preparing(12s; kovo-run waits for it, spawn_worker and source reading do not) ' +
       'route_coverage=/kovo-shared/route-coverage.json'
@@ -231,7 +246,8 @@ describe('typed Root footer legend + delta footer', () => {
     const spent = renderRootFooter(spentFacts)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(spentFacts), first.state).text,
-      `${spent.slice(0, spent.indexOf(' active_children='))} ${pointer}`,
+      `${spent.slice(0, spent.indexOf(' active_children='))} active_children=2 ${leads} ` +
+        `idle_worker_slots=2 active_auditors=1 active_provers=1 ${pointer}`,
     )
     const changed = renderRootFooterDelta(
       rootFooterSegments({ ...fullFacts, activeChildren: 3, idleSlots: 1, boardLeads: 0 }),
@@ -239,7 +255,8 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.equal(
       changed.text,
-      `${left} active_children=3 idle_worker_slots=1 ${pointer} board_leads=none`,
+      `${left} active_children=3 ${leads} idle_worker_slots=1 active_auditors=1 active_provers=2 ` +
+        `${pointer} board_leads=none`,
     )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(
@@ -256,7 +273,7 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
     batchId: 'e1',
     routeCoverageFile: '/kovo-shared/route-coverage.json',
     reports: [{ ...live, workerId: 'w1', status: 'finished', summary: 'covered' }],
-    workers: [live],
+    workers: [{ ...live, activeForks: ['w3'] }],
     quietWorkers: [{ workerId: 'w2', silentSec: 300 }],
     openLeads: [
       {
@@ -264,16 +281,14 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
         ...{ origin: null, route: null, oracle: null },
       },
     ],
+    heldLeads: [{ seq: 2, claimedBy: 'w3', priorAttempts: 1 }],
     frontier: {
       untriedServedWrites: ['POST /a'],
       untriedFamilyWrites: [],
       unprovedServedReads: [],
-      unsentMutatingOps: ['POST /e'],
-      unsentSourceReads: [],
       unsentForms: [],
       unsentAllowed: [],
       unprovedRedirectOps: [],
-      unplacedGraphqlOps: [],
       unprovedNonAuthzOps: [],
     },
   }
@@ -285,11 +300,12 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
     'quiet_worker',
     'running',
     'open_lead',
+    'held_lead',
     'frontier_added',
     'route_coverage',
   ])
   const { description } = SPAWN_WORKER_PI_TOOL
-  const fields = [push.reports[0]!, push.frontier]
+  const fields = [push.reports[0]!, push.workers[0]!, push.heldLeads[0]!, push.frontier]
   for (const word of ['[worker events]', ...names, ...fields.flatMap(Object.keys)])
     assert.ok(description.includes(word), word)
 })

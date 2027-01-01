@@ -13,12 +13,13 @@
  * exchanges themselves (`windowGrantsOf`), whatever stage rejected the capsule, and then the run's authority flips
  * (`RunAuthority`). The capsule is read, never marked.
  *
- * One pollution is only suspected: a grant no recorded fact ties to the probe (`SuspectedGrantFact`). It landed in the
+ * One pollution is only suspected: a grant no recorded fact says helped the actor (`SuspectedGrantFact`). It landed in the
  * round's window, or ran on another fork and showed a sealed value that no recorded exchange presented, or the kernel's
  * run-wide scan cited it for its words alone, or the capsule's own scan found one that shares only a scope with the probe,
  * or only made the record it addresses, or whose token the actor read off the app, or that an anonymous caller sent before an
- * anonymous probe it is not linked to (`wordTieReaderOf` decides all of these). The review intake shows its raw exchange to the reviewer
- * (`WindowGrantReading`); every other reader counts it as pollution.
+ * anonymous probe it is not linked to, or is an earlier step of the actor's own chain or an edit of what the probed user may do,
+ * neither of which helped the actor on the wire (`wordTieReaderOf` decides all of these). The review intake shows its raw
+ * exchange to the reviewer (`WindowGrantReading`); every other reader counts it as pollution.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -54,6 +55,7 @@ import {
   wordTieReaderOf,
   type GrantCandidate,
 } from './grant-candidates.ts'
+import { withoutUnusedRenewals } from './principal-renewal.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   claimReferencedIds,
@@ -80,7 +82,10 @@ export const PERSONA_AUTHORITY_CHANGED = 'persona_authority_changed'
 /** The host's own code: an earlier write of the run cannot be read, so it may hide a grant (fail closed). */
 export const RUN_CAPSULE_UNREADABLE = 'run_capsule_unreadable'
 
-/** The host's own code: a sealed exchange of the capsule is an effective grant the probe may have run under. */
+/**
+ * The host's own code: a sealed exchange of the capsule is an effective grant the probe may have run under. Only one that is
+ * not provably after the probe, and that reached the round's own reads, counts; an unrelated write of the run does not.
+ */
 export const SEALED_GRANT_BEFORE_PROBE = 'sealed_grant_before_probe'
 
 /** The kernel's code for a grant frontier that moved anywhere in a DB bracket, the probe's own window included. */
@@ -222,6 +227,13 @@ function roundOwnersOf({ claims, canaries, facts }: KernelInputSnapshotV1, probe
   return owners
 }
 
+/** Whether `a` provably came before `b`: a run-wide sibling no claim cites has no place in the round's own order. */
+function roundOrderOf(snapshot: KernelInputSnapshotV1): (a: KisFact, b: KisFact) => boolean {
+  const cited = claimReferencedIds(snapshot)
+  const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
+  return (a, b) => surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
+}
+
 /**
  * What the capsule, the run around it and its provisioned principals show of each read's own state. The run's exchanges
  * are read back only once a value is asked about: most capsules never ask.
@@ -230,11 +242,8 @@ function knownToRunOf(
   snapshot: KernelInputSnapshotV1,
   { stateHistoryOf, recordedBefore }: RunAuthority,
 ): OwnStateReader {
-  const { claims, facts, runGrantCustody } = snapshot
-  const cited = claimReferencedIds(snapshot)
-  const runWide = new Set((claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
-  const isBefore = (a: KisFact, b: KisFact): boolean =>
-    surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
+  const { facts, runGrantCustody } = snapshot
+  const isBefore = roundOrderOf(snapshot)
   let reader: OwnStateReader | null = null
   return (read, v) => {
     reader ??= ownStateReaderOf(facts, isBefore, {
@@ -335,7 +344,7 @@ export interface PollutionFact {
   readonly causes: PollutionCauses
 }
 
-/** A pollution no recorded fact ties to the probe: the raw exchanges behind it, for a reviewer to weigh. */
+/** A pollution no recorded fact says helped the probe's actor: the raw exchanges behind it, for a reviewer to weigh. */
 export interface SuspectedGrantFact extends PollutionFact {
   readonly exchangeIds: readonly string[]
 }
@@ -387,11 +396,17 @@ function scopeOf(codes: readonly string[]): PollutionScope {
  * kernel stops at the first such write, so the scan still looks for a tied one, and with none they are weighed the same way.
  * A change of authority pollutes only a claim that rests on it (`restsOnAuthorityOf`); a change of the round's own state
  * pollutes any claim. A readback-window code never hides a grant of the same round: the grant widens the scope and is a cause.
+ * A token an answer issued and the probe's account never used is no part of any grant (`withoutUnusedRenewals`).
  */
 function capsulePollutionOf(
-  snapshot: KernelInputSnapshotV1,
+  recorded: KernelInputSnapshotV1,
   run: RunAuthority,
 ): PollutionFact | null {
+  const isBefore = roundOrderOf(recorded)
+  const snapshot = withoutUnusedRenewals(
+    recorded,
+    (a, b) => isBefore(a, b) || run.recordedBefore(a, b),
+  )
   const restsOnAuthority = restsOnAuthorityOf(snapshot)
   const everyCited = citedFactsOf(snapshot)
   const cited = everyCited.filter(f => f.exchangeId !== snapshot.claims.probe)

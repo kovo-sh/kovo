@@ -294,7 +294,7 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       'BROKER_DENIED',
       'the structured refusal code survives, never transport_error',
     )
-    const clean = await prove('protocol_state', 'jwt_oauth_bypass', s, 'clean', args)
+    const clean = await prove('jwt_oauth_bypass', 'jwt_oauth_bypass', s, 'clean', args)
     assertRejected(clean, 'jwt clean', ['BROKER_DENIED'])
   })
 
@@ -335,10 +335,10 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       })
     `
     const args = { statePath: ['coupon', 'balance'] }
-    // The canonical `protocol_state` route (paired Rung-1 coverage pinned by the non-AuthZ matrix guard).
+    // The canonical `serial_twin_race` route (paired Rung-1 coverage pinned by the non-AuthZ matrix guard).
     const race = (variant: Variant) =>
       rt.kernel.runProofScript({
-        oracle: 'protocol_state',
+        oracle: 'serial_twin_race',
         mode: 'serial_twin_race',
         script: s,
         args: { ...args, base: `/${variant}` },

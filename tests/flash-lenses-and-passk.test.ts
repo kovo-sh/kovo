@@ -51,7 +51,14 @@ function harness() {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -76,7 +83,7 @@ function harness() {
     now: () => NOW,
   })
   const spawn = async (args: Record<string, unknown>): Promise<string> => {
-    const out = await root.dispatch(call('spawn_worker', { brief: 'b', ...args }))
+    const out = await root.dispatch(call('spawn_worker', { duty: 'prover', brief: 'b', ...args }))
     return out.kind === 'output' ? out.text : assert.fail('spawn never finishes')
   }
   return { board, root, launched, counters, spawn }

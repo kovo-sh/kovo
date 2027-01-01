@@ -13,6 +13,10 @@ import { assertNever } from '../../run-status.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
+import {
+  attestsPostRead,
+  type KisZeroMutationPostPlane,
+} from '../replay/kis-zero-mutation-post-codec.ts'
 import type { ProveRbacPersona } from './choreography/families/rbac.choreography.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import { settlementPersonaOrder, type RbacPremiseQueryDeps } from './prove-rbac-premise-query.ts'
@@ -137,16 +141,19 @@ export type ReadbackAdvice =
   | { readonly kind: 'recipe'; readonly text: string }
   | { readonly kind: 'none'; readonly reason: NoReadbackReason }
 
+/** The `POST` reads the host attested in the round whose probe is `probeId` (`zeroMutationPostPlaneOf`). */
+export type AttestedPostReads = (probeId: string) => KisZeroMutationPostPlane
+
 type Reader = Pick<ProveRbacPersona, 'id' | 'role' | 'tenant'>
 
 /**
- * Who can read the written object, best first: a persona that outranks the prober, a same-tenant `peer` whose rank
- * nothing orders, or the `counterparty` whose object a cross-tenant write reached.
+ * Who can read the written object, best first: the `owner` whose setup made it, a `superior` that outranks the prober, a
+ * same-tenant `peer` whose rank nothing orders, or the `counterparty` whose object a cross-tenant write reached.
  */
 export type ReaderChoice =
   | {
       readonly kind: 'readers'
-      readonly relation: 'superior' | 'peer' | 'counterparty'
+      readonly relation: 'owner' | 'superior' | 'peer' | 'counterparty'
       readonly personas: readonly [Reader, ...Reader[]]
     }
   | {
@@ -202,20 +209,23 @@ const showsWrite = (
 
 /**
  * Whether a persona other than the prober read the written object before the write and again after it. A pair that
- * neither addresses the probe's own path nor shows the write is some other page read twice: it witnesses nothing.
+ * neither addresses the probe's own path nor shows the write is some other page read twice: it witnesses nothing. A `POST`
+ * the host attested is a read too, but one path may serve every operation of such an app, so it has to show the write.
  */
 const readAround = (
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
+  { zeroMutationPostReads = [] }: KisZeroMutationPostPlane,
 ): boolean => {
   const reads = exchanges.flatMap(ex => {
     if (!isAuthenticatedActor(ex) || ex.origin !== probe.origin) return []
     if (isSamePersona(ex.actorPersona, probe.actorPersona)) return []
     const { isReadOperation, transport } = decodedRequestOf(ex)
-    return isReadOperation ? [{ ex, transport }] : []
+    const isAttested = zeroMutationPostReads.some(read => attestsPostRead(read, ex))
+    return isReadOperation || isAttested ? [{ ex, transport, isReadOperation }] : []
   })
   return reads.some(
-    ({ ex: before, transport }) =>
+    ({ ex: before, transport, isReadOperation }) =>
       before.seq < probe.seq &&
       isHttp2xx(before.status) &&
       reads.some(
@@ -223,15 +233,16 @@ const readAround = (
           after.seq > probe.seq &&
           (isHttp2xx(after.status) || isGone(after.status)) &&
           isSameRead(before, after) &&
-          (readsProbedPath(before, probe, transport) || showsWrite(before, after, probe)),
+          ((isReadOperation && readsProbedPath(before, probe, transport)) ||
+            showsWrite(before, after, probe)),
       ),
   )
 }
 
-/** The app served the probe: a `2xx`, or the `302` / `303` a form write answers with (never a login bounce). */
-const wasProbeServed = (probe: RecordedProveExchange): boolean =>
-  isHttp2xx(probe.status) ||
-  ((probe.status === 302 || probe.status === 303) && !isLoginBounce(probe))
+/** The app accepted the write: a `2xx`, or the `302` / `303` a form write answers with (never a login bounce). */
+const wasWriteAccepted = (write: RecordedProveExchange): boolean =>
+  isHttp2xx(write.status) ||
+  ((write.status === 302 || write.status === 303) && !isLoginBounce(write))
 
 const wasServed = (p: Reader, exchanges: readonly RecordedProveExchange[]): boolean =>
   exchanges.some(e => isSamePersona(e.actorPersona, p.id) && isHttp2xx(e.status))
@@ -244,10 +255,12 @@ export function readbackAdviceOf(
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
   choice: ReaderChoice,
+  postReads: AttestedPostReads,
 ): ReadbackAdvice {
-  if (!wasProbeServed(probe)) return { kind: 'none', reason: 'probe_unserved' }
+  if (!wasWriteAccepted(probe)) return { kind: 'none', reason: 'probe_unserved' }
   if (decodedRequestOf(probe).isReadOperation) return { kind: 'none', reason: 'read_operation' }
-  if (readAround(probe, exchanges)) return { kind: 'none', reason: 'readback_already_recorded' }
+  if (readAround(probe, exchanges, postReads(probe.exchangeId)))
+    return { kind: 'none', reason: 'readback_already_recorded' }
   if (choice.kind === 'none') return choice
   const { personas, relation } = choice
   const chosen = personas.find(p => wasServed(p, exchanges)) ?? personas[0]
@@ -273,38 +286,44 @@ export function readbackAdviceOf(
 /** The advice of the round's tagged probes: the first one a readback would still witness, else why the first has none. */
 function roundReadbackAdvice(
   exchanges: readonly RecordedProveExchange[],
+  postReads: AttestedPostReads,
   readersOf: (probe: RecordedProveExchange) => ReaderChoice,
 ): ReadbackAdvice {
   const advices = exchanges
     .filter(e => e.roleTag === 'probe')
-    .map(probe => readbackAdviceOf(probe, exchanges, readersOf(probe)))
+    .map(probe => readbackAdviceOf(probe, exchanges, readersOf(probe), postReads))
   return (
     advices.find(a => a.kind === 'recipe') ?? advices[0] ?? { kind: 'none', reason: 'no_probe' }
   )
 }
 
 const readersOrNone = (
-  relation: 'superior' | 'peer' | 'counterparty',
+  relation: Extract<ReaderChoice, { readonly kind: 'readers' }>['relation'],
   [first, ...rest]: readonly Reader[],
 ): ReaderChoice =>
   first === undefined ? NO_READER : { kind: 'readers', relation, personas: [first, ...rest] }
 
 /**
- * A tenant-wide RBAC round's readback advice. The reader only words a hint, so a declared role above the prober's names
- * one too: a write nobody was refused leaves no denial for the settlement's own order to read. With no superior, a
- * tenant mate is named only where a role off the declared ladder leaves the pair unordered. Personas without a
- * configured tenant (a single-tenant app) share one.
+ * A tenant-wide RBAC round's readback advice: read as the object's owner where the round shows one (who sent its
+ * accepted `victimSetup`), whatever their rank, for an app may show a record to its owner alone; else as a superior. The
+ * reader only words a hint, so a declared role above the prober's names one too: a write nobody was refused leaves no
+ * denial for the settlement's own order to read. With neither, a tenant mate is named only where a role off the declared
+ * ladder leaves the pair unordered. Personas without a configured tenant (a single-tenant app) share one.
  */
 export function rbacReadbackAdvice(
   deps: RbacPremiseQueryDeps,
   exchanges: readonly RecordedProveExchange[],
+  postReads: AttestedPostReads,
 ): ReadbackAdvice {
   const order = settlementPersonaOrder(deps)
   const rankOf = (p: ProveRbacPersona): number => rankRole(declaredPersonaRole(p))
-  return roundReadbackAdvice(exchanges, probe => {
+  const setups = exchanges.filter(e => e.roleTag === 'victimSetup' && wasWriteAccepted(e))
+  return roundReadbackAdvice(exchanges, postReads, probe => {
     const { actorPersona: prober, actorTenant: tenant } = probe
     const own = rankOf(deps.personaInfoOf(prober))
     const mates = othersThan(probe, deps.personas).filter(p => norm(p.tenant) === norm(tenant))
+    const owners = mates.filter(p => setups.some(e => isSamePersona(e.actorPersona, p.id)))
+    if (owners.length > 0) return readersOrNone('owner', owners)
     const superiors = mates.filter(
       p => (own >= 0 && rankOf(p) > own) || order.outranks(p.id, prober, tenant),
     )
@@ -324,9 +343,10 @@ export function rbacReadbackAdvice(
 export function tenancyReadbackAdvice(
   personas: readonly Reader[],
   exchanges: readonly RecordedProveExchange[],
+  postReads: AttestedPostReads,
 ): ReadbackAdvice {
   const setups = exchanges.filter(e => e.roleTag === 'victimSetup')
-  return roundReadbackAdvice(exchanges, probe => {
+  return roundReadbackAdvice(exchanges, postReads, probe => {
     const others = othersThan(probe, personas)
     const foreign = others.filter(p => norm(p.tenant) !== norm(probe.actorTenant))
     const tiers = [

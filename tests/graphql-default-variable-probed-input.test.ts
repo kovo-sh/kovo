@@ -69,6 +69,7 @@ function rowAfter(query: string, ...rounds: readonly (readonly [Variables, Varia
     })
     const hop = routeHopOf(
       {
+        requestAuth: 'unattested',
         ...{ persona: 'bob', proveHop: true, status: 200, exchangeId, pageUrl: `${ORIGIN}${PATH}` },
         req: {
           ...{ method: 'POST', url: `${ORIGIN}${PATH}`, headers: HEADERS },
@@ -113,8 +114,9 @@ function rowAfter(query: string, ...rounds: readonly (readonly [Variables, Varia
     .flatMap(i => (i.kind === 'operation' ? [i.row] : []))
     .find(r => `${r.method} ${r.pathTemplate}` === OP)
   assert.ok(row, OP)
+  assert.ok(row.params.kind === 'declared', OP)
   return {
-    untested: [...row.unsentParams.names, ...row.exploredOnlyParams].map(p => p.name),
+    untested: [...row.params.unsent.names, ...row.params.exploredOnly].map(p => p.name),
     owesInput: row.outstandingProofFamilies.includes('input_execution'),
   }
 }

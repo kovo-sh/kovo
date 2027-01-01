@@ -624,7 +624,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
           const matches = secure || !eq || Number(eq[1]) === Number(eq[2])
           return json(200, { rows: matches ? [{ id: 1, label: 'alpha-record' }] : [] })
         }
-        if (!auth) return json(401, { error: 'unauthorized' })
+        if (!['tok-a', 'tok-a-admin', 'tok-a-member', 'tok-b'].includes(auth))
+          return json(401, { error: 'unauthorized' })
         const tenant = auth.startsWith('tok-a') ? 'tenant-a' : 'tenant-b'
         if (req.method === 'POST' && url.pathname === '/api/docs') {
           const doc = {

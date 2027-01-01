@@ -65,6 +65,8 @@ export function sessionEndingRoundsOver(
     },
     addressesSharedPrincipal: (pathname, shared) =>
       sharedPrincipalAddressedAmong(custody, runKey, pathname, shared),
+    // This host's transport judges no session, so its hops carry no stamp to ask about.
+    verifySessions: async () => [],
   }
 }
 

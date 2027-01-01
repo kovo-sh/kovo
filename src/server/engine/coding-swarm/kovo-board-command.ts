@@ -6,7 +6,13 @@
  * {@link KOVO_BOARD_USAGE} into the `bash` tool schema.
  */
 import type { MutatedInput } from '../../core/dedup/finding-fingerprint.ts'
-import { isExactOperation } from '../../core/url/exact-operation.ts'
+import { isExactOperation, isHttpMethod } from '../../core/url/exact-operation.ts'
+import {
+  oracleNotRoutableHint,
+  resolveOracleRoute,
+  routesOfLabel,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { isMatchableCatchAllTemplate } from './catch-all-projection.ts'
 import {
   parseSourceOperationKey,
   splitLeadOperationKey,
@@ -146,10 +152,12 @@ function postBoardLead(
       `kovo-board lead: missing --route before the text: ${LEAD_ROUTE_HINT}, ` +
         'or anchor the lead with --at <file:line> alone; nothing was posted',
     )
-  const wildcard = routes.find(r => !isOneEndpoint(r))
+  // No request names a catch-all, so only the source line that declares it (`--at`) makes one a route.
+  const wildcard = routes.find(r => !isOneEndpoint(r) && !(ats.length > 0 && isCatchAllRoute(r)))
   if (wildcard !== undefined)
     return boardUsageError(
-      `kovo-board lead: --route '${wildcard}' is not one endpoint: ${LEAD_ROUTE_HINT}; nothing was posted`,
+      `kovo-board lead: --route '${wildcard}' is not one endpoint: ${LEAD_ROUTE_HINT}` +
+        `${isCatchAllRoute(wildcard) ? ', or anchor the catch-all with --at <file:line>' : ''}; nothing was posted`,
     )
   const packets = new Map<string, SourceAnchorPacket>()
   for (const at of ats) {
@@ -201,6 +209,12 @@ const droppedParamNote = (input: LeadInput, param: MutatedInput | null): string 
 const isOneEndpoint = (route: NonNullable<LeadAnchor['route']>): boolean => {
   const { method, path } = splitLeadOperationKey(route)
   return isExactOperation(method, path)
+}
+
+/** Whether `route` is a catch-all a source line may declare (`POST /files/*`), never the whole site. */
+const isCatchAllRoute = (route: NonNullable<LeadAnchor['route']>): boolean => {
+  const { method, path } = splitLeadOperationKey(route)
+  return isHttpMethod(method) && isMatchableCatchAllTemplate(path)
 }
 
 const anchorTextOf = ({ path, line }: SourceAnchorPacket): string => `${path}:${line}`
@@ -538,6 +552,14 @@ function namedInputOf(value: string): MutatedInput {
   return { kind: 'param', name: value }
 }
 
+/** Why `--oracle` is refused, with the routes to name instead: those sealed under a class label, else the host's own hint. */
+function unroutableOracleReason(oracle: string): string {
+  const sealed = routesOfLabel(oracle).map(r => r.canonical)
+  return sealed.length > 0
+    ? `--oracle "${oracle}" is the class a proof is sealed under, not an oracle; name the oracle: ${sealed.join(', ')}`
+    : `--oracle ${oracleNotRoutableHint(oracle)}`
+}
+
 /**
  * Leading `--route "METHOD [origin]/path"` / `--origin <origin>` / `--oracle <oracle>` / `--at <file:line>` /
  * `--param <name>` flags (only `--route` and `--at` repeat), then text.
@@ -560,6 +582,7 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
     } else if (flag === '--oracle') {
       if (oracle !== null) return 'duplicate --oracle'
       if (value === '' || value.includes(' ')) return `--oracle '${value}' is not one oracle id`
+      if (resolveOracleRoute(value) === null) return unroutableOracleReason(value)
       oracle = value
     } else if (flag === '--at') {
       ats.push(value)
@@ -593,7 +616,10 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
   if (others.some(r => r.origin !== origin))
     return 'the --route flags name different origins: a lead is on one origin, so name it with --origin or post one lead each'
   const anchor = anchorRoutesOf([first, ...others].map(r => r.route))
-  return { origin, ...anchor, routes: leadRoutesOf(anchor), routePath, oracle, ats, param, words }
+  return {
+    ...{ origin, ...anchor, routes: leadRoutesOf(anchor), routePath, oracle, ats },
+    ...{ param, words },
+  }
 }
 
 /** One `--route` value read against the run's origins (`string`: why it is refused). */
@@ -663,9 +689,10 @@ function postBoardFact(
   if (typeof parsed === 'string') return boardUsageError(`kovo-board fact: ${parsed}`)
   if (parsed.routes.length > 1)
     return boardUsageError('kovo-board fact: takes one --route: post one fact per route')
-  if (parsed.ats.length > 0 || parsed.param !== null)
+  const leadFlag = parsed.ats.length > 0 ? '--at' : parsed.param !== null ? '--param' : null
+  if (leadFlag !== null)
     return boardUsageError(
-      `kovo-board fact: ${parsed.ats.length === 0 ? '--param' : '--at'} is a lead flag (kovo-board lead <area> --at <file:line>)`,
+      `kovo-board fact: ${leadFlag} is a lead flag (kovo-board lead <area> --at <file:line>)`,
     )
   const text = boardTextOf(parsed.words, stdin)
   if (!text.trim()) return boardUsageError('kovo-board fact: empty text')

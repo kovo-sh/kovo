@@ -337,7 +337,7 @@ function factsOf(
     [],
     NON_AUTHZ_PREMISE_MINTS,
     NO_CROSS_SITE_SURFACE,
-    { paramNames: new Set(params), ownerCanaryServedIn: new Set() },
+    { paramNames: new Set(params), ownerCanaryServedIn: new Set(), signedInJar: null },
     SILENT_HOST_SENSORS,
   )
 }
@@ -390,7 +390,7 @@ describe('2. every mode the sealed facts name is a claim of its own', () => {
       'auth_state_machine:identity_binding',
     ])
     assert.deepEqual(claimsOf(factsOf(WRITE, { witness: 'protocol_state' })), [
-      'protocol_state:default',
+      'csrf_bypass:default',
     ])
   })
 

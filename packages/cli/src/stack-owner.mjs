@@ -20,7 +20,10 @@ import { splitForCommandLine } from './windows-command-line.mjs'
  * @typedef {(args: string[], options?: { timeoutMs?: number }) => Promise<{ code: number, stdout: string, stderr: string }>} Docker
  * @typedef {Record<string, string>} Labels
  * @typedef {{ id: string, name: string, image: string, ref: string, labels: Labels, created: string, volumes: string[],
- *   networks: string[] }} Container `image`: the image id; `ref`: the image as the container was asked to run it
+ *   networks: string[], restarting: boolean, stopped: boolean, startedAt: string, restarts: number }} Container
+ *   `image`: the image id; `ref`: the image as the container was asked to run it;
+ *   `restarting`: its program ended, and Docker waits to start it again; `stopped`: it does not run, and that is all Docker knows;
+ *   `restarts`: how many times Docker started it again by itself
  * @typedef {{ name: string, labels: Labels, created: string }} Volume
  * @typedef {{ name: string, labels: Labels }} Network
  * @typedef {{ containers: Container[], volumes: Volume[], networks: Network[] }} EngineState
@@ -75,7 +78,9 @@ export async function inspected(docker, what, list, inspect) {
 /** Only what is needed: a container's environment holds secrets. */
 const CONTAINER_FORMAT =
   '{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"Ref":{{json .Config.Image}},' +
-  '"Labels":{{json .Config.Labels}},"Created":{{json .Created}},"Mounts":{{json .Mounts}},"Networks":{{json .NetworkSettings.Networks}}}'
+  '"Labels":{{json .Config.Labels}},"Created":{{json .Created}},"Restarting":{{json .State.Restarting}},' +
+  '"Running":{{json .State.Running}},"StartedAt":{{json .State.StartedAt}},"Restarts":{{json .RestartCount}},' +
+  '"Mounts":{{json .Mounts}},"Networks":{{json .NetworkSettings.Networks}}}'
 
 /** @param {Docker} docker @param {string[]} which options of `docker ps` @returns {Promise<Container[]>} */
 async function readContainers(docker, which) {
@@ -89,6 +94,10 @@ async function readContainers(docker, which) {
     created: c.Created,
     volumes: (c.Mounts ?? []).filter(m => m.Type === 'volume').map(m => m.Name),
     networks: Object.keys(c.Networks ?? {}),
+    restarting: c.Restarting === true,
+    stopped: c.Running === false,
+    startedAt: c.StartedAt ?? '',
+    restarts: c.Restarts ?? 0,
   }))
 }
 
@@ -130,14 +139,19 @@ export function isStackContainer(c, { home, project }) {
 }
 
 /**
- * Does the server of this Kovo home run? A container of the user's own project can have its project and service name. Throws when
- * the engine does not say.
- * @param {Docker} docker @param {StackNames} names @returns {Promise<boolean>}
+ * What Docker says about the server of this Kovo home. A container of the user's own project can have its project and service name.
+ * Docker counts a container whose program ended and that waits for its next start among those that run: no server runs in it.
+ * @typedef {{ kind: 'none' } | { kind: 'off', restarting: boolean } | { kind: 'up', startedAt: string, restarts: number }} StackServer
+ *   `off`: its container is there and no program runs in it; `restarting`: Docker starts it again by itself
+ * Throws when the engine does not say. @param {Docker} docker @param {StackNames} names @returns {Promise<StackServer>}
  */
-export async function stackServerRuns(docker, names) {
+export async function stackServer(docker, names) {
   const labels = [`label=${PROJECT_LABEL}=${names.project}`, `label=${SERVICE_LABEL}=${KOVO_SERVICE}`]
-  const running = await readContainers(docker, ['-q', ...labels.flatMap(label => ['--filter', label])])
-  return running.some(c => isStackContainer(c, names))
+  const found = await readContainers(docker, ['-aq', ...labels.flatMap(label => ['--filter', label])])
+  const own = found.filter(c => isStackContainer(c, names))
+  const up = own.find(c => !c.restarting && !c.stopped)
+  if (up) return { kind: 'up', startedAt: up.startedAt, restarts: up.restarts }
+  return own.length === 0 ? { kind: 'none' } : { kind: 'off', restarting: own.some(c => c.restarting) }
 }
 
 /** @param {Container} c @param {StackNames} names a container of the user's own project with the stack's project name */

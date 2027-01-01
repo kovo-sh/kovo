@@ -17,7 +17,7 @@ import { wrongNames, wrongNamesText } from './lab-wrong-names.mjs'
 import { personaLab } from './persona-context.mjs'
 import { NO_LAB } from './persona-sign-in-observed.mjs'
 import { resolveHome } from './rpc.mjs'
-import { CliError } from './util.mjs'
+import { CliError, urlOrNull } from './util.mjs'
 
 /**
  * @typedef {import('./persona-sign-in-observed.mjs').RefusedToApp} RefusedToApp
@@ -107,7 +107,7 @@ export function missingCallsText(missing) {
 }
 
 /** The app's own service, when `url` is at the address its last boot gave it. @param {import('./lab-record.mjs').LabRecord | null} record @param {string} url */
-const serviceAt = (record, url) => (record !== null && record.origin === URL.parse(url)?.origin ? record.restore?.service ?? null : null)
+const serviceAt = (record, url) => (record !== null && record.origin === urlOrNull(url)?.origin ? record.restore?.service ?? null : null)
 
 /**
  * What the lab of `project` adds to a failed sign-in that began at `since`.

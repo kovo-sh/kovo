@@ -80,6 +80,7 @@ function vaultOf(
     ...{ snapshotQuiesceLease: unused, registerRedeemedTokenDigests: unused },
     ...{ bindRedeemedBearer: unused },
     ...{ openSessionEndingRound: unused, addressesSharedPrincipal: unused },
+    ...{ verifyRoundSessions: unused },
   }
   const personas = new Map([[persona.handle, persona]])
   const seam: Parameters<typeof seamCredentialVaultPort>[0] = {

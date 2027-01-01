@@ -6,7 +6,8 @@
  *
  * Custody: the record never carries a credential value. Every value in `secrets` (substituted vault secrets, captured
  * flow credentials, minted session values) and every cookie value the response sets is masked out of the recorded
- * request and response before the exchange lands on the round. The broker's attested credential fingerprint is copied
+ * request and response, in every encoding the shared exact-secret matcher knows (percent-encoded, form, JSON-escaped, ...),
+ * before the exchange lands on the round. The broker's attested credential fingerprint is copied
  * verbatim (never derived, never remembered as the persona's latest: a generation's credential is not the persona's).
  */
 import type {
@@ -15,6 +16,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import { type NamedSecret, redactExactValues } from '../../redact.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { setCookieValuesOf } from './prove-host-persona-sessions.ts'
 import { nextHostTick } from './prove-host-order.ts'
@@ -67,15 +69,19 @@ export interface HandshakeLedgerRef {
   readonly status: number
 }
 
-function masked(text: string, secrets: readonly string[]): string {
-  let out = text
-  for (const s of secrets) out = out.split(s).join(REDACTED_HANDSHAKE_SECRET)
-  return out
-}
+/** The credential-grade values of `values`, each under the ledger's one mask label. */
+const ledgerSecretsOf = (values: Iterable<string>): readonly NamedSecret[] =>
+  [...values]
+    .filter(value => value.length >= LEDGER_SECRET_MIN_CHARS)
+    .map(value => ({ value, placeholder: REDACTED_HANDSHAKE_SECRET }))
+
+/** `text` without any of `secrets`, raw or encoded: a form or JSON body carries the value as its media type spells it. */
+const masked = (text: string, secrets: readonly NamedSecret[]): string =>
+  redactExactValues(text, secrets, { minLength: LEDGER_SECRET_MIN_CHARS })
 
 const maskedRecord = (
   rec: Readonly<Record<string, string>>,
-  secrets: readonly string[],
+  secrets: readonly NamedSecret[],
 ): Record<string, string> =>
   Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, masked(v, secrets)]))
 
@@ -94,9 +100,7 @@ export function recordHandshakeHop(
   hop: HandshakeHop,
 ): HandshakeLedgerRef {
   const { req, res } = hop
-  const secrets = [...hop.secrets, ...setCookieValuesOf(res).map(([, v]) => v)].filter(
-    s => s.length >= LEDGER_SECRET_MIN_CHARS,
-  )
+  const secrets = ledgerSecretsOf([...hop.secrets, ...setCookieValuesOf(res).map(([, v]) => v)])
   // Masked before any decode: a credential riding the query never reaches the recorded path, query or URL.
   const url = new URL(masked(req.url, secrets))
   const pathAndQuery = `${url.pathname}${url.search}`
@@ -149,7 +153,7 @@ export function remaskHandshakeHops(
   exchangeIds: ReadonlySet<string>,
   secrets: ReadonlySet<string>,
 ): void {
-  const live = [...secrets].filter(s => s.length >= LEDGER_SECRET_MIN_CHARS)
+  const live = ledgerSecretsOf(secrets)
   if (live.length === 0 || exchangeIds.size === 0) return
   state.choreography.transcript.rewrite(state, e => {
     if (!exchangeIds.has(e.exchangeId)) return e

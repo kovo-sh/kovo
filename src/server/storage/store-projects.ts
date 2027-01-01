@@ -25,13 +25,6 @@ import {
 import { isActivelyExecutingRunStatus, isTerminalRunStatus } from '../../shared/run-status.ts'
 import { ProjectsRepositoryInventory } from './store-projects-inventory.ts'
 
-export {
-  OPERATOR_CLASSIFIED_SOURCE_PREFIX,
-  isDiscoveryClassifiedAsset,
-  type AssetClassificationInput,
-  type AssetReclassificationResult,
-} from './store-projects-classification.ts'
-
 /** Live run state re-read inside the project-delete transaction. */
 export interface ProjectDeleteLiveRun {
   readonly id: string

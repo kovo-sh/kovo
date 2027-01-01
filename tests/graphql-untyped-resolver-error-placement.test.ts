@@ -44,6 +44,7 @@ function placedBy(t: TestContext, request: unknown, answer: unknown) {
   }
   const hop = routeHopOf(
     {
+      requestAuth: 'unattested',
       persona: 'mia',
       req: {
         ...{ url: `${TARGET}${PATH}`, ...sent, caller: rootCaller() },

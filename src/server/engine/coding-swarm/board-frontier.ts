@@ -26,7 +26,7 @@ import {
   type BoardClaimTarget,
   type FrontierOperation,
 } from './board-claim-names.ts'
-import { groupUnsentParamNames, type UnsentParams } from './param-frontier.ts'
+import { groupUnsentParamNames, type ParamKnowledge } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type {
@@ -87,8 +87,8 @@ export type FrontierItem =
       readonly kind: 'unsent_sibling'
       readonly op: FrontierOperation
       readonly basis: SiblingBasis
-      /** What the page's form offers there. */
-      readonly unsentParams: UnsentParams
+      /** What a form, spec or schema offers there. */
+      readonly params: ParamKnowledge
     }
   /** An object path only `GET` was sent to, whose `GET` is no open operation (settled, or unnamed and `404` to every persona or failed). */
   | {
@@ -124,6 +124,12 @@ export function tracedSinksOn(
   )
 }
 
+/** Whether a marker crossed personas on the operation of `row`, as its write or its read. */
+export function isTracedRow(row: OpenOperationRow, tracedSinks: readonly TracedSink[]): boolean {
+  const named = openOperationOf(row)
+  return named !== null && tracedSinksOn(named.op, tracedSinks).length > 0
+}
+
 /**
  * The run's one work list over one read of the surface: the open operations, the ones an `Allow` header or a `<form>`
  * declared that nothing else named, the declared GraphQL root fields no path is known to serve, and the object paths only
@@ -139,8 +145,8 @@ export function frontierItemsOf(f: {
   readonly sibling2xxOf: Sibling2xxReader
   /** The run's marker landings (`tracedSinksOf`). */
   readonly tracedSinks: readonly TracedSink[]
-  /** What a form declares on an operation nothing else named. */
-  readonly unsentParamsOf: (op: FrontierOperation) => UnsentParams
+  /** What is declared on an operation nothing else named. */
+  readonly paramsOf: (op: FrontierOperation) => ParamKnowledge
   /** Every persona id of the run. */
   readonly personas: readonly string[]
   /** A persona's host-declared rank; `null` (none declared) orders no pair. */
@@ -184,7 +190,7 @@ export function frontierItemsOf(f: {
     const name = operationNameOf(op)
     if (listed.has(name)) return []
     listed.add(name)
-    return [{ kind: 'unsent_sibling', op, basis, unsentParams: f.unsentParamsOf(op) }]
+    return [{ kind: 'unsent_sibling', op, basis, params: f.paramsOf(op) }]
   }
   const siblings = [
     ...f.unsentAllowed.flatMap(({ origin, path, methods, exchangeId }) =>
@@ -298,14 +304,27 @@ function declarerOf(basis: SiblingBasis): string {
 /** No state-changing method was sent to the row's path. */
 const NO_WRITE_SENT = 'stateChangingSent=none'
 
-/** Each cell only where it names one: a row whose declared parameters were all tested reads as if none were declared. */
-const unsentParamCells = ({ names, unreadRequests }: UnsentParams): string[] =>
-  names.length === 0
-    ? []
-    : [
-        `unsentParams=${groupUnsentParamNames(names).join(',')}`,
-        ...(unreadRequests > 0 ? [`unreadRequests=${unreadRequests}`] : []),
+/** `params=undeclared`, or a cell per list that names a declared parameter (none: every declared one was tested). */
+function paramCells(params: ParamKnowledge): string[] {
+  switch (params.kind) {
+    case 'undeclared':
+      return ['params=undeclared']
+    case 'declared': {
+      const { unsent, exploredOnly } = params
+      const { names, unreadRequests } = unsent
+      return [
+        ...(names.length > 0 ? [`unsentParams=${groupUnsentParamNames(names).join(',')}`] : []),
+        ...(names.length > 0 && unreadRequests > 0 ? [`unreadRequests=${unreadRequests}`] : []),
+        // Served with, but no verdict tested what the operation does with them.
+        ...(exploredOnly.length > 0
+          ? [`explored_only=${groupUnsentParamNames(exploredOnly).join(',')}`]
+          : []),
       ]
+    }
+    default:
+      return assertNever(params, 'ParamKnowledge')
+  }
+}
 
 /** One row as tab-separated cells: `OP` or `GQL`, the name `claim` takes, whose it is, then its raw facts. */
 export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_you'): string {
@@ -314,7 +333,6 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
     case 'operation': {
       const { answeringPersonas, personaCoverage, redirectLocations } = item.row
       const { proveAttempts, proberOwnerPairs, servedOwners, outstandingProofFamilies } = item.row
-      const { exploredOnlyParams } = item.row
       const refused = refusedPersonasOf(item.row)
       const facts = [
         `answered=${answeredOf(item.row, Object.keys(answeringPersonas))}`,
@@ -343,18 +361,14 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
           ? [`sibling2xxPersonas=${item.sibling2xxPersonas.join(',')}`]
           : []),
         ...(item.isGetOnlyObject ? [NO_WRITE_SENT] : []),
-        ...unsentParamCells(item.row.unsentParams),
-        // Served with, but no verdict tested what the operation does with them.
-        ...(exploredOnlyParams.length > 0
-          ? [`explored_only=${groupUnsentParamNames(exploredOnlyParams).join(',')}`]
-          : []),
+        ...paramCells(item.row.params),
       ]
       return ['OP', name, state, ...facts].join('\t')
     }
     case 'unsent_sibling':
       return [
         ...['OP', name, state, 'answered=none', `declared_by=${declarerOf(item.basis)}`],
-        ...unsentParamCells(item.unsentParams),
+        ...paramCells(item.params),
       ].join('\t')
     case 'get_only_path':
       return ['OP', name, state, `getStatuses=${item.statuses.join('/')}`, NO_WRITE_SENT].join('\t')

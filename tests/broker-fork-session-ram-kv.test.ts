@@ -829,7 +829,10 @@ describe('a deny list held only in the RAM of a sibling', () => {
           epochs: new OriginStateEpochLedger(() => undefined),
         },
         boot: 'by_need',
-        scopes: onFork.map(exchangeId => ({ exchangeId, forkId, role: 'probe', session })),
+        scopes: onFork.map(exchangeId => ({
+          ...{ exchangeId, forkId, s0Epoch: null },
+          ...{ role: 'probe', session },
+        })),
       },
       exchanges: [{ exchangeId: 'revocation' }, { exchangeId: 'replay' }],
       hostClock: {

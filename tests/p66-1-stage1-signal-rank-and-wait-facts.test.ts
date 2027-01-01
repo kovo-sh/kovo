@@ -56,6 +56,7 @@ function rootOver(dirs: readonly string[] = []) {
       authenticated: true,
       status,
       locationTemplate: to,
+      credentialBearing: { kind: 'none' } as const,
       wireObservedServedIdParams: [],
       attestedOwners: [],
     }
@@ -103,7 +104,14 @@ function rootOver(dirs: readonly string[] = []) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -228,7 +236,11 @@ describe('a source method nobody sent on a served path', () => {
       assert.ok(s.ops().source.includes('DELETE /users/:id'), arrange.toString())
     }
     kept(s => s.answer('GET /api/users/7', 'mia', 404))
-    kept(s => s.answer('GET /api/users/7', 'mia', 200, { universe: { kind: 'fork', forkId: 'f' } }))
+    kept(s =>
+      s.answer('GET /api/users/7', 'mia', 200, {
+        universe: { kind: 'fork', forkId: 'f', baselineEpoch: { kind: 'unread' } },
+      }),
+    )
     kept(s => {
       s.answer('GET /api/users/7', 'mia', 200)
       s.answer('DELETE /users/7', 'mia', 403)
@@ -316,7 +328,10 @@ describe('the open_work segment', () => {
 
 describe('the sealed-effect reject hint', () => {
   it('closes this operation only and names its unproved sibling methods', () => {
-    const hint = plainRejectHintOf({ kind: 'policy_effect_sealed', effect: 'disclosure' })
+    const hint = plainRejectHintOf({
+      ...{ kind: 'policy_effect_sealed', effect: 'disclosure' },
+      sealedClaims: ['tenancy_canary'],
+    })
     assert.match(
       hint?.diagnosis ?? '',
       /Do not prove this operation again: move on to other unproved operations \(including unproved sibling methods on this item path\)\.$/,

@@ -17,12 +17,13 @@ import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-lead
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
-  type CodingSwarmToolHandlers,
+  type CodingSwarmSessionHandlers,
   dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
+import { operationKey } from './helpers/branded-seams.ts'
 import { hostProofOf } from './helpers/host-proof.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { FINISHED, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
@@ -111,7 +112,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
         board,
         workerId,
         area: 'src',
-        role: { kind: 'subworker', brief: 'verify leads' },
+        role: { kind: 'subworker', duty: 'prover', brief: 'verify leads' },
         ledger: { sourceRoutes },
         plane: hostPlane,
       })
@@ -121,7 +122,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
   /** One model `bash` call of `workerId` through the real dispatcher; `relayed` holds the lines handed to the shell. */
   const relayed: string[] = []
   const bash = (workerId: string, command: string) => {
-    const handlers: CodingSwarmToolHandlers = {
+    const handlers: CodingSwarmSessionHandlers = {
       kovoRun: () => assert.fail('no kovo-run expected'),
       kovoGraph: () => assert.fail('no kovo-graph expected'),
       kovoBoard: argv => run(workerId, ...argv),
@@ -129,6 +130,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
         relayed.push(line)
         return { exitCode: 0, text: 'relayed' }
       },
+      endTask: summary => ({ exitCode: 0, text: summary }),
       counter: () => {},
     }
     const args = JSON.stringify({ command })
@@ -234,7 +236,7 @@ describe('claim is one compare-and-swap', () => {
     h.refused('w2', /acquit_source_disabled/, 'acquit', '1', ...GUARD)
     assert.match(openFor('w2'), held, 'a refused acquittal leaves the lead in sight')
 
-    h.ok('w1', ...lead('csrf', 'no token'))
+    h.ok('w1', ...lead('csrf_bypass', 'no token'))
     h.ok('w1', ...lead('xss', 'raw name'))
     h.ok('w3', 'claim', '3')
     h.explore('w2', 'r1', ['p1', 'GET /api/projects/7', 200], ['p2', 'DELETE /api/projects/7', 403])
@@ -254,7 +256,7 @@ describe('claim is one compare-and-swap', () => {
 
   it("a stopped worker's claims reopen; its settled leads do not", t => {
     const h = harness(t)
-    for (const oracle of ['bola', 'csrf', 'xss']) h.ok('w1', ...lead(oracle, oracle))
+    for (const oracle of ['bola', 'csrf_bypass', 'xss']) h.ok('w1', ...lead(oracle, oracle))
     for (const seq of ['1', '2']) h.ok('w2', 'claim', seq)
     h.ok('w3', 'claim', '3')
     h.explore('w2', 'r1', DENIED)
@@ -270,7 +272,7 @@ describe('claim is one compare-and-swap', () => {
 
   it('only a confirmation of the exact route and oracle settles a lead, an acquitted one included', t => {
     const h = harness(t)
-    for (const oracle of ['bola', 'csrf']) h.ok('w1', ...lead(oracle, oracle))
+    for (const oracle of ['bola', 'csrf_bypass']) h.ok('w1', ...lead(oracle, oracle))
     h.ok('w2', 'claim', '1')
     h.explore('w2', 'r1', DENIED)
     h.ok('w2', 'acquit', '1', ...onWire('r1'))
@@ -292,7 +294,7 @@ describe('acquit', () => {
     const h = harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w1', ...lead('bola', 'the same pair, worded otherwise'))
-    h.ok('w1', ...lead('csrf', 'no token'))
+    h.ok('w1', ...lead('csrf_bypass', 'no token'))
     h.ok('w1', ...lead('bola', 'another route', 'GET /api/projects/:id'))
     const offer = onWire('r1')
     h.refused('w2', /#1 is open: only the worker holding its claim/, 'acquit', '1', ...offer)
@@ -493,7 +495,19 @@ describe('what a wire answer rules out', () => {
   it('a lead on an executing input needs the input served, and an unknown oracle no status', t => {
     const h = harness(t)
     h.ok('w1', ...lead('sqli', 'raw id'))
-    h.ok('w1', ...lead('not_an_oracle', 'odd'))
+    h.refused(
+      'w1',
+      /--oracle "not_an_oracle" is not a routable oracle/,
+      ...lead('not_an_oracle', 'odd'),
+    )
+    // A lead already on the board under such a name still takes no status.
+    h.board.postLead(
+      'w1',
+      'src',
+      'odd',
+      { kind: 'model_authored' },
+      { origin: null, route: operationKey(ROUTE), oracle: 'not_an_oracle' },
+    )
     for (const seq of ['1', '2']) h.ok('w2', 'claim', seq)
     for (const [i, status] of [403, 404, 422].entries()) {
       h.explore('w2', `r${i}`, ['p1', ITEM, status])
@@ -632,10 +646,10 @@ describe('openSnapshot', () => {
       h.ok('w1', verb!, area, ...rest)
     }
     at('web', 'bola')
-    at('src', 'csrf')
+    at('src', 'csrf_bypass')
     const shown = (delivered: number, read: number) => {
       const s = h.board.leads.openSnapshot({ delivered, read })
-      return [s.openLeadCount, s.opened.map(l => l.seq)]
+      return [s.openLeadCount, s.opened.map(r => r.lead.seq)]
     }
     assert.deepEqual(shown(0, 0), [2, [1, 2]])
     assert.deepEqual(shown(0, 1), [2, [2]], 'the reader had #1 in context as a board line')

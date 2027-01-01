@@ -605,6 +605,7 @@ describe('(3) no_round | host_unarmed | kernel_open', () => {
     for (const [, evidence] of cases)
       tally.settle(op, { ...evidence, oracle: op.oracle, round: 1 } as never)
     assert.deepEqual(tally.facts().split, {
+      policySealed: 0,
       notApplicable: 0,
       noRound: 2,
       hostUnarmed: 4,

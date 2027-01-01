@@ -25,6 +25,7 @@ export const EMPTY_TALLY: RouteLedgerTally = {
   },
   declaredSpecOps: 0,
   unanchoredSiblingFiles: 0,
+  routeFiles: [],
   unplacedGraphql: [],
   tracedSinks: [],
   openWork: {
@@ -49,11 +50,13 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   mounts: [],
   open_operations: [],
   unsent_mutating_ops: [],
+  unsent_source_reads: [],
   get_only_paths: [],
   unsent_allowed_methods: [],
   declared_spec_ops: 0,
   unplaced_graphql_operations: [],
   unanchored_sibling_files: [],
+  route_files: [],
   anchoredDirs: [],
   unvisitedDirs: [],
 }

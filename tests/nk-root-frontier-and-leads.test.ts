@@ -37,7 +37,14 @@ function rootHarness() {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -54,7 +61,7 @@ function rootHarness() {
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
   })
   const spawn = async (args: object): Promise<void> => {
-    const raw = JSON.stringify({ area: 'src/api', brief: 'prove it', ...args })
+    const raw = JSON.stringify({ duty: 'prover', area: 'src/api', brief: 'prove it', ...args })
     const call = { name: 'spawn_worker', arguments: raw }
     const out = await root.dispatch({ id: 'c', type: 'function', function: call })
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w\d+ /)

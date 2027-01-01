@@ -145,6 +145,7 @@ describe('c103-recall-killer-fuzzer CLI', () => {
     for (const row of rows) {
       assert.equal(row.track, 'recall')
       assert.equal(row.priority, 'p0')
+      assert.equal(row.defect, 'missed_finding')
       assert.ok((row.ref ?? '').startsWith(`c103-recall-killer:${mutator}:`), row.ref ?? '')
       assert.match(row.ref ?? '', /:(kernel|host)$/)
     }

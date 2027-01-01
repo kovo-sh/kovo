@@ -77,6 +77,7 @@ async function navigate(
     pageOrigin,
     persona: undefined,
     brokerScope: { runId: `run-${randomUUID()}` },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],

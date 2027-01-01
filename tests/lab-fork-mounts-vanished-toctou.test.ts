@@ -6,7 +6,9 @@
  * `ps` answers the next listed set). `ps` lists stopped containers too: one can start (and serve its socket) any time.
  *
  * `admitIsolatedFork` over the same wire boundary: this run's own fork helpers (all six roles) never refuse a sibling
- * fork, and a `no such volume` is tolerated only for an unprotected container `ps` no longer lists.
+ * fork, and a `no such volume` is tolerated only for an unprotected container `ps` no longer lists. A volume of another
+ * container that lies in memory alone stops no fork; one that can reach the lab's data does, and is named. One question
+ * settles every volume of a survey.
  */
 import assert from 'node:assert/strict'
 import { hostname, tmpdir } from 'node:os'
@@ -44,6 +46,7 @@ const siblingDoc = {
 const siblingMounts = [
   {
     containerId: SIBLING,
+    containerName: 'app-b-web-1',
     service: null,
     owner: 'unprotected',
     mount: { kind: 'volume', name: 'app-b_data', target: '/data', readOnly: false },
@@ -276,6 +279,7 @@ const UPLOADS = {
   target: '/uploads',
   readOnly: false,
 } as const
+const mountpointOf = (name: string): string => `/var/lib/docker/volumes/${name}/_data`
 const NO_VOLUME = (name: string): string =>
   `Error response from daemon: get ${name}: no such volume`
 
@@ -312,6 +316,8 @@ const LIVE_SERVER: ClonedServerS0 = {
 async function admit(input: {
   readonly others: readonly Record<string, unknown>[]
   readonly missing?: Readonly<Record<string, string>>
+  /** Volumes that are no plain local one: what the engine says of them beside their name and mountpoint. */
+  readonly volumes?: Readonly<Record<string, Record<string, unknown>>>
   readonly leaves?: readonly string[]
   readonly servers?: readonly ClonedServerS0[]
 }) {
@@ -329,17 +335,21 @@ async function admit(input: {
       Mounts: [{ Type: 'volume', Name: UPLOADS.name, Destination: UPLOADS.target, RW: true }],
     }
     if (argv[0] === 'inspect') {
-      const docs = argv.slice(3).map(id => [primary, ...input.others].find(doc => doc.Id === id))
-      return JSON.stringify(docs.map(doc => wholeInspect(doc)))
+      const isOne = argv.includes('--format')
+      const docs = argv
+        .slice(isOne ? 5 : 3)
+        .map(id => wholeInspect([primary, ...input.others].find(doc => doc.Id === id)))
+      return JSON.stringify(isOne ? docs[0] : docs)
     }
     assert.deepEqual(argv.slice(0, 2), ['volume', 'inspect'])
-    const name = argv.at(-1) ?? ''
-    const stderr = input.missing?.[name]
-    if (stderr !== undefined) {
+    const names = argv.slice(argv.indexOf('--') + 1)
+    const absent = names.flatMap(name => input.missing?.[name] ?? [])
+    if (absent.length > 0) {
       missed = true
-      throw new Error(stderr)
+      throw new Error(absent.join('\n'))
     }
-    return JSON.stringify({ Driver: 'local', Mountpoint: `/var/lib/docker/volumes/${name}/_data` })
+    const plain = (Name: string) => ({ Name, Driver: 'local', Mountpoint: mountpointOf(Name) })
+    return names.map(n => JSON.stringify({ ...plain(n), ...input.volumes?.[n] })).join('\n')
   }
   const supervisor = new ContainerSupervisor({
     docker: answer,
@@ -471,4 +481,113 @@ test('a missing volume of the primary or of a protected live server fails closed
   )
   // The same container unprotected (no frozen server names it, on no network of the stack) is the tolerated case.
   assert.deepEqual((await admit({ ...gone, others: [strayDoc] })).admission, ADMITTED)
+})
+
+/** `lea-cache-1`, a container of no project, with `mounts` as the engine lists them. */
+const leaCache = (...mounts: readonly Record<string, unknown>[]) => ({
+  ...{ Id: SIBLING, Name: '/lea-cache-1' },
+  Mounts: mounts.map(mount => ({ RW: true, ...mount })),
+})
+const CACHE = { Type: 'volume', Name: 'lea_cache', Destination: '/cache' }
+const IN_MEMORY = { Options: { type: 'tmpfs', device: 'tmpfs', o: 'size=64m,uid=1000,mode=0700' } }
+
+test('a volume of another container that is only in memory stops no fork', async t => {
+  t.mock.method(console, 'warn', () => undefined)
+  for (const Options of [
+    IN_MEMORY.Options,
+    { type: 'tmpfs', device: 'tmpfs' },
+    // Podman lists what it read out of `o` once more.
+    { ...IN_MEMORY.Options, SIZE: '64m', UID: '1000' },
+    // The kernel never reads the device of a tmpfs that is not bound.
+    { type: 'tmpfs', device: '/srv/data', o: 'noexec,nosuid' },
+  ]) {
+    const { admission } = await admit({
+      others: [leaCache(CACHE)],
+      volumes: { lea_cache: { Options } },
+    })
+    assert.deepEqual(admission, ADMITTED, JSON.stringify(Options))
+  }
+})
+
+test("a container that could write the lab's data stops the fork, and the refusal names it with its mount", async t => {
+  t.mock.method(console, 'warn', () => undefined)
+  const data = mountpointOf(UPLOADS.name)
+  const bind = (Source: string) => ({ Type: 'bind', Source, Destination: '/peek' })
+  const refusalOf = async (
+    other: ReturnType<typeof leaCache>,
+    volumes: Readonly<Record<string, Record<string, unknown>>>,
+  ) => {
+    const { admission } = await admit({ others: [other], volumes })
+    assert.ok(admission.kind === 'unavailable', JSON.stringify([other, volumes]))
+    return admission
+  }
+  const optioned = (Options: Record<string, unknown>) => ({ lea_cache: { Options } })
+  const bound = (device: string) => optioned({ type: 'none', o: 'bind', device })
+  // The same data: at, above and below it, and beside a harmless volume in memory.
+  for (const [mounts, volumes] of [
+    ...[data, `${data}/sub`, '/var/lib/docker/volumes'].map(at => [[CACHE], bound(at)] as const),
+    ...[data, `${data}/sub`, '/var/lib/docker/volumes'].map(at => [[bind(at)], {}] as const),
+    [[CACHE], optioned({ type: 'tmpfs', o: 'size=1m,bind', device: data })],
+    [[CACHE, bind(data)], { lea_cache: IN_MEMORY }],
+  ] as const) {
+    const refused = await refusalOf(leaCache(...mounts), volumes)
+    assert.equal(refused.reason, 'fork_mounts_unattested')
+    assert.match(refused.detail, /shares a socket dir or a writable mount/)
+  }
+  // The same volume makes the container a member of the stack, of which this `S_0` holds no copy.
+  const member = await refusalOf(leaCache({ ...CACHE, Name: UPLOADS.name }), {})
+  assert.deepEqual(member, {
+    ...{ kind: 'unavailable', reason: 'fork_peers_unattested' },
+    detail: 'S_0 holds no copy of lea-cache-1',
+  })
+  // Where the data lies nobody can say.
+  const named = /container lea-cache-1 holds volume lea_cache at \/cache, which has no attestable/
+  for (const volume of [
+    { Driver: 'rexray' },
+    { ...IN_MEMORY, Driver: 'rexray' },
+    { Options: { type: 'nfs', o: 'addr=10.0.0.1', device: ':/x' } },
+    { Options: { type: 'overlay', o: 'lowerdir=/a,upperdir=/b', device: 'overlay' } },
+    // A disk with flags a tmpfs takes too.
+    { Options: { type: 'ext4', o: 'rw,noatime', device: '/dev/sdb1' } },
+    // The kernel binds the device, whatever the type says.
+    { Options: { type: 'tmpfs', o: 'rbind', device: data } },
+    { Options: { type: 'tmpfs', o: 'size=1m,unheard-of', device: 'tmpfs' } },
+    { Options: { type: 'tmpfs', device: 'tmpfs', unheard: 'of' } },
+  ]) {
+    const refused = await refusalOf(leaCache(CACHE), { lea_cache: volume })
+    assert.equal(refused.reason, 'fork_mounts_unattested')
+    assert.match(refused.detail, named, JSON.stringify(volume))
+  }
+  const two = leaCache({ ...CACHE, Name: 'lea_mem', Destination: '/mem' }, CACHE)
+  const both = await refusalOf(two, { lea_mem: IN_MEMORY, lea_cache: { Driver: 'rexray' } })
+  assert.match(both.detail, named)
+})
+
+test('one question answers every volume of a survey; one that is gone is asked for alone', async t => {
+  t.mock.method(console, 'warn', () => undefined)
+  const id = (at: number): string => at.toString(16).padStart(64, 'c')
+  const others = Array.from({ length: 100 }, (_, at) => ({
+    ...{ Id: id(at), Name: `/other-${at}` },
+    Mounts: [0, 1].map(nth => ({
+      ...{ Type: 'volume', Name: `v-${2 * at + nth}-data`, Destination: `/d${nth}`, RW: true },
+    })),
+  }))
+  const asked = ({ calls }: Awaited<ReturnType<typeof admit>>) =>
+    calls.filter(argv => argv[0] === 'volume').map(argv => argv.slice(argv.indexOf('--') + 1))
+  const whole = await admit({ others })
+  assert.deepEqual(whole.admission, ADMITTED)
+  const [names = [], ...more] = asked(whole)
+  assert.deepEqual([names.length, new Set(names).size, more.length], [201, 201, 0])
+  t.diagnostic(`100 containers, 200 volumes: ${whole.calls.length} calls to the engine`)
+
+  const gone = 'v-7-data'
+  const missing = { [gone]: NO_VOLUME(gone) }
+  const vanished = await admit({ others, missing, leaves: [id(3)] })
+  assert.deepEqual(vanished.admission, ADMITTED)
+  assert.deepEqual(
+    asked(vanished).map(batch => batch.length),
+    [201, 200, 1],
+  )
+  const held = await admit({ others, missing })
+  assert.deepEqual(bareRefusal(held.admission), UNATTESTED)
 })

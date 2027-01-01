@@ -34,6 +34,7 @@ import {
   responseEgressAttestationOf,
   responseEvidenceInvalidOf,
   responseHeaderCustodyOf,
+  responsePersonaSessionOf,
   responseSessionDoubtOf,
   responseTrailersOf,
   responseWireRequestAttestationOf,
@@ -282,6 +283,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     ...responseEgressAttestationOf(res),
     ...responseEvidenceInvalidOf(res),
     ...responseSessionDoubtOf(res),
+    ...responsePersonaSessionOf(res),
   }
   return { fact, view: scriptView }
 }

@@ -228,9 +228,9 @@ describe('prerequisite_omission through the real prove host (loopback)', () => {
       personas: { author: persona('author-token-1'), reviewer: persona('reviewer-token-1') },
     })
     t.after(() => rt.dispose())
-    const example = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'protocol_state')?.modes.find(
-      m => m.mode === 'prerequisite_omission',
-    )?.exampleScript
+    const example = ROUTE_ORACLE_SPECS.find(
+      r => r.canonicalName === 'prerequisite_omission',
+    )?.modes.find(m => m.mode === 'prerequisite_omission')?.exampleScript
     assert.ok(example)
     const script = `${example}
       const last = (await (await kovo.user('author').fetch('/fixture-a/last-patched')).json()).id

@@ -9,10 +9,11 @@
  *   - An explore hop waits for its round (`RoutePriorIndex`), so a round's own sends never read as its `prior`.
  */
 import {
-  graphqlRequestByOutline,
+  graphqlDecodeOf,
   graphqlSlotResultsOf,
   isGraphqlResult,
 } from '../../boundary/browser/wire-frame-operation.ts'
+import { recordedRequestBody } from '../../boundary/transport/broker-wire-body.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type {
   ExplorePriorRow,
@@ -23,11 +24,10 @@ import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { readGraphqlOpId } from '../../protocol/graphql-op-id.ts'
 import {
   decodeProtocolRequest,
-  inspectGraphqlRequestSlots,
   type GraphqlSlotInfo,
+  type ProtocolRequestInput,
 } from '../../protocol/operation-ir.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
 import { classifyErrorObject, isRecord } from '../../protocol/wire-error.ts'
 import {
   declarableFormPairsOf,
@@ -38,14 +38,17 @@ import {
   sentParamNamesOf,
   surfaceQueryOf,
 } from '../../core/http/request-dispatch-identity.ts'
-import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
-import type { EgressUniverse } from '../../core/ports/universe-dial.ts'
+import { exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { OperationSpelling } from '../../core/coverage/operation-identity.ts'
-import type { GraphqlErrorReading } from '../../core/coverage/surface-ledger-types.ts'
 import {
-  responseCredentialIssuance,
-  type CredentialIssuance,
-} from '../../core/http/credential-response.ts'
+  issuedCredentialOf,
+  sightingUniverseOf,
+  type AttestedSightingUniverse,
+  type CredentialBearing,
+  type GraphqlErrorReading,
+  type RequestAuthCarrier,
+} from '../../core/coverage/surface-ledger-types.ts'
+import { responseCredentialIssuance } from '../../core/http/credential-response.ts'
 import { extractHtmlFormActions } from '../../core/http/csrf-extract.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { redirectTargetOf } from '../../core/http/redirect-location.ts'
@@ -95,7 +98,7 @@ export interface RouteHop {
   readonly isProveRound: boolean
   readonly origin: string
   /** The universe the socket reached: the live target, or a host-checked-out lab fork of it. */
-  readonly fork: EgressUniverse
+  readonly fork: AttestedSightingUniverse
   /** The effective method: the verb a `POST`'s override carrier names (`effectiveMethodOf`). */
   readonly method: string
   /** The scrubbed sent pathname; `normalizePathTemplate` keys it here and in the route ledger alike. */
@@ -116,8 +119,10 @@ export interface RouteHop {
   readonly status: number
   /** Where a `3xx` answer's `Location` points, scrubbed (`null`: no redirect, or no `Location`). */
   readonly redirectTarget: RedirectTargetFact | null
-  /** How the answer handed its caller a credential, never its value. */
-  readonly credentialIssued: CredentialIssuance
+  /** What signed the request in, off the broker's own record of the hop. */
+  readonly requestAuth: RequestAuthCarrier
+  /** How the answer handed its caller a credential, never its value; which later exchange a write enabled is not known yet. */
+  readonly credentialBearing: CredentialBearing
   /** The methods a `405` / `OPTIONS` answer's `Allow` header names (`allowedMethodsOf`; `[]`: it declared none). */
   readonly allowedMethods: readonly string[]
   /** The operations the answered page's `<form>`s submit to, scrubbed and spelled as a sent hop is (`[]`: none). */
@@ -219,6 +224,7 @@ export interface AnsweredHop {
   readonly pageUrl: string
   readonly responseBody: string
   readonly exchangeId: string
+  readonly requestAuth: RequestAuthCarrier
   readonly operationKeyOf: (exchangeId: string) => string | null
   readonly servedIdParamsOf: ServedIdParamsOf
 }
@@ -364,36 +370,43 @@ function ranAndFailed(result: Readonly<Record<string, unknown>>): ReadonlySet<un
   return new Set(failed)
 }
 
+/** Frames a tapped multipart body as the broker records it; the wire's own boundary never reaches the tap. */
+const HOP_MULTIPART_BOUNDARY = '----KovoHopTapPart'
+
+/** The request plane the fact log stamps an operation from, multipart parts framed. */
+function recordedRequestOf({ req }: AnsweredHop, url: URL): ProtocolRequestInput {
+  const headers =
+    req.multipartParts === undefined || req.multipartParts.length === 0
+      ? (req.headers ?? {})
+      : {
+          ...Object.fromEntries(
+            Object.entries(req.headers ?? {}).filter(
+              ([name]) => name.trim().toLowerCase() !== 'content-type',
+            ),
+          ),
+          'content-type': `multipart/form-data; boundary=${HOP_MULTIPART_BOUNDARY}`,
+        }
+  const body = recordedRequestBody(req, headers)
+  return {
+    origin: url.origin,
+    method: req.method,
+    path: `${url.pathname}${url.search}`,
+    headers,
+    ...(body === undefined ? {} : { body }),
+  }
+}
+
 function graphqlHopOf(
   h: AnsweredHop,
   url: URL,
   stampedKey: string | null,
   mints: readonly string[],
 ): { readonly protocolOp: string; readonly graphqlEnvelope: GraphqlResponseEnvelopeFact } {
-  const { req } = h
-  const request = {
-    origin: url.origin,
-    method: req.method,
-    path: `${url.pathname}${url.search}`,
-    headers: req.headers ?? {},
-    ...(req.body === undefined ? {} : { body: req.body }),
-  }
-  const stampedOp = hostFreeOf(splitOperationSuffix(stampedKey).opId, mints)
-  const { kind } = readGraphqlOpId(stampedOp)
-  let slots: readonly GraphqlSlotInfo[] | null =
-    kind === 'single' || kind === 'batch' ? inspectGraphqlRequestSlots(request) : null
-  let protocolOp = stampedOp
-  const mayBeOversized = stampedKey === null || stampedKey.endsWith(`#${OVERSIZED_OP_ID}`)
-  if (
-    slots?.some(s => s.truncated) ||
-    (mayBeOversized && (req.body != null || url.search !== ''))
-  ) {
-    const outlined = graphqlRequestByOutline(request, decodeProtocolRequest(request))
-    if (outlined !== null) {
-      protocolOp = hostFreeOf(outlined.decoded.opId, mints)
-      slots = outlined.slots
-    }
-  }
+  const request = recordedRequestOf(h, url)
+  const read = graphqlDecodeOf(request, decodeProtocolRequest(request))
+  const opId = read.kind === 'outlined' ? read.decoded.opId : splitOperationSuffix(stampedKey).opId
+  const protocolOp = hostFreeOf(opId, mints)
+  const slots = read.kind === 'not_graphql' ? null : read.slots
   const envelope = slotEnvelopeOf(h.responseBody, protocolOp, slots)
   return {
     protocolOp,
@@ -480,7 +493,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     lane,
     isProveRound: h.proveHop && lane.kind !== 'explore_round',
     origin: url.origin,
-    fork: egressUniverseOf(req.forkDial),
+    fork: sightingUniverseOf(req.forkDial),
     method,
     wireRoute,
     opId: `${method} ${withOperationSuffix(template, protocolOp)}`,
@@ -493,10 +506,13 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
       redirect,
       part => scrubWireRoute(part, mints) ?? UNROUTABLE_EXPLORE_ROUTE,
     ),
-    credentialIssued: responseCredentialIssuance({
-      ...{ method, status, headers: h.responseHeaders },
-      ...{ body: h.responseBody, undatedAtMs: Date.now() },
-    }),
+    requestAuth: h.requestAuth,
+    credentialBearing: issuedCredentialOf(
+      responseCredentialIssuance({
+        ...{ method, status, headers: h.responseHeaders },
+        ...{ body: h.responseBody, undatedAtMs: Date.now() },
+      }),
+    ),
     // An answer no route could be read for says nothing about the path that stands in for it.
     allowedMethods:
       scrubbed === null ? [] : allowedMethodsOf(req.method, status, h.responseHeaders),
@@ -523,7 +539,7 @@ export const hopFactsOf = (hop: RouteHop | undefined) => ({
   ...(graphqlErrorsOf(hop) === null ? {} : { graphqlErrors: graphqlErrorsOf(hop) }),
 })
 
-export type RouteUniverse = EgressUniverse['kind']
+export type RouteUniverse = AttestedSightingUniverse['kind']
 
 /** What one explore round's claimed hops say: each exchange's hop, and what the run drew on those operations before. */
 export interface RoundHops {

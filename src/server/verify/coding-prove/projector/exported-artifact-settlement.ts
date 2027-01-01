@@ -13,7 +13,11 @@ import {
   type ExportedArtifactMode,
 } from '../prove-causal-exported-artifact-producer.ts'
 import { causalMissRejection } from '../causal/producer-kit.ts'
-import { ownExportSteering } from '../exported-artifact-own-export.ts'
+import {
+  EXPORT_UNREADABLE,
+  ownExportSteering,
+  unreadableExportSteering,
+} from '../exported-artifact-own-export.ts'
 import { withRejectFacts } from '../prove-reject-facts-types.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
@@ -98,8 +102,12 @@ export function settlePreparedExportedArtifact(
       : `coding_prove.exported_artifact_read.causal_rejected.${result.rejectCode}`,
   )
   if (!result.ok) {
-    const rejection = causalMissRejection(probePath, result)
-    const steering = ownExportSteering(request, result)
+    const unreadable = unreadableExportSteering(arming.unreadableExport, result)
+    const rejection =
+      unreadable === null
+        ? causalMissRejection(probePath, result)
+        : causalMissRejection(probePath, result, EXPORT_UNREADABLE)
+    const steering = unreadable ?? ownExportSteering(request, result)
     return withRejectFacts(
       steering === null ? rejection : { ...rejection, hint: `${rejection.hint} ${steering}` },
       grantWindowIntrudersOf(request, result) ?? canaryEchoesOf(request, result),

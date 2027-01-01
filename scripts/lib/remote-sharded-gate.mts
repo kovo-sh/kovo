@@ -54,7 +54,8 @@
  *      Tests-only machines (tests-only-gate.mts, `ShardedGateDeps.testsOnly`) take the longest queued work that pays there beside
  *      the shards. They are leased beside step 1, which never counts them, but a gate that holds some starts only the
  *      fewest shards that beside them are predicted to need no longer than all of its shards alone (`fewestShards`),
- *      and gives the other nodes back before anything runs there;
+ *      and gives the other nodes back before anything runs there. The shards leave them what they may run for as long
+ *      as the same prediction holds;
  *   5. logs one `GATE_TIMING` line with per-shard walls and their spread (merge-batch harvests the shards'
  *      `GATE_FILE_MS` timings from the gate log);
  *   6. appends the shards' flake-ledger rows (`FLAKE_LEDGER_ROW` lines of the gate-log bytes this gate wrote,
@@ -87,7 +88,9 @@ import {
 import { type DeliverBatch, deliverGateBatch } from './gate-batch-dispatch.mts'
 import {
   fewestShards,
+  leaveUntilMs,
   type HeldMachines,
+  type PlannedBeside,
   medianExpectedMs,
   planDynamicShards,
   plannedShardCount,
@@ -388,15 +391,18 @@ export interface ShardedGateDeps {
     req: ShardedGateRequest,
     capacities: readonly number[],
     selection: SelectedFiles,
-    held: HeldMachines | null,
+    held: PlannedBeside | null,
   ): Promise<ShardPlan>
-  /** How many of the shards of `capacities`, first ones first, the gate needs beside `held` (`fewestShards`). */
+  /**
+   * How many of the shards of `capacities`, first ones first, the gate needs beside `held` (`fewestShards`), and how
+   * long it may take for leaving files to them (`leaveUntilMs`).
+   */
   shardsBeside(
     req: ShardedGateRequest,
     capacities: readonly number[],
     selection: SelectedFiles,
     held: HeldMachines,
-  ): number
+  ): { readonly shards: number; readonly leaveUntilMs: number | null }
   /** The tests-only machines that may take tail batches of this gate, or null (tests-only-gate.mts). */
   testsOnly(req: ShardedGateRequest, selection: SelectedFiles): Promise<TestsOnlySide | null>
   shardArgv(req: ShardedGateRequest, shard: Shard): readonly string[]
@@ -1052,11 +1058,15 @@ function shardsBeside(
   capacities: readonly number[],
   selection: SelectedFiles,
   held: HeldMachines,
-): number {
+): { shards: number; leaveUntilMs: number } {
   const timings = readPlacementTimings(req.timingsPath, req.repo, process.env)
   // Build consumers are among the files these machines may not run.
   const poolMs = readShard1PreloadMs(req.timingsPath)
-  return fewestShards({ files: selection.files, timings, poolMs }, capacities, held)
+  const work = { files: selection.files, timings, poolMs }
+  return {
+    shards: fewestShards(work, capacities, held),
+    leaveUntilMs: leaveUntilMs(work, capacities, held),
+  }
 }
 
 /** Exact-cover dynamic plan of `selection`: capacity-weighted LPT heads + the pulled tail batches. */
@@ -1064,7 +1074,7 @@ async function planSelection(
   req: ShardedGateRequest,
   capacities: readonly number[],
   selection: SelectedFiles,
-  held: HeldMachines | null,
+  held: PlannedBeside | null,
 ): Promise<ShardPlan> {
   const total = capacities.length
   const files = selection.files
@@ -1416,9 +1426,12 @@ export async function runShardedRemoteGate(
     // A shard 1 from `placeFirst` may weigh 1 for want of a probe (sharded-gate-first-shard.mts), which compares with no
     // machine's cores: such a gate is planned for its pool nodes alone, and the machines only take from its queue.
     const machinesHeld = nodes.length === startNodes ? beside.held : null
+    let plannedBeside: PlannedBeside | null = null
     if (machinesHeld) {
       const online = Math.min(total, width) // no node is there for a slot beyond the pool width
-      const fewest = deps.shardsBeside(req, capsOf(online), selection, machinesHeld)
+      const need = deps.shardsBeside(req, capsOf(online), selection, machinesHeld)
+      const fewest = need.shards
+      plannedBeside = { ...machinesHeld, leaveUntilMs: need.leaveUntilMs }
       if (fewest < online) {
         total = fewest
         drop(nodes.splice(fewest))
@@ -1436,7 +1449,7 @@ export async function runShardedRemoteGate(
       demanded = false
     }
     const planned = await planWithCheckLane(checkLane, capsOf(total), selection, (c, s) =>
-      deps.planShards(req, c, s, machinesHeld),
+      deps.planShards(req, c, s, plannedBeside),
     )
     if (planned.kind === 'fallback') return fallback(planned.reason)
     const lib = await poolLibs()
@@ -1562,6 +1575,7 @@ export async function runShardedRemoteGate(
       testsOnly: {
         open: testsOnly,
         planned: beside.nodes,
+        leaveUntilMs: plannedBeside?.leaveUntilMs ?? null,
         pollMs: () => deps.attachPollMs(),
         spawn: (argv: readonly string[], logPath: string) =>
           untilDropped(req.dropped, () => deps.spawnShard(argv, logPath)),

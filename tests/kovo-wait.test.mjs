@@ -23,7 +23,6 @@ import {
   runDir,
   runSignInListener,
   stageModel,
-  stopSignInListener,
 } from '../packages/cli/src/openrouter-signin.mjs'
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
@@ -39,6 +38,7 @@ import { askVendorKey, vendorKeyCame } from '../packages/cli/src/user-steps.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
+import { withCodeSignIn } from './helpers/code-sign-in.mjs'
 import { harness, parkedWindows } from './helpers/cli-setup-harness.ts'
 import { keepStartedFiles } from './helpers/started-files.mjs'
 import { spawnDisposable } from './helpers/disposable.ts'
@@ -252,14 +252,18 @@ test('a key that OpenRouter refuses, a cancelled sign-in and a link that ends en
   }
 })
 
-test('a remote session waits for the typed key, past one that was refused, and the terminal says who goes on', async t => {
+test('in a remote session a wait also ends with a typed key, past one that was refused, and the terminal says who goes on', async t => {
   const h = harness(t)
-  h.setup.browserSignIn = browserSignIn
+  withCodeSignIn(t, h)
   const asked = await h.cli(['setup', '--json', '--full'], { env: SSH })
-  assert.equal(asked.data.next.command, 'kovo wait --json')
-  assert.ok(asked.data.message.indexOf('--key-prompt') < asked.data.message.indexOf('Agent: '))
+  // The user answers with the code in the chat, so the agent is not sent to a wait.
+  assert.equal(asked.data.next.command, SETUP)
+  assert.match(asked.data.message, /setup --key-prompt/)
   const looks = (await h.cli(['status'], { env: SSH })).stdout
-  assert.match(looks, /Check again after you typed the key \(kovo setup/)
+  assert.match(
+    looks,
+    /Give Kovo the code from another terminal \(kovo setup .*--signin-code <code>\)/,
+  )
   assert.doesNotMatch(looks, /Check again after the browser/)
   const refused = await wait(h, () => type(h, { prepareOpenRouter: async () => REFUSED }, SSH), {
     env: SSH,
@@ -280,7 +284,7 @@ test('a remote session waits for the typed key, past one that was refused, and t
   assert.ok(!typed.stdout.includes(TELL_IT))
 
   const without = harness(t)
-  without.setup.browserSignIn = browserSignIn
+  withCodeSignIn(t, without)
   await without.cli(['setup', '--json', '--full'], { env: SSH })
   assert.ok((await type(without, {}, SSH)).stdout.includes(`OpenRouter key saved. ${TELL_IT}`))
 })
@@ -290,7 +294,7 @@ test('the user has the line for a typed key, and the key step does not say so: t
   // The step has passed, once skipped and once with a key whose account has no credit.
   for (const credit of [null, { kind: 'low', cause: 'balance', amountUsd: 0 }]) {
     const h = harness(t)
-    h.setup.browserSignIn = browserSignIn
+    withCodeSignIn(t, h)
     if (credit === null) await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
     else {
       Object.assign(h.model, { credit })
@@ -318,17 +322,18 @@ test('the user has the line for a typed key, and the key step does not say so: t
 
   // The user would rather add a key later.
   const later = harness(t)
-  later.setup.browserSignIn = browserSignIn
-  later.setup.stopSignInListener = stopSignInListener
-  await later.cli(['setup', '--json'], { env: SSH })
+  withCodeSignIn(t, later)
+  await later.cli(['setup', '--json', '--full'], { env: SSH })
   const skip = () => later.cli(['setup', '--json', '--skip-model-key'], { env: SSH })
   assert.equal((await wait(later, skip, { env: SSH })).data.modelKey.kind, 'skipped')
 })
 
+const DEEPINFRA = ['--model-provider', 'deepinfra']
+
 /** The key step is skipped, and the user has the line for a typed key. */
 async function lineAfterSkip(t, ...provider) {
   const h = harness(t)
-  h.setup.browserSignIn = browserSignIn
+  withCodeSignIn(t, h)
   h.setup.listSavedModels = async () => []
   await h.cli([...SETUP.split(' ').slice(1), '--skip-model-key', '--app-current'])
   await h.cli([...REDO.split(' ').slice(1), ...provider], { env: SSH })
@@ -337,11 +342,11 @@ async function lineAfterSkip(t, ...provider) {
 
 test('a typed key that is refused after a skipped step, or beside another setup, ends the wait and is told once', async t => {
   const beforeKey = harness(t)
-  beforeKey.setup.browserSignIn = browserSignIn
-  await beforeKey.cli(['setup', '--json'], { env: SSH })
+  withCodeSignIn(t, beforeKey)
+  await beforeKey.cli(['setup', '--json', ...DEEPINFRA], { env: SSH })
   for (const [h, isBeside] of [
-    [await lineAfterSkip(t), false],
-    [await lineAfterSkip(t), true],
+    [await lineAfterSkip(t, ...DEEPINFRA), false],
+    [await lineAfterSkip(t, ...DEEPINFRA), true],
     [beforeKey, true],
   ]) {
     const lock = isBeside ? acquireSetupLock(h.home, Date.now(), process.ppid) : null
@@ -358,7 +363,7 @@ test('a typed key that is refused after a skipped step, or beside another setup,
     // Setup gives the line again, and the user a good key.
     await h.cli(['setup', '--json', '--model-key'], { env: SSH })
     const good = await wait(h, look => look === 2 && type(h, {}, SSH), { env: SSH })
-    assert.match(good.data.message, /^Your OpenRouter key is saved\. /)
+    assert.match(good.data.message, /^Your \w+ key is saved\. /)
   }
 })
 
@@ -369,7 +374,7 @@ test('a refused key of another provider ends the wait, also when only the Kovo s
     { prepareOpenRouter: async () => ({ ...refused, stage: 'key_check' }) },
     { saveOpenRouter: async () => ({ ...refused, stage: 'key_save', answered: true }) },
   ]) {
-    const h = await lineAfterSkip(t, '--model-provider', 'deepinfra')
+    const h = await lineAfterSkip(t, ...DEEPINFRA)
     const out = await wait(h, () => type(h, more, SSH), { env: SSH })
     assert.equal(out.looks, 1)
     assert.ok(out.data.message.startsWith(`The DeepInfra key is not in Kovo: ${reason}`))
@@ -411,6 +416,78 @@ test('before Kovo runs: the wait for a front-loaded key ends once no other setup
     out.data.message,
     /^Your OpenRouter key was received; .*Windows needs to restart to finish Kovo/,
   )
+})
+
+test('a link given while Kovo starts: the wait ends with the key or with the start, whichever is first, and misses neither', async t => {
+  const started = { result: { kind: 'ready', origin: URL_, note: null } }
+  const RECEIVED = /^Your OpenRouter key was received; Kovo saves it as soon as it runs\. /
+  const given = async () => {
+    const h = harness(t)
+    const user = signIn(t, h)
+    stateAt(h, 'start')
+    job(h, 'start', { kind: 'start' })
+    let now = Date.now()
+    const clock = { now: () => now, sleep: async ms => void (now += ms) }
+    const asked = await h.cli(['setup', '--json', '--full'], clock)
+    assert.ok(asked.data.signInUrl, asked.stdout)
+    return { h, user }
+  }
+
+  const keyFirst = await given()
+  const key = await wait(keyFirst.h, look => look === 2 && keyFirst.user.approve())
+  assert.match(key.data.message, RECEIVED)
+  assert.match(key.data.message, /Kovo setup is running \(step: start\)/)
+  assert.equal(key.data.next.command, WAIT, 'the start goes on')
+  const start = await wait(
+    keyFirst.h,
+    look => look === 3 && job(keyFirst.h, 'start', { kind: 'start' }, started),
+  )
+  assert.equal(start.looks, 3, 'the key is no news any more')
+  assert.match(start.data.message, /^Starting Kovo is done\. /)
+  assert.equal(start.data.next.command, SETUP)
+
+  const startFirst = await given()
+  const done = await wait(startFirst.h, () =>
+    job(startFirst.h, 'start', { kind: 'start' }, started),
+  )
+  assert.match(
+    done.data.message,
+    /^Starting Kovo is done\. .*Not over yet: the user's OpenRouter key\./,
+  )
+  assert.equal(done.data.next.command, SETUP)
+  const then = await wait(startFirst.h, () => startFirst.user.approve())
+  assert.match(then.data.message, RECEIVED)
+
+  const both = await given()
+  const at = await wait(both.h, async () => {
+    await both.user.approve()
+    job(both.h, 'start', { kind: 'start' }, started)
+  })
+  assert.match(at.data.message, RECEIVED)
+  assert.match(at.data.message, /Starting Kovo is done\./)
+  assert.match((await wait(both.h)).data.message, /^There is nothing to wait for now\. /)
+
+  // The user has to do it again: setup gives the link, and the wait would only wait for the start.
+  for (const [ends, said] of [
+    [user => user.approve(null), /sign-in was cancelled/],
+    [
+      (_user, h) => {
+        const open = JSON.parse(readFileSync(signInFile(h.home), 'utf8'))
+        writeFileSync(signInFile(h.home), JSON.stringify({ ...open, expiresAt: 0 }))
+      },
+      /link ended before it was used/,
+    ],
+  ]) {
+    const { h, user } = await given()
+    const over = await wait(h, () => ends(user, h))
+    assert.match(over.data.message, said)
+    assert.match(over.data.message, /Kovo setup is running \(step: start\)/)
+    assert.doesNotMatch(over.data.message, /Run `kovo wait/)
+    assert.equal(over.data.next.command, SETUP)
+    assert.equal(over.envelope.remediation[0].command, SETUP)
+    job(h, 'start', { kind: 'start' }, started)
+    assert.match((await wait(h)).data.message, /^Starting Kovo is done\. /)
+  }
 })
 
 test('a new sign-in after the key step has passed: the wait names the call that takes it up', async t => {
@@ -661,6 +738,47 @@ for (const { step, platform, nameOf, task, ends } of ENDS)
         if (!('pid' in end)) await sameAsStatus(h, out)
       }
   })
+
+test('a job of another version is waited for, and how it ended is not told', async t => {
+  for (const [step, nameOf, taskOf] of [
+    ['start', () => 'start', () => ({ kind: 'start' })],
+    ['lab_boot', h => labJobName(h.repo), h => ({ kind: 'lab_boot', repo: h.repo })],
+  ]) {
+    const h = harness(t)
+    stateAt(h, step)
+    /** As v0.0.7-rc.1 wrote it, without a version. */
+    const leave = more => {
+      const owner = {
+        schema: JOB_SCHEMA,
+        pid: process.pid,
+        identity: null,
+        task: taskOf(h),
+        startedAt: 1,
+      }
+      mkdirSync(runDir(h.home), { recursive: true })
+      writeFileSync(
+        join(runDir(h.home), `${nameOf(h)}.json`),
+        JSON.stringify({ ...owner, ...more }),
+        { mode: 0o600 },
+      )
+    }
+    const failed = {
+      kind: 'finished',
+      result: { kind: 'error', reason: 'Not healthy.', fixes: [] },
+    }
+    leave({ kind: 'running', progress: PROGRESS })
+    const during = await wait(h, look => look === 2 && leave(failed))
+    assert.equal(during.looks, 2)
+    assert.match(during.data.message, /^What Kovo waited for is over\. /)
+    const after = await wait(h)
+    assert.equal(after.looks, 0)
+    assert.match(after.data.message, NOTHING)
+    for (const { stdout, data } of [during, after]) {
+      assert.doesNotMatch(stdout, /Not healthy/)
+      assert.notEqual(data.next.command, WAIT)
+    }
+  }
+})
 
 /** What a boot that ended ready stores. */
 const LAB_READY = {
@@ -1236,7 +1354,7 @@ test('what `kovo setup` or `kovo status` told, or went on after, is no news for 
 
 test('an agent that knew the key as open hears that the user typed it, also when no wait was there', async t => {
   const h = harness(t)
-  h.setup.browserSignIn = browserSignIn
+  withCodeSignIn(t, h)
   await h.cli(['setup', '--json', '--full'], { env: SSH })
   await type(h, {}, SSH)
   beside(h)
@@ -1337,7 +1455,7 @@ test('a scan that was cut off: a failed export, an error of the server and a wai
   assert.match(again.data.message, new RegExp(`^Run ${RUN} passed`))
 })
 
-test('a scan that ended before this Kovo was installed is no news, and an answer that repeats an old end writes no file', async t => {
+test('a scan that an earlier Kovo has answered is no news, and an answer that repeats an old end writes no file', async t => {
   const h = harness(t)
   stateAt(h, null)
   const labs = join(h.home, 'labs')
@@ -1347,6 +1465,10 @@ test('a scan that ended before this Kovo was installed is no news, and an answer
   const sarif = join(h.repo, 'out.sarif')
   const report = join(h.repo, '.kovo', 'runs', RUN, 'report.md')
   cutOff(h, { sarif })
+  // That Kovo kept no told marks: it noted the answer in the record.
+  const file = join(h.home, 'scans', `${RUN}.json`)
+  const record = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...record, answered: true }))
   const endedAt = createdAt => ({
     ...runOf('complete'),
     reports: [{ id: PROJECT, version: 1, createdAt }],
@@ -1362,8 +1484,9 @@ test('a scan that ended before this Kovo was installed is no news, and an answer
   assert.deepEqual(old.data.reports, {})
   assert.deepEqual([existsSync(sarif), existsSync(report)], [false, false])
 
-  // One that ended since is news, with its files. They are the user's from then on.
+  // One that nobody has told is news, with its files. They are the user's from then on.
   forgetTold(h.home, `scan:${RUN}`)
+  cutOff(h, { sarif })
   world.runs[RUN] = endedAt(Date.now())
   const first = await wait(h, undefined, at)
   assert.deepEqual([first.data.export.report, first.data.reports], [report, { sarif }])

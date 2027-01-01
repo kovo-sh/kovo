@@ -11,6 +11,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app-a.test'
 
@@ -42,7 +43,7 @@ it('a worker works its own leads in one session and gives them back unsettled', 
     () => reply('left open'),
   ]
   const root: readonly (() => SwarmLlmResponse)[] = [
-    () => reply('', [['spawn_worker', { area: 'src', brief: 'sweep' }]]),
+    () => reply('', [['spawn_worker', { duty: 'prover', area: 'src', brief: 'sweep' }]]),
     () => reply('Waiting for the worker.'),
   ]
   const textOf = (id: string): string =>
@@ -50,7 +51,7 @@ it('a worker works its own leads in one session and gives them back unsettled', 
   const { rt, c } = chaosRuntime({
     runId: 'root-verifier-loop',
     target: TARGET,
-    llm: {
+    llm: endsByTask({
       ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
       complete: async req => {
         const { id, turn } = req.conversation!
@@ -67,7 +68,7 @@ it('a worker works its own leads in one session and gives them back unsettled', 
           ? reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
           : reply('done')
       },
-    },
+    }),
   })
   await codingSwarmEngine.run(rt, {
     target: TARGET,

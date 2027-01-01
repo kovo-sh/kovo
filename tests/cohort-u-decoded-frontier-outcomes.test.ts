@@ -87,6 +87,7 @@ async function surface(t: TestContext) {
     const { operationKey } = decodeProtocolRequest({ origin, method: 'POST', path, headers, body })
     const hop = routeHopOf(
       {
+        requestAuth: 'unattested',
         persona,
         req: {
           ...{ url, method: 'POST', headers, body, caller: rootCaller() },
@@ -268,7 +269,7 @@ describe('a form write answered by a redirect', () => {
       await s.form('ada', status, '/orders/7')
       assert.deepEqual(s.untried(), ['POST /orders'])
       assert.equal(s.adapter.tally().openWork.untriedWritesCount, 1)
-      assert.equal(s.row().noWriteCarriedOut, undefined)
+      assert.deepEqual(s.row().actedBasis, { kind: 'prg_write_3xx' })
     })
 
   it('is none on a redirect to a sign-in, signed in or not', async t => {
@@ -276,7 +277,7 @@ describe('a form write answered by a redirect', () => {
       const s = await surface(t)
       await s.form(persona, 302, '/login?next=%2Forders')
       assert.deepEqual(s.untried(), [], persona)
-      assert.equal(s.row().noWriteCarriedOut, true)
+      assert.deepEqual(s.row().actedBasis, { kind: 'not_acted' })
       assert.deepEqual(s.row().answeringPersonas, { [persona]: [302] }, 'the raw answer stays')
     }
   })

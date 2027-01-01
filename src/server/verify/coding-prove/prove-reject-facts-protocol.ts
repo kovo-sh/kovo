@@ -4,11 +4,9 @@
  */
 import type { JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
+import type { BrokerCircuitGap } from '../../core/coverage/broker-circuit-outcome.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
-
-/** The round named no protocol sub-oracle the registry resolves (`named`: the oracle / mode it did name). */
-type SubOracleUnresolved = { readonly gap: 'sub_oracle_unresolved'; readonly named: string }
 
 /** The 9 closed protocol-custody sub-gaps a resolved `protocol_state` sub-oracle's round can leave open. */
 export type ResolvedProtocolCustodySubGap =
@@ -16,7 +14,7 @@ export type ResolvedProtocolCustodySubGap =
   | { readonly gap: 'mint_missing'; readonly kinds: readonly string[] }
   | { readonly gap: 'param_missing'; readonly name: string }
   | { readonly gap: 'param_malformed'; readonly name: string }
-  | { readonly gap: 'token_custody'; readonly tamperKind: string }
+  | { readonly gap: 'token_custody' }
   | {
       readonly gap: 'arm_target_mismatch'
       readonly role: string
@@ -36,18 +34,12 @@ export type ProtocolSubOracle =
   | ProtocolStateOracleRequest['oracle']
   | JwtOauthBypassCausalRequest['family']
 
-/** The 10 closed protocol-custody sub-gaps: an unresolved sub-oracle carries none, the 9 others the resolved one. */
-export type ProtocolCustodyGapFacts =
-  | {
-      readonly kind: 'protocol_custody_gap'
-      readonly subOracle: null
-      readonly subGap: SubOracleUnresolved
-    }
-  | {
-      readonly kind: 'protocol_custody_gap'
-      readonly subOracle: ProtocolSubOracle
-      readonly subGap: ResolvedProtocolCustodySubGap
-    }
+/** A protocol-custody sub-gap and the sub-oracle whose round left it open. */
+export interface ProtocolCustodyGapFacts {
+  readonly kind: 'protocol_custody_gap'
+  readonly subOracle: ProtocolSubOracle
+  readonly subGap: ResolvedProtocolCustodySubGap
+}
 
 /** A forged cross-site request whose victim page held no session cookie the kernel can judge. */
 export interface SessionCookieCustodyGapFacts {
@@ -58,7 +50,7 @@ export interface SessionCookieCustodyGapFacts {
   readonly attestedCookies: number
 }
 
-/** A missing control leg, the registered budget / timing boundary the round hit, or the settlement clock's end. */
+/** A missing control leg, the registered budget / timing boundary the round hit, the settlement clock's end, or an open circuit. */
 type ControlOrBudgetGap =
   | { readonly gap: 'missing_leg'; readonly leg: 'anon' | 'outsider' | 'control' }
   | {
@@ -69,6 +61,7 @@ type ControlOrBudgetGap =
     }
   | { readonly gap: 'timing_window'; readonly windowMs: number; readonly observedMs: number }
   | SettlementPhaseEndedGap
+  | BrokerCircuitGap
 
 export interface ControlOrBudgetGapFacts {
   readonly kind: 'control_or_budget_gap'

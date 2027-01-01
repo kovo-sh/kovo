@@ -56,6 +56,7 @@ function rootOver(dirs: readonly string[] = []) {
       authenticated: true,
       status,
       locationTemplate,
+      credentialBearing: { kind: 'none' } as const,
       wireObservedServedIdParams: [],
       attestedOwners: [],
     }
@@ -98,7 +99,14 @@ function rootOver(dirs: readonly string[] = []) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -215,7 +223,13 @@ describe('a source route the app redirects under a mount', () => {
     kept(s => s.answer('GET /admin/users', 'mia', 404))
     kept(s => s.answer('GET /admin/users', 'mia', 302, '/en/login'))
     kept(s => s.answer('GET /admin/users', 'mia', 302, `http://app-b.test${to}`))
-    kept(s => s.answer('GET /admin/users', 'mia', 302, to, { kind: 'fork', forkId: 'f1' }))
+    kept(s =>
+      s.answer('GET /admin/users', 'mia', 302, to, {
+        kind: 'fork',
+        forkId: 'f1',
+        baselineEpoch: { kind: 'unread' },
+      }),
+    )
     kept(s => {
       s.answer('GET /admin/users', 'mia', 302, to)
       s.answer('GET /admin/users', 'max', 200) // served unmounted to someone

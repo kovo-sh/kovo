@@ -24,6 +24,7 @@ import {
   EXECUTED_BRANCH_POLICIES,
   restsOnGrant,
   settlingCheckOf,
+  type AcquittalObligation,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
@@ -51,15 +52,15 @@ const reasonsOf = (
   patch: Partial<DefenseAttorneyReply>,
   checks: readonly SpanVerification[] = VERIFIED,
   conflictingDenials: readonly (typeof DENIAL)[] = [],
-  authorityRaised = false,
+  acquittalObligation: AcquittalObligation = 'operation_grant',
 ) => {
   const reply = {
     ...{ label: OPEN, executedBranchPolicy: GRANT, addressedDenials: [], acquittalGrant: UNSTATED },
     ...patch,
   } as DefenseAttorneyReply
-  const gaps = acquittalGapsOf(reply, checks, { conflictingDenials, authorityRaised })
+  const gaps = acquittalGapsOf(reply, checks, { conflictingDenials, acquittalObligation })
   assert.deepEqual(
-    acquittalGapOf(reply, checks, { conflictingDenials, authorityRaised }),
+    acquittalGapOf(reply, checks, { conflictingDenials, acquittalObligation }),
     gaps[0] ?? null,
   )
   return gaps.map(g => g.reason)
@@ -93,7 +94,7 @@ describe('1. what an acquittal under a grant owes', () => {
       claim: 'privilege_ceiling',
       decides: 'privilege_ceiling',
     } as const
-    assert.deepEqual(reasonsOf(openBranch, VERIFIED, [], true), [
+    assert.deepEqual(reasonsOf(openBranch, VERIFIED, [], 'privilege_ceiling'), [
       'acquittal_privilege_ceiling_unverified',
     ])
     assert.deepEqual(
@@ -101,15 +102,18 @@ describe('1. what an acquittal under a grant owes', () => {
         { ...openBranch, acquittalGrant: { ...ceiling, decides: 'operation_access' } },
         VERIFIED,
         [],
-        true,
+        'privilege_ceiling',
       ),
       ['acquittal_privilege_ceiling_unverified'],
     )
-    assert.deepEqual(reasonsOf({ ...openBranch, acquittalGrant: ceiling }, VERIFIED, [], true), [])
-    assert.deepEqual(reasonsOf({ ...openBranch, acquittalGrant: ceiling }, [], [], true), [
-      'acquittal_uncited',
-      'acquittal_privilege_ceiling_unverified',
-    ])
+    assert.deepEqual(
+      reasonsOf({ ...openBranch, acquittalGrant: ceiling }, VERIFIED, [], 'privilege_ceiling'),
+      [],
+    )
+    assert.deepEqual(
+      reasonsOf({ ...openBranch, acquittalGrant: ceiling }, [], [], 'privilege_ceiling'),
+      ['acquittal_uncited', 'acquittal_privilege_ceiling_unverified'],
+    )
   })
 
   test('every gap is listed, the recorded refusal first', () => {

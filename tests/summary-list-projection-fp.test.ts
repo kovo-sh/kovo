@@ -41,7 +41,7 @@ const refusedFactOf = (executedBranchData: ExecutedBranchData) =>
     {
       operation: { kind: 'decoded', effect: 'read' },
       effectPlane: 'state',
-      authorityRaised: false,
+      acquittalObligation: 'operation_grant',
       conflictingDenials: [],
     },
   )

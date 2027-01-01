@@ -535,6 +535,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     spendUsd: 0,
     secondsLeft: null,
     activeChildren: 0,
+    activeAuditors: 0,
     openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
     servedLeads: [],
     maxChildren: 2,
@@ -565,6 +566,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     tally.settle(attempt('GET /api/c'), verdict({ confirmed: true, receiptId: 'r' }))
     const facts = tally.facts()
     assert.deepEqual(facts.split, {
+      policySealed: 0,
       notApplicable: 1,
       noRound: 0,
       hostUnarmed: 1,
@@ -573,11 +575,18 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     })
     assert.match(
       renderRootFooter(footer(facts.split)),
-      / confirmed=0 \(authz=0 non_authz=0\) reject_split\(not_applicable=1 no_round=0 host_unarmed=1 kernel_open=0 transient=1\) anchored_dirs=0\/0 /,
+      / confirmed=0 \(authz=0 non_authz=0\) reject_split\(policy_sealed=0 not_applicable=1 no_round=0 host_unarmed=1 kernel_open=0 transient=1\) anchored_dirs=0\/0 /,
     )
     assert.doesNotMatch(
       renderRootFooter(
-        footer({ notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 }),
+        footer({
+          policySealed: 0,
+          notApplicable: 0,
+          noRound: 0,
+          hostUnarmed: 0,
+          kernelOpen: 0,
+          transient: 0,
+        }),
       ),
       /reject_split/,
     )

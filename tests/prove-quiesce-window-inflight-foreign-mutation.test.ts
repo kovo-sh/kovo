@@ -13,19 +13,12 @@
  *
  * Defensive QA verification only: benign loopback requests against a host-owned fixture.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { after, describe, it, type TestContext } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
@@ -37,10 +30,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('prove-quiesce-window-inflight-foreign-mutation', after)
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -106,45 +97,12 @@ async function heldResetTarget(t: TestContext) {
   return { origin: listener.origin, release, resetsArrived: () => resetsArrived }
 }
 
-/** The production live egress (`createV9BrokerTransport`) recording into `factLog`. */
-function liveTransport(origin: string, factLog: HostFactLog) {
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-  }
-  let n = 0
-  const egress = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({
-        rejectUnauthorized: false,
-        storage: brokerStore,
-      }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: 'run-quiesce-inflight', scopeRevision: 1 },
-    assignmentId: 'asg-quiesce-inflight',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
+/** The production live egress (`createV9BrokerTransport`) of one run, and the fact log it records into. */
+function liveTransport(t: TestContext, origin: string) {
+  const egress = realEgressContext(realGrant(t, { origins: [origin], maxRpsPerOrigin: 200 }))
   const transport = createV9BrokerTransport(egress)
-  return (method: string, path: string): Promise<EngineHttpResponse> =>
+  const { factLog } = egress
+  const send = (method: string, path: string): Promise<EngineHttpResponse> =>
     transport({
       round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
@@ -154,6 +112,7 @@ function liveTransport(origin: string, factLog: HostFactLog) {
       headers: { 'content-type': 'application/json' },
       body: '{}',
     })
+  return { factLog, send }
 }
 
 /** Wait until the fixture has received `count` held resets (the sibling's request is on the wire). */
@@ -166,8 +125,7 @@ const HOP_LEASE = () => ({ kind: 'hop_lease' }) as const
 describe('origin-quiesce window: in-flight foreign mutation (live egress)', () => {
   it('a sibling POST dispatched inside the window rejects the proof, in flight and after it lands', async t => {
     const target = await heldResetTarget(t)
-    const factLog = new HostFactLog()
-    const send = liveTransport(target.origin, factLog)
+    const { factLog, send } = liveTransport(t, target.origin)
 
     const anchor = await send('POST', '/api/items')
     const sibling = send('POST', '/api/reset') // a sibling worker's mutation, held by the target
@@ -212,8 +170,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
 
   it('clean twin: no foreign traffic, or a sibling POST dispatched after the readback, stays quiesced', async t => {
     const target = await heldResetTarget(t)
-    const factLog = new HostFactLog()
-    const send = liveTransport(target.origin, factLog)
+    const { factLog, send } = liveTransport(t, target.origin)
 
     const anchor = await send('POST', '/api/items')
     const readback = await send('GET', '/api/items/it-1')

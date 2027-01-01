@@ -66,7 +66,7 @@ describe('the primary is the only ordinary machine', { concurrency: 3 }, () => {
     assert.notEqual(verdictOf(out), 'pass')
   })
 
-  test('a file that skips cases on both machines is no verdict', async t => {
+  test('a file that skips cases on both machines passes, as in a check without tests-only machines', async t => {
     const rig = primaryAndTestsOnly(t)
     const [file] = headOf((await rig.fanout({})).runs, MAC)
     assert.ok(file, 'the tests-only machine got a file')
@@ -74,8 +74,13 @@ describe('the primary is the only ordinary machine', { concurrency: 3 }, () => {
       [MAC]: { skip: [file] },
       [PRIMARY]: { skip: [file] },
     })
-    assert.equal(out.kind, 'inconclusive', stderr)
-    assert.ok(out.kind === 'inconclusive' && out.detail.includes(file), stderr)
+    assert.equal(verdictOf(out), 'pass', stderr)
+    assert.ok(out.kind === 'conclusive' && out.value.result.ok)
+    assert.ok(out.value.result.ran?.includes(file), stderr)
+    assert.deepEqual(
+      rig.record().map(r => [r.file, r.why, r.second.node, r.second.skipped]),
+      [[file, 'skipped', PRIMARY, 1]],
+    )
   })
 
   test('another machine is registered but offline: the primary decides after its own shard', async t => {

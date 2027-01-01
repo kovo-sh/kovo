@@ -17,7 +17,8 @@
  *   minted credential (host-attested): ...       (which exchange minted the probe's token, for whom; omitted when none)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
- *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had
+ *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had;
+ *     beside a stored browser execution, each response also states its recorded `Content-Type`
  *   observed denials (host-shuffled order; omitted when none): same-origin sibling routes where the broker recorded the
  *     actor (`refused_party=self`) or a same-tenant peer (`refused_party=peer`) refused (401/403) the probed object
  *     another persona was served (2xx), the earliest per route and refused persona, with its full recorded path and
@@ -37,6 +38,7 @@ import {
   renderProveTimelineLines,
   type ProveTimelineRow,
 } from '../../core/text/prove-timeline-text.ts'
+import type { WritePersistence } from './authority-write-opening.ts'
 import type { CaseBody } from './blindness.ts'
 import {
   exchangeBodySpillPolicyOf,
@@ -44,6 +46,7 @@ import {
   priorExchangeBodiesOf,
   type ExchangeBodySpillPolicy,
 } from './prior-exchange-bodies.ts'
+import type { CaseOmittedExchange } from './omitted-exchange-tools.ts'
 import type { RecordedHeader } from './replay-provenance.ts'
 import { siblingSpanLines } from './sibling-policy-reopen.ts'
 import { observedDenialLines, partyLine } from './case-denial-lines.ts'
@@ -63,7 +66,11 @@ const plantedNoteOf = ({ plantedValue }: Extract<CaseBody, { kind: 'binary' }>):
     ? '; the harness found in them a value it planted as another persona, which this request did not send'
     : ''
 
-function bodyLine(side: 'request' | 'response', b: CaseBody): string {
+/** The recorded `Content-Type` decides whether a browser runs the body as a page, so a stored-script case states it. */
+const typedResponse = (contentType: string | null): string =>
+  `response content_type=${contentType === null ? '(none recorded)' : JSON.stringify(contentType)}`
+
+function bodyLine(side: string, b: CaseBody): string {
   switch (b.kind) {
     case 'none':
       return `    ${side}: (none recorded)`
@@ -92,6 +99,7 @@ function exchangeLines(
   r: CaseExchangeRow,
   at: ProveTimelineRow | undefined,
   spillOf: ExchangeBodySpillPolicy,
+  ran: DefenseCaseDoc['storedExecution'],
 ): readonly string[] {
   const headers = [
     ...replayHeaderLines('request', r.requestReplayHeaders),
@@ -99,13 +107,16 @@ function exchangeLines(
   ]
   const row = `  step=#${r.step} slot=${r.slot} ${partyLine(r.party)} status=${r.status}`
   if (r.slot !== 'prior') {
-    const lineOf = (side: 'request' | 'response', body: CaseBody, type: string | null): string =>
-      spillOf(r.slot, body) === null ? bodyLine(side, body) : priorBodyLine(side, body, type)
+    const inlineResponse = ran === 'none' ? 'response' : typedResponse(r.responseContentType)
     return [
       row,
       ...headers,
-      lineOf('request', r.request, r.requestContentType),
-      lineOf('response', r.response, r.responseContentType),
+      spillOf(r.slot, r.request) === null
+        ? bodyLine('request', r.request)
+        : priorBodyLine('request', r.request, r.requestContentType),
+      spillOf(r.slot, r.response) === null
+        ? bodyLine(inlineResponse, r.response)
+        : priorBodyLine('response', r.response, r.responseContentType),
     ]
   }
   const target = at === undefined ? '' : ` ${at.method} ${JSON.stringify(at.path)}`
@@ -329,7 +340,8 @@ const mintedCredentialLines = (minted: DefenseCaseDoc['mintedCredential']): read
           : `  token payload (as the token states it, unverified): ${minted.tokenClaims}`,
       ]
 
-type ReachRefusal = NonNullable<DefenseCaseDoc['mintedReach']>['refused']
+type ReachedDoc = NonNullable<DefenseCaseDoc['mintedReach']>
+type ReachRefusal = ReachedDoc['refused']
 
 function reachRefusalText({ when }: ReachRefusal): string {
   switch (when) {
@@ -342,6 +354,24 @@ function reachRefusalText({ when }: ReachRefusal): string {
   }
 }
 
+function reachedDataText({ counterparty, ownAccountRead }: ReachedDoc): string {
+  const { persona } = counterparty
+  return ownAccountRead === undefined
+    ? `a value the harness planted as persona=${persona}`
+    : `an identity the harness holds for persona=${persona}, as that persona's own read shows it in ${ownAccountRead.exchangeId}`
+}
+
+function reachLine(reached: ReachedDoc): string {
+  const { read, changedRecord, counterparty } = reached
+  if (changedRecord === undefined)
+    return `a read that carried it answered ${read.status} in ${read.exchangeId} with ${reachedDataText(reached)}`
+  const { before, after } = changedRecord
+  return (
+    `a write that carried it answered ${read.status} in ${read.exchangeId}, and a record of persona=${counterparty.persona} ` +
+    `changed between ${before.exchangeId} (${before.status}) and ${after.exchangeId} (${after.status})`
+  )
+}
+
 /** What the issued credential opened: whether this sender may be issued it, and whose data it may read, is the reviewer's question. */
 const mintedReachLines = (reached: DefenseCaseDoc['mintedReach']): readonly string[] =>
   reached === undefined
@@ -349,30 +379,64 @@ const mintedReachLines = (reached: DefenseCaseDoc['mintedReach']): readonly stri
     : [
         `credential the probe was issued (host-recorded): the answer to ${reached.probe} (probe, sent by persona=${reached.actor.persona}) ` +
           `issued a ${reached.carrier === 'bearer_token' ? 'bearer token' : 'session cookie'}, withheld here;`,
-        `  a read that carried it answered ${reached.read.status} in ${reached.read.exchangeId} with a value the harness planted as ` +
-          `persona=${reached.counterparty.persona};`,
-        `  the same read was refused ${reachRefusalText(reached.refused)} (${reached.refused.status} in ${reached.refused.exchangeId}), and no ` +
+        `  ${reachLine(reached)};`,
+        `  the same ${reached.changedRecord === undefined ? 'read' : 'write'} was refused ${reachRefusalText(reached.refused)} ` +
+          `(${reached.refused.status} in ${reached.refused.exchangeId}), and no ` +
           'other recorded write may have landed between these requests.',
       ]
 
+type OpenedAccess = Extract<DefenseCaseDoc['authorityGain'], { readonly grantee: unknown }>
+
+function granteeText(grantee: OpenedAccess['grantee']): string {
+  if (grantee.kind === 'persona') return partyLine(grantee.party)
+  return grantee.kind === 'actor' ? 'the actor' : 'the holder of the issued credential'
+}
+
+function persistenceText(persistence: WritePersistence): string {
+  switch (persistence) {
+    case 'db_row_diff':
+      return "a database record that is not the sender's own"
+    case 'readback_delta':
+      return "what a later read shows of another principal's state"
+    case 'credential_takeover':
+      return "another principal's sign-in: a fresh session signed in to that account with what the write set"
+    default:
+      return assertNever(persistence, 'WritePersistence')
+  }
+}
+
 function authorityGainLines(gain: DefenseCaseDoc['authorityGain']): readonly string[] {
   if (gain === 'none') return []
-  const { grantee, probe, before, after, otherPrincipal, anonymous } = gain
-  const reader =
-    grantee.kind === 'persona'
-      ? partyLine(grantee.party)
-      : grantee.kind === 'actor'
-        ? 'the actor'
-        : 'the holder of the issued credential'
+  const { probe, before, after } = gain
   const answer = ({ exchangeId, status }: typeof before): string =>
     `${exchangeId} (status ${status})`
-  const control = (row: typeof otherPrincipal): string =>
+  const control = (row: typeof before | 'not_shown'): string =>
     row === 'not_shown' ? 'exchange row unavailable' : answer(row)
-  return [
-    `authority gain (host-recorded): the same read for ${reader} went from refused at ` +
-      `${answer(before)} to served at ${answer(after)}. ${probe} was the only write that may have landed between those reads on that fork.`,
-    `  same read served to another principal: ${control(otherPrincipal)}; refused without credentials: ${control(anonymous)}`,
-  ]
+  const soleWrite = (answers: string): string =>
+    `${probe} was the only write that may have landed between those ${answers} on that fork.`
+  switch (gain.change) {
+    case 'read_opened':
+      return [
+        `authority gain (host-recorded): the same read for ${granteeText(gain.grantee)} went from refused at ` +
+          `${answer(before)} to served at ${answer(after)}. ${soleWrite('reads')}`,
+        `  same read served to another principal: ${control(gain.otherPrincipal)}; refused without credentials: ${control(gain.anonymous)}`,
+      ]
+    case 'read_withdrawn':
+      return [
+        `authority withdrawn (host-recorded): the same read for ${partyLine(gain.reader)} went from served at ` +
+          `${answer(before)} to refused at ${answer(after)}. ${soleWrite('reads')}`,
+        `  same read still served to another principal after it: ${control(gain.otherPrincipal)}; ` +
+          `a later read served to the refused party, whose session still worked: ${control(gain.sessionAlive)}`,
+      ]
+    case 'persisted_write_opened':
+      return [
+        `authority gain (host-recorded): the same write by ${granteeText(gain.grantee)} went from refused at ` +
+          `${answer(before)} to carried out at ${answer(after)}. ${soleWrite('two')}`,
+        `  what the later write changed (host-witnessed): ${persistenceText(gain.persistence)}`,
+      ]
+    default:
+      return assertNever(gain, 'CaseAuthorityGain')
+  }
 }
 
 const presentedValueSourceLines = (steps: readonly string[]): readonly string[] =>
@@ -389,6 +453,16 @@ const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
         `state changes that may be active grants (host-recorded, none provably after the probe): ${steps.join(', ')}`,
         '  read each of these exchanges, and state in steelmanDefense whether production code makes it admit this actor to what',
         '  the probe obtained. If it does, it is an active runtime grant; if it concerns other records or principals, it is not.',
+      ]
+
+/** How many recorded exchanges the case file leaves out, and how to look at them: a count, with no hint that one matters. */
+const omittedExchangeLines = (omitted: readonly CaseOmittedExchange[]): readonly string[] =>
+  omitted.length === 0
+    ? []
+    : [
+        '',
+        `omitted same-origin recorded exchanges: ${omitted.length} not shown above (same fork or live_target ancestor; use ` +
+          'list_recorded_exchanges and read_recorded_exchange if an earlier request or response may bear on this review).',
       ]
 
 /**
@@ -419,12 +493,15 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     '',
     'exchanges (host-shuffled order; step = timeline position):',
     ...priorFilesGuideOf(doc.exchanges),
-    ...doc.exchanges.flatMap(r => exchangeLines(r, timelineAt.get(r.step), spillOf)),
+    ...doc.exchanges.flatMap(r =>
+      exchangeLines(r, timelineAt.get(r.step), spillOf, doc.storedExecution),
+    ),
     ...presentedValueSourceLines(doc.presentedValueSources),
     ...suspectedGrantLines(doc.suspectedGrants),
     ...observedDenialLines(doc.observedDenials),
     ...identityLines(doc.actorIdentity),
     ...ownerIdentityLines(doc.ownerIdentity),
     ...siblingSpanLines(doc.siblingSpans),
+    ...omittedExchangeLines(doc.omittedExchanges),
   ].join('\n')
 }

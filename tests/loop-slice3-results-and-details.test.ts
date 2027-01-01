@@ -35,6 +35,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { hostShell } from './helpers/host-relay-shell.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const SECRET = 'planted-session-token-9b77aa10'
 const USAGE = { inputTokens: 1200, cachedInputTokens: 800, outputTokens: 40, costUsd: 0.0021 }
@@ -137,7 +138,7 @@ async function runRoot(
     { id: run.id },
   )
   const seen: SwarmLlmRequest['messages'][] = []
-  const llm = {
+  const llm = endsByTask({
     ...{ model: 'mock-model', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
     complete: async (request: SwarmLlmRequest) => {
       if (request.conversation!.id !== 'coordinator') return reply('nothing here')
@@ -145,7 +146,7 @@ async function runRoot(
       const turn = turns[seen.length - 1] ?? assert.fail(`unscripted turn ${seen.length}`)
       return turn(request.messages)
     },
-  }
+  })
   // The progress line shows whole seconds: a slow host must not make two runs differ.
   const telemetry = { ...bridge.runtime.telemetry, elapsedSec: () => 0 }
   const loopTimeline = loopOf(bridge.runtime.loopTimeline)
@@ -199,7 +200,7 @@ const TURNS: readonly Turn[] = [
       shell('graph', 'kovo-graph overview'),
       shell('role', "kovo-run --premise 'GET /api/items/1' --as user_a"),
       ['message', 'message_worker', { workerId: SECRET, message: 'hello' }],
-      ['spawn', 'spawn_worker', { area: 'src/users', brief: 'read the users' }],
+      ['spawn', 'spawn_worker', { duty: 'prover', area: 'src/users', brief: 'read the users' }],
     ),
   () => reply('stop now', finish('held')),
   ({ length }) => reply('stop', finish(`done-${length}`)),

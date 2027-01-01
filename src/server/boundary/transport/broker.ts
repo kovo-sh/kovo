@@ -24,6 +24,7 @@ import {
   type MintIsolatedSessionInput,
 } from '../../broker-session-isolation.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
+import { jarCookieHeaderOf, madeUpTwinExchangeOf } from './broker-host-cookie-custody.ts'
 import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
 import type {
   OriginQuiesceBarrier,
@@ -66,7 +67,7 @@ import { BrokerH1ExchangeBase } from './broker-exchange-h1.ts'
 import type { WireBindingHmac } from './wire-auth-atoms.ts'
 import type { RedeemedTokenRegistration, RedeemedTokenScope } from './broker-redeemed-tokens.ts'
 import { isRedeemedTokenAdmitted, vaultSecretValues } from './broker-redeemed-admission.ts'
-import type { CompanionProofHop } from './broker-renewal-proof.ts'
+import { type CompanionProofHop, probeOnOwnSession } from './broker-renewal-proof.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
 
 // Public surface re-exported from the split broker modules (every symbol `broker.ts` exported before the split).
@@ -663,10 +664,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       renewalProof?: boolean
       /** The cookies that read asks about: it carries them, by exact value, and no other credential. */
       renewalProofOnlyCookies?: readonly { readonly name: string; readonly valueHmac: string }[]
-      /** That read asks which of the persona's cookies sign it in (`settleCompanionRenewal`). */
+      /** That read asks which of the persona's cookies sign it in (`settleHopRenewals`). */
       companionProof?: CompanionProofHop
       /** The host's own identity baseline read (`broker-identity-baseline.ts`). */
       identityBaseline?: boolean
+      /** The request goes out as an account nobody has (`broker-refused-session.ts`): no ledger compares it with a real one. */
+      madeUpTwin?: boolean
     },
   ): Promise<BrokerExchangeResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (once per redirect hop) -> h1 Transport -> PROJECTORS.
@@ -675,7 +678,16 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   }
 
   async executeHttp(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult> {
-    return this.executePreparedHttp(null, req, grant, signal, { bypassConcurrency: false })
+    if (req.hostMadeUpTwinOf === undefined)
+      return this.executePreparedHttp(null, req, grant, signal, { bypassConcurrency: false })
+    const { persona: _persona, personaHandle: _handle, ...anonymous } = req
+    const twin = madeUpTwinExchangeOf(req, grant, {
+      placeAt: (real, url) => this.credentialPlaceAt(real, req.method, url),
+      jarCookieHeaderAt: (session, url) =>
+        jarCookieHeaderOf(this.sessionJars.get(resolveJarKey({ ...anonymous, session }, grant).jarKey)?.cookies.values(), url),
+    })
+    const options = { bypassConcurrency: false, reauthAttempted: true, madeUpTwin: true }
+    return this.executePreparedHttp(null, twin.req, twin.grant, signal, options)
   }
 
   /** Persona, grant, and request secrets for one exchange (`collectSecrets`, kept here with its clone-baseline entry). */
@@ -773,20 +785,22 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     this.personaAuthTally.disposeRun(normalizeRunKey(runId))
   }
 
-  /** Persona custody host: probes ride the full broker pipeline (never re-auth); events feed storage + the tally. */
+  /** Persona custody host: probes ride the full broker pipeline (never re-auth) on `rides`; events feed storage + the tally. */
   protected brokerCustodyHost(
     req: BrokerHttpRequest,
     grant: Grant,
     personaHandle: string,
     callerSignal: AbortSignal | undefined,
     fallbackSignal: AbortSignal,
+    rides: 'run_session' | 'own_session' = 'run_session',
   ): CustodyHost {
     const runKey = this.resolveScopeRunKey(req, grant)
     const storage = this.options.storage ?? grant.storage
     return createCustodyHost({
       ...{ personaHandle, persona: grant.personas?.get(personaHandle), request: req, callerSignal, now: () => this.now() },
       send: async (probe, headers) => {
-        const res = await this.executePreparedHttp(null, probe, grant, callerSignal ?? fallbackSignal, {
+        const ask = rides === 'own_session' ? probeOnOwnSession(probe, req) : probe
+        const res = await this.executePreparedHttp(null, ask, grant, callerSignal ?? fallbackSignal, {
           ...{ bypassConcurrency: true, reauthAttempted: true },
           ...(headers ? { refreshedPersonaHeaders: headers } : {}),
         })

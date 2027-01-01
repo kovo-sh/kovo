@@ -3,6 +3,7 @@
  * already settled, so a failing store is counted and never thrown into the worker whose round or lead it describes.
  */
 import type { RuntimeSourceLead } from '../../core/ports/kovo-scan-runtime.ts'
+import type { MadeUpTwinReport } from '../../verify/coding-prove/choreography/round-choreography-state.ts'
 import type { SeamKernelState } from './seam-kernel-port.ts'
 
 /** Append one run event; a store that refuses it is counted `<kind>_event_unwritten`. */
@@ -16,6 +17,33 @@ export function recordSeamEvent(
     st.seam.storage.event(st.runId, kind, message, detail)
   } catch {
     st.bump(`${kind}_event_unwritten`) // the store itself is down: the counter still reports it
+  }
+}
+
+/**
+ * The run log's record of each page a proof could not judge, because the host's read of it with made-up credentials got no
+ * usable answer: `coding_prove.page_not_judged`, then `coding_prove.page_judged` once a later proof of the same claim there
+ * could be judged. The report's coverage gaps read both (`coverage-gaps-not-judged.ts`).
+ */
+export function madeUpTwinRecorder(st: SeamKernelState): (report: MadeUpTwinReport) => void {
+  const open = new Set<string>() // lives with the run's kernel port; bounded by the pages it left unjudged
+  return ({ claim, page, outcome }) => {
+    const key = JSON.stringify([claim, page.origin, page.method, page.path])
+    const at = `${page.method} ${page.path} (${claim})`
+    const detail = { claim, ...page }
+    if (outcome.kind === 'judged') {
+      if (open.delete(key))
+        recordSeamEvent(st, 'coding_prove.page_judged', `Judged after all: ${at}.`, detail)
+      return
+    }
+    open.add(key)
+    const { answer } = outcome
+    const [got, fact] =
+      answer.kind === 'http_status'
+        ? [`was answered HTTP ${answer.status}`, { status: answer.status }]
+        : [`got no answer (${answer.reason})`, { noResponse: answer.reason }]
+    const message = `Not judged: ${at}. The host's read of the page as a visitor without an account ${got}.`
+    recordSeamEvent(st, 'coding_prove.page_not_judged', message, { ...detail, ...fact })
   }
 }
 

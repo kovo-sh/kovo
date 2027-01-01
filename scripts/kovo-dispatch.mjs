@@ -270,7 +270,7 @@ export async function runKovoDispatch(argv, deps = {}) {
   if (opts.dryRun && plan) {
     // Keep the existing JSON plan schema for consumers of --dry-run.
     const { dag, dagParallelismHints } = opts
-    const edges = dag ? { dag: dagPlanEdges(dag), dagParallelismHints, earlyStart: earlyStartPlan(dag, opts) } : {}
+    const edges = dag ? { dag: dagPlanEdges(dag), dagParallelismHints, earlyStart: earlyStartPlan(dag, opts, plan.repoRoot) } : {}
     stdout.write(`${JSON.stringify({ ...plan, ...edges, briefLint }, null, 2)}\n`)
     return dryRunExit
   }
@@ -341,6 +341,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const executor = (p, o, nodeDeps) => executeRecorded(p, o, { ...dagDeps, ...nodeDeps })
     const poolOk = () => poolConfigOk(env, deps, stderr)
     const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
+    host.checkoutRoot = () => (deps.git ?? defaultGit)(repoDir, ['rev-parse', '--show-toplevel']).stdout || repoDir
     host.queueWait = failFastQueueWaiter(nodeQueueWaiter(opts, queueCtx), producers) // per-node "afterBranches"
     host.exclusiveWait = nodeExclusiveWaiter(opts, queueCtx) // per-node "exclusive" claim (released at terminal state)
     ledgerNodeWaitFailures(host, opts.dag, recordQueueWait)
@@ -372,6 +373,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const appendWindowSec = opts.appendWindowSec ?? APPEND_WINDOW_SEC
     const live = { env, repo: mainRepo, waveTitle: opts.waveTitle ?? '', appendWindowSec, normalizeJob, say }
     live.UsageError = KovoDispatchUsageError
+    live.kernelFlags = { allowKernel: opts.allowKernel, kernelReview: opts.kernelReview }
     const signoffs = createDispatchSignoffs(opts.jobs, { env, say })
     host.openLiveRun = (p) => {
       const run = openDagRun({ ...live, baseRef: p.baseSha, signoffs })

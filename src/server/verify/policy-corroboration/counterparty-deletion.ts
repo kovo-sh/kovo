@@ -5,7 +5,9 @@
  *   - `db_row`: the capsule's own DB bracket shows a counterparty's row deleted across the probe (`dbRowDeletionOf`). A row
  *     that only changed is none: a safe read may count its views;
  *   - `http_readback`: a counterparty's view of the object the probe names turned from served to `404` / `410`, with no other
- *     write in between, no read that disagrees and no other exchange that may have deleted it (`isRivalOf`).
+ *     write in between, no read that disagrees and no other exchange that may have deleted it (`isRivalOf`). So is the one
+ *     entry of a counterparty's list that holds an id the probe names, gone from a list two quiet reads before the probe
+ *     showed the same (`vanishedEntryOf`).
  *
  * Only an access-control claim on state has such an effect; every other claim keeps its refusal.
  */
@@ -19,6 +21,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { collectionChangeOf, vanishedEntryOf } from './collection-delta.ts'
 import { dbRowDeletionOf } from './db-row-effect.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import {
@@ -27,6 +30,8 @@ import {
   isGone,
   isStateRead,
   pathIdsOf,
+  probedIdsOf,
+  quietViewsOf,
   readWindowsOf,
   servedStateOf,
   showsCounterpartyState,
@@ -84,6 +89,24 @@ function isProbeAlone(
   )
 }
 
+/** What the reads of `window` show the probe deleted, by the names of its leaves; `[]`: nothing. */
+function goneStateOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  window: ReadWindow,
+  reach: ProbeReach,
+): readonly string[] {
+  const { before } = window
+  if (flipped(window, isServed, isGone))
+    return namesObjectOf(snapshot, before, probe, reach)
+      ? servedStateOf(before, stateLeavesOf(before))
+      : []
+  const views = quietViewsOf(snapshot, probe, window)
+  return views === null
+    ? []
+    : vanishedEntryOf(collectionChangeOf(views.was, views.now), probedIdsOf(probe))
+}
+
 /** A readback predicate, when supplied, selects HTTP witnesses only and qualifies their reader. */
 export function counterpartyDeletionOf(
   snapshot: KernelInputSnapshotV1,
@@ -101,13 +124,10 @@ export function counterpartyDeletionOf(
   const isRival = isRivalOf(snapshot, probe, reach)
   for (const window of readWindowsOf(snapshot, probe)) {
     const { before, after } = window
-    if (!flipped(window, isServed, isGone)) continue
     if (!(readbackOnly?.(before, after) ?? showsCounterpartyState(snapshot, before, probe)))
       continue
-    if (!namesObjectOf(snapshot, before, probe, reach)) continue
-    if (!isProbeAlone(snapshot, window, isRival)) continue
-    const [first, ...rest] = servedStateOf(before, stateLeavesOf(before))
-    if (first !== undefined)
+    const [first, ...rest] = goneStateOf(snapshot, probe, window, reach)
+    if (first !== undefined && isProbeAlone(snapshot, window, isRival))
       return {
         kind: 'state_delta',
         probeExchangeId,

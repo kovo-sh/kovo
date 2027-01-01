@@ -124,6 +124,7 @@ async function runCandidateAttempt(
   candidate: ResolvedModelProfile,
   req: Option7SurfaceTurnRequest,
   sessionKey: string,
+  parentSessionKey: string | null,
   remainingMs: number,
   attempt: InFlightAttempt,
   hasBackup: boolean,
@@ -235,7 +236,7 @@ async function runCandidateAttempt(
 
   try {
     const model = buildProviderModel(candidate, V9_SCENARIO, options)
-    const replay = toV9PiMessages(req.messages, model, callOrigins.of(sessionKey), deps.runtime.wallNow)
+    const replay = toV9PiMessages(req.messages, model, callOrigins.of(sessionKey, parentSessionKey), deps.runtime.wallNow)
     const { systemPrompt, piMessages, assistantTextPreserved, failoverSanitized } = replay
     if (assistantTextPreserved > 0) bumpTraceCounter(deps, ASSISTANT_TEXT_PRESERVED_COUNTER)
     tally.bump(TOOL_CALL_ID_FAILOVER_SANITIZED_COUNTER, failoverSanitized) // cross-wire replay only (0 = verbatim)
@@ -246,7 +247,8 @@ async function runCandidateAttempt(
       method: 'stream',
       transcript: normalizeContext({ systemPrompt, messages: piMessages, ...(activeTools.length > 0 ? { tools: activeTools } : {}) }),
       streamOptions: {
-        sessionId: sessionKey, signal: attemptSignal,
+        // `prompt_cache_key` and session affinity: a fork reads the cache shard its parent warmed.
+        sessionId: parentSessionKey ?? sessionKey, signal: attemptSignal,
         ...(activeTools.length > 0 ? toolChoiceOptionOf(candidate.protocol, req.toolChoice ?? 'auto') : {}),
       },
     })
@@ -393,6 +395,11 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     noteToolSurface(deps, req.toolNames)
     const sendReq = oneShotPlanner ? req : guardKvPrefix(req)
     const sessionKey = v9SessionKey(deps.run.id, req.asset.assetId, req.branchId)
+    const parentSessionKey = req.forkedFromBranchId === undefined
+      ? null
+      : v9SessionKey(deps.run.id, req.asset.assetId, req.forkedFromBranchId)
+    // Only a fork's opening turn: a pin the router releases later stays released.
+    if (parentSessionKey !== null && req.turn === 0) circuitRouter.inheritStickyProvider(sessionKey, parentSessionKey)
     // Prefill-aware first-event window: only the tail appended since this conversation's last served prompt ON THE
     // SAME profile is uncached (resolved per candidate below; a cold failover backup prefills everything).
     const promptTokens = estimateRequestTokens(sendReq.messages)
@@ -468,8 +475,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
             rollingLatencyP99Ms: circuitRouter.rollingLatencyP99Ms(candidate.id),
           }
           const send = (): Promise<CandidateAttemptOutcome> => runCandidateAttempt(
-            deps, candidate, sendReq, sessionKey, deps.horizon.remainingMs(), attempt, hasBackup, prefill, tally, spend, callOrigins,
-            lastPermitWaitMs,
+            deps, candidate, sendReq, sessionKey, parentSessionKey, deps.horizon.remainingMs(), attempt, hasBackup, prefill, tally,
+            spend, callOrigins, lastPermitWaitMs,
           )
           outcome = await send()
           if (outcome.hasPriceRisen) {

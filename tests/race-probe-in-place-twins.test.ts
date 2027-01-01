@@ -81,7 +81,7 @@ describe('a kovo.sync probe after kovo.setup runs as host twins', () => {
     it(`check-then-act coupon confirms (${label})`, async t => {
       const { out, dump } = await prove(t, 'toctou', call)
       assert.equal(out.confirmed, true, dump)
-      assert.equal(out.oracle, 'protocol_state', dump)
+      assert.equal(out.oracle, 'serial_twin_race', dump)
     })
 
   it('the atomic clean twin never confirms (0 FP)', async t => {

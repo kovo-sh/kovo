@@ -140,6 +140,16 @@ async function engineProfile(ctx, reader) {
   }
 }
 
+/**
+ * Whether SELinux keeps the running docker-proxy from the engine's socket: the engine labels its containers, and this one was made
+ * without `label=disable`, as Kovo made it before its Compose file had the option.
+ * @param {any} runtimeProfile of {@link doctorRuntimeProfile} @param {any} proxyInspected `docker inspect` of it, null when unknown
+ */
+export function selinuxHoldsProxy(runtimeProfile, proxyInspected) {
+  if (runtimeProfile.status !== 'profiled' || !runtimeProfile.profile.selinux.enabled || !proxyInspected) return false
+  return !(proxyInspected.HostConfig?.SecurityOpt ?? []).some(option => /^label[=:]disable$/.test(option))
+}
+
 export async function doctorRuntimeProfile(ctx, config, probes) {
   const allowLocalLab = ctx.env.KOVO_ALLOW_LOCAL_LAB === '1' || localLabConsent(config.home).kind === 'enabled'
   const controller = new AbortController()

@@ -51,8 +51,10 @@ test('a refused lease is a shard that never ran; a command exit 3 is a shard ver
 test('run-fast-tests.sh --pool: the refused worker files run here and the run is green', async t => {
   const root = mkdtempSync('/tmp/kz-')
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  const repo = join(root, 'repo')
-  mkdirSync(join(repo, 'tests'), { recursive: true })
+  // Named through a link, as every path below /tmp is on macOS: the files are in the repo all the same.
+  mkdirSync(join(root, 'real/repo/tests'), { recursive: true })
+  symlinkSync(join(root, 'real'), join(root, 'link'), 'dir')
+  const repo = join(root, 'link/repo')
   for (const d of ['scripts', 'node_modules', 'src'])
     symlinkSync(join(REPO_ROOT, d), join(repo, d), 'dir')
   const names = ['a', 'b', 'c', 'd'].map(n => `tests/${n}.test.ts`)

@@ -3,7 +3,8 @@
  * verdict source (`kernel.evaluateCausalProof` -> `adaptJwtOauthBypass` -> `jwt-forgery-gate.ts`); the settlement attests
  * the probe's compact JWS (and every JWS the target served in the round) through the broker wire-custody primitive. A
  * probe token the target itself served (minted or echoed), a non-JWS or control token, or a JOSE structure that
- * contradicts the declared technique never confirms.
+ * contradicts a recorded capsule's technique never confirms. S3-B: a live round arms `token_derived`; the script's
+ * `tamperKind` label decides nothing.
  *
  * Part 1 replays the causal `c55Pins` of `tests/parity/corpus/r305-protocol-state-jwt-{clean-twin,noncanonical-replay}-fp.json`
  * on the real kernel; part 2 pins the forgery gate; part 3 drives real `createSeamScanRuntime` -> `CodingProveHost` ->
@@ -303,11 +304,15 @@ describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the ker
     assert.equal(hostVuln.confirmed, true, JSON.stringify({ rc: hostVuln.reasonCode }))
   })
 
-  it('0 FP: a declared tamper kind the wire JWS contradicts never confirms', async () => {
+  it('S3-B: a script label the wire JWS contradicts decides nothing: vuln confirms, clean twin refused', async () => {
     const out = await prove(FORGED_ROUND, 'vuln', 'alg_none')
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'causal_boundary_uncontrolled')
-    assert.match(out.hint ?? '', /tamper_kind_unwitnessed/, String(out.hint))
+    assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, hint: out.hint }))
+    assert.ok(out.receiptId)
+    const clean = await prove(FORGED_ROUND, 'clean', 'alg_none')
+    assert.equal(clean.confirmed, false)
+    assert.equal(clean.receiptId, undefined)
+    assert.equal(clean.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(clean.hint ?? '', /primitive:probe_not_served/, String(clean.hint))
   })
 })
 
@@ -455,9 +460,9 @@ function jwtRound(t: JwtTwin = {}) {
     { baseline: at(4), invalidControl: at(2), unauthControl: at(3), probe: at(5) },
     {
       probeJwsSha256: t.attested === undefined ? sha(FORGED) : t.attested,
+      probeJwsHeader: null,
       servedJwsDigests: t.served ?? [sha(GENUINE)],
     },
-    'unverified_signature',
   )
 }
 const kernelOf = (a: JwtCausalArming) => {
@@ -581,8 +586,11 @@ function readRound(t: ReadTwin = {}): JwtCausalArming {
   return buildJwtOauthBypassCausalRequest(
     { exchanges: xs, ledger: factLedger(xs), deltaMints: [] },
     { baseline: at(1), invalidControl: at(2), unauthControl: at(3), probe: at(4) },
-    { probeJwsSha256: sha(FORGED), servedJwsDigests: t.served ?? [sha(GENUINE)] },
-    'unverified_signature',
+    {
+      probeJwsSha256: sha(FORGED),
+      probeJwsHeader: null,
+      servedJwsDigests: t.served ?? [sha(GENUINE)],
+    },
   )
 }
 type ArmedJwt = Extract<JwtCausalArming, { kind: 'armed' }>['request']
@@ -693,7 +701,12 @@ describe('2B-Pre-2k2: custom-header WireJwtCarrier + baseline private-leaf read 
     assert.equal(readCorpus.side, 'fp')
     assert.deepEqual(
       readCorpus.causalSealerPins.map(p => p.request),
-      readPins().map(p => p.request),
+      // The corpus was recorded with a script label; the live producer arms the same request token-derived.
+      readPins().map(({ request }) => {
+        assert.ok(request.forgery.kind === 'host_forged')
+        assert.equal(request.forgery.technique, 'token_derived')
+        return { ...request, forgery: { ...request.forgery, technique: 'unverified_signature' } }
+      }),
       'corpus requests drifted from the builders',
     )
     assert.equal(readCorpus.causalSealerPins.filter(p => p.side === 'tp').length, 1)

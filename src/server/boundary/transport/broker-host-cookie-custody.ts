@@ -3,13 +3,29 @@
  * host-only fields, for every prove send (live egress, Verify-Fix retest, Gate-6 retest).
  */
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   RuntimeHostCookieCustody,
   RuntimeHostOmitCredentialAtom,
   RuntimeHostOnlyVaultAtom,
   RuntimeJarSnapshotHandle,
+  RuntimeMadeUpTwinSource,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { assertNever } from '../../run-status.ts'
+import {
+  madeUpAccountOf,
+  madeUpCredentialsAccountOf,
+  type MadeUpAccount,
+} from '../auth/made-up-account.ts'
+import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
+import { buildPersonaHeader, type ResolvedPersona } from '../custody/vault.ts'
+import type { CredentialPlace } from '../custody/vault-types.ts'
+import { BrokerDenied } from './broker-errors.ts'
+import { selectEligibleJarCookies, type JarredCookie } from './broker-hop-cookies.ts'
+import type { JarIsolationScope } from './broker-jar-key.ts'
+import type { BrokerHttpRequest } from './broker-types.ts'
+import type { Grant } from './broker.ts'
+import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-custody-host.ts'
 
 /** The broker fields of one hop's host cookie custody (`{}`: none), its frozen fork source on its broker handle. */
 export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody | undefined): {
@@ -19,6 +35,7 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
   readonly pinnedJarSnapshot?: RuntimeJarSnapshotHandle
   readonly hostOnlyVaultAtom?: RuntimeHostOnlyVaultAtom
   readonly hostOmitCredentialAtoms?: readonly RuntimeHostOmitCredentialAtom[]
+  readonly hostMadeUpTwinOf?: RuntimeMadeUpTwinSource
 } {
   if (custody === undefined) return {}
   switch (custody.kind) {
@@ -39,7 +56,121 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
         hostOmitCredentialAtoms: custody.omit,
         frozenForkFromJarId: roundSessionBrokerHandle(custody.frozenForkFromJarId),
       }
+    case 'made_up_twin':
+      return { hostMadeUpTwinOf: brokerMadeUpTwinSource(custody.source) }
     default:
       return assertNever(custody, 'RuntimeHostCookieCustody')
+  }
+}
+
+/** The twin's source with its jar on the jar's broker handle. */
+function brokerMadeUpTwinSource(source: RuntimeMadeUpTwinSource): RuntimeMadeUpTwinSource {
+  switch (source.kind) {
+    case 'persona':
+      return source
+    case 'session_jar':
+      return { ...source, sourceJarId: roundSessionBrokerHandle(source.sourceJarId) }
+    default:
+      return assertNever(source, 'RuntimeMadeUpTwinSource')
+  }
+}
+
+/** What the broker knows of the account a made-up twin stands beside. */
+export interface MadeUpTwinCustody {
+  readonly placeAt: (persona: ResolvedPersona, url: URL) => CredentialPlace
+  /** The `Cookie` line the anonymous jar `sourceJarId` sends to `url`; null when it sends none. */
+  readonly jarCookieHeaderAt: (sourceJarId: string, url: URL) => string | null
+}
+
+/** The `Cookie` line `cookies` make on a same-site read of `url`, longest path first; null when none rides there. */
+export function jarCookieHeaderOf(
+  cookies: Iterable<JarredCookie> | undefined,
+  url: URL,
+): string | null {
+  const eligible = selectEligibleJarCookies({
+    ...{ cookies, url, isCrossSiteHop: false, activeMethod: 'GET' },
+  })
+  const line = [...eligible.values()].map(({ cookie }) => `${cookie.name}=${cookie.value}`)
+  return line.length === 0 ? null : line.join('; ')
+}
+
+/** The made-up account `source` names, and the companion headers its real one's reads carry; null when it has none. */
+function madeUpTwinAccountOf(
+  source: RuntimeMadeUpTwinSource,
+  grant: Grant,
+  url: URL,
+  custody: MadeUpTwinCustody,
+): {
+  readonly made: MadeUpAccount
+  readonly companions: (sent: readonly string[]) => readonly (readonly [string, string])[]
+} | null {
+  const origin = requireCanonicalOrigin(url.origin)
+  switch (source.kind) {
+    case 'persona': {
+      const real = grant.personas?.get(source.personaHandle)
+      const made = real ? madeUpAccountOf(real, origin, custody.placeAt(real, url)) : null
+      if (real === undefined || made === null) return null
+      return { made, companions: sent => missingCompanionHeaders(sent, real, url) }
+    }
+    case 'session_jar': {
+      const captured = [...source.sourceHeaders]
+      const isCookie = ([name]: readonly [string, string]) => name.toLowerCase() === 'cookie'
+      const jarred = custody.jarCookieHeaderAt(source.sourceJarId, url)
+      const cookies = [
+        ...(jarred === null ? [] : [jarred]),
+        ...captured.filter(isCookie).map(([, value]) => value),
+      ]
+      const credentials = [
+        ...(cookies.length === 0 ? [] : [['Cookie', cookies.join('; ')] as const]),
+        ...captured.filter(header => !isCookie(header)),
+      ]
+      const made = madeUpCredentialsAccountOf(source.label, origin, credentials)
+      return made === null ? null : { made, companions: () => [] }
+    }
+    default:
+      return assertNever(source, 'RuntimeMadeUpTwinSource')
+  }
+}
+
+/**
+ * An anonymous read as it goes out for the made-up twin of the account `hostMadeUpTwinOf` names (`made-up-account.ts`): its
+ * own handle and jar, no re-login, no redirect, and nothing of the answer kept. A persona the grant does not hold, or an
+ * account that sends no credential to this page, has no twin: the read is denied, since without one it is the anonymous
+ * control.
+ */
+export function madeUpTwinExchangeOf(
+  { hostMadeUpTwinOf, session: _roundJar, ...req }: BrokerHttpRequest,
+  grant: Grant,
+  custody: MadeUpTwinCustody,
+): { readonly req: BrokerHttpRequest & JarIsolationScope; readonly grant: Grant } {
+  const origin = requireCanonicalOrigin(req.origin)
+  const url = new URL(req.pathAndQuery, origin)
+  const isAnonymous = req.personaHandle === undefined && req.persona === undefined
+  const twin =
+    hostMadeUpTwinOf !== undefined && isAnonymous
+      ? madeUpTwinAccountOf(hostMadeUpTwinOf, grant, url, custody)
+      : null
+  if (twin === null)
+    throw new BrokerDenied('No made-up twin of this account can be sent; no request was sent.')
+  const { persona, secrets } = twin.made
+  const own = new Set(
+    Object.keys(buildPersonaHeader(persona, origin) ?? {}).map(name => name.toLowerCase()),
+  )
+  const asked = Object.entries(req.headers ?? {}).filter(([name]) => !own.has(name.toLowerCase()))
+  // An app may turn away any request without the headers its own pages send: such a refusal says nothing of the cookie.
+  const sent = [...own, ...asked.map(([name]) => name)]
+  return {
+    req: {
+      ...req,
+      headers: Object.fromEntries([...asked, ...twin.companions(sent)]),
+      ...{ personaHandle: persona.handle, jarIsolation: 'isolated', discardResponseCookies: true },
+      ...{ disableAutoReauth: true, followRedirects: false },
+      probeClass: PERSONA_LIVENESS_PROBE_CLASS,
+    },
+    grant: {
+      ...grant,
+      personas: new Map([[persona.handle, persona]]),
+      secrets: [...(grant.secrets ?? []), ...secrets],
+    },
   }
 }

@@ -208,19 +208,19 @@ export function supabaseGateway(repo, supabase) {
 
 /** What `probeLabSupabase` needs to know of this lab. @param {string} repo @param {SupabaseOn} supabase */
 export function supabaseProbe(repo, supabase) {
-  return { url: supabase.url, keys: supabaseKeys(repo, supabase), account: checkAccount(supabase), hooks: supabase.hooks.map(h => h.uri) }
+  const hooks = supabase.hooks.filter(h => PASSWORD_SIGN_IN_HOOKS.includes(h.env)).map(h => h.uri)
+  return { url: supabase.url, keys: supabaseKeys(repo, supabase), account: checkAccount(supabase, hooks), hooks }
 }
 
-/** The account the checks use: one of Kovo's own, as the app may have changed or removed any other; the lab file's first where the app
- * would hear of that one. @param {SupabaseOn} supabase @returns {import('./lab-supabase-checks.mjs').CheckAccount} */
-function checkAccount({ accounts: [listed], env, hooks }) {
+/** The account the checks use: one of Kovo's own, as the app may have changed or removed any other; the lab file's where that one
+ * cannot serve. @param {SupabaseOn} supabase @param {string[]} hooks those a sign-in by password runs
+ * @returns {import('./lab-supabase-checks.mjs').CheckAccount} */
+function checkAccount({ accounts, env }, hooks) {
   if (env.auth['GOTRUE_EXTERNAL_EMAIL_ENABLED'] !== 'true') return { kind: 'off', email: OWN_ACCOUNT_EMAIL, name: OWN_ACCOUNT }
   return {
     kind: 'own',
-    hooks: hooks.filter(h => PASSWORD_SIGN_IN_HOOKS.includes(h.env)).map(h => h.uri),
-    instead: listed === undefined
-      ? null
-      : { kind: 'on', email: listed.email, password: listed.password, name: `the seeded account ${listed.email}` },
+    hooks,
+    listed: accounts.map(({ email, password }) => ({ kind: 'on', email, password, name: `the seeded account ${email}` })),
   }
 }
 

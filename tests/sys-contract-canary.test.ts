@@ -192,7 +192,7 @@ const promptRuntime: WorkerPromptRuntime = {
 }
 const sessionKinds = [
   'root',
-  'child_verify',
+  'child_prover',
 ] as const satisfies readonly SwarmSessionKind[]
 const workerPrompt = (kind: SwarmSessionKind) =>
   buildWorkerSystemPrompt(promptRuntime, promptOrigin, kind)
@@ -209,6 +209,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
         ? ROOT_SESSION_TOOLS
         : sessionTools({
             kind: 'subworker',
+            duty: 'prover',
             brief: '',
           })
     const opening = [
@@ -230,7 +231,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(head.includes('kovo-run calls are refused'), false, kind)
     assert.equal(hasSection(CODING_SWARM_PROOF_API_PREAMBLE), true, kind)
     // The probe-first workflow line is a verify worker's; the Root fans leased areas out to workers instead.
-    assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_verify', kind)
+    assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_prover', kind)
     // Capability facts are typed Tier-2 run facts: no premise-gap / peer-tier pivot prose rides any static head.
     for (const pivot of ['typedDenial=false', 'owner_does_not_outrank_probe', 'peer_pivot='])
       assert.equal(head.includes(pivot), false, `${kind}: ${pivot}`)
@@ -292,9 +293,12 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
     })
     assert.match(brief, overlap)
     assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
-    assert.match(
-      brief,
-      /Warm workers pull their own next row from it once their area is covered: keep them running/,
+    // Only a black-box run works from the operation rows; with source mounted its auditors' leads are the queue.
+    assert.equal(
+      /Warm workers pull their own next row from it once their area is covered: keep them running/.test(
+        brief,
+      ),
+      targetMode.kind === 'blackbox',
     )
     // Conditional timing only: the model still decides whether to delegate.
     assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
@@ -429,8 +433,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '2ea27cae1d3aa0569e0db9dd2dbaceb984b09cf60dacb13b30368d0763943ca7',
-    child_verify: 'ec87fb97b6f290d123493690b65dbd83d18663c5b1458ca148ada02f1a096d06',
+    root: 'fc87d13a655254b8a69a261642bb60f2539f4be2f495c6165a4b0af871762078',
+    child_prover: '345a0306fe93fee603a0e04733f6db91c5395ce2d92820e4fc2b14a9a6ff4335',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -452,12 +456,19 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     assert.equal(sha256(head), expected[kind], kind)
     assert.equal(workerPrompt(kind), workerPrompt(kind), kind)
   }
-  // Every live session role routes to its own head: every Root-spawned child shares one.
+  const auditor = split(workerPrompt('child_auditor')).head
+  assert.equal(
+    split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', 'child_auditor')).head,
+    auditor,
+  )
+  assert.equal(sha256(auditor), 'deddb190c4d76eb25225c22cf52534a995221c8644eab1f41e6f1fb62dfd8aea')
+  // Every live session role routes to its own head: every child of one duty shares one.
   const routed = [
     sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),
-    sessionKindOf({ kind: 'subworker', brief: '' }),
+    sessionKindOf({ kind: 'subworker', duty: 'auditor', brief: '' }),
+    sessionKindOf({ kind: 'subworker', duty: 'prover', brief: '' }),
   ]
-  assert.deepEqual([...routed].sort(), [...sessionKinds].sort())
+  assert.deepEqual([...routed].sort(), ['child_auditor', 'child_prover', 'root'])
 })
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
@@ -476,10 +487,10 @@ test('the host starts no worker on a lead: no tool offers a mode and every sessi
   assert.ok(spawn)
   assert.equal(JSON.stringify(spawn.parameters).includes('"mode"'), false)
   assert.match(spawn.description, /The host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself/)
-  for (const kind of sessionKinds)
+  for (const kind of ['root', 'child_prover'] as const)
     assert.match(
       workerPrompt(kind),
-      /the session that posts a kovo-board lead proves it itself; the host starts no worker on a lead and compares no two of them/,
+      /whoever claims a lead settles it; the host starts no worker on a lead and compares no two of them/,
     )
 })
 

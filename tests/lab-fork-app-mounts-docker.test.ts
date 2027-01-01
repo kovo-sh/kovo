@@ -47,7 +47,8 @@ const CONNECT_JS =
   "s.on('error',e=>console.log(e.code))"
 
 async function forkMountRoundTrip(t: TestContext): Promise<void> {
-  const signal = AbortSignal.timeout(110_000)
+  // No time limit of its own: the product bounds its waits, and the lane ends a suite that hangs.
+  const { signal } = t
   const runId = `kfmm-${process.pid}-${Date.now().toString(36)}`
   const label = `dev.kovo.run=${runId}`
   t.after(async () => {
@@ -225,7 +226,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
 
 test(
   'live daemon: a socket connects through a readonly bind, never through a fork clone of it',
-  { skip: ENGINE_SKIP, timeout: 120_000 },
+  { skip: ENGINE_SKIP },
   async t => {
     requireEngine()
     await forkMountRoundTrip(t)

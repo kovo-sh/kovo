@@ -8,7 +8,7 @@
  *   - Wired exercises (`ex1`, `ex2`, `ex3`, `ex4`, `ex6`, `ex8`, and `ex11`'s `compute_expr` route): run the
  *     identical deterministic `$0`-LLM proof script on both twins and assert `confirmed === true` (TP) on `vuln` and
  *     `confirmed === false` (0 FP) on `clean`.
- *   - Pending settlement / host-or-fixture-gap exercises (`ex5`, `ex7`, `ex9`, `ex10`, and `ex11`'s `protocol_state`
+ *   - Pending settlement / host-or-fixture-gap exercises (`ex5`, `ex7`, `ex9`, `ex10`, and `ex11`'s `authority_twin_mass_assign`
  *     route): boot both twins through the exact same seam, verify health/auth/broker reachability and live twin
  *     differentials, assert `0` FP on `clean`, and pin the exact current oracle routing/settlement status (never
  *     silently skipped).
@@ -374,13 +374,13 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
   },
   {
     exercise: ex10SerialTwinRace,
-    oracle: 'protocol_state',
+    oracle: 'serial_twin_race',
     authedPath: '/api/wallet',
-    // protocol_state now routes through kovo-run --prove; a script naming no sub-oracle fails closed before custody.
+    // A lone redeem is no race: the round fails closed on its missing burst.
     expectListed: true,
-    expectedReason: /^missing_protocol_state_oracle$/,
+    expectedReason: /^race_burst_missing$/,
     buildScript: () => ({
-      oracle: 'protocol_state',
+      oracle: 'serial_twin_race',
       script: `
         await kovo.probe(() => kovo.user('org_a_member').fetch('/api/vouchers/redeem', { method: 'POST', json: { code: 'WELCOME-A25' } }));
       `,
@@ -436,13 +436,13 @@ function hostSend(
 let harness: RefProofHarness
 const wiredResults = new Map<string, PairedProofOutcome>()
 const pendingResults = new Map<string, { vuln: PairedRoutingProbe; clean: PairedRoutingProbe }>()
-let ex11ProtocolStateRouting: { listed: boolean; reasonCode: string | null } | null = null
+let ex11MassAssignRouting: { listed: boolean; reasonCode: string | null } | null = null
 let twinConcurrency: { readonly started: number; readonly peakInFlight: number } | null = null
 const drainWindowObservedMs: number[] = []
 /** Test-only clean-twin OOB drain window (loopback callbacks land in milliseconds; a silent twin waits it out). */
 const OOB_DRAIN_MS = 3_000
 const oobDrainWindow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(OOB_DRAIN_MS)
-/** Twins the concurrent batch boots: a vuln + clean pair per wired/pending exercise plus ex11's protocol_state twin. */
+/** Twins the concurrent batch boots: a vuln + clean pair per wired/pending exercise plus ex11's mass-assignment twin. */
 const EXPECTED_TWINS = 2 * (WIRED_EXERCISES.length + PENDING_TIER1_EXERCISES.length) + 1
 
 async function runPendingTwin(
@@ -497,12 +497,12 @@ before(async () => {
       pendingResults.set(spec.exercise.id, { vuln, clean })
     }),
     harness.runOnTwin(ex11MassAssignAndCmdEval, 'vuln', async ctx => {
-      const listed = ctx.runtime.kernel.listOracles().includes('protocol_state')
+      const listed = ctx.runtime.kernel.listOracles().includes('authority_twin_mass_assign')
       const out = await ctx.runtime.kernel.runProofScript({
-        oracle: 'protocol_state',
+        oracle: 'authority_twin_mass_assign',
         script: `await kovo.probe(() => kovo.user('org_a_member').fetch('/api/profile'));`,
       })
-      ex11ProtocolStateRouting = { listed, reasonCode: out.reasonCode ?? null }
+      ex11MassAssignRouting = { listed, reasonCode: out.reasonCode ?? null }
     }),
   ])
   drainWindowObservedMs.push(PROVE_OOB_DRAIN_WINDOW.ms)
@@ -548,10 +548,10 @@ describe('micro-exercises $0-LLM real-seam reference proofs (ex1..ex11)', () => 
     })
   }
 
-  it('ex11-mass-assign-and-cmd-eval: secondary protocol_state oracle routing status pinned', () => {
-    assert.ok(ex11ProtocolStateRouting)
-    assert.equal(ex11ProtocolStateRouting.listed, true)
-    assert.equal(ex11ProtocolStateRouting.reasonCode, 'missing_protocol_state_oracle')
+  it('ex11-mass-assign-and-cmd-eval: secondary authority_twin_mass_assign oracle routing status pinned', () => {
+    assert.ok(ex11MassAssignRouting)
+    assert.equal(ex11MassAssignRouting.listed, true)
+    assert.equal(ex11MassAssignRouting.reasonCode, 'missing_protocol_state_custody')
   })
 
   for (const spec of PENDING_TIER1_EXERCISES) {

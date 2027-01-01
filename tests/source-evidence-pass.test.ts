@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { NO_SOURCE_FACTS, WIRE_ONLY, WRITE_PREMISE } from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, offerOf, WIRE_ONLY, WRITE_PREMISE } from './helpers/review-offer.ts'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
 import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
@@ -51,6 +51,7 @@ import {
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
@@ -388,7 +389,7 @@ async function closeScan(
     board,
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'subworker', brief: 'read handlers' },
+    role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },
     ledger: { sourceRoutes },
   })
   input.leads({
@@ -941,19 +942,16 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     decodeSubmitVerdict(
       { ...DEFECT_ARGS, ...patch },
       {
-        labels: LABELS,
+        ...{ labels: LABELS, timelineCount: 0, omittedCount: 0 },
         operation,
         effectPlane: 'state',
-        authorityRaised: false,
+        acquittalObligation: 'operation_grant',
         conflictingDenials: [],
       },
     )
 
   test('the schema offers the shared enum values, before the label', () => {
-    const { properties, required } = submitVerdictTool({
-      labels: LABELS,
-      ...WRITE_PREMISE,
-    }).parameters as {
+    const { properties, required } = submitVerdictTool(offerOf(LABELS)).parameters as {
       properties: Record<string, { enum?: unknown }>
       required: string[]
     }
@@ -1054,9 +1052,9 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       system: defenseAttorneySystemPromptOf(),
       caseFile: '',
       priorBodies: [],
-      verdictTool: submitVerdictTool({ labels: LABELS, ...WRITE_PREMISE }),
-      labels: LABELS,
-      ...WRITE_PREMISE,
+      ...NOTHING_OMITTED,
+      verdictTool: submitVerdictTool(offerOf(LABELS)),
+      ...offerOf(LABELS),
     }
     const open = () => createVerdictSubmissions(brief, source)
     const grant = args({ executedBranchPolicy: 'authorized_by_role_or_scope' })

@@ -1,7 +1,7 @@
 // @ts-check
 // The first scan of a project costs money that nobody has agreed to yet. So an agent that names no budget gets a question for the user,
 // and nothing starts before their answer. The budget in the next command is that answer.
-import { BUDGET_PRESETS } from './live-target.mjs'
+import { BUDGET_PRESETS } from './scan-target.mjs'
 import { kovoCommand } from './user-command.mjs'
 
 /**

@@ -91,14 +91,27 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
             confirmed: () => ({ authz: 0, nonAuthz: 0 }),
             unresolvedTransportErrorProves: () => 0,
             proveRejects: () => ({
-              split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+              split: {
+                policySealed: 0,
+                notApplicable: 0,
+                noRound: 0,
+                hostUnarmed: 0,
+                kernelOpen: 0,
+                transient: 0,
+              },
             }),
             forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
             ...{ authenticatedPersonaSends: () => [], personaExchanges: () => [] },
             ...{ spendUsd: () => 0, elapsedSec: () => 0, counter: () => {} },
             mainPartMoney: () => moneyLeft(10, 0),
           },
-          ...{ board, maxChildren: 1, secondsLeft: null, routeCoverageFile: null },
+          ...{
+            board,
+            activeAuditors: 0,
+            maxChildren: 1,
+            secondsLeft: null,
+            routeCoverageFile: null,
+          },
         },
         [],
       ),
@@ -439,13 +452,13 @@ describe('raw facts, stated once', () => {
     assert.deepEqual(names, ['GET /plain', 'DELETE /items/:id', 'POST /drafts'])
   })
 
-  it('the footer repeats no unchanged count, and has no key for a deleted list', t => {
+  it('the footer repeats no unchanged count but the worker ones, and has no key for a deleted list', t => {
     const s = surface(t)
     s.answer('POST', '/drafts', 201)
     const first = renderRootFooterDelta(s.footerSegments(), FRESH_ROOT_FOOTER)
     assert.match(first.text, / open_work\(untried_2xx_writes=1 /)
     const again = renderRootFooterDelta(s.footerSegments(), first.state)
-    assert.equal(again.text, 'left=$10.00 (100%) / none')
+    assert.equal(again.text, 'left=$10.00 (100%) / none active_children=0 idle_worker_slots=1')
     for (const key of ROOT_FOOTER_KEYS) assert.doesNotMatch(key, /^(unproved_|unvisited_graph_)/)
   })
 

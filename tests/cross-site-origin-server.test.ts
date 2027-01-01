@@ -209,6 +209,7 @@ describe('cross-site live page scrub: custody union read at scrub time', () => {
       latch: new LiveFailureLatch(),
       click: async () => undefined,
       onInput: () => undefined,
+      settleBodies: async () => undefined,
       registeredSecrets: registered,
     })
   }
@@ -261,5 +262,72 @@ describe('cross-site live page scrub: custody union read at scrub time', () => {
     )
     assert.equal(await scoped.content(), html)
     assert.equal(scoped.url(), href)
+  })
+})
+
+describe('cross-site live page navigation: bodies are read before the renderer is torn down', () => {
+  const ORIGIN = requireCanonicalOrigin('http://kovo-xs-0123456789abcdef.invalid')
+  /** A wrapped page whose every navigation and body settle is logged in call order. */
+  function navigablePage(closed = false) {
+    const steps: string[] = []
+    const navigates = (step: string) => async () => {
+      steps.push(step)
+      return null
+    }
+    const page = {
+      on: () => undefined,
+      url: () => `${ORIGIN}/`,
+      isClosed: () => closed,
+      goto: navigates('goto'),
+      reload: navigates('reload'),
+      goBack: navigates('goBack'),
+      goForward: navigates('goForward'),
+    } as unknown as PlaywrightLivePage
+    const scoped = wrapCrossSiteLivePage({
+      page,
+      root: true,
+      crossSiteOrigin: ORIGIN,
+      grant: { secrets: [], canRead: () => false, audit: () => undefined },
+      onPopup: async () => undefined,
+      closeRoot: async () => undefined,
+      observers: new WeakMap(),
+      latch: new LiveFailureLatch(),
+      click: async () => undefined,
+      onInput: () => undefined,
+      settleBodies: async () => {
+        // A navigation that did not wait would be logged first.
+        await new Promise(resolve => setImmediate(resolve))
+        steps.push('settled')
+      },
+      registeredSecrets: () => [],
+    })
+    return { scoped, steps }
+  }
+
+  test('goto and reload settle bodies before and after the navigation', async () => {
+    const { scoped, steps } = navigablePage()
+    await scoped.goto('/next')
+    assert.deepEqual(steps.splice(0), ['settled', 'goto', 'settled'])
+    await scoped.reload()
+    assert.deepEqual(steps, ['settled', 'reload', 'settled'])
+  })
+
+  test('goBack and goForward settle bodies before the history navigation', async () => {
+    const { scoped, steps } = navigablePage()
+    await scoped.goBack()
+    await scoped.goForward()
+    assert.deepEqual(steps, ['settled', 'goBack', 'settled', 'goForward'])
+  })
+
+  test('a goto refused by the URL screen neither settles nor navigates', async () => {
+    const { scoped, steps } = navigablePage()
+    await assert.rejects(scoped.goto('https://other.example.test/'), /origin denied/)
+    assert.deepEqual(steps, [])
+  })
+
+  test('a closed page has no body left to settle', async () => {
+    const { scoped, steps } = navigablePage(true)
+    await scoped.goto('/next')
+    assert.deepEqual(steps, ['goto'])
   })
 })

@@ -24,11 +24,12 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import { gunzipSync } from 'node:zlib'
 
@@ -300,6 +301,18 @@ function serve(
   res.end('{"error":"not found"}')
 }
 
+/** Every file under `home`, by its mode and contents, without the path of that home. */
+function filesIn(home: string): Record<string, string> {
+  const files = readdirSync(home, { recursive: true, withFileTypes: true }).filter(e => e.isFile())
+  return Object.fromEntries(
+    files.map(({ parentPath, name }) => {
+      const path = join(parentPath, name)
+      const text = readFileSync(path, 'latin1').replaceAll(home, '<home>')
+      return [relative(home, path), `${(statSync(path).mode & 0o777).toString(8)} ${text}`]
+    }),
+  )
+}
+
 let scopeSeq = 0
 /** A fresh HOME plus a URL scope on the shared fixture server, so concurrent installs never share state. */
 function newCase(mode: Mode = {}) {
@@ -468,6 +481,25 @@ describe('install.sh', { skip, concurrency: true }, () => {
       res.stderr,
       new RegExp(`installed Kovo CLI \\(test-branch @ ${tip.slice(0, 12)}\\)`),
     )
+
+    // The package that was installed puts itself and the same Node.js in place in another home: the same files.
+    const other = join(fx.dir, 'home-by-package')
+    const download = join(other, '.kovo', 'download')
+    mkdirSync(download, { recursive: true })
+    const archive = join(fx.dir, fx.runtime.name)
+    assert.equal(spawnSync('tar', ['-xzf', archive, '-C', download]).status, 0)
+    const ownNode = join(download, fx.runtime.name.replace('.tar.gz', ''))
+    const own = join(c.home, '.kovo', 'cli', 'bin', 'install.mjs')
+    const args = [own, '--own-node', ownNode]
+    const env = { ...cleanEnv(), HOME: other, SHELL: '/bin/sh' }
+    const options = { cwd: other, env, signal: t.signal }
+    const byPackage = await spawnAsync(t, join(ownNode, 'bin', 'node'), args, options)
+    assert.equal(byPackage.status, 0, byPackage.stderr)
+    assert.ok(byPackage.stderr.includes(`installed Kovo CLI (test-branch @ ${tip.slice(0, 12)})`))
+    const [files, expected] = [filesIn(other), filesIn(c.home)]
+    assert.match(expected['.kovo/bin/kovo'], /SYSTEM_NODE=''\n.*KOVO_INSTALL_REF=test-branch sh'/)
+    assert.ok(expected['.kovo/runtime/node/bin/node'])
+    assert.deepEqual(files, expected)
   })
 
   test('KOVO_INSTALL_REF: a tag skips a commit whose worker image is missing and installs the CLI from the published one', async t => {

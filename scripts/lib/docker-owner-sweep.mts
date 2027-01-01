@@ -36,13 +36,13 @@ import {
   isOwnerPidAlive,
   type OwnerLiveness,
   parseOwnerPid,
-  readProcStartTicks,
 } from '../../src/server/runtime/sandbox/worker-backend-owner.ts'
 import {
   WORKER_OWNER_PID_LABEL,
   WORKER_OWNER_PID_NS_LABEL,
   WORKER_OWNER_START_TIME_LABEL,
 } from '../../src/server/runtime/sandbox/worker-backend-types.ts'
+import { pidStartTime } from './file-lock.mts'
 
 /** The label keys of the three facts that name an owner process. */
 interface OwnerKeys {
@@ -71,7 +71,7 @@ export const SCAN_WORKER_OWNER: OwnerKeys = {
 
 /** The labels that name this process as the owner. A fact this host cannot read is left out, and the thing is never swept. */
 export function ownerLabels(keys: OwnerKeys): Record<string, string> {
-  const [pidNs, startTime] = [currentPidNamespace(), readProcStartTicks('self')]
+  const [pidNs, startTime] = [currentPidNamespace(), pidStartTime(process.pid)]
   return {
     [keys.pid]: String(process.pid),
     ...(pidNs === null ? {} : { [keys.pidNs]: pidNs }),
@@ -88,7 +88,7 @@ export interface OwnerHost {
 const thisHost = (): OwnerHost => ({
   currentPidNs: currentPidNamespace(),
   isPidAlive: isOwnerPidAlive,
-  readPidStartTime: readProcStartTicks,
+  readPidStartTime: pidStartTime,
 })
 
 const OWNERS = [KOVO_OWNER, STRANGER_OWNER, SCAN_WORKER_OWNER]

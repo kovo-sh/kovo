@@ -50,7 +50,14 @@ function harness(init: Partial<State> = {}) {
     unresolvedTransportErrorProves: () => state.transportErrors,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -87,7 +94,7 @@ describe('(a) the one structural hold: sub-worker results in flight', () => {
   it('never applies finish_scan while a sub-worker runs or its report is uncollected', async () => {
     const h = harness()
     assert.match(
-      textOf(await h.call('spawn_worker', { area: 'src/api', brief: 'probe' })),
+      textOf(await h.call('spawn_worker', { duty: 'prover', area: 'src/api', brief: 'probe' })),
       /^spawned w1/,
     )
     for (let i = 0; i < 2; i += 1) {

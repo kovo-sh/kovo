@@ -19,16 +19,8 @@ import { buildRunModel, isApprovalExpired } from '../src/components/run/model.ts
 import type { Approval, Detail, QueueItem, QueueSection, RunEvent } from '../src/components/run/model.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
-  rankScopeAssets,
-} from '../src/server/discovery/surface/subdomain-discovery.ts'
 
 const SERVER_PROJECTION_DEPS = {
-  rankScopeAssets,
-  autoAdmitAnchorForOrigin,
-  matchesAutoAdmitAnchor,
   tables,
   and,
   desc,
@@ -181,9 +173,7 @@ function makeFakeDetail(overrides: Partial<Detail> = {}): Detail {
     evidence: [],
     reports: [],
     cursor: 10,
-    subdomainDiscoveryPending: false,
-    includeSubdomainOrigins: [],
-    rankedAssets: [],
+    rankedScopeAssetIds: [],
     recommendedScopeAssetIds: [],
     highSignalScopeAssetIds: [],
     projection: {
@@ -529,7 +519,7 @@ test('U3: single shared expiry clock lives in RunDataProvider (exact next-expiry
 // Move U4: Server-Authoritative Scope Ranking (-142 KB PSL dropped from client) & ReportView Guard
 // ============================================================================
 
-test('U4: server computes authoritative PSL scope ranking and consent.tsx no longer imports public-suffix-list.ts', () => {
+test('U4: server computes the authoritative scope ranking and consent.tsx no longer imports public-suffix-list.ts', () => {
   const consentSrc = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
     .map(f => readRepo(`src/components/run/views/${f}`))
     .join('\n')
@@ -542,52 +532,26 @@ test('U4: server computes authoritative PSL scope ranking and consent.tsx no lon
   assert.match(consentSrc, /detail\.recommendedScopeAssetIds/, 'consent.tsx must consume server recommendedScopeAssetIds')
   assert.match(consentSrc, /detail\.highSignalScopeAssetIds/, 'consent.tsx must consume server highSignalScopeAssetIds')
 
-  // Server-authoritative PSL ranking handles .co.uk, shared PaaS isolation, and every anchored host (no count cap)
-  const ukCandidates = [
-    { id: 'seed-uk', origin: 'https://acme.co.uk', source: 'Project seed', thirdParty: false, includeSubdomains: true },
-    { id: 'api-uk', origin: 'https://api.acme.co.uk', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'acme.co.uk' } },
-    { id: 'evil-uk', origin: 'https://evil.co.uk', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'co.uk' } },
-    { id: 'third-party', origin: 'https://docs.acme.co.uk', source: 'subdomain_discovery', thirdParty: true, dnsSource: { externalAliases: ['hosting.gitbook.io'] } },
-    ...Array.from({ length: 35 }, (_, i) => ({
-      id: `pr-${i}`,
-      origin: `https://pr-${100 + i}.acme.co.uk`,
-      source: 'subdomain_discovery',
-      thirdParty: false,
-      dnsSource: { zone: 'acme.co.uk' },
-    })),
-  ]
-
-  const ukRanking = computeServerScopeRanking(
-    { scopeRevision: 0, approved: [], candidates: ukCandidates },
-    { seeds: ['https://acme.co.uk'], defaultScope: [] },
-    ['https://acme.co.uk'],
-    SERVER_PROJECTION_DEPS,
-  )
-  const picked = new Set(ukRanking.recommendedScopeAssetIds)
-  assert.ok(ukCandidates.filter(c => c.id.startsWith('noisy')).every(c => picked.has(c.id)), 'no count cap')
-  assert.ok(ukRanking.recommendedScopeAssetIds.includes('seed-uk'))
-  assert.ok(ukRanking.recommendedScopeAssetIds.includes('api-uk'))
-  assert.equal(ukRanking.recommendedScopeAssetIds.includes('evil-uk'), false, 'unrelated .co.uk apex must be excluded')
-  assert.equal(ukRanking.recommendedScopeAssetIds.includes('third-party'), false, 'third-party CNAME must stay unchecked')
-  assert.equal(ukRanking.rankedAssets[0]?.id, 'seed-uk')
-  assert.equal(ukRanking.rankedAssets[0]?.apex, 'acme.co.uk')
-
-  // Shared PaaS tenant isolation on server ranking (R2-H-5 / R3-H-8: PaaS refuses auto-admit anchor)
-  const paasRanking = computeServerScopeRanking(
+  // Every named first-party host is recommended (no count cap); third-party and retired-discovery rows are not.
+  const named = Array.from({ length: 35 }, (_, i) => ({
+    id: `svc-${i}`, origin: `http://svc-${i}.app-a.localhost:3000`, source: 'Manual entry', thirdParty: false,
+  }))
+  const ranking = computeServerScopeRanking(
     {
       scopeRevision: 0,
       approved: [],
       candidates: [
-        { id: 'seed-paas', origin: 'https://my-app.vercel.app', source: 'Project seed', thirdParty: false, includeSubdomains: true },
-        { id: 'own-sub', origin: 'https://api.my-app.vercel.app', source: 'subdomain_discovery', thirdParty: false, dnsSource: {} },
-        { id: 'other-tenant', origin: 'https://evil-tenant.vercel.app', source: 'subdomain_discovery', thirdParty: false, dnsSource: {} },
+        { id: 'third-party', origin: 'https://docs.vendor.example', source: 'Manual entry', thirdParty: true },
+        { id: 'discovered', origin: 'https://api.app-a.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: { zone: 'app-a.example' } },
+        ...named,
+        { id: 'seed', origin: 'http://web.app-a.localhost:3000', source: 'Project seed', thirdParty: false },
       ],
     },
-    { seeds: ['https://my-app.vercel.app'], defaultScope: [] },
-    ['https://my-app.vercel.app'],
-    SERVER_PROJECTION_DEPS,
+    { seeds: ['http://web.app-a.localhost:3000'], defaultScope: [] },
   )
-  assert.deepEqual(paasRanking.recommendedScopeAssetIds, ['seed-paas'])
+  assert.deepEqual(ranking.recommendedScopeAssetIds, [...named.map(c => c.id), 'seed'])
+  assert.equal(ranking.rankedScopeAssetIds[0], 'seed')
+  assert.equal(ranking.rankedScopeAssetIds.at(-1), 'third-party')
 
   // If production build assets exist, verify NO client asset leaks public-suffix-list.ts and runs._runId dropped 142 KB PSL
   const assetsDir = join(REPO_ROOT, 'build', 'client', 'assets')

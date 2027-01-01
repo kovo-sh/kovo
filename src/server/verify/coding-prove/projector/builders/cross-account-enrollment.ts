@@ -1,4 +1,5 @@
 /** Synchronous projection of one recorded enrollment round into the pure kernel and its KIS codec. */
+import { sightingUniverseOf } from '../../../../core/coverage/surface-ledger-types.ts'
 import { headerCI, TRACE_CORRELATION_REQUEST_HEADERS } from '../../../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../../../core/json/wire-json.ts'
 import type { NonEmptyReadonlyArray } from '../../../../core/ports/arm-identity-port.ts'
@@ -457,7 +458,7 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
       })(),
       armIdentity,
       jarId: roundAuthJarIdOf(state, ex.exchangeId),
-      universe: fork ? { kind: 'fork', forkId: fork.forkId } : { kind: 'canonical' },
+      universe: sightingUniverseOf(fork),
       vaultSecretAbsent,
     }
   })

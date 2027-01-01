@@ -6,13 +6,17 @@
 - Default npm source with integrity checks. «`npm audit signatures`»
 - A git ref installs from GitHub source. «downloads that git ref's source from GitHub instead»
 - Server image matches the CLI; on mismatch run the remediation. «`ghcr.io/kovo-sh/kovo:sha-<commit>`» «`kovo up --pull --json`»
-- An update that does not work is taken back with one command, after the user's yes. «`kovo upgrade --back --json`» «ask the user, and only after a yes run its `remediation[].command`»
+- An update that does not work is taken back with one command, after the user's yes. «`kovo upgrade --back --json`» «ask the user, and only after a yes run its last `remediation[].command`»
+- Labs that would stay off are settled before the way back. «advise the user to settle those labs first» «The last command goes back all the same»
+- What a way back leaves behind: labs that stay off, the newer database, and on Windows files in the sandbox. «Kovo keeps a lab off when it cannot tell that the folder at its path is still the lab's» «run it only when the user asks for that» «stay in Kovo's sandbox until the next update»
 - A Node.js that a system update removes later. «`kovo` uses the `node` on PATH»
 
 ## Remote machine (SSH) key
 
 - General fallback key-prompt lines per OS. «`~/.kovo/bin/kovo setup --key-prompt`» «`& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`»
-- Why the browser sign-in cannot finish over SSH. «it returns to `localhost` on the Kovo machine»
+- Why the normal link cannot finish over SSH. «it returns to `localhost` on the Kovo machine»
+- How long the code works, and why it may go through the chat. «ends 10 minutes after the page showed it» «nobody can use it»
+- The other link over SSH, for who forwards the port. «`kovo setup --json --browser-signin`»
 
 ## Step 2: setup loop
 

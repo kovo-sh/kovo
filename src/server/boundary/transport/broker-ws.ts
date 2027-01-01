@@ -179,6 +179,8 @@ export interface BrokerWebsocketResult extends WsCaptureAccounting {
   receivedFrames: number
   totalBytes: number
   frames: BrokerWebsocketFrame[]
+  /** The app sent a valid close frame; `closeCode` stays `null` for one without a status code. */
+  closeFrameReceived: boolean
   closeCode: number | null
   closeReason: string | null
   error: string | null
@@ -226,6 +228,7 @@ export type WebsocketTransport = (
     subprotocol: string | null
     /** Ordered pre-redaction frames (Plane-1); the `redaction-projection` stage derives the recorded view. */
     frames: readonly WsWireFrame[]
+    closeFrameReceived: boolean
     closeCode: number | null
     closeReason: string | null
     error: string | null
@@ -375,6 +378,7 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
       truncatedFrames: 0,
       truncatedBytes: 0,
       captureTruncated: false,
+      closeFrameReceived: false,
       closeCode: null,
       closeReason: null,
       error: signal.aborted ? wsAbortedMessage : errorMessage(err),
@@ -410,6 +414,7 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
     frames: session.log.frames,
     ...accounting,
     captureTruncated: accounting.captureTruncated || reasonClipped || stop !== 'eof',
+    closeFrameReceived: session.closeFrameReceived,
     closeCode: session.closeInfo.code,
     closeReason: reason?.slice(0, WS_BUDGETS.closeReasonPreviewChars) ?? null,
     error: signal.aborted ? (error ?? wsAbortedMessage) : error,
@@ -783,6 +788,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           receivedFrames,
           totalBytes,
           frames: safeFrames,
+          closeFrameReceived: raw.closeFrameReceived,
           closeCode: raw.closeCode,
           closeReason: raw.closeReason ? redact(raw.closeReason, secrets) : null,
           error: raw.error ? redact(raw.error, secrets) : null,

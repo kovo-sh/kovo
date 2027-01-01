@@ -15,6 +15,8 @@
  *     A body that may carry the object id keeps `M`: the kernel's same-object parity reads it verbatim;
  *   - absent-object controls: an anonymous read answered `2xx` with an error beside other members is re-asked for two
  *     freshly drawn ids ({@link sendAbsentObjectControls}); the kernel decides whether it was a refusal.
+ *   - page twins: a read the cookie-less control was not shown is asked again with made-up credentials, then with the
+ *     cookies the start page hands a visitor ({@link sendPageTwins}): a page either one opens is public too.
  */
 import { randomInt, randomUUID } from 'node:crypto'
 import {
@@ -41,11 +43,21 @@ import {
   acquireSurfaceCsrfForControl,
   type CsrfSurfaceHop,
 } from './csrf-surface-custody.ts'
+import { anonReplayBodyOf, type AnonControlPlan } from './control-arm-builders.ts'
 import {
-  anonControlPlacedFor,
-  anonReplayBodyOf,
-  type AnonControlPlan,
-} from './control-arm-builders.ts'
+  madeUpTwinLaneOf,
+  noteUnobservedTwin,
+  SESSION_ENDED,
+  type MadeUpTwinLane,
+} from './made-up-twin-lane.ts'
+import {
+  anonCallsOf,
+  endStartPageGuest,
+  is2xx,
+  pageTwinOf,
+  sendCounted,
+  sendPageTwins,
+} from './public-page-twins.ts'
 import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import type { HopDial } from '../prove-fork-universe.ts'
@@ -64,7 +76,6 @@ import { dataBesideError } from '../../../protocol/operation-ir.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
-import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
 import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
 import {
@@ -271,10 +282,13 @@ function withoutForeignJsonKeys(body: string, foreign: (value: string) => boolea
   return kept.length === entries.length ? body : JSON.stringify(Object.fromEntries(kept))
 }
 
-/** The round's host control send of an anonymous request on one of its ephemeral jars (recorded on the round). */
+/** What an anonymous control rides: a credential-free ephemeral jar of the round, or made-up credentials. */
+export type AnonControlLane = RoundEphemeralJarClass | MadeUpTwinLane
+
+/** The round's host control send of an anonymous request on one lane (recorded on the round). */
 export type AnonControlSend = (
   req: ProveHttpRequest,
-  jar: RoundEphemeralJarClass,
+  lane: AnonControlLane,
 ) => Promise<RecordedRoundExchange>
 
 const occurrencesOf = (text: string, needle: string): number =>
@@ -303,9 +317,11 @@ export async function runIsolatedAnonControl(
   send: AnonControlSend,
 ): Promise<void> {
   await sendIsolatedControl(core, state, probe, plan, send)
+  const guest = await sendPageTwins(core, state, probe, plan, send)
   // A soft error at the probe's address vetoes a write or delete round too, and it may be a script's own read, so this
   // hangs on no placement, probe method or host send (no such reply: nothing is sent).
   await sendAbsentObjectControls(core, state, probe, send)
+  if (guest === 'warmed') endStartPageGuest(core, state)
 }
 
 async function sendIsolatedControl(
@@ -318,9 +334,6 @@ async function sendIsolatedControl(
   const count = (name: string, delta?: number) => core.onCounter?.(name, delta)
   const targetMethod = probe.method.toUpperCase()
   const read = isReplaySafeReadMethod(targetMethod)
-  // Multiplexed endpoints (GraphQL, tRPC, Server Actions) share one URL: only an anon call of the probe's own
-  // canonical operation counts, so an earlier anonymous login on `POST /graphql` never suppresses the control.
-  const targetOp = proveOperationKeyOf({ ...probe, method: targetMethod })
   // Every host-minted secret blanked except `keepSecrets` (the owner object id and the probe's own caller mutation
   // canary, which same-object controls need byte-identical).
   const blank = (t: string): string => blankSecretsExcept(t, state, plan.keepSecrets) ?? t
@@ -347,14 +360,7 @@ async function sendIsolatedControl(
         ).body
   // Only a control on the plan's side of the probe counts: a script's earlier anon call never stands in for a
   // post-probe one, nor a post-probe call for a delete's pre-probe one.
-  const sameOp = state.exchanges.filter(
-    e =>
-      e.actorPersona === 'anonymous' &&
-      anonControlPlacedFor(plan.placement, e.seq, probe.seq) &&
-      e.method === targetMethod &&
-      e.pathAndQuery === probe.pathAndQuery &&
-      proveOperationKeyOf(e) === targetOp,
-  )
+  const sameOp = anonCallsOf(state, probe, plan).filter(e => pageTwinOf(e) === null)
   // A post-probe swapped control is host-fresh (`V` never sat on the wire): a script's `M`-bearing call never stands in.
   const parityStandsIn = writeCanary === null || plan.placement === 'before_probe'
   // W0-NEG: a script anon call stands in only on the probe's own proactive negotiation plane (a one-sided or differing
@@ -437,7 +443,6 @@ async function sendIsolatedControl(
 }
 
 const ABSENT_COUNTER = 'coding_prove.anon_control.absent_object'
-const is2xx = (e: RecordedRoundExchange): boolean => e.status >= 200 && e.status < 300
 /** A `2xx` error beside other members that no absent-object controls were recorded for yet. */
 const isUncontrolledSoftError = (e: RecordedRoundExchange): boolean =>
   e.absentAnonControls === undefined && is2xx(e) && dataBesideError(e.responseJson) !== undefined
@@ -473,9 +478,17 @@ async function sendAbsentObjectControls(
       continue
     }
     const { headers } = probeAnonReplayHeaders(core, anon)
+    // The three replies are compared, so the controls of a page twin ride what it rode.
+    const twin = pageTwinOf(anon)
+    const lane: AnonControlLane | null =
+      twin === 'made_up' ? madeUpTwinLaneOf(core, probe) : (twin ?? 'absent')
+    if (lane === null) {
+      noteUnobservedTwin(core, state, probe, { kind: 'no_response', reason: SESSION_ENDED })
+      continue
+    }
     const ask = (id: string): Promise<RecordedRoundExchange | null> =>
       sendCounted(core, () =>
-        send({ method: 'GET', url: `${anon.origin}${slot.addressOf(id)}`, headers }, 'absent'),
+        send({ method: 'GET', url: `${anon.origin}${slot.addressOf(id)}`, headers }, lane),
       )
     const control1 = await ask(absent[0])
     const control2 = control1 === null ? null : await ask(absent[1])
@@ -606,20 +619,6 @@ async function sendServerErrorAnchorRead(
   }
   const sent = await sendCounted(core, () => send(req, 'control'))
   if (sent !== null) core.onCounter?.(`${counter}.sent`)
-}
-
-/** A host control send: a failure is counted, never silent; settlement judges a missing control. */
-export async function sendCounted(
-  core: ProveHostCore,
-  sendOnce: () => Promise<RecordedRoundExchange>,
-): Promise<RecordedRoundExchange | null> {
-  try {
-    return await sendOnce()
-  } catch (err) {
-    const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
-    core.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
-    return null
-  }
 }
 
 /**

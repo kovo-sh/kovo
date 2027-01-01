@@ -1,7 +1,9 @@
 // @ts-check
 // Which ends of Kovo's work an answer has told: one file for each thing in `<kovoHome>/run/told`, with the mark of the end that was told
 // last. An end is news to `kovo wait` until an answer that names it has gone out, and never after that. The mark names that very end (the
-// record of the job, the time the script ended, the state of the run), so a second end of the same thing is news again.
+// record of the job, the time the script ended, the state of the run), so a second end of the same thing is news again. That of a job names
+// the version of Kovo too, because a job is the work of one version. What the user did and a scan of Kovo's server outlast an update, so
+// what was told of them stays told.
 //
 // A command names the ends its answer is about ({@link nameEnd}). They count as told only once that answer is out ({@link keepTold}): one
 // that breaks off, or cannot be printed, has told nothing. A file that is missing or damaged counts as "not told", which costs one answer
@@ -14,7 +16,8 @@ import { isQuestion } from './util.mjs'
 
 /**
  * @typedef {{ thing: string, mark: string }} End `thing`: `job:<name>`, `admin_script`, `restart`, `vendor_key:<vendor>:<repo>`,
- *   `scan:<run id>`, `lab_commit:<repo>` (the question about it was asked) or `model_key`
+ *   `scan:<run id>`, `scan_files:<run id>` (an answer wrote its files),
+ *   `lab_commit:<repo>` (the question about it was asked) or `model_key`
  * @typedef {{ namedEnds: (End & { home: string })[] }} Names the context of a command (`createContext`); a copy of it shares the list
  */
 

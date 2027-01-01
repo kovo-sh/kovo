@@ -929,7 +929,7 @@ test('kovo runs list / inspect / export over Web-RPC', async t => {
     runData: () => runPayload({ findings: [HIGH_CONFIRMED, HIGH_CANDIDATE, MEDIUM_CONFIRMED] }),
     exportSarifAction: (data: { runId: string; reportId?: string }) => {
       assert.deepEqual(data, { runId: RUN_ID, reportId: REPORT_ID })
-      return { filename: 'kovo.sarif', content: '{"version":"2.1.0"}' }
+      return { filename: 'kovo.sarif', content: '{\n  "version": "2.1.0"\n}\n' }
     },
     downloadReportMarkdown: (data: { reportId: string }) => ({ filename: 'r.md', content: `# Report ${data.reportId}\n` }),
   })
@@ -954,7 +954,7 @@ test('kovo runs list / inspect / export over Web-RPC', async t => {
   const sarifPath = join(dir, 'out', 'kovo.sarif')
   const exp = await cli(['runs', 'export', RUN_ID, ...conn, '--out', sarifPath])
   assert.equal(exp.code, 0, exp.stderr)
-  assert.equal(readFileSync(sarifPath, 'utf8'), '{"version":"2.1.0"}')
+  assert.equal(readFileSync(sarifPath, 'utf8'), '{\n  "version": "2.1.0"\n}\n')
   assert.equal(statSync(sarifPath).mode & 0o777, 0o600)
   const md = await cli(['runs', 'export', RUN_ID, ...conn, '--format', 'markdown'])
   assert.equal(md.stdout, `# Report ${REPORT_ID}\n`)
@@ -981,7 +981,7 @@ function fakeSarif(findings: unknown[]) {
       const tierSection = f.status === 'confirmed' ? 'confirmed' : 'static_advisory'
       return { kind: 'fail', properties: { kovo: { findingId: f.id, effectiveSeverity: f.severity, tierSection } } }
     })
-  return JSON.stringify({ version: '2.1.0', runs: [{ results }] })
+  return `${JSON.stringify({ version: '2.1.0', runs: [{ results }] }, null, 2)}\n`
 }
 
 function scanServer(

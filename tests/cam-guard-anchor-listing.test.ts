@@ -30,6 +30,7 @@ import {
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ROUTES = 'src/routes/admin.ts'
 const ROUTE_LINES = [
@@ -157,7 +158,7 @@ describe('worker loopback: --premise over the real white-box runtime (retired gu
       function: { name: 'bash', arguments: JSON.stringify(args) },
     }))
     const seen: string[][] = []
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => seen.length,
@@ -173,11 +174,11 @@ describe('worker loopback: --premise over the real white-box runtime (retired gu
           model: 'mock',
         }
       },
-    }
+    })
     const scratch = mkdtempSync(join(tmpdir(), 'kovo-premise-listing-'))
     try {
       await runMinimalCodingWorker({
-        role: { kind: 'subworker', brief: '' } as const,
+        role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),

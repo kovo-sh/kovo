@@ -5,8 +5,8 @@
  * themselves, never a zero or a guess.
  *
  * Three forms, because the readers run in three places:
- *   - TypeScript (`macCpuTimes`, `readMacProcessTable`, `readMacCommands`, `reapedChildCpuMs`): the test runner and the merge
- *     queue's scripts;
+ *   - TypeScript (`macCpuTimes`, `readMacProcessTable`, `readMacCommands`, `readMacRunProcesses`, `reapedChildCpuMs`): the
+ *     test runner, the merge queue's scripts and the babysitter's sweep;
  *   - POSIX sh (`MAC_PROBE_READ_SH`, `MAC_PROBE_PS_SH`): the ssh probe, on a Mac with no checkout needed;
  *   - CommonJS text (`MAC_PROCS_JS`): the clean-up scripts that ship to the node as `node -e`.
  * The system folders are appended to PATH: `sysctl` and `lsof` live in /usr/sbin, which an ssh command may lack.
@@ -94,15 +94,38 @@ export function reapedChildCpuMs(io: Metrology, platform: string = process.platf
 export interface MacProcess {
   readonly ppid: number
   readonly pgrp: number
-  /** CPU of the process itself. macOS keeps no time of ended children here (Linux `cutime`). */
+  /** CPU of the process and of the children it reaped, as Linux utime + stime + cutime + cstime. */
   readonly ticks: number
 }
 
-/** `ps` TIME: `[[dd-]hh:]mm:ss[.cc]`; macOS lets the minutes run past 59 (`123:45.67`). */
-const PS_TIME_RE = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)(?:\.(\d\d))?$/
-const PS_ROW_RE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*$/
+/**
+ * The clock rate of the times, then `pid ppid pgid` and four times per process: own user and system, then those of its
+ * reaped children. Raw system calls as in `MAC_REAPED_CPU_PERL`, all in one process: `sysctlbyname` (274) and `proc_info`
+ * (336) with call 1 (all pids, zombies too; a full buffer may be cut short, so it doubles), call 9 (`proc_pid_rusage`) and
+ * call 2 flavor 13 (`proc_bsdshortinfo`, 64 bytes, starts with pid, ppid and pgid). EPERM (1, another user's process) and
+ * ESRCH (3, it ended) leave a process out; any other error ends the script.
+ */
+const MAC_PROCESS_TABLE_PERL = [
+  'my ($name, $hz, $len) = ("hw.tbfrequency", "\\0" x 8, pack("Q", 8));',
+  'syscall(274, $name, length($name), $hz, $len, 0, 0) == 0 or die "hw.tbfrequency: $!\\n";',
+  'print unpack("Q", $hz), "\\n";',
+  'my ($size, $got, $list) = (4096);',
+  'do { $size *= 2; $list = "\\0" x $size; $got = syscall(336, 1, 1, 0, 0, $list, $size);',
+  '$got > 0 or die "proc_listpids: $!\\n" } while $got >= $size;',
+  'for my $pid (unpack("L" . int($got / 4), $list)) {',
+  'my ($b, $i) = ("\\0" x 512, "\\0" x 64);',
+  'if (syscall(336, 9, $pid, 4, 0, $b, 0) != 0) {',
+  'next if $! == 1 || $! == 3; die "proc_pid_rusage $pid: $!\\n" }',
+  'if (syscall(336, 2, $pid, 13, 0, $i, 64) != 64) {',
+  'next if $! == 1 || $! == 3; die "proc_pidinfo $pid: $!\\n" }',
+  'my @q = unpack("x16 Q12", $b);',
+  'print join(" ", unpack("L3", $i), @q[0, 1, 10, 11]), "\\n" }',
+].join(' ')
 
-/** Hundredths of a second of a `ps` TIME or ELAPSED, or null. */
+/** `ps` ELAPSED: `[[dd-]hh:]mm:ss[.cc]`. */
+const PS_TIME_RE = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)(?:\.(\d\d))?$/
+
+/** Hundredths of a second of a `ps` ELAPSED, or null. */
 function psTicks(text: string): number | null {
   const t = PS_TIME_RE.exec(text)
   if (!t) return null
@@ -111,12 +134,22 @@ function psTicks(text: string): number | null {
   return sec * TICKS_PER_SEC + hundredths!
 }
 
-/** Stdout of a macOS tool that ended with one of `okCodes`; any other end throws with its stderr. */
-function macRun(bin: string, args: readonly string[], okCodes: readonly number[] = [0]): string {
+/**
+ * Stdout of a macOS tool that ended with one of `okCodes`; any other end throws with its stderr. Locale and time zone are
+ * fixed, so the same fact always prints the same text.
+ */
+export function macRun(
+  bin: string,
+  args: readonly string[],
+  okCodes: readonly number[] = [0],
+): string {
   try {
     return execFileSync(bin, args, {
       encoding: 'utf8',
-      env: { ...process.env, LC_ALL: 'C', PATH: `${process.env.PATH ?? ''}:${MAC_SYSTEM_PATH}` },
+      env: {
+        ...process.env,
+        ...{ LC_ALL: 'C', TZ: 'UTC', PATH: `${process.env.PATH ?? ''}:${MAC_SYSTEM_PATH}` },
+      },
       cwd: '/',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: Infinity,
@@ -128,20 +161,20 @@ function macRun(bin: string, args: readonly string[], okCodes: readonly number[]
   }
 }
 
-/** Every process from one `ps -axo pid,ppid,pgid,time`. */
+/** Every process this user may read, from one `perl` call. */
 export function readMacProcessTable(): Map<number, MacProcess> {
-  const text = macRun('ps', ['-axo', 'pid,ppid,pgid,time'])
-  const [header = '', ...rows] = text.trimEnd().split('\n')
-  if (!/^\s*PID\s+PPID\s+PGID\s+TIME\s*$/.test(header))
-    throw new Error(`unexpected ps header: ${JSON.stringify(header)}`)
+  const [clock = '', ...rows] = macRun('perl', ['-e', MAC_PROCESS_TABLE_PERL]).trimEnd().split('\n')
+  const [hz] = wholeNumbers('hw.tbfrequency', clock, 1)
+  if (hz === 0) throw new Error('empty CPU answer: hw.tbfrequency 0')
   const procs = new Map<number, MacProcess>()
   for (const row of rows) {
-    const m = PS_ROW_RE.exec(row)
-    const ticks = m && psTicks(m[4]!)
-    if (!m || ticks === null) throw new Error(`unparseable ps row: ${JSON.stringify(row)}`)
-    procs.set(Number(m[1]), { ppid: Number(m[2]), pgrp: Number(m[3]), ticks })
+    const [pid, ppid, pgrp, ...times] = wholeNumbers('process table row', row, 7)
+    const ticks = (times.reduce((a, b) => a + b, 0) * TICKS_PER_SEC) / hz!
+    procs.set(pid!, { ppid: ppid!, pgrp: pgrp!, ticks })
   }
-  if (!procs.has(process.pid)) throw new Error('ps did not list this process')
+  // This process has used CPU itself: a zero there is a buffer nobody filled.
+  if (!procs.get(process.pid)?.ticks)
+    throw new Error('the process table holds no CPU time of this process')
   return procs
 }
 
@@ -204,6 +237,30 @@ export const macWords = (args: string): string[] => args.split(' ').filter(Boole
 export function parseMacEnviron(text: string, args: string): string | null {
   const all = macJoined(text)
   return all.startsWith(`${args} `) ? all.slice(args.length + 1) : null
+}
+
+interface MacRunProcess extends MacCommand {
+  readonly pgrp: number
+  /** The `NAME=value` entries joined by spaces; null where macOS shows none (another user's process, an Apple binary). */
+  readonly environ: string | null
+}
+
+/** Every process with its group and its environment, from two `ps` calls. One that started or ended in between is left out. */
+export function readMacRunProcesses(): Map<number, MacRunProcess> {
+  const text = macRun('ps', ['-axEww', '-o', 'pid=', '-o', 'pgid=', '-o', 'command='])
+  const commands = readMacCommands()
+  const procs = new Map<number, MacRunProcess>()
+  for (const row of text.split('\n')) {
+    if (!row.trim()) continue
+    const m = /^\s*(\d+)\s+(\d+)(?:\s+(.*))?$/s.exec(row)
+    if (!m) throw new Error(`unparseable ps row: ${JSON.stringify(row)}`)
+    const command = commands.get(Number(m[1]))
+    if (command === undefined) continue
+    const environ = command.args === '' ? null : parseMacEnviron(m[3] ?? '', command.args)
+    procs.set(Number(m[1]), { ...command, pgrp: Number(m[2]), environ })
+  }
+  if (!procs.has(process.pid)) throw new Error('ps did not list this process')
+  return procs
 }
 
 /** `parseMacEnviron` of a live process; ps exits 1 when the process is gone. */

@@ -40,18 +40,20 @@ import { joinedHeaderValue } from '../egress/wire-header-value.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import { cookieCodec } from '../auth/auth-credential-codec.ts'
 import type { CookieSlotScope } from './broker-hop-cookies.ts'
+import type { PersonaHopStanding } from './persona-session-window.ts'
 import {
   type PersonaRequest,
   type PersonaStoreHop,
   RenewedCookieLedger,
   type ScopedCookieMint,
 } from './renewed-cookie-lineage.ts'
+import { companionRenewalOf, renewalOf } from './companion-renewal-record.ts'
 import type { HmacDomainId } from '../../core/ports/arm-identity-port.ts'
 
 import type {
-  CompanionRenewal,
   HostPersonaBinding,
   HostWireAuthCustody,
+  NecessityProof,
   RefusalProof,
   SetCookieTransition,
   WireBindingHmac,
@@ -79,6 +81,7 @@ export interface RenewedPersonaCustody {
   readonly refusalProofs: readonly RefusalProof[]
   /** The app signs the persona in by these cookies alone and not by the vault cookies beside them. */
   readonly companionProven: boolean
+  readonly necessityProofs: readonly NecessityProof[]
 }
 
 /**
@@ -352,10 +355,13 @@ export type WireAuthJar =
       /** What this hop sent (a followed redirect may have rewritten the exchange's own request). */
       readonly request: PersonaRequest
       readonly status: number
+      /** `PersonaStoreResponse.sessionVerifiedAlive`. */
+      readonly sessionVerifiedAlive: boolean
       /** The hop answered, or was reached by, a followed redirect. */
       readonly inRedirectChain: boolean
       /** Every cookie name the persona's vault or the jar held when the hop was sent, whatever its path. */
       readonly heldCookieNames: ReadonlySet<string>
+      readonly standing: PersonaHopStanding
     }
   | { readonly kind: 'visitor' }
   | { readonly kind: 'other' }
@@ -427,6 +433,27 @@ const isAlteredHop = (input: WireAuthCustodyInput): boolean =>
   input.hostCookieSlotSwapped ||
   (input.jar.kind === 'persona_store' && input.jar.credentialsWithheld)
 
+const withoutVault = (a: VaultStampedAtom): VaultStampedAtom =>
+  a.vaultOrigin === 'pre_run_vault' ? { ...a, vaultOrigin: 'in_run_jar' } : a
+
+/**
+ * Whether the vault values of a hop without a renewed session cookie sign nobody in: the session they belong to is over,
+ * or each of them is a cookie the app named nobody by (a theme that outlived the session). One other vault value keeps
+ * them all: it may be the login. A hop the host changed, or one that may end the session itself, is read as sent.
+ */
+function ridesNoLogin(
+  ledger: RenewedCookieLedger,
+  hop: PersonaStoreHop,
+  standing: PersonaHopStanding,
+  atoms: readonly VaultStampedAtom[],
+): boolean {
+  if (hop.altered || standing === 'declared') return false
+  if (standing === 'ended') return true
+  return atoms
+    .filter(a => a.vaultOrigin === 'pre_run_vault')
+    .every(a => a.carrier === 'cookie' && ledger.isNonAuthSteady(hop, a.valueHmac))
+}
+
 /**
  * Stamp the hop's renewed session cookies, then file what the hop carried and what its response minted or ended. Runs
  * once per wire hop, followed redirects included, so a sign-out on an intermediate hop ends the lineage too.
@@ -459,24 +486,31 @@ export function noteRenewedCookies(
   ledger.notePersonaHop(hop, atoms, {
     request: input.jar.request,
     status: input.jar.status,
+    sessionEnded: input.jar.standing === 'ended',
+    sessionVerifiedAlive: input.jar.sessionVerifiedAlive,
     inRedirectChain: input.jar.inRedirectChain,
     setCookieUnparseable: issued.unparseable,
     clearedNames: transitions.flatMap(t => (t.kind === 'cleared' ? [t.name] : [])),
     mints: scopedMints(issued, input),
   })
-  if (renewed.size === 0) return { atoms: [...atoms], renewedPersona: null }
+  if (renewed.size === 0) {
+    const isSignedOut = ridesNoLogin(ledger, hop, input.jar.standing, atoms)
+    return { atoms: isSignedOut ? atoms.map(withoutVault) : [...atoms], renewedPersona: null }
+  }
   const links = [...renewed]
   const steady = atoms.filter(a => a.vaultOrigin === 'pre_run_vault').map(a => a.valueHmac)
   const roots = links.map(([, link]) => link.root)
   const { personaHandle, origin } = hop
-  const standing = ledger.companionStanding({ personaHandle, origin, steady, roots })
+  const cookies = { personaHandle, origin, steady, roots }
+  const isProven = ledger.companionStanding(cookies) === 'proven'
   return {
     atoms: atoms.map(a => (renewed.has(a) ? { ...a, vaultOrigin: 'renewed_persona_jar' } : a)),
     renewedPersona: {
       personaHandle,
-      companionProven: steady.length > 0 && standing === 'proven',
+      companionProven: steady.length > 0 && isProven,
+      necessityProofs: ledger.necessityOf(cookies),
       atomHmacs: links.map(([atom]) => atom.valueHmac),
-      rootHmacs: [...new Set(links.map(([, link]) => link.root))].sort(),
+      rootHmacs: [...new Set(roots)].sort(),
       jarId: custody.bind(runKey, JSON.stringify(['jar_id', hop.jarId])),
       cookieScopes: links
         .map(([atom, { scope }]) => JSON.stringify([atom.name, scope.path, scope.domain]))
@@ -670,38 +704,6 @@ export function projectWireAuthCustody(
     setCookieTransitions,
     ...(renewedPersona === null ? {} : { renewedPersona }),
   }
-}
-
-/** A session no refused read touched keeps the record it always had: `refusalProofs` is written only when non-empty. */
-function renewalOf({
-  refusalProofs,
-  personaHandle: _handle,
-  companionProven: _proven,
-  ...renewed
-}: RenewedPersonaCustody): CompanionRenewal {
-  return { ...renewed, ...(refusalProofs.length > 0 ? { refusalProofs } : {}) }
-}
-
-/**
- * The renewal proven beside the steady vault cookies `steady`. None on a liveness-ablated hop, beside a vault credential
- * on another carrier, where one value is both steady and a renewed cookie's root, or where more than one cookie was
- * renewed: no answer tells a preference among them from the session cookie (the kernel leaves out such a record).
- */
-function companionRenewalOf(
-  { renewedPersona, livenessAblatedAtomHmac, wireCredentialAtoms }: WireAuthCustody,
-  steady: ReadonlySet<WireBindingHmac>,
-): { readonly companionRenewal?: CompanionRenewal } {
-  if (renewedPersona?.companionProven !== true || livenessAblatedAtomHmac) return {}
-  const companionRenewal = renewalOf(renewedPersona)
-  if (companionRenewal.atomHmacs.length !== 1) return {}
-  const renewed = new Set(companionRenewal.atomHmacs)
-  const areCookies = wireCredentialAtoms.every(
-    a =>
-      a.carrier === 'cookie' ||
-      (a.vaultOrigin !== 'pre_run_vault' && !steady.has(a.valueHmac) && !renewed.has(a.valueHmac)),
-  )
-  const overlaps = [...renewed, ...companionRenewal.rootHmacs].some(h => steady.has(h))
-  return areCookies && !overlaps ? { companionRenewal } : {}
 }
 
 /**

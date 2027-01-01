@@ -156,6 +156,7 @@ describe('the write gate and a mailed link', () => {
     readSignInRequest({
       ...{ id: `hop-${++hops}`, method, url: new URL(url), destination: 'exact', target },
       ...{ headers: asRawCallerHeaders({}), body: { kind: 'none' } },
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
   const answered = { kind: 'answered', status: 303, redirect: null } as const
@@ -205,6 +206,7 @@ describe('the write gate and the button behind a mailed link', () => {
     readSignInRequest({
       ...{ id: `press-${++hops}`, method, url: new URL(path, APP), destination: 'exact', target },
       ...{ headers: asRawCallerHeaders({}), body: { kind: 'none' } },
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
   const answered = { kind: 'answered', status: 200, redirect: null } as const

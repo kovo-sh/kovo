@@ -6,7 +6,9 @@
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ReviewPacket } from '../../observability/post-loop-review.ts'
 import { drained } from '../../core/async/sliced-steps.ts'
+import { ContractViolationError } from '../../core/contracts/index.ts'
 import { withoutAcquitted } from './acquittal-cache.ts'
 import { withoutConvicted, type DecideWithout } from './conviction-cache.ts'
 import type { LeadJudgedOutcome } from './attorney-outcomes.ts'
@@ -17,7 +19,7 @@ import { priorExchangeBodiesOf } from './prior-exchange-bodies.ts'
 import { packetOf, sha256Of } from './review-packet.ts'
 import { DEFENSE_ATTORNEY_LABELS, type LabelPermutation } from './reviewer-reply.ts'
 import { spanClaimProbeOf } from './span-claim-check.ts'
-import { submitVerdictTool, type VerdictOffer } from './submit-verdict.ts'
+import { exchangeCountsOf, submitVerdictTool, type VerdictOffer } from './submit-verdict.ts'
 import type { ThinWireSettlement } from './thin-wire-effect.ts'
 import {
   exclusionDetailOf,
@@ -95,13 +97,15 @@ export function briefOfCase(
     readonly labels: LabelPermutation
   },
 ): AttorneyBrief {
-  const offer: VerdictOffer = { labels: call.labels, ...premise }
+  const { omittedExchanges, omittedCatalogSha256 } = doc
+  const offer: VerdictOffer = { labels: call.labels, ...exchangeCountsOf(doc), ...premise }
   return {
     leadId: call.leadId,
     system: defenseAttorneySystemPromptOf(),
     caseFile: projectDefenseCaseFile(doc),
     priorBodies: priorExchangeBodiesOf(doc),
     verdictTool: submitVerdictTool(offer),
+    ...{ omittedExchanges, omittedCatalogSha256 },
     ...offer,
   }
 }
@@ -133,19 +137,53 @@ function refusedOutcome(
   }
   return {
     kind: 'abstain',
-    abstention: { lead, assessment, reply: null, observedDenialCount: null, acquittalKey: null },
+    abstention: {
+      ...{ lead, assessment, reply: null, acquittalKey: null },
+      ...{ observedDenialCount: null, omittedExchangeCount: null, retrievedExchangeIds: null },
+    },
   }
 }
 
 /** A case over recorded exchanges whose capsule holds no probe exchange: nothing a reviewer or its check could read. */
 const PROBE_UNRESOLVED: LeadJudgedOutcome = { kind: 'suspected', reason: 'snapshot_unresolved' }
 
+type BuiltPacket =
+  | { readonly kind: 'built'; readonly brief: AttorneyBrief; readonly named: ReviewPacket }
+  | { readonly kind: 'faulted'; readonly error: unknown }
+
+function packetFor(
+  { lead, case: sealedCase }: Extract<ReviewIntake, { readonly kind: 'review' }>,
+  draw: HostDraw,
+): BuiltPacket {
+  try {
+    const brief = briefOfCase(sealedCase, { leadId: lead.id, labels: labelsOf(draw) })
+    return { kind: 'built', brief, named: packetOf(brief) }
+  } catch (error) {
+    return { kind: 'faulted', error }
+  }
+}
+
+/** How a lead whose own preparation threw leaves the pass. */
+export type LeadFaultOutcome = (leadId: string, error: unknown) => LeadJudgedOutcome
+
+/** The caller prepares one lead at a time, and isolates its fault itself. */
+const rethrown: LeadFaultOutcome = (_leadId, error) => {
+  throw error
+}
+
 /** {@link prepareInSteps}, all at once. */
 export const prepare = (pass: IntakePass, draw: HostDraw): PreparedPass =>
   drained(prepareInSteps(pass, draw))
 
-/** Build every brief BEFORE any call (one draw sequence: a seeded replay is exact), one lead or one brief per step. */
-export function* prepareInSteps(pass: IntakePass, draw: HostDraw): Generator<void, PreparedPass> {
+/**
+ * Build every brief BEFORE any call (one draw sequence: a seeded replay is exact), one lead or one brief per step. A lead
+ * that throws is decided by `faultedAs`, and the others go on; a broken runtime contract always ends the pass.
+ */
+export function* prepareInSteps(
+  pass: IntakePass,
+  draw: HostDraw,
+  faultedAs: LeadFaultOutcome = rethrown,
+): Generator<void, PreparedPass> {
   const { secrets, settledChoices, source } = pass
   let witnessesSettled = pass.leads.reduce(
     (n, lead) => n + (settledChoices.get(lead)?.witnessesRead ?? 0),
@@ -186,12 +224,22 @@ export function* prepareInSteps(pass: IntakePass, draw: HostDraw): Generator<voi
     return withoutConvicted(open, intakeHeadSha, source, decideWithout)
   }
   const intake: ReviewIntake[] = []
+  const decided: LeadJudgedOutcome[] = []
+  const fault = (leadId: string, error: unknown): void => {
+    if (error instanceof ContractViolationError) throw error
+    decided.push(faultedAs(leadId, error))
+  }
   for (const lead of pass.leads) {
-    intake.push(...decide([lead], []))
+    try {
+      for (const entry of decide([lead], [])) intake.push(entry)
+    } catch (error) {
+      fault(lead.id, error)
+    }
     yield
   }
-  intake.push(...decide([], source.boardLeads))
-  const decided: LeadJudgedOutcome[] = []
+  for (const entry of decide([], source.boardLeads)) intake.push(entry)
+  /** Argued, but its brief could not be built: its outcome says so, and no plan calls it reviewable. */
+  const unbriefed = new Set<ReviewIntake>()
   const briefed: BriefedCase[] = []
   for (const entry of intake) {
     switch (entry.kind) {
@@ -213,9 +261,15 @@ export function* prepareInSteps(pass: IntakePass, draw: HostDraw): Generator<voi
           decided.push(PROBE_UNRESOLVED)
           break
         }
-        const brief = briefOfCase(sealedCase, { leadId: lead.id, labels: labelsOf(draw) })
+        const packet = packetFor(entry, draw)
+        if (packet.kind === 'faulted') {
+          fault(lead.id, packet.error)
+          unbriefed.add(entry)
+          break
+        }
+        const { brief } = packet
         briefed.push({
-          ...packetOf(brief),
+          ...packet.named,
           entry,
           lead,
           question,
@@ -241,5 +295,6 @@ export function* prepareInSteps(pass: IntakePass, draw: HostDraw): Generator<voi
   }
   // Drawn after every first brief, so a second review never moves the draw of a first one.
   const reopenLabels = briefed.map(() => labelsOf(draw))
-  return { intake, decided, briefed, reopenLabels, witnessesSettled }
+  const planned = intake.filter(entry => !unbriefed.has(entry))
+  return { intake: planned, decided, briefed, reopenLabels, witnessesSettled }
 }

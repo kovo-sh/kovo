@@ -5,6 +5,8 @@
  *   1. a member that adds itself to a team reaches the reviewer, with the write as the only cause;
  *   2. a second write between the two answers is state pollution, whether or not the capsule saw it;
  *   3. a write on something else, a session that lapsed, a step-up and every missing control fail closed;
+ *      3b. one answer is enough where the write is nested under what it opens or closes, with no id in either address;
+ *      3c. one answer is not enough where the write names another object of the same collection;
  *   4. the exchange that handed an invite over is shown beside its redemption;
  *   5. doubt about one attempt's gain never drops another attempt of its lead that the doubt does not reach;
  *   6. a kernel code whose only cited change is the probe pollutes nothing, one that cites it as a witness still does.
@@ -49,12 +51,18 @@ const ROSTER = '/api/teams/8/members'
 /** The colour of team 8, which the same background job repaints. */
 const THEME = '/api/teams/8/theme'
 const INVITE = 'inv-9fK2xQ7LmZ4T'
+/** The caller's own team, which no address names by an id. */
+const [TEAM, CREW] = ['/api/team', '/api/team/members']
+
+/** Team 7 itself, by its path and by a query. */
+const [SEVENTH, BY_QUERY] = ['/api/teams/7', '/api/team-of?id=7']
 
 /** Team 7's documents are for its members. `POST members` never checks who adds whom: the flaw under test. */
 function appA(): RequestListener {
-  const members = new Set(['admin'])
+  const members = new Set(['admin', 'peer'])
   const roster = new Set(['admin'])
-  let theme = 'plain'
+  const crew = new Set(['admin'])
+  let [theme, motto] = ['plain', 'calm seas']
   return (req, res) => {
     const who = String(req.headers['x-user'] ?? '')
     let text = ''
@@ -67,10 +75,12 @@ function appA(): RequestListener {
       if (who === '') return answer(401, { error: 'sign in' })
       if (route === 'POST /reset') {
         members.clear()
-        members.add('admin')
+        members.add('admin').add('peer')
         roster.clear()
         roster.add('admin')
-        theme = 'plain'
+        crew.clear()
+        crew.add('admin')
+        ;[theme, motto] = ['plain', 'calm seas']
         return answer(200, { ok: true })
       }
       if (route === `GET ${DOCS}`)
@@ -87,6 +97,30 @@ function appA(): RequestListener {
         return answer(201, { invite: INVITE })
       if (route === `POST ${MEMBERS}`) members.add(String(body.user ?? who))
       // A background job adds the caller to the team as its unrelated write lands.
+      if (route === `GET ${TEAM}` || route === `PATCH ${TEAM}`) {
+        if (!crew.has(who)) return answer(403, { error: 'members only' })
+        if (req.method === 'PATCH') motto = String(body.motto)
+        return answer(200, { motto })
+      }
+      // Anybody may set any role: the same flaw. The job of the avatar also adds whoever books a `teamwork` session.
+      // Team 7 itself. Any write to a team, and that job, lets its sender into team 7, or takes `peer` out.
+      const isMotto = route === `PATCH ${SEVENTH}` && body.motto !== undefined
+      if (isMotto || route === `GET ${SEVENTH}` || route === `GET ${BY_QUERY}`) {
+        if (!members.has(who)) return answer(403, { error: 'members only' })
+        if (isMotto) motto = String(body.motto)
+        return answer(200, { motto })
+      }
+      if (/^(POST|PATCH) \/api\/(teams\/[78](\/(members|docs))?$|team-of)/.test(route)) {
+        if (body.role === 'none') members.delete('peer')
+        else members.add(who)
+      }
+      if (route === `POST ${CREW}` && body.role === 'none') crew.delete('member')
+      else if (
+        route === `POST ${CREW}` ||
+        route === `PUT ${CREW}/4` ||
+        route === 'POST /api/teamwork/members'
+      )
+        crew.add(who)
       if (route === 'PATCH /api/me/avatar') members.add(who)
       if (route === 'POST /api/teams/7/sudo') members.add(who)
       // Unrelated records that share a team's number, and the same job; `memberships`, `join` and `paint` name the team.
@@ -252,7 +286,7 @@ describe('1. a member that adds itself to a team', () => {
     assert.ok(intake.kind === 'review', JSON.stringify(intake))
     assert.deepEqual(intake.case.effect, {
       kind: 'authority_gain',
-      ...{ causeExchangeId: 'w', probeExchangeId: 'w' },
+      ...{ change: 'read_opened', causeExchangeId: 'w', probeExchangeId: 'w' },
       ...{ beforeRefusedExchangeId: 'before', afterServedExchangeId: 'after' },
       grantee: { kind: 'actor' },
       ...{ superiorServedExchangeId: 'superior', anonRefusedExchangeId: 'anon' },
@@ -282,6 +316,7 @@ describe('1. a member that adds itself to a team', () => {
     const wire = await wireOf([SUPERIOR, ANON, guest(REFUSED), add, guest(SERVED)])
     const { wire: settled } = settleWitnessEffect(capsuleOf(wire), WIRE_ONLY, runOf(wire))
     assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain')
+    assert.ok(settled.effect.change === 'read_opened')
     assert.deepEqual(settled.effect.grantee, { kind: 'persona', handle: 'guest' })
   })
 
@@ -453,6 +488,154 @@ describe('3. what is no gain', () => {
     const wire = await wireOf(ROUND)
     assert.equal(settledOf(capsuleOf(wire), []).settled, 'source_only')
     assert.equal((await settle(ROUND, null)).settled, 'source_only')
+  })
+})
+
+describe('3b. one answer before a write nested under what it opens, neither naming an id', () => {
+  const join = (path: string): Step => ['w', 'member', 'POST', path, { role: 'operator' }]
+  const reading = (w: Step): Step[] => [
+    ...([
+      ['superior', 'admin', 'GET', TEAM],
+      ['anon', null, 'GET', TEAM],
+    ] as const),
+    ...([['before', 'member', 'GET', TEAM], w, ['after', 'member', 'GET', TEAM]] as const),
+  ]
+  const editing = (w: Step): Step[] => [
+    ['before', 'member', 'PATCH', TEAM, { motto: 'fair winds' }],
+    w,
+    ['seen', 'admin', 'GET', TEAM],
+    ['after', 'member', 'PATCH', TEAM, { motto: 'fair winds' }],
+    ['shown', 'admin', 'GET', TEAM],
+  ]
+  const changeOf = async (steps: readonly Step[]) => {
+    const wire = await wireOf(steps)
+    const snapshot = capsuleOf(wire)
+    const { wire: settled } = settleWitnessEffect(snapshot, WIRE_ONLY, runOf(wire))
+    const isGain = settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain'
+    return {
+      admitted: controlGapEffectOf(snapshot, probeOf(snapshot)).kind,
+      change: isGain ? settled.effect.change : settled.kind,
+    }
+  }
+
+  test('TP: a read and a write are opened', async () => {
+    assert.deepEqual(await changeOf(reading(join(CREW))), {
+      ...{ admitted: 'authority_gain', change: 'read_opened' },
+    })
+    assert.deepEqual(await changeOf(editing(join(CREW))), {
+      ...{ admitted: 'authority_gain', change: 'persisted_write_opened' },
+    })
+  })
+
+  test('TP: a read is taken from somebody else', async () => {
+    const steps: Step[] = [
+      ['joined', 'member', 'POST', CREW, { role: 'operator' }],
+      ['anon', null, 'GET', THEME],
+      ['before', 'member', 'GET', TEAM],
+      ['w', 'guest', 'POST', CREW, { role: 'none' }],
+      ['after', 'member', 'GET', TEAM],
+      ['superior', 'admin', 'GET', TEAM],
+      ['alive', 'member', 'GET', THEME],
+    ]
+    assert.deepEqual(await changeOf(steps), {
+      ...{ admitted: 'authority_gain', change: 'read_withdrawn' },
+    })
+  })
+
+  test('CLEAN: an address that only starts with the same letters, beside a job that moved the line', async () => {
+    for (const steps of [reading, editing])
+      assert.deepEqual(await changeOf(steps(join('/api/teamwork/members'))), {
+        ...{ admitted: 'none', change: 'source_only' },
+      })
+  })
+
+  test('CLEAN: another write between the two answers', async () => {
+    const [superior, anon, before, w, after] = reading(join(CREW)) as [Step, Step, Step, Step, Step]
+    const { admitted, change } = await changeOf([superior, anon, before, OTHER_WRITE, w, after])
+    assert.deepEqual([admitted, change], ['none', 'refused'])
+  })
+})
+
+describe('3c. one answer before a write on another object of the same collection', () => {
+  type Write = readonly [method: string, path: string, sent?: object]
+  const settledFor = async (steps: readonly Step[]) => {
+    const wire = await wireOf(steps)
+    const snapshot = capsuleOf(wire)
+    const { wire: settled } = settleWitnessEffect(snapshot, WIRE_ONLY, runOf(wire))
+    const isGain = settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain'
+    const { kind } = controlGapEffectOf(snapshot, probeOf(snapshot))
+    return [kind, isGain ? settled.effect.change : settled.kind]
+  }
+  const opening = (read: string, [method, path, sent]: Write) =>
+    settledFor([
+      ['superior', 'admin', 'GET', read],
+      ['anon', null, 'GET', read],
+      ['before', 'member', 'GET', read],
+      ['w', 'member', method, path, { role: 'operator', ...sent }],
+      ['after', 'member', 'GET', read],
+    ])
+  const withdrawing = (read: string, [method, path]: Write) =>
+    settledFor([
+      ['anon', null, 'GET', THEME],
+      ['before', 'peer', 'GET', read],
+      ['w', 'guest', method, path, { role: 'none' }],
+      ['after', 'peer', 'GET', read],
+      ['superior', 'admin', 'GET', read],
+      ['alive', 'peer', 'GET', THEME],
+    ])
+  const editing = ([method, path]: Write) =>
+    settledFor([
+      ['before', 'member', 'PATCH', SEVENTH, { motto: 'fair winds' }],
+      ['w', 'member', method, path, { role: 'operator' }],
+      ['seen', 'admin', 'GET', SEVENTH],
+      ['after', 'member', 'PATCH', SEVENTH, { motto: 'fair winds' }],
+      ['shown', 'admin', 'GET', SEVENTH],
+    ])
+  /** A write on team `n` itself, and one nested under it. */
+  const onTeam = (n: number): Write[] => [
+    ['PATCH', `/api/teams/${n}`],
+    ['POST', `/api/teams/${n}/members`],
+  ]
+  const NOTHING = ['none', 'source_only']
+
+  test('CLEAN: an opened read of team 7 beside a write on team 8; TP: on team 7', async () => {
+    for (const [read, ...more] of [
+      [SEVENTH],
+      [DOCS, ['POST', '/api/teams/8/docs'], ['PATCH', '/api/teams/8/docs']],
+    ] as [string, ...Write[]][])
+      for (const w of [...onTeam(8), ...more])
+        assert.deepEqual(await opening(read, w), NOTHING, `${read} ${w[1]}`)
+    for (const w of onTeam(7))
+      assert.deepEqual(await opening(SEVENTH, w), ['authority_gain', 'read_opened'], w[1])
+  })
+  test('CLEAN: a withdrawn read of team 7 beside a write on team 8; TP: on team 7', async () => {
+    for (const read of [SEVENTH, DOCS])
+      for (const w of [...onTeam(8), ['POST', '/api/teams/8/docs'] as const])
+        assert.deepEqual(await withdrawing(read, w), NOTHING, `${read} ${w[1]}`)
+    for (const w of onTeam(7))
+      assert.deepEqual(await withdrawing(SEVENTH, w), ['authority_gain', 'read_withdrawn'], w[1])
+  })
+  test('CLEAN: an opened write on team 7 beside a write on team 8; TP: on team 7', async () => {
+    for (const w of onTeam(8)) assert.deepEqual(await editing(w), NOTHING, w[1])
+    for (const w of onTeam(7))
+      assert.deepEqual(await editing(w), ['authority_gain', 'persisted_write_opened'], w[1])
+  })
+  test('CLEAN: team 8 named by a query or a body; TP: team 7, or no other team', async () => {
+    const OPENED = ['authority_gain', 'read_opened']
+    for (const w of [
+      ['POST', '/api/team-of?id=8'],
+      ['POST', '/api/team-of/members?id=8'],
+      ['POST', '/api/team-of', { id: 8 }],
+    ] as Write[])
+      assert.deepEqual(await opening(BY_QUERY, w), NOTHING, w[1])
+    for (const path of ['/api/team-of/members?id=7', '/api/team-of/members'])
+      assert.deepEqual(await opening(BY_QUERY, ['POST', path]), OPENED, path)
+    assert.deepEqual(await opening(TEAM, ['PUT', `${CREW}/4`]), OPENED, 'an id of a member alone')
+  })
+  test('TP: two refusals before a write on team 8 are enough, whatever it addresses', async () => {
+    const again: Step = ['before-1', 'member', 'GET', DOCS]
+    const other: Step = ['w', 'member', 'POST', '/api/teams/8/members', { role: 'operator' }]
+    assert.deepEqual(await settle([SUPERIOR, ANON, again, REFUSED, other, SERVED]), GAINED)
   })
 })
 

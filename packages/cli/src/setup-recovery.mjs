@@ -7,11 +7,33 @@ import { keyMark } from './found-model-key.mjs'
 import { noteKeyRefused } from './key-line.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { keyReceived } from './model-key-state.mjs'
-import { isOpenRouter, KEY_STEP, keyName, keyStepTitle, OPENROUTER_PLACE, placeRecord, recordedPlace, wantedPlace } from './model-providers.mjs'
-import { dropPendingKey, isPidAlive, pendingKeyPlace, pendingKeyRecord, readSignInState, waitingResult } from './openrouter-signin.mjs'
+import {
+  isOpenRouter,
+  KEY_STEP,
+  keyName,
+  keyStepTitle,
+  OPENROUTER_PLACE,
+  placeRecord,
+  recordedPlace,
+  wantedPlace,
+} from './model-providers.mjs'
+import {
+  dropPendingKey,
+  pendingKeyPlace,
+  pendingKeyRecord,
+  signInNow,
+} from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
-import { isPassed, loadSetupState, remediation, RESUME, SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
+import {
+  isPassed,
+  loadSetupState,
+  remediation,
+  RESUME,
+  SKIPPABLE_STEPS,
+  STEP_COMMANDS,
+  stoppedData,
+} from './setup-state.mjs'
 import { failedProvider, recordSignInFailure, signInFailureMessage } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack-engine.mjs'
 import { assertNever, CliError } from './util.mjs'
@@ -21,17 +43,33 @@ export const STEP_COMMAND_RESUME = 'kovo setup --json'
 export const normalizeRemediation = items =>
   items.map(item => remediation(item.text ?? item.title ?? item.why, item.command))
 export const completed = details => ({ kind: /** @type {const} */ ('done'), details })
-export const failed = (reason, fixes) => ({ kind: /** @type {const} */ ('failed'), reason, remediation: fixes })
-export const needsHuman = (reason, action) => ({ kind: /** @type {const} */ ('needs_human'), reason, action })
+export const failed = (reason, fixes) => ({
+  kind: /** @type {const} */ ('failed'),
+  reason,
+  remediation: fixes,
+})
+export const needsHuman = (reason, action) => ({
+  kind: /** @type {const} */ ('needs_human'),
+  reason,
+  action,
+})
 export const FINISH_MODEL_KEY = SKIPPABLE_STEPS.model_key
 export function skippedFixes(state) {
   return state.steps.model_key.status === 'skipped'
-    ? [remediation(`Add the ${keyName(wantedPlace(state))} now, or later in the dashboard`, FINISH_MODEL_KEY)]
+    ? [
+        remediation(
+          `Add the ${keyName(wantedPlace(state))} now, or later in the dashboard`,
+          FINISH_MODEL_KEY,
+        ),
+      ]
     : []
 }
 /** @param {import('./model-providers.mjs').ModelPlace} place */
 const skipModelKey = place =>
-  remediation(`Skip for now and add the ${keyName(place)} later in the dashboard`, 'kovo setup --json --skip-model-key')
+  remediation(
+    `Skip for now and add the ${keyName(place)} later in the dashboard`,
+    'kovo setup --json --skip-model-key',
+  )
 export const AFTER_SIGN_IN = 'Check again after the browser sign-in'
 export const AFTER_TYPED_KEY = 'Check again after you typed the key'
 /**
@@ -55,23 +93,49 @@ const waitNext = (reason, action) => {
  */
 const modelKeyFixes = (first, place) => [
   first,
-  remediation(isOpenRouter(place) ? 'Give Kovo an existing OpenRouter key instead' : `Give Kovo another ${keyName(place)}`,
-    'kovo setup --json --key-stdin'),
+  remediation(
+    isOpenRouter(place)
+      ? 'Give Kovo an existing OpenRouter key instead'
+      : `Give Kovo another ${keyName(place)}`,
+    'kovo setup --json --key-stdin',
+  ),
   skipModelKey(place),
 ]
 
+/** What an agent does with the code that the user brings; they answer in the chat, so it waits for nothing. */
+export const PASTE_CODE = {
+  ...remediation(
+    'Once the user has pasted the code into the chat, run this with it',
+    'kovo setup --json --signin-code <code>',
+  ),
+  byHand: remediation(
+    'Give Kovo the code from another terminal',
+    'kovo setup --json --signin-code <code>',
+  ),
+}
+
+/**
+ * An open sign-in link. @param {string} reason
+ * @param {{ action: string, url: string, way: import('./openrouter-signin.mjs').SignInWay }} link
+ * @param {string} command @param {import('./model-providers.mjs').ModelPlace} place
+ */
+const linkOutcome = (reason, { action, url, way }, command, place) => ({
+  ...needsHuman(reason, action),
+  fixes: modelKeyFixes(way === 'code' ? PASTE_CODE : waitForKey(command, AFTER_SIGN_IN), place),
+  data: { signInUrl: url, ...(way === 'code' ? {} : { next: waitNext(reason, action) }) },
+})
+
 /**
  * The URL of a browser sign-in listener that is still waiting, else null. Over SSH (without `--browser-signin`) a
- * localhost link would open on the wrong computer, so none is offered.
+ * localhost link would open on the wrong computer, so none is offered. One whose page shows a code needs its explanation, which the
+ * next setup call gives with the link.
  * @param {import('./setup-jobs.mjs').JobCtx} ctx @param {string} home @param {object} flags
  * @returns {string | null}
  */
 export function liveSignInUrl(ctx, home, flags) {
   if (isRemoteSession(ctx.env) && !flags['browser-signin']) return null
-  const nowMs = ctx.now()
-  const state = readSignInState(home)
-  if (state?.kind !== 'waiting' || state.expiresAt <= nowMs || !isPidAlive(state.pid)) return null
-  return state.url
+  const state = signInNow(home, ctx.now())
+  return state?.kind === 'waiting' && state.way !== 'code' ? state.url : null
 }
 
 /**
@@ -80,62 +144,91 @@ export function liveSignInUrl(ctx, home, flags) {
  *   setup call no longer looks for a key
  * @param {import('./model-providers.mjs').ModelPlace} [place] whose key it is about
  */
-export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME, place = OPENROUTER_PLACE) {
+export function modelOutcome(
+  result,
+  liveUrl,
+  command = STEP_COMMAND_RESUME,
+  place = OPENROUTER_PLACE,
+) {
   if (result.kind === 'ready') {
     // A low credit is still a saved key: the step is done and `model-credit.mjs` carries the warning.
     const { source, profileId, profileName, model, credit } = result
-    return completed({ source, profileId, profileName, model, credit, ...placeRecord(recordedPlace(result)) })
+    return completed({
+      source,
+      profileId,
+      profileName,
+      model,
+      credit,
+      ...placeRecord(recordedPlace(result)),
+    })
   }
   if (result.kind === 'needs_human') {
+    if (result.url !== null) return linkOutcome(result.reason, result, command, place)
     // A sign-in link gives an OpenRouter key only.
-    const url = result.url ?? (isOpenRouter(place) ? liveUrl : null)
-    const reason = result.url === null && url !== null ? `${result.reason} Or sign in to OpenRouter at ${url}` : result.reason
+    const url = isOpenRouter(place) ? liveUrl : null
+    const reason =
+      url !== null ? `${result.reason} Or sign in to OpenRouter at ${url}` : result.reason
     return {
       ...needsHuman(reason, result.action),
       // Kovo still has to say why the key given to this call was refused, so a wait would end at once.
-      fixes: result.url === null
-        ? modelKeyFixes(remediation(isOpenRouter(place) ? AFTER_SIGN_IN : `Ask for the ${keyName(place)} again`, command), place)
-        : modelKeyFixes(waitForKey(command, AFTER_SIGN_IN), place),
-      data: { signInUrl: url, ...(result.url === null ? {} : { next: waitNext(reason, result.action) }) },
+      fixes: modelKeyFixes(
+        remediation(
+          isOpenRouter(place) ? AFTER_SIGN_IN : `Ask for the ${keyName(place)} again`,
+          command,
+        ),
+        place,
+      ),
+      data: { signInUrl: url },
     }
   }
-  if (result.kind === 'remote' || result.kind === 'key_line') {
+  if (result.kind === 'key_line') {
     // Once the step has passed, only this command takes up a key. A `kovo wait` for it waits all the same (`key-line.mjs`).
     const waits = command === STEP_COMMAND_RESUME
-    const isSignInLeft = result.kind === 'remote'
-    const after = isSignInLeft
-      ? 'Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)'
-      : 'Check again after the user ran it'
-    const remote = isSignInLeft || result.remote
+    const after = 'Check again after the user ran it'
     return {
       ...needsHuman(result.reason, result.action),
       fixes: [
         // The USER types this line in their own terminal: it reads the key from the keyboard, never from the agent.
         // The message already says where the key comes from and what the prompt does.
-        remediation('The user (not the agent) runs this in their own terminal: relay it in full, then wait', result.command),
+        remediation(
+          'The user (not the agent) runs this in their own terminal: relay it in full, then wait',
+          result.command,
+        ),
         waits ? waitForKey(command, after) : remediation(after, command),
-        ...(isSignInLeft ? [remediation('Use the browser sign-in anyway (port forwarded)', `${command} --browser-signin`)] : []),
         skipModelKey(place),
       ],
-      data: { signInUrl: null, ...(remote ? { remote } : {}), ...(waits ? { next: waitNext(result.reason, result.action) } : {}) },
+      data: {
+        signInUrl: null,
+        ...(result.remote ? { remote: true } : {}),
+        ...(waits ? { next: waitNext(result.reason, result.action) } : {}),
+      },
     }
   }
   // The window after a Windows restart: the user reads about the sign-in where their agent can explain it.
   if (result.kind === 'in_chat') {
-    const [what, gives] = isOpenRouter(place) ? ['OpenRouter sign-in', 'link'] : [keyName(place), 'line to type']
+    const [what, gives] = isOpenRouter(place)
+      ? ['OpenRouter sign-in', 'link']
+      : [keyName(place), 'line to type']
     const back = `Go back to your coding agent: it explains why Kovo needs it and gives you the ${gives}.`
-    return { ...needsHuman(`The ${what} is next. ${back}`, back), fixes: [], data: { signInUrl: null } }
+    return {
+      ...needsHuman(`The ${what} is next. ${back}`, back),
+      fixes: [],
+      data: { signInUrl: null },
+    }
   }
   // Its own envelope: the recorded failure first, then the explanation with the fresh listener's URL.
   if (result.kind === 'retry') {
-    const reason = `${signInFailureMessage(result.failure)} ${waitingResult(result.url, true).reason}`
-    return {
-      ...needsHuman(reason, result.action),
-      fixes: modelKeyFixes(waitForKey(command, AFTER_SIGN_IN), place),
-      data: { signInUrl: result.url, next: waitNext(reason, result.action), signIn: { kind: 'retry', failure: result.failure } },
-    }
+    const link = linkOutcome(
+      `${signInFailureMessage(result.failure)} ${result.reason}`,
+      result,
+      command,
+      place,
+    )
+    return { ...link, data: { ...link.data, signIn: { kind: 'retry', failure: result.failure } } }
   }
-  const fixes = normalizeRemediation(result.remediation).map(fix => (fix.command === STEP_COMMAND_RESUME ? { ...fix, command } : fix))
+  const fixes = normalizeRemediation(result.remediation).map(fix =>
+    fix.command === STEP_COMMAND_RESUME ? { ...fix, command } : fix,
+  )
   return failed(result.reason, [...fixes, skipModelKey(place)])
 }
 
@@ -147,9 +240,10 @@ export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME, pla
  */
 export function keyRedoData(state, outcome) {
   const redo = { step: /** @type {const} */ ('model_key'), command: FINISH_MODEL_KEY }
-  const next = outcome.kind === 'needs_human'
-    ? { kind: outcome.kind, ...redo, reason: outcome.reason, action: outcome.action }
-    : { kind: /** @type {const} */ ('run'), ...redo }
+  const next =
+    outcome.kind === 'needs_human'
+      ? { kind: outcome.kind, ...redo, reason: outcome.reason, action: outcome.action }
+      : { kind: /** @type {const} */ ('run'), ...redo }
   return { ...stoppedData(state, next), ...outcome.data }
 }
 
@@ -219,7 +313,12 @@ export async function saveKeptKey(ctx, home, deps) {
   if (saved.kind !== 'blocked' || !saved.answered) return { ...saved, mark }
   dropPendingKey(home, kept)
   // With the step passed, an earlier key (or the "later") is still what counts.
-  const failure = { stage: saved.stage, reason: saved.reason, at: new Date(ctx.now()).toISOString(), ...failedProvider(place) }
+  const failure = {
+    stage: saved.stage,
+    reason: saved.reason,
+    at: new Date(ctx.now()).toISOString(),
+    ...failedProvider(place),
+  }
   if (isPassed(loadSetupState(home, ctx.now()).steps.model_key)) noteKeyRefused(home, failure)
   else recordSignInFailure(home, failure, ctx.now())
   const signsIn = isOpenRouter(place)
@@ -227,7 +326,12 @@ export async function saveKeptKey(ctx, home, deps) {
     ...saved,
     mark,
     reason: `${saved.reason} Kovo did not keep that key: ${signsIn ? 'sign in again, or give another one' : 'give another one'}.`,
-    remediation: [{ title: signsIn ? 'Sign in to OpenRouter again' : `Give another ${keyName(place)}`, command: STEP_COMMAND_RESUME }],
+    remediation: [
+      {
+        title: signsIn ? 'Sign in to OpenRouter again' : `Give another ${keyName(place)}`,
+        command: STEP_COMMAND_RESUME,
+      },
+    ],
   }
 }
 
@@ -252,12 +356,22 @@ export function emitRuntimeIssue(emit, state, step, result) {
   const next =
     issue.kind === 'failed'
       ? { kind: /** @type {const} */ ('run'), step, command }
-      : { kind: /** @type {const} */ ('needs_human'), step, reason: issue.reason, action: issue.action, command }
+      : {
+          kind: /** @type {const} */ ('needs_human'),
+          step,
+          reason: issue.reason,
+          action: issue.action,
+          command,
+        }
   return emit(
     issue.kind === 'failed' ? 'env_missing' : 'needs_human',
     issue.reason,
     { ...stoppedData(state, next), ...('data' in issue ? issue.data : {}) },
-    issue.kind === 'failed' ? issue.remediation : 'fixes' in issue ? issue.fixes : [remediation(issue.action)],
+    issue.kind === 'failed'
+      ? issue.remediation
+      : 'fixes' in issue
+        ? issue.fixes
+        : [remediation(issue.action)],
   )
 }
 
@@ -271,28 +385,42 @@ export function runtimeOutcome(result) {
     case 'ready': {
       // A runtime that reused a sandbox from an earlier install, restarted it, or ends at logout, says so (`details.notice`), never silently.
       const { reuse } = result
-      const notice = joinNotices([restartNotice(result), reuse && reuse.kind !== 'fresh' ? reuse.notice : result.notice])
-      return completed(notice === undefined ? { engine: result.engine } : { engine: result.engine, notice })
+      const notice = joinNotices([
+        restartNotice(result),
+        reuse && reuse.kind !== 'fresh' ? reuse.notice : result.notice,
+      ])
+      return completed(
+        notice === undefined ? { engine: result.engine } : { engine: result.engine, notice },
+      )
     }
     case 'blocked':
       // With a root script the reason lists its changes and their undo: never cut short.
       if ('script' in result) {
         const reason = redactText(result.reason, { max: Number.POSITIVE_INFINITY })
-        return { ...failed(reason, normalizeRemediation(result.remediation)), data: { sandboxScript: result.script } }
+        return {
+          ...failed(reason, normalizeRemediation(result.remediation)),
+          data: { sandboxScript: result.script },
+        }
       }
       return failed(redactText(result.reason), normalizeRemediation(result.remediation))
     case 'needs_human':
       return {
         ...needsHuman(result.reason, result.action),
         // Only the Linux runtime hands the user a root script, and other routes (`later`) whose commands cannot run yet.
-        fixes: [remediation(result.action, result.resumeCommand), ...normalizeRemediation('later' in result ? result.later : [])],
+        fixes: [
+          remediation(result.action, result.resumeCommand),
+          ...normalizeRemediation('later' in result ? result.later : []),
+        ],
         ...('script' in result ? { data: { sandboxScript: result.script } } : {}),
       }
     case 'restart_required':
       // Linux says why, and the next setup call simply runs the step again. Only Windows gets the restart hand-off
       // (`handleRestart`: restart choices, a logon task that resumes setup).
       if ('reason' in result)
-        return { ...needsHuman(result.reason, result.action), fixes: [remediation(result.action, result.resumeCommand)] }
+        return {
+          ...needsHuman(result.reason, result.action),
+          fixes: [remediation(result.action, result.resumeCommand)],
+        }
       return {
         kind: /** @type {const} */ ('restart_required'),
         reason: 'Windows needs a restart to finish preparing the sandbox.',

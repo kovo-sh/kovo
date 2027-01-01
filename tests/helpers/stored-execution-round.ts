@@ -4,6 +4,7 @@
  * fakes.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import type { PersonaPrivilege } from '../../src/domain/persona.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import type {
@@ -19,13 +20,15 @@ import {
 import type { ProveBrowserPort } from '../../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
+import { kisExchanges } from '../../src/server/storage/schema.ts'
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { attestedLivePages } from './attested-live-page.ts'
 import { sealedLoad, sealedProveRun } from './browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './browser-visit-outcome.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './kis-inline-read.ts'
-import { liveKisTapsOver } from './live-kis-taps.ts'
+import { liveKisTapsOfRun } from './live-kis-taps.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
+import { realRunStore } from './real-run-store.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 export const PRIVILEGED = 'xss_stored_privileged_writer'
@@ -134,21 +137,20 @@ export async function settledRound({ writer, viewer }: RoundShape) {
   return { outcome, request, shape: { writer, viewer } }
 }
 
-/** The capsule the live taps persist for `request`, under the run's persona roster. */
+/** The capsule the live taps persist for `request` in the run store, under the run's persona roster, read back. */
 export async function sealed(
   request: BrowserExecCausalRequest,
   { writer, viewer }: RoundShape,
 ): Promise<KernelInputSnapshotV1> {
-  const rows: string[] = []
+  using teardown = new DisposableStack()
+  // The save thread remembers which bodies a run already has: every store is a run of its own.
+  const runId = `stored-round-${randomUUID()}`
+  const { store } = realRunStore(fn => teardown.defer(fn), { runs: [runId] })
   const resolved = (p: Principal) =>
     ({ tenantRef: p.tenant ?? 't-a', privilege: p.privilege }) as unknown as ResolvedPersona
-  const { taps, settled } = liveKisTapsOver(
-    {
-      insertKernelInputSnapshot: row => {
-        rows.push(inlineInsertedSnapshotJson(row))
-        return { ...row, id: 'kis-1', attemptIndex: 1, createdAt: new Date(0).toISOString() }
-      },
-    },
+  const { taps, settled } = liveKisTapsOfRun(
+    store,
+    runId,
     new Map([
       ['writer', resolved(writer)],
       ['viewer', resolved(viewer)],
@@ -156,7 +158,10 @@ export async function sealed(
   )
   taps.onCausalProofEvaluated(request, createKernel().evaluateCausalProof(request))
   await settled()
-  const snapshot = parseKernelInputSnapshot(rows[0]!)
+  const [row] = store.listKernelInputSnapshots(runId)
+  assert.ok(row, 'the capsule is stored')
+  const exchanges = store.db.select().from(kisExchanges).all()
+  const snapshot = parseKernelInputSnapshot(inlineInsertedSnapshotJson({ ...row, exchanges }))
   assert.ok(snapshot?.causal)
   return snapshot
 }

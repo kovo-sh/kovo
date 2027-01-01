@@ -146,8 +146,9 @@ export interface RoundReauthFacts {
  * Auto re-auth of the next hop of a round whose oracle ends no session by contract (a universal round declares none), from
  * runtime facts alone: `disabled` when a re-minted login would mask a session end the round's own probe caused.
  *   - A `user.freshSession()` persona is never re-logged in: its one login is what the script watches.
- *   - On a fork, a persona the fork served before the round's probe is not re-logged in after it. The fork dies with the
- *     round, so the shared session is safe; a persona first heard from after the probe still signs in on that fork.
+ *   - On a fork, a persona the fork served before the round's session end is not re-logged in after it: the arm the script
+ *     named `revocationEvent`, else its probe. The fork dies with the round, so the shared session is safe; a persona first
+ *     heard from after it still signs in on that fork.
  * On the live target every other persona keeps broker re-auth: its session is the run's, and may simply have expired.
  */
 export function roundHopAutoReauth(
@@ -157,12 +158,15 @@ export function roundHopAutoReauth(
   if (round.freshSessions.has(hop.persona))
     return { kind: 'disabled', counter: 'coding_prove.fresh_session.auto_reauth_disabled' }
   if (!hop.onFork) return { kind: 'broker' }
-  // Before the probe is recorded nothing it caused can be masked; a round with several rejects as ambiguous anyway.
+  // Before that arm is recorded nothing it caused can be masked; a round with several rejects as ambiguous anyway.
   const slot = probeSlotOf(round.exchanges)
-  if (slot.kind !== 'one') return { kind: 'broker' }
+  const cause =
+    round.exchanges.find(e => e.roleTag === 'revocationEvent') ??
+    (slot.kind === 'one' ? slot.probe : undefined)
+  if (cause === undefined) return { kind: 'broker' }
   const wasAlive = round.exchanges.some(
     e =>
-      e.seq < slot.probe.seq &&
+      e.seq < cause.seq &&
       e.actorPersona === hop.persona &&
       round.forkedIds.has(e.exchangeId) &&
       wasServed(e),

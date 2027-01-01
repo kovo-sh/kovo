@@ -580,6 +580,7 @@ test('5. a violation explains why the restriction denies this actor, and the che
       'EXPLICIT_RESTRICTION_VIOLATED',
       'INSUFFICIENT_EVIDENCE',
     ],
+    ...{ timelineCount: 0, omittedCount: 0 },
     ...WRITE_PREMISE,
   })
   assert.ok(JSON.stringify(parameters).includes("why that restriction denies this actor's role"))

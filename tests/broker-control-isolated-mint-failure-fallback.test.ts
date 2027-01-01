@@ -262,6 +262,7 @@ test(
       ...{ startedAt: 900, wireCookies: { sent: new Map(), jarAdopts: false } },
       callerAuthHeaders: [],
       withheldAuthHeaders: [],
+      declared: false,
       servedGeneration: UNATTRIBUTED_GENERATION,
     }
     new PersonaAuthCustody().isolatedRelogin(exchange, failed, host)

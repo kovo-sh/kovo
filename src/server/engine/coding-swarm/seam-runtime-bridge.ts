@@ -446,12 +446,18 @@ export function buildCodingSwarmRuntimeFromSeam(
   const surfaceLedger = openSurfaceLedger(st)
   const personaIds = new Set(personas.prove.map(p => p.id))
   const hopTap = createRouteHopTap(st.bump)
-  const { send, proveSend, servedIdParamsOf } = createSeamSend(
+  const { send, proveSend, servedIdParamsOf, newCredentialLinks } = createSeamSend(
     st,
     personaIds,
     (hop, sent) => hopTap.record(hop, sent),
     seam.v9Transport!,
   )
+  const unlink = hopTap.subscribe(() => {
+    for (const link of newCredentialLinks()) {
+      surfaceLedger.recordCredentialLink(link)
+      st.bump('surface.credential_links')
+    }
+  })
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
   const repoRoot = targetModeRepoRoot(contract.targetMode)
   const vault = createSeamVaultPort(st, allowedOrigins)
@@ -628,6 +634,7 @@ export function buildCodingSwarmRuntimeFromSeam(
         await disposeSeamWorkspace(workspace)
       }
       const final = snapshot()
+      unlink()
       surfaceLedger.dispose()
       duplicates.dispose()
       escalation.dispose()

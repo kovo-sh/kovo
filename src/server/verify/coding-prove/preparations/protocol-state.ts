@@ -151,10 +151,10 @@ export async function protocolStateDiffAfterControl(
   if (slot !== null && slot !== BYSTANDER_READ) return
   const declared = input.oracle
   if (state.explore || declared === undefined) return
-  const named = protocolSubOracleOf(
-    { oracle: declared, ...(input.mode === undefined ? {} : { mode: input.mode }) },
-    state,
-  )
+  const named = protocolSubOracleOf({
+    oracle: declared,
+    ...(input.mode === undefined ? {} : { mode: input.mode }),
+  })
   const sealed = () => (slot === null ? sealedSubOracleOf(state) : 'forced_session_invalidation')
   const oracle = named ?? (isUniversalProveOracle(declared) ? sealed() : null)
   // Another sub-oracle's round may name the slot by mistake: its own legs follow its own control only.
@@ -164,7 +164,7 @@ export async function protocolStateDiffAfterControl(
 
 /** Hook 2: the host legs a tag-free `kovo.diff` round leaves to the host go out before the round is shaped. */
 export const prepare: ArmPrepare<TranscriptRound> = async ({ core, state, input }) => {
-  const oracle = protocolSubOracleOf(input, state)
+  const oracle = protocolSubOracleOf(input)
   if (oracle !== null) await HOST_LEGS[oracle].beforeSettle(core, state)
   return { kind: 'ready', evidence: { kind: 'transcript' } }
 }

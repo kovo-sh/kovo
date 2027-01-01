@@ -197,6 +197,8 @@ export function createSeamRoundCustody(
       open: sharedPersonas => broker.openSessionEndingRound(st.runId, sharedPersonas),
       addressesSharedPrincipal: (pathname, sharedPersonas) =>
         broker.addressesSharedPrincipal(st.runId, pathname, sharedPersonas),
+      verifySessions: (session, leaseOn, signal) =>
+        broker.verifyRoundSessions(st.runId, roundSessionBrokerHandle(session), leaseOn, signal),
     },
     redeemedTokens: redeemedTokenPort(broker, st.runId),
     originQuiesce,

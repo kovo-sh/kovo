@@ -3,7 +3,7 @@
  * `JwtOauthBypassCausalRequest` from the round's role-tagged arms and its own wire facts; the kernel's
  * `evaluateCausalProof` (`settleCausalProofRequest` -> `adaptJwtOauthBypass` over the causal evaluator) settles it
  * (P2-2B-2: the ONLY verdict source of a `jwt_oauth_bypass` round; no legacy sub-oracle remains):
- *  - the forgery: the declared tamper kind as the host-forged technique, the exact token the probe's single
+ *  - the forgery (the kernel reads signed / unsecured off the token, never off a script label): the exact token the probe's single
  *    representable carrier atom (`Authorization: Bearer`, one cookie pair, 2B-Pre-2k2 the one custom header whose whole
  *    value is the attested JWS, or C-44 the one query / form / JSON body slot holding it) put on the wire, bound to the broker's attested probe JWS by its SHA-256, plus
  *    the target-issued JWS digests of the round and the run (`served_jws_digests` custody);
@@ -13,6 +13,7 @@
  *    one is the named miss `delta_mint_missing`), or (2B-Pre-2k2) a read probe's `baseline_private_leaf_read` of the
  *    `baseline` arm, withheld from both denied controls. The shared protocol decoder, never the HTTP method, classes the
  *    probe (a `POST /graphql` query is a read), exactly as the kernel's `privateLeafStage` re-checks it;
+ *  - the probe's JWS header custody (S3-D): a token under any non-shaping header name is that round's credential atom;
  *  - header repetition seals: a case-folded repeated request header on the probe or the control is ambiguous (a
  *    first-wins server may read the other copy), so no carrier is derived from it.
  * Every producer miss is an explicit `unarmed` reason (the round is refused, never confirmed); only the kernel settles.
@@ -21,6 +22,7 @@
  * ext host emits no counter (unchanged). The capture is not yet a kernel input.
  */
 import { createHash } from 'node:crypto'
+import type { NonShapingHeaderName } from '../../boundary/transport/broker-wire-custody.ts'
 import type { CausalProofFacadeResult, JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import {
   jwsIn,
@@ -28,6 +30,7 @@ import {
   requestSlotJws,
   type SlotRequest,
 } from '../../kernel/support/jwt-wire-carrier.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import {
   captureIdpIssuanceLedger,
   idpIssuanceReadLabel,
@@ -68,6 +71,8 @@ export interface JwtCausalArms {
 export interface JwtCausalCustody {
   /** SHA-256 (hex) of the probe's single attested compact JWS (`null`: none or ambiguous: an opaque credential). */
   readonly probeJwsSha256: string | null
+  /** The header that carried the probe's attested JWS (`null`: none did; the token rides the query or body). */
+  readonly probeJwsHeader: NonShapingHeaderName | null
   readonly servedJwsDigests: readonly string[]
 }
 
@@ -119,11 +124,7 @@ export type JwtCausalUnarmedReason =
 /** The causal arming of one round: a named producer miss, or the kernel request. */
 export type JwtCausalArming = CausalArming<JwtCausalUnarmedReason, JwtOauthBypassCausalRequest>
 
-/** The causal adapter's host-forged technique (every legacy `JwtTamperKind` is one). */
-export type JwtForgeTechnique = Extract<
-  JwtOauthBypassCausalRequest['forgery'],
-  { readonly kind: 'host_forged' }
->['technique']
+type LedgerExchange = ReturnType<typeof roundFactExchanges>[number]
 
 type Carried = Pick<JwtOauthBypassCausalRequest, 'carrier'> & { readonly token: string }
 
@@ -202,7 +203,6 @@ export function buildJwtOauthBypassCausalRequest(
   round: CausalDeltaEffectRound,
   arms: JwtCausalArms,
   custody: JwtCausalCustody,
-  tamperKind: JwtForgeTechnique,
 ): JwtCausalArming {
   const { baseline, probe, invalidControl, unauthControl } = arms
   if (repeatsHeaderName(probe) || repeatsHeaderName(invalidControl))
@@ -214,8 +214,7 @@ export function buildJwtOauthBypassCausalRequest(
   if (effect.kind === 'not_applicable') return unarmed('delta_mint_missing')
   if (effect.kind !== 'armed') return effect
   if (named.size !== Object.keys(arms).length) return unarmed('role_arms_not_distinct')
-  if (custody.probeJwsSha256 === null && carriesSecondJws(probe))
-    return unarmed('second_jws_in_request')
+  if (carriesSecondJws(probe)) return unarmed('second_jws_in_request')
   const carried = carriedToken(probe, custody.probeJwsSha256)
   if (typeof carried === 'string') return unarmed(carried)
   if (custody.probeJwsSha256 === null || sha256Hex(carried.token) !== custody.probeJwsSha256)
@@ -227,7 +226,7 @@ export function buildJwtOauthBypassCausalRequest(
     carrier: carried.carrier,
     forgery: {
       kind: 'host_forged',
-      technique: tamperKind,
+      technique: 'token_derived',
       token: carried.token,
       custody: { kind: 'served_jws_digests', digests: [...custody.servedJwsDigests] },
       invalidControl: invalidControl.exchangeId,
@@ -237,6 +236,37 @@ export function buildJwtOauthBypassCausalRequest(
     premises: [],
   }
   return { kind: 'armed', request }
+}
+
+/**
+ * S3-D: the round ledger with the probe's JWS header read as the credential header it is. The broker attests credential
+ * header names per exchange (a fixed vocabulary plus the vault's), so a token under the app's own header name reaches the
+ * kernel as a plain header. Every exchange that carries the attested header names it as a credential, and the two forged
+ * arms, whose values the script sent, get the broker's own HMAC atom of it. Scoped to this round: another oracle's round
+ * may carry a public JWS (an anonymous API key) in such a header and stay credential-free.
+ */
+function withJwsHeaderCustody<X extends LedgerExchange>(
+  ledger: readonly X[],
+  { probe, invalidControl }: JwtCausalArms,
+  header: NonShapingHeaderName | null,
+  bind: ProveHostCore['bindWireValue'],
+): readonly X[] {
+  if (header === null || header === 'cookie') return ledger // a cookie pair is its own broker atom already
+  const forged = new Set([probe.exchangeId, invalidControl.exchangeId])
+  return ledger.map(x => {
+    const value = headerCI(x.requestHeaders, header)
+    if (value === '') return x
+    const attestedAuthHeaders = [...new Set([...(x.attestedAuthHeaders ?? []), header])]
+    const plane = x.wireAuthCustody
+    if (plane.kind !== 'projected' || !forged.has(x.exchangeId))
+      return { ...x, attestedAuthHeaders }
+    const atoms = plane.custody.wireCredentialAtoms
+    if (atoms.some(a => a.carrier === 'header' && a.name === header))
+      return { ...x, attestedAuthHeaders }
+    const atom = { carrier: 'header', name: header, valueHmac: bind(value) } as const
+    const custody = { ...plane.custody, wireCredentialAtoms: [...atoms, atom] }
+    return { ...x, attestedAuthHeaders, wireAuthCustody: { kind: 'projected', custody } }
+  })
 }
 
 /** A round's causal settlement: the producer's named miss, or the kernel's verdict (confirmed or refused). */
@@ -255,7 +285,6 @@ export function settleJwtOauthBypassCausal(
   state: RoundState,
   arms: JwtCausalArms,
   custody: JwtCausalCustody,
-  tamperKind: JwtForgeTechnique,
 ): JwtCausalSettlement {
   const idpIssuance = captureIdpIssuanceLedger(core.planeCaptures)
   if (idpIssuance.kind === 'captured')
@@ -264,9 +293,14 @@ export function settleJwtOauthBypassCausal(
     )
   const round = {
     exchanges: state.exchanges,
-    ledger: roundFactExchanges(core, state),
+    ledger: withJwsHeaderCustody(
+      roundFactExchanges(core, state),
+      arms,
+      custody.probeJwsHeader,
+      core.bindWireValue,
+    ),
     deltaMints: state.deltaMints.values(),
   }
-  const arming = buildJwtOauthBypassCausalRequest(round, arms, custody, tamperKind)
+  const arming = buildJwtOauthBypassCausalRequest(round, arms, custody)
   return settleCausalArming(core, { scope: 'causal_jwt', refusal: 'rejected' }, arming)
 }

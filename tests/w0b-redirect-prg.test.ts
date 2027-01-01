@@ -8,7 +8,6 @@ import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { redirectTargetOf } from '../src/server/core/http/redirect-location.ts'
 import { parseVariantOperationKey } from '../src/server/core/url/lead-operation-key.ts'
-import { unprovedServedWritesOf } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
@@ -16,6 +15,11 @@ import {
   surfaceCheckpointOf,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { servedLeadRowsOf } from '../src/server/engine/coding-swarm/served-lead-rows.ts'
+import {
+  openActedWritesOf,
+  openOpOf,
+  owingOf,
+} from '../src/server/engine/coding-swarm/unproved-operations.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
@@ -74,7 +78,9 @@ function surface(ledger = new RunSurfaceLedger()) {
       return row
     },
     redirectOps: () => rootFrontierOf(adapter.tally()).unprovedRedirectOps,
-    servedWrites: () => unprovedServedWritesOf(adapter.tally().open).map(r => r.op),
+    /** The acted writes, and those of them whose access claim is open. */
+    actedWrites: () => openActedWritesOf(adapter.tally().open).map(openOpOf),
+    servedWrites: () => owingOf(openActedWritesOf(adapter.tally().open), 'authz').map(openOpOf),
     /** The routes of the `served_2xx` rows that one anchored lead on each of `routes` gets. */
     leadRows: (...routes: string[]) => {
       const { board } = factBoundBoard()
@@ -202,6 +208,7 @@ describe('a write answered by Post/Redirect/Get', () => {
     assert.deepEqual(s.leadRows(...WRITES, 'DELETE /notes'), [...WRITES, 'DELETE /notes'])
     s.refute(WRITES[0]!, 'mia')
     assert.deepEqual(s.servedWrites(), ['DELETE /notes', WRITES[1]], 'a settled claim leaves')
+    assert.deepEqual(s.actedWrites(), ['DELETE /notes', ...WRITES], 'its other claims stay')
   })
 
   it('clean twin: a write bounced to a sign-in, moved on, or a redirected read is neither', () => {
@@ -213,8 +220,8 @@ describe('a write answered by Post/Redirect/Get', () => {
     s.send('GET /read', 'mia', 302, { location: '/other' })
     s.send('POST /nowhere', 'mia', 302)
     for (const op of ['POST /bounced', 'POST /cleared', 'POST /visitor'])
-      assert.equal(s.row(op).noWriteCarriedOut, true, op)
-    assert.deepEqual(s.servedWrites(), [])
+      assert.deepEqual(s.row(op).actedBasis, { kind: 'not_acted' }, op)
+    assert.deepEqual(s.actedWrites(), [])
     const ops = [
       'POST /bounced',
       'POST /cleared',

@@ -3,7 +3,7 @@
  *
  *   - the Root footer carries `anchored_dirs=<n>/<total>`, `unsent_operations=<N>` and `live_routes=<N>` (raw facts, never a gate);
  *   - a worker-events push names the same frontier whatever slots are busy;
- *   - a child's prose-only reply gets no Root narration notice (its one warning: `WorkerTurnShape.endWarning`); the Turn-0 prompt head is byte-identical.
+ *   - a child's prose-only reply is narration (its session ends only by `end_task`); the Turn-0 prompt head is byte-identical.
  */
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
@@ -21,6 +21,8 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { EMPTY_TALLY, emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
+import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import type { SubWorkerDuty } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
@@ -41,7 +43,14 @@ function harness(o: { active: number }) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -86,20 +95,25 @@ describe('Root untouched-surface raw facts', () => {
         untriedServedWrites: [],
         untriedFamilyWrites: [],
         unprovedServedReads: [],
-        unsentMutatingOps: [],
-        unsentSourceReads: [],
         unsentForms: [],
         unsentAllowed: [],
         unprovedRedirectOps: [],
-        unplacedGraphqlOps: [],
         unprovedNonAuthzOps: [],
       })
   })
 })
 
 describe('child prose-only reply', () => {
-  it('is no Root narration: a child gets no narration notice', () => {
-    assert.equal(narrationNotice({ kind: 'subworker', brief: 'probe' }), null)
+  it('is narration: the session stays open until end_task, and only a prover reads how many leads wait', () => {
+    const { board } = factBoundBoard()
+    const notice = (duty: SubWorkerDuty) =>
+      narrationNotice({ kind: 'subworker', duty, brief: 'probe' }, board)
+    const open =
+      '[host notice] No tool called (narration only). The session stays open until end_task.'
+    assert.equal(notice('prover'), open)
+    board.postLead('w9', 'src', 'no owner check', { kind: 'model_authored' })
+    assert.equal(notice('prover'), `${open}\nopen_leads=1`)
+    assert.equal(notice('auditor'), open)
   })
 
   it('the Turn-0 prompt head is byte-identical and carries no per-session counts', () => {
@@ -118,8 +132,8 @@ describe('child prose-only reply', () => {
       kernel: { listOracles: () => ['bola'], runProofScript: async () => ({ confirmed: false }) },
       telemetry: { recordCounter: () => {} },
     } as unknown as WorkerPromptRuntime
-    const before = buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_verify')
-    assert.equal(buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_verify'), before)
+    const before = buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_prover')
+    assert.equal(buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_prover'), before)
     assert.equal(before.includes('prove_calls=0'), false)
   })
 })

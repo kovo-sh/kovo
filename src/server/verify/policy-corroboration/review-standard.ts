@@ -76,6 +76,8 @@ VIOLATION. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of
   (d) this handler exposes or changes live authentication or authorization authority of a different principal, or writes a
       higher role or privilege binding onto this actor's own account or membership, without an active grant on the path
       that both authorizes managing that target in scope and holds or dominates the target principal and any granted tier.
+      Minting a key, token, invite or other credential whose scopes or permissions production code honors above the actor's
+      own tier is such a write, unless a ceiling check, at the mint or at use, caps them at that tier.
       (d) alone needs no guarded sibling; any other record, however sensitive, needs (a), (b) or (c). Never a violation under
       (d): own-account credential maintenance without raising privilege, intentional self-service enrollment or feature
       opt-in, downgrading or revoking a privilege, re-sending a tier the actor already holds, or a masked or withheld value
@@ -98,6 +100,11 @@ path, query and body select):
   deliberately projects the actor's own tenant's records down to a reduced set of fields, a role-gated detail read guards
   the full record, and the response carries none of the fields only that detail read serves. A guard omitted on a direct
   record lookup, or a list that serves the withheld fields, is not one.
+EXEMPTION FIRST. When the executed branch takes an explicit early-return exemption or a documented open-mode opt-in that
+production code places before the cited restriction, and this request meets its condition, that restriction is bypassed by
+design there: the label is INTENTIONALLY_OPEN_OR_UNSPECIFIED, never EXPLICIT_RESTRICTION_VIOLATED, under UNAUTHENTICATED WRITE
+too, unless the exemption covers another configuration or path, is a missing scope (NOT GRANTS), or is met merely because
+the caller left out or chose the value the restriction checks.
 ${ADJUDICATION_FACTS_GUIDE}FACTS. These never pair with EXPLICIT_RESTRICTION_VIOLATED: checked_and_held, \
 public_lookup_or_form_defaults, every
 executedBranchPolicy other than restricted_or_bypassed, every restrictionBasis other than
@@ -121,7 +128,8 @@ GRANTS. Each makes the access INTENTIONALLY_OPEN_OR_UNSPECIFIED:
 - An active runtime grant: a verified capability/share token for this request, an isPublic/visibility check satisfied by
   this record, a matched collaborator/ACL/role grant for this actor, or self-scoping to the caller's own records
   (except under (d) when a grant fails the privilege-domination ceiling or self-scoping lets the caller raise its own
-  privilege tier).
+  privilege tier). A token or secret that the "possible sources of values the probe presented" trace to an unguarded read by
+  this actor is no such grant, unless production code intentionally discloses it to this actor class.
 - A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority
   only within the actor's own tenant: it is NEVER a grant over another tenant's records. Platform-global authority is the
   one exception: production code on the executed branch, in a shared policy or an inline branch in the handler itself,

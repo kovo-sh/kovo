@@ -8,8 +8,6 @@
  * prove host's `provePriorRunGrants` packages it and the kernel's own `sealFactCustodyView` decides completeness.
  * Defensive QA verification only: benign GETs against one host-owned loopback fixture.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -17,22 +15,13 @@ import { after, before, test } from 'node:test'
 
 import { isFactResponseBinary } from '../src/server/verify/fact-response-custody.ts'
 import { octetFaithfulResponseBody } from '../src/server/boundary/transport/broker-response-custody.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { sealFactCustodyView } from '../src/server/kernel/support/scoped-capability-lattice.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('c10v3-rc1-binary-wire-bytes', after)
+import { watchedRun } from './helpers/watched-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -59,61 +48,6 @@ after(async () => {
 })
 
 const PERSONA = 'sibling'
-/** A bearer persona: prior-run grants keep only persona-attributed hops (a sibling worker's explore download). */
-const sibling = {
-  id: `persona-${PERSONA}`,
-  handle: PERSONA,
-  roleLabel: 'admin',
-  privilege: 'admin',
-  tenantRef: 'tenant-a',
-  get originAllowlist() {
-    return [origin]
-  },
-  authKind: 'bearer',
-  headerName: null,
-  secret: 'tok-sibling-3e7a91',
-  canaryMarkers: [],
-}
-
-function egressCtx(factLog: HostFactLog): V9EgressCtx {
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map([[PERSONA, sibling as unknown as ResolvedPersona]]),
-  }
-  let n = 0
-  return {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({
-        rejectUnauthorized: false,
-        storage: brokerStore,
-      }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: 'run-c10v3-rc1', scopeRevision: 1 },
-    assignmentId: 'asg-c10v3-rc1',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
-}
-
 const NO_PERSONAS = {
   personaInfoOf: () => ({ tenant: null, role: null }),
   credentialFingerprintOf: () => null,
@@ -149,9 +83,20 @@ function recordXls(log: HostFactLog, exchangeId: string, body: string): void {
   })
 }
 
-test('a complete 5,120-octet non-UTF-8 download records exactly its declared octets and reads whole', async () => {
-  const log = new HostFactLog()
-  const res = await createV9BrokerTransport(egressCtx(log))({
+test('a complete 5,120-octet non-UTF-8 download records exactly its declared octets and reads whole', async t => {
+  // A bearer persona: prior-run grants keep only persona-attributed hops (a sibling worker's explore download).
+  const sibling = { handle: PERSONA, tenantRef: 'tenant-a', secret: 'tok-sibling-3e7a91' }
+  const reports = [
+    'broker.response.binary_secret_scrub_checked',
+    'broker.response.binary_preserved',
+  ]
+  const { egress } = watchedRun(
+    t,
+    { origins: [origin], personas: [{ ...sibling, authKind: 'bearer' }] },
+    { reports },
+  )
+  const log = egress.factLog
+  const res = await createV9BrokerTransport(egress)({
     round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
     origin,
@@ -162,13 +107,13 @@ test('a complete 5,120-octet non-UTF-8 download records exactly its declared oct
   })
   assert.equal(res.status, 200)
 
-  const fact = log.getExchange('bx-1')
+  const fact = log.getExchange(res.exchangeId)
   assert.ok(fact?.rawResponseBody, 'the egress recorded the response body into the run fact log')
   assert.equal(Buffer.byteLength(fact.rawResponseBody, 'utf8'), DECLARED)
   assert.ok(fact.rawResponseBody.startsWith('Sheet1 ledger-row '), 'text runs stay verbatim')
   assert.equal(isFactResponseBinary(fact), true, 'the live egress stamps binary custody')
 
-  const text = kernelResponseTexts(log).get('bx-1')
+  const text = kernelResponseTexts(log).get(res.exchangeId)
   assert.equal(
     typeof text,
     'string',

@@ -96,6 +96,7 @@ async function ruling(
     target: 'subresource',
     headers: asRawCallerHeaders({ 'Content-Type': 'application/json', authorization }),
     body: { kind: 'bytes', bytes: Buffer.from(body) },
+    sentBy: 'app_page',
     declaredHeaders: { operator: asRawCallerHeaders({}), lab },
   })
   return await gate.withSubmit(SECRET, 5, () => gate.onBeforeRequest(asked))

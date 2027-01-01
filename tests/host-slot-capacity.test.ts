@@ -40,7 +40,8 @@ const fast = (await import('../scripts/run-fast-tests.mjs' as string)) as {
   createHostTestSlotPool(env: NodeJS.ProcessEnv): TestSlotCustody | null
 }
 const ROOT = resolve(import.meta.dirname, '..')
-const onLinux = { skip: existsSync('/proc/self/stat') ? false : 'needs procfs' }
+/** For the one case that reads `/proc/stat` itself. */
+const onLinux = { skip: existsSync('/proc/stat') ? false : 'needs /proc/stat' }
 
 /** The recorded gate node: 32 CPUs under a 27-core quota, 29 busy, all 21 slots held. */
 const CORES = 27
@@ -49,22 +50,46 @@ const BUSY = 29
 const HELD = 21
 
 test('the recorded busy node offers fewer slots; an idle one keeps the ceiling', () => {
-  const at = (outsideCores: number) => planHostSlotCapacity({ cores: CORES, outsideCores }).slots
+  const plan = (cores: number, outsideCores: number) =>
+    planHostSlotCapacity({ system: 'linux', cores, outsideCores }).slots
+  const at = (outsideCores: number) => plan(CORES, outsideCores)
   assert.equal(hostTestSlotCount({ nproc: CORES }), 21)
   assert.equal(at(BUSY - HELD * 1.22), 18, 'test children charged at the 1.22-core estimate')
   assert.equal(at(BUSY - 14), 6, 'every gate process together burnt 14 cores')
   assert.equal(at(0), 21)
   assert.equal(at(0.5), 21, 'background noise inside the unshared fifth costs nothing')
   assert.equal(at(CPUS), 4, 'the heaviest child still fits a saturated node')
-  assert.equal(planHostSlotCapacity({ cores: 2, outsideCores: 9 }).slots, 1)
+  assert.equal(plan(2, 9), 1)
   assert.throws(() => at(Number.NaN), RangeError)
   assert.equal(hostTestSlotCount({ nproc: CORES, envSlots: '40' }), 40, 'operator override')
+})
+
+test('a Mac takes outside load from all its cores, up to the same ceiling', () => {
+  const at = (system: 'linux' | 'darwin', outsideCores: number) =>
+    planHostSlotCapacity({ system, cores: 10, outsideCores }).slots
+  assert.deepEqual([at('darwin', 2), at('linux', 2)], [8, 6])
+  assert.deepEqual([at('darwin', 0), at('darwin', 5)], [8, 5])
+  assert.equal(at('darwin', 10), 4, 'the heaviest child still fits a saturated Mac')
+
+  // The same through the live reading: ten windows of 2 busy cores.
+  const live = (system: 'linux' | 'darwin') => {
+    let windows = 0
+    const read = createHostSlotCapacity({
+      ...{ system, cores: () => 10, statCores: () => 10, load1: () => 0 },
+      cpuTimes: () => ({ busy: windows * 200, total: windows * 1000, outranked: 0 }),
+      now: () => windows * CPU_SAMPLE_MS,
+    })
+    for (; windows < 10; windows++) read()
+    return read().slots
+  }
+  assert.deepEqual([live('darwin'), live('linux')], [8, 6])
 })
 
 test('the live reading scales by the CPUs /proc/stat covers, ignores one-slot noise and recovers', () => {
   let now = 0
   let times: LoadSample = { busy: 0, total: 0, outranked: 0 }
   const probe: OutsideLoadProbe = {
+    system: 'linux',
     cores: () => CORES,
     statCores: () => CPUS,
     cpuTimes: () => times,
@@ -160,6 +185,7 @@ function scriptedOutside() {
   let now = 0
   let times: LoadSample = { busy: 0, total: 0, outranked: 0 }
   const probe = (landing: boolean): OutsideLoadProbe => ({
+    system: 'linux',
     cores: () => CPUS,
     statCores: () => CPUS,
     cpuTimes: () => (landing ? times : { ...times, outranked: 0 }),
@@ -318,7 +344,7 @@ test('the outranked slices are metered from the first sample, across a slice tha
   assert.equal(createOutrankedCpu({ kind: 'none' }).ticks(), 0)
 })
 
-test('a merge gate says which rule its capacity followed; other runs say nothing', onLinux, () => {
+test('a merge gate says which rule its capacity followed; other runs say nothing', () => {
   const env = () => ({ KOVO_CACHE_DIR: tempDir(), KOVO_MERGE_GATE: '1' })
   const tree = cgroupTree(GATE_SCOPE_CPU_WEIGHT.landing)
   const landing = hostTestSlots(env(), tree.rank())
@@ -361,7 +387,7 @@ test('a merge gate says which rule its capacity followed; other runs say nothing
   assert.equal(line(null), formatTestSlotStats(stats))
 })
 
-test('procTreeTicks counts each process once, for its nearest root', onLinux, () => {
+test('procTreeTicks counts each process once, for its nearest root', () => {
   const me = process.pid
   const own = (roots: number[]) => procTreeTicks(new Set(roots)).get(me) ?? 0
   const before = own([me])
@@ -401,22 +427,18 @@ test('the CLI prints the live host pool; KOVO_TEST_SLOTS fixes it', onLinux, asy
   assert.equal(gate.reservedSlots, Math.min(gate.slots, 8))
 })
 
-test(
-  'dead slot claims (runners killed before release) hold no slot and never discount the host load',
-  onLinux,
-  () => {
-    const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22): no live process can hold it
-    const dir = join(tempDir(), 'test-slots')
-    mkdirSync(dir)
-    const claims = 1024 // far above any load average, so counting them as holders would zero the outside load
-    for (let i = 0; i < claims; i++) writeFileSync(join(dir, `slot-${i}`), `${dead}\n`)
-    const pool = hostTestSlots({ KOVO_CACHE_DIR: dirname(dir) })
-    const r = pool.read() // inside the first CPU window: the load1 warmup reading
-    const load1 = loadavg()[0]
-    assert.ok(r.kind === 'live' && r.source === 'load1-warmup', JSON.stringify(r))
-    assert.ok(Math.abs(r.outsideCores - load1) < 0.5, `outside ${r.outsideCores} vs load1 ${load1}`)
-  },
-)
+test('dead slot claims (runners killed before release) hold no slot and never discount the host load', () => {
+  const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22) and macOS PID_MAX (99999): no live process can hold it
+  const dir = join(tempDir(), 'test-slots')
+  mkdirSync(dir)
+  const claims = 1024 // far above any load average, so counting them as holders would zero the outside load
+  for (let i = 0; i < claims; i++) writeFileSync(join(dir, `slot-${i}`), `${dead}\n`)
+  const pool = hostTestSlots({ KOVO_CACHE_DIR: dirname(dir) })
+  const r = pool.read() // inside the first CPU window: the load1 warmup reading
+  const load1 = loadavg()[0]
+  assert.ok(r.kind === 'live' && r.source === 'load1-warmup', JSON.stringify(r))
+  assert.ok(Math.abs(r.outsideCores - load1) < 0.5, `outside ${r.outsideCores} vs load1 ${load1}`)
+})
 
 // A runner nested in a plain `node --test` suite (worker-self-check.sh, a shell) leaves the host's shared resources to
 // the outer run, as in the gate, whose hermetic suites carry a sandboxed cache dir. It used to queue on the host pool,

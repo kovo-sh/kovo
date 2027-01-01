@@ -71,6 +71,7 @@
 #     # batches pulled ahead of need until END (scripts/lib/fast-test-file-stream.mts; coordinator gate-batch-dispatch.mts)
 #     # with --json (pre-enqueue shard): markers go to stderr, stdout is the one report, and a real failure stops the
 #     # stream only after every delivered file ran, so the report names every failing file
+#     # and --batch-receipts: one receipt line per finished file list, before the report (lib/fast-test-batch-receipts.mts)
 #   bash scripts/run-fast-tests.sh --suites-only --update-timings-seed   # refresh scripts/fast-test-timings.json
 set -uo pipefail
 
@@ -103,6 +104,7 @@ FORBID_KERNEL_VERDICTS=0
 ONLY_FILES=()
 FILES_FROM=""
 FILES_STREAM=""
+BATCH_RECEIPTS=0
 UI_MODE="exclude"
 POOL_MODE=0
 PRINT_TIMEOUTS=0
@@ -134,6 +136,7 @@ while [[ $# -gt 0 ]]; do
     --files-from) FILES_FROM="${2:?--files-from requires a file path}"; shift 2;;
     --files-from=*) FILES_FROM="${1#--files-from=}"; shift;;
     --files-stream) FILES_STREAM="${2:?--files-stream requires a token}"; shift 2;;
+    --batch-receipts) BATCH_RECEIPTS=1; shift;;
     --pool) POOL_MODE=1; shift;;
     --no-pool) POOL_MODE=0; shift;;
     --json) JSON_OUT=1; shift;;
@@ -166,6 +169,10 @@ fi
 if [[ -n "$FILES_STREAM" ]]; then
   (( SCOPED_MODE == 0 && POOL_MODE == 0 )) && [[ -z "$SHARD_SPEC" ]] \
     || { echo "FAIL: --files-stream cannot be combined with --files, --pool or --shard" >&2; exit 2; }
+fi
+if (( BATCH_RECEIPTS == 1 )) && [[ -z "$FILES_STREAM" || "$JSON_OUT" != 1 ]]; then
+  echo "FAIL: --batch-receipts requires --files-stream and --json" >&2
+  exit 2
 fi
 
 # Share one V8 cache with hermetic children in EVERY run mode, so this sits above the scoped exec: it exports or unsets
@@ -394,12 +401,13 @@ export FAST_TEST_ALLOW_CHROMIUM="${KOVO_FAST_TEST_ALLOW_CHROMIUM:-0}"
 export FAST_TEST_POOL="$POOL_MODE"
 export FAST_TEST_PRINT_TIMEOUTS="$PRINT_TIMEOUTS"
 export FAST_TEST_FILES_STREAM="$FILES_STREAM"
+export FAST_TEST_BATCH_RECEIPTS="$BATCH_RECEIPTS"
 UI_PINNED_JOINED="$(printf '%s\n' "${UI_TIER_PINNED[@]}")"
 export UI_PINNED_JOINED
 
 node --input-type=module <<'EOF'
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { availableParallelism, hostname, loadavg, tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -434,6 +442,7 @@ const {
   buildHermeticTestEnv,
   prepareHermeticTestDir,
   parseTapOutput,
+  skippedCaseNames,
 } = profileMod
 
 const testsDirArg = process.env.FAST_TEST_DIR || 'tests'
@@ -785,8 +794,12 @@ const poolSchedulerPath = resolve(repoRoot, 'scripts/pool-scheduler.mjs')
 
 function relPathInsideRepo(p) {
   if (!p) return ''
-  const rel = relative(repoRoot, resolve(p)).split(sep).join(posix.sep)
-  return rel && !rel.startsWith('..') && !rel.startsWith('/') ? rel : null
+  // repoRoot is the real path; `p` may name the same folder through a link (macOS: /tmp -> /private/tmp).
+  for (const abs of [resolve(p), ...(existsSync(p) ? [realpathSync(p)] : [])]) {
+    const rel = relative(repoRoot, abs).split(sep).join(posix.sep)
+    if (rel && !rel.startsWith('..') && !rel.startsWith('/')) return rel
+  }
+  return null
 }
 
 if (
@@ -1503,6 +1516,7 @@ function evaluateFileExecution(file, execRes) {
     quarantinedFail: quarantinedFailures.length,
     skipped: skippedCases.length,
     todo: skippedCases.filter(c => c.status === 'todo').length,
+    skippedNames: skippedCaseNames(parsed.cases),
     unlistedFailures,
     quarantinedFailures,
     nowPassingQuarantined,
@@ -1690,9 +1704,29 @@ async function retryContendedTimeouts(failed) {
   if (out.kind === 'cleared') contendedCleared.push(...out.cleared)
   return out.ok
 }
+// The report's row of a result. limitMs (stuck limit; UI: wall cap), loadPerCore (host load at the file's end): read by
+// lib/pre-enqueue-slow-tests.mts.
+const fileRowOf = r => ({
+  file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, todo: r.todo ?? 0, ok: r.ok,
+  skippedNames: r.skippedNames ?? null,
+  mode: r.mode || 'isolated',
+  limitMs: isUiTierFile(r.file) ? FILE_WALL_MS : FILE_STUCK_MS,
+  loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),
+})
+const writeMarker = jsonOut ? line => writeFdAllSync(2, `${line}\n`) : line => console.log(line)
+const batchReceipts = process.env.FAST_TEST_BATCH_RECEIPTS === '1'
+  ? (await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-batch-receipts.mts')).href)).createBatchReceipts({
+      token: filesStreamToken,
+      head: onlyFilesRaw,
+      rowOf: fileRowOf,
+      drift: () => diffBenchResultsState(benchResultsBefore, snapshotBenchResultsState()),
+      write: writeMarker,
+    })
+  : null
 // Streamed (fail-fast) flake retries, merged into the end-of-run retry report below.
 const streamRetries = []
 async function admitStreamedFiles(files) {
+  batchReceipts?.deliver(files)
   const missing = files.filter(f => !existsSync(testFileAbs(f)))
   if (missing.length > 0) throw new Error(`streamed batch names missing test file(s): ${missing.join(', ')}`)
   const admitted = files.filter(f => !excludedMap.has(f) && !selectedRunFiles.includes(f))
@@ -1711,7 +1745,7 @@ const poolSource = filesStreamToken
       plan: admitStreamedFiles,
       root: repoRoot,
       env: process.env,
-      write: jsonOut ? line => writeFdAllSync(2, `${line}\n`) : line => console.log(line),
+      write: writeMarker,
       waitMs: null,
       hostSlots: () => {
         if (!testSlots) return null
@@ -1729,7 +1763,10 @@ try {
     source: poolSource,
     run: async (unit, slot) => {
       const out = await runPoolUnit(unit, slot)
-      for (const r of out.results) fileManifest.settle(r.file, fileManifestMod.gateFileVerdictOf(r))
+      for (const r of out.results) {
+        fileManifest.settle(r.file, fileManifestMod.gateFileVerdictOf(r))
+        batchReceipts?.settle(r)
+      }
       return out
     },
     onFailure: filesStreamToken
@@ -1951,13 +1988,7 @@ const toolchainMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/g
   }))
 const toolchain = toolchainMod.attestRunnerToolchain(repoRoot)
 
-// limitMs (stuck limit; UI: wall cap), loadPerCore (host load at the file's end): read by lib/pre-enqueue-slow-tests.mts.
-const fileRows = results.map(r => ({
-  file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, todo: r.todo ?? 0, ok: r.ok,
-  mode: r.mode || 'isolated',
-  limitMs: isUiTierFile(r.file) ? FILE_WALL_MS : FILE_STUCK_MS,
-  loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),
-}))
+const fileRows = results.map(fileRowOf)
 const slowPassLines = fileRows.some(r => r.ok && r.ms > r.limitMs)
   ? (await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/pre-enqueue-slow-tests.mts')).href)).slowPassLines(fileRows)
   : []

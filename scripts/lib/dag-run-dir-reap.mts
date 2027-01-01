@@ -28,6 +28,7 @@ import {
   type OwnerAlive,
   parseBootIdentity,
 } from './boot-safe-lock.mts'
+import type { RunKernelFlags } from './kovo-dispatch-kernel-launch.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import {
   judgeUnreadableOwner,
@@ -90,6 +91,7 @@ export interface DagRunMeta {
   ownerRoom: string | null // the run's room (`--append latest` scope); null = pre-room-scoping descriptor
   baseRef: string
   waveTitle: string
+  kernelFlags: RunKernelFlags // the run-wide kernel flags; absent in older descriptors: read as both off
   appendDeadlineTs: number | null
   closed: boolean
   closedTs: number | null
@@ -123,12 +125,15 @@ function decodeDagRunMeta(value: unknown): DagRunMeta | null {
   const parsed = value as DagRunMeta | null
   if (parsed?.version === 1 && parsed.ownerRoom === undefined) parsed.ownerRoom = null
   if (parsed?.version === 1) parsed.owner = parseBootIdentity(parsed.owner)
+  if (parsed?.version === 1) parsed.kernelFlags ??= { allowKernel: false, kernelReview: false }
   const ok =
     parsed?.version === 1 &&
     typeof parsed.runId === 'string' &&
     Number.isInteger(parsed.pid) &&
     typeof parsed.repo === 'string' &&
     (parsed.ownerRoom === null || typeof parsed.ownerRoom === 'string') &&
+    typeof parsed.kernelFlags.allowKernel === 'boolean' &&
+    typeof parsed.kernelFlags.kernelReview === 'boolean' &&
     typeof parsed.closed === 'boolean' &&
     (parsed.appendDeadlineTs === null || Number.isFinite(parsed.appendDeadlineTs)) &&
     Array.isArray(parsed.nodes) &&

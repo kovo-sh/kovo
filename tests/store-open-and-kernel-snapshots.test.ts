@@ -4,8 +4,22 @@
  * (`store-facade-kernel-snapshots.ts`), driven directly over a real store.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  closeSync,
+  cpSync,
+  existsSync,
+  ftruncateSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
@@ -215,7 +229,7 @@ test('without room for the copy nothing changes, and one sentence says how much 
   const before = readFileSync(path)
   const client = openSqliteDatabase(path)
   const refusal =
-    /^Kovo left its database as it is, because the copy .* needs \d+ MB, and \d+ MB of that is missing on the disk with Kovo's data\.$/
+    /^Kovo left its database as it is, because the copy .* needs (\d+) MB, and \1 MB of that is missing\. The whole update may need about (\d+) MB, and about \2 MB of that is missing on the disk with Kovo's data\.$/
   assert.throws(() => changeStoreForm(client, path, Store.migrations, () => 0), {
     code: 'NO_ROOM_FOR_COPY',
     message: refusal,
@@ -239,6 +253,341 @@ test('without room for the copy nothing changes, and one sentence says how much 
   assert.deepEqual(beside(dir), [STORE_DB_FILE], 'a look leaves nothing behind')
   assert.deepEqual(lookAtStore(scratch(t)), { kind: 'none' })
 })
+
+const MIB = 1024 ** 2
+
+/** What a sentence of Kovo says is missing at most, in bytes. */
+function namedMissing(sentence: string | null): number {
+  const [, amount, unit] =
+    /and about ([\d.]+) (MB|GB) of that is missing/.exec(sentence ?? '') ?? []
+  assert.ok(amount !== undefined, `no number in: ${sentence}`)
+  return Number(amount) * (unit === 'GB' ? 1e9 : 1e6)
+}
+
+test('for a database of 742 MB, what Kovo names at first is enough when exactly that is freed', t => {
+  const dir = olderStore(t)
+  const path = join(dir, STORE_DB_FILE)
+  // The header says how many pages there are, and the file has holes for the rest.
+  const pages = Math.ceil(742e6 / 4096)
+  const header = Buffer.alloc(4)
+  header.writeUInt32BE(pages)
+  const grow = (file: string) => {
+    const fd = openSync(file, 'r+')
+    writeSync(fd, header, 0, 4, 28)
+    ftruncateSync(fd, pages * 4096)
+    closeSync(fd)
+  }
+  const saved = readFileSync(path)
+  grow(path)
+  const refusal = (free: number) => {
+    const look = lookAtStore(dir, STORE_SCHEMA_VERSION, () => free)
+    return look.kind === 'database' ? look.refusal : assert.fail('no database')
+  }
+  // Measured on a real Debian: this much more than before the update, 742 MB of it the copy.
+  const [peak, copy] = [2_228e6, 742e6]
+  for (const free of [0, 1e6, 499_999_999, 741e6]) {
+    const said = refusal(free)
+    assert.match(said ?? '', /may need about 2\.4 GB, /)
+    assert.ok(free + namedMissing(said) >= peak, `${free} free: ${said}`)
+  }
+  const at = new Date()
+  writeFileSync(join(dir, oldCopy), saved)
+  grow(join(dir, oldCopy))
+  for (const file of [path, join(dir, oldCopy)]) utimesSync(file, at, at)
+  // 1,088 MB were free, and the copy took its part.
+  for (const free of [1_088e6 - copy, 0, 1_485e6]) {
+    const said = refusal(free)
+    assert.ok(free + namedMissing(said) >= peak - copy, `${free} free: ${said}`)
+    assert.equal(refusal(free + namedMissing(said)), null)
+  }
+  assert.match(refusal(1_088e6 - copy) ?? '', /and about 1\.3 GB of that is missing/)
+})
+
+/** An older store whose rows are nearly all in one table, and a next form whose step rebuilds that table. */
+function heavyStore(t: TestContext) {
+  const dir = olderStore(t)
+  const path = join(dir, STORE_DB_FILE)
+  const db = new DatabaseSync(path)
+  db.exec(`CREATE TABLE heavy (body BLOB); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n
+    WHERE i < 400) INSERT INTO heavy SELECT randomblob(10000) FROM n`)
+  db.close()
+  const steps = (during = () => {}): MigrationStep[] => [
+    {
+      ...{ version: OLD_FORM + 1, name: 'rebuild' },
+      up({ client }) {
+        client.exec('CREATE TABLE heavy_new (body BLOB); INSERT INTO heavy_new SELECT * FROM heavy')
+        during()
+        client.exec('DROP TABLE heavy; ALTER TABLE heavy_new RENAME TO heavy')
+      },
+    },
+  ]
+  /** Start on it with `free` bytes; `limit`: SQLite's own error for a full disk after so many more pages. */
+  const start = (free: () => number, limit = false, change = steps()) => {
+    const client = openSqliteDatabase(path)
+    try {
+      // Little memory, so that the change goes into the log as it does with a large database.
+      client.exec('PRAGMA cache_size = 10')
+      const pages = Number(client.prepare('PRAGMA page_count').get()?.page_count)
+      if (limit) client.exec(`PRAGMA max_page_count = ${pages + 100}`)
+      changeStoreForm(client, path, change, free)
+    } finally {
+      client.close()
+    }
+  }
+  const refusal = (free: () => number) => {
+    const look = lookAtStore(dir, STORE_SCHEMA_VERSION, free)
+    return look.kind === 'database' ? look.refusal : assert.fail('no database')
+  }
+  const whole = () => {
+    assert.deepEqual(contentOf(path), { form: OLD_FORM, projects: ['before'] })
+    const db = new DatabaseSync(path)
+    assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok')
+    db.close()
+  }
+  return { dir, path, steps, start, refusal, whole, copy: join(dir, oldCopy) }
+}
+
+test('a change that meets a full disk names the disk and the room it may need, and the next start goes on from the same copy', t => {
+  const store = heavyStore(t)
+  const { size } = statSync(store.path)
+  // The copy fits, so Kovo tries, although the whole update may need more.
+  const little = () => size * 1.5
+  assert.equal(store.refusal(little), null)
+  const numbers =
+    /may need about (\d+) MB, and about (\d+) MB of that is missing on the disk with Kovo's data\.$/
+  assert.throws(
+    () => store.start(little, true),
+    (error: Error & { code?: string }) => {
+      assert.equal(error.code, 'NO_ROOM_FOR_CHANGE')
+      assert.match(error.message, /^The disk with Kovo's data got full while an update changed/)
+      assert.match(error.message, numbers)
+      return true
+    },
+  )
+  store.whole()
+  // Another cause is possible for all that can be seen, so the sentence only says that it may be the disk.
+  const said = store.refusal(little)
+  assert.match(
+    said ?? '',
+    /^Kovo's database is as it was before the update\. The disk may be too full/,
+  )
+  assert.match(said ?? '', numbers)
+  const cutOff = store.steps(() => {
+    const log = statSync(`${store.path}-wal`).size
+    assert.ok(log > MIB, 'the change is in the log')
+    assert.equal(
+      store.refusal(() => little() - log),
+      said,
+      'also while a server tries',
+    )
+    throw new Error('cut off')
+  })
+  assert.throws(() => store.start(little, false, cutOff), /cut off/)
+  store.whole()
+  assert.equal(
+    store.refusal(() => size * 2.1),
+    null,
+    'with the room that was asked for',
+  )
+
+  const { mtimeMs, ino } = statSync(store.copy)
+  assert.throws(() => store.start(little, true), { code: 'NO_ROOM_FOR_CHANGE' })
+  assert.equal(statSync(store.copy).ino, ino, 'the copy is not made again')
+  // The log of a finished change has to fit into the file too, or nobody could write to the database.
+  assert.throws(() => store.start(() => size * 0.5), { code: 'NO_ROOM_FOR_CHANGE' })
+  store.whole()
+  assert.throws(
+    () => store.start(() => size * 2.1, true),
+    /failed: database or disk is full/,
+    'another disk than the one with the data',
+  )
+  store.start(() => size * 2.1)
+  assert.equal(contentOf(store.path).form, STORE_SCHEMA_VERSION)
+  assert.deepEqual([statSync(store.copy).ino, statSync(store.copy).mtimeMs], [ino, mtimeMs])
+})
+
+test('a copy that is out of date or damaged is made anew, in the room that it takes itself', t => {
+  const store = heavyStore(t)
+  const { size } = statSync(store.path)
+  const fail = () => assert.throws(() => store.start(() => size * 1.5, true), /disk/)
+  fail()
+  const db = new DatabaseSync(store.path)
+  db.exec("UPDATE projects SET name = 'later'")
+  assert.equal(
+    store.refusal(() => size * 0.1),
+    null,
+    'also while that is only in the log',
+  )
+  db.close()
+  assert.equal(
+    store.refusal(() => size * 0.1),
+    null,
+  )
+  assert.throws(() => store.start(() => size * 0.1), { code: 'NO_ROOM_FOR_CHANGE' })
+  assert.deepEqual(contentOf(store.copy), { form: OLD_FORM, projects: ['later'] })
+
+  const { mtime } = statSync(store.copy)
+  const bytes = readFileSync(store.copy)
+  writeFileSync(store.copy, bytes.fill(0, 4096, bytes.length / 2))
+  utimesSync(store.copy, mtime, mtime)
+  store.start(() => size * 3)
+  assert.deepEqual(contentOf(store.copy), { form: OLD_FORM, projects: ['later'] })
+})
+
+/** What another process sees of the locks that this one has on the database file and on the index of its log. */
+function locksOn(path: string): { database: boolean; index: boolean } {
+  const { stdout, status } = spawnSync('cat', ['/proc/locks'], { encoding: 'utf8' })
+  assert.equal(status, 0)
+  // "1: POSIX  ADVISORY  READ 4711 00:39:163688775 128 128": the process, then the device and the file.
+  const own = stdout
+    .split('\n')
+    .map(line => line.trim().split(/\s+/))
+    .filter(([, kind, , , pid]) => kind === 'POSIX' && pid === String(process.pid))
+    .map(fields => fields[5]?.split(':').at(-1))
+  const has = (file: string) => own.includes(String(statSync(file).ino))
+  return { database: has(path), index: has(`${path}-shm`) }
+}
+
+test(
+  "a look, the copy and a failed change leave SQLite's locks on the database and on the index of its log",
+  { skip: process.platform === 'linux' ? false : 'only Linux lists the locks of a process' },
+  t => {
+    const { dir, path, steps } = heavyStore(t)
+    const { size } = statSync(path)
+    const kept = { database: true, index: true }
+    let asked = 0
+    // Kovo asks for the free room in the middle of its work, right after it asked about the log.
+    const free = () => {
+      asked += 1
+      assert.deepEqual(locksOn(path), kept, `the ${asked}. time that Kovo asks for the room`)
+      return size * 1.5
+    }
+    const stillThere = (after: string) => {
+      assert.ok(asked > 0, `${after}: Kovo asked for the room`)
+      asked = 0
+      assert.deepEqual(locksOn(path), kept, after)
+    }
+
+    const client = openSqliteDatabase(path)
+    client.exec("PRAGMA cache_size = 10; UPDATE projects SET name = 'in the log'")
+    // What a killed server leaves: a look there has only the locks of its own connection. `cpSync` would drop the locks here.
+    const killed = scratch(t)
+    assert.equal(spawnSync('cp', ['-R', `${dir}/.`, killed]).status, 0)
+    assert.deepEqual(locksOn(path), kept, 'before anything is done')
+
+    lookAtStore(dir, STORE_SCHEMA_VERSION, free)
+    stillThere('a look')
+    const cutOff = steps(() => {
+      throw new Error('cut off')
+    })
+    assert.throws(() => changeStoreForm(client, path, cutOff, free), /cut off/)
+    assert.ok(existsSync(join(dir, oldCopy)))
+    stillThere('the copy, and a change that was cut off')
+    const pages = Number(client.prepare('PRAGMA page_count').get()?.page_count)
+    client.exec(`PRAGMA max_page_count = ${pages + 100}`)
+    assert.throws(() => changeStoreForm(client, path, steps(), free), {
+      code: 'NO_ROOM_FOR_CHANGE',
+    })
+    assert.ok(statSync(`${path}-wal`).size > 0, 'the change was in the log')
+    stillThere('a change that met a full disk')
+    client.close()
+
+    const left = join(killed, STORE_DB_FILE)
+    let looked = 0
+    lookAtStore(killed, STORE_SCHEMA_VERSION, () => {
+      looked += 1
+      assert.deepEqual(locksOn(left), kept, 'a look at what a killed server left')
+      return size * 3
+    })
+    assert.equal(looked, 1)
+  },
+)
+
+/** Fills a real file system of its own; `room` is a file whose removal makes room. */
+const ON_SMALL_DISK = `
+  import { copyFileSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs'
+  import { DatabaseSync } from 'node:sqlite'
+  const [from, dir, server, open] = process.argv.slice(1)
+  const { Store } = await import(server)
+  const { changeStoreForm, lookAtStore } = await import(open)
+  const { openSqliteDatabase } = await import(open.replace('store-before-migration', 'store-session'))
+  const path = dir + '/kovo.sqlite'
+  copyFileSync(from, path)
+  const { size } = statSync(path)
+  const free = () => statfsSync(dir).bavail * statfsSync(dir).bsize
+  const start = times => {
+    rmSync(dir + '/room', { force: true })
+    writeFileSync(dir + '/room', Buffer.alloc(Math.max(0, free() - Math.round(size * times))))
+    const client = openSqliteDatabase(path)
+    client.exec('PRAGMA foreign_keys = OFF')
+    let code = null
+    try { changeStoreForm(client, path, Store.migrations) } catch (error) { code = error.code ?? error.message }
+    client.close()
+    const db = new DatabaseSync(path)
+    const { integrity_check } = db.prepare('PRAGMA integrity_check').get()
+    const { user_version } = db.prepare('PRAGMA user_version').get()
+    db.close()
+    const { refusal } = lookAtStore(dir)
+    return { code, form: user_version, integrity_check, names: /disk with Kovo's data/.test(refusal ?? '') }
+  }
+  /** The first refusal, then exactly the room that it names. */
+  const asTold = times => {
+    for (const name of ['', '-wal', '-shm', '.form-' + form]) rmSync(path + name, { force: true })
+    copyFileSync(from, path)
+    const before = start(times)
+    const { refusal } = lookAtStore(dir)
+    const named = Number(/and about (\\d+) MB of that is missing/.exec(refusal)[1]) * 1e6
+    return [before.code, start((free() + named) / size).code]
+  }
+  // Too little for the copy; for the log; for the database file, with the copy there; and enough.
+  const { user_version: form } = new DatabaseSync(from, { readOnly: true }).prepare('PRAGMA user_version').get()
+  console.log(JSON.stringify([...[0.9, 1.4, 0.9, 1.4, 2.1].map(start), asTold(0.9), asTold(1.4)]))
+`
+
+const canMount =
+  process.platform === 'linux' &&
+  spawnSync('unshare', ['-Urm', 'mount', '-t', 'tmpfs', 'none', '/mnt']).status === 0
+
+test(
+  'on a disk that really gets full the newest step leaves the old database whole each time, and finishes with the room it asked for',
+  { skip: canMount ? false : 'no file system of its own without administrator rights here' },
+  t => {
+    const dir = olderStore(t)
+    const path = join(dir, STORE_DB_FILE)
+    const db = new DatabaseSync(path)
+    db.exec('PRAGMA foreign_keys = OFF; ALTER TABLE broker_exchanges DROP COLUMN extent')
+    const columns = db.prepare('PRAGMA table_info(broker_exchanges)').all()
+    const values = columns.map(({ name, type }) =>
+      name === 'body_preview'
+        ? 'hex(randomblob(5000))'
+        : type === 'INTEGER'
+          ? 'i'
+          : `'${String(name)}' || i`,
+    )
+    db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+      INSERT INTO broker_exchanges SELECT ${values.join(', ')} FROM n`)
+    db.close()
+    const at = (file: string) => join(import.meta.dirname, '..', 'src', 'server', file)
+    const script = 'mount -t tmpfs -o size=80m none /mnt && exec "$@"'
+    const node = [process.execPath, '--input-type=module', '-e', ON_SMALL_DISK]
+    const args = [path, '/mnt', at('store.ts'), at('storage/store-before-migration.ts')]
+    const run = spawnSync('unshare', ['-Urm', 'sh', '-c', script, 'sh', ...node, ...args], {
+      encoding: 'utf8',
+    })
+    assert.equal(run.status, 0, run.stderr)
+    const old = { form: OLD_FORM, integrity_check: 'ok', names: true }
+    assert.deepEqual(JSON.parse(run.stdout), [
+      { code: 'NO_ROOM_FOR_COPY', ...old },
+      { code: 'NO_ROOM_FOR_CHANGE', ...old },
+      { code: 'NO_ROOM_FOR_CHANGE', ...old },
+      { code: 'NO_ROOM_FOR_CHANGE', ...old },
+      { code: null, form: STORE_SCHEMA_VERSION, integrity_check: 'ok', names: false },
+      // Whatever the first try could do: with the room that it names, the next one is the last.
+      ['NO_ROOM_FOR_COPY', null],
+      ['NO_ROOM_FOR_CHANGE', null],
+    ])
+  },
+)
 
 test('going back puts the copy in place, keeps the newer database beside it, and does nothing a second time', t => {
   const dir = olderStore(t)

@@ -7,8 +7,8 @@
 //
 // A process that runs for an hour keeps its identity, and a recycled pid never matches: age is never a signal.
 //
-// `isSameProcess` is the one answer to "is this still the process that wrote it" for the setup lock, turns, job claims, jobs and
-// waits. A record without an identity is judged by order: whoever wrote it had the pid then, so a process that started later is
+// `isSameProcess` is the one answer to "is this still the process that wrote it" for the setup lock, turns, job claims, jobs, waits
+// and the sign-in listener; `isSurelySameProcess` is the same question before that process is ended. A record without an identity is judged by order: whoever wrote it had the pid then, so a process that started later is
 // another one. The uptime of the computer says nothing: Windows' fast startup does not set it back at a shutdown.
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -156,6 +156,25 @@ function startOf(identity, platform) {
   return boot === null ? NaN : Number(boot[1]) * 1_000 + Number(identity.split(':')[1]) * 10
 }
 
+/** The identity in a record as the OS reports it, or null. @param {ProcessMark} recorded */
+const exactOf = ({ identity }) =>
+  (identity && typeof identity === 'object' ? `${identity.bootId}:${identity.startTime}` : (identity ?? null))
+
+/**
+ * Asks the OS whether `recorded.pid` names the recorded process.
+ * @param {RecordedProcess} recorded @param {() => number} writtenAt @param {IdentityPort} port
+ * @returns {'same' | 'other' | 'unknown'} `unknown`: the OS, or the record, does not tell
+ */
+function askWhich(recorded, writtenAt, port) {
+  const reading = readProcessIdentity(recorded.pid, port)
+  if (reading.kind !== 'running') return reading.kind === 'gone' ? 'other' : 'unknown'
+  const exact = exactOf(recorded)
+  if (exact !== null) return reading.identity === exact ? 'same' : 'other'
+  const lead = (recorded.processStart ?? writtenAt()) - startOf(reading.identity, port.platform)
+  if (Number.isNaN(lead)) return 'unknown'
+  return lead >= 0 ? 'same' : 'other'
+}
+
 /**
  * Records already judged with a spawned lookup (PowerShell takes most of a second and a job is polled twice a second), so one
  * `kovo` call asks once per record. A record whose process is gone stays so; one that was matched counts while its pid answers.
@@ -171,20 +190,24 @@ const judged = new Map()
  * @param {IdentityPort} [port]
  */
 export function isSameProcess(recorded, writtenAt, port = HOST_PROCESSES) {
-  const { pid, identity, processStart } = recorded
+  const { pid, processStart } = recorded
   if (!port.answers(pid)) return false
-  const exact = identity && typeof identity === 'object' ? `${identity.bootId}:${identity.startTime}` : (identity ?? null)
+  const exact = exactOf(recorded)
   // What this process knows of itself needs no question.
   if (exact === null && pid === process.pid) return !(performance.timeOrigin > (processStart ?? writtenAt()))
   const key = `${pid} ${exact ?? processStart ?? recorded.startedAt}`
   const known = judged.get(key)
   if (known !== undefined) return known
-  const reading = readProcessIdentity(pid, port)
-  if (reading.kind === 'unknown') return true
-  const same = reading.kind === 'running'
-    && (exact === null
-      ? !(startOf(reading.identity, port.platform) > (processStart ?? writtenAt()))
-      : reading.identity === exact)
-  if (port.platform !== 'linux') judged.set(key, same)
-  return same
+  const which = askWhich(recorded, writtenAt, port)
+  if (which === 'unknown') return true
+  if (port.platform !== 'linux') judged.set(key, which === 'same')
+  return which === 'same'
 }
+
+/**
+ * Whether the recorded process may be ended: the OS says now, not earlier in this call, that the pid is still its own. Here an OS that
+ * does not answer counts against it: another program must never be ended in its place.
+ * @param {RecordedProcess} recorded @param {() => number} writtenAt as for {@link isSameProcess} @param {IdentityPort} [port]
+ */
+export const isSurelySameProcess = (recorded, writtenAt, port = HOST_PROCESSES) =>
+  port.answers(recorded.pid) && askWhich(recorded, writtenAt, port) === 'same'

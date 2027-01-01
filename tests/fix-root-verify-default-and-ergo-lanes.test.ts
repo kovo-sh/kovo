@@ -60,7 +60,14 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -91,23 +98,24 @@ const text = (o: { kind: string; text?: string }): string =>
   o.kind === 'output' ? (o.text ?? '') : ''
 
 describe('spawn_worker launches one worker kind', () => {
-  it('requires only area and brief; an unknown mode is refused, never silently defaulted', async () => {
+  it('requires area, brief and duty; an omitted duty or an unknown mode is refused, never silently defaulted', async () => {
     assert.deepEqual((SPAWN_WORKER_PI_TOOL.parameters as { required: string[] }).required, [
       'area',
       'brief',
+      'duty',
     ])
     const { root, launched } = harness(6, 1200)
     const spawn = async (extra: Readonly<Record<string, unknown>>) =>
       text(await root.dispatch(call('spawn_worker', { ...extra, area: 'src/a', brief: 'b' })))
-    assert.match(await spawn({}), /^spawned w1 area='src\/a'; /)
-    assert.match(
-      await spawn({ mode: 'audit' }),
-      /there is no mode: every spawned worker explores its area/,
-    )
+    assert.match(await spawn({}), /duty is required, auditor or prover /)
+    assert.match(await spawn({ duty: 'prover' }), /^spawned w1 area='src\/a'; /)
+    assert.match(await spawn({ duty: 'prover', mode: 'audit' }), /there is no mode argument$/)
     assert.equal(launched.length, 1)
     assert.deepEqual(Object.keys(launched[0]!).sort(), [
       'area',
       'brief',
+      'context',
+      'duty',
       'lead',
       'start',
       'workerId',
@@ -197,7 +205,9 @@ describe('burn-rate lane sizing (no model names)', () => {
     clock.spend = PRICEY_RATE * 130
     const outs: string[] = []
     for (const area of ['a', 'b', 'c', 'd', 'e'])
-      outs.push(text(await root.dispatch(call('spawn_worker', { area, brief: 'x' }))))
+      outs.push(
+        text(await root.dispatch(call('spawn_worker', { duty: 'prover', area, brief: 'x' }))),
+      )
     const spawned = outs.filter(o => o.startsWith('spawned'))
     assert.ok(spawned.length >= 1 && spawned.length <= 4, outs.join('\n'))
     assert.match(

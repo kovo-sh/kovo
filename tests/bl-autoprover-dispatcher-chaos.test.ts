@@ -29,6 +29,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app-a.test'
 const ROOT = 'coordinator'
@@ -53,7 +54,10 @@ const reply = (...calls: readonly Call[]): SwarmLlmResponse => ({
 const bash = (command: string): Call => ['bash', { command }]
 const lead = (text: string, route = ROUTE): Call =>
   bash(`kovo-board lead src --route '${route}' --oracle ${ORACLE} ${text}`)
-const worker = (area: string): Call => ['spawn_worker', { area, brief: `sweep ${area}` }]
+const worker = (area: string): Call => [
+  'spawn_worker',
+  { area, brief: `sweep ${area}`, duty: 'prover' },
+]
 const FINISH: Call = ['finish_scan', { disposition: 'inconclusive', summary: 'done' }]
 
 /** One child as its opening request shows it. */
@@ -85,7 +89,7 @@ interface Script {
 
 const openingOf = (id: string, req: SwarmLlmRequest): Opened => {
   const brief = String(req.messages[2]?.content)
-  assert.ok(brief.includes('\n[area worker] '), brief)
+  assert.ok(brief.includes('\n[prover] '), brief)
   return { id, brief }
 }
 
@@ -99,7 +103,7 @@ async function scan(o: Script): Promise<Scan> {
     runId: 'bl-autoprover',
     target: TARGET,
     ...(o.kernel ? { kernel: o.kernel } : {}),
-    llm: {
+    llm: endsByTask({
       ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
       complete: async req => {
         const { id, turn } = req.conversation!
@@ -126,7 +130,7 @@ async function scan(o: Script): Promise<Scan> {
         }
         return o.child(who, turn, out, req)
       },
-    },
+    }),
   })
   const texts = new Map<string, string>()
   const out: Scan = {

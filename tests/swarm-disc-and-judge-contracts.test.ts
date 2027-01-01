@@ -135,7 +135,14 @@ function rootHarness(maxChildren: number) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -286,7 +293,9 @@ describe('worker sessions', () => {
     await withContractScope(scope, async () => {
       pool.launch({
         ...{ workerId: 'w1', area: 'src', brief: 'b', lead },
+        duty: 'prover',
         start: { toolCallId: 'call_1', lead: null },
+        context: { kind: 'fresh' },
       })
       await pool.drain()
     })

@@ -103,7 +103,14 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number, openContainer
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -128,7 +135,7 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number, openContainer
     now: () => NOW,
   })
   const spawn = async (): Promise<string> => {
-    const args = JSON.stringify({ area: 'src', brief: 'x' })
+    const args = JSON.stringify({ duty: 'prover', area: 'src', brief: 'x' })
     const out = await root.dispatch({
       id: 'c',
       type: 'function',

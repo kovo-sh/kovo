@@ -482,6 +482,7 @@ describe('kovo.jar() login ceremonies over the real broker', () => {
     const onFork = (ex: RecordedProveExchange, forkId: string) => ({
       exchangeId: ex.exchangeId,
       forkId,
+      s0Epoch: null,
       role: 'probe' as const,
       session: { kind: 'anonymous' as const, forkId },
     })

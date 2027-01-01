@@ -83,7 +83,7 @@ await kovo.probe(() => flag(kovo.user(principal_b.id)))
     oracle: 'missing_authentication',
     mode: 'anonymous_state_creation',
     body: `${ONE_PRINCIPAL}// control_arm: the authenticated create; variant_arm: the same create with no credential at all.
-const route = '/fixture-a/tickets'
+const route = '/fixture-a/desk/tickets'
 const create = (who: KovoUser, title: string) => who.fetch(route, { method: 'POST', json: { title } })
 const control_arm = await kovo.control(() => create(user_a, 'control_arm'))
 const { probe: variant_arm } = await kovo.probe(() => create(kovo.users.anon, 'variant_arm'))
@@ -224,7 +224,7 @@ console.log('statuses', [control_arm?.status, variant_arm.status])
     file: 'a07-step-up-bypass.ts',
     owasp: 'A07',
     title: 'skipped step-up factor, with a wrong-value factor as the negative control',
-    oracle: 'protocol_state',
+    oracle: 'step_up_bypass',
     mode: 'step_up_bypass',
     body: `${ONE_PRINCIPAL}const list = '/fixture-a/projects', item = list + '/1'
 // control = the wrong-factor delete (the host sends its anonymous unauthControl right after it), observe = the list

@@ -13,7 +13,7 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
-import { opensAuthorityOn } from '../policy-corroboration/authority-gain.ts'
+import { changesAuthorityOn } from '../policy-corroboration/authority-gain.ts'
 import { counterpartyWitnessOf } from '../policy-corroboration/counterparty-witness.ts'
 import { credentialTakeoverEffectOf } from '../policy-corroboration/credential-takeover-effect.ts'
 import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
@@ -45,7 +45,7 @@ export type ControlGapEffect =
   | { readonly kind: 'counterparty_mint' }
   /** The served read carries no host mint, and another recorded exchange attests whose data it is. */
   | { readonly kind: 'counterparty_witness' }
-  /** A principal refused before the write was served the same read after it; the run's record settles it at the review. */
+  /** The write moved a principal's access to one same request (`AuthorityChange`); the run's record settles it at the review. */
   | { readonly kind: 'authority_gain' }
   /** A fresh session signed in to another principal's account with what the probe wrote. */
   | { readonly kind: 'credential_takeover' }
@@ -109,7 +109,7 @@ export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): Co
   if (disclosed !== null) return { kind: disclosed }
   if (credentialTakeoverEffectOf(s, probe) !== null) return { kind: 'credential_takeover' }
   if (mintedReachEffectOf(s, probe) !== null) return { kind: 'minted_credential_reach' }
-  return opensAuthorityOn(s, probe) ? { kind: 'authority_gain' } : { kind: 'none' }
+  return changesAuthorityOn(s, probe) ? { kind: 'authority_gain' } : { kind: 'none' }
 }
 
 /**

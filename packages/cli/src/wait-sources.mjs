@@ -3,29 +3,30 @@
 // A source says only what is. Whether an end is news, the wait knows from `told.mjs`.
 import { endedJobs, peekJob, runningJobs } from './background-job.mjs'
 import { activeRuns } from './active-scans.mjs'
-import { keyPlace, keyReceivedText, keyTurn, MODEL_KEY } from './model-key-state.mjs'
+import { keyPlace, keyReceivedText, keyTurn, MODEL_KEY, toldReceived } from './model-key-state.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { isOpenRouter, keyName } from './model-providers.mjs'
+import { signInNow } from './openrouter-signin.mjs'
 import { listWorkspace, RpcError } from './rpc.mjs'
 import { runTurn } from './run-hold.mjs'
 import { connect, isServerGone, lookAtRun, RUN_LOOK_MS, serverGoneText } from './runs.mjs'
 import { runLine } from './scan-overview.mjs'
-import { goneScan, isOldEnd, isScanAtWork, lostScan, readScan, scanEnd, untoldScans } from './scan-record.mjs'
+import { forgetScanEnd, goneScan, isOldEnd, isScanAtWork, lostScan, readScan, scanEnd, untoldScans } from './scan-record.mjs'
 import { appRepo, labJobName, RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { jobAim, jobTurn } from './setup-job-report.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
 import { signInFailureMessage } from './signin-failure.mjs'
-import { forgetTold, isTold, toldMark } from './told.mjs'
+import { isTold, toldMark } from './told.mjs'
 import { adminTurn, bootIdNow, restartTurn, vendorKeyThing, vendorKeyTurns } from './user-steps.mjs'
 import { assertNever, CliError } from './util.mjs'
 
 /**
  * @typedef {import('./told.mjs').End} End
  * @typedef {{ step: import('./setup-job-report.mjs').JobStep, poll: { progress: any, startedAt: number } }} ShownJob
- * @typedef {{ kind: 'going', id: string, what: string, onUser: boolean, mark: import('./agent-wait.mjs').WaitedFor | null,
+ * @typedef {{ kind: 'going', id: string, what: string, onUser: boolean, inChat: boolean, mark: import('./agent-wait.mjs').WaitedFor | null,
  *   line: string | null, job: ShownJob | null, runData: any }} Going `what`: a noun for the agent; `onUser`: only the user can go on;
- *   `mark`: tell the process that brings it that an agent waits; `line`, `job`, `runData` (a scan): what a person's terminal shows of it
+ *   `inChat`: and they do it in the chat, where an agent that waits does not hear them; `mark`: tell the process that brings it that an agent waits; `line`, `job`, `runData` (a scan): what a person's terminal shows of it
  * @typedef {{ kind: 'over', id: string, end: End, said: string, core: string | null, failed: boolean, isFault: boolean, came: boolean,
  *   runId: string | null, runData: any, lab: string | null }} Over `core`: what of `said` the answer of `kovo status` may say already;
  *   `isFault`: worth saying, also once it is told, when there is nothing else to say; `came`: the user has brought it; `runId`, `runData`:
@@ -37,13 +38,18 @@ import { assertNever, CliError } from './util.mjs'
  */
 
 /** @param {string} id @param {string} what @param {Partial<Going>} more @returns {Going} */
-const going = (id, what, more) => ({ kind: 'going', id, what, onUser: false, mark: null, line: null, job: null, runData: null, ...more })
+const going = (id, what, more) => ({
+  ...{ kind: 'going', id, what, onUser: false, inChat: false, mark: null, line: null, job: null, runData: null },
+  ...more,
+})
 
 /** @param {string} id @param {End} end @param {string} said @param {Partial<Over>} more @returns {Over} */
 const over = (id, end, said, more) => ({
   ...{ kind: 'over', id, end, said, core: null, failed: false, isFault: false, came: false, runId: null, runData: null, lab: null },
   ...more,
 })
+
+const CODE_IN_CHAT = 'the code of the OpenRouter sign-in, which the user pastes into the chat'
 
 /** @param {string} what */
 const waitsLine = what => `Kovo waits for ${what}. Ctrl+C ends only this wait.`
@@ -55,6 +61,12 @@ const keySource = (ctx, home) => ({
     const place = keyPlace(home, loadSetupState(home, ctx.now()))
     switch (turn.kind) {
       case 'waiting': {
+        const signIn = signInNow(home, ctx.now())
+        if (signIn?.kind === 'waiting' && signIn.way === 'code') {
+          const line = waitsLine('the code of your OpenRouter sign-in: paste it into the chat with your agent, or run ' +
+            '`kovo setup --signin-code <code>`')
+          return [going(MODEL_KEY, CODE_IN_CHAT, { onUser: true, inChat: true, mark: 'model_key', line })]
+        }
         const [theirs, yours] = isOpenRouter(place)
           ? ["the user's OpenRouter key", 'your OpenRouter key']
           : ["the user's key for the AI model", 'your key for the AI model']
@@ -63,8 +75,9 @@ const keySource = (ctx, home) => ({
       case 'received':
         return [over(MODEL_KEY, turn.end, keyReceivedText(home), { came: true })]
       case 'saved': {
-        // Every finished setup has a saved key: that is the end of something only for who has heard that it was open.
-        const isHeardOf = seen.has(MODEL_KEY) || toldMark(home, MODEL_KEY) !== null
+        // Every finished setup has a saved key: that is the end of something only for who has heard that it was open, and not yet that
+        // the key came.
+        const isHeardOf = seen.has(MODEL_KEY) || (toldMark(home, MODEL_KEY) !== null && !toldReceived(home))
         return isHeardOf ? [over(MODEL_KEY, turn.end, `Your ${keyName(place)} is saved.`, { came: true })] : []
       }
       case 'failed': {
@@ -177,7 +190,7 @@ function scanSource(ctx, flags, home) {
     const turn = runTurn(runData)
     const atWork = at => {
       // Its next end is another one, which a second pause would not show.
-      if (!seen.has(id)) forgetTold(home, id)
+      if (!seen.has(id)) forgetScanEnd(home, runId)
       return going(id, `the scan ${runId}`, { line: runLine(runId, at), runData })
     }
     const ends = said => over(id, scanEnd(runId, runData), said, { runId, runData })

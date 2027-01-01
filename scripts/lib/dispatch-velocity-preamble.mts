@@ -30,6 +30,8 @@ export const PARALLEL_FILE_THRESHOLD = 4
 export const WIP_CHECKPOINT_FILE_THRESHOLD = 10
 export const WIP_CHECKPOINT_MINUTES = 15
 
+const SESSION_TESTS_SCRIPT = 'scripts/session-tests.mts'
+
 type ReadFile = (path: string) => string
 type Exists = (path: string) => boolean
 
@@ -133,17 +135,19 @@ export function buildVelocityPreamble({
   readFile?: ReadFile
   workerEnv?: { KOVO_FAST_TEST_JOBS: string }
 }): { text: string } {
-  let selfCheck: boolean
-  try {
-    readFile(join(worktree, WORKER_SELF_CHECK_SCRIPT))
-    selfCheck = true
-  } catch {
-    selfCheck = false // older target-branch checkout: no self-check script, so tsc + targeted tests instead
+  /** An older target-branch checkout may lack a script; without the self-check it gets tsc + targeted tests instead. */
+  const has = (script: string): boolean => {
+    try {
+      readFile(join(worktree, script))
+      return true
+    } catch {
+      return false
+    }
   }
   const lines = [
     '## Worker velocity & headroom (auto-injected by scripts/dispatch-worker.mjs)',
     '- NEVER run the full `scripts/worker-gate.sh`; the merge gate runs it once on the merged tree. ' +
-      `Validate: commit, then run ${workerValidationSteps(selfCheck).join(' + ')}. ${SIM_SUITE_RULE} ` +
+      `Validate: commit, then run ${workerValidationSteps(has(WORKER_SELF_CHECK_SCRIPT)).join(' + ')}. ${SIM_SUITE_RULE} ` +
       'Typecheck ONLY incrementally (~5s warm); if `.kovo/tsc.tsbuildinfo` is missing, seed it first with ' +
       '`bash scripts/wt-new.sh --seed-only .`.',
     '- `node_modules` / `worker/node_modules` symlinks are excluded via `.git/info/exclude`; do not spend turns ' +
@@ -152,6 +156,12 @@ export function buildVelocityPreamble({
       'checking; in legacy files only wrap the lines you add to <=140 chars — never mass-reformat untouched files.',
     ...SUBAGENT_PARALLELISM_LINES,
     ...VALIDATION_DISCIPLINE_LINES,
+    ...(has(SESSION_TESTS_SCRIPT)
+      ? [
+          `  - More than a handful of test files: run them with \`node ${SESSION_TESTS_SCRIPT} <files>\`, not \`node --test\`; ` +
+            'it uses a free Mac when there is one, else it runs them here.',
+        ]
+      : []),
     ...WORKER_SPEED_RULE_LINES,
     `- Test parallelism is capped (\`KOVO_FAST_TEST_JOBS=${workerEnv.KOVO_FAST_TEST_JOBS}\`) so worker runs never ` +
       'starve the main merge gate.',

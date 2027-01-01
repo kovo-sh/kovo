@@ -18,6 +18,11 @@ import { join, resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 
 import {
+  BATCH_RECEIPTS_FLAG,
+  createBatchReceipts,
+  readBatchReceipt,
+} from '../scripts/lib/fast-test-batch-receipts.mts'
+import {
   type FailurePolicy,
   type PoolUnit,
   runUnitPool,
@@ -46,6 +51,7 @@ async function shard(
   head: readonly string[],
   batches: readonly (readonly string[])[],
   build = 'exit 1',
+  receipts = false,
 ) {
   const repo = join(scratch, name)
   mkdirSync(join(repo, 'tests'), { recursive: true })
@@ -111,6 +117,7 @@ async function shard(
     launch: s => {
       const argv = ['scripts/lib/pre-enqueue-check.mts', 'tree', '--main', sha, '--tip', sha]
       const stream = ['--test-only', '--files-stream', s.token]
+      if (receipts) stream.push(BATCH_RECEIPTS_FLAG)
       // The coordinator tails the log while the shard writes it.
       const run = ['-c', 'exec "$@" >>"$0" 2>&1', s.logPath, process.execPath, ...argv]
       const stop = new AbortController()
@@ -220,18 +227,72 @@ describe('needs a daemon', { skip: true }, () => { test('a', () => {}); test('b'
   const green = (await shard(t, 'cases', suites, [ok], [[part, block]])).only.result
   assert.ok(green.kind === 'conclusive' && green.value.ok, JSON.stringify(green))
   assert.deepEqual(
-    openFiles(green.value, [ok, part, block]).map(o => [o.file, o.why, o.reason]),
+    openFiles(green.value, [ok, part, block], new Map()).map(o => [o.file, o.why, o.reason]),
     [
       [part, 'skipped', '1 of 2 cases skipped'],
       [block, 'skipped', '1 of 2 cases skipped'],
     ],
   )
+  const named = new Map(green.value.suites?.map(s => [s.file, s.skippedNames]))
+  assert.deepEqual(
+    [ok, part, block].map(f => named.get(f)),
+    [[], ['test: needs a daemon'], ['describe: needs a daemon']],
+  )
   const failed = (await shard(t, 'cases-red', { ...suites, [red]: failing('boom') }, [red], [[ok]]))
     .only.result
   assert.ok(failed.kind === 'conclusive' && !failed.value.ok, JSON.stringify(failed))
-  const [open, ...others] = openFiles(failed.value, [red, ok])
+  const [open, ...others] = openFiles(failed.value, [red, ok], new Map())
   assert.deepEqual([open?.file, open?.why, others], [red, 'failed', []])
   assert.match(open?.reason ?? '', /boom/)
+})
+
+test('on request every finished list has a receipt of its own, with the rows of the report', async t => {
+  const [ok, part, red] = ['tests/ok.test.ts', 'tests/part.test.ts', 'tests/red.test.ts']
+  const suites = {
+    [ok]: PASS,
+    [part]: `${PASS}test('needs a daemon', { skip: true }, () => {})\n`,
+    [red]: failing('boom'),
+  }
+  const lists = [[ok, part], [red]]
+  const receiptsOf = (log: string) =>
+    log.split('\n').flatMap(l => {
+      const [tag, kind, , n, text = ''] = l.split(' ')
+      return tag === '[gate-batch]' && kind === 'RECEIPT' ? [{ n: Number(n), text }] : []
+    })
+  const r = await shard(t, 'receipts', suites, lists[0]!, [lists[1]!], 'exit 1', true)
+  const { result } = r.only
+  assert.ok(result.kind === 'conclusive' && !result.value.ok, r.log)
+  const rowOf = new Map(result.value.suites?.map(s => [s.file, s]))
+  const told = receiptsOf(r.log).sort((x, y) => x.n - y.n)
+  assert.deepEqual(
+    told.map(({ n, text }) => readBatchReceipt(text, lists[n] ?? [])),
+    lists.map(files => files.map(f => rowOf.get(f))),
+    r.log,
+  )
+  assert.equal(readBatchReceipt(told[0]!.text, [ok]), null, 'it attests exactly its own list')
+  assert.equal(readBatchReceipt(told[0]!.text.slice(0, 40), lists[0]!), null)
+
+  const plain = await shard(t, 'no-receipts', { [ok]: PASS }, [ok], [])
+  assert.deepEqual(receiptsOf(plain.log), [], 'a check that did not ask gets none')
+})
+
+test('a list whose files the report would not name has no receipt', () => {
+  const clean = { ok: true, reason: '', nowPassingQuarantined: [], missingQuarantined: [] }
+  const linesFor = (result: object, drift: readonly string[]) => {
+    const lines: string[] = []
+    const receipts = createBatchReceipts({
+      ...{ token: 't', head: ['a', 'b'], drift: () => drift, write: l => void lines.push(l) },
+      rowOf: r => ({ file: r.file, ok: r.ok, tests: 1, pass: 1 }),
+    })
+    receipts.settle({ ...clean, file: 'a' })
+    assert.deepEqual(lines, [], 'not before its last file')
+    receipts.settle({ ...clean, file: 'b', ...result })
+    return lines.length
+  }
+  assert.equal(linesFor({}, []), 1)
+  assert.equal(linesFor({}, ['M benchmarks/results/x']), 0)
+  assert.equal(linesFor({ nowPassingQuarantined: [{}] }, []), 0)
+  assert.equal(linesFor({ missingQuarantined: [{}] }, []), 0)
 })
 
 type Result = { file: string; ok: boolean }

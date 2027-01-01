@@ -37,7 +37,6 @@
     "src/server/discovery/detectors/deterministic-engine.ts": 1,
     "src/server/discovery/providers/phase0-concurrency.ts": 1,
     "src/server/discovery/providers/phase0-timeout.ts": 1,
-    "src/server/discovery/surface/subdomain-discovery.ts": 1,
     "src/server/execution.ts": 2,
     "src/server/github-auth.ts": 5,
     "src/server/lab-proxy.ts": 10,

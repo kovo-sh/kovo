@@ -11,10 +11,11 @@ import test from 'node:test'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { notifyStopped } from '../packages/cli/src/setup-windows.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { noteKeyLine } from '../packages/cli/src/key-line.mjs'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
 
 const KEY_LINE = '~/.kovo/bin/kovo setup --key-prompt'
-// The remote key route's sentence, as long as the one a real SSH run printed four times.
+// The remote key route's sentence, as an SSH run without a sign-in gives it.
 const REMOTE_STEPS =
   'Create a key at https://openrouter.ai/settings/keys, then run this in your own terminal (not through the agent):\n' +
   `  ${KEY_LINE}\nIt asks for the key without showing it and saves it to Kovo. Your agent notices when it is done. ` +
@@ -25,12 +26,11 @@ const SSH = { SSH_CONNECTION: '192.168.1.9 51000 10.0.0.5 22' }
 /** The SSH run that stops at `model_key` waiting for the user's key. */
 function remoteKeyHarness(t) {
   const h = harness(t)
-  h.setup.browserSignIn = async () => ({
-    kind: 'remote',
-    reason: REMOTE_STEPS,
-    action: REMOTE_STEPS,
-    command: KEY_LINE,
-  })
+  h.setup.browserSignIn = async (ctx, home) => {
+    noteKeyLine(home, ctx.now())
+    const steps = { reason: REMOTE_STEPS, action: REMOTE_STEPS }
+    return { kind: 'key_line', remote: true, ...steps, command: KEY_LINE }
+  }
   return h
 }
 

@@ -3,7 +3,8 @@
  * injection found through a cross-tenant read). The reviewer may propose one, and it counts only when the independent
  * span-claim check copied out the line that shows it and the host finds that quote in the executable text of a span it
  * resolved at the intake commit. Without that the lead keeps its own class. It names the class a CWE is exported from and
- * never decides a verdict: no proposal, an unknown one, no quote and a wrong quote all leave the conviction standing.
+ * never decides a verdict: no proposal, an unknown one, no quote, a wrong quote and one of a
+ * single word all leave the conviction standing.
  *
  * Pure; neutral by construction: it imports no tier file.
  */
@@ -12,7 +13,7 @@ import { settledClassOf } from '../judged-lead-class.ts'
 import type { DefenseAttorneyReply } from './reviewer-reply.ts'
 import type { SpanVerification } from './span-attestor.ts'
 import type { SpanClaimFinding } from './span-claim-check.ts'
-import { unheldQuoteOf } from './span-claim-quotes.ts'
+import { quotesMoreThanOneWord, unheldQuoteOf } from './span-claim-quotes.ts'
 
 /** Every class `submit_verdict` offers: the taxonomy's own ids. */
 export const CITED_DEFECT_CLASSES: readonly string[] = VULN_TAXONOMY.map(entry => entry.id)
@@ -33,7 +34,10 @@ the other CLAIMS first. If it is consistent, and executable lines of the CITED S
 exercised, also copy into ${CITED_DEFECT_QUOTE_KEY} the exact bytes of the one line that shows it best: a consistent report may add
 this key. Leave it out when they show another defect, only a missing access check, or too little to tell.`
 
-/** The class the host attests for a conviction: only one proposed, quoted, and held by a cited executable line. */
+/**
+ * The class the host attests for a conviction: only one proposed, quoted in more than one word, and held by a cited
+ * executable line.
+ */
 export function verifiedCitedDefectClassOf(
   { citedDefectClass }: Pick<DefenseAttorneyReply, 'citedDefectClass'>,
   checks: readonly SpanVerification[],
@@ -41,7 +45,7 @@ export function verifiedCitedDefectClassOf(
 ): string | undefined {
   if (citedDefectClass === undefined || spanClaim.kind !== 'consistent') return undefined
   const { citedDefectQuote } = spanClaim
-  if (citedDefectQuote === undefined) return undefined
+  if (citedDefectQuote === undefined || !quotesMoreThanOneWord(citedDefectQuote)) return undefined
   const executable = checks.flatMap(c => (c.kind === 'verified' ? [c.executableText] : []))
   return unheldQuoteOf([citedDefectQuote], executable) === null ? citedDefectClass : undefined
 }

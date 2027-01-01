@@ -106,7 +106,14 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -316,7 +323,9 @@ describe('RunStopGate deadline timer + bounded SwarmWorkerPool.drain()', () => {
         return new Promise<SwarmLlmResponse>(() => {}) // a provider call that ignores every abort
       }
       if (turn === 0)
-        return reply('fan out', [['spawn_worker', { area: 'src/api', brief: 'probe' }]])
+        return reply('fan out', [
+          ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'probe' }],
+        ])
       return reply('Waiting for the worker.')
     })
     const { rt, counters } = runtime(llm)

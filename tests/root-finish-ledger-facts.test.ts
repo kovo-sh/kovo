@@ -8,7 +8,7 @@
  *   (c) every valid `finish_scan` spills `/kovo-shared/finish-facts.json` (`root.finish.facts_spilled`): the model's
  *       advisory disposition beside the receipt-derived `hostVerified` and EVERY unclaimed board lead, refused write and
  *       repeated reject code (zero `(+N more)`), while call #1 is still accepted; an unbound plane is counted;
- *       a held call and the spill also name every unproved write the target served, which hold nothing themselves;
+ *       the lines under each `[host progress]` line and the spill also name every unproved write the target served, which hold nothing themselves;
  *   (d) Reflex #19: `hostFacts` carries the raw `status_403=<n>/<sends>` share of the run ledger's brokered sends.
  */
 import assert from 'node:assert/strict'
@@ -30,11 +30,16 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import {
+  FRESH_OPEN_WORK,
+  renderRootOpenWork,
+} from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -122,7 +127,14 @@ function harness(
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => repeated,
     proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+      split: {
+        policySealed: 0,
+        notApplicable: 0,
+        noRound: 0,
+        hostUnarmed: 0,
+        kernelOpen: 0,
+        transient: 0,
+      },
     }),
     forbiddenShare: () => share,
     authenticatedPersonaSends: () => [],
@@ -230,6 +242,7 @@ describe('(c) finish facts name every unproved served write', () => {
         authenticated: true,
         status,
         locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
         wireObservedServedIdParams: [],
         attestedOwners: [],
       }
@@ -245,9 +258,9 @@ describe('(c) finish facts name every unproved served write', () => {
     answer('DELETE', '/orders/7', 'bob', 403)
     answer('POST', '/moved', 'alice', 302)
     adapter.seedDeclaredRoutes([{ method: 'PUT', pathTemplate: '/orders/{id}' }])
-    const judge = (method: string, path: string, persona: string) => {
+    const judge = (method: string, path: string, persona: string, oracle = 'intra_tenant_rbac') => {
       const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-      const by = { oracle: 'intra_tenant_rbac', persona, verdict }
+      const by = { oracle, persona, verdict }
       const proof = {
         ...by,
         reasonCode: 'public_operation_veto',
@@ -256,26 +269,42 @@ describe('(c) finish facts name every unproved served write', () => {
       }
       assert.equal(ledger.recordProve({ origin: ORIGIN, method, path, ...proof }).kind, 'recorded')
     }
-    return { adapter, judge }
+    /** Settle every family of an operation whose inputs a spec bounds. */
+    const settle = (method: string, path: string, persona: string) => {
+      declareClosedSchema(ledger, ORIGIN, `${method} ${path}`)
+      for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
+        judge(method, path, persona, oracle)
+    }
+    return { adapter, judge, settle }
   }
-  const NAMED = '\n[host facts] unproved_served_writes=2 [PATCH /orders/:id; POST /notes]'
+  const ALL = '(authz,input_execution,header_contract)'
+  const linesOf = (root: RootOrchestrator) => renderRootOpenWork(root.openWork(), FRESH_OPEN_WORK)
+  /** Declared beside the served `PATCH`, and never sent. */
+  const UNSENT = '\n[host facts] unsent_mutating_ops=1 [PUT /orders/:id (sibling_2xx=alice)]'
+  const NAMED = `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${ALL}; POST /notes ${ALL}]${UNSENT}`
 
-  it('on a call held by a running sub-worker, until each write is judged', async () => {
-    const { adapter, judge } = served()
+  it('on every turn, a held finish_scan or not, until each write is judged', async () => {
+    const { adapter, judge, settle } = served()
     const live = { surfaceTally: () => adapter.tally(), activeChildren: () => 1 }
     const h = harness(0, [], undefined, live)
+    assert.equal(linesOf(h.root), NAMED)
     const held = await h.finish()
     assert.ok(held.kind === 'output')
-    assert.ok(held.text.includes(NAMED), held.text)
+    assert.doesNotMatch(held.text, /unproved_served_claims/, 'the turn has already named them')
     assert.ok(!h.root.hostFacts().includes('PATCH /'), 'the per-turn footer keeps counts')
     judge('PATCH', '/orders/7', 'alice')
-    const next = await h.finish()
-    assert.ok(next.kind === 'output')
-    assert.ok(next.text.includes(' unproved_served_writes=1 [POST /notes]'), next.text)
-    for (const persona of ['alice', 'bob']) judge('POST', '/notes', persona)
-    const last = await h.finish()
-    assert.ok(last.kind === 'output')
-    assert.doesNotMatch(last.text, /unproved_served_writes/)
+    const LEFT = '(input_execution,header_contract)'
+    assert.equal(
+      linesOf(h.root),
+      `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${LEFT}; POST /notes ${ALL}]${UNSENT}`,
+    )
+    settle('PATCH', '/orders/7', 'alice')
+    assert.equal(
+      linesOf(h.root),
+      `\n[host facts] unproved_served_claims=1 [POST /notes ${ALL}]${UNSENT}`,
+    )
+    for (const persona of ['alice', 'bob']) settle('POST', '/notes', persona)
+    assert.equal(linesOf(h.root), UNSENT)
   })
 
   it('on a call paired with an unread tool result; the next call is accepted with both open', async () => {
@@ -287,7 +316,8 @@ describe('(c) finish facts name every unproved served write', () => {
       h.root.noteToolResult()
       const held = await h.finish()
       assert.ok(held.kind === 'output')
-      assert.ok(held.text.endsWith(NAMED), held.text)
+      assert.doesNotMatch(held.text, /unproved_served_claims/)
+      assert.equal(linesOf(h.root), NAMED)
       h.root.acknowledgeDeliveries()
       assert.equal((await h.finish()).kind, 'finished', 'the names never hold a finish')
       const facts = JSON.parse(readFileSync(join(dir, FINISH_FACTS_FILE), 'utf8'))

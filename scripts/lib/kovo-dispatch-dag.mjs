@@ -142,6 +142,7 @@ export { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief
 /**
  * `--dag` CLI body. Host callbacks: `planFor(opts)` -> dispatch plan at the CURRENT HEAD (so downstream
  * jobs start from the merged upstream), `executePlan(plan, opts, { signalTarget, overrun })`, `poolOk()`.
+ * `checkoutRoot()` names the checkout a dry run (which makes no plan) reads the kernel manifest from.
  * `onPlan(plan)` optionally reports the validated plan before dispatch; `onUnlanded(ids)` the settled run's unlanded jobs.
  */
 export async function runDagDispatch(opts, host) {
@@ -149,7 +150,7 @@ export async function runDagDispatch(opts, host) {
   const signalTarget = host.signalTarget ?? process
   if (opts.dryRun) {
     stdout.write(formatDagPlan(opts.dag, { autoMerge: opts.autoMerge, waveTitle: opts.waveTitle }))
-    stdout.write(formatEarlyStartPlan(opts.dag, opts))
+    stdout.write(formatEarlyStartPlan(opts.dag, opts, host.checkoutRoot()))
     return 0
   }
   let plan
@@ -410,7 +411,7 @@ export async function runDagDispatch(opts, host) {
     node.job?.stream
       ? retryStreamLandedOnMainline({ repoRoot, stream: node.job.stream, since: dagStartedAt })
       : null
-  const earlyStart = earlyStartRule(opts)
+  const earlyStart = earlyStartRule(opts, repoRoot)
   let results
   try {
     const dagOpts = {

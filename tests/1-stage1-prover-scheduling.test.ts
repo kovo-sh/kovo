@@ -30,7 +30,11 @@ import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
 const LIVE: SightingUniverse = { kind: 'canonical' }
-const fork = (forkId: string): SightingUniverse => ({ kind: 'fork', forkId })
+const fork = (forkId: string): SightingUniverse => ({
+  kind: 'fork',
+  forkId,
+  baselineEpoch: { kind: 'unread' },
+})
 const NO_WIRE = { readWire: (cursor: number) => ({ rows: [], cursor }) }
 
 /** Letters only: a digit-bearing segment could template to `:id`. */
@@ -49,6 +53,7 @@ function answersOn(ledger: RunSurfaceLedger) {
       roundId: id,
       liveExemplar: null,
       locationTemplate: null,
+      credentialBearing: { kind: 'none' } as const,
       wireObservedServedIdParams: [],
       attestedOwners: [],
     }
@@ -78,7 +83,14 @@ function harness(dirs: readonly string[] = []) {
       confirmed: zero,
       unresolvedTransportErrorProves: () => 0,
       proveRejects: () => ({
-        split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+        split: {
+          policySealed: 0,
+          notApplicable: 0,
+          noRound: 0,
+          hostUnarmed: 0,
+          kernelOpen: 0,
+          transient: 0,
+        },
       }),
       forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
       authenticatedPersonaSends: () => [],
@@ -97,6 +109,7 @@ function harness(dirs: readonly string[] = []) {
       counter: () => {},
     },
     board,
+    activeAuditors: 0,
     maxChildren: 4,
     secondsLeft: null,
     routeCoverageFile: null,

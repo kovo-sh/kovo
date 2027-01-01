@@ -14,6 +14,15 @@
 //   <project>.restarts       the restart policies that Kovo took from the lab's containers, by container, also of those in a Docker that it
 //                              has left; the next start of these containers puts them back
 //   <project>.swaps          the same for the swap limits of those that have a memory limit
+//   <project>.let-go         `kovo upgrade --back` made its containers ones that Docker can start, for an older Kovo. It goes once a start
+//                              of this one holds the lab again, or finds it running
+//   <project>.held-in-update  what this version took from the containers of a lab without a start record, before its own server had ever
+//                              worked: policies, swap limits, and which it keeps from starting. When that server does not
+//                              start, the containers have it all back, and the file says so. It goes once the server works, or when this
+//                              version starts the lab
+//   <project>.taken-since-update  the same from the end of that update on, for a lab that this version has not started yet, and which
+//                              folder was at its path when it was first held. While that folder is there, `kovo upgrade --back` gives
+//                              the containers all of it back. It goes then, or when this version starts the lab
 //   <project>.from-older-kovo  a Kovo that wrote no start record can have begun a start. It goes when the lab is removed or Docker has no
 //                              container of it, and says nothing beside a start record
 //   looked-for-older-kovo    those marks are written: once, before this Kovo boots a lab, which has a start record before its containers
@@ -28,6 +37,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { readLabRecord, recordedLabs, recordPath, writeLabRecord } from './lab-record.mjs'
 import { canonicalPath, linksOn, pathWithin } from './path-containment.mjs'
+import { isUpdateOpen } from './server-worked.mjs'
 
 const FOLDER = '.folder'
 const STOPPED = '.stopped-by-down'
@@ -36,6 +46,9 @@ const KEPT = '.kept-by-uninstall'
 const STARTED_IN = '.started-in'
 const RESTARTS = '.restarts'
 const SWAPS = '.swaps'
+const LET_GO = '.let-go'
+const IN_UPDATE = '.held-in-update'
+const SINCE_UPDATE = '.taken-since-update'
 const FROM_OLDER = '.from-older-kovo'
 const LOOKED_FOR_OLDER = 'looked-for-older-kovo'
 const DOCKER_STARTED = 'docker-started'
@@ -441,7 +454,18 @@ export function hasOtherFolder(home, project, repo) {
 export function forgetStart(home, project) {
   rmSync(file(home, `${project}${STARTED_IN}`), { force: true })
   leaveOlderKovo(home, project)
+  clearLetGo(home, project)
+  forgetHeldInUpdate(home, project)
 }
+
+/** Call before Docker can start its containers without Kovo. @param {string} home @param {string} project */
+export const markLetGo = (home, project) => writeFileDurable(file(home, `${project}${LET_GO}`), '', 0o600)
+
+/** The labs to hold again, by project. @param {string} home @returns {string[]} */
+export const labsLetGo = home => marked(home, LET_GO).map(({ project }) => project)
+
+/** The lab is held again, or it runs. @param {string} home @param {string} project */
+export const clearLetGo = (home, project) => rmSync(file(home, `${project}${LET_GO}`), { force: true })
 
 /** @param {string} path @returns {Record<string, any>} by container id */
 const readHeld = path => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {})
@@ -454,11 +478,14 @@ function writeHeld(path, held) {
 
 /**
  * These containers have their settings back, or are gone. @param {string} home @param {string} project
- * @param {string[]} ids whole, or as short as Docker lists them
+ * @param {string[]} restarts whole ids, or as short as Docker lists them: those with their restart policy
+ * @param {string[]} [swaps] those with their swap limit
  */
-export function dropHeld(home, project, ids) {
-  for (const path of [RESTARTS, SWAPS].map(ending => file(home, `${project}${ending}`)))
+export function dropHeld(home, project, restarts, swaps = restarts) {
+  for (const [ending, ids] of /** @type {const} */ ([[RESTARTS, restarts], [SWAPS, swaps]])) {
+    const path = file(home, `${project}${ending}`)
     writeHeld(path, Object.fromEntries(Object.entries(readHeld(path)).filter(([held]) => !ids.some(id => held.startsWith(id)))))
+  }
 }
 
 /** @param {string} home @param {string} project @returns {Record<string, string>} policy by container id */
@@ -468,10 +495,131 @@ export const heldRestarts = (home, project) => readHeld(file(home, `${project}${
 export const heldSwaps = (home, project) => readHeld(file(home, `${project}${SWAPS}`))
 
 /**
- * Written down before Docker loses them, beside what is held already.
- * @param {string} home @param {string} project @param {{ restarts?: Record<string, string>, swaps?: Record<string, number> }} settings
+ * A folder that no link leads to. @typedef {{ file: string, born: string | null, real: string }} PlainFolder
+ * @typedef {{ restarts: Record<string, string>, swaps: Record<string, number>, locks: Record<string, true> }} TakenById what this version
+ *   took from the containers of a lab, by container id. `locks`: those it keeps from starting
+ * @typedef {TakenById & { isBack: boolean, place?: PlainFolder | null }} HeldInUpdate in an update whose server has not worked yet.
+ *   `isBack`: they have it all again; `place`: {@link plainFolder} when the first of it was taken
+ * @typedef {TakenById & { place: PlainFolder }} TakenSinceUpdate
  */
-export function hold(home, project, { restarts = {}, swaps = {} }) {
+
+/** @type {TakenById} */
+const NOTHING = { restarts: {}, swaps: {}, locks: {} }
+
+/**
+ * The folder at the path of a lab, when Kovo can tell it from every other one later; else null, also when a link is on that path: then
+ * the folder can have been another app's before Kovo looked. @param {string} repo @returns {PlainFolder | null}
+ */
+function plainFolder(repo) {
+  const led = leadsNow(repo)
+  if (led.kind === 'unread' || led.now === null || mayLeadAway(led)) return null
+  const mark = folderMark(repo)
+  return typeof mark === 'string' || mark.file === null ? null : { file: mark.file, born: mark.born, real: led.now }
+}
+
+/** What was taken first counts: that is how the lab was before. @param {TakenById} before @param {Taken} now @returns {TakenById} */
+const withMore = (before, { restarts = {}, swaps = {}, unlimited = {}, locks = {} }) => ({
+  restarts: { ...restarts, ...before.restarts },
+  swaps: { ...swaps, ...unlimited, ...before.swaps },
+  locks: { ...locks, ...before.locks },
+})
+
+/**
+ * Null when there is nothing, and for a lab that this version has started since: that one is its own.
+ * @param {string} home @param {string} project @returns {HeldInUpdate | null}
+ */
+export function heldInUpdate(home, project) {
+  const path = file(home, `${project}${IN_UPDATE}`)
+  return existsSync(path) && neverLooked(home, project) ? JSON.parse(readFileSync(path, 'utf8')) : null
+}
+
+/** The labs that do not have back yet what an update took. @param {string} home @returns {string[]} */
+export const labsHeldInUpdate = home =>
+  marked(home, IN_UPDATE).map(({ project }) => project).filter(project => heldInUpdate(home, project)?.isBack === false)
+
+/** The containers of this lab have it all back. @param {string} home @param {string} project @param {HeldInUpdate} taken */
+export const noteBackFromUpdate = (home, project, taken) =>
+  writeFileDurable(file(home, `${project}${IN_UPDATE}`), JSON.stringify({ ...taken, isBack: true }), 0o600)
+
+/** This version starts the lab, or Docker has nothing of it any more. @param {string} home @param {string} project */
+export function forgetHeldInUpdate(home, project) {
+  rmSync(file(home, `${project}${IN_UPDATE}`), { force: true })
+  forgetTakenSinceUpdate(home, project)
+}
+
+/** Its containers have it all back. @param {string} home @param {string} project */
+export const forgetTakenSinceUpdate = (home, project) => rmSync(file(home, `${project}${SINCE_UPDATE}`), { force: true })
+
+/** Null also for a lab that this version has started. @param {string} home @param {string} project @returns {TakenSinceUpdate | null} */
+function takenSinceUpdate(home, project) {
+  const path = file(home, `${project}${SINCE_UPDATE}`)
+  return existsSync(path) && neverLooked(home, project) ? JSON.parse(readFileSync(path, 'utf8')) : null
+}
+
+/** @param {string} home @param {string} project @param {TakenSinceUpdate} taken */
+const writeTakenSinceUpdate = (home, project, taken) =>
+  writeFileDurable(file(home, `${project}${SINCE_UPDATE}`), JSON.stringify(taken), 0o600)
+
+/**
+ * What this version took from a lab of the version before since an update that worked, while the folder at its path is the one that was
+ * there then; else null. With all of it back, the lab is as if the update had not been.
+ * @param {string} home @param {string} project @param {string | null} repo @returns {TakenById | null}
+ */
+export function takenInSameFolder(home, project, repo) {
+  const taken = takenSinceUpdate(home, project)
+  const now = taken === null || repo === null ? null : plainFolder(repo)
+  if (taken === null || now === null) return null
+  const { file: number, born, real } = taken.place
+  return now.file === number && now.born === born && isSamePath(now.real, real) ? taken : null
+}
+
+/**
+ * The server of this version works for the first time: a start that fails later gives no lab back. What an update took, and what is taken
+ * from now on, stays on record for `kovo upgrade --back`. @param {string} home
+ */
+export function keepHeldInUpdate(home) {
+  for (const { project, repo } of rememberedLabFolders(home)) {
+    const held = heldInUpdate(home, project)
+    const noted = held === null || held.isBack ? null : held
+    if (!neverLooked(home, project) || (noted === null && !hasNoStartRecord(home, project))) continue
+    const since = takenSinceUpdate(home, project)
+    const isTaken = since !== null && [since.restarts, since.swaps, since.locks].some(some => Object.keys(some).length > 0)
+    // While nothing is taken, the lab is as the version before left it.
+    const place = isTaken ? since.place : noted === null ? plainFolder(repo) : noted.place ?? null
+    if (place === null) forgetTakenSinceUpdate(home, project)
+    else writeTakenSinceUpdate(home, project, { place, ...withMore(since ?? NOTHING, noted ?? {}) })
+  }
+  for (const { project } of marked(home, IN_UPDATE)) rmSync(file(home, `${project}${IN_UPDATE}`), { force: true })
+}
+
+/** @param {string} home @param {string} project @param {Taken} now */
+function noteHeldInUpdate(home, project, now) {
+  if (!neverLooked(home, project)) return
+  if (!isUpdateOpen(home)) {
+    const since = takenSinceUpdate(home, project)
+    if (since !== null) writeTakenSinceUpdate(home, project, { place: since.place, ...withMore(since, now) })
+    return
+  }
+  const noted = heldInUpdate(home, project)
+  const before = noted === null || noted.isBack ? null : noted
+  const repo = rememberedLabFolders(home).find(lab => lab.project === project)?.repo
+  const place = before === null ? (repo === undefined ? null : plainFolder(repo)) : before.place ?? null
+  const taken = { isBack: false, place, ...withMore(before ?? NOTHING, now) }
+  writeFileDurable(file(home, `${project}${IN_UPDATE}`), JSON.stringify(taken), 0o600)
+}
+
+/**
+ * @typedef {{ restarts?: Record<string, string>, swaps?: Record<string, number>, unlimited?: Record<string, -1>,
+ *   locks?: Record<string, true> }} Taken `unlimited`: the swap limits of those without a memory limit, which only {@link TakenById} has
+ */
+
+/**
+ * Written down before Docker loses them, beside what is held already.
+ * @param {string} home @param {string} project @param {Taken} settings
+ */
+export function hold(home, project, taken) {
+  const { restarts = {}, swaps = {} } = taken
+  noteHeldInUpdate(home, project, taken)
   writeHeld(file(home, `${project}${RESTARTS}`), { ...heldRestarts(home, project), ...restarts })
   writeHeld(file(home, `${project}${SWAPS}`), { ...heldSwaps(home, project), ...swaps })
 }

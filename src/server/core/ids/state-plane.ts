@@ -45,6 +45,18 @@ export const attestedForkIds = (fork: {
   s0Epoch: fork.s0Epoch as S0EpochId,
 })
 
+/**
+ * The frozen `S_0` a lab fork was cloned from, which its sibling forks share. `unread`: the host could not read the
+ * attestation, so the fork is known to share its start with no other.
+ */
+export type S0Epoch =
+  | { readonly kind: 'attested'; readonly id: S0EpochId }
+  | { readonly kind: 'unread' }
+
+/** The {@link S0Epoch} a fork dial (or a row saved from one) names. */
+export const s0EpochOf = (id: string | null | undefined): S0Epoch =>
+  typeof id === 'string' ? { kind: 'attested', id: id as S0EpochId } : { kind: 'unread' }
+
 /** The ids of the two lab forks a race's burst and serial twins ran on, as the conservation kernel's custody names them. */
 export const attestedTwinForkIds = (
   burst: { readonly forkId: string },

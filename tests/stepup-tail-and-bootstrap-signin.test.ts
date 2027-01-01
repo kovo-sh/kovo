@@ -7,7 +7,7 @@
  *   - the persona line forbids invented sign-ins but allows accounts the source's initialization code declares.
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
@@ -16,12 +16,13 @@ import {
   buildWorkerSystemPrompt,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'https://app-a.example.test'
 const SEED = 'JBSWY3DPEHPK3PXP'
 const BAD_SEED = 'not a base32 secret!'
-const KINDS = ['root', 'child_verify'] as const
+const KINDS = ['root', 'child_prover'] as const
 const STEP_UP_LINE =
   "Step-up OTP: kovo.mint('stepUpFactor', { persona: <id> }) returns a valid enrolled code; " +
   'decoy: true returns an invalid one.'
@@ -40,6 +41,7 @@ function login(id: string, totpSeed?: string): ResolvedPersona {
 
 function summariesOf(...personas: ResolvedPersona[]): SwarmFloorPersona[] {
   const seam = createTestExecutionSeam({
+    storage: realRunStore(after).store,
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness
       personas: new Map(personas.map(p => [p.id, p])),

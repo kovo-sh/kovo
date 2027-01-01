@@ -429,7 +429,10 @@ test('what a message says beside its address is judged as at the real service, b
 
 test('who is refused by the headers hears it before the message has come, and a message that breaks off changes nothing', async t => {
   const { emulator, started, administrator, log } = await startLab(t)
-  /** Says that 200 MB follow, sends 1 MB, and waits for the answer or breaks off. */
+  /**
+   * Says that 200 MB follow, sends one byte of them, and waits for the answer or breaks off. The byte goes out in one write
+   * with the headers, so the server closes with nothing unread: macOS drops an answer that had arrived when a reset follows.
+   */
   const begin = (path: string, headers: object) => {
     const to = {
       host: '127.0.0.1',
@@ -444,7 +447,7 @@ test('who is refused by the headers hears it before the message has come, and a 
       headers: { host: FIRESTORE, ...length, ...headers },
     })
     req.on('error', () => {})
-    req.write(Buffer.alloc(2 ** 20, ' '))
+    req.write(' ')
     return req
   }
   const commit = `${DOCUMENTS}:commit`
@@ -457,7 +460,9 @@ test('who is refused by the headers hears it before the message has come, and a 
     [commit, { ...administrator, host: 'www.googleapis.com' }, 404],
   ] as const) {
     const req = begin(path, headers)
-    const got = await new Promise(done => req.on('response', res => done(res.statusCode)))
+    const got = await new Promise((done, fail) =>
+      req.on('response', res => done(res.statusCode)).on('error', fail),
+    )
     req.destroy()
     assert.equal(got, status, path)
   }

@@ -4,8 +4,9 @@
 // writing them would write into the real folder: nothing is written then.
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { repoTar } from '../lab-repo-copy.mjs'
+import { composeFiles } from '../stack-files.mjs'
 import { toWslPath } from './windows-engine.mjs'
 import { DISTRO, run } from './windows-host.mjs'
 
@@ -27,19 +28,60 @@ const GIVE_FILES = `set -e; umask 077; ${ENDS_WHERE_ATTACHED}; to=$2; shift 2; n
   + 'mkdir -p "$to"; cd "$to"; mkdir -p "$new"; trap \'rm -rf "$new"\' EXIT; tar -xf - -C "$new"; '
   + 'for f; do if [ -e "$new/$f" ]; then mkdir -p "$(dirname "$to/$f")"; mv -f "$new/$f" "$to/$f"; else rm -f "$to/$f"; fi; done'
 
+/**
+ * Go on only when no link is on the way to `$2`. A container that writes into the Kovo home of the distro (the user's
+ * `compose.override.yml` can give it one) could have put a link there, and a removal would reach whatever that leads to.
+ */
+const NOT_THROUGH_LINK = 'on=$(dirname "$2"); while [ "$on" != "$(dirname "$on")" ]; do '
+  + 'if [ -L "$on" ]; then echo "$on is a link" >&2; exit 1; fi; on=$(dirname "$on"); done'
+
 /** Make the folder `$2` what the archive has. */
-const GIVE_FOLDER = `set -e; umask 077; ${ENDS_WHERE_ATTACHED}; rm -rf "$2"; mkdir -p "$2"; tar -xf - -C "$2"`
+const GIVE_FOLDER = `set -e; umask 077; ${ENDS_WHERE_ATTACHED}; ${NOT_THROUGH_LINK}; rm -rf "$2"; mkdir -p "$2"; tar -xf - -C "$2"`
+
+/** Remove the folder `$2`. With the drive `$1` attached it is the real one, which Kovo removes on Windows. */
+const TAKE_FOLDER = `set -e; if grep -qF " $1 " /proc/mounts; then exit 0; fi; ${NOT_THROUGH_LINK}; rm -rf "$2"`
+
+/** In the Kovo home: the folders that Kovo has there, and what starts of labs and killed commands leave, which only Kovo names so. */
+const OWN_FOLDERS = ['docker', 'labs', 'lab-images']
+const OF_STARTS = ['.given.[0-9]*', 'labs/kovo-lab-*.checked-*', 'lab-images/kovo-lab-*']
+/** Is the path `$1` in the Kovo home reached through no link, which only somebody else could have put there? */
+const IS_THERE = 'is_there() { [ "${1%%/*}" = "$1" ] || [ ! -L "${1%%/*}" ]; }; '
 
 /**
  * What starts of labs have put into the Kovo home `$1`, one name on each line. A folder of {@link GIVE_FILES} whose command was killed
  * on the way goes at once: its name has the process, which stands in the home for as long as it lives.
  */
-const GIVEN_BY_STARTS = 'cd "$1" 2>/dev/null || exit 0; here=$(pwd -P); for f in .given.*; do [ -d "$f" ] || continue; '
+const GIVEN_BY_STARTS = 'cd "$1" 2>/dev/null || exit 0; here=$(pwd -P); for f in .given.[0-9]*; do [ -d "$f" ] || continue; '
   + '[ "$(readlink "/proc/${f##*.}/cwd")" = "$here" ] || rm -rf "$f"; done; '
   + 'for f in labs/*.checked-* lab-images/*; do if [ -e "$f" ]; then echo "$f"; fi; done'
 
 /** Remove what the lines of the input name in the folder `$1`. */
-const TAKE_NAMED = 'set -e; cd "$1"; while read -r f; do rm -rf "$f"; done'
+const TAKE_NAMED = `${IS_THERE}set -e; cd "$1"; while IFS= read -r f; do if is_there "$f"; then rm -rf "$f"; fi; done`
+
+/**
+ * Remove from the Kovo home `$2` the files `$3...` and what starts of labs and killed commands left, only where the drive `$1` is surely
+ * not attached, nor a folder below it: with it, that is the real folder. WSL's own `/mnt/wsl` is not the drive `/mnt/w`.
+ * All else stays: Docker makes the folder of a mount in the user's `compose.override.yml` there too, and what its container wrote is
+ * nowhere else. A folder goes only when that leaves it empty.
+ */
+const TAKE_HOME = IS_THERE
+  + 'if grep -qF -e " $1 " -e " $1/" /proc/mounts || mountpoint -q "$1"; then echo "$1 is attached" >&2; exit 1; fi; '
+  + 'set -e; [ -e "$2" ] || exit 0; cd "$2"; home=$2; shift 2; for f; do if is_there "$f" && [ ! -d "$f" ]; then rm -f "$f"; fi; done; '
+  + `for f in ${OF_STARTS.join(' ')}; do if is_there "$f"; then rm -rf "$f"; fi; done; `
+  + `for d in ${OWN_FOLDERS.join(' ')} "$home"; do rmdir "$d" 2>/dev/null || :; done`
+
+/**
+ * What is at the place of the drive `$1`, which is not attached, and not Kovo's: a path on each line, of a folder with something in it or
+ * of a file. `$2`: the Kovo home, `$3...`: the files that Kovo gives it. A container of the user's made all of that.
+ */
+const LIST_USERS = 'if grep -qF " $1 " /proc/mounts || mountpoint -q "$1"; then exit 0; fi; '
+  + `drive=$1 home=$2; shift 2; own='|'; for f; do own="$own$f|"; done; `
+  + 'walk() { for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do if [ ! -e "$e" ] && [ ! -L "$e" ]; then continue; fi; '
+  + 'case $home/ in "$e"/*) walk "$e"; continue ;; esac; in=${e#"$home"/}; '
+  + `case $in in ${OF_STARTS.join('|')}) continue ;; esac; `
+  + `if [ -d "$e" ] && [ ! -L "$e" ]; then case $in in ${OWN_FOLDERS.join('|')}) walk "$e"; continue ;; esac; `
+  + '[ -n "$(find "$e" ! -type d | head -n 1)" ] || continue; '
+  + 'else case $own in *"|$in|"*) continue ;; esac; fi; printf "%s\\n" "$e"; done; }; walk "$drive"'
 
 /** Where the distro would have the drive of a path, by {@link toWslPath}. @param {string} path */
 const driveOf = path => /^\/mnt\/[a-z](?=\/)/.exec(path)?.[0] ?? path
@@ -114,6 +156,38 @@ export async function givenByStarts(ctx, home) {
 export const takeFromHome = (ctx, home, names) =>
   run(ctx, 'wsl', asRoot(['sh', '-c', TAKE_NAMED, 'sh', toWslPath(home)]), { input: names.map(name => `${name}\n`).join('') })
 
+/** The files of the stack that the distro gets, by their path in the Kovo home, with `/`. @param {string} home */
+function givenNames(home) {
+  const { named, found } = composeFiles(home)
+  return [...named, ...found].map(file => relative(home, file).replaceAll('\\', '/'))
+}
+
+/**
+ * The files of the user's own that containers wrote where the drive of the Kovo home would be, which are on the distro's disk only.
+ * @param {Exec} ctx @param {string} home on this computer
+ * @returns {Promise<{ kind: 'listed', paths: string[] } | { kind: 'failed', result: ExecResult }>} `paths`: the folders with them, as
+ *   Windows would name them; none while the drive is attached
+ */
+export async function usersFiles(ctx, home) {
+  const there = toWslPath(home)
+  const result = await runInDistro(ctx, ['sh', '-c', LIST_USERS, 'sh', driveOf(there), there, ...givenNames(home)])
+  if (result.code !== 0) return { kind: 'failed', result }
+  const asWindows = (/** @type {string} */ path) =>
+    path.replace(/^\/mnt\/([a-z])\/(.*)$/, (_, drive, rest) => `${drive.toUpperCase()}:\\${rest.replaceAll('/', '\\')}`)
+  return { kind: 'listed', paths: result.stdout.split(/\r?\n/).filter(Boolean).map(asWindows) }
+}
+
+/**
+ * Remove the copies that this Kovo and its labs gave the distro of the Kovo home, and nothing else that is there.
+ * @param {Exec} ctx @param {string} home on this computer @returns {Promise<ExecResult>} it fails, and removes nothing, with the drive there
+ */
+export async function takeHome(ctx, home) {
+  const there = toWslPath(home)
+  const taken = await runInDistro(ctx, ['sh', '-c', TAKE_HOME, 'sh', driveOf(there), there, ...givenNames(home)])
+  forgetGiven()
+  return taken
+}
+
 /** Give the distro a folder of small files. @param {Exec} ctx @param {string} folder on this computer @returns {Promise<ExecResult>} */
 export function giveFolder(ctx, folder) {
   const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
@@ -123,7 +197,10 @@ export function giveFolder(ctx, folder) {
 }
 
 /** Remove what {@link giveFolder} gave. @param {Exec} ctx @param {string} folder on this computer @returns {Promise<ExecResult>} */
-export const takeFolder = (ctx, folder) => runInDistro(ctx, ['rm', '-rf', toWslPath(folder)])
+export function takeFolder(ctx, folder) {
+  const there = toWslPath(folder)
+  return runInDistro(ctx, ['sh', '-c', TAKE_FOLDER, 'sh', driveOf(there), there])
+}
 
 /**
  * Run `argv` as root in the distro with a file of this computer, or what a program of this computer prints, as its input. It is not

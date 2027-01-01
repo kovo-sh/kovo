@@ -11,6 +11,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { CustodyExchange } from '../src/server/boundary/transport/persona-auth-custody-types.ts'
 import type { CustodyHost } from '../src/server/boundary/transport/persona-custody-host.ts'
 import { PersonaSessionStanding } from '../src/server/boundary/transport/persona-session-standing.ts'
+import { PersonaSessionWindows } from '../src/server/boundary/transport/persona-session-window.ts'
 import { LAB_ORIGIN, labPersona, personaBrokerLab } from './helpers/persona-broker-lab.ts'
 
 const API_ORIGIN = 'https://api.persona-lab.example'
@@ -53,13 +54,17 @@ test('a dead bearer token is renewed although the cookie beside it still opens t
   assert.equal(lab.count('broker.persona_auth.refusal_of_address'), 0)
 })
 
-/** Whether a check page that serves the account vouches for a refused request of `persona`. */
-async function vouches(
+interface Refused {
+  readonly origin?: string
+  readonly cookies?: Record<string, string>
+}
+
+/** A request of `persona` the app refused with `401`. */
+function refusedExchange(
   persona: Partial<ResolvedPersona>,
-  { origin = LAB_ORIGIN, cookies = {} }: { origin?: string; cookies?: Record<string, string> } = {},
-): Promise<boolean> {
-  const standing = new PersonaSessionStanding({ probe: async () => 'alive' })
-  const exchange: CustodyExchange = {
+  { origin = LAB_ORIGIN, cookies = {} }: Refused = {},
+): CustodyExchange {
+  return {
     ...{ runKey: 'r1', personaKey: 'r1\0alice', handle: 'alice', origin, method: 'GET' },
     ...{ pathAndQuery: '/api/notes', template: `${origin}\0/api/notes\0GET`, mutating: false },
     ...{ status: 401, startedAt: 1_000, servedGeneration: UNATTRIBUTED_GENERATION },
@@ -69,19 +74,27 @@ async function vouches(
       ...persona,
     },
     wireCookies: { sent: new Map(Object.entries(cookies)), jarAdopts: true },
-    ...{ callerAuthHeaders: [], withheldAuthHeaders: [] },
+    ...{ callerAuthHeaders: [], withheldAuthHeaders: [], declared: false },
   }
-  const host: CustodyHost = {
-    probe: async () => 'alive',
-    probeAnonymous: async () => null,
-    registerSecret: () => {},
-    event: () => {},
-    reauthSignal: () => AbortSignal.timeout(1_000),
-    callerAborted: () => false,
-    now: () => 1_000,
-  }
-  return standing.lives(exchange, 1, host)
 }
+
+const HOST: CustodyHost = {
+  probe: async () => 'alive',
+  probeAnonymous: async () => null,
+  registerSecret: () => {},
+  event: () => {},
+  reauthSignal: () => AbortSignal.timeout(1_000),
+  callerAborted: () => false,
+  now: () => 1_000,
+}
+
+/** Whether a check page that serves the account vouches for a refused request of `persona`. */
+const vouches = (persona: Partial<ResolvedPersona>, refused?: Refused): Promise<boolean> =>
+  new PersonaSessionStanding({ probe: async () => 'alive' }, new PersonaSessionWindows()).lives(
+    refusedExchange(persona, refused),
+    1,
+    HOST,
+  )
 
 test('the check page vouches for a request that rode the one credential it was asked with', async () => {
   const cookies = { sid: 'g1', theme: 'dark' }
@@ -100,4 +113,17 @@ test('the check page does not vouch for another credential, nor for another orig
   assert.equal(await vouches(bearer, { cookies }), false, 'a token beside a cookie of the jar')
   const keyed = { extraHeaders: custodyHeaderMap({ 'X-Api-Key': 'k1' }) }
   assert.equal(await vouches(keyed, { cookies }), false, 'a cookie and an API key')
+})
+
+test('nothing is remembered: every refusal of one address asks the page again, whatever it answered before', async () => {
+  const answers = ['alive', 'alive', 'dead', 'alive'] as const
+  let asked = 0
+  const windows = new PersonaSessionWindows()
+  const probe = async () => answers[asked++] ?? assert.fail('asked too often')
+  const standing = new PersonaSessionStanding({ probe }, windows)
+  const refused = refusedExchange({}, { cookies: { sid: 'g1' } })
+  const ask = () => standing.lives(refused, 1, HOST)
+  assert.deepEqual([await ask(), await ask(), await ask()], [true, true, false])
+  assert.equal(await ask(), false, 'a session found over stays over until it is renewed')
+  assert.equal(asked, 4)
 })

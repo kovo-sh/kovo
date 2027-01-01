@@ -73,8 +73,12 @@ await kovo.users.anon.fetch(item)`,
   sealedAs: 'tenancy_canary',
 }
 
-/** The round names the probe body leaf that carries the other tenant's foreign key. */
-const namesForeignKey = (f: SealedRoundFacts): boolean => f.paramNames.has('fkLeafPath')
+/**
+ * The round claims a foreign-key write: it names the probe body leaf carrying the other tenant's id, or declares the
+ * `secondary_fk` witness and leaves that leaf for the settlement to derive (`planSecondaryFkSettlement`).
+ */
+const namesForeignKey = (f: SealedRoundFacts): boolean =>
+  f.paramNames.has('fkLeafPath') || f.witnesses.has('secondary_fk')
 
 /** The probe's own operation is judged: a foreign or equal-rank owner acted, and the round claims no egress. */
 const claimsOperation = (f: SealedRoundFacts): boolean =>
@@ -83,10 +87,11 @@ const claimsOperation = (f: SealedRoundFacts): boolean =>
 /**
  * Universal `kovo-run --prove` candidate (auto): a state-changing probe (a `DELETE` settles in mode `delete`) in a round
  * with a foreign-tenant actor or an equal-rank same-tenant object owner, or one naming its `fkLeafPath`. A round whose
- * mints name a non-AuthZ claim alone is never one.
+ * mints name a non-AuthZ claim alone is never one. The `secondary_fk` label alone only picks a mode ({@link admitModes}):
+ * admitting a one-tenant round on it would hold the round by label (`labelHeldOraclesOf`) and drop its RBAC claim.
  */
 export const canSettle: RouteCanSettle = f =>
-  (claimsOperation(f) || namesForeignKey(f)) &&
+  (claimsOperation(f) || f.paramNames.has('fkLeafPath')) &&
   !hasExclusiveNonAuthzMint(f) &&
   singleProbe(f)?.read === false
 

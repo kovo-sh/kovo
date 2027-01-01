@@ -21,7 +21,7 @@ import {
 } from './worker-self-check-contract.mts'
 
 export const RECALL_KILLER_REF_PREFIX = 'c103-recall-killer:'
-export const FP_INCIDENT_REF_PREFIX = 'c103-recall-fuzzer-fp:'
+const FP_INCIDENT_REF_PREFIX = 'c103-recall-fuzzer-fp:'
 export const DAEMON_SOURCE = 'c103-recall-fuzzer-daemon'
 /** The mutator registry every recall row leases (shared with the fuzzer's `--file-backlog`, so both dedup together). */
 export const MUTATORS_FILE = 'tests/helpers/tp-scenarios/recall-killer-mutators.ts'
@@ -244,6 +244,7 @@ export function familyBacklogInput(g: DiscoveryGroup, briefPath: string): Backlo
     track: 'recall',
     priority: 'p0',
     urgency: 'pull',
+    defect: 'missed_finding',
     files: [MUTATORS_FILE],
     summary:
       `C103 recall killer family \`${g.rejectCode}\` (${g.hop} hop): ${mutations.length} mutation(s) ` +
@@ -266,6 +267,7 @@ export function fpIncidentInput(mainSha: string, fps: readonly CleanTwinFp[]): B
     track: 'recall',
     priority: 'p0',
     urgency: 'interrupt',
+    defect: 'wrong_confirmation',
     files: [MUTATORS_FILE],
     summary:
       `Soundness incident: ${fps.length} mutated clean twin(s) confirmed in the C103 recall fuzzer on main ` +

@@ -81,6 +81,13 @@ const judgedCaseSchema = z.object({
 })
 export type JudgedCase = z.infer<typeof judgedCaseSchema>
 
+/** The case a stored assessment was recorded from (`undefined`: not on record). */
+export const judgedCaseOf = (
+  cases: readonly JudgedCase[],
+  row: Pick<JudgedCase, 'leadId' | 'packetSha256'>,
+): JudgedCase | undefined =>
+  cases.find(c => c.leadId === row.leadId && c.packetSha256 === row.packetSha256)
+
 /** What the reviewer argued for each lead it judged a fault, from the run's events of `kind`. A malformed one is left out. */
 export function judgedCasesOf(db: StoreDb, runId: string, kind: string): readonly JudgedCase[] {
   const { events } = tables

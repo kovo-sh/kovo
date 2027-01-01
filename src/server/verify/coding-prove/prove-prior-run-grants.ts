@@ -54,8 +54,8 @@ import {
   type DispatchUniverses,
   includesUniverse,
   originDispatchLedgerOf,
-  type UnrecordedDispatch,
 } from './prove-origin-dispatch-ledger.ts'
+import { isCreditedSignIn, type RoundSignInCredit } from './prove-sign-in-credit.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -614,7 +614,7 @@ export function proveOriginQuiesceBySeqSpan(
   }
   for (const d of unrecorded.spans) {
     if (isReplaySafeReadMethod(d.method) || !inDomain(d.origin)) continue
-    if (isCreditedSignIn(d, scope)) ownMutatingExchanges += 1
+    if (isCreditedSignIn(d, scope.signInCredit, dispatches)) ownMutatingExchanges += 1
     else foreignMutationsInWindow += 1
   }
   return {
@@ -650,15 +650,6 @@ export type RoundLeaseWindowOf = (
   universes: DispatchUniverses,
 ) => RoundLeaseWindow
 
-/**
- * Whether a sign-in that the round's own script asked for counts as the round's own write in the window. `own`: yes, of
- * the round `session`. `none`: the proof concludes from the round's transcript that nothing else wrote, and no transcript
- * holds what a sign-in did to the app, so the round's own counts as foreign too.
- */
-export type RoundSignInCredit =
-  | { readonly kind: 'own'; readonly session: string }
-  | { readonly kind: 'none' }
-
 export const NO_SIGN_IN_CREDIT: RoundSignInCredit = Object.freeze({ kind: 'none' })
 
 /** What the window mint reads of the round: the approved (in-scope) origins, its leases over a plane domain, its sign-ins. */
@@ -666,15 +657,6 @@ export interface RoundQuiesceScope {
   readonly inScopeOrigins: ReadonlySet<string>
   readonly leaseWindowOf: RoundLeaseWindowOf
   readonly signInCredit: RoundSignInCredit
-}
-
-/** One still under way is credited to nobody: like an unanswered request, it may write after the readback. */
-function isCreditedSignIn(d: UnrecordedDispatch, { signInCredit }: RoundQuiesceScope): boolean {
-  if (d.sentBy.kind !== 'sign_in' || d.settledAfterSeq === null) return false
-  const { owner } = d.sentBy
-  return (
-    signInCredit.kind === 'own' && owner.kind === 'round' && owner.session === signInCredit.session
-  )
 }
 
 function leaseEpochUncertain(w: RoundLeaseWindow): boolean {
@@ -698,7 +680,7 @@ const HOP_LEASE_WINDOW: RoundLeaseWindow = Object.freeze({ kind: 'hop_lease' })
 export function roundQuiesceScopeOf(
   core: Pick<ProveHostCore, 'originQuiesce' | 'roundLeases' | 'onCounter' | 'allowedOrigins'>,
   session: string,
-  credit: RoundSignInCredit['kind'],
+  credit: 'own' | 'none',
 ): RoundQuiesceScope {
   const leaseWindowOf: RoundLeaseWindowOf = (domainOrigins, universes) => {
     const port = core.originQuiesce

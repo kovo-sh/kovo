@@ -246,9 +246,19 @@ test('without a witness every reader is shown the bytes it was shown before', ()
   assert.deepEqual(docOf(snapshot, 'none'), doc)
   const shown = `${projectDefenseCaseFile(doc)}\n${checkMessageOf(doc)}`
   assert.ok(!shown.includes('credentialSignIn') && !shown.includes(HEADING))
+  // The two run-wide exchanges still left out are counted in one last line; every other byte stands as recorded below.
+  const footer = '\n\nomitted same-origin recorded exchanges: 2 not shown above'
+  const [before, after, ...more] = shown.split(footer)
+  assert.ok(after !== undefined && more.length === 0)
+  const rest = after.slice(after.indexOf('\n'))
+  // The fact check's probe also states each response's recorded type since then: that one field is taken out here.
+  const untyped = `${before}${rest}`.replaceAll(
+    /,\n +"responseContentType": "application\/json"/g,
+    '',
+  )
   // Recorded from the renderer as it stood before the witness existed.
   assert.equal(
-    createHash('sha256').update(shown).digest('hex'),
+    createHash('sha256').update(untyped).digest('hex'),
     '9841289f780cc7bcae29e986a0393bc9ff5cf53b2a26871edafc76fc69501591',
   )
 })

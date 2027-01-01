@@ -37,14 +37,12 @@ const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
 /** Why `image` cannot run here (no daemon, or the image is not cached), or `null` when it can. */
 async function gapOf(image: string): Promise<string | null> {
   try {
-    await execFileAsync('docker', ['info', '--format', '{{json .ServerVersion}}'], {
-      timeout: 10_000,
-    })
+    await execFileAsync('docker', ['info', '--format', '{{json .ServerVersion}}'])
   } catch (err) {
     return `no docker daemon (${(err as Error).message.split('\n')[0]})`
   }
   try {
-    await execFileAsync('docker', ['image', 'inspect', image], { timeout: 10_000 })
+    await execFileAsync('docker', ['image', 'inspect', image])
     return null
   } catch {
     return `${image} not cached locally (never pulled here)`
@@ -112,7 +110,7 @@ export const OWNER = '65532:65532'
 
 /** One run's real engine, copying the one mount of a live app that runs as root, or as `OWNER`. */
 export function copyRig(t: TestContext) {
-  // The test's own: a case that a loaded host starves then ends as a timeout, which the gate settles on another host.
+  // No time limit of its own: the product bounds its waits, and the lane ends a suite that hangs.
   const { signal } = t
   const runId = `kfro-${process.pid}-${Date.now().toString(36)}`
   const label = `dev.kovo.run=${runId}`

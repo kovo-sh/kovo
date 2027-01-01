@@ -31,6 +31,18 @@ export const MAX_LAB_CONTAINER_PIDS = 4_096
 // kovo-cap: physical:LAB_CONTAINER_CPU (cgroup cpu quota ceiling)
 export const MAX_LAB_CONTAINER_NANO_CPUS = 4_000_000_000
 
+// ---- the lab copy gate (`runtime/lab-copy-gate/`), the helper that makes private copies of a lab ----
+/**
+ * Memory and swap together of the gate's own container, and the size of its Node heap: past it the engine ends the gate alone, and
+ * the computer does not slow down. Signed off by the product lead on 2026-12-31. The most measured was 276 MiB, about the same for
+ * databases of 0.07 to 139 MB. What reaches it is one very large value, or a read of very many rows. A value is held about twice
+ * while rows are counted: 208 MiB in one value still fit, 224 did not. It is held about six times while a copy is read: 64 MiB
+ * fit, 80 did not. `packages/cli/assets/docker-compose-copies.yml` sets it; a test
+ * keeps the two equal.
+ */
+// kovo-cap: physical:LAB_COPY_GATE_MEMORY (cgroup memory ceiling; the run's report says when it was met)
+export const LAB_COPY_GATE_MEMORY_BYTES = 512 * MIB
+
 // ---- warm fork standby pool (`resolveLabForkStandbyDepth`; per-host, unlike the per-container ceiling above) ----
 /**
  * Share of the host's available memory (`MemAvailable`) one run's idle standby forks may hold together. The other share

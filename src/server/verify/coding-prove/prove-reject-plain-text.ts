@@ -150,6 +150,11 @@ function twinDriftHint({ dimension, probe, twin }: StoredTwinParityDrift): Plain
       return hint(
         `${twin.persona} opened the control page but ${probe.persona} opened the probe page: open both as one user.`,
       )
+    case 'unattributable_page':
+      return hint(
+        `The control opened ${pageOf(twin)} and the probe opened ${pageOf(probe)}: open each with one page.goto and ` +
+          'stay on that page.',
+      )
     case 'origin':
     case 'route_template':
       return hint(

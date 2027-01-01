@@ -64,6 +64,7 @@ async function tappedContext(): Promise<{
     pageOrigin: APP,
     persona: undefined,
     brokerScope: {},
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],
