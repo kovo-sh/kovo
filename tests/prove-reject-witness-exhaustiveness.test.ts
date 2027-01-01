@@ -46,6 +46,7 @@ const KINDS = {
   slot_variance_gap: true,
   clean_twin_fired_gap: true,
   probe_silence: true,
+  twin_hydration_unsettled: true,
   math_challenge_gap: true,
   conservation_gap: true,
   unborn_address_gap: true,
@@ -208,6 +209,8 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
       }
     case 'probe_silence':
       return { kind, renderedMarkupCarriesNonce: true }
+    case 'twin_hydration_unsettled':
+      return { kind, subCause: 'live_page_closed_silent', elapsedMs: 40 }
     case 'math_challenge_gap':
       return { kind, minted: true, sent: false }
     case 'conservation_gap':
