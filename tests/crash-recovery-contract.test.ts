@@ -25,6 +25,7 @@
  *     0 volumes, 0 live timers, `PRAGMA integrity_check = ok`, every already-confirmed finding (and none of the
  *     aborted one), and the exact committed USD spend so an exhausted budget still refuses to run on.
  */
+import { placeRun } from './helpers/place-run.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -145,7 +146,6 @@ const moduleUrl = (rel: string): string => new URL(rel, import.meta.url).href
 const CRASHED_WORKER_HOST = `
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
-import { placeRun } from './helpers/place-run.ts'
 const { Store } = await import(${JSON.stringify(moduleUrl('../src/server/store.ts'))})
 const { newProject, newRun, runCommand } = await import(${JSON.stringify(moduleUrl('../src/domain.ts'))})
 const [dir, handoffPath, origin] = process.argv.slice(1)

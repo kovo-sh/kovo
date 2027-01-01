@@ -19,6 +19,13 @@ import type { Run } from '../store-session.ts'
 // Co-Transitions on Persisted Run Status Changes
 // ============================================================================
 
+/** What a worker says when its run ended before it did. */
+export function terminalAssignmentOutcome(status: RunStatus): string {
+  if (status === 'complete') return 'Stopped when run completed.'
+  if (status === 'stopped') return 'Stopped when run ended.'
+  return 'Interrupted before run finished.'
+}
+
 export interface RunCoTransitionContext {
   client: DatabaseSync
   event: (runId: string | null, kind: string, message: string, detail?: Record<string, unknown>) => void
@@ -216,7 +223,7 @@ export function applyRunStatusCoTransitions(
     case 'stopped':
     case 'failed':
     case 'complete':
-      return settleTerminalRunEntitiesSql(ctx.client, run.id, nextStatus, now, `Run ended (${nextStatus}).`)
+      return settleTerminalRunEntitiesSql(ctx.client, run.id, nextStatus, now, terminalAssignmentOutcome(nextStatus))
     default:
       return assertNever(nextStatus, 'Unhandled RunStatus in applyRunStatusCoTransitions')
   }

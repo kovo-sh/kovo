@@ -49,11 +49,7 @@ export const NON_TERMINAL_ASSIGNMENT_STATUSES = [
   'waiting_approval',
 ] as const
 
-export function terminalAssignmentOutcome(status: Run['status']): string {
-  if (status === 'complete') return 'Stopped when run completed.'
-  if (status === 'stopped') return 'Stopped when run ended.'
-  return 'Interrupted before run finished.'
-}
+export { terminalAssignmentOutcome } from './lifecycle-persistence.ts'
 
 export const EMPTY_APPROVAL_AUDIT: ApprovalAuditFields = {
   originalJudgeDecision: null,
