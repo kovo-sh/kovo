@@ -20,15 +20,20 @@ import {
 } from '../packages/cli/src/process-identity.mjs'
 import {
   giveSignInCode,
+  pendingKeyFile,
   readSignInState,
+  readStagedModel,
   runSignInListener,
   runDir,
   signInNow,
   signInStatePath,
+  stageModel,
   stopSignInListener,
 } from '../packages/cli/src/openrouter-signin.mjs'
 import { submitSignInCode } from '../packages/cli/src/signin-code.mjs'
+import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
+import { decodePayload, encodePayload } from '../packages/cli/src/wire.mjs'
 import { stopBackgroundProcesses } from '../packages/cli/src/uninstall.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { withCodeSignIn } from './helpers/code-sign-in.mjs'
@@ -147,14 +152,17 @@ const configOf = (home, madeAt, timeoutMs) => ({
 const silent = () => createContext({ env: {}, stdout: () => {}, stderr: () => {} })
 const fileOf = home => readFileSync(signInStatePath(home), 'utf8')
 
+/** The record of a newer listener, process `pid`, whose link is open. */
+const newerRecord = pid => ({
+  ...{ kind: 'waiting', pid, ...processMark(pid), madeAt: 2_000, sink: 'stage', way: 'callback' },
+  ...{ url: LINK, expiresAt: Date.now() + MINUTE },
+})
+
 test('a listener whose place is taken writes nothing any more, also when it only gets to its link then', async t => {
   const other = program(t)
   for (const [what, take] of Object.entries({
-    'a newer link': home => {
-      const newer = { kind: 'waiting', pid: other.pid, ...processMark(other.pid), madeAt: 2_000 }
-      const link = { sink: 'stage', way: 'callback', url: LINK, expiresAt: Date.now() + MINUTE }
-      writeFileSync(signInStatePath(home), JSON.stringify({ ...newer, ...link }))
-    },
+    'a newer link': home =>
+      writeFileSync(signInStatePath(home), JSON.stringify(newerRecord(other.pid))),
     'no link: the user skips the key': home =>
       stopSignInListener(home, { kill: () => {}, isAlive: () => false }),
   })) {
@@ -179,42 +187,201 @@ test('a listener whose place is taken writes nothing any more, also when it only
   }
 })
 
-test('a listener that ends at the moment a newer one shows its link does not overwrite that link', async t => {
-  const { home } = harness(t)
-  const source = name => JSON.stringify(new URL(`../packages/cli/src/${name}.mjs`, import.meta.url))
-  const script = `const { runSignInListener } = await import(${source('openrouter-signin')})
+const source = name =>
+  JSON.stringify(new URL(`../packages/cli/src/${name}.mjs`, import.meta.url))
+const IMPORTS = `const { runSignInListener, stageModel } = await import(${source('openrouter-signin')})
 const { createContext } = await import(${source('util')})
-await runSignInListener(createContext({ env: {} }), ${JSON.stringify(configOf(home, 2_000, MINUTE))})`
+`
+/**
+ * Another process runs `script` at the moment this one is about to put a file in the place `isPlace`, and this one goes on once that
+ * process waits for its turn, or `isDone`.
+ */
+function atTheWrite(t, home, script, isPlace, isDone) {
   const rename = fs.renameSync
-  let newer = null
+  const other = { child: null }
   const isThere = () =>
-    readSignInState(home)?.pid === newer.pid ||
+    isDone(other.child) ||
     readdirSync(runDir(home)).some(name => name.startsWith('openrouter-signin.claim.'))
   t.after(() => {
     fs.renameSync = rename
     syncBuiltinESMExports()
   })
-  // The old one has looked whose file it is, and is about to write its end.
   fs.renameSync = (from, to) => {
-    if (
-      newer === null &&
-      to === signInStatePath(home) &&
-      !readFileSync(from, 'utf8').includes('"waiting"')
-    ) {
-      newer = spawnDisposable(t, process.execPath, ['--input-type=module', '-e', script], {
-        stdio: 'ignore',
-      }).child
+    if (other.child === null && isPlace(from, to)) {
+      other.child = spawnDisposable(
+        t,
+        process.execPath,
+        ['--input-type=module', '-e', `${IMPORTS}${script}`],
+        { stdio: 'ignore' },
+      ).child
       const cell = new Int32Array(new SharedArrayBuffer(4))
       while (!isThere()) Atomics.wait(cell, 0, 0, 2)
     }
     return rename(from, to)
   }
   syncBuiltinESMExports()
+  return other
+}
+
+test('a listener that ends at the moment a newer one shows its link does not overwrite that link', async t => {
+  const { home } = harness(t)
+  const script = `await runSignInListener(createContext({ env: {} }), ${JSON.stringify(configOf(home, 2_000, MINUTE))})`
+  const isNewer = child => readSignInState(home)?.pid === child.pid
+  // The old one has looked whose file it is, and is about to write its end.
+  const isEnd = (from, to) =>
+    to === signInStatePath(home) && !readFileSync(from, 'utf8').includes('"waiting"')
+  const newer = atTheWrite(t, home, script, isEnd, isNewer)
   await runSignInListener(silent(), configOf(home, 1_000, 10))
   const until = Date.now() + 5_000
-  while (readSignInState(home)?.pid !== newer.pid && Date.now() < until)
-    await new Promise(done => setTimeout(done, 5))
-  assert.deepEqual([readSignInState(home).pid, readSignInState(home).kind], [newer.pid, 'waiting'])
+  while (!isNewer(newer.child) && Date.now() < until) await new Promise(done => setTimeout(done, 5))
+  const { pid, kind } = readSignInState(home)
+  assert.deepEqual([pid, kind], [newer.child.pid, 'waiting'])
+})
+
+const OLDER = 'sk-or-v1-of-the-old-link'
+const NEWER = 'sk-or-v1-of-the-newer-link'
+const SERVER = 'http://127.0.0.1:8000'
+const modelOf = key => ({ key, source: 'oauth', credit: { kind: 'ok', balanceUsd: null } })
+
+/**
+ * A sign-in helper whose link is open; `approve` lets it have the key `OLDER` and ends with what the browser shows (nothing for a code).
+ * `keys`: what has reached the server, or the kept key. `at`: what happens while the helper checks its key, or while the server saves it.
+ */
+async function openHelper(t, sink, way, at = {}) {
+  const { home } = harness(t)
+  const saved = []
+  const request = async (url, { body } = {}) => {
+    if (url.startsWith(SERVER)) {
+      saved.push(decodePayload(JSON.parse(body)).data.key)
+      await at.save?.()
+      const text = JSON.stringify(encodePayload({ result: { ok: true, id: 'p-1' } }).t)
+      return { status: 200, headers: {}, text }
+    }
+    if (url.endsWith('/credits')) await at.check?.()
+    const answer = url.endsWith('/auth/keys') ? { key: OLDER } : { data: {} }
+    return { status: 200, headers: {}, text: JSON.stringify(answer) }
+  }
+  const ctx = Object.assign(silent(), { request, sleep: () => new Promise(setImmediate), ...at.ctx })
+  const conn = sink === 'save' ? { url: SERVER, origin: SERVER } : null
+  if (conn !== null) writeSession(home, { ...conn, token: 'c'.repeat(64) })
+  const ended = runSignInListener(ctx, { ...configOf(home, 1_000, MINUTE), sink, way, conn })
+  while (readSignInState(home)?.kind !== 'waiting') await new Promise(setImmediate)
+  const { url } = readSignInState(home)
+  const approve = async () => {
+    let page = ''
+    if (way === 'code') giveSignInCode(home, process.pid, 'c-1')
+    else {
+      const link = new URL(url).searchParams
+      const back = new URL(link.get('callback_url'))
+      back.hostname = '127.0.0.1'
+      back.search = new URLSearchParams({ code: 'c-1', state: link.get('state') }).toString()
+      page = await (await fetch(back)).text()
+    }
+    await ended
+    return page
+  }
+  const keep = key => stageModel(silent(), home, modelOf(key))
+  const keys = async () => {
+    if (sink === 'save') return saved
+    return existsSync(pendingKeyFile(home)) ? [(await readStagedModel(silent(), home)).key] : []
+  }
+  return { home, approve, keys, bring: key => (sink === 'save' ? saved.push(key) : keep(key)) }
+}
+
+/** What the browser shows after the old link was used. */
+function assertSaysReplaced(page, way) {
+  if (way === 'code') return
+  assert.match(page, /A newer sign-in .*took the place of this link/)
+  assert.match(page, /key from it was not saved/)
+  assert.doesNotMatch(page, /failed|Connected/)
+}
+
+for (const sink of ['stage', 'save'])
+  for (const way of ['callback', 'code'])
+    test(`an old helper gets its approval after another took its place, and saves no key (${sink}, ${way})`, async t => {
+      const other = program(t)
+      const record = JSON.stringify(newerRecord(other.pid))
+
+      // Setup could not read the file, so it did not end the helper.
+      const old = await openHelper(t, sink, way)
+      writeFileSync(signInStatePath(old.home), '{"kind":"wai')
+      writeFileSync(signInStatePath(old.home), record)
+      await old.bring(NEWER)
+      if (way === 'code') {
+        // The code for the newer one is not the old one's to take.
+        giveSignInCode(old.home, other.pid, 'c-2')
+        for (let looks = 0; looks < 5; looks++) await new Promise(setImmediate)
+        assert.ok(existsSync(join(runDir(old.home), 'openrouter-signin-code')))
+      }
+      assertSaysReplaced(await old.approve(), way)
+      assert.deepEqual(await old.keys(), [NEWER])
+      assert.equal(fileOf(old.home), record)
+
+      // At the last moment: the key is there and is being checked.
+      const late = await openHelper(t, sink, way, {
+        check: () => {
+          writeFileSync(signInStatePath(late.home), record)
+          return late.bring(NEWER)
+        },
+      })
+      assertSaysReplaced(await late.approve(), way)
+      assert.deepEqual(await late.keys(), [NEWER])
+      assert.equal(fileOf(late.home), record)
+
+      // The file is gone, or nobody can read it: it is not the helper's own either.
+      for (const spoil of [fs.rmSync, file => writeFileSync(file, '{"kind":"wai')]) {
+        const lost = await openHelper(t, sink, way)
+        spoil(signInStatePath(lost.home))
+        assertSaysReplaced(await lost.approve(), way)
+        assert.deepEqual(await lost.keys(), [])
+      }
+
+      const own = await openHelper(t, sink, way)
+      const page = await own.approve()
+      if (way === 'callback') assert.match(page, /Connected/)
+      assert.deepEqual(await own.keys(), [OLDER])
+    })
+
+test('a newer sign-in that comes while the server saves the key of the old one stays', async t => {
+  const other = program(t)
+  const record = JSON.stringify(newerRecord(other.pid))
+  const old = await openHelper(t, 'save', 'callback', {
+    save: () => writeFileSync(signInStatePath(old.home), record),
+  })
+  await old.approve()
+  old.bring(NEWER)
+  assert.equal(fileOf(old.home), record)
+  assert.deepEqual(await old.keys(), [OLDER, NEWER])
+})
+
+test('a newer sign-in that comes while Windows encrypts the key of the old one stays', async t => {
+  const other = program(t)
+  const runner = async () => {
+    writeFileSync(signInStatePath(old.home), JSON.stringify(newerRecord(other.pid)))
+    await old.bring(NEWER)
+    return { code: 0, stdout: 'ab12', stderr: '' }
+  }
+  const old = await openHelper(t, 'stage', 'callback', { ctx: { platform: 'win32', runner } })
+  assertSaysReplaced(await old.approve(), 'callback')
+  assert.deepEqual(await old.keys(), [NEWER])
+})
+
+test('a newer key that comes at the moment the old helper keeps its own waits for its turn, and stays', async t => {
+  const old = await openHelper(t, 'stage', 'callback')
+  const isKept = () =>
+    existsSync(pendingKeyFile(old.home)) &&
+    readFileSync(pendingKeyFile(old.home), 'utf8').includes(NEWER)
+  const script = `await stageModel(createContext({ env: {} }), ${JSON.stringify(old.home)}, ${JSON.stringify(modelOf(NEWER))})`
+  const newer = atTheWrite(
+    t,
+    old.home,
+    script,
+    (_from, to) => to === pendingKeyFile(old.home),
+    isKept,
+  )
+  await old.approve()
+  if (newer.child.exitCode === null) await new Promise(done => newer.child.once('exit', done))
+  assert.deepEqual(await old.keys(), [NEWER])
 })
 
 test('before a process is ended the system is asked anew, and one that does not answer ends nothing', () => {
