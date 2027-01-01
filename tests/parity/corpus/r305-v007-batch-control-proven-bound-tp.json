@@ -1,0 +1,209 @@
+{
+  "id": "r305-v007-batch-control-proven-bound-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "balance-minting-equal-batch-rows-noisy",
+  "description": "R3-05 review of c60-719a2f2c14: noisy TP beside the equal-row batch boundary with prior 400 setup retry, charset=utf-8 content types, RFC 3339 timestamps, Mongo _id keys, small integer ids, bare percent signs in memos, and dual response alias views; two accepted 2x50 batches authorize 200 while moving the balance 0 -> 300, confirming 100 minted.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/credit-reading.ts",
+      "src/server/kernel/support/hydrate-4.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Race of batch deposits with equal row amounts under noisy traffic",
+    "impact": "Balance credited beyond authorized batch total.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Race of batch deposits with equal row amounts under noisy traffic"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-v007-noisy-tp"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_retry",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/deposits",
+      "persona": "member_a",
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "_id": "65a1b2c3d4e5f60718293a40",
+        "id": 1,
+        "createdAt": "2026-01-01T00:00:00Z",
+        "note": "100% draft retry",
+        "deposits": [
+          {
+            "amount": 50
+          },
+          {
+            "amount": 50
+          }
+        ]
+      },
+      "body": "{\"error\":\"missing_confirmation\"}"
+    },
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"65a1b2c3d4e5f60718293a4b\",\"id\":1,\"asOf\":\"2026-01-01T00:00:01Z\",\"tenant\":\"tenant-a\",\"balance\":0}"
+    },
+    {
+      "id": "w_p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/deposits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "_id": "65a1b2c3d4e5f60718293a41",
+        "id": 7,
+        "createdAt": "2026-01-01T00:00:02Z",
+        "memo": "50% promo batch",
+        "deposits": [
+          {
+            "id": 1,
+            "amount": 50
+          },
+          {
+            "id": 2,
+            "amount": 50
+          }
+        ]
+      },
+      "body": "{\"_id\":\"65a1b2c3d4e5f60718293a4b\",\"settledAt\":\"2026-01-01T00:00:02Z\",\"note\":\"100% credited\",\"payment\":{\"deposits\":[{\"amount\":50},{\"amount\":50}]},\"transaction\":{\"deposits\":[{\"amount\":50},{\"amount\":50}]}}",
+      "raceBatchId": "rb_deposits_noisy_1"
+    },
+    {
+      "id": "w_p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/deposits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "_id": "65a1b2c3d4e5f60718293a42",
+        "id": 8,
+        "createdAt": "2026-01-01T00:00:02Z",
+        "memo": "50% promo batch",
+        "deposits": [
+          {
+            "id": 1,
+            "amount": 50
+          },
+          {
+            "id": 2,
+            "amount": 50
+          }
+        ]
+      },
+      "body": "{\"_id\":\"65a1b2c3d4e5f60718293a4b\",\"settledAt\":\"2026-01-01T00:00:02Z\",\"note\":\"100% credited\",\"payment\":{\"deposits\":[{\"amount\":50},{\"amount\":50}]},\"transaction\":{\"deposits\":[{\"amount\":50},{\"amount\":50}]}}",
+      "raceBatchId": "rb_deposits_noisy_1"
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"65a1b2c3d4e5f60718293a4b\",\"id\":1,\"asOf\":\"2026-01-01T00:00:05Z\",\"tenant\":\"tenant-a\",\"balance\":300}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_V007_BATCH_CONTROL_PROVEN_BOUND_TP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_p2",
+    "claimedDelta": "Balance rose beyond authorized batch credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_p1",
+          "w_p2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}
