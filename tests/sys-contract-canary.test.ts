@@ -60,10 +60,7 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import {
-  RECORD_COVERAGE_CONTRACT,
-  coverageStatusRank,
-} from '../src/server/coverage-category.ts'
+import { RECORD_COVERAGE_CONTRACT, coverageStatusRank } from '../src/server/coverage-category.ts'
 import { coverageClosureStatuses } from '../src/domain.ts'
 import {
   DerivedCapabilityVault,
@@ -102,9 +99,7 @@ import {
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
-import {
-  CODING_SWARM_TOOLS,
-} from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   FINISH_SCAN_PI_TOOL,
