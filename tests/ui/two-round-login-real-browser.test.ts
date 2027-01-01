@@ -3,9 +3,15 @@
  * egress proxy. The app's ledger tells what reached it. The gate alone: `tests/sign-in-account-opening.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { before, describe, test } from 'node:test'
+import { chromium } from 'playwright-core'
 import { FORM, LANDED, ON_SUBMIT, SESSION, signInAt } from '../helpers/form-login-driver.ts'
 import { signInFlowApp, type FlowRoute } from '../helpers/sign-in-flow-app.ts'
+
+before(async () => {
+  const browser = await chromium.launch({ headless: true })
+  await browser.close()
+})
 
 const JSON_POST = `const post = (path, value) =>
     write(path, JSON.stringify(value), { 'content-type': 'application/json' })
