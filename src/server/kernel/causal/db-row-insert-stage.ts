@@ -11,9 +11,10 @@
  *  - noise annihilator (zero wordlists): a table any row of which moved across the credential-free safe read
  *    (`sWarm0 → sWarm1`) or the credential-free refused write (`s1 → s2`) is noise (sessions, audit, counters), and
  *    so is a table that moved between the calibration and the authenticated create (`sWarm1 → s0`);
- *  - domain table isomorphism + durable insert: ONE non-noise table `T` gained exactly one row in the authenticated
- *    create's window (`r_auth`) and exactly one in the anonymous probe's (`r_anon`), each absent from every earlier
- *    read, with non-temporal cells identical in `s3` and `s4Persist` (a rolled-back insert never credits);
+ *  - domain table isomorphism + durable insert: some non-noise table `T` gained rows in the authenticated create's
+ *    window (`r_auth`) and in the anonymous probe's (`r_anon`), each absent from every earlier read, with non-temporal
+ *    cells identical in `s3` and `s4Persist` (a rolled-back insert never credits). CL-17k: one create may insert several
+ *    rows into several tables (a bulk import and its job row); one corroborated pair of one table credits it;
  *  - owner-readback corroboration: one non-temporal id-grade column `c` (`isValidBaselineObjectId`, so no coincidental
  *    short token) whose `r_anon` value appears in no earlier read nor in the owner's `ownerBefore`, and is served by
  *    the owner's `ownerAfter`; `r_auth`'s distinct value of `c` likewise by `ownerAuthAfter` (same principal, same
@@ -21,9 +22,11 @@
  *  - private readback guard: credential-free and outsider replays of `ownerAfter` after `s4Persist` are bound denials
  *    (`401` / `403` / auth-sink bounce, `assessBoundDenialControl`), and no credential-free exchange but the probe
  *    itself carries `r_anon`'s value, and none carries `r_auth`'s, in its response body or, served, in its request
- *    target (a public drop box is open intake by design);
+ *    target (a public drop box is open intake by design); every other row either create inserted is held to the same
+ *    rule by each id-grade value first seen in it;
  *  - sibling auth guard (`anon-create-entitlement.ts` rule 5): a credential-free same-verb direct sibling of the probe's
- *    route was refused while its wire-authenticated twin of the same request was served;
+ *    route was refused while its wire-authenticated twin of the same request was served, or (CL-16k) answered a PRG
+ *    create two ordered reads confirm (`prg-confirmed-create.ts`);
  *  - anonymous carriers (`anon-create-entitlement.ts` rules 2 / 3): the probe carries nothing a principal handed it
  *    (`probeCarriesNothingHanded`), so a by-design capability-gated upload never reads as missing authentication.
  */
@@ -54,7 +57,7 @@ import {
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isDirectSiblingRoute } from './anon-create-entitlement.ts'
-import { decodedPlaneSpellings } from './anon-read-entitlement.ts'
+import { decodedPlaneSpellings, type AnonReadbackEntry } from './anon-read-entitlement.ts'
 import { sameOperation } from './db-row-diff-parties.ts'
 import { armPlace, before, quiescedOver, snapPlace } from './db-row-diff-run-vetoes.ts'
 import type {
@@ -72,6 +75,7 @@ import type {
   CausalRejectCode,
 } from './evaluator-helpers.ts'
 import type { PremiseHandoff } from './premise-chain.ts'
+import { isConfirmedCreate } from './prg-confirmed-create.ts'
 
 type Code = DbRowInsertRejectCode
 const reject = (reasonCode: Code): DbRowInsertStageOutcome =>
@@ -391,8 +395,69 @@ function armsFit(
   )
 }
 
-/** Rule 5 of `anon-create-entitlement.ts`: a refused credential-free same-verb direct sibling, served when signed in. */
-function siblingGuarded(p: FactEvidenceProjection, a: DbRowInsertArms): boolean {
+/** `x` as the transcript entry the shared PRG create judge reads (`null`: a body not whole on the wire). */
+function wireEntry(p: FactEvidenceProjection, x: CustodyArm): AnonReadbackEntry | null {
+  const [requestBody, body] = [requestBodyOf(p, x), bodyOf(p, x)]
+  if (requestBody === null || body === null) return null
+  const { exchangeId, origin, method, pathAndQuery, status, requestHeaders, responseHeaders } =
+    x.fact
+  const actor = {
+    handle: x.fact.canonicalActor,
+    role: null,
+    tenant: null,
+    auth: 'unknown',
+    sameSite: null,
+  } as const
+  const wire = { method, pathAndQuery, status, requestHeaders, responseHeaders, requestBody, body }
+  return { exchangeId, origin, step: { id: exchangeId, arm: 'setup', actor, ...wire } }
+}
+
+/**
+ * CL-16k: `twin` answered the guard's request with a PRG create that two ordered reads confirm. The bracket replays the
+ * guard as its refused write, so every refused credential-free replay of that request is a denied twin. An exchange with
+ * an unread body may have planted the canary: none is credited beside one.
+ */
+function prgServed(
+  p: FactEvidenceProjection,
+  g: CustodyArm,
+  twin: CustodyArm,
+  ledger: readonly CustodyArm[],
+): boolean {
+  const arms = new Map<AnonReadbackEntry, CustodyArm>()
+  for (const x of ledger) {
+    const entry = wireEntry(p, x)
+    if (entry === null) return false
+    arms.set(entry, x)
+  }
+  const armOf = (e: AnonReadbackEntry): CustodyArm => arms.get(e)!
+  const entries = [...arms.keys()]
+  const accepted = entries.find(e => armOf(e).ref === twin.ref)
+  const denied = entries.filter(e => {
+    const x = armOf(e)
+    return x.ref === g.ref || (credentialFree(p, x) && sameTarget(x, g) && boundDenial(p, x, twin))
+  })
+  if (accepted === undefined) return false
+  return isConfirmedCreate(accepted, denied, entries, {
+    refusedUnauthenticated: e => {
+      const o = foldSealedOutcome(p.view, armOf(e).ref)
+      return o.kind === 'denied' && o.outcome.kind !== 'forbidden'
+    },
+    signedIn: e => credentialed(armOf(e)),
+    served: e => outcomeAdmits(foldSealedOutcome(p.view, armOf(e).ref), 'ok', 'credit'),
+    sameActor: (a, b) => credentialsOf(armOf(a)) === credentialsOf(armOf(b)),
+    precedes: (a, b) => before(armPlace(armOf(a)), armPlace(armOf(b))),
+  })
+}
+
+/**
+ * Rule 5 of `anon-create-entitlement.ts`: a refused credential-free same-verb direct sibling, served (or answered with a
+ * confirmed PRG create) when signed in.
+ */
+function siblingGuarded(
+  p: FactEvidenceProjection,
+  a: DbRowInsertArms,
+  ledger: readonly CustodyArm[],
+): boolean {
   const [g, twin] = [a.siblingGuard, a.siblingGuardServed]
   return (
     credentialFree(p, g) &&
@@ -400,8 +465,9 @@ function siblingGuarded(p: FactEvidenceProjection, a: DbRowInsertArms): boolean 
     sameVerb(g, a.probe) &&
     isDirectSiblingRoute(pathOf(a.probe.fact.pathAndQuery), pathOf(g.fact.pathAndQuery)) &&
     sameTarget(g, twin) &&
-    outcomeAdmits(foldSealedOutcome(p.view, twin.ref), 'ok', 'credit') &&
-    boundDenial(p, g, twin)
+    boundDenial(p, g, twin) &&
+    (outcomeAdmits(foldSealedOutcome(p.view, twin.ref), 'ok', 'credit') ||
+      prgServed(p, g, twin, ledger))
   )
 }
 
@@ -428,14 +494,21 @@ function movedTables(x: Read, y: Read): Set<string> {
 const insertedIn = (x: Read, y: Read, table: string): DbRowObservation[] =>
   [...y].flatMap(([k, r]) => (r.table === table && !x.has(k) ? [r] : []))
 
-type Insert = {
+/** One domain table and the durable rows each create inserted into it. */
+interface DomainInsert {
   readonly table: string
-  readonly auth: DbRowObservation
-  readonly anon: DbRowObservation
+  readonly auth: readonly DbRowObservation[]
+  readonly anon: readonly DbRowObservation[]
+}
+interface Inserts {
+  /** The tables both creates inserted durable rows into (module doc): candidates for the credit. */
+  readonly domain: readonly [DomainInsert, ...DomainInsert[]]
+  /** Every row either create inserted into a non-noise table both moved, durable or not (the publicness scan). */
+  readonly rows: Omit<DomainInsert, 'table'>
 }
 
-/** The ONE non-noise domain table both creates inserted exactly one durable row into (module doc). */
-function domainInsert(reads: readonly Read[]): Insert | Code {
+/** The non-noise domain tables both creates inserted durable rows into (module doc). */
+function domainInserts(reads: readonly Read[]): Inserts | Code {
   const [w0, w1, s0, s1, s2, s3, s4] = reads as [Read, Read, Read, Read, Read, Read, Read]
   const noise = new Set([...movedTables(w0, w1), ...movedTables(w1, s0), ...movedTables(s1, s2)])
   const authTables = movedTables(s0, s1)
@@ -443,23 +516,31 @@ function domainInsert(reads: readonly Read[]): Insert | Code {
   if (shared.length === 0) return 'db_row_insert_no_shared_domain_table'
   const domain = shared.filter(t => !noise.has(t))
   if (domain.length === 0) return 'db_row_insert_noise_table'
-  const found = domain.flatMap(table => {
-    const [auth, anon] = [insertedIn(s0, s1, table), insertedIn(s2, s3, table)]
-    return auth.length === 1 && anon.length === 1 ? [{ table, auth: auth[0]!, anon: anon[0]! }] : []
-  })
-  if (found.length !== 1) return 'db_row_insert_no_shared_domain_table'
-  const ins = found[0]!
-  const [authKey, anonKey] = [rowKey(ins.table, ins.auth.pk), rowKey(ins.table, ins.anon.pk)]
-  if (authKey === anonKey || [w0, w1, s0, s1, s2].some(r => r.has(anonKey)))
-    return 'db_row_insert_no_shared_domain_table'
-  if ([w0, w1, s0].some(r => r.has(authKey))) return 'db_row_insert_no_shared_domain_table'
-  const kept = (key: string) => {
-    const [at3, at4] = [s3.get(key), s4.get(key)]
+  const keyOf = (r: DbRowObservation): string => rowKey(r.table, r.pk)
+  const unseenIn = (earlier: readonly Read[]) => (r: DbRowObservation) =>
+    !earlier.some(x => x.has(keyOf(r)))
+  const inserted = domain
+    .map(table => ({
+      table,
+      auth: insertedIn(s0, s1, table).filter(unseenIn([w0, w1])),
+      anon: insertedIn(s2, s3, table).filter(unseenIn([w0, w1, s0, s1])),
+    }))
+    .filter(t => t.auth.length > 0 && t.anon.length > 0)
+  if (inserted.length === 0) return 'db_row_insert_no_shared_domain_table'
+  const kept = (r: DbRowObservation): boolean => {
+    const [at3, at4] = [s3.get(keyOf(r)), s4.get(keyOf(r))]
     return at3 !== undefined && at4 !== undefined && stable(at3) === stable(at4)
   }
-  return kept(anonKey) && kept(authKey) && [s2].every(r => r.has(authKey))
-    ? ins
-    : 'db_row_insert_not_durable'
+  const [first, ...rest] = inserted
+    .map(({ table, auth, anon }) => ({
+      table,
+      auth: auth.filter(r => s2.has(keyOf(r)) && kept(r)),
+      anon: anon.filter(kept),
+    }))
+    .filter(t => t.auth.length > 0 && t.anon.length > 0)
+  if (first === undefined) return 'db_row_insert_not_durable'
+  const rows = { auth: inserted.flatMap(t => t.auth), anon: inserted.flatMap(t => t.anon) }
+  return { domain: [first, ...rest], rows }
 }
 
 // ---- readback ----
@@ -477,30 +558,73 @@ const priorSpellings = (reads: readonly Read[]): string[] =>
     .slice(0, 5)
     .flatMap(r => [...r.values()].flatMap(row => row.cells.flatMap(c => valueOf(c) ?? [])))
 
-/** The corroborating column (module doc), or `null`. */
+/** The credited pair: one row of each create in one table, and their values of the corroborating column. */
+interface Corroboration {
+  readonly table: string
+  readonly column: string
+  readonly rows: { readonly auth: DbRowObservation; readonly anon: DbRowObservation }
+  readonly anon: string
+  readonly auth: string
+}
+
+/** Each row's id-grade value of a non-temporal column. */
+const idCells = (rows: readonly DbRowObservation[]) =>
+  rows.flatMap(row =>
+    row.cells.flatMap(c => {
+      const value = valueOf(c)
+      return c.valueClass !== 'temporal' && value !== null && isValidBaselineObjectId(value)
+        ? [{ row, column: c.column, value }]
+        : []
+    }),
+  )
+
+/** The corroborating column and pair (module doc), or `null`. */
 function corroborated(
   p: FactEvidenceProjection,
   a: DbRowInsertArms,
-  ins: Insert,
+  { domain }: Inserts,
   reads: readonly Read[],
-): { readonly column: string; readonly anon: string; readonly auth: string } | null {
+): Corroboration | null {
   const [pre, after, authAfter] = [a.ownerBefore, a.ownerAfter, a.ownerAuthAfter].map(x =>
     bodyOf(p, x),
   )
   if (pre == null || after == null || authAfter == null) return null
   const prior = priorSpellings(reads)
-  const unseen = (v: string) => !carriesToken(pre, v) && !prior.some(s => carriesToken(s, v))
-  for (const cell of ins.anon.cells) {
-    const [anon, peer] = [valueOf(cell), ins.auth.cells.find(c => c.column === cell.column)]
-    const auth = peer === undefined ? null : valueOf(peer)
-    if (cell.valueClass === 'temporal' || anon === null || auth === null || anon === auth) continue
-    if (!isValidBaselineObjectId(anon) || !isValidBaselineObjectId(auth)) continue
-    if (carriesToken(anon, auth) || carriesToken(auth, anon)) continue
-    if (!unseen(anon) || carriesToken(pre, auth)) continue
-    if (carriesToken(after, anon) && carriesToken(authAfter, auth))
-      return { column: cell.column, anon, auth }
+  for (const { table, auth, anon } of domain) {
+    const shownAuth = idCells(auth).filter(
+      c => carriesToken(authAfter, c.value) && !carriesToken(pre, c.value),
+    )
+    for (const x of idCells(anon)) {
+      if (!carriesToken(after, x.value) || carriesToken(pre, x.value)) continue
+      if (prior.some(s => carriesToken(s, x.value))) continue
+      const peer = shownAuth.find(
+        y =>
+          y.column === x.column &&
+          !carriesToken(x.value, y.value) &&
+          !carriesToken(y.value, x.value),
+      )
+      if (peer === undefined) continue
+      const rows = { auth: peer.row, anon: x.row }
+      return { table, column: x.column, rows, anon: x.value, auth: peer.value }
+    }
   }
   return null
+}
+
+/**
+ * CL-17k: the values that make another inserted row public: each id-grade value of a row either create inserted that no
+ * read before that create held. A value both creates inserted is the request's own text, never a row's identity.
+ */
+function otherInsertedValues({ rows }: Inserts, reads: readonly Read[]) {
+  const valuesOf = (side: readonly DbRowObservation[]) => new Set(idCells(side).map(c => c.value))
+  const [auth, anon] = [valuesOf(rows.auth), valuesOf(rows.anon)]
+  const [beforeAuth, beforeAnon] = [priorSpellings(reads.slice(0, 3)), priorSpellings(reads)]
+  const isNew = (v: string, prior: readonly string[]) => !prior.some(s => carriesToken(s, v))
+  return {
+    shownAuth: (text: string) =>
+      [...auth].some(v => !anon.has(v) && carriesToken(text, v) && isNew(v, beforeAuth)),
+    shownAnon: (text: string) => [...anon].some(v => carriesToken(text, v) && isNew(v, beforeAnon)),
+  }
 }
 
 /**
@@ -520,17 +644,21 @@ function served(p: FactEvidenceProjection, x: CustodyArm): boolean {
  * plane is read raw and percent-decoded (`decodedPlaneSpellings`); an unreadable body may carry anything (fail closed).
  * QA-CAAB-B: every response header name and value is a served plane too (a `302 Location: /files/<r_anon>` hands the id
  * out with no body), read beside the primitive's raw response wire whether or not the exchange was served. Every
- * exchange not attested signed in is scanned, so a guest-cookie or custody-unattested read vetoes too.
+ * exchange not attested signed in is scanned, so a guest-cookie or custody-unattested read vetoes too. `others`: the same
+ * scan for every other inserted row (CL-17k).
  */
 function publicReadback(
   input: DbRowInsertStageInput,
   values: { readonly anon: string; readonly auth: string },
+  others: ReturnType<typeof otherInsertedValues>,
 ): boolean {
   const { p, arms: a } = input
   if (!boundDenial(p, a.anonReadback, a.ownerAfter)) return true
   if (!boundDenial(p, a.outsiderReadback, a.ownerAfter)) return true
   const carries = (text: string, x: CustodyArm) =>
-    carriesToken(text, values.auth) || (x.ref !== a.probe.ref && carriesToken(text, values.anon))
+    carriesToken(text, values.auth) ||
+    others.shownAuth(text) ||
+    (x.ref !== a.probe.ref && (carriesToken(text, values.anon) || others.shownAnon(text)))
   return input.ledger.some(x => {
     if (credentialed(x)) return false
     const planes = principalPlanesOf(x.fact)
@@ -554,19 +682,20 @@ export function evaluateDbRowInsertStage(input: DbRowInsertStageInput): DbRowIns
   if (!ordered(b, a)) return reject('db_row_insert_order_violation')
   if (!windowQuiet(input)) return reject('db_row_insert_window_intruded')
   if (!armsFit(p, a, input.ledger)) return reject('db_row_insert_arm_unfit')
-  if (!siblingGuarded(p, a)) return reject('db_row_insert_sibling_guard_unproven')
-  const ins = domainInsert(reads)
+  if (!siblingGuarded(p, a, input.ledger)) return reject('db_row_insert_sibling_guard_unproven')
+  const ins = domainInserts(reads)
   if (typeof ins === 'string') return reject(ins)
   const c = corroborated(p, a, ins, reads)
   if (c === null) return reject('db_row_insert_readback_uncorroborated')
-  if (publicReadback(input, c)) return reject('db_row_insert_readback_public')
+  if (publicReadback(input, c, otherInsertedValues(ins, reads)))
+    return reject('db_row_insert_readback_public')
   return Object.freeze({
     confirmed: true,
     credit: Object.freeze({
       kind: 'row_insert',
-      table: ins.table,
-      authPk: ins.auth.pk,
-      anonPk: ins.anon.pk,
+      table: c.table,
+      authPk: c.rows.auth.pk,
+      anonPk: c.rows.anon.pk,
       column: c.column,
     }),
   })
