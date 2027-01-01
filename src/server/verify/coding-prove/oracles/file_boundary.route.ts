@@ -46,9 +46,8 @@ export const spec: RouteRow = {
     "kovo.mint('fsSentinel', { webRoot }) plants the secret file; the read-mode " +
     '`variant` body must carry it, write modes ' +
     "need kovo.mint('fsSnapshot') before / after `benignControl` and after `variant`; " +
-    "a read round that also takes an fsSnapshot sends kovo.control('baseline', fn) too: without it a bare --prove " +
-    'rejects file_boundary_read_missing_baseline when the probe sends s.path without s.nonce, and judges any other round ' +
-    'as out_of_root_write; ' +
+    "a read round that also takes an fsSnapshot sends kovo.control('baseline', fn) too: without it a bare --prove judges " +
+    'the round as out_of_root_write; ' +
     'upload, then extract: each upload is a bare user.fetch in its own fsSnapshot window, right before the ' +
     'kovo.control / kovo.probe that extracts it (never both uploads in kovo.setup), its body text (base64 in JSON; raw ' +
     'archive bytes in a multipart upload reject request_unrecorded); ' +
