@@ -5,6 +5,7 @@
  */
 import { isGraphqlName } from '../../protocol/graphql-op-id.ts'
 import { graphqlOpTypeOf, type GraphqlOpType } from '../declared-spec-operation.ts'
+import type { DeclaredParamRead } from '../graph/world-graph-openapi.ts'
 import { argPathsOf, type GraphqlInputField } from './graphql-sdl.ts'
 
 /** One root field and its argument paths (`input.ownerId`). */
@@ -12,6 +13,14 @@ export interface GraphqlRootField {
   readonly opType: GraphqlOpType
   readonly field: string
   readonly args: readonly string[]
+  /** `partial`: the query did not ask for every argument and input field there, or for its type, so `args` may lack some. */
+  readonly paramRead: DeclaredParamRead
+}
+
+/** The arguments of a field or the fields of an `input` type, as far as an answer shows them. */
+interface ShownInputs {
+  readonly fields: readonly GraphqlInputField[]
+  readonly paramRead: DeclaredParamRead
 }
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
@@ -27,17 +36,44 @@ export const isValidGraphqlUserFieldName = (name: string): boolean =>
 const isUserName = (name: unknown): name is string =>
   typeof name === 'string' && isValidGraphqlUserFieldName(name)
 
-/** The named type below every `NON_NULL` / `LIST` wrapper (`''`: the query asked for too few `ofType` levels to show it). */
-function namedTypeOf(type: unknown): string {
+/** The type below every `NON_NULL` / `LIST` wrapper, or the last wrapper a query that asked for too few `ofType` levels shows. */
+function innerTypeOf(type: unknown): Readonly<Record<string, unknown>> {
   let at = type
   while (isRecord(at) && isRecord(at['ofType'])) at = at['ofType']
-  return isRecord(at) && typeof at['name'] === 'string' ? at['name'] : ''
+  return isRecord(at) ? at : {}
 }
 
-const inputFieldsOf = (v: unknown): GraphqlInputField[] =>
-  recordsOf(v).flatMap(({ name, type }) =>
-    isUserName(name) ? [{ name, type: namedTypeOf(type) }] : [],
-  )
+/** `listed`: the types whose own input fields, or lack of any, the answer shows. */
+function shownInputsOf(v: unknown, listed: ReadonlySet<string>): ShownInputs {
+  const fields: GraphqlInputField[] = []
+  let isWhole = Array.isArray(v)
+  for (const { name, type } of recordsOf(v)) {
+    const { kind, name: shown } = innerTypeOf(type)
+    const typeName = typeof shown === 'string' ? shown : ''
+    const isTypeShown = kind === 'SCALAR' || kind === 'ENUM' || listed.has(typeName)
+    if (!isUserName(name) || !isTypeShown) isWhole = false
+    if (isUserName(name)) fields.push({ name, type: typeName })
+  }
+  return { fields, paramRead: isWhole ? 'whole' : 'partial' }
+}
+
+/** The argument paths of one root field; an input type read in part leaves every operation that takes it read in part. */
+function argsOf(
+  v: unknown,
+  listed: ReadonlySet<string>,
+  inputs: ReadonlyMap<string, ShownInputs>,
+): Pick<GraphqlRootField, 'args' | 'paramRead'> {
+  const own = shownInputsOf(v, listed)
+  let { paramRead } = own
+  const args = argPathsOf(own.fields, {
+    get: type => {
+      const nested = inputs.get(type)
+      if (nested?.paramRead === 'partial') paramRead = 'partial'
+      return nested?.fields
+    },
+  })
+  return { args, paramRead }
+}
 
 /** The root fields of one execution result. A root the query did not ask for has its default name; a `null` one does not exist. */
 function rootFieldsOf(result: Readonly<Record<string, unknown>>): GraphqlRootField[] {
@@ -56,10 +92,19 @@ function rootFieldsOf(result: Readonly<Record<string, unknown>>): GraphqlRootFie
       if (Array.isArray(root['fields'])) types.push(root)
     }
   }
+  const listed = new Set(
+    types.flatMap(({ kind, name, inputFields }) =>
+      typeof name === 'string' &&
+      typeof kind === 'string' &&
+      (kind !== 'INPUT_OBJECT' || Array.isArray(inputFields))
+        ? [name]
+        : [],
+    ),
+  )
   const inputs = new Map(
     types.flatMap(({ kind, name, inputFields }) =>
       kind === 'INPUT_OBJECT' && typeof name === 'string'
-        ? [[name, inputFieldsOf(inputFields)] as const]
+        ? [[name, shownInputsOf(inputFields, listed)] as const]
         : [],
     ),
   )
@@ -67,7 +112,7 @@ function rootFieldsOf(result: Readonly<Record<string, unknown>>): GraphqlRootFie
     const opType = roots.get(name)
     if (opType === undefined) return []
     return recordsOf(fields).flatMap(({ name: field, args }) =>
-      isUserName(field) ? [{ opType, field, args: argPathsOf(inputFieldsOf(args), inputs) }] : [],
+      isUserName(field) ? [{ opType, field, ...argsOf(args, listed, inputs) }] : [],
     )
   })
 }
@@ -75,13 +120,15 @@ function rootFieldsOf(result: Readonly<Record<string, unknown>>): GraphqlRootFie
 /**
  * The root fields an introspection answer declares, in type order, each with the argument paths a schema document of it
  * would give (`argPathsOf`: an input type is expanded once per operation, so a cycle ends). A batched answer is read slot
- * by slot; the first slot to declare a field gives its arguments. `[]`: any other JSON.
+ * by slot; the first slot to show all of a field's arguments gives them, else the first to declare it. `[]`: any other JSON.
  */
 export function parseGraphqlIntrospectionOperations(json: unknown): GraphqlRootField[] {
   const byField = new Map<string, GraphqlRootField>()
   for (const root of recordsOf(Array.isArray(json) ? json : [json]).flatMap(rootFieldsOf)) {
     const key = `${root.opType}:${root.field}`
-    if (!byField.has(key)) byField.set(key, root)
+    const held = byField.get(key)
+    if (held === undefined || (held.paramRead === 'partial' && root.paramRead === 'whole'))
+      byField.set(key, root)
   }
   return [...byField.values()]
 }

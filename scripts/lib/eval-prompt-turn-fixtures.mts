@@ -251,6 +251,7 @@ const xch = (
   bytes: Buffer.byteLength(preview, 'utf8'),
   preview,
   bodyDigest: `sha256:${createHash('sha256').update(preview, 'utf8').digest('hex')}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits,
 })
 

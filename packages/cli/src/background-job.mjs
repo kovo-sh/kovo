@@ -25,8 +25,9 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs
 import { join } from 'node:path'
 import { startDetachedNode } from './detached-process.mjs'
 import { fullDiskNow } from './full-disk.mjs'
+import { unreadError } from './lab-own-files.mjs'
 import { runDir } from './openrouter-signin.mjs'
-import { MUST_LAND_MS, readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
+import { firstUnreadable, MUST_LAND_MS, readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { HOST_PROCESSES, identityOf, isSameProcess } from './process-identity.mjs'
 import { acquireLockFile, lockHolder, lockRecord } from './setup-lock.mjs'
 import { aboutNow } from './setup-state.mjs'
@@ -101,7 +102,8 @@ function storedJob(home, name) {
   } catch (error) {
     // Missing, or caught between create and write: no record yet.
     if (errorCode(error) === 'ENOENT' || error instanceof SyntaxError) return null
-    throw error
+    const unread = firstUnreadable([jobPath(home, name)])
+    throw unread === null ? error : unreadError(unread)
   }
   const known = parsed?.schema === JOB_SCHEMA && ['running', 'finished'].includes(parsed?.kind)
   if (!known || !Number.isSafeInteger(parsed.pid)) return null
@@ -347,13 +349,15 @@ export function takeJob(home, name, task, startedAt) {
 }
 
 /**
- * Whether the next job of this name can be recorded: nothing is there any more (call under the job's claim).
+ * Whether the next job of this name can be recorded: nothing is there any more (call under the job's claim). A file that says nothing goes
+ * too, as the computer went off while it was written: nobody else writes it now, and with it there every look would find no job, and start
+ * one more.
  * @param {string} home @param {string} name
  */
 function makeRoom(home, name) {
   const stored = storedJob(home, name)
   if (stored !== null && !isTold(stored.record)) return false
-  if (stored !== null) retryWhileOpen(() => rmSync(jobPath(home, name), { force: true }))
+  retryWhileOpen(() => rmSync(jobPath(home, name), { force: true }))
   return true
 }
 
@@ -392,6 +396,56 @@ function recordStarted(home, name, task, startedAt, pid) {
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') throw error
   }
+}
+
+/**
+ * Start job `name` unless it has a record, or somebody else is starting it, and wait for nothing.
+ * @param {{ now: () => number }} ctx @param {string} home @param {string} name @param {JobTask} task @param {SpawnJob} spawnJob
+ * @param {() => boolean} isDue asked once nobody else can start it any more: whether it is still to be started
+ * @returns {Promise<{ kind: 'started', pid: number, startedAt: number } | { kind: 'there' | 'not_due' | 'busy' }>} `busy`: somebody has
+ *   the claim
+ */
+export async function startJob(ctx, home, name, task, spawnJob, isDue) {
+  const view = viewJob(home, name)
+  if (view.kind === 'outdated') removeEnded(home, name, view.record, ctx.now())
+  const release = claim(home, name, ctx.now())
+  if (release === null) return { kind: 'busy' }
+  try {
+    if (!makeRoom(home, name)) return { kind: 'there' }
+    if (!isDue()) return { kind: 'not_due' }
+    const startedAt = ctx.now()
+    const pid = await spawnJob(home, name, task, startedAt)
+    recordStarted(home, name, task, startedAt, pid)
+    return { kind: 'started', pid, startedAt }
+  } finally {
+    release()
+  }
+}
+
+/**
+ * The end of a job whose end is no news: its record goes, unless there is more to do. Nobody can start the next one between that look and
+ * the removal, so whoever leaves it work and finds its record there knows that it does that work.
+ * @param {string} home @param {string} name @param {Pick<JobOwner, 'pid' | 'startedAt'>} own @param {number} now
+ * @param {() => boolean} isOver @returns {boolean} false: it goes on, also because somebody has the claim
+ */
+export function leaveJob(home, name, { pid, startedAt }, now, isOver) {
+  const release = claim(home, name, now)
+  if (release === null) return false
+  try {
+    if (!isOver()) return false
+    const record = storedJob(home, name)?.record
+    if (record?.kind === 'running' && record.pid === pid && record.startedAt === startedAt)
+      retryWhileOpen(() => rmSync(jobPath(home, name), { force: true }))
+    return true
+  } finally {
+    release()
+  }
+}
+
+/** Forget a job that was killed and whose end is no news. @param {string} home @param {string} name @param {number} now */
+export function dropCrashed(home, name, now) {
+  const view = viewJob(home, name)
+  if (view.kind === 'crashed') removeEnded(home, name, view.record, now)
 }
 
 /**
@@ -451,21 +505,12 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
     const reportNow = view.kind === 'running' && ((onRunning === 'report' && !startedHere) || yieldOn(view.record.progress))
     if (reportNow && ctx.now() >= minUntil)
       return { kind: 'running', progress: view.record.progress, startedAt: view.record.startedAt }
-    const release = view.kind === 'absent' || view.kind === 'stopped' ? claim(home, name, ctx.now()) : null
-    if (release !== null) {
-      try {
-        if (makeRoom(home, name)) {
-          const startedAt = ctx.now()
-          const pid = await spawnJob(home, name, task, startedAt)
-          startedHere = true
-          seen.add(jobMark(name, { pid, startedAt }))
-          recordStarted(home, name, task, startedAt, pid)
-        }
-      } finally {
-        release()
-      }
-      continue
+    const start = view.kind === 'absent' || view.kind === 'stopped' ? await startJob(ctx, home, name, task, spawnJob, () => true) : null
+    if (start?.kind === 'started') {
+      startedHere = true
+      seen.add(jobMark(name, start))
     }
+    if (start !== null && start.kind !== 'busy') continue
     if (ctx.now() >= until) {
       // Null too for an end of another version that is still there: the next call starts the job.
       const now = readJob(home, name)
@@ -481,11 +526,20 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
   }
 }
 
-/** The names that have a file like a job record's. @param {string} home @returns {string[]} */
+/**
+ * The names that have a file like a job record's. On btrfs a listing can lack a file that is being replaced meanwhile, as the record of a
+ * job at work is: then the folder has changed since, and is listed again.
+ * @param {string} home @returns {string[]}
+ */
 function jobNames(home) {
+  const changedAt = () => statSync(runDir(home), { bigint: true }).mtimeNs
   let entries
   try {
-    entries = readdirSync(runDir(home))
+    let before
+    do {
+      before = changedAt()
+      entries = readdirSync(runDir(home))
+    } while (changedAt() !== before)
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return []
     throw error
@@ -493,8 +547,17 @@ function jobNames(home) {
   return entries.filter(f => f.endsWith('.json')).map(f => f.slice(0, -'.json'.length)).filter(isJobName)
 }
 
+/** What of job `name` this user may not read: its record, or who starts it now. @param {string} home @param {string} name */
+export const unreadableJob = (home, name) => firstUnreadable([jobPath(home, name), claimPath(home, name)])
+
+/**
+ * The jobs whose record this user may read. Of another one only its own name is known, and that says nothing of all the others: whoever is
+ * about to start that very job asks {@link unreadableJob}. @param {string} home
+ */
+const readableJobs = home => jobNames(home).filter(name => firstUnreadable([jobPath(home, name)]) === null)
+
 /** The jobs at work now. @param {string} home @param {number} now @returns {string[]} */
-export const runningJobs = (home, now) => jobNames(home).filter(name => viewJob(home, name).kind === 'running')
+export const runningJobs = (home, now) => readableJobs(home).filter(name => viewJob(home, name).kind === 'running')
 
 /**
  * The jobs that have ended, and how. @param {string} home
@@ -502,7 +565,7 @@ export const runningJobs = (home, now) => jobNames(home).filter(name => viewJob(
  *   `isStopped`: on purpose, which has been said: it is only for who has waited for that job
  */
 export const endedJobs = home =>
-  jobNames(home).flatMap(name => {
+  readableJobs(home).flatMap(name => {
     const view = viewJob(home, name)
     if (view.kind !== 'finished' && view.kind !== 'crashed' && view.kind !== 'stopped') return []
     const { record } = view
@@ -543,7 +606,12 @@ export async function endJob(home, name, port, reasonOf, said) {
   const until = port.now() + JOB_WAIT_MS
   for (;;) {
     const view = viewJob(home, name)
-    if (view.kind !== 'running') return { kind: 'idle' }
+    if (view.kind !== 'running') {
+      // Whoever has the claim may be starting it right now, and its record comes next.
+      if (lockHolder(claimPath(home, name), process.pid, 'held') === null || port.now() >= until) return { kind: 'idle' }
+      await port.sleep(END_POLL_MS)
+      continue
+    }
     const { record } = view
     const release = claim(home, name, port.now(), ENDING)
     if (release === null) {

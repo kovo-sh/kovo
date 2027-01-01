@@ -95,7 +95,7 @@ function leaseCost(lease: CostedLease): { cores: number; ramGb: number } {
  * undecayed cores and their decayed share inside `cores` (pool-gate-core-reserve `foldGateCoreLease`, their only
  * owner: never also in `leasedCores`, so `withoutGateCoreFold` releases them whole). `cpuFloorJobs`: live leases of
  * `cpuFloor` kinds (pool-cpu-floor spreads its picks by it). `mergeGates`: live `merge-gate` leases,
- * which `withoutGateCoreFold` keeps (the node-role rule: pool-profiles `partitionByNodeRole`).
+ * which `withoutGateCoreFold` keeps (which node a merge check tries first: pool-gate-rank `idlePreferredGateNodes`).
  */
 export function leaseInflight(
   leases: readonly CostedLease[] | null | undefined,

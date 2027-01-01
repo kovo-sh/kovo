@@ -61,6 +61,7 @@ function ledgerAlerts(actor: string, hits: readonly ForeignCanaryHit[]): WireAno
     bytes: 40,
     preview: '',
     bodyDigest: 'sha256:0',
+    universe: { kind: 'canonical' as const },
     foreignCanaryHits: hits,
   }
   ledger.foldExplore({

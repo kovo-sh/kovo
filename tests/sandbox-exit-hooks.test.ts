@@ -17,6 +17,7 @@ import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { isOwnerReapable } from '../src/server/runtime/sandbox/worker-backend-owner.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 
+const LAB_STATES = new URL('./helpers/lab-states.ts', import.meta.url).href
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href
 
@@ -25,9 +26,10 @@ function childSource(stateDir: string, mode: 'wait' | 'exit'): string {
   return `
 import { EventEmitter } from 'node:events'
 import { ContainerSupervisor } from ${JSON.stringify(SUPERVISOR)}
+import { putUp } from ${JSON.stringify(LAB_STATES)}
 const supervisor = new ContainerSupervisor({ stateDir: ${JSON.stringify(stateDir)} })
 for (const id of ['run-a', 'run-b']) {
-  supervisor.registerActiveRun(id, {
+  putUp(supervisor, id, {
     handle: {
       targetId: id + ':app', runId: id, networkName: 'net-' + id, containerName: 'app-' + id,
       containerNames: ['app-' + id], containerIp: '10.0.0.2', imageName: '', origin: 'http://127.0.0.1:1',
