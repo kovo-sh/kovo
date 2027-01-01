@@ -172,7 +172,7 @@ const IMPORT_SCRIPT = `
   kovo.mint('fsSnapshot')
 `
 
-test('a declared content-disposition reaches the importer and the out-of-root write confirms on the import', async t => {
+test('TP twin: a declared content-disposition reaches the importer and the out-of-root write confirms on the import', async t => {
   const r = await prove(t, 'vulnerable', 'out_of_root_write', IMPORT_SCRIPT)
   assert.equal(r.outcome.confirmed, true, JSON.stringify(r.outcome))
   assert.equal(r.finding, 'POST /import')
@@ -310,7 +310,7 @@ const DELIVERIES = [
 ] as const
 
 for (const [where, probe] of DELIVERIES) {
-  test(`a converted file named ${where} is a finding on the convert, with its download cited`, async t => {
+  test(`TP twin: a converted file named ${where} is a finding on the convert, with its download cited`, async t => {
     const r = await prove(t, 'vulnerable', 'out_of_root_read', convertScript(probe))
     assert.equal(r.outcome.confirmed, true, JSON.stringify(r.outcome))
     assert.equal(r.finding, 'POST /convert')
@@ -348,7 +348,7 @@ const DIRECT_SCRIPT = `
   await kovo.control('benignControl', () => read('notes.txt'))
   await kovo.probe(() => read(path))
 `
-test('a direct read stays on its own endpoint even after a write that carried the same path', async t => {
+test('TP twin: a direct read stays on its own endpoint even after a write that carried the same path', async t => {
   const r = await prove(t, 'vulnerable', 'out_of_root_read', DIRECT_SCRIPT)
   assert.equal(r.outcome.confirmed, true, JSON.stringify(r.outcome))
   assert.equal(r.finding, 'GET /files')

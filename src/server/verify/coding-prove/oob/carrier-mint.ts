@@ -336,7 +336,9 @@ function declaredReplyOf(
   if (snap === undefined) return refuse('must be a `new Response(...)` built in this script')
   if (snap.status !== 200) return refuse(`status must be 200 (got ${snap.status})`)
   if (snap.otherHeaderNames.length > 0) {
-    return refuse(`must set only content-type and content-disposition (got ${snap.otherHeaderNames.join(', ')})`)
+    return refuse(
+      `must set only content-type and content-disposition (got ${snap.otherHeaderNames.join(', ')})`,
+    )
   }
   if (snap.contentType === null) return refuse('needs a content-type header')
   const disposition = declaredDispositionOf(snap.contentDisposition)
@@ -353,7 +355,11 @@ function declaredReplyOf(
   }
   // The broker serves this body to the target outside the round's exchanges, so a nonce in it would name no sender.
   const carriesNonce = [...mints.values()].some(
-    m => m.kind === 'browserExecNonce' && [text, disposition.contentDisposition ?? ''].some(plane => sinkNoncePlaneMayCarry(plane, m.plaintext)),
+    m =>
+      m.kind === 'browserExecNonce' &&
+      [text, disposition.contentDisposition ?? ''].some(plane =>
+        sinkNoncePlaneMayCarry(plane, m.plaintext),
+      ),
   )
   if (carriesNonce) return refuse('may not carry a browserExecNonce, in any encoding')
   const latin1Mints = new Map(
