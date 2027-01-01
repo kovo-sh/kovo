@@ -597,6 +597,7 @@ function oobRound(
         : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
     },
     wireAuthCustody: id => wireAuthCustodyPlane(log, log.getExchange(id)),
+    binaryCustody: () => null,
   }
   const arming = buildOobCustodyCausalRequest(round)
   assert.equal(arming.kind, 'armed', JSON.stringify(arming))

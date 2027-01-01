@@ -604,6 +604,7 @@ function attestArmsRound(
         ? { sentOrder: null, doneOrder: null }
         : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
     },
+    binaryCustody: () => null,
     causalCore: {
       kernel: createKernel(),
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
