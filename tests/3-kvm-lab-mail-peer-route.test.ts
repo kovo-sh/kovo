@@ -154,7 +154,7 @@ describe('three attested sidecars beside the target', () => {
     const ours = services(dir => dir === front)
     const volume = { ...bind(front, LAB_EXT_DIR), Type: 'volume' }
     const [far, udp] = [
-      doc(MAIL, '203.0.113.7', '1025/tcp', []),
+      doc(MAIL, '203.0.114.7', '1025/tcp', []),
       doc(MAIL, '10.89.0.7', '53/udp', []),
     ]
     const [notOurs, noBind] = [
@@ -162,7 +162,7 @@ describe('three attested sidecars beside the target', () => {
       `${LAB_EXT_DIR} is not one bind mount`,
     ]
     const cases: readonly (readonly [string, Record<string, object>, typeof ours, string])[] = [
-      [MAIL, { [MAIL]: far }, ours, 'peer IP 203.0.113.7 is not a private address'],
+      [MAIL, { [MAIL]: far }, ours, 'peer IP 203.0.114.7 is not a private or TEST-NET address'],
       [MAIL, { [MAIL]: udp }, ours, 'declares no TCP port'],
       [FRONT, {}, services(() => false), notOurs],
       [FRONT, { [FRONT]: doc(FRONT, '10.89.0.9', '2525/tcp', [volume]) }, ours, noBind],

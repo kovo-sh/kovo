@@ -64,12 +64,10 @@ export async function proveOnLoopback(
     // A capture starts a thread of its own: only a verdict read off the sealed round pays for it.
     const kis =
       sound === 'tier2_effect' ? loopbackKisCapture(scope, origin, LOOPBACK_PERSONAS) : null
-    const { host } = loopbackProveHost(
-      scope,
-      origin,
-      LOOPBACK_PERSONAS,
-      kis === null ? {} : { kernelSnapshots: kis.port },
-    )
+    const { host } = loopbackProveHost(scope, origin, LOOPBACK_PERSONAS, {
+      ...{ hostStamps: 'recorded', hopSpacing: 'distinct_ms' }, // a chain's decoy pairs by both
+      ...(kis === null ? {} : { kernelSnapshots: kis.port }),
+    })
     const out = await (kis === null ? host.runProofScript(input) : kis.prove(host, input))
     if (out.confirmed) return { verdict: 'confirmed', detail: `${out.oracle}: confirmed` }
     const reviewable =

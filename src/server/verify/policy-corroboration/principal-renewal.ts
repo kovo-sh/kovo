@@ -59,17 +59,30 @@ const withoutRecordedCookies = perFact((f): KisFact => {
 })
 
 /**
- * `read`, each of whose credentials is accounted for, spells none of the `issued` values anywhere. One that cannot be
- * compared may be any value a server could issue, except a hidden `Cookie` header: the broker's fingerprints speak for it.
+ * What `read` presents, for the comparison with an issued value: every value, and whether one beside the vault's reads as
+ * issued. `null`: it cannot be compared. A hidden `Cookie` header can: the broker's fingerprints speak for it.
  */
-function presentsNone(read: KisFact, issued: readonly string[]): boolean {
+const comparedValuesOf = perFact(read => {
   const presented = presentedValuesOf(read)
   const besideCookies = presentedValuesOf(withoutRecordedCookies(read))
-  if (presented === null || besideCookies === null || presented.files.length > 0) return false
+  if (presented === null || besideCookies === null || presented.files.length > 0) return null
   const besideVault = [...besideCookies.planes.request_non_vault]
-  if (besideVault.some(isIncomparable)) return false
-  if (issued.some(isIncomparable) && besideVault.some(readsAsIssued)) return false
-  return !issued.some(v => !isIncomparable(v) && presented.values.has(v))
+  if (besideVault.some(isIncomparable)) return null
+  return { values: presented.values, readsAsIssued: besideVault.some(readsAsIssued) }
+})
+
+/**
+ * Whether a request, each of whose credentials is accounted for, spells none of the `issued` values anywhere. An issued one
+ * that cannot be compared may be any value a server could issue.
+ */
+function presentsNoneOf(issued: readonly string[]): (read: KisFact) => boolean {
+  const comparable = issued.filter(v => !isIncomparable(v))
+  const isOneHidden = comparable.length < issued.length
+  return read => {
+    const presented = comparedValuesOf(read)
+    if (presented === null || (isOneHidden && presented.readsAsIssued)) return false
+    return !comparable.some(v => presented.values.has(v))
+  }
 }
 
 /** The cookies the answer of `f` set, as the broker recorded them. `null`: it recorded none of this exchange. */
@@ -203,9 +216,9 @@ export function withoutUnusedRenewals(
   const isUnused = (f: KisFact): boolean => {
     const [issued, minted] = [issuedCredentialsOf(f), mintedCookiesOf(f)]
     if (issued === null || minted === null) return false
+    const presentsNone = presentsNoneOf(issued)
     return ofAccount.every(
-      r =>
-        r === f || (!sentAtomsOf(r)?.some(a => minted.has(a.valueHmac)) && presentsNone(r, issued)),
+      r => r === f || (!sentAtomsOf(r)?.some(a => minted.has(a.valueHmac)) && presentsNone(r)),
     )
   }
   const unused = new Set(renewals.filter(isUnused))

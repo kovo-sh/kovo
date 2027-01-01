@@ -78,8 +78,10 @@ const DROP_ONLY_USAGE =
 export const BLIND_EXEC_MINT_USAGE =
   `${dropMint(`$(echo ${SHELL_PRODUCTS_EXPR} > ' + s.dir + '/k)`)} (64-bit safe; {a}*{b} only for arbitrary-precision ` +
   'math: python3, bc, node BigInt) // or, with no fsSentinel on a lab with ' +
-  "the host exec observer: { template: '; ./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))' } (code that runs the " +
-  'concatenated products as a command path: keep the slash, a slash-less name is a PATH lookup that never execs). ' +
+  "the host exec observer: { template: './$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))' } (code that runs the " +
+  'concatenated products as a command path: keep the slash, a slash-less name is a PATH lookup that never execs; a ' +
+  'field that is the whole command takes no leading separator, so prepend one, e.g. `; `, only when the field is ' +
+  'appended to an existing command). ' +
   SEND_ORDER
 
 /** One host-minted operand tuple, its rendered expression (sent only through `exprHandle`) and its evaluated value. */

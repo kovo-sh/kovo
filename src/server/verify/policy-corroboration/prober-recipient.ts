@@ -35,7 +35,7 @@ import { spellsConfigRole } from '../replay/kis-config-roles.ts'
 import { readOwnExactId } from './exact-id.ts'
 import { perFact } from './per-fact-memo.ts'
 import { protocolCallOf, soleArgumentIdOf } from './protocol-call.ts'
-import { sharesAccount } from './shared-account.ts'
+import { accountHandlesOf } from './shared-account.ts'
 import {
   decodedRequestOf,
   isAnonymousKisFact,
@@ -318,7 +318,7 @@ function addressedSelfIdsOf(
 
 /**
  * The primary ids each recorded persona's own self records state, `reads` (any persona's) beside the capsule's own. Two
- * handles of one attested account (`sharesAccount`) are answered one record, which is each one's own and no shared one.
+ * handles of one attested account (`accountHandlesOf`) are answered one record, which is each one's own and no shared one.
  */
 export function recordedPrincipalIdsOf(
   snapshot: KernelInputSnapshotV1,
@@ -328,8 +328,8 @@ export function recordedPrincipalIdsOf(
   return new Map(
     snapshot.personas.map(({ handle }) => {
       const identities = namingIdentitiesOf(snapshot, handle)
-      const isOther = (persona: string | null): boolean =>
-        persona === null || !sharesAccount(beside, handle, persona)
+      const account = accountHandlesOf(beside, handle)
+      const isOther = (persona: string | null): boolean => persona === null || !account.has(persona)
       const records = selfRecordsOf(beside, handle, identities, isOther)
       const own = new Set(records.flatMap(record => readOwnExactId(record) ?? []))
       const ids = [...own, ...addressedSelfIdsOf(beside, handle, identities, own, isOther)]

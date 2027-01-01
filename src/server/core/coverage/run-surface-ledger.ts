@@ -58,6 +58,7 @@ interface OperationEntry {
   readonly sources: Set<SurfaceDiscoverySource>
   spelledInSource: boolean
   readonly handlers: Set<string>
+  readonly guardNotes: Set<string>
   /** First answer per `answerSlot`, with what any answer of that slot has to do with a credential (`addAnswer`). */
   readonly answers: Map<string, SurfaceAnswer>
   /** One row per `proofSlot`. */
@@ -237,6 +238,7 @@ const recordOf = (e: OperationEntry, params: OperationParams): SurfaceOperationR
   sources: [...e.sources],
   spelledInSource: e.spelledInSource,
   handlers: [...e.handlers],
+  guardNotes: [...e.guardNotes],
   answers: [...e.answers.values()],
   proofs: [...e.proofs.values()],
   paramSlots: [...e.paramSlots.values()],
@@ -398,13 +400,14 @@ export class RunSurfaceLedger {
     return { kind: 'recorded', key: result.identity.key }
   }
 
-  /** The host-verified `path:line` a `source_attested` route was registered at. */
-  recordSourceHandler(route: OperationSpelling, at: string): SurfaceRecordResult {
+  /** The host-verified `path:line` a `source_attested` route was registered at, and its guard note (`''`: none). */
+  recordSourceHandler(route: OperationSpelling, at: string, note: string): SurfaceRecordResult {
     const result = sourceIdentityOf(route)
     if (result.kind === 'rejected') return this.reject(result.reason)
-    const { handlers } = this.entryOf(result.identity)
-    if (!handlers.has(at)) this.answerMoves += 1
+    const { handlers, guardNotes } = this.entryOf(result.identity)
+    if (!handlers.has(at) || (note !== '' && !guardNotes.has(note))) this.answerMoves += 1
     handlers.add(at)
+    if (note !== '') guardNotes.add(note)
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -504,6 +507,7 @@ export class RunSurfaceLedger {
       sources,
       spelledInSource,
       handlers,
+      guardNotes,
       answers,
       proofs,
       declaredParams,
@@ -520,6 +524,7 @@ export class RunSurfaceLedger {
       if (undeclaredSentCount > 0)
         this.paramEntryOf(identity.key).undeclaredSentCount += undeclaredSentCount
       for (const at of handlers) entry.handlers.add(at)
+      for (const note of guardNotes) entry.guardNotes.add(note)
       for (const s of sources) this.addSource(entry, s)
       entry.spelledInSource ||= spelledInSource
       for (const a of answers) addAnswer(entry.answers, { ...a, phase: restoredPhaseOf(a.phase) })
@@ -612,6 +617,7 @@ export class RunSurfaceLedger {
       sources: new Set(),
       spelledInSource: false,
       handlers: new Set(),
+      guardNotes: new Set(),
       answers: new Map(),
       proofs: new Map(),
       paramSlots: new Map(),

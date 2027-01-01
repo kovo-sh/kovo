@@ -50,7 +50,10 @@ import { eligibleOn, hostForkSnapshots } from '../src/server/runtime/lab/lab-for
 import type { RunRelayLookup } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { podmanNetnsRouteOf } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
+import {
+  isPeerAddressOn,
+  podmanNetnsRouteOf,
+} from '../src/server/runtime/lab/lab-podman-peer-route.ts'
 import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
 import { awaitVmExit, launchVm } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { openPodmanPeerRelay } from '../src/server/runtime/lab/vm/vm-podman-peer-relay.ts'
@@ -164,6 +167,35 @@ describe('the route to a rootless Podman bridge', () => {
     })
   })
 
+  it('is found on a TEST-NET subnet, and on no public one', async t => {
+    const candidate = await candidateOf(t)
+    const unresolved = published(t, 'lab.fork.snapshot_peer_unresolved')
+    /** The network, its bridge and its connected route, all on `prefix`.0/24. */
+    const on = (prefix: string, column: string) => ({
+      local: { ...NETWORK, subnets: [{ subnet: `${prefix}.0/24`, gateway: `${prefix}.1` }] },
+      ns: {
+        interfaces: { ...NAMESPACE.interfaces, podman7: [ipv4(`${prefix}.1`, 24)] },
+        routes: routeTable(UPLINK, ['podman7', column, '00000000', '0001', '00FFFFFF']),
+      },
+    })
+    const testNets = { '192.0.2': '000200C0', '198.51.100': '006433C6', '203.0.113': '007100CB' }
+    for (const [prefix, column] of Object.entries(testNets)) {
+      const { route } = await routeWith(t, candidate, on(prefix, column))
+      assert.ok(route?.kind === 'podman_rootless_netns_relay', prefix)
+      assert.equal(route.subnet, `${prefix}.0/24`)
+      assert.equal(route.gatewayIp, `${prefix}.1`)
+      assert.ok(isPeerAddressOn(route, `${prefix}.10`))
+      for (const end of ['0', '1', '255']) assert.ok(!isPeerAddressOn(route, `${prefix}.${end}`))
+      assert.ok(!isPeerAddressOn(route, '10.89.6.7'), 'a private address of another subnet')
+    }
+    assert.deepEqual(unresolved, [])
+    const { route } = await routeWith(t, candidate, on('203.0.114', '007200CB'))
+    assert.deepEqual(route, NONE)
+    assert.match(JSON.stringify(unresolved), /its gateway is no private or TEST-NET address/)
+    const wide = { subnet: '203.0.112.0/20', gatewayIp: '203.0.113.1' }
+    assert.ok(!isPeerAddressOn(wide, '203.0.114.7'), 'a public address of a wider subnet')
+  })
+
   it('leaves a bridge of this host to this process', async t => {
     const shim = podmanShim(t, () => NETWORK, NAMESPACE)
     const live = onEngine(await candidateOf(t), () => ({ Id: NETWORK_ID, Driver: 'bridge' }))
@@ -199,7 +231,7 @@ describe('the route to a rootless Podman bridge', () => {
         }),
         'no gateway': net({ subnets: [{ subnet: '10.89.6.0/24' }] }),
         'a public gateway': net({
-          subnets: [{ subnet: '203.0.113.0/24', gateway: '203.0.113.1' }],
+          subnets: [{ subnet: '203.0.114.0/24', gateway: '203.0.114.1' }],
         }),
         'a gateway outside the subnet': gateway('10.89.7.1'),
         'the broadcast address for a gateway': gateway('10.89.6.255'),
@@ -578,7 +610,7 @@ it('a relay dials a container on a real internal rootless Podman network, from i
     return podmanNetnsRouteOf({ networkName, networkId: doc.id, env, signal })
   }
   const route = (await routeTo(net)) ?? assert.fail('no podman')
-  await assert.rejects(routeTo(bare), /its gateway is no private address/)
+  await assert.rejects(routeTo(bare), /its gateway is no private or TEST-NET address/)
 
   const networks = JSON.parse(
     await podman('inspect', '--format', '{{json .NetworkSettings.Networks}}', peer),

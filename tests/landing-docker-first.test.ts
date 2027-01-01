@@ -31,8 +31,15 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const [A, B] = ['kovo-test-node-a', 'kovo-test-node-b'] as const
-/** An idle 20 GB node with 9.2 GB available, 6 GB of it in reserve: room for one container test (2.5 GB) and no second. */
-const ROOM_FOR_ONE = `0.00 0.00 64 ${20 * 1024 * 1024} ${9.2 * 1024 * 1024} 1 1 1 0`
+/** An idle 20 GB node, 6 GB of it in reserve, with `availGb` available. */
+const node20Gb = (availGb: number) =>
+  `0.00 0.00 64 ${20 * 1024 * 1024} ${availGb * 1024 * 1024} 1 1 1 0`
+/**
+ * Room for one container test (it books 2.5 GB) and no second, as each side finds it. A check's starts only where a whole
+ * check would, with 8 GB free: a landing's fits beside it until other work on the node takes memory, as here.
+ */
+const ROOM_FOR_ONE = { check: node20Gb(15), landing: node20Gb(9.2) }
+const IDLE = { check: IDLE_PROBE, landing: IDLE_PROBE }
 /** A refused suite asks again after 200 ms, not after 20 s. */
 const SHORT_SLEEPS = `data:text/javascript,${encodeURIComponent(
   'const wait = Atomics.wait; Atomics.wait = (a, i, v, ms) => wait(a, i, v, Math.min(ms, 200))',
@@ -42,7 +49,7 @@ const CHECKED: PreEnqueueResult = {
 }
 
 /** A branch that runs `count` suites, on a pool of `nodes`. */
-function rig(t: TestContext, count: number, nodes: readonly string[], probe = IDLE_PROBE) {
+function rig(t: TestContext, count: number, nodes: readonly string[], probes = IDLE) {
   const dir = mkdtempSync(join(tmpdir(), 'landing-first-'))
   const callers: { suites: () => number[] }[] = []
   // A suite that still runs, after a failed case or a killed landing, would look for its files for ever.
@@ -89,16 +96,18 @@ function rig(t: TestContext, count: number, nodes: readonly string[], probe = ID
     KOVO_COMPUTE_POOL: JSON.stringify({
       nodes: [{ name: 'local', disabled: true }, ...nodes.map(name => ({ name, repoDir: remote }))],
     }),
-    KOVO_POOL_PROBE_FIXTURE: probeFixture(Object.fromEntries(nodes.map(n => [n, probe]))),
     ...{ KOVO_SSH_BIN: join(bin, 'ssh'), KOVO_SCP_BIN: join(bin, 'scp') },
     ...{ PATH: `${bin}:${process.env.PATH}`, NODE_OPTIONS: `--import=${SHORT_SLEEPS}` },
   }
   for (const key of ['NODE_TEST_CONTEXT', 'KOVO_JOB_PRIORITY']) delete base[key]
   /** One caller's environment: `cmd` is its suites' command, in which `$at` is its own directory. */
-  const caller = (name: string, cmd: string) => {
+  const caller = (name: 'check' | 'landing', cmd: string) => {
     const at = mkdtempSync(join(dir, `${name}-`))
     const suite = JSON.stringify(['sh', '-c', `at='${at}'; ${cmd}`])
-    const env = { ...base, KOVO_GATE_STATE_DIR: at, KOVO_MERGE_DOCKER_SUITE_CMD: suite }
+    const env = {
+      ...{ ...base, KOVO_GATE_STATE_DIR: at, KOVO_MERGE_DOCKER_SUITE_CMD: suite },
+      KOVO_POOL_PROBE_FIXTURE: probeFixture(Object.fromEntries(nodes.map(n => [n, probes[name]]))),
+    }
     const read = (file: string) =>
       existsSync(join(at, file))
         ? readFileSync(join(at, file), 'utf8').split('\n').slice(0, -1)

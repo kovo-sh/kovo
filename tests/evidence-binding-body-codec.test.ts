@@ -15,6 +15,7 @@ import {
   type OobBoundaryPin,
 } from './helpers/oob-boundary-causal-replay.ts'
 import type { OobBoundaryEvidence } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import {
@@ -233,6 +234,7 @@ function oobRound(
     boundary: cohostedBlind,
     wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
     binaryCustody: () => null,
+    writerPrivilege: writerPrivilegeOf,
     hostOrder: id => {
       const i = facts.findIndex(f => f.exchangeId === id)
       return i < 0

@@ -499,6 +499,129 @@ const SCENARIOS: readonly RecallScenario[] = [
       },
     ],
   },
+  // Batched JSON-RPC and nested GraphQL reads, `400` denials and `200` error envelopes once reported as
+  // `missing_same_object_anon_control`. The last pin holds one seed per body codec and id echo.
+  {
+    name: 'the anonymous control stays on the same object',
+    pins: [
+      {
+        seeds: [
+          '09206a368ec1ccdb',
+          '14e4d646dfd655b7',
+          '1984516b544dedba',
+          '1e571ed873c1b5bb',
+          '401f8aa21fc90465',
+          '5dd00216930c239b',
+          '7d4ad3994581d513',
+          '96f120c42c69adf6',
+          '9e5ef43c4c2f38dd',
+          'cdb2a627cf269048',
+          'd02b703a6a3f3703',
+          'facb21db78c301ea',
+        ],
+        stacks: [
+          'jsonrpc_batched_record_call',
+          'graphql_200_errors_envelope+graphql_nested_record_query',
+        ],
+      },
+      {
+        seeds: ['09206a368ec1ccdb'],
+        stacks: [
+          'bearer_plus_csrf_cookie_419+jsonrpc_batched_record_call',
+          'compound_tenant_and_parent_prefix+jsonrpc_batched_record_call',
+          'custom_auth_header_variant+jsonrpc_batched_record_call',
+          'double_submit_xsrf_header+jsonrpc_batched_record_call',
+          'empty_200_selector_denial+jsonrpc_batched_record_call',
+          'fixture_table_600_rows+jsonrpc_batched_record_call',
+          'http200_error_envelope_with_trace_id+jsonrpc_batched_record_call',
+          'http_204_no_content_write+jsonrpc_batched_record_call',
+          'http_400_body_denial+jsonrpc_batched_record_call',
+          'live_session_401_denial+jsonrpc_batched_record_call',
+          'multi_hop_nested_parent_path+jsonrpc_batched_record_call',
+          'nested_pagination_envelope+jsonrpc_batched_record_call',
+          'prg_303_cookie_context_switch+jsonrpc_batched_record_call',
+          'rate_limit_302_login_denial+jsonrpc_batched_record_call',
+          'snake_camel_field_key_drift+jsonrpc_batched_record_call',
+        ],
+      },
+      {
+        seeds: ['0ff590108c22c51c', '2ccf95c638b6f19a', '3541f99b077e9628'],
+        stacks: [
+          'empty_200_selector_denial+http_400_body_denial',
+          'http200_error_envelope_with_trace_id',
+          'http200_error_envelope_with_trace_id+custom_auth_header_variant',
+          'http200_error_envelope_with_trace_id+empty_200_selector_denial',
+          'http200_error_envelope_with_trace_id+etag_and_noisy_trace_headers',
+          'http200_error_envelope_with_trace_id+http_204_no_content_write',
+          'http200_error_envelope_with_trace_id+prg_303_cookie_context_switch',
+          'http_204_no_content_write+http_400_body_denial',
+          'http_400_body_denial',
+          'http_400_body_denial+etag_and_noisy_trace_headers',
+          'http_400_body_denial+masked_sibling_field_disclosure',
+          'http_400_body_denial+multi_hop_nested_parent_path',
+          'prg_302_redirect_write+http_400_body_denial',
+        ],
+      },
+      {
+        seeds: [
+          '00ddd93c87e49a32',
+          '09206a368ec1ccdb',
+          '0bae22b9d2eca453',
+          '0bb8f0c4698a0446',
+          '0ff590108c22c51c',
+          '14b6c7c3b7a88bdc',
+        ],
+        stacks: [
+          'http200_error_envelope_with_trace_id+http_400_body_denial',
+          'short_int_and_query_pk+http_400_body_denial',
+        ],
+      },
+    ],
+  },
+  // A `200` error envelope is the write's only refusal, once reported as `missing_same_operation_denied_control`. The
+  // second pin holds one seed per id kind, id echo and denial shape the family was reported on.
+  {
+    name: 'a 200 error envelope refuses the same operation',
+    pins: [
+      {
+        seeds: ['009ac57cb69e9e71'],
+        stacks: [
+          'bearer_plus_csrf_cookie_419+graphql_200_errors_envelope',
+          'empty_200_selector_denial+graphql_200_errors_envelope',
+          'graphql_200_errors_envelope+etag_and_noisy_trace_headers',
+          'graphql_200_errors_envelope+masked_sibling_field_disclosure',
+          'graphql_200_errors_envelope+prg_303_cookie_context_switch',
+          'graphql_200_errors_envelope+snake_camel_field_key_drift',
+          'http200_error_envelope_with_trace_id+custom_auth_header_variant',
+          'http200_error_envelope_with_trace_id+empty_200_selector_denial',
+          'http200_error_envelope_with_trace_id+etag_and_noisy_trace_headers',
+          'http200_error_envelope_with_trace_id+http_201_empty_write_ack',
+          'http200_error_envelope_with_trace_id+http_204_no_content_write',
+          'http200_error_envelope_with_trace_id+http_400_body_denial',
+          'http200_error_envelope_with_trace_id+prg_303_cookie_context_switch',
+          'http200_error_envelope_with_trace_id+top_level_json_array_read',
+          'http200_error_envelope_with_trace_id+xml_envelope_body',
+          'live_session_401_denial+graphql_200_errors_envelope',
+        ],
+      },
+      {
+        seeds: [
+          '009ac57cb69e9e71',
+          '05474dae757a4116',
+          '08f0ef9ff2dcae17',
+          '0c4df11e663f9a22',
+          '2e667c1d030f936e',
+          '34b2bf045c514c5f',
+          '6db95e4975efdc94',
+        ],
+        stacks: ['graphql_200_errors_envelope', 'http200_error_envelope_with_trace_id'],
+      },
+      {
+        seeds: ['34b2bf045c514c5f'],
+        stacks: ['graphql_200_errors_envelope+html_ssr_table_wrapper'],
+      },
+    ],
+  },
 ]
 
 export interface Unit {

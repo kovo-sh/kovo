@@ -9,7 +9,11 @@ import { kernelFastGuardPlaced } from './kovo-dispatch-kernel-overlap.mts'
 import { readReviewerSessions, reviewChainGit, reviewedMain } from './kernel-reviewer-sessions.mts'
 import { staleKernelImports } from './kernel-review-staleness.mts'
 import { attestedReviewerModel } from './kovo-dispatch-kernel-review-brief.mts'
-import { kernelGatesFailure, kernelRangeGate, tail } from './kovo-dispatch-kernel-review-gates.mts'
+import {
+  kernelGatesFailure,
+  kernelRangeGate,
+  sessionFailure,
+} from './kovo-dispatch-kernel-review-gates.mts'
 import { branchHeadSha, KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
 import {
   type KernelReviewJob,
@@ -109,9 +113,7 @@ export function postReviewGuard(
     }
     const prompt = buildReviewerFixupPrompt(brief)
     const rev = runPlacedSession(job, prompt, 'kovo-kernel-fixup-', passDeps)
-    return rev.status === 0
-      ? headMoved(passDeps.attestedHead)
-      : `exit=${rev.status ?? 'signal'}: ${tail(rev)}`
+    return rev.status === 0 ? headMoved(passDeps.attestedHead) : sessionFailure(rev)
   }
   // Placed like the pre-review guard: a pool remote when `local` is disabled, never the devbox (fleet CPU).
   const check = () =>

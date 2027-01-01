@@ -593,6 +593,17 @@ describe('a live peer the sensors descriptor attests', () => {
     )
   })
 
+  it('relays a peer on each TEST-NET block, where a callback relay may be', async t => {
+    const { ask, doc, networkName } = await eligibility(t)
+    for (const ip of ['192.0.2.10', '198.51.100.10', '203.0.113.10']) {
+      const { out } = await ask(() => doc(ip, { '8080/tcp': {} }), RELAYED)
+      assert.ok(out.kind === 'eligible' && out.plan.relayed.kind === 'run_services', ip)
+      assert.deepEqual(out.plan.relayed.peers, [
+        { networkName, name: 'app-1-lab-idp', ip, port: 8080 },
+      ])
+    }
+  })
+
   it('keeps the run on cold Docker in every other case', async t => {
     const { ask, doc, networkName } = await eligibility(t)
     const tcp = { '9000/tcp': {} }
@@ -600,7 +611,7 @@ describe('a live peer the sensors descriptor attests', () => {
     const noIp = `no IP on network ${networkName}`
     const offNetwork = () => ({ ...doc('', tcp), NetworkSettings: { Networks: {} } })
     const stranger = () => doc('10.89.0.7', tcp, 'd'.repeat(64))
-    const notPrivate = (ip: string) => `peer IP ${ip} is not a private address`
+    const notPrivate = (ip: string) => `peer IP ${ip} is not a private or TEST-NET address`
     const cases: readonly (readonly [string, () => object, GuestPeerRoute, 'run_ext_sidecar'?])[] =
       [
         ['no bridge route to guest', at('10.89.0.7'), { kind: 'none' }],
@@ -613,7 +624,12 @@ describe('a live peer the sensors descriptor attests', () => {
         [noIp, at(''), RELAYED],
         [notPrivate('127.0.0.1'), at('127.0.0.1'), RELAYED],
         [notPrivate('0.0.0.0'), at('0.0.0.0'), RELAYED],
-        [notPrivate('203.0.113.7'), at('203.0.113.7'), RELAYED],
+        [notPrivate('192.0.1.255'), at('192.0.1.255'), RELAYED],
+        [notPrivate('192.0.3.0'), at('192.0.3.0'), RELAYED],
+        [notPrivate('198.51.99.255'), at('198.51.99.255'), RELAYED],
+        [notPrivate('198.51.101.0'), at('198.51.101.0'), RELAYED],
+        [notPrivate('203.0.112.255'), at('203.0.112.255'), RELAYED],
+        [notPrivate('203.0.114.0'), at('203.0.114.0'), RELAYED],
         ['declares no TCP port', () => doc('10.89.0.7', null), RELAYED],
         ['declares no TCP port', () => doc('10.89.0.7', { '53/udp': {} }), RELAYED],
         [
