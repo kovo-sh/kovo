@@ -106,14 +106,6 @@ Run `kovo status`: it says what to do next.
 
 :::details Your coding agent declines
 Some AI models decline security tools, also for your own app. Choose another model in your agent and paste the line again, or [install by hand](#install-hand): `kovo setup` leads through the rest without an agent.
-
-What we tried on 30 December 2026:
-
-| Agent       | Model                         | Result                      |
-| ----------- | ----------------------------- | --------------------------- |
-| Claude Code | Opus 5.5 (default), Haiku 5.5 | Setup and first scan worked |
-| Codex       | GPT-6 Luna                    | Setup and first scan worked |
-| Codex       | GPT-6.2 Sol (default)         | Declined both times         |
 :::
 
 :::details The terminal does not know `kovo`
