@@ -63,7 +63,7 @@ describe('the non-AuthZ families are first-class proving paths', () => {
         '\nRun facts:\n',
       )
       assert.ok(head.includes(NON_AUTHZ_PROVING_PATHS), kind)
-      assert.match(head, /tenancy_canary \/ access_control is no default/, kind)
+      assert.match(head, /tenancy_canary \/ intra_tenant_rbac is no default/, kind)
     }
   })
 
