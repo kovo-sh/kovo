@@ -3,10 +3,15 @@
  * mint substitution on egress, scrubbing on ingress, round recording) and a `kovo.ws` probe's anonymous control (an
  * anonymous upgrade of the probe's own conversation plan). Split from `prove-host-dispatch.ts` (the `kovo.http` hop).
  */
+import { graphqlWsAdmissionFrames } from '../../boundary/transport/ws-broker.ts'
 import { encodeWsFramesJson, joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { assertNever } from '../../run-status.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { AnonControlPlan } from './choreography/control-arm-builders.ts'
+import {
+  captureRenderSweepTwinsBeforeWrite,
+  roundRenderSweepOf,
+} from './prove-browser-exec-settlement.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
 import {
@@ -17,11 +22,13 @@ import {
   type ProveHostCore,
 } from './prove-host-core.ts'
 import { recordNonceRelease, settleNonceReleases, type NonceRelease } from './prove-handle-subst.ts'
+import { recordedTargetOf } from './prove-host-dispatch.ts'
 import { assertPasswordCanaryOnFork } from './prove-host-mints-nonauthz.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import { commitRoundExchange, type WriteAcceptance } from './prove-round-exchange-ledger.ts'
+import type { WriteAcceptance } from './prove-host-hop.ts'
+import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import {
   hopDialOf,
@@ -132,6 +139,9 @@ export async function runProveWebsocket(
   if (state.explore && dial.kind === 'canonical')
     wsPersonaOf(core, state, persona, 'canonical_only')
   assertPasswordCanaryOnFork(state, usedHandles, dial)
+  // As before a `kovo.http` write: the viewers' clean twins render before a frame can change or plant anything.
+  const hop = writeHopOf(req, persona, usedHandles)
+  await captureRenderSweepTwinsBeforeWrite(state, hop, () => roundRenderSweepOf(core, state))
   let res: Awaited<ReturnType<CodingProveWsSend>>
   let sentOrder = 0
   let releases: readonly NonceRelease[] = []
@@ -167,6 +177,25 @@ export async function runProveWebsocket(
   const scrub = (t: string): string =>
     scrubMintedSecretsFromBody(scrubMintedSecretsFromBody(t, spelled), state)
   return projectProveWebsocket(res, scrub, recorded.exchangeId)
+}
+
+/** Every client frame `req` plans, as the recorded conversation would show it. */
+const plannedFrameTexts = (req: BrokerWsRequest): string[] =>
+  req.graphqlSubscription
+    ? graphqlWsAdmissionFrames(req.graphqlSubscription)
+    : (req.sendMessages ?? []).map(m => (typeof m === 'string' ? m : m.binaryBase64))
+
+/** A planned conversation as the write hop a pre-write twin capture reads, its frames in the one recorded encoding. */
+function writeHopOf(req: BrokerWsRequest, persona: string, usedHandles: ReadonlySet<string>) {
+  const resolvedUrl = new URL(req.pathAndQuery, req.origin)
+  const frames = plannedFrameTexts(req)
+  const json = encodeWsFramesJson(frames)
+  return {
+    ...{ persona, method: WS_METHOD, resolvedUrl, usedHandles },
+    query: recordedTargetOf(resolvedUrl).query,
+    resolvedHeaders: wsUpgradeRequestHeaders(req),
+    resolvedBody: json === undefined ? joinWsFrameTexts(frames) : JSON.stringify(json),
+  }
 }
 
 /** `state` with every mint plaintext in its JSON string spelling: how a JSON frame carries it on the wire. */
@@ -232,15 +261,21 @@ type WsAcceptance = Exclude<WriteAcceptance, { readonly kind: 'http' }>
 /**
  * How the target settled a conversation: a refused upgrade, a `101` whose GraphQL-over-WS conversation failed or was cut
  * or whose raw script broke, or an accepted conversation. A `client_stop` is accepted: the server served the operation
- * before the client ended it (what it would have sent later is the capture's extent, not its acceptance).
+ * before the client ended it (what it would have sent later is the capture's extent, not its acceptance). A raw script
+ * whose planned frames were not all sent is unsettled: the target never saw what the unsent ones carried.
  */
-function wsAcceptanceOf(res: SettledWsConversation['res']): WsAcceptance {
+function wsAcceptanceOf({ req, res }: Pick<SettledWsConversation, 'req' | 'res'>): WsAcceptance {
   if (!res.connected) return { kind: 'ws_refused', status: res.upgradeStatus ?? 0 }
   const settled: WsAcceptance =
     res.error === null
       ? { kind: 'ws_conversation' }
       : { kind: 'ws_unsettled', end: { kind: 'transport_error' } }
-  if (res.graphqlWs === null) return settled
+  if (res.graphqlWs === null) {
+    const unsent = wsFrameTexts(res, 'sent').length < (req.sendMessages ?? []).length
+    return settled.kind === 'ws_conversation' && unsent
+      ? { kind: 'ws_unsettled', end: { kind: 'frames_unsent' } }
+      : settled
+  }
   const { end } = res.graphqlWs
   switch (end.kind) {
     case 'server_complete':
@@ -278,7 +313,7 @@ function recordWebsocketExchange(
   const pInfo = personaInfoOf(core, persona)
   const url = new URL(req.pathAndQuery, req.origin)
   const status = res.upgradeStatus ?? 0
-  const acceptance = wsAcceptanceOf(res)
+  const acceptance = wsAcceptanceOf({ req, res })
   // The upgrade response is target-authored: its `x-kovo-exchange-id` is never a host fact-log id (SL4-04), so the
   // id is always host-minted and the header is dropped from the recorded view.
   const rawHeaders = Object.entries(input.headers ?? {}).map(([k, v]) => [k, String(v)] as const)
