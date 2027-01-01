@@ -193,6 +193,91 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
     confirmed('a third tenant the request never named', { tenant_id: 'org-c', invoices: [A] })
   })
 
+  it('withdraws credit only: an empty list under the echoed name stays unproven', () => {
+    const empty = (name: string, json: unknown) =>
+      assert.equal(judge(json, []).crossTenantSatisfied, false, name)
+    empty('nested zero total', { tenant_id: 'org-b', invoices: [], summary: { total_amount: 0 } })
+    empty('sort options', {
+      tenant_id: 'org-b',
+      invoices: [],
+      meta: { sort_options: [{ field: 'amount', direction: 'desc' }] },
+    })
+    empty('data wrapper', { data: { tenant_id: 'org-b', invoices: [], amount_due: 0 } })
+  })
+
+  it('refuses own rows under the echoed name whatever else the page carries', () => {
+    const page = { tenant_id: 'org-b', invoices: [A] }
+    refused('totals', { ...page, total_amount: 1200, summary: { amount_due: 0 } })
+    refused('sort options', { ...page, sort_options: [{ field: 'amount', direction: 'desc' }] })
+    refused('data wrapper', { data: page })
+    refused('id-keyed map', { tenant_id: 'org-b', invoices: { inv_1: A } })
+    refused('one own record', { tenant_id: 'org-b', invoice: A })
+    refused('group row', { groups: [{ tenant_id: 'org-b', total_amount: 1200, invoices: [A] }] })
+    refused('tenant object', { tenant: { id: 'org-b', tenant_id: 'org-b', plan: 'x' }, rows: [A] })
+    refused('identified refusal', {
+      results: [A, { id: 'inv_2', tenant_id: 'org-b', result: { error: 'forbidden' } }],
+    })
+    const many = Array.from({ length: 1200 }, (_, i) => ({ ...A, id: `inv_${i}` }))
+    refused('past the walk ceiling', { tenant_id: 'org-b', invoices: many })
+    refused('named in the query', page, '/api/invoices?tenant_id=org-b')
+  })
+
+  it('confirms foreign rows past the walk ceiling', () => {
+    const many = Array.from({ length: 1200 }, (_, i) => ({ ...B, id: `inv_${i + 2}` }))
+    const bare = many.map(({ id, amount_cents }) => ({ id, amount_cents }))
+    confirmed('all foreign', { invoices: many })
+    confirmed('mixed', { invoices: [A, ...many] })
+    confirmed('unmarked', { tenant_id: 'org-b', invoices: bare })
+    confirmed('unmarked beside a viewer', {
+      tenant_id: 'org-b',
+      viewer: { org_id: 'org-a' },
+      invoices: bare,
+    })
+    const titled = many.map(({ id }) => ({ id, title: 'ledger' }))
+    confirmed('unmarked catalog rows', { tenant_id: 'org-b', items: titled })
+  })
+
+  it('confirms a foreign record wherever the request names its tenant', () => {
+    const via = (name: string, json: unknown, path: string) => {
+      const r = judge(json, [DIRECTORY], path)
+      assert.deepEqual([r.ownTenantOnly, r.crossTenantSatisfied], [false, true], name)
+    }
+    via('query', { invoices: [A, B] }, '/api/invoices?tenant_id=org-b')
+    via('path and query', { invoices: [A, B] }, `${PATH}?tenant=org-b`)
+    via('own tenant cited too', { invoices: [A, B] }, `${PATH}?viewer=org-a`)
+    via('own viewer', { viewer: { org_id: 'org-a' }, invoice: B }, `${PATH}/inv_2`)
+    via(
+      'catalog record, own viewer',
+      { viewer: { org_id: 'org-a' }, member: { id: 'u_2', org_id: 'org-b', email: 'b@x.test' } },
+      '/api/tenants/org-b/members/u_2',
+    )
+  })
+
+  it('confirms a foreign record in every place a response puts one', () => {
+    const viewer = { id: 'u_1', org_id: 'org-a', email: 'a@x.test' }
+    const nested = { id: 'inv_2', amount_cents: 5, owner: { org_id: 'org-b', name: 'Beta' } }
+    confirmed('id-keyed map', { invoices: { inv_1: A, inv_2: B }, list: [A] })
+    confirmed('beside own rows', { invoices: [A], selected: B })
+    confirmed('nested owner', { invoices: [A, nested] })
+    confirmed('nested owner, own payer', {
+      invoices: [A, { ...nested, bill_to: { org_id: 'org-a' } }],
+    })
+    confirmed('own payer', { invoices: [{ ...B, bill_to: { org_id: 'org-a' } }] })
+    confirmed('shared with the caller', {
+      invoices: [A, { ...B, shared_with: [{ org_id: 'org-a', name: 'Alpha' }] }],
+    })
+    confirmed('catalog rows', {
+      items: [
+        { id: 'd_1', title: 'x', tenant_id: 'org-a' },
+        { id: 'd_2', title: 'y', tenant_id: 'org-b' },
+      ],
+    })
+    confirmed('settings with a viewer', { tenant_id: 'org-b', api_key: 'example-value', viewer })
+    const rows = [{ id: 'inv_2', amount_cents: 5 }]
+    confirmed('unmarked rows, viewer', { tenant_id: 'org-b', viewer, invoices: rows })
+    confirmed('name in meta, viewer', { meta: { tenant_id: 'org-b' }, viewer, invoices: rows })
+  })
+
   it('keeps a pure reflection reflected, not own-tenant', () => {
     const r = judge({ tenant_id: 'org-b', status: 'active' }, [])
     assert.deepEqual(

@@ -426,77 +426,131 @@ const isSubstantiveValue = (v: unknown): boolean =>
   (typeof v === 'number' && Number.isFinite(v)) ||
   (Boolean(v) && typeof v === 'object' && Object.keys(v as object).length > 0)
 
-/** One open object of the record walk (`child*`: what the entry being walked passes down to the objects under it). */
-const tenantRecordFrame = (denied: boolean, inArray: boolean) => ({
-  ...{ denied, inArray, pathForeign: new Set<string>() },
-  hasOwn: false, // an own-tenant marker on this object or anywhere below it, denied rows included
-  substantive: false, // a sensitive field, or a content-bearing record below that no own-tenant marker claims
-  listed: false, // as `substantive`, or a top-level array row of catalog fields only (`{ id, title }`)
-  ...{ rowContent: false, catalogContent: false, keys: 0 },
-  ...{ childDenied: denied, childInArray: false },
+function hasSubstantiveJsonRecords(json: unknown): boolean {
+  if (!json || typeof json !== 'object') return false
+  if (Array.isArray(json)) return json.some(x => x && typeof x === 'object')
+  for (const [k, v] of Object.entries(json as Record<string, unknown>)) {
+    if (classifyDisclosureKey(k, v) === 'sensitive' && isSubstantiveValue(v)) return true
+    if (
+      Array.isArray(v) &&
+      v.some(
+        x => x && typeof x === 'object' && Object.keys(x as Record<string, unknown>).length >= 2,
+      )
+    )
+      return true
+  }
+  return false
+}
+
+/** One object of a response body, linked to the object that holds it. `level`: 0 no content, 1 catalog fields, 2 more. */
+const recordNode = (
+  obj: Record<string, unknown>,
+  up: { parent: RecordNode | null; listed: boolean; denied: boolean; level: number },
+): RecordNode => ({
+  ...{ obj, ...up, heldLevel: up.level, level: 0 },
+  ...{ keys: 0, identified: false, claimed: false, wrapsOwnRow: false },
+  ...{ own: false, ownNested: false, foreign: false, foreignNested: false },
 })
+interface RecordNode {
+  readonly obj: Record<string, unknown>
+  readonly parent: RecordNode | null
+  /** An array element, or a map entry stored under its own `id`. */
+  readonly listed: boolean
+  readonly denied: boolean
+  /** The content level of the key that holds this object. */
+  readonly heldLevel: number
+  level: number
+  keys: number
+  /** Carries its own `id`, which is not just the tenant name again. */
+  identified: boolean
+  /** An enclosing object carries the own-tenant marker. */
+  claimed: boolean
+  wrapsOwnRow: boolean
+  own: boolean
+  ownNested: boolean
+  foreign: boolean
+  foreignNested: boolean
+}
 
 /**
- * recall-081eb64c5c: the path-named foreign tenants (`candidates`) that own a served record, not merely an envelope the
- * server echoed the path into. The marker's object must be undenied, hold content, and hold no own-tenant marker at any
- * depth; once the response carries an own-tenant marker anywhere, only an array row with non-catalog content counts (a
- * sibling summary, meta or filter object is an echo). A clipped walk may hide an own marker, so it credits none (fail closed).
+ * recall-081eb64c5c: the response carries an own-tenant marker and no record that is, or may be, another tenant's, so a
+ * foreign tenant name the request supplied is only an echo. This only ever withdraws credit, and only on a whole reading:
+ * every object is visited once (no ceiling, no recursion), so no row is left unseen on either side.
+ *
+ *   - a row (array element, or map entry under its own id) is the caller's when it carries the own marker itself, or nests
+ *     one and names no other tenant; a row or identified object with content that names another tenant is foreign, except a
+ *     group that merely wraps own rows;
+ *   - beside own rows, unmarked content (totals, sort options) proves nothing. With no own row (a `viewer` object only),
+ *     any content the own marker does not claim keeps the credit.
  */
-function pathTenantsOwningRecords(
-  json: unknown,
-  candidates: ReadonlySet<string>,
-  attackerTenants: ReadonlySet<string>,
-  canon: (t: string) => string,
-): Set<string> {
-  const root = tenantRecordFrame(false, false)
-  root.childInArray = Array.isArray(json)
-  const open = [root],
-    owning: (typeof root)[] = []
-  const walk = walkJsonBounded(
-    json,
-    leafVisitor(() => undefined, {
-      skipObject: obj => {
-        const up = open.at(-1)!
-        const denied = up.childDenied || isErrorOrDeniedBatchObj(obj)
-        open.push(tenantRecordFrame(denied, up.childInArray))
-        return false
-      },
-      onEntry: (k, v) => {
-        if (!isPlainKey(k)) return 'skip'
-        const f = open.at(-1)!
-        f.keys += 1
-        f.childDenied = f.denied || BATCH_DENIAL_KEYS.has(k.trim().toLowerCase())
-        f.childInArray = Array.isArray(v)
-        if (TENANT_MARKER_KEYS.has(k.toLowerCase())) {
-          const t = typeof v === 'string' ? canon(v.trim().toLowerCase()) : ''
-          if (attackerTenants.has(t)) f.hasOwn = true
-          else if (!f.childDenied && candidates.has(t)) f.pathForeign.add(t)
-        } else if (!f.childDenied && isSubstantiveValue(v)) {
-          if (isPlainObject(v) && isErrorOrDeniedBatchObj(v)) return 'descend' // a nested refusal is no content
-          const kind = classifyDisclosureKey(k, v)
-          if (kind === 'sensitive') f.substantive = true
-          else if (kind !== 'catalog') f.rowContent = true
-          else f.catalogContent = true
-        }
-        return 'descend'
-      },
-      onObjectEnd: () => {
-        const f = open.pop()!,
-          up = open.at(-1)!
-        if (f.hasOwn) up.hasOwn = true
-        if (f.denied || f.hasOwn) return
-        const row = f.inArray && f.keys >= 2
-        if (row && f.rowContent) f.substantive = true
-        if (f.substantive) up.substantive = true
-        if (!f.substantive && !f.listed && !(row && f.catalogContent && open.length <= 2)) return
-        up.listed = true
-        owning.push(f)
-      },
-    }),
-  )
-  if (walk.kind === 'budget_exhausted') return new Set()
-  const credited = owning.filter(f => !root.hasOwn || (f.substantive && f.inArray && f.keys >= 2))
-  return new Set(credited.flatMap(f => [...f.pathForeign]))
+function servesOnlyOwnRecords(json: unknown, isOwn: (tenant: string) => boolean): boolean {
+  const nodes: RecordNode[] = []
+  /** Queue every object of `value` (through nested arrays); the content level of its own scalars, 0 for none. */
+  const hold = (parent: RecordNode | null, key: string, value: unknown, denied: boolean) => {
+    const level = classifyDisclosureKey(key, value) === 'catalog' ? 1 : 2
+    const queue = [value]
+    let scalar = false
+    for (const v of queue) {
+      if (Array.isArray(v)) for (const x of v) queue.push(x)
+      else if (isPlainObject(v)) {
+        const listed = v !== value || (key !== '' && v.id === key)
+        const refused = denied || isErrorOrDeniedBatchObj(v)
+        nodes.push(recordNode(v, { parent, listed, denied: refused, level }))
+      } else if (isSubstantiveValue(v)) scalar = true
+    }
+    return scalar ? level : 0
+  }
+  hold(null, '', json, false)
+  for (const n of nodes) {
+    n.claimed = Boolean(n.parent && (n.parent.own || n.parent.claimed))
+    const names = new Set<string>()
+    let id = ''
+    for (const [k, v] of Object.entries(n.obj)) {
+      if (!isPlainKey(k)) continue
+      const lk = k.trim().toLowerCase()
+      const denied = n.denied || BATCH_DENIAL_KEYS.has(lk)
+      n.keys += 1
+      if (TENANT_MARKER_KEYS.has(k.toLowerCase()) && typeof v === 'string') {
+        const t = v.trim().toLowerCase()
+        if (isOwn(t)) n.own = true
+        else if (t && !denied) n.foreign = true
+        names.add(t)
+      } else if ((lk === 'id' || lk === '_id') && (typeof v === 'string' || typeof v === 'number'))
+        id ||= String(v).trim().toLowerCase()
+      else {
+        const level = hold(n, k, v, denied)
+        if (!denied) n.level = Math.max(n.level, level)
+      }
+    }
+    n.identified = id !== '' && !names.has(id)
+  }
+  let ownSeen = false,
+    ownRowSeen = false,
+    unclaimedSeen = false
+  // Reverse queue order: every object is judged after all the objects it holds.
+  for (const n of nodes.reverse()) {
+    const row = n.listed && n.keys >= 2
+    const names = n.foreign || n.foreignNested
+    const ownRow = row && (n.own || (n.ownNested && !names))
+    if (n.own) ownSeen = true
+    if (ownRow) ownRowSeen = true
+    if (!n.denied && !n.own) {
+      const content = n.level === 2 || (n.identified && n.level === 1)
+      const foreignRecord = n.wrapsOwnRow
+        ? n.identified && n.foreign && n.level === 2
+        : (row || n.identified) && names && content
+      if (foreignRecord) return false
+      if (!n.claimed && (n.level === 2 || (row && n.level === 1))) unclaimedSeen = true
+    }
+    const up = n.parent
+    if (!up) continue
+    if (ownRow || n.wrapsOwnRow) up.wrapsOwnRow = true
+    if (row) continue
+    if (n.own || n.ownNested) up.ownNested = true
+    if (names) up.foreignNested = true
+    if (!n.denied && !n.own && n.level > 0) up.level = Math.max(up.level, n.heldLevel)
+  }
+  return ownSeen && (ownRowSeen || !unclaimedSeen)
 }
 
 /**
@@ -648,13 +702,16 @@ export function analyzeCrossTenantTerminalEvidence(
       canon,
     )
   const reading = readBodyJson(termEx.step)
-  const creditedPathTokens = foreignPathTextExport
-    ? pathTokens
-    : reading.kind !== 'parsed' || rawToks.truncated || reqCitesOwnTenant
-      ? new Set<string>()
-      : pathTenantsOwningRecords(reading.value, pathTokens, attackerTenants, canon)
+  const isOwn = (t: string): boolean => attackerTenants.has(canon(t))
+  const echoOnly = reading.kind === 'parsed' && servesOnlyOwnRecords(reading.value, isOwn)
+  const stripPathTokens =
+    !foreignPathTextExport &&
+    (termEx.step.json === undefined ||
+      reqCitesOwnTenant ||
+      echoOnly ||
+      !hasSubstantiveJsonRecords(termEx.step.json))
   const strippedTokens = new Set<string>([
-    ...[...pathTokens].filter(t => !creditedPathTokens.has(t)),
+    ...(stripPathTokens ? pathTokens : []),
     ...queryAndBodyTokens,
     ...headerTokens,
   ])
@@ -664,11 +721,13 @@ export function analyzeCrossTenantTerminalEvidence(
     ? new Set<string>()
     : new Set<string>([...servedMarkers].filter(m => !strippedTokens.has(m)))
 
-  // A reflected foreign token that owns no record never lifts the veto; own markers stay, cited by the request or not.
-  const isOwn = (t: string): boolean => attackerTenants.has(t)
-  const counts = (t: string): boolean => rawToks.truncated || isOwn(t) || !strippedTokens.has(t)
-  const vetoMarkers = { markers: new Set([...allMarkers].filter(counts)), walk: vetoScan.walk }
-  const ownTenantOnly = attackerTenants.size > 0 && holdsOwnTenantOnlyVeto(vetoMarkers, isOwn)
+  // Over own records only, a foreign name the request supplied (or may have: a truncated extraction) never lifts the veto.
+  const echoed = (t: string): boolean =>
+    echoOnly && !isOwn(t) && (rawToks.truncated || strippedTokens.has(t))
+  const vetoMarkers = [...allMarkers].filter(t => !echoed(t))
+  const ownTenantOnly =
+    attackerTenants.size > 0 &&
+    holdsOwnTenantOnlyVeto({ markers: new Set(vetoMarkers), walk: vetoScan.walk }, isOwn)
   const reflectedTenantOnly = allMarkers.size > 0 && nonReflected.size === 0
   const directForeign = Boolean(
     !isStub &&
