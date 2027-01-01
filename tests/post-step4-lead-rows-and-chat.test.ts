@@ -340,7 +340,10 @@ test('a resumed run shows each pass apart, and what a stopped one never reached'
   s.seal(stripped())
   await close(
     s,
-    scripted(async () => ACQUITS),
+    scripted(async () => {
+      s.pause()
+      return ACQUITS
+    }),
   )
   const session = s.open()
   placeRun(s.storage, s.runId, { status: 'stopped' })

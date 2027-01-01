@@ -6,6 +6,7 @@ import { brokerHeaderFields } from '../../src/server/boundary/transport/broker-t
 import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -265,8 +266,15 @@ export async function closeScan(
     )
     return ids
   }
+  /**
+   * The operator pauses the run. A review that settles just then is kept, but its session no longer owns the run and does
+   * not end it: this is how a run comes to have a second review after its resume.
+   */
+  const pause = (): void => {
+    storage.command({ requestId: randomUUID(), runId, action: 'pause' })
+  }
   const leads = () => storage.listVerificationLeadsForRun(runId, { includeSuperseded: true })
   const abstained = () =>
     storage.eventsAfter(runId, 0).filter(e => e.kind === TIER2_JUDGED_EVENT.leadAbstained)
-  return { storage, runId, compose, open, close, seal, record, leads, abstained }
+  return { storage, runId, compose, open, close, pause, seal, record, leads, abstained }
 }

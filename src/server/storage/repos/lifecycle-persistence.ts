@@ -289,25 +289,10 @@ function recoverSingleRunRow(
 
   const status: RunStatus = row.status
   switch (status) {
-    case 'running': {
-      ctx.pause(row.id)
-      const steps = ctx.client.prepare(
-        `UPDATE chain_steps
-         SET status = 'ready', assigned_worker_id = NULL, updated_at = ?
-         WHERE run_id = ? AND status = 'running'
-           AND NOT EXISTS (
-             SELECT 1 FROM assignments a
-             WHERE a.id = chain_steps.assigned_worker_id
-               AND a.status = 'waiting_approval'
-               AND a.approval_parked_at IS NOT NULL
-           )`,
-      ).run(now, row.id)
-      report.requeuedSteps += Number((steps as { changes?: number }).changes ?? 0)
+    case 'running':
       report.pausedRuns += 1
       buckets.interruptedRunIds.push(row.id)
-      buckets.nonTerminalRunIds.push(row.id)
-      break
-    }
+      // falls through: the same repair, then `reconcilePersistedCrashRecovery` pauses it
     case 'paused':
     case 'budget_paused': {
       const steps = ctx.client.prepare(
@@ -428,6 +413,13 @@ export function reconcilePersistedCrashRecovery(
        WHERE run_id IN (${placeholders}) AND state = 'working'`,
     ).run(now, ...waitingRunIds) as { changes?: number }
     report.resetBoardMembers += Number(resetWaitingMembers.changes ?? 0)
+  }
+
+  // Last, so the report counts the crash repair: the pause itself puts only the queued workers on hold, and they go on waiting here.
+  const requeueHeld = ctx.client.prepare("UPDATE assignments SET status = 'queued' WHERE run_id = ? AND status = 'paused'")
+  for (const runId of interruptedRunIds) {
+    ctx.pause(runId)
+    requeueHeld.run(runId)
   }
 
   const expiredApprovals = ctx.client.prepare(

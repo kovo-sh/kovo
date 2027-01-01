@@ -1,5 +1,6 @@
 /** What a run can be, what can happen to it, and what follows. `RunsRepository` owns the stored state (`interlock/owner.ts`). */
 import type { RunStatus as Status } from '../../domain.ts'
+import type { LegacyResumableNonTerminalRunStatusAlias, LegacyTerminalRunStatusAlias } from '../run-status.ts'
 import { type AnyOf, events, ignore, machine, nothing, oneOf, states, words } from '../interlock/machine.ts'
 
 export const Phase = words({
@@ -75,9 +76,12 @@ const STATUS = {
 } as const satisfies Readonly<Record<Run['kind'], Status>>
 export const statusOf = (s: Run): Status => STATUS[s.kind]
 export const saveRun = (s: Run) => [statusOf(s), s.kind === 'Complete' ? 'complete' : s.phase] as const
-export const loadRun = (row: Readonly<Record<string, unknown>>): unknown => ({
-  kind: Object.entries(STATUS).find(([, status]) => status === row['status'])?.[0], phase: row['phase'],
-})
+/** What an older row may say instead (`shared/run-status.ts`). Such a row stays as it is until something happens to its run. */
+const OLD_STATUS = {
+  completed: 'Complete', cancelled: 'Stopped', canceled: 'Stopped', queued: 'Waiting',
+} as const satisfies Readonly<Record<LegacyTerminalRunStatusAlias | LegacyResumableNonTerminalRunStatusAlias, Run['kind']>>
+const KINDS = new Map<unknown, string>([...Object.entries(STATUS).map(([kind, status]) => [status, kind] as const), ...Object.entries(OLD_STATUS)])
+export const loadRun = (row: Readonly<Record<string, unknown>>): unknown => ({ kind: KINDS.get(row['status']), phase: row['phase'] })
 /** For the callers that still name a status. */
 export const eventFor = (status: Status): On => {
   switch (status) {

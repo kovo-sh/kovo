@@ -13,6 +13,7 @@ import {
 } from '../src/server/store.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { makeDeleteControls } from './helpers/delete-controls.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 function withTempStore(fn: (ctx: { dir: string; store: Store }) => Promise<void> | void) {
   return async () => {
@@ -627,7 +628,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     capabilityTier: 1,
   }))
   // Simulate an active running state + running worker + lab target
-  store.client.prepare(`UPDATE runs SET status = 'running', phase = 'investigation' WHERE id = ?`).run(run.id)
+  placeRun(store, run.id, { status: 'running', phase: 'investigation' })
   const workerId = randomUUID()
   store.db.insert(tables.assignments).values({
     id: workerId,
@@ -697,7 +698,7 @@ test('active-run safety guard refuses deleting active runs/projects unless stopA
     goal: 'Second active run',
     capabilityTier: 1,
   }))
-  store.client.prepare(`UPDATE runs SET status = 'running', phase = 'investigation' WHERE id = ?`).run(run2.id)
+  placeRun(store, run2.id, { status: 'running', phase: 'investigation' })
   activeLabRuns = new Set([run2.id])
   labStoppedFor = []
 

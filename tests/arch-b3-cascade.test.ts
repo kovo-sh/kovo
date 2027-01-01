@@ -13,6 +13,7 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import * as schema from '../src/server/storage/schema.ts'
 import { ALLOWED_LAZY_RUNTIME_COLUMNS } from '../src/server/storage/store-facade-schema.ts'
 import { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 
@@ -1266,7 +1267,7 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
     evidenceIds: [msgEvId],
     createdAt: oldTs,
   }).run()
-  store.client.prepare("UPDATE runs SET status = 'complete' WHERE id = ?").run(run.id)
+  placeRun(store, run.id, { status: 'complete' })
 
   // 4. Corrupt JSON in a citing column MUST abort the entire TTL prune with ZERO deletions!
   store.client.prepare('UPDATE messages SET evidence_ids = ? WHERE id = ?').run('{not-valid-json', msgId)

@@ -160,7 +160,7 @@ test('a closing step without a row of its own still marks the phase', async t =>
 test('a resumed run shows each close apart, and a stopped one claims no success', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
-  await close(s, convicts)
+  await close(s, convicts, { runStatus: 'budget_paused' })
   const session = s.open()
   placeRun(s.storage, s.runId, { status: 'stopped' })
   await close(s, () => assert.fail('a stopped run is not reviewed'), { session })

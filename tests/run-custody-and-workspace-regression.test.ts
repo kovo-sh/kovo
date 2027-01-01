@@ -452,7 +452,8 @@ describe('run-id vault threading and batched flush', () => {
       durationMs: 4,
     })
 
-    // Delete runA via Store.deleteRun while late exchanges for runA arrive alongside live runB writes
+    // Stop and delete runA via Store.deleteRun while late exchanges for runA arrive alongside live runB writes
+    store.command(runCommand.parse({ requestId: randomUUID(), runId: runA.id, action: 'stop' }))
     store.deleteRun(runA.id)
 
     // Queue interleaved exchanges for deleted runA and live runB into the SAME pending batch (synchronously, before microtask flush)
@@ -599,6 +600,7 @@ describe('run-id vault threading and batched flush', () => {
     mkdirSync(join(dir, 'capability-vaults'), { recursive: true })
     writeFileSync(vaultFileA, '{"runId":"a"}', { mode: 0o600 })
     assert.equal(existsSync(vaultFileA), true)
+    store.command(runCommand.parse({ requestId: randomUUID(), runId: runA.id, action: 'stop' }))
     store.deleteRun(runA.id)
     assert.equal(existsSync(vaultFileA), false, 'Store.deleteRun must remove capability-vaults/<runA>.json')
 
@@ -1067,9 +1069,9 @@ describe('immutable repo snapshots', () => {
     const pausedRun = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Paused run' }))
     const completeRun = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Complete run' }))
 
-    store.db.update(tables.runs).set({ status: 'running' }).where(eq(tables.runs.id, runningRun.id)).run()
-    store.db.update(tables.runs).set({ status: 'paused' }).where(eq(tables.runs.id, pausedRun.id)).run()
-    store.db.update(tables.runs).set({ status: 'complete' }).where(eq(tables.runs.id, completeRun.id)).run()
+    placeRun(store, runningRun.id, { status: 'running' })
+    placeRun(store, pausedRun.id, { status: 'paused' })
+    placeRun(store, completeRun.id, { status: 'complete' })
 
     assert.equal(store.run(runningRun.id).status, 'running')
     assert.equal(store.run(pausedRun.id).status, 'paused')

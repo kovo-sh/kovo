@@ -264,7 +264,7 @@ describe('P4 repository manager and source sync', () => {
       projectId: project.id,
       goal: 'Verify repo re-sync and unlink succeed with active runs under immutable snapshots',
     }))
-    store.db.update(tables.runs).set({ status: 'running' }).where(eq(tables.runs.id, run.id)).run()
+    placeRun(store, run.id, { status: 'running' })
     assert.equal(store.isRunActive(run.id), true)
     // Because live workers mount immutable per-run staged snapshots (never the live checkout dir),
     // re-sync succeeds cleanly while the run is active and prunes stale repo-derived specs.

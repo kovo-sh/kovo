@@ -230,6 +230,7 @@ test('the argued lead keeps its result across closes; board posts stay on the bo
   const argued: string[] = []
   const argue: Argue = async brief => {
     argued.push(brief.leadId)
+    s.pause()
     return ACQUITS
   }
   await close(s, scripted(argue))
@@ -263,7 +264,8 @@ test('an interrupted review says what was not reached, and an older run has no p
   await close(
     s,
     scripted(() => {
-      stop.abort(new Error('the operator stopped the run'))
+      s.pause()
+      stop.abort(new Error('the operator paused the run'))
       return new Promise(() => {})
     }),
     { session },

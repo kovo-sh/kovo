@@ -44,8 +44,7 @@ function crashedStore(t: TestContext, runStatus: RunStatus, retest: RetestRow) {
     }),
   )
   const worker = before.makeWorker(before.run(runId), 'retest', undefined, 'Verify Fix', 'Retest')
-  placeRun(before, runId, { phase: 'complete', status: 'complete' })
-  before.client.prepare('UPDATE runs SET status = ? WHERE id = ?').run(runStatus, runId)
+  placeRun(before, runId, { phase: 'complete', status: runStatus })
   before.client
     .prepare('UPDATE assignments SET status = ?, lease = ?, lease_expires_at = ? WHERE id = ?')
     .run(

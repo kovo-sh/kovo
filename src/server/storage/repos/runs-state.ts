@@ -17,12 +17,7 @@ import {
   type Assignment,
   type Run,
 } from '../store-session.ts'
-import { settleTerminalRunEntitiesSql } from './lifecycle-persistence.ts'
-import {
-  RunsLifecycleRepository,
-  deriveDefaultEnvironmentMode,
-  terminalAssignmentOutcome,
-} from './runs-lifecycle.ts'
+import { RunsLifecycleRepository, deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 
 /** In-transaction delete precondition: throws to abort (roll back) the delete. */
 export type RunDeletePrecondition = (live: {
