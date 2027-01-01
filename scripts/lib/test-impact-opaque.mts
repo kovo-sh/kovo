@@ -164,6 +164,8 @@ export type DynamicImportResolution =
     }
 
 const ANY_FILE = /(?:)/
+/** A service file of the lab's fake vendors: directly in the folder, never below it. */
+const VENDOR_SERVICE = /^packages\/cli\/assets\/emulate-compat\/services\/[^/]+\.mjs$/
 
 /**
  * Reviewed non-literal `import(expr)` sites. Anything not listed stays OPAQUE (fail-closed): a non-test
@@ -172,6 +174,7 @@ const ANY_FILE = /(?:)/
  * listed loader never reaches the suites importing the selector. Stale entries (file gone or no longer dynamic) are
  * caught by `tests/test-impact-opaque.test.ts` (always on: it lists `tests/`); a missing `scope` dir or `modules` entry
  * fails the graph closed at runtime.
+ * Opaque on purpose: `flash-dx-eval-spec.mts` imports the file `--spec` names and the grader that file names, so any file.
  */
 const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportResolution>> = {
   'src/server/boundary/browser/launch.ts': {
@@ -225,6 +228,40 @@ const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportResolutio
     entries: ['server', 'router'],
     reason:
       'imports the build/server bundle vite ssr compiles from the start server entry + router (route tree)',
+  },
+  // `dirs` is a bare top-level name and `files` narrows it: a folder path here would make this module an observer of the
+  // folder, so that a change in it picks every suite of the selector.
+  'packages/cli/src/lab-vendor-catalog.mjs': {
+    kind: 'scope',
+    dirs: ['packages'],
+    files: VENDOR_SERVICE,
+    reason: 'loadVendorServices imports every .mjs file directly in the services folder',
+  },
+  'packages/cli/assets/emulate-compat/https-front.mjs': {
+    kind: 'scope',
+    dirs: ['packages'],
+    files: VENDOR_SERVICE,
+    reason: 'serviceHosts imports ./services/<name>.mjs of each running service',
+  },
+  'packages/cli/assets/emulate-compat/layer.mjs': {
+    kind: 'scope',
+    dirs: ['packages'],
+    files: VENDOR_SERVICE,
+    reason: 'serviceModule imports ./services/<name>.mjs; SERVICE_NAME refuses a name with a slash',
+  },
+  'packages/cli/assets/emulate-compat/keep/emulate-state.mjs': {
+    kind: 'scope',
+    dirs: ['tests'],
+    files: /^tests\/fixtures\/(?:.*\/)?chunk-[^/]*\.js$/,
+    reason:
+      'imports chunk-*.js beside the entry of the Emulate it runs in: the npm package, or a stand-in among the fixtures',
+  },
+  'packages/cli/src/self-install.mjs': {
+    kind: 'scope',
+    dirs: ['packages'],
+    files: /^packages\/cli\/src\/install-layout\.mjs$/,
+    reason:
+      'keptLauncher imports src/install-layout.mjs of the Kovo in ~/.kovo/cli: a release, or a copy of packages/cli',
   },
   // Directory keys (trailing `/`) cover every file below them: self-contained benchmark trees whose apps,
   // sites, solvers, module registries, and materialized copies only load modules inside the same tree.

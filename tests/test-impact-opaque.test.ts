@@ -4,7 +4,7 @@
  * an opaque repo wildcard), the reviewed dynamic-import registry narrows run-static-checks (to the gate registry's
  * static_check sites) / serve edges, and the real
  * selector CLI keeps a non-kernel fixture edit on the spine (live-repo bounds: test-impact-kernel-closure.test.ts).
- * The registry's keys are fresh and make no edge, and the one check whose rule folders make none runs in every gate.
+ * Each resolved loader of the CLI is an edge to all it loads. The registry's keys are fresh and make no edge, and the one check whose rule folders make none runs in every gate.
  * Also `.test.mjs` files (scripts/lib/mjs-suite-shards.mts): every one belongs to exactly one shard, those with a `@linux-only`
  * line to the Linux one, each ends with the process that runs it, one that fails, crashes
  * or runs no case fails it, and a change to one or to anything it imports selects its shard.
@@ -26,7 +26,11 @@ import {
   mjsSuitesOfShard,
   type MjsShardKind,
 } from '../scripts/lib/mjs-suite-shards.mts'
-import { buildImportGraph, listCodeFiles } from '../scripts/lib/test-impact-graph.ts'
+import {
+  buildImportGraph,
+  buildReverseEdges,
+  listCodeFiles,
+} from '../scripts/lib/test-impact-graph.ts'
 import {
   directObserverTests,
   reverseReach,
@@ -188,6 +192,82 @@ test('registry: every key names a file or folder that still has a non-literal im
     )
   })
   assert.deepEqual(stale, [], 'renamed, moved, deleted or no longer dynamic: update the registry')
+})
+
+/** What a loader's reviewed import can load in this checkout, listed here without the registry's own pattern. */
+function loadedByReviewedImports(): ReadonlyArray<{
+  loader: string
+  suite: string
+  files: readonly string[]
+}> {
+  const compat = 'packages/cli/assets/emulate-compat'
+  const services = readdirSync(join(ROOT, compat, 'services'))
+    .filter(f => f.endsWith('.mjs'))
+    .map(f => `${compat}/services/${f}`)
+  // Emulate's own code, wherever a stand-in for it is: the module looks for this export in the files of this name.
+  const registries = ['packages', 'scripts', 'tests']
+    .flatMap(dir => listCodeFiles(ROOT, dir))
+    .filter(f => /\/chunk-[^/]*\.js$/.test(f))
+    .filter(f => readFileSync(join(ROOT, f), 'utf8').includes('SERVICE_REGISTRY'))
+  const resend = 'tests/emulate-compat-resend.test.mjs'
+  return [
+    {
+      loader: 'packages/cli/src/lab-vendor-catalog.mjs',
+      suite: 'tests/lab-vendor-modules.test.ts',
+      files: services,
+    },
+    { loader: `${compat}/https-front.mjs`, suite: resend, files: services },
+    { loader: `${compat}/layer.mjs`, suite: resend, files: services },
+    {
+      loader: `${compat}/keep/emulate-state.mjs`,
+      suite: 'tests/stand-ins-keep-data.test.mjs',
+      files: registries,
+    },
+    {
+      loader: 'packages/cli/src/self-install.mjs',
+      suite: 'tests/install-by-package.test.mjs',
+      files: ['packages/cli/src/install-layout.mjs'],
+    },
+  ]
+}
+
+for (const { loader, suite, files } of loadedByReviewedImports())
+  test(`registry: a change in a file that ${loader} loads picks the suite reaching it`, () => {
+    assert.ok(registryKeys().includes(loader))
+    assert.ok(files.length > 0)
+    const graph = buildImportGraph(ROOT, [suite], false, new Set(), true)
+    assert.ok(graph.dynamicFiles.has(loader), `${suite} no longer reaches ${loader}`)
+    assert.equal(graph.opaque.has(loader), false)
+    // Only the edges out of the loader, and those that lead to it: no other way from the file to the suite counts.
+    const only = { ...graph, forward: new Map(graph.forward) }
+    for (const [from, tos] of graph.forward)
+      if (from !== loader)
+        only.forward.set(from, new Map([...tos].filter(([to]) => !files.includes(to))))
+    for (const file of files) {
+      assert.equal(graph.forward.get(loader)?.get(file), 'import', `${loader} -> ${file}`)
+      const reach: ReachScope = {
+        ...buildReverseEdges(only),
+        changed: new Set([file]),
+        tests: new Set([suite]),
+        narrow: undefined,
+      }
+      assert.ok(reverseReach(reach, [file]).has(suite), `${file} does not pick ${suite}`)
+    }
+  })
+
+test('registry: the table names no folder of the CLI, so a change there does not pick the suites of the selector', () => {
+  const { runtimeDirRefs } = buildImportGraph(ROOT, [REGISTRY], true)
+  const named = [...runtimeDirRefs].filter(([, from]) => from.has(REGISTRY)).map(([dir]) => dir)
+  assert.ok(named.length > 0)
+  assert.deepEqual(
+    named.filter(dir => `${dir}/`.startsWith('packages/')),
+    [],
+  )
+})
+
+test('registry: the eval spec loader stays opaque, since --spec can name any file', () => {
+  const loader = 'scripts/lib/flash-dx-eval-spec.mts'
+  assert.ok(buildImportGraph(ROOT, [loader], false, new Set(), true).opaque.has(loader))
 })
 
 test('registry: a key makes no edge; a deleted one still selects this suite, a real import still counts', () => {
