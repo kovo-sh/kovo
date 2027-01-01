@@ -62,6 +62,13 @@ export function cpuPressureRank(node: CpuPressureNode): CpuPressureRank {
   }
 }
 
+/**
+ * How many runnable tasks share a core of `node`, never below 1 (also when unprobed): how much slower one more task runs
+ * there. Headroom cannot tell it, since it folds load up to the core count only: a full node and an overrun one look alike.
+ */
+export const tasksPerCore = (node: CpuPressureNode): number =>
+  Math.max(1, cpuPressureRank(node).loadPerCore ?? 1)
+
 /** The rank penalty alone (pool-placement-spread `placementRankPenalty`). */
 export function cpuPressureRankPenalty(node: CpuPressureNode): number {
   return cpuPressureRank(node).penalty
