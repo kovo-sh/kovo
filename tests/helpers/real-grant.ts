@@ -59,8 +59,8 @@ export type RealPersona = {
   readonly tenantRef?: string
   /** What the operator calls its role; the handle when absent. */
   readonly roleLabel?: string
-  /** `member` when absent. */
-  readonly privilege?: PersonaPrivilege
+  /** `member` when absent; `null`: the operator named none. */
+  readonly privilege?: PersonaPrivilege | null
   /** Where its credentials may go; every origin of the run when absent. */
   readonly origins?: readonly string[]
   readonly routingHeaders?: Readonly<Record<string, string>>
