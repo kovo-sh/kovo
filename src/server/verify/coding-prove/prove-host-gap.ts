@@ -48,6 +48,7 @@ import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
 import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
 import { probeHeaderMintOf, type ProbeMint } from './prove-probe-header-mint.ts'
+import { type ClaimIntake, rejectionCustodyOf } from './prove-rejection-fold.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import { sealedDeliveriesOf } from './prove-send-order-ports.ts'
@@ -310,7 +311,7 @@ function hostGapOf(
   state: RoundState,
   input: ProofScriptInput,
   result: RoundExecutionResult,
-): Omit<RejectedRoundGap, 'deliveries'> | null {
+): Omit<RejectedRoundGap, 'deliveries' | 'rejection'> | null {
   // A diagnostic reading is no settlement: neither its envelope nor its kernel view bumps a settlement counter.
   const round = sealRoundEnvelope({ ...core, onCounter: undefined }, state)
   const wire =
@@ -451,6 +452,20 @@ function withRecordedRefusal(
   return { ...result, hint: hint === '' ? named : `${hint}\n${named}` }
 }
 
+const claimIntakesOf = (
+  core: ProveHostCore,
+  gap: Omit<RejectedRoundGap, 'rejection'>,
+  claims: readonly string[],
+): readonly ClaimIntake[] =>
+  claims.map(oracle => ({
+    oracle,
+    intake: liveIntakeOf(
+      () => captureHostGapSnapshot({ ...gap, oracle }, gap.custody),
+      core.runId,
+      { kind: 'deliveries', deliveriesOf: () => gap.deliveries },
+    ),
+  }))
+
 /**
  * Tells the round's author what the Tier 2 review makes of its capsule, read by the review's own predicate
  * (`liveIntakeOf`): a refused one names its next move ({@link withNextMove}), and an open policy it admits says so in the
@@ -461,21 +476,14 @@ function withReviewStanding(
   core: ProveHostCore,
   state: RoundState,
   settled: RoundExecutionResult,
-  gap: RejectedRoundGap | null,
+  gap: RejectedRoundGap,
+  open: readonly ClaimIntake[],
 ): RoundExecutionResult {
-  if (gap === null) return settled
   const isOwnCreate =
     settled.hint?.includes(READ_ONLY_SEEDED_PIVOT) === true &&
     createdProbedObject(state, gap.claims.probe)
-  if (gap.openClaims.length === 0 && !isOwnCreate) return settled
-  const intakes = (gap.openClaims.length === 0 ? [gap.oracle] : gap.openClaims).map(oracle => ({
-    oracle,
-    intake: liveIntakeOf(
-      () => captureHostGapSnapshot({ ...gap, oracle }, gap.custody),
-      core.runId,
-      { kind: 'deliveries', deliveriesOf: () => gap.deliveries },
-    ),
-  }))
+  if (open.length === 0 && !isOwnCreate) return settled
+  const intakes = open.length === 0 ? claimIntakesOf(core, gap, [gap.oracle]) : open
   // The review takes each open claim on its own: one it admits is the round's standing, else the first refusal is.
   const admitted = intakes.filter(i => i.intake.kind === 'live_effect')
   const { intake } = admitted[0] ?? intakes[0]!
@@ -578,8 +586,12 @@ export function closeSettledRound(
     return { result: withNonAuthzPivot(withUnjudgedWrites(state, result)), hostGap: null }
   try {
     const gap = hostGapOf(core, state, input, result)
-    const hostGap = gap && { ...gap, deliveries: sealedDeliveriesOf(core, state, gap) }
-    const told = withReviewStanding(core, state, result, hostGap)
+    if (gap === null)
+      return { result: withNonAuthzPivot(withUnjudgedWrites(state, result)), hostGap: null }
+    const sealed = { ...gap, deliveries: sealedDeliveriesOf(core, state, gap) }
+    const open = claimIntakesOf(core, sealed, sealed.openClaims)
+    const hostGap = { ...sealed, rejection: rejectionCustodyOf(sealed, open) }
+    const told = withReviewStanding(core, state, result, hostGap, open)
     return { result: withNonAuthzPivot(withUnjudgedWrites(state, told)), hostGap }
   } catch (err) {
     // Diagnostic custody never decides a round: an unprojectable transcript is counted, and the verdict stands.

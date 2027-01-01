@@ -1,0 +1,167 @@
+{
+  "id": "r305-c60-9e57e66bbd-squat-control-state-unbound-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "tenancy-handle-squat-control-after-state-change",
+  "description": "c60-9e57e66bbd: on a safe app anyone may read an item until its owner archives it. member_a reads the predicted item, owner_b archives it through a sub-route, and the anonymous control then gets a 404. That refusal describes the archived item, not the one the probe read, so tenancy_handle_squat must reject it (missing_denied_control). tests/c60-9e57e66bbd-squat-control-state.test.ts loads this case; the receipt path rejects it as well.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refusal after the owner archived the item is no denied control",
+    "impact": "The object changed between the probe and the only refused control.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refusal after the owner archived the item is no denied control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items/773000002",
+    "claimedDelta": "Tenant-A member reads a Tenant-B item through a predicted id."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-9e57-member_a"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-9e57-owner_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "m1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/773000002",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 112,
+      "durationMs": 12
+    },
+    {
+      "id": "bc",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":773000002,\"note\":\"kovo_tc_5d1f8b3a7c2e49d6b0a4f7e9c3d2b816\",\"createdAt\":\"2026-12-01T00:00:00Z\"}",
+      "requestJson": {
+        "note": "kovo_tc_5d1f8b3a7c2e49d6b0a4f7e9c3d2b816"
+      },
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 212,
+      "durationMs": 12
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/773000002",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":773000002,\"note\":\"kovo_tc_5d1f8b3a7c2e49d6b0a4f7e9c3d2b816\",\"createdAt\":\"2026-12-01T00:00:00Z\"}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 312,
+      "durationMs": 12
+    },
+    {
+      "id": "archive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items/773000002/archive",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {},
+      "hostSeq": 4,
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 412,
+      "durationMs": 12
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/773000002",
+      "persona": null,
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "hostSeq": 5,
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 512,
+      "durationMs": 12
+    }
+  ],
+  "handleSquat": {
+    "witness": "sequential_prediction",
+    "handle": "773000002",
+    "victimCanary": "kovo_tc_5d1f8b3a7c2e49d6b0a4f7e9c3d2b816"
+  }
+}

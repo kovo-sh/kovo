@@ -307,7 +307,8 @@ function verbatimValuesOf(s: KernelInputSnapshotV1): ReadonlySet<string> {
   const { bindingLedger, policyPremise: _p, verdict: _v, runGrantCustody: _c, ...rest } = s
   // A takeover's ids and handle are already kept by the arms and personas they name; its tags are no wire value.
   // A `POST` read's custody holds ids and database digests, no wire value either: it is persisted verbatim.
-  const { jarTakeovers: _t, zeroMutationPostReads: _z, ...kept } = rest
+  // Sealed claims are oracle names.
+  const { jarTakeovers: _t, zeroMutationPostReads: _z, sealedClaims: _n, ...kept } = rest
   const core = authzCoreOf(s)
   const arms = kisArmsOf(s).map(({ arm }) => arm)
   const out = new Set<string>()
