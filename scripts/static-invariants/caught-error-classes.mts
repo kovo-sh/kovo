@@ -18,7 +18,11 @@
  * class is asked for.
  */
 import ts from 'typescript-v6'
-import type { FixtureFiles, RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import type {
+  FixtureFiles,
+  RepoInvariant,
+  RepoInvariantContext,
+} from '../check-repo-invariants.mts'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const SELF = 'scripts/static-invariants/caught-error-classes.mts'
@@ -125,8 +129,7 @@ const STOP_SIGNALS: Readonly<Record<string, string>> = {
     "the reason of one worker's stop signal",
   'RunLimitError src/server/engine/run-limit-error.ts':
     "the run's deadline passed or its signal aborted",
-  'RunAbortError src/server/run-context.ts':
-    'the run was aborted or torn down',
+  'RunAbortError src/server/run-context.ts': 'the run was aborted or torn down',
   'ProveRoundCancelledError src/server/verify/coding-prove/prove-round-lifecycle.ts':
     'the run was cancelled while a proof round ran',
 }
@@ -197,7 +200,7 @@ function helperName(n: ts.Node): string | null {
 /** Whether one of the ascending `marks` is in `[from, to)`. */
 function someWithin(marks: readonly number[], from: number, to: number): boolean {
   let low = 0
-  for (let high = marks.length; low < high; ) {
+  for (let high = marks.length; low < high;) {
     const mid = (low + high) >>> 1
     if (marks[mid]! < from) low = mid + 1
     else high = mid
@@ -289,9 +292,7 @@ function errorClasses(ctx: RepoInvariantContext): readonly Caught[] {
   const isError = (c: ClassDecl, below: readonly ClassDecl[] = []): boolean => {
     if (below.includes(c)) return false
     const bases = meant(classes, c.base, c.file).filter(b => b !== c)
-    return bases.length === 0
-      ? BUILT_IN.has(c.base)
-      : bases.some(b => isError(b, [...below, c]))
+    return bases.length === 0 ? BUILT_IN.has(c.base) : bases.some(b => isError(b, [...below, c]))
   }
   const errors = scan.classes.filter(c => isError(c))
 
@@ -329,7 +330,8 @@ function errorClasses(ctx: RepoInvariantContext): readonly Caught[] {
   for (const [file, imports] of scan.imports)
     for (const [local, { name, line }] of imports)
       if (helpersByName.has(name))
-        for (const h of meant(helpersByName, local, file)) recognised.get(h.of)?.push({ file, line })
+        for (const h of meant(helpersByName, local, file))
+          recognised.get(h.of)?.push({ file, line })
 
   return [...thrown].map(([c, files]) => {
     const from = files.size > 0 ? [...files] : [c.file]
@@ -381,7 +383,9 @@ function check(ctx: RepoInvariantContext): readonly string[] {
   )
   const gone = [...known].flatMap(key => {
     const why = stale(key, classes)
-    return why === null ? [] : [`${SELF}: stale line '${key}': ${why}. Delete or correct that one line`]
+    return why === null
+      ? []
+      : [`${SELF}: stale line '${key}': ${why}. Delete or correct that one line`]
   })
   return [...fresh, ...gone, ...added(ctx)]
 }
