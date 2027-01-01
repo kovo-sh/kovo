@@ -4,6 +4,7 @@
 // main and release image) must name the image this CLI pins (`serverPin` in version.mjs); anything else stops with
 // both versions and the exact fix. A container whose labels cannot be read is a mismatch too (fail closed).
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
+import { checkHealth } from './rpc.mjs'
 import { compose, runStackDocker } from './stack.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, readState } from './util.mjs'
@@ -197,6 +198,13 @@ export async function assertServerPin(ctx, config, flags) {
   const check = checkServer(config.pin, await readRunningServer(ctx, config))
   if (check.kind === 'match') return check
   throw new ServerMismatchError(check, { kind: 'container' }, overrides(ctx, config, flags), serverFixCommand(flags.dir))
+}
+
+/** Is the server of a pin the one that runs now, as its labels say, and healthy? @returns {Promise<(pin: ServerPin) => boolean>} */
+export async function healthyServer(ctx, config) {
+  if (!(await checkHealth(ctx, { url: config.url, origin: config.origin })).ok) return () => false
+  const running = await readRunningServer(ctx, config)
+  return pin => checkServer(pin, running).kind === 'match'
 }
 
 /**

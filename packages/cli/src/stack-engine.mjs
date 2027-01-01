@@ -189,6 +189,13 @@ function runtimeEnv(runtime, env) {
   return selected
 }
 
+/** The time of the computer on which Docker runs, as in every container; null: Docker did not say. @returns {Promise<number | null>} */
+export async function dockerTime(ctx, config) {
+  const res = await runStackDocker(ctx, config, ['info', '--format', '{{.SystemTime}}'])
+  const now = Date.parse(String(res.stdout).trim())
+  return res.code === 0 && Number.isFinite(now) ? now : null
+}
+
 export async function runStackDocker(ctx, config, args, options = {}) {
   const runtime = await stackRuntime(ctx, config)
   const docker = (dockerArgs, more = {}) => {

@@ -1,7 +1,7 @@
 /**
  * Cross-host retry of a sharded merge gate's failed files (TRAIN-SLO-3 b). A sharded gate runs each file on exactly one
- * host and its isolation retry (`FLAKE_RETRY_FAIL`) re-runs on that same host, so `gate-worker-health-evidence.mts`
- * never saw a same-commit pass elsewhere and could never blame a slow / loaded host. After a shard's conclusive FAIL its
+ * host and its isolated retry (`FLAKE_RETRY_FAIL`), where it gets one, re-runs on that same host, so
+ * `gate-worker-health-evidence.mts` never saw a same-commit pass elsewhere and could never blame a slow / loaded host. After a shard's conclusive FAIL its
  * failing test files re-run at the same tip, with the same shard spec, on another pool host (`CrossHostRetry.host`: a
  * node this gate already holds, one without a running shard first, else a fresh shard placement; never the
  * coordinator's local worktree, never the failing host). The retry's output becomes its own
@@ -11,9 +11,9 @@
  * No host to retry on: `GATE_CROSS_HOST_RETRY_SKIPPED reason=<why>` and nothing runs. The retry pulls no tail batch
  * (its dispatch queue is empty: every WANT is answered END). A retry that breaks the batch protocol is cancelled; one
  * whose delivery failed ends on its own, and only its own conclusive failure counts (`settleLostShard`).
- * This is THE retry of a timed-out file: run-fast-tests.sh never re-runs a timed-out file on an overloaded shard host
- * (contended-timeout-retry.mts `CONTENDED_RETRY_CROSS_HOST`, counted `overloaded=`), and a loaded host below that
- * threshold kills it at one of its limits (`<timeout> — TIMEOUT (>Ns) ...` / `TEST_TIMEOUT tests/<file>:` verdicts, counted
+ * This is THE retry of a timed-out file: run-fast-tests.sh never re-runs a timed-out file on an overloaded shard host,
+ * by any of its retries (contended-timeout-retry.mts `overloadedHandOff`; `CONTENDED_RETRY_CROSS_HOST`, counted
+ * `overloaded=`), and a loaded host below that threshold kills it at one of its limits (`<timeout> — TIMEOUT (>Ns) ...` / `TEST_TIMEOUT tests/<file>:` verdicts, counted
  * `timed_out=`), or a node:test case times out (`test timed out after Nms`, its cancelled-by-parent cascades beside
  * it). For those files the retry decides the gate: when EVERY failing file was a hand-off or a timeout by the shared
  * all-timeout classifier (`gateTimeoutFiles`: every failing case a timeout or a shard CPU-budget overrun, no

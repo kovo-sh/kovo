@@ -146,12 +146,12 @@ describe('delete custody twin: the owner readback proves the delete', () => {
     const prg = probe({ status: 302, responseHeaders: { location: '/docs' } })
     assert.equal(
       verdict(deleteInput({ probe: prg })),
-      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
     )
     const gone = after({ status: 410, responseJson: { error: 'gone' } })
     assert.equal(
       verdict(deleteInput({ after: gone })),
-      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+      'effect_policy_open: effect_policy_open: no_comparable_own_control',
     )
   })
 })

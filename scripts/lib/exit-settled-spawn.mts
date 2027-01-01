@@ -1,7 +1,6 @@
 /**
  * Exit-settled child capture for the standing merge-queue consumer's awaited children (merge-queue-consumer.mts
- * `spawnGroup`: the consume cycle, red-revert; merge-train-standing-consumer.mts: the
- * post-landing recheck).
+ * `spawnGroup`: the consume cycle, red-revert).
  *
  * A child's `'close'` event waits until EVERY holder of its stdio pipes has closed them, not just the child: a
  * descendant that inherits the pipe and outlives the child (a daemonized OpenSSH `ControlPersist` master, a `&`

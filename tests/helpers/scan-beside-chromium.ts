@@ -29,10 +29,7 @@ import { realGrant } from './real-grant.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
 
-/**
- * A lab container's name, which a lab target may have. Over plain `http:` it is no trustworthy origin, unlike loopback
- * and `*.localhost`.
- */
+/** A lab container's name: under it, a loopback server is no trustworthy origin over plain `http:`. */
 export const PLAIN_HTTP_HOST = 'app-a'
 
 export type SameSite = 'Strict' | 'Lax' | 'None'
