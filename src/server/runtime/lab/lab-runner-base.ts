@@ -466,12 +466,19 @@ export abstract class LabRunnerBase {
           } catch (err) {
             const [stopped] = await Promise.allSettled([this.stopLabTarget(runId)])
             throw stopped.status === 'rejected'
-              ? new AggregateError([err, stopped.reason], `${String(err)}; ${String(stopped.reason)}`)
+              ? new AggregateError(
+                  [err, stopped.reason],
+                  `${String(err)}; ${String(stopped.reason)}`,
+                )
               : err
           }
         }
         const swap: LabPatchSwap = {
-          ...{ prevContainer, prevImage, swapContainer, retirePrevious, resumePrevious },
+          prevContainer,
+          prevImage,
+          swapContainer,
+          retirePrevious,
+          resumePrevious,
         }
         const outcome = await rebuildLabWithPatch(
           patchRebuildPlan(

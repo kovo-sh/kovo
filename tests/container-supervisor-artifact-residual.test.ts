@@ -2,7 +2,7 @@
  * `cleanupDockerArtifacts` retains its own `cleanup_pending` residual (pmr-22ca8ca5bf8e): a caller that drops
  * the returned residual (boot failure, launch failure, patch-swap failure) can no longer leak an unlabelled
  * built image, volume, or network. A booting run keeps it (plus carried-forward resources) in its write-ahead
- * record, which `clearBooting` disowns for `recoverAll`; an active run tracks it in state for teardown.
+ * record, which the end of the boot disowns for `recoverAll`; an active run tracks it in state for teardown.
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'

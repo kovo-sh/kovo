@@ -1,6 +1,6 @@
 /**
- * Bottom layer of the `ContainerSupervisor` class chain: owner identity labels, active/booting
- * run bookkeeping, the run artifact ledger, crash-record persistence, and best-effort `LabContainerStore` row sync.
+ * Bottom layer of the `ContainerSupervisor` class chain: owner identity labels, the state of each
+ * lab, the run artifact ledger, crash-record persistence, and best-effort `LabContainerStore` row sync.
  * No Docker calls happen in this layer.
  *
  * Run artifact ledger: `claimArtifact` names a resource in memory and in the run's crash record before it is created,

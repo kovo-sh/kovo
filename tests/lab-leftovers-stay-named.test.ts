@@ -229,7 +229,8 @@ describe('a scratch folder that could not be removed', { skip }, () => {
       `import { EventEmitter } from 'node:events'
 import { ContainerSupervisor } from ${JSON.stringify(SUPERVISOR)}
 import { putUp } from ${JSON.stringify(LAB_STATES)}
-putUp(new ContainerSupervisor({ stateDir: ${JSON.stringify(h.stateDir)} }), ${JSON.stringify(RUN)}, { ...${state}, forwarder: new EventEmitter() })
+const crashed = new ContainerSupervisor({ stateDir: ${JSON.stringify(h.stateDir)} })
+putUp(crashed, ${JSON.stringify(RUN)}, { ...${state}, forwarder: new EventEmitter() })
 `,
     )
     const env = {
