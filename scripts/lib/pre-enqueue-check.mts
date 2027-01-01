@@ -65,7 +65,7 @@ import {
   setupClock,
   withSetupMs,
 } from './pre-enqueue-phase-ms.mts'
-import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-shard-run.mts'
+import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-shard-cli.mts'
 import { preEnqueueContractFailure } from './pre-enqueue-guard-suites.mts'
 import { localHeavyDeferral } from './pre-enqueue-static-ratchets.mts'
 import {
@@ -610,7 +610,7 @@ export function runPreEnqueueTreeCli(
     selection,
   })
   const pinned = argv.includes('--pinned')
-  // `--checks-only`: shard 1's tsc + static half (pre-enqueue-shard-run.mts runs it beside the suites).
+  // `--checks-only`: shard 1's tsc + static half (pre-enqueue-shard-cli.mts runs it beside the suites).
   const checksOnly = argv.includes('--checks-only')
   const listed = argv.includes('--files') ? parseShardTestList(flag('--files'), pinned) : undefined
   const tests = checksOnly ? [] : listed
@@ -619,7 +619,7 @@ export function runPreEnqueueTreeCli(
     (testOnly && (!tests || pinned)) ||
     (pinned && !tests) ||
     (checksOnly && (listed !== undefined || pinned || testOnly))
-  // A shard-1 list and `--files-stream` are routed to pre-enqueue-shard-run.mts before this entry.
+  // A shard-1 list and `--files-stream` are routed to pre-enqueue-shard-cli.mts before this entry.
   if (tests === null || bad || preEnqueueShardCliMode(argv) || argv.includes('--files-stream'))
     return 2
   // Every merged-tree role but the test-only shard needs the real changed files: the kernel-lane gates (Proof-GT

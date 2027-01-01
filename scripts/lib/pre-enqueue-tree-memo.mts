@@ -4,7 +4,7 @@
  * check).
  *
  * Every half that typechecks consults the memo: the unsharded check AND shard 1's `--checks-only` half
- * (`shard: { kind: 'tsc-and-tests' }`, pre-enqueue-shard-run.mts overlap), so a sharded check hits on exactly the
+ * (`shard: { kind: 'tsc-and-tests' }`, pre-enqueue-shard-cli.mts overlap), so a sharded check hits on exactly the
  * same (tree, base, toolchain) key as an unsharded one. Only a test-only shard (`shard: 'tests'`) never opens it: it
  * runs no typecheck to skip or to record.
  *
