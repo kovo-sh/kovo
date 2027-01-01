@@ -136,6 +136,9 @@ export function renderRootBrief(f: RootBriefFacts): string {
     ...openWorkLines(),
     'Negative notes: a "dead" or "skip" note counts only for the exact fixtures / object instances it lists. It never ' +
       'rules out an unsent_mutating_ops row while another fixture or instance is untested; ask for the list in each brief.',
+    'When a foothold lands (confirmed_footholds, policy_sealed_footholds): kovo-board leads (acquitted rows keep their ' +
+      'reason) and /kovo-shared/source-routes.jsonl (guard notes) show what was closed or gated for lack of it; ' +
+      'spawn_worker with fork_from takes one up.',
     'Worker briefs: give each worker one cohesive module or directory (not a bundle of several) and concrete starting ' +
       'points. A non-AuthZ sink is as good a starting point as an access check.',
     ...focusReportLines(f.focusReport),

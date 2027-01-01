@@ -530,7 +530,7 @@ describe('coding swarm seam bridge: kernel port', () => {
     }
     assert.equal(bridge.snapshot().counters['surface.code_graph.built'], 1)
     const route = { origin: ORIGIN, method: 'GET', path: '/api/records/:id' }
-    surfaceLedger.recordSourceHandler(route, 'records.mjs:3')
+    surfaceLedger.recordSourceHandler(route, 'records.mjs:3', '')
     const out = await bridge.runtime.kernel.runProofScript({
       ...{ oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101' },
       script: `

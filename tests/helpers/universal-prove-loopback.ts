@@ -208,6 +208,28 @@ function loopbackWsSend(
   return { kind: 'bound', send }
 }
 
+type HostStamps = ReturnType<
+  NonNullable<Parameters<NonNullable<CodingProveHostOptions['send']>>[3]>
+>
+
+/** A run fact log that keeps each hop's path as it was sent and the prove host's own stamps on it, as the live seam does. */
+class StampedFactLog extends HostFactLog {
+  private readonly sent = new Map<string, readonly [pathAndQuery: string, HostStamps | undefined]>()
+
+  stamp(exchangeId: string, pathAndQuery: string, stamps: HostStamps | undefined): void {
+    this.sent.set(exchangeId, [pathAndQuery, stamps])
+  }
+
+  override recordExchange(
+    input: Parameters<HostFactLog['recordExchange']>[0],
+  ): ReturnType<HostFactLog['recordExchange']> {
+    const sent = this.sent.get(input.exchangeId ?? '')
+    if (sent === undefined) return super.recordExchange(input)
+    const [pathAndQuery, stamps] = sent
+    return super.recordExchange({ ...stamps, ...input, pathAndQuery })
+  }
+}
+
 /**
  * The brokered loopback transport: a real `RequestBroker` (persona header injection) whose every hop the production
  * hop recorder (`sendBrokerProveHop`) seals into `factLog`. A real seam kernel port binds it as its `proveSend`.
@@ -224,7 +246,7 @@ export function loopbackBrokerSend(
   const broker = loopbackBroker(t)
   const grant = loopbackGrant(origin, personas, also)
   let seq = 0
-  return async (actor, req, signal) => {
+  return async (actor, req, signal, custody) => {
     const url = new URL(req.url)
     const brokerReq: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
@@ -245,7 +267,15 @@ export function loopbackBrokerSend(
     // The production hop recorder (`broker-prove-hop.ts`): host clock stamp, wire-auth + credential custody.
     return await sendBrokerProveHop({
       factLog,
-      exchangeIdOf: () => `universal-loopback:x${++seq}`,
+      exchangeIdOf: () => {
+        const exchangeId = `universal-loopback:x${++seq}`
+        if (factLog instanceof StampedFactLog) {
+          const { origin, method, pathAndQuery } = brokerReq
+          const hop = { exchangeId, origin, method, pathAndQuery }
+          factLog.stamp(exchangeId, pathAndQuery, custody?.(hop))
+        }
+        return exchangeId
+      },
       scriptRequest: req,
       brokerRequest: brokerReq,
       execute: armed => broker.executeHttp(armed, grant, signal),
@@ -294,6 +324,8 @@ export interface LoopbackProveHostPorts {
   readonly sessions?: 'live' | 'frozen_at_first_hop'
   /** `distinct_ms`: no hop starts in the host millisecond another ended in (a race window orders hops by those stamps). */
   readonly hopSpacing?: 'distinct_ms'
+  /** `recorded`: each hop's fact keeps the path as sent and the host's own stamps, which a `kovo.chain()` composite settles by. */
+  readonly hostStamps?: 'recorded'
 }
 
 /** A real `CodingProveHost` over the brokered loopback origin, counting every host counter. */
@@ -303,8 +335,8 @@ export function loopbackProveHost(
   personas: readonly LoopbackPersona[],
   ports: LoopbackProveHostPorts = {},
 ) {
-  const factLog = new HostFactLog()
-  const { browserPort, sendWebsocket, redirects, hopSpacing, sessions, ...bound } = ports
+  const { browserPort, sendWebsocket, redirects, hopSpacing, hostStamps, sessions, ...bound } = ports
+  const factLog = hostStamps === 'recorded' ? new StampedFactLog() : new HostFactLog()
   const also = [...(ports.allowedOrigins ?? [])].filter(o => o !== origin)
   const wireSend = loopbackBrokerSend(t, origin, personas, factLog, redirects, also, sessions)
   const brokerSend: typeof wireSend =

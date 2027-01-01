@@ -119,8 +119,10 @@ function fromClaimed(state: StateOf<'claimed'>, event: LeadLifecycleEvent): Boar
     case 'acquitted':
       return event.workerId === state.workerId
         ? {
-            ...{ kind: 'acquitted', workerId: event.workerId },
-            ...{ basis: event.basis, reason: event.reason },
+            kind: 'acquitted',
+            workerId: event.workerId,
+            basis: event.basis,
+            reason: event.reason,
           }
         : state
     case 'proof_confirmed':

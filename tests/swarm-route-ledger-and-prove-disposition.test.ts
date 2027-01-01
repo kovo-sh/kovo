@@ -544,6 +544,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     uncollectedReports: 0,
     provesRun: { authz: 3, nonAuthz: 0 },
     confirmed: { authz: 0, nonAuthz: 0 },
+    confirmedFootholds: null,
     policySealedFootholds: null,
     transportErrorUnresolved: 0,
     rejectSplit,

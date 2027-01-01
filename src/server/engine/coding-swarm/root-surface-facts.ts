@@ -25,6 +25,7 @@ import { isTracedRow } from './board-frontier.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import {
+  formatConfirmedFootholdsLine,
   formatPolicySealedFootholdsLine,
   formatUnsentOpWithGuard,
   guardNoteOf,
@@ -151,6 +152,7 @@ export function rootFooterFactsOf(
     uncollectedReports: host.uncollectedReports(),
     provesRun: host.provesRun(),
     confirmed: host.confirmed(),
+    confirmedFootholds: formatConfirmedFootholdsLine(board.leads.confirmations),
     policySealedFootholds: formatPolicySealedFootholdsLine(board.leads.sealedFootholds),
     transportErrorUnresolved: host.unresolvedTransportErrorProves(),
     rejectSplit: host.proveRejects().split,

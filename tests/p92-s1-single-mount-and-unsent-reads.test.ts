@@ -37,7 +37,7 @@ function app() {
       const spelling = { origin: APP, method, path }
       const out = ledger.recordDiscovery({ source: 'source_attested', ...spelling })
       assert.equal(out.kind, 'recorded')
-      assert.equal(ledger.recordSourceHandler(spelling, handler).kind, 'recorded')
+      assert.equal(ledger.recordSourceHandler(spelling, handler, '').kind, 'recorded')
     },
     send: (op: string, status: number) => {
       const [method = '', path = ''] = op.split(' ')

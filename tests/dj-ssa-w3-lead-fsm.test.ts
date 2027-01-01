@@ -164,7 +164,7 @@ describe('transitionLead', () => {
   const STATES = {
     open: { kind: 'open', openRevision: 1 },
     claimed: { kind: 'claimed', workerId: 'w1', wireCursor: 5 },
-    acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire' },
+    acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire', reason: 'refused' },
     routed: { kind: 'routed', routedSeq: 9 },
     settled_confirmed: { kind: 'settled_confirmed', receiptId: 'rcpt-0', oracle: 'bola' },
     settled_policy_sealed: { kind: 'settled_policy_sealed', roundId: 'w1:p0', oracle: null },
@@ -175,7 +175,7 @@ describe('transitionLead', () => {
     released: { kind: 'released', workerId: 'w1', revision: 8 },
     proof_confirmed: { kind: 'proof_confirmed', receiptId: 'rcpt-1', oracle: 'idor' },
     proof_policy_sealed: { kind: 'proof_policy_sealed', roundId: 'w1:p1', oracle: 'idor' },
-    acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire' },
+    acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire', reason: 'refused' },
     routed: { kind: 'routed', routedSeq: 3 },
     worker_stopped: { kind: 'worker_stopped', workerId: 'w1', revision: 8 },
   } as const satisfies {
@@ -202,7 +202,7 @@ describe('transitionLead', () => {
       worker_stopped: reopened,
       proof_confirmed: confirmed,
       proof_policy_sealed: sealed,
-      acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire' },
+      acquitted: { kind: 'acquitted', workerId: 'w1', basis: 'wire', reason: 'refused' },
       routed,
     },
     acquitted: { proof_confirmed: confirmed },

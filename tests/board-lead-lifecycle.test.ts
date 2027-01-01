@@ -223,7 +223,7 @@ describe('claim is one compare-and-swap', () => {
 
     h.ok('w2', 'acquit', '1', ...onWire('r1'))
     assert.match(openFor('w2'), /^\[open\] #2 lead [^\n]*$/, 'a settled lead leaves the list')
-    assert.match(h.ok('w2', 'leads'), /^\[acquitted by w2 \(wire\)\] #1 lead /)
+    assert.match(h.ok('w2', 'leads'), /^\[acquitted by w2 \(wire\): the other org is refused\] #1 lead /)
   })
 
   it("a stopped worker's claims reopen; its settled leads do not", async t => {
@@ -583,7 +583,10 @@ describe('the verbs as a model types them (real dispatcher)', () => {
         await h.bash('w2', `kovo-board acquit ${seq} --basis wire --round r1 ${text}`),
         {
           exitCode: 0,
-          text: `acquitted #${seq!.replace('#', '')} for [${ROUTE} ${seq === '2' ? 'csrf_bypass' : 'bola'}] on wire evidence (${BOARD_LOCAL})`,
+          text:
+            `acquitted #${seq!.replace('#', '')} for [${ROUTE} ${seq === '2' ? 'csrf_bypass' : 'bola'}] on wire ` +
+            `evidence (${BOARD_LOCAL}); kovo-board leads shows [acquitted by w2 (wire): ` +
+            `${text!.replaceAll('(', '\\u0028').replaceAll(')', '\\u0029')}]`,
         },
       )
     assert.deepEqual(

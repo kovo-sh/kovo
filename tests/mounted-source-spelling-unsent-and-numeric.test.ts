@@ -27,7 +27,7 @@ function app() {
       const out = ledger.recordDiscovery({ source: 'source_attested', ...spelling })
       assert.ok(out.kind === 'recorded')
       if (handler !== null)
-        assert.equal(ledger.recordSourceHandler(spelling, handler).kind, 'recorded')
+        assert.equal(ledger.recordSourceHandler(spelling, handler, '').kind, 'recorded')
     },
     mount: (path: string, kind: ObservedMountKind = 'served_spec') =>
       assert.equal(ledger.recordMount({ kind, origin: APP, path }).kind, 'recorded'),

@@ -150,6 +150,7 @@ const fullFacts: RootFooterFacts = {
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },
   confirmed: { authz: 1, nonAuthz: 0 },
+  confirmedFootholds: 'confirmed_footholds=1 [r1 w1 GET /y/:id (bola)]',
   policySealedFootholds: 'policy_sealed_footholds=1 [w2:p1 GET /x/:id]',
   transportErrorUnresolved: 2,
   rejectSplit: {
@@ -182,7 +183,10 @@ const fullFacts: RootFooterFacts = {
     unsentAllowedPaths: 1,
     siblings: {
       unsentMutating: [
-        { op: 'POST /e', origin, sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
+        {
+          ...{ op: 'POST /e', origin, guardNotes: [] },
+          ...{ sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
+        },
       ],
       unsentSourceReads: [],
       getOnlyPaths: [{ path: '/a', origin, statuses: [200, 404] }],

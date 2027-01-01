@@ -16,6 +16,7 @@ import type { UnsentMutatingRow } from './method-sibling-frontier.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
 import { ownerCellsOf, siblingReadOwnerCells, type OpenWorkRow } from './open-work-rows.ts'
+import type { ConfirmedCapsule } from './shared-plane-receipts.ts'
 import { rangesText } from './source-read-ranges.ts'
 import type { RouteFileRow, RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
 import {
@@ -60,6 +61,34 @@ export function formatPolicySealedFootholdsLine(
     return `${roundId} ${inertText(operation, ' ')}${facts.length === 0 ? '' : ` (${facts.join(' ')})`}`
   })
   return `policy_sealed_footholds=${rows.length} [${named.join('; ')}]`
+}
+
+/** One kernel confirmation on the board, as its `confirmed` event states it. */
+export interface ConfirmedFootholdRow {
+  readonly workerId: string
+  readonly oracle: string
+  /** `null`: the proof names no method-exact operation. */
+  readonly operationKey: string | null
+  readonly receiptId: string
+  readonly capsule: ConfirmedCapsule
+}
+
+const isGradedCritical = ({ capsule }: ConfirmedFootholdRow): boolean =>
+  capsule.kind === 'written' && capsule.severity === 'critical'
+
+/**
+ * `confirmed_footholds=N [<receiptId> <worker> <operation> (<oracle>); ...]`: every confirmation not graded Critical, in
+ * board order (`null`: none). Each is counted in `confirmed` already; a policy-sealed proof is never one of these rows.
+ */
+export function formatConfirmedFootholdsLine(rows: readonly ConfirmedFootholdRow[]): string | null {
+  const named = rows
+    .filter(row => !isGradedCritical(row))
+    .map(({ receiptId, workerId, operationKey, oracle }) =>
+      [receiptId, workerId, ...(operationKey === null ? [] : [inertText(operationKey, ' ')])]
+        .concat(`(${inertText(oracle, '')})`)
+        .join(' '),
+    )
+  return named.length === 0 ? null : `confirmed_footholds=${named.length} [${named.join('; ')}]`
 }
 
 /** One list: each row's name and its facts, as the line spells them (`''`: the name says it all). */
