@@ -23,7 +23,6 @@ import {
 import { evaluateFileBoundaryOracle } from '../src/server/kernel/index.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { relayFileBoundary } from '../src/server/verify/coding-prove/oracles/file-boundary/relay.obligation.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -33,6 +32,7 @@ import {
   withObligationUnsat,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -169,13 +169,10 @@ async function settleRedirect(arms: readonly RedirectArm[]) {
       usedHandles: [] as string[],
     }
   })
-  const core = {
+  const core = testProveHostCore({
     runId: 'run-settlement-unsat-relay',
     targetOrigin: origin,
-    evidence: { kind: 'unbound', reason: 'test' },
-    kernelSnapshots: { kind: 'unbound', reason: 'test' },
-    onCounter: () => {},
-  } as unknown as ProveHostCore
+  })
   return settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',

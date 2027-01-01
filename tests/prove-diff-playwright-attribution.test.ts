@@ -49,6 +49,7 @@ import {
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { runTestArms, type TestArms } from './helpers/diff-arms.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const APP = 'https://app.example'
 type Fn = (...a: unknown[]) => unknown
@@ -60,41 +61,12 @@ type Fn = (...a: unknown[]) => unknown
  */
 function roundOf(deleteIntent = false) {
   const counters: string[] = []
-  const core = {
+  const core = testProveHostCore({
     runId: 'run-diff-attribution',
     targetOrigin: APP,
-    forkUniverse: { kind: 'unavailable', reason: 'test_no_fork_universe' },
-    allowedOrigins: new Set([APP]),
-    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
-    personaMap: new Map([
-      [
-        'owner',
-        {
-          id: 'owner',
-          tenant: 'tenant-a',
-          role: 'member',
-          authenticated: true,
-          routingHeaders: {},
-        },
-      ],
-      [
-        'outsider',
-        {
-          id: 'outsider',
-          tenant: 'tenant-b',
-          role: 'member',
-          authenticated: true,
-          routingHeaders: {},
-        },
-      ],
-    ]),
-    attestedCredentials: new Map(),
-    originQuiesce: { kind: 'unavailable', reason: 'test_no_round_broker' },
-    wire: { sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_round_broker' } },
-    dbSnapshots: { kind: 'unavailable', reason: 'test_no_lab_db' },
-    hostPersonaSessions: new Map(),
-    onCounter: (name: string) => void counters.push(name),
-  } as unknown as ProveHostCore
+    personas: [testProvePersona('owner', 'tenant-a'), testProvePersona('outsider', 'tenant-b')],
+    onCounter: name => void counters.push(name),
+  })
   const state = {
     round: 1,
     explore: false,
