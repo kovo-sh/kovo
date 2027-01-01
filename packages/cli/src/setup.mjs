@@ -28,13 +28,14 @@ import {
   statusData,
   STEP_COMMANDS,
   stoppedData,
+  withNewId,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
 import { labsLeftOffWarnings, settleBefore } from './nested-labs.mjs'
 import { hasLeft } from './lab-folders.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { holdOldLabs, labsOffWarnings, oldLabs, refuseThroughLink } from './lab-without-record.mjs'
-import { appRepo as folderOfApp, onRunning, START_JOB } from './setup-job-poll.mjs'
+import { appRepo as folderOfApp, onRunning } from './setup-job-poll.mjs'
 import { askToStartLab, labStopped, labStoppedAnswer } from './setup-lab-stopped.mjs'
 import { confirm } from './setup-host.mjs'
 import { recordLabBoot } from './lab-boot-consent.mjs'
@@ -101,9 +102,7 @@ import { goneLabFileBoot, LAB_BOOT, labJobResult, setupRunsText } from './setup-
 import {
   bootSource,
   bringStackUp,
-  dropOutdatedReady,
   dropReadyOfDownLab,
-  dropRuntimeReady,
   dropShownFailures,
   emitRunning,
   installRuntimeJob,
@@ -118,6 +117,7 @@ import {
   pollLabTask,
   reviveLab,
   reviveStack,
+  settleJobs,
   settleOtherLabs,
   setupLabTask,
   startStoppedLabs,
@@ -397,12 +397,10 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     oldLabs(ctx, home)
     left = await stopSandboxBeforeReset(ctx, flags, deps, home)
     if (left !== null) ctx.err(`[kovo] ${left}`)
-    reset(home, ctx.now())
+    // What jobs have reported is about the setup before.
+    saveSetupState(home, withNewId(reset(home, ctx.now())))
     // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
     recordStartedStack(home, null)
-    // Jobs that ended well before that have done nothing for the setup that begins now.
-    dropRuntimeReady(ctx, home)
-    dropOutdatedReady(ctx, home, START_JOB)
     if (left !== null) hasLeft(home)
     deps.stopSignInListener(home)
     rmSync(pendingKeyFile(home), { force: true })
@@ -482,7 +480,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     jobsMs = (jobsMs ?? 0) + tookMs
     lines.jobTook(jobsMs)
   }
-  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text), onJobEnded }
+  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text), onNote: text => say(text), onJobEnded }
   /** @type {string[]} */
   const told = []
   /** Tell the user at once, and again in this call's final message. */
@@ -540,6 +538,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   }
   goesOnAfterUser(ctx, home, state)
   state = chatIsBack(home, surface, state)
+  await settleJobs(local, home, state, deps)
   dropShownFailures(home, state, ctx.now())
   // A revival that runs a step's job shows that step, like the step machine below does.
   const announce = step => show(step, true)

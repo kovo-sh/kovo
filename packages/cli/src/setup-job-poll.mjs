@@ -3,7 +3,7 @@
 // it ends or the caller's budget is spent. The work itself is in `setup-jobs.mjs`, what a poll says to the user in
 // `setup-job-report.mjs`.
 import {
-  awaitJob, dropRead, endOf, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob, takeOutdatedReady,
+  awaitJob, endOf, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob,
 } from './background-job.mjs'
 import { fullDiskNow } from './full-disk.mjs'
 import { labProjectName } from './lab-engine.mjs'
@@ -12,7 +12,7 @@ import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
 import { unusualLabFile } from './lab-state.mjs'
 import { whyOff } from './nested-labs.mjs'
-import { isOfEarlierBoot } from './process-identity.mjs'
+import { forgetEnd, jobReport, later, settleReport } from './reports.mjs'
 import { dropVendorKeys } from './user-steps.mjs'
 import * as windows from './runtime/windows.mjs'
 import { nameEnd } from './told.mjs'
@@ -149,10 +149,7 @@ export function keptStart(home, repo) {
  */
 export function dropQuestion(ctx, home, repo) {
   const name = labJobName(repo)
-  const question = readQuestion(ctx, home, name)
-  if (question !== null) tellLabNews(ctx, newsOf(question))
-  markRead(ctx, home, name, end => end.kind === 'crashed')
-  dropRead(home, name, ctx.now(), end => end.kind === 'crashed' || isQuestionEnd(end))
+  forgetEnd(ctx, home, name, end => end.kind === 'crashed' || isQuestionEnd(end))
 }
 
 /** @type {BootSource} */
@@ -182,18 +179,13 @@ export const appRepo = state => (state.app === null || state.app.kind === 'url' 
 export const waitsOnHuman = progress => progress.label === windows.UAC_WAITING
 
 /**
- * This computer has restarted since the sandbox job asked for that, and nobody has read it: the job finds out anew what is left to do.
- * On Linux the record of a job names its boot already.
- * @param {JobCtx} local @param {string} home @param {JobDeps} deps
+ * Before setup goes by anything that its jobs left: what is from before this setup, this sandbox or this start of the computer decides
+ * nothing. @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {JobDeps} deps
  */
-async function dropDoneRestart(local, home, deps) {
-  const job = readJob(home, RUNTIME_JOB)
-  if (job?.kind !== 'finished' || job.result.kind !== 'restart_required') return
-  const isDone = 'bootId' in job.result ? job.result.bootId !== (await deps.bootId(local)) : isOfEarlierBoot(job.identity)
-  if (!isDone) return
-  const isAsk = end => end.kind === 'finished' && end.result.kind === 'restart_required'
-  markRead(local, home, RUNTIME_JOB, isAsk)
-  dropRead(home, RUNTIME_JOB, local.now(), isAsk)
+export async function settleJobs(ctx, home, state, deps) {
+  const repo = appRepo(state)
+  for (const name of [RUNTIME_JOB, START_JOB, ...(repo === null ? [] : [labJobName(repo)])])
+    await settleReport(ctx, home, jobReport(name), deps, later)
 }
 
 /**
@@ -203,7 +195,8 @@ async function dropDoneRestart(local, home, deps) {
  *   | { kind: 'finished', result: RuntimeJobResult }>}
  */
 export async function installRuntimeJob(local, home, deps, deadline, reader) {
-  await dropDoneRestart(local, home, deps)
+  // This very call may have found the sandbox gone.
+  await settleReport(local, home, jobReport(RUNTIME_JOB), deps, later)
   const poll = await pollTask(local, home, { kind: 'runtime' }, deps, deadline, onRunning(reader))
   switch (poll.kind) {
     case 'running':
@@ -221,20 +214,17 @@ export async function installRuntimeJob(local, home, deps, deadline, reader) {
 }
 
 /**
- * {@link takeOutdatedReady}, with what that job did to other labs in the answer of this command.
+ * The caller knows that what this job made ready is not so any more. A failure stays: its reader has not seen it yet.
  * @param {Pick<JobCtx, 'now' | 'labNews'>} ctx @param {string} home @param {string} name
  */
-export function dropOutdatedReady(ctx, home, name) {
-  const result = takeOutdatedReady(home, name, ctx.now())
-  if (result !== null) tellLabNews(ctx, newsOf(result))
-  return result
-}
+export const dropOutdatedReady = (ctx, home, name) =>
+  void forgetEnd(ctx, home, name, end => end.kind === 'finished' && end.result.kind === 'ready')
 
 /**
- * The sandbox is missing or lacks something, or setup begins anew, so an install's "ready" nobody read is from before.
+ * The sandbox is missing or lacks something, so an install's "ready" nobody read is from before.
  * @param {Pick<JobCtx, 'now' | 'labNews'>} ctx @param {string} home
  */
-export const dropRuntimeReady = (ctx, home) => void dropOutdatedReady(ctx, home, RUNTIME_JOB)
+export const dropRuntimeReady = (ctx, home) => dropOutdatedReady(ctx, home, RUNTIME_JOB)
 
 /**
  * {@link awaitJob} for `kovo setup`: a job that was killed did not fail, so the call that finds out starts it again and tells the
@@ -269,7 +259,8 @@ export async function pollTask(ctx, home, task, deps, deadline, whileRunning) {
   const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep: () => false, onRunning: whileRunning }
   const poll = await awaitOrRestart(ctx, home, name, task, options, async () => task)
   if (poll.kind === 'finished') {
-    tellLabNews(ctx, newsOf(poll.result))
+    // The reason of a failure has them already.
+    if (poll.result.kind === 'ready') tellLabNews(ctx, newsOf(poll.result))
     throwQuestion(poll.result)
   }
   return poll

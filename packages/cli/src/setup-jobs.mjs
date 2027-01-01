@@ -11,7 +11,7 @@
 import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
-  awaitJob, detachedSpawner, dropRead, JOB_SCHEMA, JOB_STARTING, markRead, peekJob, publishJob, readJob, takeJob,
+  awaitJob, detachedSpawner, dropRead, JOB_SCHEMA, JOB_STARTING, peekJob, publishJob, readJob, takeJob,
 } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
@@ -21,7 +21,7 @@ import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts
 import { refreshLabCopy } from './lab-copy.mjs'
 import { markCopyDue } from './lab-files.mjs'
 import { clearKeptByUninstall, clearStoppedByDown, hasNoStartRecord, lastStart, markComesBack } from './lab-folders.mjs'
-import { newsOf, takeLabNews, tellLabNews } from './lab-news.mjs'
+import { takeLabNews } from './lab-news.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { changedMeanwhile, labFilesNow, labMadeOf, recordStanding } from './lab-standing.mjs'
@@ -41,6 +41,7 @@ import { identityOf } from './process-identity.mjs'
 import { offSinceDown, runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
 import * as windows from './runtime/windows.mjs'
+import { bootNow, forgetEnd } from './reports.mjs'
 import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
@@ -69,7 +70,7 @@ import { assertNever, createContext, isQuestion } from './util.mjs'
 export { JOB_WAIT_MS } from './background-job.mjs'
 export {
   bootFlags, bootSource, dropOutdatedReady, dropQuestion, dropRuntimeReady, installRuntimeJob, keepYes, keptStart, labBootTask, labJobName,
-  liveLabBoot, pollLabTask, readQuestion, throwQuestion, waitsOnHuman, yesFor,
+  liveLabBoot, pollLabTask, readQuestion, settleJobs, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
 export {
   askLeftQuestion, dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, LAB_STARTED, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
@@ -84,10 +85,11 @@ export {
 /**
  * @typedef {ReturnType<typeof createContext> & { stackRuntime?: import('./runtime/index.mjs').ReadyRuntime,
  *   onJobRestarted?: (sentence: string) => void, onJobProgress?: import('./background-job.mjs').OnJobProgress,
- *   onJobEnded?: import('./background-job.mjs').OnJobEnded, sameApp?: SameApp, onDatabaseWork?: (how: string | null) => void }} JobCtx
+ *   onJobEnded?: import('./background-job.mjs').OnJobEnded, sameApp?: SameApp, onDatabaseWork?: (how: string | null) => void,
+ *   onNote?: (sentence: string) => void }} JobCtx
  *   `onJobRestarted`: this command starts a killed job again by itself, and
  *   tells the user so, also that it restarted a sick VM; without it the command reports the job. `sameApp`: the user's yes, given to this
- *   very command, that the folder at the path of the lab is the lab's (`yesFor`). `onDatabaseWork`: see `followWork`
+ *   very command, that the folder at the path of the lab is the lab's (`yesFor`). `onDatabaseWork`: see `followWork`. `onNote`: see `tellUnsaid`
  * @typedef {import('./lab-folders.mjs').SameApp} SameApp
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
  * @typedef {import('./terminal-progress.mjs').Amount} Amount
@@ -106,10 +108,11 @@ export {
  *   `again`: setup started this job again after one that was killed. `sameApp`: the user's yes to the folder, which only the start of the
  *   lab writes down (`beginStart`): until then the lab stays as it is
  * @typedef {{ kind: 'ready', origin: string, note: string | null, labNews?: import('./lab-news.mjs').LabNews[] }
- *   | { kind: 'runtime_issue', result: import('./setup-recovery.mjs').RuntimeIssue }
+ *   | { kind: 'runtime_issue', result: import('./setup-recovery.mjs').RuntimeIssue, labNews?: import('./lab-news.mjs').LabNews[] }
  *   | JobError} StartResult `note`: a sentence about this start that the user has to know. `labNews`: what
  *   it did to other labs; absent without any
- * @typedef {{ kind: 'error', reason: string, fixes: import('./lab-network.mjs').KovoFix[], status?: 'needs_human' }} JobError `fixes`:
+ * @typedef {{ kind: 'error', reason: string, fixes: import('./lab-network.mjs').KovoFix[], status?: 'needs_human',
+ *   labNews?: import('./lab-news.mjs').LabNews[] }} JobError `fixes`:
  *   the commands that resolve it, before the job is retried. `status`: the job did not fail, it asks the user (`CliError.status`), and
  *   whoever reads its end asks that (`throwQuestion`); an error has none
  * @typedef {{ kind: 'cancelled', reason: string }} JobCancelled `kovo lab down` stopped the job (`lab-lock.mjs`)
@@ -295,7 +298,8 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
   result = withNews(task, result, takeLabNews(ctx))
   logFailure(home, task, result)
   if (record.task.kind === 'lab_boot') result = { .../** @type {LabJobResult} */ (result), source: record.task.source }
-  publishJob(home, name, { ...record, kind: 'finished', result, finishedAt: ctx.now() })
+  const boot = result.kind === 'ready' ? {} : { boot: 'bootId' in result ? result.bootId : await bootNow(ctx, deps) }
+  publishJob(home, name, { ...record, kind: 'finished', result, finishedAt: ctx.now(), ...boot })
   // Only now: until then nobody can read how the start ended. One that failed before it began is made again.
   if (project !== null && (result.kind === 'ready' || lastStart(home, project) !== before)) clearStoppedByDown(home, project)
   // Only now: setup knows when a kept lab last booted from the mark alone, until its own state has a boot or a restore.
@@ -353,17 +357,17 @@ export const settleOtherLabs = (ctx, home, deps, app) =>
  * @param {JobTask} task @param {JobResult} result @param {import('./lab-news.mjs').LabNews[]} all @returns {JobResult}
  */
 function withNews(task, result, all) {
-  const news = task.kind === 'start' && result.kind === 'ready' ? all.filter(({ code }) => code === 'lab_stopped') : all
+  const news = task.kind === 'start' && result.kind === 'ready' ? all.filter(({ code }) => code !== 'lab_may_start') : all
   if (news.length === 0) return result
   const text = news.map(({ message }) => message).join(' ')
   const isLab = task.kind === 'lab_boot' || task.kind === 'lab_restore'
-  // How a restore ended can be forgotten before anybody reads it (`dropEndedRestore`); this is said then.
-  const apart = isLab ? { labNews: news } : {}
+  // How a job ended can be forgotten before anybody reads it (`forgetEnd`); this is said then.
+  const apart = { labNews: news }
   if (result.kind === 'error' || result.kind === 'cancelled') return { ...result, ...apart, reason: `${result.reason} ${text}` }
-  if (result.kind === 'runtime_issue') return { ...result, result: /** @type {typeof result.result} */ (issueWith(result.result, text)) }
+  if (result.kind === 'runtime_issue') return { ...result, ...apart, result: /** @type {typeof result.result} */ (issueWith(result.result, text)) }
   if (isLab) return { ...withSaid(/** @type {any} */ (result), news), ...(result.kind === 'ready' ? {} : apart) }
-  if (result.kind !== 'ready') return /** @type {JobResult} */ (issueWith(result, text))
-  return /** @type {JobResult} */ ({ ...result, labNews: news })
+  if (result.kind !== 'ready') return /** @type {JobResult} */ ({ ...issueWith(result, text), ...apart })
+  return /** @type {JobResult} */ ({ ...result, ...apart })
 }
 
 /** @param {{ kind: string, reason?: string, plan?: string }} issue @param {string} text */
@@ -455,12 +459,7 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
  * @param {JobCtx} ctx @param {string} home @param {string} repo
  */
 export function dropEndedRestore(ctx, home, repo) {
-  const name = labJobName(repo)
-  const left = readJob(home, name)
-  if (left?.kind === 'finished' && left.task.kind === 'lab_restore' && left.read !== true) tellLabNews(ctx, newsOf(left.result))
-  const isRestore = () => readJob(home, name)?.task.kind === 'lab_restore'
-  markRead(ctx, home, name, isRestore)
-  dropRead(home, name, ctx.now(), isRestore)
+  forgetEnd(ctx, home, labJobName(repo), (_end, { task }) => task.kind === 'lab_restore')
 }
 
 /**

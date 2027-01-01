@@ -18,6 +18,7 @@ import {
 } from './model-providers.mjs'
 import { typedKeyRequest } from './openrouter-auth.mjs'
 import { dropPendingKey, pendingKeyPlace, pendingKeyRecord, readSignInState } from './openrouter-signin.mjs'
+import { later, settleReport, SIGN_IN } from './reports.mjs'
 import { confirm } from './setup-host.mjs'
 import { emitRunning, runningJobData, runningText } from './setup-job-report.mjs'
 import {
@@ -127,10 +128,19 @@ const keyThere = (ctx, state, deps, { passed, ...look }) => findModelKey(ctx, {
 })
 
 /**
- * A finished browser sign-in has saved its key in the Kovo server, and no key step has taken that up yet.
- * @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * A finished browser sign-in has saved its key in the Kovo server that runs now, which still has it and uses it, and no key step has taken
+ * that up yet. While no server runs (`stage`), the one that got the key is not asked.
+ * @param {object} ctx @param {string} home @param {Pick<typeof import('./setup-deps.mjs').setupDeps, 'bootId' | 'listSavedModels'>} deps
+ * @param {import('./openrouter-signin.mjs').SignInSink} sink
  */
-const savedBySignIn = (home, state) => isOpenRouter(wantedPlace(state)) && readSignInState(home)?.kind === 'saved'
+async function hasSavedKey(ctx, home, deps, sink) {
+  const isThere = async ({ profileId }) => (await savedModels(ctx, home, deps)).some(({ id, enabled }) => id === profileId && enabled)
+  return (await settleReport(ctx, home, SIGN_IN, deps, sink === 'save' ? isThere : later)).kind === 'counts'
+}
+
+/** {@link hasSavedKey}, and that is the provider the user wants. @param {import('./setup-state.mjs').SetupState} state */
+const savedBySignIn = async (ctx, home, state, deps, sink) =>
+  isOpenRouter(wantedPlace(state)) && (await hasSavedKey(ctx, home, deps, sink))
 
 /**
  * After the key step has passed: does this call want another key than the one that counts now? A skipped one, one of another provider,
@@ -146,7 +156,7 @@ export async function wantsOtherKey(ctx, home, state, flags, deps) {
   const declined = flags['found-key'] === 'no'
   if (changesPlace(state)) {
     const asks = ['model-provider', 'model-region', 'model-key', 'found-key'].some(flag => flags[flag] !== undefined)
-    return asks || savedBySignIn(home, state)
+    return asks || (await savedBySignIn(ctx, home, state, deps, 'save'))
   }
   if (creditWarning(state) !== null && (flags['model-key'] || declined)) return true
   if (flags['found-key'] === 'yes')
@@ -157,8 +167,7 @@ export async function wantsOtherKey(ctx, home, state, flags, deps) {
   }
   if (creditWarning(state) !== null) return false
   if (GIVEN.includes(String(step.details.source))) return false
-  const signIn = readSignInState(home)
-  return declined || signIn?.kind === 'saved' || (Boolean(flags['model-key']) && signIn !== null)
+  return declined || (await hasSavedKey(ctx, home, deps, 'save')) || (Boolean(flags['model-key']) && readSignInState(home) !== null)
 }
 
 /** From now on this key does not count, whoever looks. @param {{ now: () => number }} ctx @param {string} home @param {string} key */
@@ -235,7 +244,7 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     return { ...ends(saved, at), mark: saved.mark }
   }
   // A sign-in that is finished is newer than all that was there before.
-  const signedIn = savedBySignIn(home, state)
+  const signedIn = await savedBySignIn(ctx, home, state, deps, sink)
   const declines = flags['found-key'] === 'no'
   const another = declines || (Boolean(flags['model-key']) && state.steps.model_key.status === 'done')
   const chosen = state.modelProvider !== undefined
@@ -362,7 +371,7 @@ export async function keyAhead(ctx, home, state, flags, deps, { ask, show }) {
   const said = []
   if (isPassed(state.steps.model_key) || keyReceived(home) || flags['skip-model-key']) return { said, asks: null }
   // The record of that sign-in is for the step itself: a new link would replace it.
-  if (savedBySignIn(home, state)) return { said, asks: null }
+  if (await savedBySignIn(ctx, home, state, deps, 'stage')) return { said, asks: null }
   const taken = await modelKeyStep(ctx, home, state, flags, deps, {
     ...{ sink: 'stage', command: STEP_COMMAND_RESUME, inChat: false, ask, show, say: text => said.push(text) },
   })

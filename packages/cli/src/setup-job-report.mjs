@@ -9,8 +9,9 @@ import { clock } from './runtime/stop-wait.mjs'
 import {
   appRepo, isAsking, labJobName, readQuestion, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
+import { bootOnce, isPast } from './reports.mjs'
 import { completed, failed, needsHuman, remediation, WAIT_FIX } from './setup-recovery.mjs'
-import { applyOutcome, isPassed, nextStep, stoppedData } from './setup-state.mjs'
+import { applyOutcome, isPassed, isOfOther, nextStep, stoppedData } from './setup-state.mjs'
 import { percentOf } from './terminal-progress.mjs'
 import { kovoCommand, THIS_COMPUTER } from './user-command.mjs'
 import { assertNever } from './util.mjs'
@@ -147,7 +148,7 @@ export function withLastStart(home, state) {
   if (step !== 'runtime' && step !== 'start') return withLastLabStart(home, state)
   const job = state.restartPending ? null : readJob(home, step === 'start' ? START_JOB : RUNTIME_JOB)
   const told = state.steps[step]
-  if (job?.kind !== 'finished' || job.result.kind !== 'ready') return { state, bootUnread: false }
+  if (job?.kind !== 'finished' || job.result.kind !== 'ready' || isOfOther(job, state)) return { state, bootUnread: false }
   if ('at' in told && job.startedAt <= Date.parse(told.at)) return { state, bootUnread: false }
   const done = doneBy(state, step, job)
   // The job that prepares the sandbox goes on with the start, which can have ended too.
@@ -174,7 +175,7 @@ function withLastLabStart(home, state) {
   if (repo === null || nextStep(state) !== 'lab_boot') return same
   const job = readJob(home, labJobName(repo))
   const { lab_boot: told } = state.steps
-  if (job === null || ('at' in told && job.startedAt <= Date.parse(told.at))) return same
+  if (job === null || isOfOther(job, state) || ('at' in told && job.startedAt <= Date.parse(told.at))) return same
   if (job.kind === 'finished' && isAsking(job.result)) return same
   if (job.kind !== 'finished' || job.result.kind !== 'ready')
     return { state: applyOutcome(state, 'lab_boot', { kind: 'pending' }, job.startedAt), bootUnread: false }
@@ -217,13 +218,16 @@ export function markFailureShown(ctx, home, state, step, shown) {
 
 /**
  * `kovo status` asks what one of setup's jobs, which has ended since the last call, has to ask the user. Once: the next call may find it
- * answered, and setup's own job asks again when it is not.
- * @param {Teller} ctx @param {string} home @param {SetupState} state
+ * answered, and setup's own job asks again when it is not. One of before is not asked any more.
+ * @param {Teller & Parameters<typeof bootOnce>[0]} ctx @param {string} home @param {SetupState} state
+ * @param {Parameters<typeof bootOnce>[1]} deps
  */
-export function askLeftQuestion(ctx, home, state) {
+export async function askLeftQuestion(ctx, home, state, deps) {
+  const here = { setupId: state.setupId, boot: bootOnce(ctx, deps) }
   for (const step of RESTORED_STEPS) {
     const name = stepJobName(state, step)
-    if (name !== null) throwQuestion(readQuestion(ctx, home, name))
+    const job = name === null ? null : readJob(home, name)
+    if (name !== null && job !== null && !(await isPast(job, here))) throwQuestion(readQuestion(ctx, home, name))
   }
 }
 

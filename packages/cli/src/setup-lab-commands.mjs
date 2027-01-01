@@ -27,6 +27,7 @@ import { olderFiles, standingLab } from './lab-standing.mjs'
 import { labFileOf, savedLabEntry, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
 import { labCommand, labCommandEmit, labScopedEmit, passedOverFolder, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
+import { jobReport, later, settleReport } from './reports.mjs'
 import { resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { leavingMachineAsFound, ownDockerOff } from './sandbox-stop.mjs'
@@ -162,6 +163,8 @@ export async function cmdLabBoot(host, given, overrides = {}) {
       const stopped = answerStopped()
       if (stopped !== null) return stopped
     }
+    // How a start of before ended says nothing about this one.
+    if (!flags.plan) await settleReport(ctx, home, jobReport(labJobName(repo)), deps, later)
     const question = flags.plan ? null : readQuestion(ctx, home, labJobName(repo))
     // It says what that job stopped, too. With a yes there is nothing left to ask.
     if (sameApp === null) throwQuestion(question)

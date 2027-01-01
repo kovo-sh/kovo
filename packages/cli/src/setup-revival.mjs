@@ -1,20 +1,21 @@
 // @ts-check
 // Bringing back what a reboot, an update or `kovo down` took away: is Kovo's stack or the lab setup booted still live, and which
 // job (`setup-job-poll.mjs`) restores it. Also the warnings of a restore, which are told once.
-import { markRead, peekJob, readJob, takeOutdatedReady } from './background-job.mjs'
+import { markRead, peekJob, readJob, takeEnd } from './background-job.mjs'
 import { labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { folderNow, hasNoStartRecord, hasOtherFolder, isRestorable, isStoppedByUser, keptLabBootedAt } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
-import { dropReadyOfOlderFiles } from './lab-standing.mjs'
+import { isReadyOfOlderFiles } from './lab-standing.mjs'
 import { labFileOf } from './lab-state.mjs'
 import { whyHeld, whyNoBoot, whyOff } from './nested-labs.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
+import { jobReport, never, settleReport } from './reports.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import {
-  appRepo, dropOutdatedReady, labBootTask, labJobName, liveLabBoot, onRunning, pollLabTask, pollTask, START_JOB, yesFor,
+  appRepo, labBootTask, labJobName, liveLabBoot, onRunning, pollLabTask, pollTask, START_JOB, yesFor,
 } from './setup-job-poll.mjs'
 import { kovoFixes } from './setup-job-report.mjs'
 import { localConnection } from './setup-recovery.mjs'
@@ -79,7 +80,8 @@ export const reviveStack = async (local, home, state, deps, deadline, announce, 
 
 /**
  * {@link reviveStack}, and setup's start step itself. That a start job ended well says only that Kovo was started once, also when nobody
- * has read it yet: what it has to say is told, and whether Kovo runs now, Kovo is asked. Before any such end Kovo is started.
+ * has read it yet: what it has to say is told (`reports.mjs`), and whether Kovo runs now, Kovo is asked. Before any such end Kovo is
+ * started.
  * @param {JobCtx} local @param {string} home @param {SetupState} state @param {JobDeps} deps @param {number} deadline
  * @param {Announce} announce @param {ReturnType<typeof onRunning>} whileRunning @param {Tell} tell @returns {Promise<StackRevival>}
  */
@@ -96,12 +98,11 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
     return start()
   }
   const isFirst = !isPassed(state.steps.start)
-  const job = isFirst ? readJob(home, START_JOB) : null
-  const ended = dropOutdatedReady(local, home, START_JOB)
-  if (ended !== null && 'note' in ended) tell(ended.note)
-  if (isFirst && ended === null) return start()
+  const left = await settleReport(local, home, jobReport(START_JOB), deps, never)
+  const job = left.kind === 'over' ? left.record : null
+  if (isFirst && job === null) return start()
   // The step took that long.
-  if (job?.kind === 'finished' && job.finishedAt !== undefined) local.onJobEnded?.(Math.max(0, Math.floor(job.finishedAt - job.startedAt)))
+  if (isFirst && job?.finishedAt !== undefined) local.onJobEnded?.(Math.max(0, Math.floor(job.finishedAt - job.startedAt)))
   const recorded = labRecorded(state)
   const repo = appRepo(state)
   const jobRuns = repo !== null && labJobRunning(home, repo, local.now())
@@ -234,21 +235,12 @@ async function probeLab(ctx, home, repo, deps, deadline) {
   return live
 }
 
-/**
- * {@link labLiveness}; when the lab is down, a "ready" its job left unread is from before that and is forgotten.
- * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {JobDeps} deps @param {number} deadline
- */
-async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
-  const live = await labLiveness(ctx, home, state, deps, deadline)
-  const repo = labRecorded(state)
-  if (repo !== null && ['down', 'part_off', 'unrecorded', 'stopped', 'error'].includes(live.kind))
-    dropOutdatedReady(ctx, home, labJobName(repo))
-  return live
-}
+/** Does this answer of {@link labLiveness} bear out a "ready" that the lab's job left? @param {Awaited<ReturnType<typeof labLiveness>>} live */
+const isLive = live => !['down', 'part_off', 'unrecorded', 'stopped', 'error'].includes(live.kind)
 
 /**
- * Before a lab boot (`kovo lab boot`, or setup's first) takes the "ready" an earlier job left unread: forget it when that
- * lab is down by now (e.g. a reboot) or is made of older files (`dropReadyOfOlderFiles`), so the caller boots afresh. That "ready" proves
+ * Before a lab boot (`kovo lab boot`, or setup's first) takes the end an earlier job left unread (`settleReport`): forget a "ready" when
+ * that lab is down by now (e.g. a reboot) or is made of older files (`isReadyOfOlderFiles`), so the caller boots afresh. That "ready" proves
  * `repo`'s lab was booted even where setup recorded no boot of it (another `--repo`, or a first boot nobody polled to its end), so
  * {@link labLiveness} is asked about `repo` as a booted app. Without such a "ready" nothing is probed. `kovo lab boot` has forgotten the end of a restore
  * by now (`dropEndedRestore`); setup's lab step may be waiting on that very restore ({@link setupLabTask}).
@@ -257,13 +249,14 @@ async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
  * @returns {Promise<'boot_anew' | 'as_it_is'>} `boot_anew`: it was of older files, which a restore would bring back
  */
 export async function dropReadyOfDownLab(ctx, home, state, repo, deps, deadline) {
-  const left = peekJob(home, labJobName(repo), ctx.now())
-  if (left?.kind !== 'finished' || left.result.kind !== 'ready') return 'as_it_is'
-  if (dropReadyOfOlderFiles(ctx, home, repo)) return 'boot_anew'
-  /** @type {SetupState['steps']} */
-  const steps = { ...state.steps, lab_boot: { status: 'done', at: new Date(ctx.now()).toISOString(), details: {} } }
-  await labLivenessDroppingReady(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline)
-  return 'as_it_is'
+  let isOlder = false
+  const left = await settleReport(ctx, home, jobReport(labJobName(repo)), deps, async () => {
+    if ((isOlder = isReadyOfOlderFiles(ctx, home, repo))) return false
+    /** @type {SetupState['steps']} */
+    const steps = { ...state.steps, lab_boot: { status: 'done', at: new Date(ctx.now()).toISOString(), details: {} } }
+    return isLive(await labLiveness(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline))
+  })
+  return isOlder && left.kind === 'over' ? 'boot_anew' : 'as_it_is'
 }
 
 /** A start job poll as a stack revival. @param {JobPoll<StartResult>} poll @returns {StartRevival} */
@@ -384,7 +377,8 @@ export async function setupLabTask(ctx, home, state, repo, deps, left) {
 export async function labRecovery(ctx, home, state, deps, deadline) {
   const repo = labRecorded(state)
   if (repo === null) return { kind: 'live' }
-  const live = await labLivenessDroppingReady(ctx, home, state, deps, deadline)
+  const live = await labLiveness(ctx, home, state, deps, deadline)
+  await settleReport(ctx, home, jobReport(labJobName(repo)), deps, async () => isLive(live))
   switch (live.kind) {
     case 'live':
       return { kind: 'live' }
@@ -447,7 +441,7 @@ export function takeRestoreWarnings(home, state, now) {
   const warnings = unreadRestoreWarnings(home, state)
   const repo = labRecorded(state)
   if (warnings === null || repo === null) return []
-  takeOutdatedReady(home, labJobName(repo), now)
+  takeEnd(home, labJobName(repo), now, end => end.kind === 'finished' && end.result.kind === 'ready')
   return warnings
 }
 

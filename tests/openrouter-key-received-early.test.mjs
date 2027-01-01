@@ -26,7 +26,12 @@ import {
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
-import { harness, parkedWindows, waitingSignIn } from './helpers/cli-setup-harness.ts'
+import {
+  harness,
+  parkedWindows,
+  serverHasKeyOf,
+  waitingSignIn,
+} from './helpers/cli-setup-harness.ts'
 
 const KEY = 'sk-or-v1-typed-before-kovo-runs'
 const NEWER = 'sk-or-v1-typed-a-little-later'
@@ -428,6 +433,7 @@ test('a sign-in that has saved its key counts when Kovo has to start again befor
   assert.equal(listener(h).sink, 'save')
   const { kind: _, ...profile } = { ...h.model, source: 'oauth' }
   publish(h, { kind: 'saved', sink: 'save', profile })
+  serverHasKeyOf(h, profile)
   // Kovo went down since, and starts again.
   const { checkHealth } = h.setup
   h.setup.checkHealth = async () => ({ ok: false, status: 0 })

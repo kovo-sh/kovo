@@ -6,14 +6,13 @@ import { rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { keptData } from './kept-data.mjs'
 import { keyName, wantedPlace } from './model-providers.mjs'
-import { readSignInState } from './openrouter-signin.mjs'
 import { sessionPath } from './rpc.mjs'
 import { forgetRestart, mayAskRestart } from './runtime/linux-restart.mjs'
 import { AGAIN, kept, RUNS_WITHOUT_FILES, sandboxLeft, usersDockerGone } from './sandbox-left.mjs'
 import { dropRuntimeReady } from './setup-jobs.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { localConnection, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
-import { isPassed, reopenLostSandbox, saveSetupState } from './setup-state.mjs'
+import { isPassed, reopenLostSandbox, saveSetupState, withNewId } from './setup-state.mjs'
 import { recordStartedStack } from './stack-fingerprint.mjs'
 import { CliError, lookAtState } from './util.mjs'
 
@@ -81,7 +80,7 @@ async function installAgain(ctx, home, state, install) {
  * Deal with a missing sandbox: open the steps again when it is proven gone, install again around data that is still there,
  * else say what is there. Every sentence for the user is given to `say` before an install starts.
  * @param {object} ctx setup context (KOVO_HOME set) @param {string} home @param {SetupState} state
- * @param {{ checkHealth: Function, stopSignInListener: (home: string) => unknown }} deps
+ * @param {{ checkHealth: Function }} deps
  * @param {() => Promise<Install>} install the sandbox step's own install @param {(note: string) => void} say
  * @returns {Promise<Recovery>}
  */
@@ -103,11 +102,10 @@ export async function recoverSandbox(ctx, home, state, deps, install, say) {
       const damaged = await keptData(ctx)
       const note = `${goneNote(left.what, state)}${damaged.length === 0 ? '' : ' The damaged one is kept: `kovo status` says where.'}`
       say(note)
-      const next = reopenLostSandbox(state, ctx.platform)
+      // With a new id: what jobs have reported is about the lost server, and the key that a finished sign-in saved is in it.
+      const next = withNewId(reopenLostSandbox(state, ctx.platform))
       saveSetupState(home, next)
-      // They belong to the lost server, and so does the key that a finished sign-in saved there.
       rmSync(sessionPath(home), { force: true })
-      if (readSignInState(home)?.kind === 'saved') deps.stopSignInListener(home)
       recordStartedStack(home, null)
       dropRuntimeReady(ctx, home)
       return { kind: 'reopened', state: next }
