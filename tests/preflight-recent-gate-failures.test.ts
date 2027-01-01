@@ -14,6 +14,7 @@ import {
   NO_GATE_FAILURE_HISTORY,
   readGateFailureHistory,
 } from '../scripts/lib/gate-failure-history.mts'
+import { resolveSentGateFailures } from '../scripts/lib/pre-enqueue-gate-failures.mts'
 import { fileRepeatFailureClasses } from '../scripts/lib/merge-train-failure-classes.mts'
 import {
   selectGatePreflightTests,
@@ -176,6 +177,28 @@ describe('recent gate failures of other branches (fixture repo)', () => {
     )
     assert.ok(sel.selectedTests.includes(FAR), sel.reason)
     assert.match(sel.reason, /; 1 promoted from recorded gate failures, 0 must-run from .*, 0\/0/)
+  })
+
+  test('an open gate failure of its own stream marks the history of a branch, no other one does', t => {
+    const ticket = (branch: string, over: object = {}) => ({
+      ...{ branch, state: 'failed', updatedAt: ago(1) },
+      failure: { status: 'GATE_FAILED', failedTests: [FAR] },
+      ...over,
+    })
+    const marked = (...entries: readonly object[]) => {
+      const state = stateWith(t, { 'merge-train-queue.json': { entries } })
+      return resolveSentGateFailures(root, envFor(state, 1), 'agents/mine', CHANGE).ownGateFailed
+    }
+    assert.equal(marked(ticket('agents/mine')), true)
+    assert.equal(marked(ticket('agents/renamed', { stream: 'mine' })), true)
+    assert.equal(marked(), undefined)
+    assert.equal(marked(ticket('agents/other')), undefined)
+    assert.equal(marked(ticket('agents/mine', { state: 'queued' })), undefined)
+    assert.equal(marked(ticket('agents/mine', { state: 'landed' })), undefined)
+    const conflict = { failure: { status: 'CONFLICT_DEFERRED' } }
+    assert.equal(marked(ticket('agents/mine', conflict)), undefined)
+    const landed = { branch: 'agents/renamed', stream: 'mine', state: 'landed', updatedAt: ago(0) }
+    assert.equal(marked(ticket('agents/mine'), landed), undefined)
   })
 
   test('the detached pre-enqueue merge of the branch still knows its own stream', t => {
