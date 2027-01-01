@@ -48,7 +48,11 @@ describe('local-lab default approvals honour hopCustody', () => {
     })
 
     test(`tier ${tier}: isolated and host-owned hops still send the destructive POST`, () => {
-      for (const custody of ['isolated_prove', 'isolated_fork_explore', 'host_choreography'] as const)
+      for (const custody of [
+        'isolated_prove',
+        'isolated_fork_explore',
+        'host_choreography',
+      ] as const)
         assert.equal(post(DESTRUCTIVE, custody, { tier }).reasonCode, 'allowed_local_lab', custody)
     })
   }

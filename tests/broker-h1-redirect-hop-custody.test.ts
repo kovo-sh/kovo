@@ -7,15 +7,11 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
-import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
-import type { Run } from '../src/server/store.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const DESTRUCTIVE_TARGET = '/api/rpc/organisation.delete'
@@ -44,94 +40,54 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-type ApprovalCall = { method: string; path: string; hopCustody: HopCustody | undefined }
-
-/** The production v9 local-lab approver (mock host, as in `local-lab-recon-refusal.test.ts`), call-recorded. */
-function labGrant(calls: ApprovalCall[]): Grant {
-  const run = {
-    id: 'run-lab',
-    projectId: 'proj-lab',
-    candidates: [{ id: 'c1', origin }],
-    approved: ['c1'],
-    capabilityTier: 3,
-    approvalPolicy: 'auto_review',
-    status: 'running',
-    scopeRevision: 1,
-    maxRpsPerOrigin: 100,
-  } as unknown as Run
-  const host = {
-    storage: {
-      project: () => ({ environment: 'local-lab', tenantId: 't1' }),
-      scopePolicy: () => ({}),
-      run: () => run,
-      worker: () => undefined,
-      event: () => {},
-    },
-    canaryBroker: {},
-    signal: new AbortController().signal,
-    permitted: () => true,
-  } as unknown as LiveRunGraph
-  const approve = buildV9Grant(
-    host,
-    run,
-    'asg-lab',
-    new Map(),
-    [],
-    'prove_or_fork',
-    UNTRACKED_DISPOSABLE_OBJECTS,
-  ).isStateChangeApproved!
-  return {
-    origin,
-    tier: 3,
-    allowLocalLab: true,
-    maxRpsPerOrigin: 100,
-    personas: new Map(),
-    canRead: o => o === origin,
-    audit: () => {},
-    isStateChangeApproved: (o, method, path, context?: StateChangeApprovalContext) => {
-      calls.push({ method, path, hopCustody: context?.hopCustody })
-      return approve(o, method, path, context)
-    },
-  }
+type ApprovalCall = {
+  method: string
+  path: string
+  hopCustody: StateChangeApprovalContext['hopCustody']
 }
 
-async function postWithCustody(hopCustody: HopCustody) {
+/** One `POST /api/entries` under the production grant of a local-lab run; each approver question is recorded. */
+async function postWithCustody(t: TestContext, hopCustody: HopCustody, capabilityTier: 2 | 3 = 3) {
   return withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const calls: ApprovalCall[] = []
-    const broker = new RequestBroker({
-      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
-      transportConfig: { http2: false },
+    const { grant: real, broker, run } = realGrant(t, { origins: [origin], capabilityTier })
+    const approve = real.isStateChangeApproved
+    assert.ok(approve)
+    const grant: Grant = Object.create(real, {
+      isStateChangeApproved: {
+        value: ((o, method, path, context) => {
+          calls.push({ method, path, hopCustody: context?.hopCustody })
+          return approve(o, method, path, context)
+        }) satisfies typeof approve,
+      },
     })
     seen.length = 0
-    try {
-      const outcome = await broker
-        .executeHttp(
-          {
-            origin,
-            method: 'POST',
-            pathAndQuery: '/api/entries',
-            headers: { 'Content-Type': 'application/json' },
-            body: '{"id":"org_1"}',
-            hopCustody,
-            egress: { plane: 'script_http', roundId: null },
-          },
-          labGrant(calls),
-          AbortSignal.timeout(5_000),
-        )
-        .then(
-          r => ({ ok: true as const, status: r.status }),
-          (e: unknown) => ({ ok: false as const, error: String(e) }),
-        )
-      return { outcome, calls, wire: [...seen] }
-    } finally {
-      await broker.closeTransport()
-    }
+    const outcome = await broker
+      .executeHttp(
+        {
+          origin,
+          method: 'POST',
+          pathAndQuery: '/api/entries',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"id":"org_1"}',
+          runId: run.id,
+          hopCustody,
+          egress: { plane: 'script_http', roundId: null },
+        },
+        grant,
+        AbortSignal.timeout(5_000),
+      )
+      .then(
+        r => ({ ok: true as const, status: r.status }),
+        (e: unknown) => ({ ok: false as const, error: String(e) }),
+      )
+    return { outcome, calls, wire: [...seen] }
   })
 }
 
 describe('H1 307/308 state-changing redirect re-admission keeps hop custody', () => {
-  test('shared_explore: the 307 target re-admission carries hopCustody and the destructive replay is refused', async () => {
-    const { calls, wire } = await postWithCustody('shared_explore')
+  test('shared_explore: the 307 target re-admission carries hopCustody and the destructive replay is refused', async t => {
+    const { calls, wire } = await postWithCustody(t, 'shared_explore')
     const redirectCall = calls.find(c => c.path === DESTRUCTIVE_TARGET)
     assert.ok(redirectCall, `redirect target was re-admitted (calls: ${JSON.stringify(calls)})`)
     assert.equal(
@@ -146,9 +102,17 @@ describe('H1 307/308 state-changing redirect re-admission keeps hop custody', ()
     )
   })
 
-  test('clean twin: isolated_prove 307 replay stays approved and reaches the target', async () => {
-    const { outcome, wire } = await postWithCustody('isolated_prove')
+  test('clean twin: isolated_prove 307 replay stays approved and reaches the target', async t => {
+    const { outcome, wire } = await postWithCustody(t, 'isolated_prove')
     assert.equal(outcome.ok, true, JSON.stringify(outcome))
     assert.deepEqual(wire, ['POST /api/entries', `POST ${DESTRUCTIVE_TARGET}`])
+  })
+
+  test('tier 2: the POST default refuses the same replay, and its isolated twin reaches the target', async t => {
+    const shared = await postWithCustody(t, 'shared_explore', 2)
+    assert.deepEqual(shared.wire, ['POST /api/entries'], JSON.stringify(shared.outcome))
+    const isolated = await postWithCustody(t, 'isolated_prove', 2)
+    assert.equal(isolated.outcome.ok, true, JSON.stringify(isolated.outcome))
+    assert.deepEqual(isolated.wire, ['POST /api/entries', `POST ${DESTRUCTIVE_TARGET}`])
   })
 })
