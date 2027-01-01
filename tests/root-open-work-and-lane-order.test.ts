@@ -168,7 +168,7 @@ describe('(a) open work stands until it is settled', () => {
     s.adapter.seedDeclaredRoutes([{ method: 'DELETE', pathTemplate: '/notes' }])
     for (let turn = 0; turn < 3; turn += 1) {
       const text = s.turn()
-      assert.match(text, / unsent_mutating_ops=1 \(sibling_2xx=1\) /)
+      assert.match(text, / unsent_mutating_ops=1 /)
       assert.match(text, / probed_unserved_ops=1 /)
       assert.match(text, / open_work\(unsent_mutating_ops=1 unproved_2xx_reads=1 /)
     }
@@ -176,7 +176,7 @@ describe('(a) open work stands until it is settled', () => {
     assert.deepEqual(s.named().trim().split('\n'), [
       '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) ' +
         'coverage=single_persona_2xx served=ada untested=anonymous,bob proves=0]',
-      '[host facts] unsent_mutating_ops=1 [DELETE /notes (sibling_2xx=ada)]',
+      '[host facts] unsent_mutating_ops=1 [DELETE /notes (sibling_acted=ada)]',
       `[host facts] probed_unserved_ops=1 [GET /admin ${refused}]`,
     ])
     assert.deepEqual(s.frontier().unsentMutating, ['DELETE /notes'])

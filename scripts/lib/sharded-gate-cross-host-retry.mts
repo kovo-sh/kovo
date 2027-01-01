@@ -20,7 +20,7 @@
  * assertion / open-handle hang / other failure anywhere for it; fail closed), or beside one a file the shard's own
  * isolated retry already passed (`FLAKY_PASS:`, never a gate failure by itself), and the retry gate passed (a conclusive
  * `worker-gate: PASS`, exit 0, not lost) with each of them run and passing, the outcome is `host_cleared`. Anything else
- * (skip, lost, failed again, any other failure) is `fail_stands`: the conclusive FAIL is final (fail closed).
+ * (skip, lost, failed again, any other failure, one no test file names included) is `fail_stands`: the conclusive FAIL is final (fail closed).
  * A file's FAIL row shows its first run only. The runner's typed cause (`GATE_FILE_FAIL_CAUSE`, flake-ledger-sink.mts:
  * node:test failure types and the wall-cap kill, never a message text) covers its re-runs too, so a file that timed out
  * and then failed an assertion in its isolated re-run is no timeout. In a log that names causes a file needs `timeout`
@@ -51,7 +51,7 @@
  *     count as passed on the retry host, the files the shard passed stand, and the files it never ran (a failed pool
  *     abandons its queue) run in a new shard. The gate can PASS;
  *   - any other failure cancelled the siblings at once, so the retry is evidence. Should it still clear every file (all
- *     timeouts, but the log leaves a file or another failure unexplained), the gate is inconclusive and unblamed, never
+ *     timeouts, but the log leaves a file without a verdict), the gate is inconclusive and unblamed, never
  *     a PASS (`crossHostShardVerdict`).
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
@@ -67,12 +67,8 @@ import { namesFailCauses, timeoutCausedFiles } from './flake-ledger-sink.mts'
 import { type GateFileManifest, readGateFileManifest } from './gate-file-manifest.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
 import { thrownTimeoutFiles, gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
-import {
-  nonTestGatePhases,
-  runCoverageGap,
-  unnamedGateFailures,
-} from './merge-batch-flake-attribution.mts'
-import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
+import { nonTestGatePhases, runCoverageGap } from './merge-batch-flake-attribution.mts'
+import { readGateFailures } from './gate-failure-naming.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import {
   assertNever,
@@ -294,7 +290,7 @@ async function runTry(run: Pick<ShardRun, 'deps' | 'spawn'>, shard: Shard): Prom
   }
   const code = await done
   const out = readLog(shard.logPath)
-  const again = new Set(failingTestFilesFromGateLog(out))
+  const again = new Set(readGateFailures(out, 'log').named)
   const ran = harvestGateFileMs(out)
   const label = `cross-host retry ${shard.spec} @ ${node.name}`
   const own = () =>
@@ -341,7 +337,7 @@ export async function retryFailedShardCrossHost(
   })
   const placementFailed = (err: unknown) =>
     `placement_failed:${String((err as Error)?.message ?? err).split('\n')[0]}`
-  const files = failingTestFilesFromGateLog(output)
+  const files = readGateFailures(output, 'log').named
   if (files.length === 0) return stands(skipped('no_failed_test_files'))
   const { handedOff, timedOut } = crossHostRetryEvidence(output)
   /** The runs that count so far, each for the files it passed. */
@@ -366,7 +362,7 @@ export async function retryFailedShardCrossHost(
   }
   /** The retry's own gate log section. `from` is never the node it ran on (`kernel-branch-flake-retry.mts` reads it). */
   const report = (t: TryRun, from: ShardNode, decides: string): string => {
-    const again = new Set(failingTestFilesFromGateLog(t.out))
+    const again = new Set(readGateFailures(t.out, 'log').named)
     const line =
       `GATE_CROSS_HOST_RETRY shard=${failed.spec} from=${from.name} to=${t.node.name} exit=${t.code} ` +
       `files=${t.handed.length} passed=${t.passed.length} failed_again=${t.handed.filter(f => again.has(f)).length}` +
@@ -491,7 +487,7 @@ export function countedRunProblems(
 function onlyTypedTimeouts(output: string): boolean {
   const { flakyPassed } = crossHostRetryEvidence(output)
   const typed = timeoutCausedFiles(output)
-  return failingTestFilesFromGateLog(output).every(f => typed.has(f) || flakyPassed.has(f))
+  return readGateFailures(output, 'log').named.every(f => typed.has(f) || flakyPassed.has(f))
 }
 
 /** The failed gate `output`'s overloaded hand-offs, all-timeout files (`gateTimeoutFiles`) and flaky passes. Pure. */
@@ -510,7 +506,8 @@ function crossHostRetryEvidence(output: string): {
 /**
  * Whether a cross-host retry decides `host_cleared` (see the header): the retry gate passed (`retryPassed`), every
  * failing file of the failed gate `output` ran and passed there (`passed`), and in `output` each was a hand-off or a
- * timeout by `gateTimeoutFiles` (a shard CPU-budget overrun included; at least one), or a `FLAKY_PASS`. Pure.
+ * timeout by `gateTimeoutFiles` (a shard CPU-budget overrun included; at least one), or a `FLAKY_PASS`, and every failure
+ * of `output` names a file: no pass elsewhere clears a STALE entry or a bare `FAIL:`. Pure.
  */
 export function crossHostRetryClears(
   output: string,
@@ -518,7 +515,8 @@ export function crossHostRetryClears(
   passed: readonly string[],
   retryPassed: boolean,
 ): boolean {
-  return retryPassed && files.every(f => passed.includes(f)) && onlyTimeouts(output, files)
+  if (!retryPassed || readGateFailures(output, 'log').unattributed.length > 0) return false
+  return files.every(f => passed.includes(f)) && onlyTimeouts(output, files)
 }
 
 /** Each of the failed gate `output`'s failing `files` was a hand-off or a timeout (at least one), or a `FLAKY_PASS`, and
@@ -554,10 +552,10 @@ function readableManifest(output: string): GateFileManifest | null {
  * A file counts as `passed` only by its own `GATE_FILE_VERDICT` pass; a file with no verdict is `rest`. Pure.
  */
 export function timedOutShard(output: string, handed: readonly string[]): TimedOutShard | null {
-  const failing = failingTestFilesFromGateLog(output)
+  const { named: failing, unattributed } = readGateFailures(output, 'log')
   if (!onlyTimeouts(output, failing)) return null
   if (parseFailedPhases(output).length === 0 || nonTestGatePhases(output).length > 0) return null
-  if (unnamedGateFailures(output).length > 0 || runCoverageGap(output, true) !== null) return null
+  if (unattributed.length > 0 || runCoverageGap(output, true) !== null) return null
   const m = readableManifest(output)
   if (m === null) return null
   const red = [...m.fail, ...m.timeout]

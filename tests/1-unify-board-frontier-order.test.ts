@@ -119,9 +119,9 @@ describe('the order of kovo-board open', () => {
     h.hop('GET /mine/7', 'ada', 403)
     const shown = h
       .rows()
-      .map(([name, ...facts]) => [name, facts.filter(f => f.startsWith('sibling2xxPersonas='))])
+      .map(([name, ...facts]) => [name, facts.filter(f => f.startsWith('siblingActedPersonas='))])
     assert.deepEqual(shown, [
-      ['DELETE /mine/:id', ['sibling2xxPersonas=bob']],
+      ['DELETE /mine/:id', ['siblingActedPersonas=bob']],
       ['POST /alone', []],
       ['GET /mine/:id', []],
     ])

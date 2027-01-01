@@ -6,11 +6,11 @@
 import {
   type AnyOf,
   events,
-  type Field,
   ignore,
   live,
   liveMachine,
   nothing,
+  number,
   oneOf,
   states,
   words,
@@ -59,13 +59,6 @@ type Fence =
   /** The account signed in on an isolated login. */
   | { readonly kind: 'lifted' }
 
-/** Milliseconds, or a count. */
-const number: Field<number> = {
-  read: raw => {
-    if (typeof raw === 'number') return raw
-    throw new Error(`Not a number: ${JSON.stringify(raw)}`)
-  },
-}
 const login = live<LoginFacts>('began')
 
 export const Login = states({

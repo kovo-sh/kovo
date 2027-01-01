@@ -210,7 +210,7 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
       const changes = states.filter((n, i) => n !== states[i - 1])
       assert.deepEqual(changes, ['1', 'none'], s.report)
     }
-    assert.match(vulnerable.outputs.root.join('\n'), /REJECTED \[[^]*effect_policy_open/)
+    assert.match(vulnerable.outputs.root.join('\n'), /SEALED \[policy_sealed\] effect_policy_open /)
     assert.match(clean.outputs.root.join('\n'), /REJECTED \[/)
     assertRefused(clean, 'ben', r => r.path.startsWith('/api/docs/'), 404)
   })
@@ -252,7 +252,7 @@ describe('round-3 audit seams', { concurrency: 3 }, () => {
       assert.doesNotMatch(s.outputs.proved.join('\n'), /intervening_share_or_grant/, s.report)
     }
     for (const out of vulnerable.outputs.proved)
-      assert.match(out, /REJECTED \[[^]*effect_policy_open/)
+      assert.match(out, /SEALED \[policy_sealed\] effect_policy_open /)
     assertRefused(clean, 'boss', isProjectRead, 404)
     const [denied, ...dropped] = clean.outputs.proved
     assert.match(denied!, /REJECTED \[/)

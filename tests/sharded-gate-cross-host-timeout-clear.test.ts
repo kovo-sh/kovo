@@ -607,8 +607,6 @@ test('a check fails after a cleared timeout: the gate FAILs on that check, not o
 test('timeouts the shard log does not account for file by file never PASS: siblings cancelled, INCONCLUSIVE', async t => {
   for (const cfg of [
     { noManifest: true },
-    { also: ['  STALE stale quarantine entry — remove: tests/a.test.ts :: x (passed 2/2)'] },
-    { also: ['FAIL: benchmarks/results/ drift detected during fast-test run (1 change(s)):'] },
     { also: ['worker-gate: INFRA_PHASES=typecheck'] },
   ] satisfies NodeCfg[]) {
     const { r, log } = await gate(t, {
@@ -622,6 +620,22 @@ test('timeouts the shard log does not account for file by file never PASS: sibli
     )
     assert.match(log, /^==== shard 2\/2 @ kovo-worker-2 \(exit \d+, cancelled\)$/m)
     assert.doesNotMatch(log, /^\[sharded-gate\] PASS/m)
+  }
+})
+
+test('a failure no test file names beside the timeouts: every file passes elsewhere, yet the FAIL stands', async t => {
+  for (const line of [
+    '  STALE stale quarantine entry — remove: tests/a.test.ts :: x (passed 2/2)',
+    'FAIL: benchmarks/results/ drift detected during fast-test run (1 change(s)):',
+  ]) {
+    const { r, log } = await gate(t, {
+      'kovo-worker-1': { timeout: TIMED, also: [line] },
+      'kovo-worker-2': { afterRetry: 'hang' },
+    })
+    assert.deepEqual([r?.ok, r?.unavailable], [false, false], log)
+    assert.match(log, /files=6 passed=6 failed_again=0 .* decides=fail_stands$/m)
+    assert.match(log, /^==== shard 2\/2 @ kovo-worker-2 \(exit \d+, cancelled\)$/m)
+    assert.doesNotMatch(log, /INCONCLUSIVE|^\[sharded-gate\] PASS/m)
   }
 })
 

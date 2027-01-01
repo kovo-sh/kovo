@@ -29,7 +29,7 @@
 - **Keep all 4 lanes hot (`headroom >= 20%`):** see [`max-throughput/SKILL.md` §7](../../max-throughput/SKILL.md#7-4-track-cluster-saturation).
 - **Spend Opus freely for velocity:** use Opus immediately for per-cell mid-wave forensics, 12–16 lens class-flushes, and parallel empirical verification. Never lower effort to ration quota (`medium` is the default in every mode); keep the `90%`-consumed yield brake on the background gates (`kovo-dispatch` quota lanes gate separately: `--help`, `--lane`) and rely on real `exit=42` failover.
 - **Pipelined PRs beat serial bundles:** two fast pipelined PRs (`t=0` base + `t+10m` delta) beat waiting for a single serial bundled PR on both wall time and merge-conflict radius.
-- **Wait on hard blockers only:** wait only for a hard code dependency (item 2), an `exclusive` lease, or `main-red.lock`, and still split off and launch any untouched slice at `t=0`.
+- **Wait on hard blockers only:** wait only for a hard code dependency (item 2), an `exclusive` lease, `main-red.lock`, or the paired check before a multi-PR recall wave ([benchmark-discipline](../../../skills/benchmark-discipline/SKILL.md) Hard Invariant 11), and still split off and launch any untouched slice at `t=0`.
 
 ## Worker sizing & speed rules
 

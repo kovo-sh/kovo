@@ -13,7 +13,7 @@ import {
   nothing,
   states,
 } from '../src/server/interlock/machine.ts'
-import { keep } from '../src/server/interlock/memory.ts'
+import { keep, keepOne } from '../src/server/interlock/memory.ts'
 
 interface Tag {
   readonly tag: string
@@ -156,4 +156,22 @@ test('what must change with a state can refuse it: an event throws, an outcome c
   moves[0]?.end.resolve(ok(undefined))
   assert.equal((await doors.until('a', kindIs('Jammed'))).kind, 'Jammed')
   assert.match(String(bugs), /no Open/)
+})
+
+test('one state is read and changed without an id, and a refusal leaves it as it is', () => {
+  const Light = states({ Off: {}, On: {} })
+  const Press = events({ Up: {}, Down: {} })
+  const one = keepOne(
+    liveMachine<typeof Light, typeof Press, 'It is on.', object>(Light, Press, {
+      Off: { work: nothing, on: { Up: () => Light.On(), Down: ignore } },
+      On: { work: nothing, on: { Up: 'It is on.', Down: () => Light.Off() } },
+    }),
+    Light.Off(),
+  )
+  assert.equal(one.read().kind, 'Off')
+  assert.deepEqual(one.send(Press.Up()), ok(one.read()))
+  assert.deepEqual(one.send(Press.Up()), err('It is on.'))
+  assert.equal(one.read().kind, 'On')
+  one.send(Press.Down())
+  assert.equal(one.read().kind, 'Off')
 })

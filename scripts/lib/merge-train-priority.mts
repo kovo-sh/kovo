@@ -706,6 +706,11 @@ export function isTrainToolingDiff(changed: readonly string[]): boolean {
   )
 }
 
+/** May these paths change nothing but tests? No path at all names no scope: false. */
+export function isTestsOnlyDiff(changed: readonly string[]): boolean {
+  return changed.length > 0 && changed.every(p => p.startsWith(TESTS_PREFIX))
+}
+
 /** Lane a ticket is enqueued at, with the typed reason (stored on the ticket as `laneAdmission`). */
 export type LaneAdmission =
   | { readonly kind: 'as_requested'; readonly priority: Exclude<TicketPriority, 'critical'> }

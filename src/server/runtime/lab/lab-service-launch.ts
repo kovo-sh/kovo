@@ -2,46 +2,20 @@
  * Per-service container user for compose / repo lab services under SANDBOX-RULE: the non-root numeric `uid:gid` the
  * container runs as, by precedence operator `KOVO_LAB_USER` > numeric non-root compose `user:` > numeric non-root image
  * `Config.User` > the unprivileged `65534:65534` fallback. Compose parsing already rejects a root `user:`; a spec still
- * carrying one is forced to the fallback (never uid/gid 0). Matching the image's declared user is what makes
+ * carrying one is forced to the fallback. Root is uid 0 alone: a non-root uid declared with gid 0 keeps its uid and gets
+ * the unprivileged gid (`lab-container-user.ts`). Matching the image's declared user is what makes
  * stack-private named volumes writable: a fresh volume copies the image's ownership of its mount target (SANDBOX-RULE
  * admits no root or CAP_CHOWN helper that could chown it). The image a service runs is `resolveLabServiceImage`'s.
  */
-import { DEFAULT_UNPRIVILEGED_LAB_USER, resolveLabServiceContainerUser } from '../../lab-proxy.ts'
+import { resolveLabServiceContainerUser } from '../../lab-proxy.ts'
 import {
-  LAB_CONTAINER_USER_ENV,
-  assertSafeLabImageReference,
-  assertValidNonRootNumericUser,
-} from './lab-proxy-spec.ts'
+  classifyDeclaredContainerUser,
+  DEFAULT_UNPRIVILEGED_LAB_USER,
+} from './lab-container-user.ts'
+import type { DeclaredContainerUser } from './lab-container-user.ts'
+import { LAB_CONTAINER_USER_ENV, assertSafeLabImageReference } from './lab-proxy-spec.ts'
 import type { DockerRunner, LabServiceSpec } from './lab-proxy-spec.ts'
 import type { LabContainerStore } from '../sandbox/container-supervisor-contract.ts'
-
-type DeclaredUser =
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'non_root'; readonly user: string }
-  | { readonly kind: 'root' }
-  | { readonly kind: 'not_numeric' }
-
-const NUMERIC_ID = /^\d{1,10}$/
-const UNPRIVILEGED_GID = DEFAULT_UNPRIVILEGED_LAB_USER.split(':')[1]
-
-/**
- * Classify a compose `user:` / image `Config.User`. `""` is the engine's root default (absent here, so the caller
- * falls through); any uid or gid of `0` / `root` is root. Names other than `root` cannot be resolved to the numeric
- * `uid:gid` SANDBOX-RULE requires without reading the image's account database, so they are `not_numeric`. A bare
- * uid runs with the unprivileged gid (least privilege; the engine would otherwise pick the image's primary group or 0).
- */
-function classifyDeclaredLabUser(raw: string | undefined): DeclaredUser {
-  const value = raw?.trim() ?? ''
-  if (value === '') return { kind: 'absent' }
-  const parts = value.split(':')
-  if (parts.some(part => /^0+$/.test(part) || part.toLowerCase() === 'root'))
-    return { kind: 'root' }
-  const [uid = '', gid = UNPRIVILEGED_GID] = parts
-  if (parts.length > 2 || !NUMERIC_ID.test(uid) || !NUMERIC_ID.test(gid))
-    return { kind: 'not_numeric' }
-  const user = assertValidNonRootNumericUser(`${Number(uid)}:${Number(gid)}`, 'lab service user')
-  return { kind: 'non_root', user }
-}
 
 type LabServiceUserSource =
   | 'operator_override'
@@ -56,7 +30,7 @@ interface LabServiceUser {
   readonly refused: readonly string[]
 }
 
-function refusal(origin: string, raw: string, declared: DeclaredUser): string[] {
+function refusal(origin: string, raw: string, declared: DeclaredContainerUser): string[] {
   if (declared.kind === 'root') return [`${origin} "${raw.trim()}" resolves to root`]
   if (declared.kind === 'not_numeric')
     return [`${origin} "${raw.trim()}" is not a numeric uid[:gid]`]
@@ -78,7 +52,7 @@ async function chooseLabServiceUser(input: {
     }
   }
   const composeRaw = input.service.user ?? ''
-  const compose = classifyDeclaredLabUser(composeRaw)
+  const compose = classifyDeclaredContainerUser(composeRaw)
   if (compose.kind === 'non_root')
     return { user: compose.user, source: 'compose_user', refused: [] }
   const refused = refusal('compose user', composeRaw, compose)
@@ -92,7 +66,7 @@ async function chooseLabServiceUser(input: {
     ['image', 'inspect', '--format', '{{.Config.User}}', image],
     input.signal,
   )
-  const declared = classifyDeclaredLabUser(imageRaw)
+  const declared = classifyDeclaredContainerUser(imageRaw)
   if (declared.kind === 'non_root')
     return { user: declared.user, source: 'image_config_user', refused }
   refused.push(...refusal('image Config.User', imageRaw, declared))
